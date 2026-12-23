@@ -2,16 +2,78 @@
 import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import { compileDelivery } from '../../../src/core/delivery'
+import { recordReadings, textTarget } from '../../../src/core/v2/guolingLinkageTargets'
+import { bindingAtPoint, connectedReading } from '../../../src/renderer/glx/GlxBindingsHtml'
+import { externalTextField, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { markJsxRows } from '../../../src/shared/html/modules/glxJsxRows'
+import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { precomputeWorkbook, publicReadings, workbookScript } from '../../../src/core/delivery/workbook'
 import { executeGlxOffice } from '../../../src/main/workbench/glx/GlxOffice'
 import { freezeReadings } from '../../../src/main/workbench/glx/GlxFrozenReadings'
 import { applyOfficeContent } from '../../../src/main/workbench/office/OfficeContentService'
-import { glxOfficeSession, workbook } from '../../helpers/glxOfficeSession'
+import { glxOfficeSession, projectModel, workbook } from '../../helpers/glxOfficeSession'
 
 const page = 'B.html', path = '原件/实报.xlsx', sheet = '渠道', doc = '原件/实报.docx', ppt = '原件/实报.pptx'
 const trial = { id: 'what-if', path, sheet, input: 'B7', initial: 0, minimum: 0, maximum: 3, outputs: ['D7'], pages: [page] }
 const createBook = (value: number) => applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
   sheets: [{ name: sheet, rows: [...Array.from({ length: 6 }, () => ['内部备注']), ['渠道', value, 25, { formula: 'B7*2' }]] }] })
+
+it('uses the imported JSON row span to open a linked field, independent of JSX display order and equal labels', () => {
+  const html = '<script type="module" src="./App.tsx"></script>'
+  const app = 'import rows from "./rows.json";export default function App(){return <ul id="list">' +
+    '{rows.map(row=><li key={row.id} data-id={row.id}>{row.name}</li>)}</ul>}'
+  const token = /data-guoling-jsx-site="([^"]+)"/.exec(markJsxRows('App.tsx', app))![1]
+  const data = '[{"id":"b","name":"同名"},{"id":"a","name":"同名"}]'
+  const targetField = '$[id="b"].name'
+  const project = modelToProjectData(projectModel({ [page]: html, 'App.tsx': app, 'rows.json': data }))
+  project.bindings.links.push({ id: 'score', from: { path, sheet, field: 'D7' }, to: { path: 'rows.json', field: targetField } })
+  const hit = (key: string) => ({ path: [{ name: 'li', index: 1 }], text: '同名', jsxSite: { token, key, depth: 1 } } as EditorHit)
+  expect(connectedReading(project, page, hit('b'))).toMatchObject({ redirect: true, seed: { targetPath: 'rows.json', targetField } })
+  expect(connectedReading(project, page, hit('a'))).toBeUndefined()
+  expect(externalTextField(page, html, project.files, hit('a'))?.field?.replace('手改'))
+    .toBe('[{"id":"b","name":"同名"},{"id":"a","name":"手改"}]')
+  project.files['rows.json'] = data.replace('"a"', '"b"')
+  expect(connectedReading(project, page, hit('b'))).toBeUndefined()
+})
+
+it('edits the input behind a chart, keyed records and a caption while retaining the formula and unrelated equal values', async () => {
+  const html = '<svg><rect aria-describedby="score"/><text id="score">4</text></svg><output id="result">4</output><p>4</p>' +
+    '<script>const series=[{id:"east",n:4},{id:"west",n:4}];document.querySelector("rect").setAttribute("width",series[0].n)</script>'
+  const data = '{"sales":[{"id":"east","n":4},{"id":"west","n":4}]}'
+  const jsonKey = '$.sales[id="east"].n'
+  const jsKey = recordReadings(page, html).find(f => f.key.includes('east'))!.key
+  const from = { path, sheet, field: 'D7' }
+  const draft = await glxOfficeSession({ [page]: html, 'data.json': data, [path]: (await createBook(2)).bytes },
+    { links: ['score', 'result', jsKey, jsonKey].map((field, i) => ({ id: 'v' + i, from, to: { path: i === 3 ? 'data.json' : page, field } })) })
+  const hit = { path: [{ name: 'rect' }], readingIds: ['score'] } as EditorHit
+  expect(bindingAtPoint(draft.snapshot(), page, hit)).toEqual({ targetPath: page, targetField: 'score' })
+  expect(bindingAtPoint(draft.snapshot(), page, { ...hit, readingIds: ['score', 'result'] })).toBeUndefined()
+  const label = { path: [{ id: 'result', name: 'output' }], text: '4' } as EditorHit
+  expect(connectedReading(draft.snapshot(), page, label)).toMatchObject({ label: '渠道!D7', redirect: true })
+  expect(connectedReading(draft.snapshot(), page, { ...hit, text: '4' })?.redirect).toBe(false)
+  const list = '<ul id="rows"></ul><script>const data=[{id:1,name:"4"},{id:2,name:"4"}];' +
+    'document.getElementById("rows").innerHTML=data.map(item=>`<li data-id="${item.id}">${item.name}</li>`).join("")</script>'
+  const sample = draft.snapshot()
+  sample.files[page] = list
+  const key = recordReadings(page, list).find(item => item.key.includes('id:2'))!.key
+  sample.bindings.links = [{ id: 'list', from, to: { path: page, field: key } }]
+  const record = { path: [{ name: 'li' }], text: '4', list: { host: 'rows', tag: 'li', attribute: 'id', key: '2', textIndex: 0 } } as EditorHit
+  expect(connectedReading(sample, page, record)).toMatchObject({ label: '渠道!D7', redirect: true })
+  expect(connectedReading(sample, page, { ...record, list: { ...record.list!, key: '1' } })).toBeUndefined()
+  expect(textTarget('data.json', jsonKey, '{"sales":[{"id":"west","n":4},{"id":"east","n":7}]}').current).toBe(7)
+  expect(() => textTarget('data.json', jsonKey, data.replace('west', 'east'))).toThrow()
+  await draft.edit(path, [{ sheet, cell: 'B7', value: 3 }])
+  const cold = await draft.save()
+  expect(cold.files['data.json']).toBe(data.replace('"n":4', '"n":6'))
+  expect(cold.files[page]).toContain('id:"west",n:4')
+  const info = (await draft.read(path)).inspection
+  expect(info?.format === 'xlsx' && info.sheets[0].cells.find(c => c.cell === 'D7')?.formula).toContain('B7*2')
+  const { window } = new JSDOM((await compileDelivery(cold, { workbook })).html, { runScripts: 'dangerously' })
+  try {
+    expect(window.document.querySelector('rect')?.getAttribute('width')).toBe('6')
+    expect(['#score', '#result', 'p'].map(selector => window.document.querySelector(selector)?.textContent)).toEqual(['6', '6', '4'])
+  } finally { window.close() }
+}, 20000)
 
 it('copies only each web source’s published values and trial series, including pre-insertion aliases, without its XLSX', async () => {
   const second = 'A.html', extra = 'C.html', live = '原件/随表.xlsx'

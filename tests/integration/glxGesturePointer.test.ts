@@ -7,6 +7,10 @@ import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { wavFixture } from '../helpers/glxMediaResources'
 import { glxMotionTracks } from '../../src/shared/html/v2/glxMotion'
+import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
+import { mayKeepRunning, prepareGesturePreview } from '../../src/shared/html/v2/glxGesturePreview'
+import { legacyGestureScript } from '../fixtures/glxGestureLegacy'
+import { placementPlayer } from '../../src/shared/workbench/glxPlacementAction'
 
 const viewport = { width: 800, height: 450 }
 let browser: Browser
@@ -46,6 +50,93 @@ async function drag(page: Page, x: number, y: number, toX: number, toY: number) 
   await page.mouse.move(toX, toY, { steps: 6 })
   await page.mouse.up()
 }
+
+it('试运行暂停只停受管时钟，旧稿、排队点击及单双击仲裁按剩余时间各恢复一次，离页作废', async () => {
+  const old = legacyGestureScript.replace('after(visit, 0, true', 'after(visit, 0.3, true')
+  const manual = old.replace('window.reader.go', 'custom.go')
+  expect(prepareGesturePreview(manual)).toBe(manual)
+  expect(mayKeepRunning(manual)).toBe(true)
+  const generated = authored(log + `<button id="run">运行</button><button id="mix">单/双击</button>
+    <button id="卡片">旧稿</button><p id="ok" hidden>成功</p>`, [
+    { selector: '#run', trigger: { kind: 'click' }, branches: [{ actions: [
+      { kind: 'show', target: '#ok', delay: .3 }, { kind: 'page', target: 'first' },
+      { kind: 'page', target: 'queued', nextClick: true },
+    ] }] },
+    go('#mix', { kind: 'click' }, 'single'), go('#mix', { kind: 'dblclick' }, 'double'),
+  ])
+  const before = generated.replace('</body>', old + '</body>')
+  expect(mayKeepRunning(before)).toBe(false)
+  const { project } = glxObservationFixture('暂停续放')
+  project.files['start.html'] = before
+  const page = await open(await renderGlxSource(project, 'start.html', {
+    editing: true, pageId: 'start', renderOffice: async () => '', mediaUrl: path => path,
+  }))
+  expect(project.files['start.html']).toBe(before)
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  const play = (playing: boolean) => page.evaluate(playing => window.dispatchEvent(new MessageEvent('message', {
+    source: window, data: { type: 'glx.edit.control', playing, editable: !playing },
+  })), playing)
+  await play(true)
+  await page.evaluate(() => {
+    for (const id of ['run', 'run', 'mix', '卡片']) document.getElementById(id)!.click()
+    setTimeout(() => document.body.dataset.custom = 'ok', 240)
+  })
+  await page.clock.runFor(120)
+  await play(false)
+  await page.clock.runFor(1000)
+  await play(false)
+  await page.clock.runFor(2000)
+  expect(await page.locator('body').getAttribute('data-custom')).toBe('ok')
+  expect(await calls(page)).toBe('')
+  expect(await page.locator('#ok').isHidden()).toBe(true)
+  await play(true)
+  await play(true)
+  await page.clock.runFor(170)
+  expect(await calls(page)).toBe('')
+  await page.clock.runFor(30)
+  expect(await page.locator('#ok').isHidden()).toBe(false)
+  const result = (await calls(page))!
+  expect(result.trim().split(' ').sort()).toEqual(['first', 'next', 'queued', 'single'])
+  expect(result.indexOf('first')).toBeLessThan(result.indexOf('queued'))
+  await page.evaluate(() => {
+    document.getElementById('mix')!.click()
+    document.getElementById('卡片')!.click()
+    dispatchEvent(new Event('glx.pagehide'))
+    dispatchEvent(new Event('glx.pageshow'))
+  })
+  await page.clock.runFor(1000)
+  expect(await calls(page)).toBe(result)
+})
+
+it('画布放置的强调动作保持播放位置，恢复继续跳转，重启不重放旧跳转', async () => {
+  const page = await open('<body><button>卡片</button></body>')
+  await page.addScriptTag({ content: `{ const __name = fn => fn; window.player = (${placementPlayer.toString()})() }` })
+  const result = await page.evaluate(async () => {
+    const player: ReturnType<typeof placementPlayer> = Reflect.get(window, 'player')
+    const node = document.querySelector('button')!
+    const log: string[] = []
+    const begin = (pageId: string) => {
+      player.runPlacementClick(node, { pageId, emphasis: { seconds: 3 } }, target => log.push(target.pageId!))
+      const [animation] = node.getAnimations()
+      animation.currentTime = 1000
+      return { animation, release: player.pausePlacementClicks(document.body) }
+    }
+    const { animation, release } = begin('next')
+    await animation.ready
+    const held = animation.currentTime
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const frozen = animation.playState === 'paused' && held === animation.currentTime && Number(held) >= 1000
+    release(() => true)
+    const resumed = animation.playState === 'running'
+    animation.finish()
+    await animation.finished
+    const pending = begin('stale')
+    pending.release()
+    return { frozen, resumed, log, canceled: pending.animation.playState }
+  })
+  expect(result).toEqual({ frozen: true, resumed: true, log: ['next'], canceled: 'idle' })
+})
 
 it('双击只走双击，拖错与取消不补发滑动或点击，重试落在目标子元素仍成功', async () => {
   const page = await open(authored(log + `

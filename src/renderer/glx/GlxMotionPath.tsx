@@ -1,7 +1,7 @@
 import { useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { svgPathPoints } from '../../shared/html/svgPathPoints'
-import type { FrameEdit, GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
+import type { FrameEdit, ProjectMotionTrack as GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
 import type { EditorHit } from './glxSourceEditing'
 
 type Point = { x: number; y: number }
@@ -56,7 +56,7 @@ function pixels(value?: string) {
 export function motionGeometry(hit: EditorHit, track: GlxMotionTrack) {
   const current = pixels(hit.translate)
   const [a, b, c, d] = hit.inverse, det = a * d - b * c
-  if (!track.editableFrames || !current || !Number.isFinite(det) || !det ||
+  if (track.kind === 'waapi' || !track.editableFrames || !current || !Number.isFinite(det) || !det ||
       (!track.curve && track.frames.some(f => 'offset-path' in f.values || 'offset-distance' in f.values)) ||
       track.path.length !== hit.box.length || !track.path.every((p, i) => p.index === hit.box[i].index && p.name === hit.box[i].name)) return
   const { x, y, width, height } = hit.rect

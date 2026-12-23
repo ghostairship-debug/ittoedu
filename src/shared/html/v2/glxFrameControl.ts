@@ -21,9 +21,44 @@ export function installGlxFrameControl(previewReveals = false) {
     preparation.replaceSync(':root { --glx-before-reveal: visible; }')
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, preparation]
   }
+  // Only the gesture generator opts in. Author timers, network callbacks,
+  // media clocks and the bridge's own patch acknowledgement keep running.
+  type Wait = { callback(): void; remaining: number; started: number; timer?: number }
+  const waits = new Set<Wait>()
+  function schedule(wait: Wait) {
+    wait.started = performance.now()
+    wait.timer = window.setTimeout(() => {
+      if (running && waits.delete(wait)) wait.callback()
+    }, wait.remaining)
+  }
+  const clock = {
+    get paused() { return !running },
+    setTimeout(callback: () => void, remaining: number) {
+      const wait: Wait = { callback, remaining, started: 0 }
+      waits.add(wait)
+      if (running) schedule(wait)
+      return wait
+    },
+    clearTimeout(wait?: Wait) {
+      if (wait && waits.delete(wait)) window.clearTimeout(wait.timer)
+    },
+  }
+  Object.defineProperty(window, Symbol.for('guoling.previewClock'), { value: clock })
+  function leave() {
+    for (const wait of waits) clock.clearTimeout(wait)
+  }
+  window.addEventListener('glx.pagehide', leave)
+  window.addEventListener('pagehide', leave)
   const animations = new Set<Animation>(), media = new Set<HTMLMediaElement>()
   function playback(play: boolean) {
     if (!play) {
+      if (running) {
+        const now = performance.now()
+        for (const wait of waits) {
+          window.clearTimeout(wait.timer)
+          wait.remaining = Math.max(0, wait.remaining - (now - wait.started))
+        }
+      }
       for (const item of document.getAnimations?.() ?? []) {
         if (item.playState === 'running' && item.playbackRate) { item.pause(); animations.add(item) }
       }
@@ -31,6 +66,7 @@ export function installGlxFrameControl(previewReveals = false) {
         if (!item.paused && !item.ended) { item.pause(); media.add(item) }
       }
     } else if (!running) {
+      for (const wait of waits) schedule(wait)
       for (const item of animations) if (item.playState === 'paused') item.play()
       for (const item of media) if (item.isConnected && item.paused && !item.ended) {
         void item.play().catch(() => parent.postMessage({ type: 'glx.edit.mediaBlocked' }, '*'))

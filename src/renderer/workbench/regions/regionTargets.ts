@@ -4,9 +4,11 @@ import { inspectHtmlPreview } from '../../documentFiles/html/htmlRegionTargets'
 import { mediaRegionTarget, type MediaRegionTarget } from '../../documentFiles/media/mediaRegionTarget'
 import { regionShapeId } from '../../documentFiles/office/pptxRegionShapes'
 import { intersection, maskBounds, maskSamples, type Box, type Mask } from './regionGeometry'
+import { flowTargets, glxTargets, surfaceTarget, type GlxTarget } from './glxRegionTargets'
+export { prepareRegionTargets, releaseRegionTargets } from './glxRegionTargets'
 
 type Candidate = VisualRegion['candidates'][number]
-interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget }
+interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget; glx?: GlxTarget }
 
 function describe(element: Element): Candidate | undefined {
   const attribute = (name: string) => element.getAttribute(name)
@@ -56,7 +58,12 @@ export function freezeRegionTargets(root: HTMLElement, viewport: Box): Anchor[] 
   }
   const anchors: Anchor[] = []
   const editor = root.querySelector('.glx-deep') ?? root
+  const flow = editor.querySelector('.glx-flow')
+  if (flow && !flow.closest('[hidden]') && flow.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false &&
+    (flow.querySelector('.glx-flow-field:not([hidden])') || flow.closest('.glx-workspace[data-flow=true]')))
+    return flowTargets(flow, viewport)
   for (const node of editor.querySelectorAll(selector)) {
+    if (node.closest('[hidden], [data-transparent-target=true]')) continue
     const rect = node.getBoundingClientRect()
     if (!intersection(rect, viewport) || node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue
     const clip = clipOf(node.parentElement), visible = clip && intersection(clip, rect)
@@ -65,6 +72,12 @@ export function freezeRegionTargets(root: HTMLElement, viewport: Box): Anchor[] 
     if (!candidate || candidate.id.length > 256) continue
     const local = (rect: Box) => ({ x: rect.x - viewport.x, y: rect.y - viewport.y, width: rect.width, height: rect.height })
     const media = candidate.kind === 'media' ? mediaRegionTarget(node) : undefined
+    if (node instanceof HTMLElement && node.closest('.glx-surface-world') && ['page', 'block'].includes(candidate.kind)) {
+      const pageId = node.closest<HTMLElement>('.glx-surface-page')?.dataset.pageId
+      anchors.push({ candidate: { ...candidate, pageId, blockId: node.dataset.blockId, sourcePath: node.dataset.sourcePath },
+        bounds: local(rect), visible: local(visible), glx: surfaceTarget(node, viewport) })
+      continue
+    }
     anchors.push({ candidate, bounds: local(rect), visible: local(visible), ...(node instanceof HTMLIFrameElement ? { frame: node } : {}),
       ...(media ? { media } : {}) })
   }
@@ -81,11 +94,17 @@ function withinObject(crop: Box, object: Box) {
 export async function resolveRegionTargets(anchors: readonly Anchor[], viewport: Box, mask: Mask) {
   const candidates: Candidate[] = [], known = new Set<string>()
   const add = (candidate: Candidate) => {
-    const key = JSON.stringify([candidate.kind, candidate.id, candidate.from, candidate.to])
+    if (!candidate.id || candidate.id.length > 256 || (candidate.pageId?.length ?? 0) > 256 ||
+      (candidate.blockId?.length ?? 0) > 256 || (candidate.fromPage?.length ?? 0) > 256 ||
+      (candidate.toPage?.length ?? 0) > 256 || (candidate.sourcePath?.length ?? 0) > 4096) return
+    const key = JSON.stringify([candidate.kind, candidate.id, candidate.from, candidate.to,
+      candidate.pageId, candidate.blockId, candidate.sourcePath, candidate.fromPage, candidate.toPage])
     if (known.has(key)) return
     known.add(key); candidates.push(candidate)
   }
-  for (const { candidate, frame, bounds, visible } of anchors) {
+  for (const item of await glxTargets(anchors, mask)) add(item)
+  for (const { candidate, frame, bounds, visible, glx } of anchors) {
+    if (glx) continue
     if (candidates.length > 32) break
     const selected = maskBounds(mask, visible)
     if (!selected) continue

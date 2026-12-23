@@ -22,7 +22,7 @@
       if (!Number.isFinite(number) || (points.length && percent !== points[0].percent)
           || !row.cells[category] || Array.from(row.cells).some(c => c.colSpan !== 1 || c.rowSpan !== 1))
         return fail('请检查原表第 ' + (row.rowIndex + 1) + ' 行的数值、单位和合并单元格')
-      points.push({ label, raw, number, percent, selected: cell.id === readingId })
+      points.push({ label, raw, number, percent, origin: cell.id, selected: cell.id === readingId })
     }
     const selected = points.find(p => p.selected)
     output.textContent = selected ? selected.label + '  ' + selected.raw : '请重新指定读数'
@@ -49,7 +49,10 @@
       bar.style.left = (Math.min(0, p.number) - min) / range * 100 + '%'
       bar.style.width = Math.abs(p.number) / range * 100 + '%'
       meter.append(bar)
-      chart.append(node('span', 'overflow-wrap:anywhere', p.label), meter, node('span', 'text-align:right;font-variant-numeric:tabular-nums', p.raw))
+      const label = node('span', 'overflow-wrap:anywhere', p.label)
+      const reading = node('span', 'text-align:right;font-variant-numeric:tabular-nums', p.raw)
+      if (p.origin) for (const el of [label, meter, reading]) el.setAttribute('aria-describedby', p.origin)
+      chart.append(label, meter, reading)
     }
   }
   render()

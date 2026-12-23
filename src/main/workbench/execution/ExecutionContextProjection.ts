@@ -102,7 +102,8 @@ export async function createRunToolContext(
   const writable = permission !== 'read-only'
   const card = input.fileContext?.officeCard
   const format = card && path.extname(card.path).slice(1).toLowerCase()
-  const allowed = (name: string) => !card?.restrictToSelection || officeCardAuxiliaryAllowed(name)
+  const allowed = (name: string) => !(card?.project && name === 'office.acceptCandidate')
+    && (!card?.restrictToSelection || officeCardAuxiliaryAllowed(name))
   const host = new Map<string, ModelToolDefinition>()
   const visible = new Set<string>()
   if (!frozen) {

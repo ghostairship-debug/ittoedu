@@ -10,7 +10,8 @@ type Props = GlxDocumentScope & {
 }
 type File = ProjectData['files'][string] | undefined
 type Player = {
-  path: string; source: string; original: File; captions: File; global: boolean
+  path: string; source: string; mediaId: string; original: File; captions: File; global: boolean
+  clock?: number
   slot?: HTMLDivElement; frame?: HTMLIFrameElement; playing: boolean
   pending?: string; onError: Props['onError']
 }
@@ -25,11 +26,11 @@ function sameFile(a: File, b: File) {
     a.every((byte, i) => byte === b[i])
 }
 
-function control(player: Player, playing: boolean) {
+function control(player: Player, playing: boolean, seek?: number) {
   player.playing = playing
   if (!player.frame) return
   player.frame.inert = !playing
-  player.frame.contentWindow?.postMessage({ type: 'glx.media.control', playing }, '*')
+  player.frame.contentWindow?.postMessage({ type: 'glx.media.control', playing, seek }, '*')
 }
 
 /** A shelf belongs to one desktop document run. Only a visible placement
@@ -64,13 +65,16 @@ function createShelf() {
     const block = blockId ? project.canvas.blocks.find(b => b.id === blockId) : undefined
     const original = media ? undefined : project.files[path]
     const captions = block?.captions ? project.files[block.captions] : undefined
-    const source = JSON.stringify([media?.storageRef, media?.digest, media?.size, media?.mime,
-      block?.clip, block?.media, !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger])
+    const mediaId = JSON.stringify([media?.storageRef, media?.digest, media?.size, media?.mime])
+    const source = JSON.stringify([block?.clip, block?.media, !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger])
     let player = players.get(id)
-    if (!player || player.path !== path || player.source !== source ||
-        !sameFile(original, player.original) || !sameFile(captions, player.captions)) {
+    const sameOriginal = player && player.path === path && player.mediaId === mediaId && sameFile(original, player.original)
+    if (!player || !sameOriginal || player.source !== source || !sameFile(captions, player.captions)) {
+      const prior = sameOriginal ? player?.clock : undefined
+      const clock = prior !== undefined && prior >= (block?.clip?.start ?? 0) && prior < (block?.clip?.end ?? Infinity)
+        ? prior : undefined
       discard(id)
-      player = { path, source, original, captions, global: false, playing, onError }
+      player = { path, source, mediaId, clock, original, captions, global: false, playing, onError }
       players.set(id, player)
     }
     player.slot = slot
@@ -86,6 +90,7 @@ function createShelf() {
     if (player.pending === request) return
     player.pending = request
     const current = player
+    const resume = current.clock
     const accepted = () => players.get(id) === current && current.slot === slot &&
       current.pending === request && slot.isConnected
     void window.desktopAPI!.glx!({ type: 'preview', documentId, epoch, baseRevision, pageId, blockId, path, editing: false })
@@ -98,7 +103,7 @@ function createShelf() {
         frame.setAttribute('sandbox', 'allow-scripts')
         frame.allow = 'autoplay'
         frame.inert = !current.playing
-        frame.onload = () => control(current, current.playing)
+        frame.onload = () => control(current, current.playing, resume)
         frame.src = url
         slot.replaceChildren(frame)
       }, error => {
@@ -113,9 +118,12 @@ function createShelf() {
     }
   }
   function notify(event: MessageEvent) {
-    if (event.data?.type !== 'glx.edit.mediaBlocked') return
+    const type = event.data?.type
+    if (type !== 'glx.edit.mediaBlocked' && type !== 'glx.media.metadata') return
     for (const player of players.values()) {
-      if (player.frame?.contentWindow === event.source && player.playing)
+      if (!player.frame || player.frame.contentWindow !== event.source) continue
+      if (type === 'glx.media.metadata' && Number.isFinite(event.data.currentTime)) player.clock = event.data.currentTime
+      if (type === 'glx.edit.mediaBlocked' && player.playing)
         player.onError('媒体未能自动继续，请在画面中手动播放。')
     }
   }

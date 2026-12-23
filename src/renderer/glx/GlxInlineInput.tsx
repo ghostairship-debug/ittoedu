@@ -12,6 +12,7 @@ import type { InlinePlacement } from './glxInlineTarget'
 
 export type InlineDraft = {
   placement: InlinePlacement; hit: EditorHit; field: Field
+  program?: { path: string; record?: string; key?: string }
   value: string; runs: TextRun[]; composing: boolean; blurred?: boolean; formatIssue?: string
 }
 
@@ -54,7 +55,7 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   const [selected, select] = useState([0, 0]), [preview, show] = useState(false)
   const [composing, compose] = useState(false)
   const { hit, placement, field } = draft, run = hit.inline, rect = run ?? hit.rect
-  const format = useMemo(() => inlineFormatTarget(placement.source, hit, field), [draft])
+  const format = useMemo(() => draft.program ? undefined : inlineFormatTarget(placement.source, hit, field), [draft])
   const line = run?.lineHeight || rect.height || 20
   const height = Math.max(line, rect.height)
   const style = detached ? undefined : {
@@ -151,7 +152,9 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
       }} /> : format ? <TextFormatControls value={formatState} onStyle={patch} onToggle={toggle}
         scope={format.kind === 'record' ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
         onStep={n => patch({ fontSize: Math.max(8, Math.min(400, (Number(formatState.fontSize) || 16) + n)) })} />
-        : <QuickBarLabel>仅改文字 · 样式由程序控制</QuickBarLabel>}
+        : <QuickBarLabel>{draft.program
+          ? [draft.program.path, draft.program.record, draft.program.key].join(' · ')
+          : '仅改文字 · 样式由程序控制'}</QuickBarLabel>}
       <QuickBarSeparator />
       <QuickBarButton label="完成文字编辑" icon={<Check size={15} />} text="完成" onClick={onSubmit} />
       <QuickBarButton label="取消文字编辑" icon={<X size={15} />} onClick={onCancel} />

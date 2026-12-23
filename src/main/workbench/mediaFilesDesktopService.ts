@@ -1,9 +1,14 @@
 import { mediaFilesRequestSchema, type MediaFilesRequest, type MediaFileSnapshot } from '../../shared/workbench/mediaFiles'
 import { documentHost } from './documentHost'
+import { editImageFile } from './mediaFiles/imageFileEditing'
 import { assertAuthorizedWorkspacePath, operateWorkspaceFiles } from './workspaceFilesDesktopService'
 
 export async function operateMediaFiles(request: MediaFilesRequest): Promise<MediaFileSnapshot> {
   const input = mediaFilesRequestSchema.parse(request)
+  // In-memory original only. Its GLX path is never a file-system binding.
+  if (input.type === 'media-file.preview-image') return {
+    binding: input.binding, content: await editImageFile(input.bytes, input.operations),
+  }
   const host = documentHost()
   const service = host.artifacts.media
   if (input.type === 'media-file.open') {

@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
+import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
+import type { VisualRegion } from '../../src/shared/workbench/visualRegion'
 import { createRef } from 'react'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
 import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
@@ -226,6 +228,83 @@ it('does not pin or save a late current-document capture into a different conver
   expect(state.get('b')!.frozenContextRefs).toEqual([])
   expect(vi.mocked(api.draft).mock.calls.flatMap(([input]) => input.documents)).toEqual([])
   expect(api.send).not.toHaveBeenCalled()
+})
+
+it('retains numbered region drafts across page and conversation switches, consumes them once and reuses a historical picture', async () => {
+  const a = conversation('a', '两页', '①与②对比③')
+  const viewport = { width: 800, height: 450 }, crop = { x: 20, y: 15, width: 30, height: 60 }
+  a.inputAttachments = [1, 2, 3].map(number => ({
+    attachmentId: 'image-' + number, representationId: 'picture', delivery: 'inline',
+    region: { id: 'mark-' + number, number, capturedAt: 1, mode: 'rectangle', pageName: '标题' + number, page: number,
+      documentId: 'glx', revision: 1, surfaceId: 'page-' + number, viewport, crop, candidates: [] },
+  }))
+  const { api, state } = executionFixture([a, conversation('b', '另外一份', '不要改')])
+  vi.stubGlobal('desktopAPI', { attachments: {} })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  fireEvent.click(await screen.findByRole('button', { name: '固定引用 ①' }))
+  fireEvent.click(screen.getByRole('button', { name: '移除选区 ②' }))
+  expect(screen.getByText('② 缺少选区')).toBeVisible()
+  const marked = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '给果铃AI发消息' })
+  expect(marked.value.slice(marked.selectionStart, marked.selectionEnd)).toBe('②')
+  await waitFor(() => expect(state.get('a')!.inputAttachments.map(r => r.region?.number)).toEqual([1, 3]))
+  fireEvent.click(screen.getByRole('button', { name: '另外一份' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('不要改'))
+  expect(screen.queryByRole('button', { name: '取消固定 ①' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '两页' }))
+  expect(await screen.findByRole('button', { name: '取消固定 ①' })).toBeVisible()
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '给果铃AI发消息' })
+  fireEvent.click(screen.getByRole('button', { name: '② 缺少选区' }))
+  expect(input).toHaveFocus()
+  expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('②')
+  expect(input).toHaveValue('①与②对比③')
+  fireEvent.change(input, { target: { value: '参考①修改③' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  const reuse = await screen.findByRole('button', { name: '再引用 ③ 标题3' })
+  expect(api.send).toHaveBeenCalledOnce()
+  const sent = vi.mocked(api.send).mock.calls[0]![0]
+  expect(sent.attachments?.map(r => r.region?.number)).toEqual([1, 3])
+  expect(state.get('a')!.inputAttachments).toHaveLength(0)
+  fireEvent.click(reuse)
+  await waitFor(() => expect(state.get('a')!.inputAttachments[0]?.region).toMatchObject({ number: 1, originMessage: sent.submissionId, surfaceId: 'page-3' }))
+  expect(state.get('b')!.inputDraft).toBe('不要改')
+  expect(api.send).toHaveBeenCalledOnce()
+})
+
+it.each(['active', 'away', 'returned'])('keeps a new capture separate from the older failed turn restored while it is pending (%s)', async phase => {
+  const { api, emit, state } = executionFixture([conversation('a', '原会话'), conversation('b', '另一会话', '不要改')])
+  const result = deferred<{ bytes: Uint8Array; region: VisualRegion }>()
+  const viewport = { width: 800, height: 450 }, crop = { x: 20, y: 15, width: 30, height: 60 }
+  const region: VisualRegion = { mode: 'rectangle', viewport, crop, candidates: [], capturedAt: 1 }
+  const capture = vi.spyOn(RegionDraftModel.prototype, 'mount')
+  vi.stubGlobal('desktopAPI', { attachments: { receive: vi.fn(async () => ({ id: 'new', representations: [{ id: 'rep', kind: 'image' }] })) } })
+  try {
+    render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+    await waitFor(() => expect(capture).toHaveBeenCalled())
+    const active = capture.mock.contexts.at(-1) as RegionDraftModel
+    act(() => active.capture({ id: 'new-picture', delivery: 'image', result: result.promise }))
+    if (phase !== 'active') {
+      fireEvent.click(screen.getByRole('button', { name: '另一会话' }))
+      await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('不要改'))
+    }
+    const stale = state.get('a')!
+    state.set('a', { ...stale, inputDraft: '旧内容①', revision: stale.revision + 1, attachmentIds: ['old'], inputAttachments: [
+      { attachmentId: 'old', representationId: 'rep', delivery: 'inline', region: { ...region, id: 'old-picture', number: 1 } },
+    ] })
+    if (phase === 'active') {
+      vi.mocked(api.conversation).mockClear()
+      const ended = streamEvent(1, '', 'old-run')
+      vi.mocked(api.events).mockResolvedValueOnce({ events: [ended], cursor: 1, hasMore: false })
+      await act(async () => emit(ended))
+      await waitFor(() => expect(api.conversation).toHaveBeenCalled())
+    } else if (phase === 'returned') {
+      fireEvent.click(screen.getByRole('button', { name: '原会话' }))
+      await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue(''))
+    }
+    await act(async () => result.resolve({ bytes: new Uint8Array([1]), region }))
+    await waitFor(() => expect(state.get('a')!.inputAttachments.map(ref => [ref.attachmentId, ref.region?.number])).toEqual([['new', 1]]))
+    expect(state.get('a')!.inputDraft).toBe('')
+    expect(state.get('b')!.inputDraft).toBe('不要改')
+  } finally { capture.mockRestore() }
 })
 
 it('finishes attachment intake in the original conversation after switching, keeping both text drafts', async () => {
@@ -661,6 +740,32 @@ it('keeps a paused built-in queue identifiable without letting an ACP conversati
   expect(within(card).getByRole('button', { name: '继续排队任务' })).toBeDisabled()
 })
 
+it('retains a numbered image on an ACP switch and sends it only after returning to the built-in assistant', async () => {
+  const record = conversation('a', '切换助手', '参考①调整')
+  record.inputAttachments = [{ attachmentId: 'picture', representationId: 'rep', delivery: 'inline',
+    region: { id: 'capture', number: 1, mode: 'rectangle', capturedAt: 1, candidates: [],
+      viewport: { width: 800, height: 450 }, crop: { x: 20, y: 15, width: 30, height: 60 } } }]
+  const { api, state } = executionFixture([record])
+  const builtin = { ...nativeSnapshot(), selectedAgentId: 'builtin' as const, phase: 'idle' as const }
+  let publish!: Parameters<NonNullable<ExecutionDesktopAPI['subscribeAcp']>>[0]
+  api.subscribeAcp = listener => { publish = listener; return () => {} }
+  api.acp = vi.fn(async () => ({ snapshot: builtin, conversation: structuredClone(state.get('a')!) }))
+  vi.stubGlobal('desktopAPI', { attachments: {} })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await screen.findByRole('button', { name: '固定引用 ①' })
+  const identity = { workspaceId: 'workspace', conversationId: 'a' }
+  await act(async () => publish({ ...identity, snapshot: nativeSnapshot() }))
+  await screen.findByText('已保留选区，请切回可收图的助手发送。')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  expect(api.send).not.toHaveBeenCalled()
+  expect(state.get('a')!.inputAttachments).toEqual(record.inputAttachments)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('参考①调整')
+  await act(async () => publish({ ...identity, snapshot: builtin }))
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0]![0].attachments).toEqual(record.inputAttachments)
+})
+
 it('reveals the existing resume action when an Agent switch paused waiting work without run events', async () => {
   const { api, state } = executionFixture([conversation('a', '切回内置', '新要求')])
   const builtin = { ...nativeSnapshot(), selectedAgentId: 'builtin' as const, phase: 'idle' as const }
@@ -1003,8 +1108,11 @@ it('keeps a newer draft when a connection fails', async () => {
 })
 
 it('does not label an unknown provider outcome as a local request limit', async () => {
-  selectionContinuationFixture('unknown')
+  const { api } = selectionContinuationFixture('unknown')
   await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  expect(await screen.findByRole('alert')).toHaveTextContent('模型响应不完整')
+  expect(screen.getByRole('button', { name: '核对结果后继续此任务' })).toBeEnabled()
+  expect(api.send).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '连接恢复后继续此任务' })).toBeNull()
   expect(screen.queryByText(/本次已达到.*模型请求上限/)).toBeNull()
 })

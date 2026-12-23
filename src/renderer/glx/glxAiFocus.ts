@@ -9,7 +9,7 @@ type BehaviorFocus = {
   back?: boolean; disabled?: boolean; issue?: string; destinations?: string[]
 }
 type DataFocus = {
-  kind: 'cell' | 'binding'; sourcePath: string; sheet?: string; range?: string
+  kind: 'cell' | 'office' | 'media' | 'binding'; sourcePath: string; sheet?: string; range?: string
   targetPath?: string; targetField?: string; pageId?: string; blockId?: string
 }
 type PassageFocus = { kind: 'source' | 'passage'; path: string; text: string; from: number; to: number
@@ -18,7 +18,7 @@ type ExternalFocus = { kind: 'external'; path: string; label: string; sessionId?
   pending?: number; paused?: boolean }
 export type GlxAiFocus = BehaviorFocus | DataFocus | PassageFocus | ExternalFocus | { kind: 'flow'; pages: string[] }
 
-const priority = { external: 8, passage: 7, source: 7, binding: 6, cell: 5, edge: 4, flow: 4, gesture: 3, timeline: 2, trigger: 1, motion: 1 }
+const priority = { external: 8, passage: 7, source: 7, binding: 6, cell: 5, office: 5, media: 5, edge: 4, flow: 4, gesture: 3, timeline: 2, trigger: 1, motion: 1 }
 export function foregroundFocus(inputs: Iterable<GlxAiFocus>) {
   let active: GlxAiFocus | undefined
   for (const input of inputs) if (!active || priority[input.kind] >= priority[active.kind]) active = input
@@ -76,7 +76,7 @@ export function glxFocusReferences(project: ProjectData, base: ExecutionDocument
     : label([originLabel, focus.source, focus.triggerLabel, focus.action,
       focus.back ? '→ 返回' : destinations.length ? '→ ' + destinations.map(id => page(id)?.title ?? id).join(' / ') : undefined,
       camera?.name ?? focus.cameraId, focus.disabled ? '已停用' : undefined, focus.issue, focus.path ?? block?.path])
-  const name = { edge: '连线', trigger: '触发', gesture: '手势', motion: '动画', timeline: '时间轴', cell: '表格', binding: '数据来源' }[focus.kind]
+  const name = { edge: '连线', trigger: '触发', gesture: '手势', motion: '动画', timeline: '时间轴', cell: '表格', office: 'Office', media: '片段', binding: '数据来源' }[focus.kind]
   const displayLabel = label([name, detail])
   const key = [focus.kind, source?.id, block?.id, (!data && focus.id) || detail, destinations]
   return [{ ...base, displayLabel, referenceId: base.documentId + ':glx-focus:' + JSON.stringify(key),

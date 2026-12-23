@@ -292,7 +292,7 @@ export function GlxFlowMap(props: Props) {
         chooseEdge(edge)
         if (d.kind === 'from') setDraft({ from: id, moving: true, to: edge.to })
         else if (id !== edge.to) {
-          if (edge.shared > 1) setDraft({ from: edge.from, sourceId: edge.sourceId, to: id, retarget: true })
+          if (edge.shared > 1 || edge.program === 'camera') setDraft({ from: edge.from, sourceId: edge.sourceId, to: id, retarget: true })
           else write({ from: edge.from, edgeId: edge.id, to: id })
         }
       }
@@ -332,7 +332,7 @@ export function GlxFlowMap(props: Props) {
         else if (draft || selected || pendingStart) resetSelection()
         else if (showDetails) setDetails(false)
         else afterRoute(onClose)
-      } else if (e.key === 'Delete' && selected && !selected.readonly && !readOnly) {
+      } else if (e.key === 'Delete' && selected?.canRemove && !readOnly) {
         e.stopPropagation(); e.preventDefault()
         write({ from: selected.from, edgeId: selected.id, remove: true })
       }
@@ -385,6 +385,7 @@ export function GlxFlowMap(props: Props) {
             style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.zoom})` }}>
             <svg className="glx-flow-lines" aria-hidden>{routes.map(({ line, i, geometry }) =>
               <g key={JSON.stringify([line.from, line.to])} data-edge={line.edge?.id ?? 'trail'} data-chosen={i >= 0}
+                data-from={line.from} data-to={line.to}
                 data-muted={!observing && i < 0 && line.from !== page.id && line.to !== page.id}
                 data-observed={observing} data-disabled={line.edge?.disabled} onClick={() => showRoute(line)}>
                 <title>{line.label}</title>
@@ -396,7 +397,7 @@ export function GlxFlowMap(props: Props) {
               const related = edges.filter(e => e.from === p.id)
               const cameras = project.canvas.cameras.filter(c => c.pageId === p.id)
               const chapter = p.chapterPath?.at(-1) ?? p.chapter
-              return <div key={p.id} className="glx-flow-node" data-flow-page={p.id}
+              return <div key={p.id} className="glx-flow-node" data-flow-page={p.id} data-source-path={p.path}
                 data-current={p.id === page.id || selectedPages.includes(p.id)} data-drop={wire?.over === p.id}
                 data-start={pendingStart === p.id} data-target={selected?.to === p.id}
                 style={{ left: pos.x, top: pos.y, width: card.w, height: card.h }}>
@@ -422,6 +423,7 @@ export function GlxFlowMap(props: Props) {
             {routes.map(({ line, lines, i, geometry: g }) => {
               const edge = line.edge
               return <div className="glx-flow-route" data-from={line.from} data-to={line.to} data-chosen={i >= 0}
+                data-edge={edge?.id ?? 'trail'}
                 data-muted={!observing && i < 0 && line.from !== page.id && line.to !== page.id}
                 data-observed={observing} data-disabled={edge?.disabled} key={JSON.stringify([line.from, line.to])}>
                 {g.label && <div className="glx-flow-caption" style={{ left: g.label.x, top: g.label.y }}>
@@ -477,7 +479,8 @@ export function GlxFlowMap(props: Props) {
             onClick={() => chooseEdge(edges.find(e => e.id === trail[step].edgeId)!)}>查看对应互动</button>}
         </> : draft || selected ? <>
           <GlxFlowConnection key={JSON.stringify([selected?.id, draft, selected?.to, selected?.trigger, selected?.cameraId,
-            selected?.target, selected?.dropBlockId, selected?.seconds, selected?.name, selected?.back])}
+            selected?.target, selected?.dropBlockId, selected?.seconds, selected?.name, selected?.back, selected?.threshold, selected?.waitMs])}
+            edges={edges} onExisting={chooseEdge}
             project={project} sources={sources} draft={draft} edge={selected} onWrite={write} onOpenSource={onOpenSource}
             onOpenTrigger={props.onOpenTrigger}
             onFocus={() => selected && focus([selected.from, selected.to ?? ''])}

@@ -1,10 +1,74 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProjectData } from '../../core/v2/guolingProject'
+import { glxImageUsage } from '../../core/v2/glxImage'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { textTarget } from '../../core/v2/guolingLinkageTargets'
 import { SvgSourceEditor, type SvgAction } from '../ui/SvgSourceEditor'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
+import { elementAt, type EditorHit } from './glxSourceEditing'
+import type { HtmlSourceStructure } from '../../shared/html/htmlSourceStructure'
+
+/** Limit the edit to the enclosing inline SVG, never the rendered page. */
+export function inlineGraphic(tree: HtmlSourceStructure, hit: EditorHit) {
+  const index = hit.path.findIndex(step => step.name === 'svg')
+  if (index < 0) return
+  const root = elementAt(tree, hit.path.slice(0, index + 1))
+  if (!root?.address || !root.contentSpan) return
+  return { ...root.address, initialPath: hit.path.slice(index + 1).map(step => step.index) }
+}
+
+export function GlxInlineSvgEditor({ html, graphic, onClose, commit, onDirty, project, path, onBindings }: {
+  html: string; graphic: NonNullable<ReturnType<typeof inlineGraphic>>; onClose(): void
+  project?: ProjectData; path: string; onBindings?(seed: GlxBindingSeed): void
+  commit(next: string): Promise<boolean>; onDirty?(value: boolean): void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const pending = useRef(false)
+  const [{ source, before, readings }] = useState(() => {
+    // Parse as inert HTML first. Inline SVG commonly omits xmlns and allows
+    // unquoted attributes that are invalid in a standalone XML document.
+    const template = document.createElement('template')
+    template.innerHTML = html.slice(graphic.from, graphic.to)
+    const readings = new Map<string, string>()
+    for (const { from, to } of project?.bindings.links ?? []) {
+      if (to.path === path && template.content.getElementById(to.field))
+        readings.set(to.field, [from.sheet ?? from.path, from.field].join('!'))
+    }
+    return { source: new XMLSerializer().serializeToString(template.content.firstElementChild!), before: html, readings }
+  })
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  function close() {
+    if (!pending.current || window.confirm('放弃本次尚未应用的图形修改？')) onClose()
+  }
+  const merge = (svg: string) => svg === source ? html : html.slice(0, graphic.from) + svg + html.slice(graphic.to)
+  return createPortal(<dialog ref={dialog} className="glx-svg-dialog" aria-label="编辑内联图形" data-component-professional-editor=""
+    onCancel={event => { event.preventDefault(); close() }}
+    onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    <SvgSourceEditor source={source} initialPath={graphic.initialPath} actionLabel="应用到网页" onClose={close}
+      bindings={onBindings && project && Object.keys(project.files).some(p => /\.xlsx$/i.test(p)) ? readings : undefined}
+      scope={<span>仅更新当前 SVG，拖动互动组时一并移动热区</span>}
+      onDirty={dirty => { pending.current = dirty; onDirty?.(dirty) }}
+      onApply={async (next, action) => {
+        if (before !== html) throw new Error('网页原件已改变，请重新选取图形。')
+        const after = merge(next)
+        for (const [id, name] of readings) {
+          if (textTarget(path, id, after).current !== textTarget(path, id, html).current)
+            throw new Error('图层「' + id + '」关联 ' + name + '，请先修改原格或解绑。')
+        }
+        if (action?.type === 'bind') textTarget(path, action.id, after)
+        const saved = action?.type === 'bind' && action.beforeId ? merge(action.beforeId) : after
+        if (saved !== html && !await commit(saved)) throw new Error('未能应用图形修改，请核对当前稿。')
+        onClose()
+        if (action?.type === 'bind') onBindings?.({ targetPath: path, targetField: action.id,
+          ...(saved !== after && { staged: { before: saved, after } }) })
+      }} />
+  </dialog>, document.body)
+}
 
 type Block = ProjectData['canvas']['blocks'][number]
 type Change = { path: string; before?: string; after: string }
@@ -48,13 +112,6 @@ export function svgEdit(project: ProjectData, block: Block, after: string, separ
   return { changes, operations, path }
 }
 
-function referencedElsewhere(project: ProjectData, path: string) {
-  if (project.deck.background?.image === path || project.deck.pages.some(p => p.path === path || p.background?.image === path)) return true
-  const file = path.split('/').pop()!
-  return Object.entries(project.files).some(([name, source]) => name !== path && typeof source === 'string' &&
-    (source.includes(file) || source.includes(encodeURIComponent(file))))
-}
-
 type Props = SvgEditing & {
   project: ProjectData; block: Block; source: string; revision: number
   onClose(): void; onImage(): void
@@ -63,10 +120,8 @@ export function GlxSvgEditor(props: Props) {
   const { onWrite, onBindings, onBehavior, onClose, onImage, svgRef, onSvgDirty } = props
   const [base] = useState(() => ({ project: props.project, block: props.block, source: props.source, revision: props.revision }))
   const { project, block, source, revision } = base
-  const used = project.canvas.blocks.filter(b => b.path === block.path)
-  const locked = used.some(b => b.locked)
-  const [indirect] = useState(() => referencedElsewhere(project, block.path))
-  const [separate, setSeparate] = useState(used.length > 1 || indirect)
+  const [{ count, indirect, locked }] = useState(() => glxImageUsage(project, block.path))
+  const [separate, setSeparate] = useState(count > 1)
   const dialog = useRef<HTMLDialogElement>(null)
   const pending = useRef(false)
   const readings = new Map(project.bindings.links.filter(link => link.to.path === block.path)
@@ -113,9 +168,9 @@ export function GlxSvgEditor(props: Props) {
       scope={<label className="svg-scope" title={block.path}>
         <select aria-label="图形修改范围" value={separate ? 'local' : 'source'} onChange={e => setSeparate(e.target.value === 'local')}>
           <option value="local">{block.global ? '此全局放置' : '仅此处'} · 独立副本</option>
-          <option value="source" disabled={locked}>修改原件 · {used.length} 处{locked ? '（有图层锁定）' : ''}</option>
+          <option value="source" disabled={locked}>修改原件 · {count} 处{locked ? '（有图层锁定）' : ''}</option>
         </select>
-        {indirect && <small>其他内容也可能引用原件</small>}
+        {indirect > 0 && <small>其他内容也可能引用原件</small>}
       </label>} />
   </dialog>, document.body)
 }

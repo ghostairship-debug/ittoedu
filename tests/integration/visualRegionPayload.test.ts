@@ -36,5 +36,31 @@ it('delivers a region locator and masked PNG through the same frozen attachment 
     const deferred = await compiler.compile({ input: { ...input, attachments: [{ ...attachment, delivery: 'source' }] }, selection, tools: [] })
     expect(JSON.parse(deferred.serialized).messages[0].content[1].text).toContain('p:nth-child(4)')
     expect(deferred.manifest.totals.imageBytes).toBe(0)
+    // Same bytes, two independently named locations, opposite capture completion order.
+    const first = { ...attachment, region: { ...attachment.region!, id: 'r1', number: 1, page: 1, surfaceId: 'p2', pinned: true } }
+    const second = { ...attachment, region: { ...attachment.region!, id: 'r2', number: 2, page: 4, surfaceId: 'p5', revision: 8 } }
+    const documents = [{ documentId: 'file-123', revision: 8 }]
+    for (const instruction of ['照①改②', '照②改①', '两处都加粗']) {
+      const paired = await compiler.compile({ input: { ...input, instruction, attachments: [second, first] }, documents, selection, tools: [] })
+      const parts = JSON.parse(paired.serialized).messages[0].content
+      expect(parts).toHaveLength(5)
+      expect(parts[0].text).toBe(instruction)
+      expect(parts[1].text).toContain('①（历史截图')
+      expect(parts[1].text).toContain(JSON.stringify(first.region))
+      expect(parts[3].text).toContain('②（只读定位数据')
+      expect(parts[3].text).toContain(JSON.stringify(second.region))
+      expect(parts[2].image_url.url).toBe(content[2].image_url.url)
+      expect(parts[4].image_url.url).toBe(content[2].image_url.url)
+      expect(paired.manifest.explicitAttachments.map(item => item.contentIndex)).toEqual([2, 4])
+    }
+    const old = await compiler.compile({ input: { ...input, attachments: [first, second].map(ref => ({ ...ref, delivery: 'source' as const })) }, selection, tools: [] })
+    expect(old.manifest.explicitAttachments.map(item => item.contentIndex)).toEqual([1, 2])
+    const third = { ...second, region: { ...second.region, number: 3, originMessage: 'previous' } }
+    const withGap = await compiler.compile({ input: { ...input, instruction: '照①改③', attachments: [third, first] }, selection, tools: [] })
+    expect(JSON.parse(withGap.serialized).messages[0].content[3].text).toContain('③（历史截图')
+    await expect(compiler.compile({ input: { ...input, attachments: [first, { ...second, region: { ...second.region, number: 1 } }] },
+      selection, tools: [] })).rejects.toMatchObject({ code: 'duplicate-region' })
+    await expect(compiler.compile({ input, tools: [], selection: { ...selection, connection: { ...selection.connection,
+      capabilities: { ...selection.connection.capabilities, vision: 'unsupported' } } } })).rejects.toMatchObject({ code: 'vision-unavailable' })
   } finally { await rm(directory, { recursive: true, force: true }) }
 })

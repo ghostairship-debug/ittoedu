@@ -480,3 +480,45 @@ it('retargets one image gesture, picks a live drop and page, and shares one timi
   expect(save).toHaveBeenLastCalledWith({ pageId:'b', emphasis:{seconds:.8}, disabled:true })
 })
 
+it('exposes authored class toggles and branch destinations without treating analytics as a second navigation', async () => {
+  const source = image + `<style>.detail{color:red}.answer{color:blue}</style>
+    <script>const icon=document.querySelector('img')
+    icon.addEventListener('click', () => console.info('analytics'))</script>`
+  expect(inspect(source).fixed?.pageId).toBe('')
+  const original = source + `<script>icon.addEventListener("click", () => {
+    icon.classList.toggle('detail')
+    if (score > 2) reader.go('b')
+  })</script>`
+  const save = vi.fn()
+  const card = render(<GlxBehaviorEditor source={original} hit={hit} pages={pages} pageId="a" onSource={save}/>)
+  fireEvent.click(card.getByRole('button', { name:/手势与条件/ }))
+  expect(card.getByLabelText('程序目标页')).toHaveValue('b')
+  await act(async () => fireEvent.change(card.getByLabelText('样式类'), { target:{value:'answer'} }))
+  expect(save).toHaveBeenCalledWith(original.replace("'detail'", '"answer"'))
+  await act(async () => fireEvent.change(card.getByLabelText('程序目标页'), {target:{value:'a'}}))
+  expect(save).toHaveBeenCalledWith(original.replace("'b'", '"a"'))
+  expect((card.getByLabelText('添加触发').querySelector('option[value="click"]') as HTMLOptionElement).disabled).toBe(true)
+})
+
+it('retimes an explicit timer around a computed destination without replacing the expression', async () => {
+  const source = image + `<script>document.querySelector('img').onclick = () => {
+    if (tries > 2) setTimeout(() => reader.go(destination()), 250)
+    else reader.go(retry())
+  }</script>`
+  const save = vi.fn(), ref = createRef<GlxBehaviorHandle>()
+  const card = render(<GlxBehaviorEditor ref={ref} source={source} hit={hit} pages={pages} pageId="a" onSource={save}/>)
+  fireEvent.click(card.getByRole('button', { name:/手势与条件/ }))
+  expect(card.queryByLabelText('程序目标页')).toBeNull()
+  expect(card.getAllByText(/两个分支共用此阈值/)).toHaveLength(2)
+  const wait = card.getByLabelText('等待（毫秒）')
+  fireEvent.change(wait,{ target:{ value:'680' } })
+  fireEvent.change(wait,{ target:{ value:'' } })
+  await act(async () => { expect(await ref.current?.flush()).toBe(true) })
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.blur(wait)
+  expect(wait).toHaveValue(250)
+  fireEvent.change(wait,{ target:{ value:'420' } })
+  await act(async () => { expect(await ref.current?.flush()).toBe(true) })
+  expect(save).toHaveBeenCalledWith(source.replace('250','420'))
+})
+

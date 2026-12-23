@@ -1,0 +1,7 @@
+.glx-bitmap-editor { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--panel-bg); }
+.glx-bitmap-editor > .media-file-editor { flex: 1; }
+.glx-bitmap-header { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.glx-bitmap-header strong { min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: auto; }
+.glx-bitmap-header span { color: var(--text-secondary); font-size: 12px; }
+.glx-bitmap-header [role=alert] { color: var(--danger); }
+.glx-bitmap-header button { min-height: 30px; }

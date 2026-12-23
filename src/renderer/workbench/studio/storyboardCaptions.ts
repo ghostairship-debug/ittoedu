@@ -16,14 +16,24 @@ function seconds(value: string) {
 
 const escapes: Record<string, string> = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' }
 
+/** Decode after stripping actual tags so escaped angle brackets remain text. */
+export function cueText(raw: string) {
+  return raw.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_, key: string) => escapes[key])
+}
+
 export function readVtt(text: string) {
-  const blocks = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trimEnd().split(/\n[ \t]*\n+/)
-  const header = blocks.shift() ?? ''
+  // Retain the actual separators, cue identifiers, settings and raw text for
+  // in-place edits. A normal import still reads the decoded plain-text cues.
+  const blocks = text.split(/((?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r(?!\n))+)/)
+  const header = blocks[0].replace(/^\uFEFF/, '').trimEnd()
   if (!/^WEBVTT(?:[ \t]|$)/.test(header) || header.includes('-->')) throw new Error('请使用带 WEBVTT 文件头的 UTF-8 字幕。')
   const cues: StoryCue[] = []
+  const parts: { index: number; raw: string }[] = []
   const skipped: string[] = []
   let simplified = false, index = 0
-  for (const block of blocks) {
+  for (let i = 2; i < blocks.length; i += 2) {
+    const block = blocks[i].replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+    if (!block.trim()) continue
     if (/^NOTE(?:\s|$)/.test(block)) continue
     if (/^(STYLE|REGION)\n/.test(block)) { simplified = true; continue }
     index++
@@ -36,17 +46,36 @@ export function readVtt(text: string) {
       const start = seconds(range[1]), end = seconds(range[2])
       if (end <= start) throw new Error('结束时间须晚于开始时间')
       const raw = lines.join('\n')
-      const plain = raw.replace(/<[^>]+>/g, '')
-      if (range[3] || raw !== plain) simplified = true
-      const content = plain.replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_, key: string) => escapes[key])
+      if (range[3] || /<[^>]+>/.test(raw)) simplified = true
+      const content = cueText(raw)
       if (!content.trim()) throw new Error('没有可显示的文字')
       cues.push({ start, end, text: content })
+      parts.push({ index: i, raw })
     } catch (error) {
       skipped.push(`第 ${index} 条${error instanceof Error ? error.message : '无法读取'}`)
     }
   }
   if (!cues.length) throw new Error((skipped[0] ?? '未找到可用的 WebVTT 字幕') + '，原字幕未变。')
-  return { cues, simplified, skipped }
+  function edit(replacements: Record<number, string>, offset = 0) {
+    if (!Number.isFinite(offset)) throw new Error('字幕偏移量无效。')
+    const output = [...blocks]
+    parts.forEach(({ index, raw }, i) => {
+      const next = replacements[i]?.replace(/\r\n?/g, '\n') ?? raw
+      if (next === raw && !offset) return
+      if (next !== raw && (!cueText(next).trim() || next.includes('-->') || next.split('\n').some(line => !line.trim())))
+        throw new Error('请检查第 ' + (i + 1) + ' 条字幕的正文，不能包含空行或时间分隔符。')
+      const { start, end } = cues[i]
+      if (offset + start < 0) throw new Error('第 ' + (i + 1) + ' 条字幕偏移后早于原片开始。')
+      const lines = blocks[index].split(/(\r\n?|\n)/)
+      const at = lines[0].includes('-->') ? 0 : 2
+      if (offset) lines[at] = lines[at].replace(/^(\s*)\S+(\s+-->\s+)\S+/, (_, lead, sep) =>
+        lead + stamp(start + offset) + sep + stamp(end + offset))
+      if (next !== raw) lines.splice(at + 2, raw.split('\n').length * 2 - 1, next.replaceAll('\n', lines[at + 1]))
+      output[index] = lines.join('')
+    })
+    return output.join('')
+  }
+  return { cues, simplified, skipped, parts, edit }
 }
 
 // Split intersections at edit boundaries without cutting or duplicating media.

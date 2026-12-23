@@ -2,8 +2,9 @@ import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type R
 import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { writeGlxGesture, type GlxBranch, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { useGlxAiFocus } from './useGlxAiFocus'
+import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 import { actionLabels, gestureCaption, gestureView, media, triggerLabels, writeGestureDraft, type GestureView } from './glxGestureDraft'
-import { ActionFields, ConditionFields, GestureContext, GestureTarget, nextCondition, reorder, SequenceButtons, TriggerFields } from './GlxGestureFields'
+import { ActionFields, ConditionFields, GestureContext, GestureTarget, nextCondition, ProgramFields, reorder, SequenceButtons, TriggerFields } from './GlxGestureFields'
 import { pickGesturePage } from './glxGesturePick'
 import { GlxGestureBatch } from './GlxGestureBatch'
 import type { EditorHit } from './glxSourceEditing'
@@ -31,7 +32,7 @@ const identity = (rule:GlxGesture) => JSON.stringify([rule.selector,rule.trigger
 function collision(view:GestureView, selector?:string) {
   const attrs = view.available.get(selector || '')?.node.attributes
   return !!attrs && (['onclick','ondblclick','data-jump','data-camera','data-state'].some(k => k in attrs) ||
-    !!attrs.href && attrs.href !== '#')
+    !!attrs.href && attrs.href !== '#' || view.responses(selector).some(e => e.site.event === 'click' && !e.site.classTarget))
 }
 
 export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFrame, cameras, cells, fromFlow,
@@ -47,12 +48,14 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const [draft, setDraft] = useState<Draft>()
   const [batch, setBatch] = useState<{base:GlxGesture; prior?:Draft; before?:GlxGesture}>()
   const record = useRef<Draft | undefined>(undefined)
+  const program = useRef<{ view: GestureView; site: EventSite; patch: EventEdit } | undefined>(undefined)
   const pending = useRef<Promise<boolean> | null>(null), composing = useRef(false)
   const picker = useRef<(() => void) | undefined>(undefined)
   const [picking, mark] = useState<{id:string; page:boolean}>()
   const view = draft?.view ?? live
   const rank = (g:GlxGesture) => g.selector === view.key ? 0 : g.selector === 'body' ? 2 : 1
   const related = view.all.filter(g => view.related.has(g.selector)).sort((a,b) => rank(a) - rank(b))
+  const programs = view.responses(view.key)
   const others = view.all.filter(g => !view.related.has(g.selector))
   const active = (choice && choice.hit === view.hit && view.all.find(g => identity(g) === choice.id)) || related[0]
   const describe = (g:GlxGesture) => (g.enabled===false ? '已停用 · ' : '') +
@@ -124,15 +127,23 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   }
   function apply(explicit = false, remove?:GlxGesture): Promise<boolean> {
     if (pending.current) return pending.current
-    const item = record.current
-    if (!item && !remove) return Promise.resolve(true)
-    if (composing.current || disabled || item && (item.view.source!==source || item.view.hit !== hit)) {
+    const item = record.current, direct = program.current
+    if (!item && !remove && !direct) return Promise.resolve(true)
+    const owner = direct?.view ?? item?.view
+    if (composing.current || disabled || owner && (owner.source!==source || owner.hit !== hit)) {
       setError(composing.current ? '请先完成输入法选字。' : '原件或选区已变化，草稿已保留。')
       return Promise.resolve(false)
     }
     if (item?.unconfirmed && !explicit) return Promise.resolve(false)
     setBusy(true); onDirtyChange?.(true); setError(''); stopPick()
     const promise = Promise.resolve().then(async () => {
+      if (direct?.site.write) {
+        const updated = direct.site.write(direct.patch)
+        if (updated !== source) await onSource(updated)
+        program.current = undefined
+        remember(undefined)
+        return true
+      }
       if (item) {
         const { trigger } = item.rule
         if (trigger.kind === 'drop' && trigger.target === '') throw new Error('请点选拖放目标。')
@@ -153,7 +164,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
       if (next?.hit) onRelocate?.(next.hit)
       return true
     }).catch(e => {
-      setError(problem(e)); onDirtyChange?.(!!item)
+      setError(problem(e)); onDirtyChange?.(!!item || !!direct)
       return false
     }).finally(() => { pending.current = null; setBusy(false) })
     pending.current = promise
@@ -197,10 +208,17 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     </button>}
     <button type="button" className="glx-g-summary" aria-expanded={expanded} disabled={!!draft || busy}
       onClick={() => { stopPick(); expand(!expanded) }}>
-      <GitBranch />手势与条件{related.length ? ' · ' + related.length : ''}<ChevronDown />
+      <GitBranch />手势与条件{related.length + programs.length ? ' · ' + (related.length + programs.length) : ''}<ChevronDown />
     </button>
     {expanded && <GestureContext.Provider value={environment}>
       <fieldset disabled={locked}>
+        {!draft && programs.map(({ site, key }) => <ProgramFields key={key + ':' + site.start} site={site} edit={(patch, staging) => {
+          if (!site.write || locked || pending.current) return
+          program.current = patch ? { view, site, patch } : undefined
+          onDirtyChange?.(!!patch)
+          setError('')
+          if (patch && !staging) void apply(true)
+        }}/>)}
         {related.map((item,i) => <button type="button" className="glx-g-entry" key={i}
           disabled={!!draft} aria-pressed={item===active && !draft}
           onClick={() => { choose({ id:identity(item),hit }); stopPick() }}>

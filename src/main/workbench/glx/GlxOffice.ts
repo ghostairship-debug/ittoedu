@@ -7,12 +7,15 @@ import { officeContentSchemas, officeEditOperation } from '../../../core/tools/O
 import { applyGuolingLinkage, commitGuolingOffice, type GuolingLinkageAdapters } from '../../../core/v2/guolingLinkage'
 import { guolingFields } from '../../../core/v2/guolingLinkageFields'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
-import { sourceIndex } from '../../../core/v2/projectPaths'
+import { pathKey, sourceIndex } from '../../../core/v2/projectPaths'
+import { sourceEditor } from '../../../core/v2/projectEdit'
 import { resourceContentSha256 } from '../../../shared/resourceContent'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import { officeEditContentSchema, officeFormatSchema } from '../../../shared/workbench/officeFiles'
 import type { GlxOfficeData } from '../../../shared/workbench/glxOffice'
+import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
+import { bindOfficeCardEdit } from '../execution/officeCardScope'
 import { findXlsxMatches } from '../../../shared/workbench/xlsxProductivity'
 import { applyOfficeObjectEditOffThread, inspectOfficeObjectSourceOffThread, projectEmbeddedOfficeOffThread,
   projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
@@ -24,6 +27,7 @@ import { calculateXlsxHeadless } from '../office/xlsxHeadlessCalculation'
 
 type Options = {
   nativeEditor?: boolean
+  card?: OfficeCardTarget
   expectedRevision?: number
   expectedVersion?: string
   writable?: boolean
@@ -49,8 +53,26 @@ const formatOf = (path: string) => officeFormatSchema.parse(path.split('.').at(-
 const original = (id: string, bytes: Uint8Array) => ({ id, name: id.split('/').at(-1), bytes })
 const nativeOfficeEdit = z.strictObject({
   path: z.string().min(1), expectedVersion: z.string().min(1),
+  separateBlockId: z.string().min(1).optional(),
   content: z.union([officeEditContentSchema, z.strictObject({ format: z.literal('pptx'), replacement: z.instanceof(Uint8Array) })]),
 })
+
+/** Copy inside the pending edit. A rejected edit must not leave a second file or a changed placement. */
+function separatePlacement(source: ProjectData, path: string, blockId: string) {
+  const placed = source.canvas.blocks.find(block => block.id === blockId)
+  if (!placed || placed.path !== path || placed.locked) throw new Error('放置位置已改变或已锁定，请重新选择。')
+  const names = new Set(Object.keys(source.files).map(pathKey))
+  let copy = path, number = 0
+  while (names.has(pathKey(copy))) {
+    number++
+    copy = path.replace(/\.[^.]+$/, extension => ' 副本' + (number === 1 ? '' : number) + extension)
+  }
+  const project = { ...source, files: { ...source.files }, bindings: structuredClone(source.bindings),
+    canvas: { ...source.canvas, blocks: source.canvas.blocks.map(block =>
+      block === placed ? { ...block, path: copy, shared: false } : block) } }
+  sourceEditor(project).copy(path, copy)
+  return { project, copy }
+}
 
 /** Authorized document session only. No workspace lookup, standalone Office
  * draft, or secondary save. All dependent originals join the same CAS. */
@@ -68,17 +90,31 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
   if (write) {
     if (!writable) throw new Error('当前工程为只读，不能编辑 Office 原件。')
     if (expectedRevision === undefined && !expectedVersion && !write.expectedVersion) throw new Error('请先读取工程原件版本再修改。')
-    if ('onlySelection' in write && write.onlySelection) throw new Error('未绑定 Office 选区，没有修改原件。')
+    if (options.card?.restrictToSelection || 'onlySelection' in write && write.onlySelection) {
+      const card = options.card
+      if (!card?.project || card.path !== 'project:' + write.path || !card.selection)
+        throw new Error('未绑定 Office 选区，没有修改原件。')
+      if ('field' in write.content) throw new Error('字段联动可能涉及选区外的内容，请在原件中选择修改范围。')
+      bindOfficeCardEdit(card, { name: officeEditOperation(write), input: write })
+    }
   }
-  const base = session.snapshot()
-  const path = sourceIndex(Object.keys(base.files))(read?.path ?? write!.path)
+  let base = session.snapshot()
+  let path = sourceIndex(Object.keys(base.files))(read?.path ?? write!.path)
   const bytes = base.files[path], format = formatOf(path)
   if (!(bytes instanceof Uint8Array)) throw new Error('工程内缺少 Office 原件。')
   if (write && write.content.format !== format || read?.object && read.object.format !== format)
     throw new Error('编辑或读取类型与工程原件格式不一致。')
   const fileVersion = resourceContentSha256(bytes)
+  if (write && options.card && options.card.fileVersion !== fileVersion)
+    throw new Error('Office 原件已改变，请核对最新内容后从原件重新发起本次修改。')
   if ([expectedVersion, write?.expectedVersion].some(version => version !== undefined && version !== fileVersion))
     throw new Error('Office 原件已改变，请重新读取。')
+  const separate = write && (nativeEdit?.separateBlockId ?? options.card?.separateBlockId)
+  if (separate) {
+    const detached = separatePlacement(base, path, separate)
+    base = detached.project
+    path = detached.copy
+  }
   const source = original(path, bytes)
   const adapters: GuolingLinkageAdapters = {
     workbook: request => projectEmbeddedWorkbookOffThread(request, signal),
@@ -124,7 +160,10 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
     if (native) data.diagnostics = native.diagnostics
     if (content.format === 'xlsx') {
       const change = { path, expectedRevision: revision }
-      const result = await applyGuolingLinkage(session, 'edits' in content ? { ...change, content }
+      const staged = separate ? {
+        get revision() { return session.revision }, snapshot: () => base, commit: session.commit.bind(session),
+      } : session
+      const result = await applyGuolingLinkage(staged, 'edits' in content ? { ...change, content }
         : { ...change, prepared: await adapters.workbook(original(path, native!.bytes)) }, adapters)
       snapshot = result.snapshot
       data.revision = result.revision

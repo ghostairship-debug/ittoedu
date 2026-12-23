@@ -25,7 +25,7 @@ function deferred<T>() {
 
 function fixture() {
   let record = { workspaceId: 'workspace', conversationId: 'conversation', revision: 1, title: '',
-    inputDraft: 'Work', inputAttachments: [], messages: [], runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] } } as unknown as ConversationRecord;
+    inputDraft: 'Work', inputAttachments: [], frozenContextRefs: [], messages: [], runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] } } as unknown as ConversationRecord;
   let gateUpdate: Promise<void> | undefined, afterUpdate: Promise<void> | undefined, startEvent: Promise<void> | undefined, rejectEvents = false;
   const events: ExecutionEventInput[] = [];
   const options: AcpExecutionControllerOptions = {
@@ -86,6 +86,20 @@ it.each([
   const writable = expected === 'read-only' ? [] : [{ kind: 'document' }];
   assert.deepEqual(f.prompt.mock.calls[0]![1]?.documents?.[0].writable, writable);
   assert.deepEqual(JSON.parse(f.prompt.mock.calls[0]![0].split('\n').at(-1)!)[0].writable, writable);
+  f.native.resolve({ stopReason: 'end_turn' });
+  await f.controller['settlingTurn'];
+});
+
+it('consumes only the single-message text region after ACP accepts it', async () => {
+  const f = fixture();
+  const references = ['book:glx-focus:A3', 'book:glx-focus:region:r1'];
+  f.read().frozenContextRefs = references.map(referenceId => ({ documentId: 'book', contextRefId: referenceId, referenceId,
+    epoch: 'e', revision: 2, pinned: true }));
+  f.input.documents = references.map((referenceId, i) => ({ documentId: 'book', epoch: 'e', revision: 2,
+    writable: [], referenceId, displayLabel: i ? '选区定位（仅文字）' : '预算.xlsx · 一月!A3' }));
+  await f.controller.send(f.input);
+  assert.match(f.prompt.mock.calls[0]![0], /选区定位（仅文字）/);
+  assert.deepEqual(f.read().frozenContextRefs.map(ref => ref.referenceId), [references[0]]);
   f.native.resolve({ stopReason: 'end_turn' });
   await f.controller['settlingTurn'];
 });

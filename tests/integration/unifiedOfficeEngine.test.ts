@@ -7,6 +7,10 @@ import PptxGenJS from 'pptxgenjs'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -65,6 +69,47 @@ function startOfficeWorker(engine: ExecutionEngine, input: ExecutionStart) {
 }
 
 describe('Office references, editing cards and delegated Office operations', () => {
+  it('routes a GLX card through the current project and binds a one-shot selection lock only when chosen', async () => {
+    let turn = 0
+    let currentVersion: () => Promise<string>
+    const name = '报名.xlsx', path = 'project:' + name
+    const f = await fixture({ async *stream(request) {
+      turn++
+      if (turn === 1) yield complete(request, 'read', 'office.inspect', { path })
+      else if (turn === 2) yield complete(request, 'outside', 'office.edit', { path,
+        content: { format: 'xlsx', edits: [{ sheet: '人数', cell: 'B1', value: 17 }] } })
+      else if (turn === 3) yield complete(request, 'inside', 'office.edit', { path,
+        content: { format: 'xlsx', edits: [{ sheet: '人数', cell: 'A1', value: 16 }] } })
+      // Neither call specifies onlySelection. The card owns the lock across both edits.
+      else if (turn === 4) yield complete(request, 'again', 'office.edit', { path, expectedVersion: await currentVersion(),
+        content: { format: 'xlsx', edits: [{ sheet: '人数', cell: 'A1', value: 18 }] } })
+      else yield complete(request)
+    } })
+    try {
+      const book = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [{ name: '人数', rows: [[1, 2]] }] })
+      const { documentId, epoch } = await f.host.createGlx(createGlxModel({ title: '活动', files: { [name]: book.bytes } }))
+      const session = createGlxProjectSession(f.host.registry.get(documentId), { actor: 'human' })
+      const read = async () => (await executeGlxOffice(session, 'office.inspect', { path: name })).data
+      currentVersion = async () => (await read()).binding.fileVersion
+      for (const locked of [true, false]) {
+        turn = 0
+        const project = { documentId, epoch, revision: session.revision }, binding = (await read()).binding
+        const started = await f.engine.start({ conversationId: 'project-' + locked, taskId: 'office-in-project-' + locked,
+          instruction: '核对表中人数。', documents: [{ ...project, writable: [{ kind: 'document' }] }], workspaceRoot: f.workspace,
+          permission: 'workspace', selection, fileContext: { openFiles: [], references: [], officeCard: {
+            ...binding, project, path, restrictToSelection: locked, selection: { format: 'xlsx', sheet: '人数', range: 'A1' },
+          } } })
+        const final = await f.engine.wait(started.runId)
+        expect(final.tools.map(t => t.result)).toMatchObject([
+          { kind: 'read' }, locked ? { kind: 'error', code: 'office-selection' } : { kind: 'read' }, { kind: 'read' }, { kind: 'read' },
+        ])
+        if (locked) expect(final.tools[2].call.input).toMatchObject({ onlySelection: true, expectedVersion: binding.fileVersion })
+        expect((await read()).inspection).toMatchObject({ sheets: [{ cells: expect.arrayContaining([
+          expect.objectContaining({ cell: 'A1', value: 18 }), expect.objectContaining({ cell: 'B1', value: locked ? 2 : 17 }),
+        ]) }] })
+      }
+    } finally { await closeTestDocuments(f.host) }
+  }, 30000)
   it('reads a pinned Excel cell from the human draft with the ordinary file.read tool and no change to the original', async () => {
     const requests: ModelRequest[] = []
     const target = { sheet: '预算', cell: 'B2' }

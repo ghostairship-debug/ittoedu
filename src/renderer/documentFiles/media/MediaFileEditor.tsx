@@ -2,6 +2,7 @@ import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle
 import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import { useImageTools, type GestureMode } from './ImageTools'
 import { MediaFileDraft } from './mediaFileDraft'
+import { bitmapPlacement, paintedBitmapRuns } from './bitmapPlacement'
 import { bindMediaRegion, mediaRegionTarget, type MediaRegionTarget } from './mediaRegionTarget'
 import { PdfPagePreview } from './PdfPagePreview'
 import { editorShortcut } from '../../../shared/editorShortcuts'
@@ -19,6 +20,15 @@ export interface MediaFileEditorProps {
   onSaved?(snapshot: MediaFileSnapshot): void
   /** The tab owner uses this to prevent silently closing unsaved media gestures. */
   onDirtyChange?(dirty: boolean): void
+  embedded?: {
+    block?: Parameters<typeof bitmapPlacement>[0]
+    beforeEdit(): Promise<boolean>
+    onUndo(): Promise<void>
+    onRedo(): Promise<void>
+    onSave(): Promise<unknown>
+    canUndo: boolean
+    canRedo: boolean
+  }
 }
 export interface MediaFileEditorHandle {
   flush(): Promise<boolean>
@@ -36,7 +46,7 @@ function rectBetween(a: MediaPoint, b: MediaPoint): MediaRectangle {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) }
 }
 
-export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditorProps>(function MediaFileEditor({ snapshot, port, onSaved, onDirtyChange }, ref) {
+export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditorProps>(function MediaFileEditor({ snapshot, port, onSaved, onDirtyChange, embedded }, ref) {
   const currentPort = useRef(port); currentPort.current = port
   const closeSuspended = useRef(false)
   const [closeInputSuspended, setCloseInputSuspended] = useState(false)
@@ -74,6 +84,8 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const [autoSave, setAutoSave] = useState(false)
   const saveLatest = useRef<() => Promise<boolean>>(async () => false)
   const content = state.preview.content
+  const placement = useMemo(() => embedded?.block && content.kind === 'image'
+    ? bitmapPlacement(embedded.block, content) : undefined, [embedded?.block, content])
   const lastPage = content.kind === 'pdf' ? content.pages.length - 1 : 0
   const currentPage = Math.min(page, Math.max(0, lastPage))
   const disabled = Boolean(state.busy) || !state.previewReady || !content.editable || content.kind === 'pdf' && !pdfReady
@@ -90,25 +102,34 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     setImageUrl(url)
     return () => URL.revokeObjectURL(url)
   }, [content])
-  const apply = (operation: MediaFileOperation) => { if (!closeSuspended.current) { setSavedMessage(''); void draft.apply(operation) } }
+  const apply = (operation: MediaFileOperation) => {
+    if (closeSuspended.current) return
+    const commit = () => {
+      if (!closeSuspended.current && editor.current && draft.read() === state) {
+        setSavedMessage(''); void draft.apply(operation)
+      }
+    }
+    if (embedded && !state.operations.length) void embedded.beforeEdit().then(ok => { if (ok) commit() })
+    else commit()
+  }
   useLayoutEffect(() => {
     const node = mediaPage.current
     if (!node || disabled || content.kind === 'glb' || activePointer !== null || closeInputSuspended) return
     const target: MediaRegionTarget = {
-      kind: content.kind, page: currentPage, autoSave,
+      kind: content.kind, page: currentPage, autoSave, embedded: !!embedded, unproject: placement?.unproject,
       current: () => node.isConnected && !node.closest('[hidden]') && mediaRegionTarget(node) === target
         && draft.read() === state && !closeSuspended.current && !gesture.current.length,
       apply: operation => {
-        if (!target.current() || (operation.type === 'image.mosaic-region'
+        if (!target.current() || (operation.type !== 'pdf.highlight-region'
           ? content.kind !== 'image' : content.kind !== 'pdf' || operation.page !== currentPage))
           throw new Error('当前文件、页面或草稿已变化，请重新框选。')
         apply(operation)
       },
     }
     return bindMediaRegion(node, target)
-  }, [draft, state, content.kind, currentPage, autoSave, disabled, activePointer, closeInputSuspended])
+  }, [draft, state, content.kind, currentPage, autoSave, disabled, activePointer, closeInputSuspended, placement])
   const imageTools = useImageTools(mode, setMode, color, disabled, apply)
-  const drawingLine = mode === 'ink' || mode === 'mosaic'
+  const drawingLine = mode === 'ink' || mode === 'mosaic' || mode === 'brighten'
   const clearGesture = useCallback(() => {
     if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current)
     gestureFrame.current = null; drawnPoints.current = 0
@@ -119,7 +140,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   // replace that draft before pointerup, even while the pointer is captured.
   useLayoutEffect(() => {
     if (gesture.current.length) clearGesture()
-  }, [state.operations, currentPage, mode, clearGesture])
+  }, [state.operations, currentPage, mode, clearGesture, placement])
   // Tabs stay mounted. Chromium can deliver a captured pointerup to a hidden
   // SVG with zero bounds, even if no further movement occurred on the image.
   useLayoutEffect(() => {
@@ -161,7 +182,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     if (!draft.read().operations.length) return true
     const saved = await draft.save()
     if (!saved) return false
-    setSavedMessage('已保存到原文件，并重新读取确认。'); onSaved?.(saved)
+    setSavedMessage(embedded ? '已应用到工程。' : '已保存到原文件，并重新读取确认。'); onSaved?.(saved)
     return true
   }
   const saveAs = async () => {
@@ -208,7 +229,10 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     },
   }))
   const pointAt = (event: Pick<PointerEvent, 'clientX' | 'clientY'>, bounds: DOMRect): MediaPoint => {
-    return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) }
+    const rect = placement && mediaPage.current ? mediaPage.current.getBoundingClientRect() : bounds
+    const point = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height }
+    const { x, y } = placement?.toImage(point) ?? point
+    return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
   }
   const finish = (event: PointerEvent<SVGSVGElement>) => {
     if (activePointer !== event.pointerId) return
@@ -217,6 +241,11 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     clearGesture()
     event.currentTarget.releasePointerCapture(event.pointerId)
     if (disabled || next.length < 2) return
+    if (mode === 'brighten' && content.kind === 'image') {
+      const rectangles = paintedBitmapRuns(next, imageTools.mosaic.strokeWidth, content, placement)
+      if (rectangles.length) apply({ type: 'image.adjust', rectangles, brightness: imageTools.brightness, contrast: 1, saturation: 1, hue: 0 })
+      return
+    }
     if (mode === 'mosaic' && content.kind === 'image') {
       apply({ type: 'image.mosaic', points: next, ...imageTools.mosaic })
       return
@@ -235,7 +264,10 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
   const dimensions = content.kind === 'image' ? content : content.kind === 'pdf' ? content.pages[currentPage] : undefined
-  const canvas = useDocumentCanvas(dimensions, !imageTools.draw || disabled, activePointer !== null)
+  const canvas = useDocumentCanvas(placement ?? dimensions, !imageTools.draw || disabled, activePointer !== null)
+  const undo = () => state.operations.length || !embedded ? draft.undo() : embedded.canUndo && embedded.onUndo()
+  const redo = () => state.redo.length || !embedded ? draft.redo()
+    : !state.operations.length && embedded.canRedo && embedded.onRedo()
   const status = state.busy === 'preview' ? '正在生成编辑预览…' : state.busy === 'reload' ? '正在重新读取…'
     : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}`
       : content.kind === 'pdf' ? `${content.pages.length} 页` : 'GLB 三维模型')
@@ -247,17 +279,22 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
       if (shortcut === 'undo' || shortcut === 'redo') {
         if (isEditorNativeHistoryEvent(event.nativeEvent)) return
         event.preventDefault()
-        void draft[shortcut]()
+        void (shortcut === 'undo' ? undo() : redo())
         return
       }
       if (isEditorTextInputEvent(event.nativeEvent)) return
-      if (event.key === 'Escape') { event.preventDefault(); clearGesture(); setMode('select'); return }
+      if (event.key === 'Escape') {
+        if (embedded && !hasGesture() && mode === 'select') return
+        event.preventDefault(); clearGesture(); setMode('select'); return
+      }
+      if (embedded && shortcut === 'save') { event.preventDefault(); void embedded.onSave(); return }
       if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
     }}>
     <div className={content.kind === 'glb' ? 'media-file-editor__model-bar' : 'media-file-editor__bars'}>
       <FitRow className="document-toolbar media-file-editor__toolbar" outerClassName="document-toolbar-shell" role="toolbar" aria-label="文件轻编辑">
-        <button type="button" aria-label="撤销" title="撤销" disabled={!state.operations.length || state.busy === 'save' || state.busy === 'reload'} onClick={() => void draft.undo()}><Undo2 size={16} /></button>
-        <button type="button" aria-label="重做" title="重做" disabled={!state.redo.length || Boolean(state.busy)} onClick={() => void draft.redo()}><Redo2 size={16} /></button>
+        <button type="button" aria-label="撤销" title="撤销" disabled={!state.operations.length && !embedded?.canUndo || state.busy === 'save' || state.busy === 'reload'} onClick={() => void undo()}><Undo2 size={16} /></button>
+        <button type="button" aria-label="重做" title="重做" disabled={!state.redo.length && (!embedded?.canRedo || !!state.operations.length) || Boolean(state.busy)} onClick={() => void redo()}><Redo2 size={16} /></button>
+        {embedded ? <button type="button" disabled={Boolean(state.busy)} onClick={() => void embedded.onSave()}>保存工程</button> : <>
         <span className="file-save-pair" onMouseDown={event => { if (pendingPosition.current) event.preventDefault() }}>
           <button type="button" disabled={(!state.operations.length && !typingPosition) || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
           {port.saveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
@@ -266,6 +303,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         <button type="button" aria-label="重新读取" title="重新读取" disabled={state.busy === 'save'} onClick={() => {
           if (!state.operations.length || window.confirm('放弃尚未保存的编辑，重新读取原文件？')) { void draft.reload(); setSavedMessage('') }
         }}><RefreshCw size={15} /></button>
+        </>}
         <span className="document-toolbar__divider" />
         <span role="status" className="media-file-editor__status">{status}</span>
         {content.kind !== 'glb' && canvas.controls}
@@ -298,7 +336,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     </div>
     {content.kind === 'image' && imageTools.controls}
     {content.kind !== 'glb' && <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
-      : '保存会写入原文件。仅未保存的编辑可撤销。'}
+      : embedded ? '返回时应用到当前工程。保存工程后写入文件。' : '保存会写入原文件。仅未保存的编辑可撤销。'}
       {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>}
     {state.error && <p role="alert" className="media-file-editor__error">{state.error} 当前草稿已保留。</p>}
     {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
@@ -307,7 +345,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     </Suspense> : <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}>
       <div ref={mediaPage} className="media-file-editor__page" style={{ width: canvas.width * canvas.scale, height: canvas.height * canvas.scale,
         left: canvas.left, top: canvas.top }}>
-        {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} />
+        <div style={placement?.frame ?? { display: 'contents' }}>
+        <div className="media-file-editor__original" style={placement?.raster ?? { display: 'contents' }}>
+        {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} style={placement?.appearance} />
           : <PdfPagePreview bytes={content.bytes} page={currentPage} onReady={setPdfReady} />}
         {content.kind === 'image' && imageTools.preview(pendingRect)}
         <svg className="media-file-editor__gesture" viewBox={drawingLine && content.kind === 'image'
@@ -328,10 +368,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
             } else gesture.current = [gesture.current[0]!, pointAt(event, bounds)]
             drawGesture()
           }} onPointerUp={finish} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}>
-          {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
-            strokeOpacity={mode === 'mosaic' ? .75 : 1} strokeWidth={(mode === 'mosaic' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
+          {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'brighten' ? '#fff' : mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
+            strokeOpacity={mode === 'brighten' ? .4 : mode === 'mosaic' ? .75 : 1} strokeWidth={(mode !== 'ink' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
             : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
         </svg>
+        </div>
+        </div>
       </div>
     </div>}
   </section>

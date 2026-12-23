@@ -15,6 +15,7 @@ export interface SessionAccess {
   runId?: string
   runLeaseId?: string
   operationId?: string
+  historyGroup?: string
   assertActive?(): void
   requestDigest?: string
   expectedRevision?: number
@@ -41,7 +42,7 @@ export function createGlxProjectSession(session: DocumentSession, access: Sessio
       check()
       const proposed = structuredClone(parseProject(data))
       const result = await session.executeGlx({ documentId, epoch,
-        actor: access.actor ?? 'agent', runId: access.runId, runLeaseId: access.runLeaseId,
+        actor: access.actor ?? 'agent', runId: access.runId, runLeaseId: access.runLeaseId, historyGroup: access.historyGroup,
         operationId: access.operationId ?? randomUUID(), requestDigest: access.requestDigest ?? documentDigest({ expectedRevision, next: proposed }),
       }, current => {
         check()

@@ -5,8 +5,105 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { active, filesFixture, openFile, save, withFiles } from './helpers/glxDesktopFiles'
 import { canvasFrame, hit, preview, writeCanvas } from './helpers/glxLiveCanvas'
 import { visit } from './helpers/glxStructureStory'
+import { deliver, offline } from './helpers/glxOfficeDesktop'
 
 test.use({ trace: 'off', video: 'off' })
+
+test('点亮后修改生效的外部花灯动画，冷开与离线都只在完成后跳转一次', async ({}, info) => {
+  test.setTimeout(150_000)
+  const files = filesFixture(info), file = join(files.workspace, '花灯.glx'), web = info.outputPath('花灯.html')
+  const html = `<!doctype html><html><head><meta charset="utf-8">
+    <style>body{margin:65px;font:22px sans-serif}button,#lamp{width:220px;height:92px;font:inherit}
+    .lit #lamp{animation:glow 1s both}@keyframes glow{from{opacity:.1}to{opacity:.3}}</style>
+    <link rel="stylesheet" href="styles/light.css"></head><body><button id="light">点亮</button>
+    <div id="lamp">花灯</div><output>等待点亮</output>
+    <script>
+    const lamp = document.querySelector('#lamp')
+    document.querySelector('#light').onclick = () => {
+      document.body.classList.add('lit')
+      setTimeout(() => document.querySelector('output').textContent = '计分完成', 80)
+    }
+    lamp.addEventListener('animationend', event => {
+      if (event.animationName !== 'glow') return
+      console.info('花灯到达 ' + event.elapsedTime)
+      window.reader.go('B', event)
+    })
+    </script></body></html>`
+  const css = `@media (min-width: 800px) {
+    .lit #lamp { animation: glow var(--pace) linear both }
+    .lit { --pace: /* 花灯 */ 3500ms }
+    @keyframes glow { from {opacity:.4} to {opacity:1} }
+  }`
+  await writeCanvas(file, [{ id: 'A', title: '花灯', source: html },
+    { id: 'B', title: '完成', source: '<!doctype html><meta charset="utf-8"><h1>已到达</h1>' }], [],
+    { 'styles/light.css': Buffer.from(css) })
+  const observe = (page: Page) => {
+    const events: string[] = []
+    page.on('console', e => { if (e.text().startsWith('花灯到达 ')) events.push(e.text()) })
+    return events
+  }
+  async function light(owner: Locator, seconds: string) {
+    await hit(owner, '#light')
+    await expect(owner.contentFrame().locator('output')).toHaveText('计分完成')
+    await expect(owner.contentFrame().locator('#lamp')).toHaveCSS('animation-duration', seconds)
+  }
+  await withFiles(files, async desktop => {
+    const { page } = desktop
+    const events = observe(page)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await openFile(desktop, file)
+    await preview(page)
+    await light(canvasFrame(page), '3.5s')
+    await preview(page, false)
+    const owner = canvasFrame(page)
+    await expect.poll(() => owner.contentFrame().locator('#lamp').evaluate(el => el.getAnimations()[0]?.playState)).toBe('paused')
+    // Hidden Electron can still route the first pointer to the old iframe
+    // after pause. Wait for the real editor outline before clicking once.
+    const pos = await point(owner, '#lamp')
+    await expect.poll(async () => {
+      await page.mouse.move(pos.x, pos.y)
+      return active(page).locator('.glx-inline-hover').isVisible()
+    }).toBe(true)
+    const panel = await select(page, '#lamp')
+    await panel.getByRole('button', { name: '动画时间轴' }).click()
+    const timeline = active(page).getByRole('region', { name: '动画时间轴' })
+    await expect(timeline).toContainText('styles/light.css')
+    const time = timeline.getByLabel('时长', { exact: true })
+    await expect(time).toHaveValue('3.5')
+    await timeline.getByRole('button', { name: '预演动画' }).click()
+    await expect(timeline.locator('output')).toHaveText('3.50 s', { timeout: 10_000 })
+    await expect(active(page)).toHaveAttribute('data-active-page', 'A')
+    expect(events).toEqual([])
+    await time.fill('5')
+    await change(page, () => time.press('Enter'))
+    await expect(time).toHaveValue('5')
+    await timeline.getByRole('button', { name: '关闭时间轴' }).click()
+    await save(page)
+  })
+  const saved = modelToProjectData(await readGlxModel(file)).files
+  expect(saved['styles/light.css']).toBe(css.replace('3500ms', '5000ms'))
+  expect(saved['A.html']).toBe(html)
+  async function play(page: Page, owner: Locator, destination: Locator) {
+    const events = observe(page)
+    await light(owner, '5s')
+    expect(events).toEqual([])
+    await expect(destination).toHaveText('已到达', { timeout: 12_000 })
+    expect(events).toEqual(['花灯到达 5'])
+  }
+  await withFiles({ ...files, profile: info.outputPath('cold') }, async desktop => {
+    const { page, app } = desktop
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await openFile(desktop, file)
+    await preview(page)
+    await play(page, canvasFrame(page), canvasFrame(page).contentFrame().locator('h1'))
+    await preview(page, false)
+    await deliver(page, app, web)
+  })
+  await offline(web, async page => {
+    const owner = page.locator('section[data-page]:not([hidden]) > iframe')
+    await play(page, owner, owner.contentFrame().locator('h1'))
+  })
+})
 
 async function sample(file: string) {
   const sheet = (id: string, title: string, content: string) => ({

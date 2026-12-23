@@ -1,10 +1,12 @@
 import type { GlxGesture, GlxTrigger } from './glxGesture'
 
 // All listeners are local to a single authored element. Generate only the gestures in use.
-export function nativeListeners(rules: GlxGesture[]) {
+export function nativeListeners(rules: GlxGesture[], legacyTiming = false) {
   const names = (kind: GlxTrigger['kind']) => rules.flatMap((rule, index) =>
     rule.trigger.kind === kind && rule.enabled !== false ? [kind + index] : [])
   const [click] = names('click'), [double] = names('dblclick'), [drag] = names('drag')
+  const timer = legacyTiming ? '' : 'clock.'
+  const cancelClick = timer + 'clearTimeout(pendingClick)'
   const stepped = click && rules[Number(click.slice(5))].branches.some(b => b.actions.some((a, i) => i && a.nextClick))
   const swipes = names('swipe'), drops = names('drop')
   const pointer = !!(swipes.length || drops.length || drag)
@@ -27,7 +29,7 @@ export function nativeListeners(rules: GlxGesture[]) {
   if (pointer) add('    let pointer, moved = false')
   add(`    window.addEventListener("glx.pagehide", () => {
       active = false
-      epoch++${stepped ? '\n      clicks = Promise.resolve()' : ''}${pointer ? '\n      resetPointer()' : ''}${click && double ? '\n      clearTimeout(pendingClick)' : ''}
+      epoch++${stepped ? '\n      clicks = Promise.resolve()' : ''}${pointer ? '\n      resetPointer()' : ''}${click && double ? '\n      ' + cancelClick : ''}
     })
     window.addEventListener("glx.pageshow", event => {
       active = true${names('enter').map(name => '\n      ' + call(name)).join('')}
@@ -50,12 +52,12 @@ export function nativeListeners(rules: GlxGesture[]) {
   const invoke = stepped ? 'enqueue(event)' : call(click)
   if (click) add(`    element.addEventListener("click", event => {
       if (${skip}${guard}) return
-      ${double ? `clearTimeout(pendingClick)
-      if (event.detail < 2) pendingClick = setTimeout(() => ${invoke}, 300)` : invoke}
+      ${double ? `${cancelClick}
+      if (event.detail < 2) pendingClick = ${timer}setTimeout(() => ${invoke}, 300)` : invoke}
     })`)
   if (double) add(`    element.addEventListener("dblclick", event => {
       if (${skip}${guard}) return
-      ${click ? 'clearTimeout(pendingClick)\n      ' : ''}${call(double)}
+      ${click ? cancelClick + '\n      ' : ''}${call(double)}
     })`)
   if (!pointer) return code.join('\n')
 
@@ -96,7 +98,7 @@ export function nativeListeners(rules: GlxGesture[]) {
       if (!moved && Math.hypot(point.dx, point.dy) < 6) return
       if (!moved) {
         moved = true
-        element.setPointerCapture?.(event.pointerId)${click && double ? '\n        clearTimeout(pendingClick)' : ''}
+        element.setPointerCapture?.(event.pointerId)${click && double ? '\n        ' + cancelClick : ''}
       }${move ? '\n      element.style.translate = point.dx + "px " + point.dy + "px"' : ''}${drag ? '\n      ' + call(drag, 'event, point') : ''}
     })
     window.addEventListener("pointerup", event => {

@@ -2,6 +2,7 @@ import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '
 import { glxGestureId, glxGestureSelector, writeGlxGesture,
   type GlxAction, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { gestureScripts } from '../../shared/html/v2/glxGestureSource'
+import { eventSites } from '../../core/v2/glxEventSource'
 import { assertGlxGestureAnimations, glxGestureAnimations } from '../../shared/html/v2/glxGestureMotion'
 import { gestureMotionCss } from './glxBehaviorMotion'
 import { elementAt, type EditorHit } from './glxSourceEditing'
@@ -57,6 +58,17 @@ export function gestureView(source: string, hit?: EditorHit) {
     if (entry) related.add(entry)
   })
   const scripts = gestureScripts(source)
+  const events = eventSites(source,elements,scripts).flatMap(site => {
+    const node = elements[site.slot]
+    const key = node && keyOf.get(node)
+    const pulse = site.inline && node?.attributes.onclick?.includes('this.dataset.jump') && node.attributes.onclick.includes('motion.finished.then(')
+    return key && site.event && !site.singleClick && !pulse ? [{ key, node, site }] : []
+  })
+  const responses = (selector?: string) => {
+    const item = available.get(selector || '')
+    return events.filter(({key,node}) => key === selector || !!item && !!node.address &&
+      node.address.from < item.start && item.start < node.address.to)
+  }
   const all = scripts.flatMap(script => script.rules ?? [])
   const custom = new Set(scripts.filter(script => !script.rules).map(script => script.selector))
   const choices = new Map<string,string[]>()
@@ -67,7 +79,7 @@ export function gestureView(source: string, hit?: EditorHit) {
       choices.set(entry.key,glxGestureAnimations(source,entry.key.startsWith('@') ? entry.start : entry.key))
     return choices.get(entry.key)!
   }
-  return { source, hit, tree, entries, available, keyFor, key, related, animations, all, custom }
+  return { source, hit, tree, entries, available, keyFor, key, related, animations, all, custom, responses }
 }
 export type GestureView = ReturnType<typeof gestureView>
 
@@ -96,6 +108,10 @@ function mapTargets(rule: GlxGesture, map: (selector: string) => string) {
 
 export type AnimationDraft = GlxAction & { preset?: '强调'|'显现' }
 export function writeGestureDraft(view: GestureView, draft: GlxGesture, previous?: GlxGesture, css:string[] = []) {
+  if ((!previous || previous.selector !== draft.selector || previous.trigger.kind !== draft.trigger.kind) &&
+    view.responses(draft.selector).some(e => e.site.event === draft.trigger.kind && !e.site.classTarget) &&
+    draft.branches.some(b => b.actions.some(a => ['page','camera','back','outlet'].includes(a.kind))))
+    throw new Error('这个触发已有程序去向，请直接修改原动作。')
   const rule = structuredClone(draft)
   const missing = new Map<string, number>()
   mapTargets(rule, key => {

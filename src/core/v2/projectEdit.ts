@@ -90,7 +90,7 @@ function setChapter(page: Page, path: string[]) {
 
 export { chapterOperations, type ChapterAction } from './chapterOperations'
 
-function sourceEditor({ files, bindings }: ProjectData) {
+export function sourceEditor({ files, bindings }: ProjectData) {
   const existing = new Map(Object.keys(files).map(path => [pathKey(path), path]))
   function create(path: string, value: string | Uint8Array) {
     assertSourcePath(path)

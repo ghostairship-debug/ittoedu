@@ -13,6 +13,12 @@ type Pending = { request: number; edits: FramePatch[]; next: Snapshot; attempted
 type Failure = { revision: number; url: string; reason: string; uncertain?: string }
 let sequence = 0
 
+// Only the actual, acknowledged source can supply offsets for a frozen visual reference.
+const editableFrames = new WeakMap<HTMLIFrameElement, Snapshot>()
+export function liveFrameSource(frame: HTMLIFrameElement) {
+  return editableFrames.get(frame)
+}
+
 /** A new URL authorizes the next load. Ordinary revisions never navigate an
  * active frame. Serialize patches against the last acknowledged projection. */
 export function GlxLiveFrame(props: Props) {
@@ -38,6 +44,12 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
   const play = active && playing && !failure && !syncing
   const editable = active && !playing && !stale && !syncing
+  useLayoutEffect(() => {
+    const current = frame.current
+    if (!current || !editable) return
+    editableFrames.set(current, applied)
+    return () => { editableFrames.delete(current) }
+  }, [editable, applied])
   useLayoutEffect(() => {
     if (play) started.current = true
     if (ready) frame.current?.contentWindow?.postMessage({ type: 'glx.edit.control', playing: play, editable }, '*')

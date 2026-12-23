@@ -104,3 +104,89 @@ it('auditions the selected placement in isolation and flags a shortened source w
     { op: 'block.update', blockId: 'intro', patch: { media: { ...media, playbackRate: 2 } } },
   ])
 }, 20000)
+
+it('previews an uncut source, references its interval and detaches only the edited subtitle in one write', async () => {
+  const project = await fixture(), block = project.canvas.blocks[0]
+  project.canvas.blocks.push({ ...block, id: 'second', name: '重播' })
+  const html = await renderGlxSource(project, path, { pageId: 'b', editing: true,
+    renderOffice: async () => '', mediaUrl: () => { throw Error('no external data') } })
+  const host = await build({ stdin: { contents: `
+    import { createRoot } from 'react-dom/client'
+    import { GlxMediaClip } from './src/renderer/glx/GlxMediaClip'
+    import { GlxAiDocument } from './src/renderer/glx/useGlxAiFocus'
+    import { workbenchSelection } from './src/renderer/workbench/SelectionContextController'
+    const project = window.project
+    project.files['motion.webm'] = new Uint8Array()
+    window.desktopAPI = { glx: async input => { if (input.blockId) throw Error('unexpected cropped player'); return window.source } }
+    window.writes = []
+    window.focused = () => workbenchSelection.getGlxFocus('doc')
+    const root = createRoot(document.querySelector('main'))
+    window.renderClip = (revision, text) => root.render(<GlxAiDocument.Provider value="doc">
+      <GlxMediaClip blockId="intro" project={text ? { ...project, files: { ...project.files, 'intro.vtt': text } } : project} active={true}
+        pageId="b" scope={{documentId:'doc',epoch:'e',baseRevision:revision}}
+        onWrite={async (...args) => window.writes.push(args)} onDirtyChange={() => {}} />
+    </GlxAiDocument.Provider>)
+    window.renderClip(3)
+  `, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory', write: false, bundle: true, platform: 'browser', jsx: 'automatic' })
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.setDefaultTimeout(5000)
+  await page.setContent('<main style="width:960px;height:620px"></main>')
+  await page.evaluate(data => Object.assign(window, data) && undefined, {
+    source: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), project: { ...project, files: { 'intro.vtt': project.files['intro.vtt'] } },
+  })
+  for (const file of host.outputFiles) {
+    if (file.path.endsWith('.css')) await page.addStyleTag({ content: file.text })
+    if (file.path.endsWith('.js')) await page.addScriptTag({ content: file.text })
+  }
+  const player = page.frameLocator('iframe').locator('video')
+  expect((await page.locator('iframe').boundingBox())!.height).toBeGreaterThan(300)
+  const current = () => player.evaluate((v: HTMLVideoElement) => v.currentTime)
+  await expect.poll(current).toBeCloseTo(.4, 2)
+  await page.getByLabel('原片播放头').press('Home')
+  await expect.poll(current).toBeCloseTo(0, 2)
+  await page.getByLabel('入点（秒）').fill('0.2')
+  await page.getByLabel('播放倍速').selectOption('2')
+  await page.getByRole('button', { name: '预览片段' }).click()
+  await expect.poll(current).toBeCloseTo(.9, 2)
+  expect(await player.evaluate((v: HTMLVideoElement) => v.paused && v.playbackRate)).toBe(2)
+  expect(await page.evaluate(() => Reflect.get(window, 'focused')())).toMatchObject({
+    kind: 'media', blockId: 'intro', sourcePath: path, range: expect.stringMatching(/0:00.200–0:00.900.*2 倍速.*开场.*仅含时间和文本/),
+  })
+  const raw = '<i>新的开场</i> &amp; &lt;题名&gt;'
+  await page.getByLabel('第 1 条字幕').fill(raw)
+  await page.getByRole('button', { name: '0:00.300 – 0:00.900' }).click()
+  await expect.poll(() => page.locator('.glx-clip-screen output').textContent()).toBe('新的开场 & <题名>')
+  expect(await page.evaluate(() => Reflect.get(window, 'focused')())).toMatchObject({
+    range: expect.stringContaining('新的开场 & <题名>'),
+  })
+  await page.getByLabel('字幕偏移（秒）').fill('0.1')
+  const apply = page.getByRole('button', { name: '应用到工程' })
+  await apply.click()
+  const prompt = page.getByRole('dialog', { name: '选择修改范围' })
+  await prompt.getByText('取消').click()
+  const writes = () => page.evaluate(() => Reflect.get(window, 'writes'))
+  expect(await writes()).toEqual([])
+  expect(await page.getByLabel('第 1 条字幕').inputValue()).toBe(raw)
+  await apply.click()
+  await prompt.getByRole('button', { name: '只改此处' }).click()
+  await expect.poll(writes).toEqual([[[{ path: 'intro-copy.vtt', after: 'WEBVTT\n\n00:00:00.400 --> 00:00:01.000\n' + raw + '\n' }], 3, [
+    { op: 'block.trim', blockId: 'intro', clip: { start: .2, end: .9 } },
+    { op: 'block.update', blockId: 'intro', patch: { media: { ...media, playbackRate: 2 }, captions: 'intro-copy.vtt' } },
+  ]]])
+  const next = 'WEBVTT\n\n00:00.100 --> 00:00.500\n更新文本\n'
+  await page.evaluate(text => Reflect.get(window, 'renderClip')(4, text + '\n00:00.500 --> 00:00.900\n第二句\n'), next)
+  const pending = page.getByLabel('第 2 条字幕')
+  await pending.fill('手改内容')
+  await page.evaluate(text => Reflect.get(window, 'renderClip')(5, text), next)
+  await page.getByRole('alert').waitFor()
+  expect(await pending.inputValue()).toBe('手改内容')
+  expect(await apply.isDisabled()).toBe(true)
+  await page.getByRole('button', { name: '放弃修改' }).click()
+  await pending.waitFor({ state: 'detached' })
+  expect(await writes()).toHaveLength(1)
+  expect(errors).toEqual([])
+}, 20000)

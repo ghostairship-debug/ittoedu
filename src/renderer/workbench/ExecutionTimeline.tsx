@@ -27,6 +27,7 @@ export interface ExecutionTimelineProps {
   searchEvents?(input: { query: string; after?: number; limit?: number }): Promise<ExecutionEventSearchPage>
   workspaceId?: string
   userMessages?: readonly ConversationMessage[]
+  messageReferences?(messageId: string): React.ReactNode
   /** A fresh object requests the newest position after an explicit, confirmed submission. */
   latestRequest?: { conversationId: string; submissionId: string }
   /** The assistant opens search from its conversation menu; standalone timelines own a local affordance. */
@@ -355,7 +356,7 @@ function useLayoutVersion(values: readonly unknown[]): object {
 function timelineItems(node: HTMLElement): HTMLElement[] {
   return [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].filter(item => item.closest('.execution-timeline') === node)
 }
-function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest,
+function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
@@ -554,7 +555,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     }}>读取更早记录（前面还有 {page.start} 条）</button>}
     {page.total === 0 && <p className="execution-timeline__empty">当前会话暂无消息</p>}
     {visibleEntries.map(entry => {
-      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}><p>{entry.message.text}</p></article>
+      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}>
+        <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}</article>
       if (entry.kind === 'item') return card(entry.item)
       return <article key={entry.key} className="execution-timeline__tool-group" data-execution-item={`${entry.runId}:${entry.firstItemId}`} aria-label="工具组">
         <details open={expanded.has(entry.key)} onToggle={event => { if (event.currentTarget.open !== expanded.has(entry.key)) toggle(entry.key, event.currentTarget.open) }}>

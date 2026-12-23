@@ -8,6 +8,8 @@ import { blockOnPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
+import { observeTextWriters, textWriterSetup } from '../../../shared/html/v2/glxTextWriter'
+import { prepareGesturePreview } from '../../../shared/html/v2/glxGesturePreview'
 import { glxMediaControlScript } from '../../../shared/html/v2/glxMediaControl'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { renderGlxImage } from '../../../shared/workbench/glxImageDisplay'
@@ -49,13 +51,20 @@ const officeIndex = `;(() => {
 /** Preview the current in-memory original, using the reader's exact source
  * graph. No temp files, delivery sidecars or authoring package URLs. */
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
-  const sources = new ReaderSources(project, options.mediaUrl, options.editing ? markTextOrigins : undefined)
+  const original = project.files[path]
+  const observed = options.editing && /\.html?$/i.test(path) && typeof original === 'string'
+    ? observeTextWriters(path, original, project.files) : undefined
+  const mark = observed ? (source: string) => observed.inline(markTextOrigins(source)) : options.editing ? markTextOrigins : undefined
+  const sources = new ReaderSources(observed ? { ...project, files: observed.files } : project, options.mediaUrl, mark)
   const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
   const clickable = !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger
   const html = /\.html?$/i.test(path)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
-    if (html) content = sources.text(path)
+    if (html) {
+      content = sources.text(path)
+      if (options.editing) content = prepareGesturePreview(content)
+    }
     else if (/\.(?:txt|md|markdown)$/i.test(path)) content = await renderTextOriginal(sources.text(path), path)
     else {
       const bytes = project.files[path]
@@ -67,7 +76,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     }, path), path) : ''
     const nested = clickable && content.includes('srcdoc=')
-    const setup = await minify(workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : '') +
+    const setup = await minify((observed ? textWriterSetup : '') + workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
       (clickable && !html ? previewPlacement(false, nested) : ''))
     return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,

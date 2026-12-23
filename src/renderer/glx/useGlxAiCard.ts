@@ -30,12 +30,13 @@ export function glxInlinePoint(root: HTMLElement | null, picked: GlxInlineHit) {
     visible(node) && node.closest<HTMLElement>('.glx-surface-block')?.dataset.blockId === picked.blockId)
   if (!page?.dataset.pageId || !outline) return
   const box = outline.getBoundingClientRect()
-  const local = surfaceLocalPoint(page, { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 })
+  const spot = picked.spot ?? { x: .5, y: .5 }
+  const local = surfaceLocalPoint(page, { clientX: box.left + box.width * spot.x, clientY: box.top + box.height * spot.y })
   const { text, latex, imageIndex } = picked.hit
   const details = text?.trim() || latex || (imageIndex !== undefined ? `图片 ${imageIndex + 1}` : '')
   return { surfaceId: page.dataset.pageId, revision: picked.revision,
     x: Math.round(local.x * page.offsetWidth), y: Math.round(local.y * page.offsetHeight),
-    rendered: [picked.path, details].filter(Boolean).join(' · ').slice(0, 512) }
+    rendered: (picked.hint ?? [picked.path, details].filter(Boolean).join(' · ')).slice(0, 512) }
 }
 function measure(page: HTMLElement, targets: readonly ExecutionSelectionTarget[]) {
   const blocks = [...page.querySelectorAll<HTMLElement>('.glx-surface-block[data-block-id]')]

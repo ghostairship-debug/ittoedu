@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { join } from 'node:path'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { legacyGestureScript } from '../fixtures/glxGestureLegacy'
 import { action, active, bar, filesFixture, save, withFiles } from './helpers/glxDesktopFiles'
 import { openLiveCanvas, writeCanvas } from './helpers/glxLiveCanvas'
 import { deliver, offline } from './helpers/glxOfficeDesktop'
@@ -79,7 +82,18 @@ async function center(frame: Locator, selector: string) {
 
 async function click(frame: Locator, selector: string) {
   const point = await center(frame, selector)
+  // Hidden Electron can still route a pointer to the outer iframe after
+  // inert clears. Wait for the actual child to receive hover before the one click.
+  if (await frame.evaluate(el => !!el.closest('.glx-surface[data-preview=true]'))) {
+    const item = frame.contentFrame().locator(selector)
+    await expect.poll(async () => {
+      await frame.page().mouse.move(point.x, point.y)
+      return item.evaluate(el => el.matches(':hover'))
+    }).toBe(true)
+  }
+  const begin = Date.now()
   await frame.page().mouse.click(point.x, point.y)
+  return begin
 }
 
 async function drop(frame: Locator, target: string) {
@@ -174,8 +188,7 @@ async function exercise(page: Page, frame: typeof surface) {
     events.length = 0
   }
   await watch()
-  const begin = Date.now()
-  await click(start, '#poster')
+  const begin = await click(start, '#poster')
   await expect(frame(page, 'north')).toBeVisible()
   expect(Date.now() - begin).toBeGreaterThanOrEqual(750)
   await arrive('north', true)
@@ -238,4 +251,139 @@ test('从真实图片加动效并改源码，冷开后两处出口和拖放在�
     await expect(page.locator('nav, button, details')).toHaveCount(0)
     await exercise(page, reader)
   })
+})
+
+// Start with one pre-pause script. The second click rule is made in the panel,
+// then edited as normal JavaScript and retargeted in the panel again.
+test('手势旧稿与新稿共存，格式化和手工计分后仍能改目标、冷开和离线执行', async ({}, info) => {
+  test.setTimeout(140_000)
+  const files = filesFixture(info), name = '同页两条手势.glx'
+  const file = join(files.workspace, name), web = info.outputPath('两条手势.html')
+  await writeCanvas(file, [
+    { id: 'home', title: '入口', source: '<!doctype html><meta charset="utf-8"><style>button{margin:70px;width:220px;height:90px}</style>' +
+      '<body><button id="卡片">旧卡片</button><button id="new">新卡片</button>' + legacyGestureScript + '</body>' },
+    { id: 'next', title: '北河', source: destination('北河') },
+    { id: 'south', title: '南河', source: destination('南河') },
+  ])
+  const choose = async (page: Page, selector: string) => {
+    await click(surface(page, 'home'), selector)
+    const form = panel(page).getByRole('region', { name: '手势与条件' })
+    const open = form.getByRole('button', { name: /手势与条件/ })
+    await expect(open).toBeVisible()
+    if (await open.getAttribute('aria-expanded') !== 'true') await open.click()
+    return form
+  }
+  await withFiles(files, async desktop => {
+    const { page } = desktop
+    await openLiveCanvas(desktop, files.workspace, name)
+    const form = await choose(page, '#new')
+    await form.getByLabel('添加触发').selectOption('click')
+    await form.getByLabel('目标页', { exact: true }).selectOption('next')
+    await change(page, () => form.getByRole('button', { name: '应用手势' }).click())
+    await action(page, '编辑本页').click()
+    const editor = page.getByRole('region', { name: '原件编辑' })
+    const code = editor.getByLabel('原件源码')
+    const input = await code.inputValue()
+    expect(input).toContain('guoling.previewClock')
+    const start = input.indexOf('const element = document.querySelector("#new")')
+    expect(start).toBeGreaterThan(0)
+    const formatted = input.slice(0, start) + input.slice(start)
+      .replace('const element =', 'const element /* 新卡片 */ =\n  ')
+      .replace('await Promise.all([', 'console.info("A3-记分");\n        await Promise.all([')
+      .replace('go("next", event)', "go(\n   /* 目的地 */ 'next', event)")
+    await code.fill(formatted)
+    await editor.getByRole('button', { name: '返回画布' }).click()
+    await expect(editor).toHaveCount(0)
+    const again = await choose(page, '#new')
+    const target = again.getByLabel('目标页', { exact: true })
+    await expect(target).toHaveValue('next')
+    await target.selectOption('south')
+    await change(page, () => again.getByRole('button', { name: '应用手势' }).click())
+    await save(page)
+  })
+  const saved = modelToProjectData(await readGlxModel(file)).files['home.html']
+  expect(saved).toContain('/* 目的地 */ "south"')
+  expect(saved).toContain('console.info("A3-记分")')
+  const play = async (page: Page, frame: typeof surface) => {
+    let tally = 0
+    page.on('console', msg => { if (msg.text() === 'A3-记分') tally++ })
+    await click(frame(page, 'home'), '#卡片')
+    await expect(frame(page, 'next').contentFrame().locator('h1')).toHaveText('北河')
+    expect(tally).toBe(0)
+    await click(frame(page, 'next'), 'button')
+    await click(frame(page, 'home'), '#new')
+    await expect(frame(page, 'south').contentFrame().locator('h1')).toHaveText('南河')
+    await expect.poll(() => tally).toBe(1)
+  }
+  await withFiles({ ...files, profile: info.outputPath('reopen') }, async desktop => {
+    const { page, app } = desktop
+    await openLiveCanvas(desktop, files.workspace, name)
+    await expect((await choose(page, '#卡片')).getByLabel('目标页', { exact: true })).toHaveValue('next')
+    await expect((await choose(page, '#new')).getByLabel('目标页', { exact: true })).toHaveValue('south')
+    await bar(page).getByRole('button', { name: /^(试运行|继续运行)$/ }).click()
+    await expect(active(page)).toHaveAttribute('data-preview', 'true')
+    await play(page, surface)
+    await action(page, '返回编辑').click()
+    await deliver(page, app, web)
+  })
+  await offline(web, page => play(page, reader))
+})
+
+test('D1 编排树只改委托的计分分支，冷开和断网读者每次点按只计一次', async ({}, info) => {
+  test.setTimeout(180_000)
+  const files = filesFixture(info), name = '委托投票.glx'
+  const file = join(files.workspace, name), web = info.outputPath('委托投票.html')
+  const source = `<!doctype html><meta charset="utf-8"><style>button {margin:80px;padding:36px}</style>
+    <main id="choices"><button id="vote" aria-label="投票"><span>确认选择</span></button></main>
+    <script>let score = 0
+    document.querySelector('#choices').addEventListener('click', event => {
+      if (!event.target.closest('#vote')) return
+      score++
+      console.info('D1-计分', score)
+      if (score >= 1) window.reader.go(/* 达标 */ 'north')
+      else window.reader.go('retry')
+    })</script>`
+  await writeCanvas(file, [
+    { id:'home', title:'入口', source },
+    { id:'north', title:'北河', source:destination('北河') },
+    { id:'south', title:'南河', source:destination('南河') },
+    { id:'retry', title:'重试', source:destination('重试') },
+  ])
+  await withFiles(files, async desktop => {
+    const { page } = desktop
+    await openLiveCanvas(desktop, files.workspace, name)
+    await page.getByRole('button', { name:'编排树', exact:true }).click()
+    const graph = page.locator('.glx-flow')
+    const line = graph.locator('.glx-flow-route[data-from="home"][data-to="north"]')
+    await line.locator('.glx-flow-trigger').click()
+    await expect(line.locator('[data-end="from"]')).toHaveAttribute('data-handle','false')
+    await expect(line.locator('[data-end="to"]')).toHaveAttribute('data-handle','true')
+    await expect(graph.getByRole('button', { name:'删除连接' })).toHaveCount(0)
+    await expect(graph.getByLabel('触发对象').locator('option:checked')).toHaveText('投票')
+    await expect(graph.getByLabel('条件阈值')).toHaveValue('1')
+    await graph.getByLabel('目标页', { exact:true }).selectOption('south')
+    await change(page, () => graph.getByRole('button', { name:'应用修改' }).click())
+    await expect(graph.locator('.glx-flow-route[data-from="home"][data-to="south"]')).toHaveCount(1)
+    await graph.getByRole('button', { name:'返回画布', exact:true }).click()
+    await save(page)
+  })
+  const saved = modelToProjectData(await readGlxModel(file)).files['home.html']
+  expect(saved).toBe(source.replace("'north'", '"south"'))
+  const play = async (page: Page, frame: typeof surface) => {
+    const scores: string[] = []
+    page.on('console', message => { if (message.text().startsWith('D1-计分')) scores.push(message.text()) })
+    await click(frame(page,'home'), '#vote span')
+    await expect(frame(page,'south').contentFrame().locator('h1')).toHaveText('南河')
+    expect(scores).toEqual(['D1-计分 1'])
+  }
+  await withFiles({ ...files, profile:info.outputPath('reopen-vote') }, async desktop => {
+    const { page, app } = desktop
+    await openLiveCanvas(desktop, files.workspace, name)
+    await bar(page).getByRole('button', { name:/^(试运行|继续运行)$/ }).click()
+    await expect(active(page)).toHaveAttribute('data-preview','true')
+    await play(page, surface)
+    await action(page, '返回编辑').click()
+    await deliver(page, app, web)
+  })
+  await offline(web, page => play(page,reader))
 })

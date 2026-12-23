@@ -23,9 +23,9 @@ export function pathEffect(name: string, d: string) {
 
 // A style-level path drives offset-distance keyframes. A path in keyframes
 // is scoped to the effect itself. Keep edits with the existing owner.
-export function motionCurve(source: string, def: Definition, style: Declaration | undefined,
-  writeFrames: (edits: Replacement[], scope: 'one' | 'all') => string,
-  writeStyle: (d: string, scope: 'one' | 'all') => string): GlxMotionTrack['curve'] {
+export function motionCurve<Result>(source: string, def: Definition, style: Declaration | undefined,
+  writeFrames: (edits: Replacement[], scope: 'one' | 'all') => Result,
+  writeStyle: (d: string, scope: 'one' | 'all') => Result): GlxMotionTrack<Result>['curve'] {
   const keyed = def.stops.filter(s => s.fields.has('offset-path'))
   if (keyed.length) {
     const d = pathData(keyed[0].values['offset-path'])

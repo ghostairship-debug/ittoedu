@@ -5,6 +5,18 @@ import { alignVtt, loadCurrentClip, saveCurrentClip, trimClip } from './storyboa
 type Draft = Parameters<typeof saveCurrentClip>[1]
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+export function ClipRange({ start, end, update, preview }: {
+  start: number; end?: number; update(start: number, end?: number): void; preview(): void
+}) {
+  return <div className="studio-row">
+    <label>入点（秒）<input type="number" min={0} step="0.001" value={start}
+      onChange={event => update(Number(event.target.value), end)}/></label>
+    <label>出点（秒）<input type="number" min={0} step="0.001" value={end ?? ''} placeholder="原片结尾"
+      onChange={event => update(start, event.target.value === '' ? undefined : Number(event.target.value))}/></label>
+    <button type="button" onClick={preview}>预览片段</button>
+  </div>
+}
+
 /** Non-destructive in/out points and source-clock captions. The workspace
  * retains one editable cut independently of the multi-shot storyboard. */
 export function StudioClip({ workspaceId, close }: { workspaceId: string; close(): void }) {
@@ -105,18 +117,14 @@ export function StudioClip({ workspaceId, close }: { workspaceId: string; close(
           }} />}
         <output>{clock >= draft.trimStart && clock < draft.trimEnd &&
           cues.filter(cue => cue.start <= time && time < cue.end).map(cue => cue.text).join('\n')}</output>
-        <div className="studio-row">
-          <label>入点（秒）<input type="number" min={0} step="0.001" value={draft.trimStart}
-            onChange={event => edit({ ...draft, trimStart: Number(event.target.value) })}/></label>
-          <label>出点（秒）<input type="number" min={0} step="0.001" value={draft.trimEnd}
-            onChange={event => edit({ ...draft, trimEnd: Number(event.target.value) })}/></label>
-          <button type="button" onClick={() => void run(async () => {
+        <ClipRange start={draft.trimStart} end={draft.trimEnd}
+          update={(trimStart, end) => edit({ ...draft, trimStart, trimEnd: end ?? draft.duration })}
+          preview={() => void run(async () => {
             trimClip(draft)
             const video = player.current!
             video.currentTime = draft.trimStart
             await video.play()
-          })}>预览片段</button>
-        </div>
+          })} />
         <label>WebVTT 字幕<input key={url} type="file" accept=".vtt,text/vtt" onChange={event => {
           const file = event.target.files?.[0]
           if (file) void run(async () => {

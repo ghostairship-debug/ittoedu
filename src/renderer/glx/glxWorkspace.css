@@ -1,3 +1,15 @@
+.glx-shared-edit {
+  width: min(420px, 90vw);
+  padding: 22px;
+  border: 1px solid #d9e2de;
+  border-radius: 12px;
+  color: #233b36;
+  box-shadow: 0 10px 34px #192e342b;
+}
+.glx-shared-edit::backdrop { background: #16272c47; }
+.glx-shared-edit p { line-height: 1.6; margin: 8px 0 18px; }
+.glx-shared-edit > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.glx-shared-edit button { padding: 6px 12px; }
 .workspace-host-error {
   position: fixed;
   z-index: 5000;

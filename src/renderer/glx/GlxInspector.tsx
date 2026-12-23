@@ -305,6 +305,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         {/\.svg$/i.test(single.path) && <button type="button" disabled={readOnly} onClick={() => onOpen(single.path, undefined, single.id)}>
           <FilePenLine size={14} />编辑图形</button>}
         {isGlxMedia(project, single.path) && <>
+        <button type="button" disabled={readOnly} onClick={() => onOpen(single.path, undefined, single.id)}>
+          <FilePenLine size={14} />编辑片段与字幕</button>
         <form key={reset + single.id + JSON.stringify(single.clip)} inert={readOnly}
           {...bindBlock(single, 'clip')} aria-label="播放片段">
           <div className="glx-inspector__actions">

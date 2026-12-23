@@ -405,7 +405,7 @@ export function parseProject(input: unknown): ProjectData {
   for (const { from, to } of bindings.links) {
     from.path = file(from.path)
     to.path = file(to.path)
-    if ((to.prefix || to.suffix) && !/\.(?:html?|svg|json)$/i.test(to.path)) throw new Error('前后缀仅适用于网页、SVG 和 JSON 字段')
+    if ((to.prefix || to.suffix) && !/\.(?:html?|svg|json|[cm]?js)$/i.test(to.path)) throw new Error('前后缀仅适用于网页、SVG、JSON 和脚本记录字段')
     if (/\.xlsx$/i.test(from.path) && directCell(from.field) && (!from.sheet || from.offset))
       throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')
     if (from.wordTarget && (!/\.docx$/i.test(from.path) || from.wordTarget.kind === 'field' && from.wordTarget.id !== from.field))

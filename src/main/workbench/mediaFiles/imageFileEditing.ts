@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { mosaicPatch, placeImage } from './imageComposites'
 import { getImageDecoder } from '../imageDecoder'
+import { imageDerivativeTraits } from '../../../shared/imageDerivative'
 import type { MediaFileContent, MediaFileOperation, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 
 const formats: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
@@ -13,7 +14,9 @@ export async function inspectImageFile(bytes: Uint8Array): Promise<Extract<Media
   const format = metadata.format === 'heif' && metadata.compression === 'av1' ? 'avif' : metadata.format
   const mimeType = format && formats[format]
   if (!mimeType || !metadata.width || !metadata.height) throw new Error('当前图片格式无法查看')
-  const animated = (metadata.pages ?? 1) > 1
+  // Some decoders expose only the first frame of animated PNGs.
+  const animated = (metadata.pages ?? 1) > 1 ||
+    (format === 'png' || format === 'webp') && imageDerivativeTraits(bytes, mimeType).animated
   const editable = !animated && editableFormats.has(format!)
   return { kind: 'image', bytes, mimeType, width: metadata.autoOrient.width, height: animated ? metadata.pageHeight ?? metadata.height : metadata.autoOrient.height,
     editable, ...(!editable ? { editReason: animated ? '此图片包含多帧，目前仅查看；编辑不会把动画静默变成静态图。' : '此图片目前支持查看，原格式编辑尚未接入。' } : {}) }
@@ -62,6 +65,27 @@ export class ImageFileEditSession {
       else if (operation.type === 'image.adjust') {
         const { brightness, saturation, hue, contrast } = operation
         pipeline = pipeline.modulate({ brightness, saturation, hue }).linear(contrast, 128 * (1 - contrast))
+        if (operation.rectangles) {
+          // Copy RGB only within the painted runs. Alpha compositing a filtered
+          // copy on top of a translucent original would also change its alpha.
+          const [base, adjusted] = await Promise.all([
+            sharp(working).ensureAlpha().raw().toBuffer(), pipeline.ensureAlpha().raw().toBuffer(),
+          ])
+          for (const rectangle of operation.rectangles) {
+            const left = Math.max(0, Math.ceil(rectangle.x * width - .5))
+            const right = Math.min(width, Math.ceil((rectangle.x + rectangle.width) * width - .5))
+            const top = Math.max(0, Math.ceil(rectangle.y * height - .5))
+            const bottom = Math.min(height, Math.ceil((rectangle.y + rectangle.height) * height - .5))
+            for (let y = top; y < bottom; y++) {
+              for (let i = 4 * (y * width + left); i < 4 * (y * width + right); i += 4) {
+                base[i] = adjusted[i]!
+                base[i + 1] = adjusted[i + 1]!
+                base[i + 2] = adjusted[i + 2]!
+              }
+            }
+          }
+          pipeline = sharp(base, { raw: { width, height, channels: 4 } })
+        }
       } else if (operation.type === 'image.expand') {
         const { top, bottom, left, right, fill, color } = operation
         if ((width + left + right) * (height + top + bottom) > 64_000_000) throw new Error('扩边后图片超过 6400 万像素，请缩小边距。')

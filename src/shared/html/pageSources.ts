@@ -1,5 +1,7 @@
 import type { DocumentResources } from '../workbench/document'
 import { moduleImportReferences } from '../runtime/moduleImportReferences'
+import { sourceImports } from './modules/sourceSyntax'
+import { moduleSourceNames } from './modules/modulePath'
 import { scanHtmlSource } from './htmlSourceScanner'
 
 export type PageSource = { path: string; text: string; script: boolean }
@@ -23,22 +25,32 @@ export function referencedSources(html: string, entry: string, read: (path: stri
     if (!/\b(?:import|export)\b/.test(code)) return
     try {
       for (const { reference } of moduleImportReferences(code)) {
-        if (reference?.startsWith('./') || reference?.startsWith('../')) include(reference, base, true)
+        if (reference?.startsWith('./') || reference?.startsWith('../')) include(reference, base, true, true)
         else complete = false
       }
-    } catch { complete = false }
+    } catch {
+      // The JS scanner does not parse JSX and TypeScript. Follow their
+      // statically imported local originals without claiming a complete graph.
+      complete = false
+      if (/\.(?:[jt]sx|[cm]?ts)$/i.test(new URL(base).pathname))
+        for (const request of sourceImports(code) ?? []) if (/^\.{1,2}\//.test(request)) include(request, base, true, true)
+    }
   }
-  function include(reference: string, base: string, script: boolean) {
+  function include(reference: string, base: string, script: boolean, imported = false) {
     try {
       const url = new URL(reference, base)
       if (!url.href.startsWith(root)) { complete = false; return }
-      const path = decodeURIComponent(url.pathname.slice('/content/'.length))
-      if (files.has(path)) return
-      const text = read(path)
-      if (text === undefined) { complete = false; return }
-      files.set(path, { path, text, script })
-      if (script) imports(text, url.href)
-      else if (/@import\b/i.test(text)) complete = false
+      const name = decodeURIComponent(url.pathname.slice('/content/'.length))
+      for (const path of imported ? moduleSourceNames(name) : [name]) {
+        if (files.has(path)) return
+        const text = read(path)
+        if (text === undefined) continue
+        files.set(path, { path, text, script })
+        if (script) imports(text, root + path.split('/').map(encodeURIComponent).join('/'))
+        else if (/@import\b/i.test(text)) complete = false
+        return
+      }
+      complete = false
     } catch { complete = false }
   }
   const { tokens } = scanHtmlSource(html)

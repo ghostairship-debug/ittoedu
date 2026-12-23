@@ -8,6 +8,20 @@ import { blocksForPage, id as validName, parseProject, type ProjectData } from '
 type Size = { width: number; height: number }
 type Point = { x: number; y: number }
 
+/** Backgrounds and files referencing the original are affected by overwriting
+ * it too. A text match is a possible use, never a target for rewriting. */
+export function glxImageUsage(project: ProjectData, path: string) {
+  const direct = project.canvas.blocks.filter(block => block.path === path)
+  const file = path.split('/').pop()!, encoded = encodeURIComponent(file)
+  let indirect = Number(project.deck.background?.image === path)
+  for (const page of project.deck.pages)
+    indirect += Number(page.path === path) + Number(page.background?.image === path)
+  for (const [name, source] of Object.entries(project.files)) {
+    if (name !== path && typeof source === 'string' && (source.includes(file) || source.includes(encoded))) indirect++
+  }
+  return { count: direct.length + indirect, indirect, locked: direct.some(item => item.locked) }
+}
+
 export function suggestedImageFrame(page: Size, image: Size, point?: Point): ImageInsertionFrame {
   const scale = Math.min(Math.min(480, page.width) / image.width, Math.min(320, page.height) / image.height, 1)
   const width = Math.min(page.width, Math.max(1, Math.round(image.width * scale)))
@@ -62,7 +76,7 @@ export function prepareGlxImage(
 }
 
 export function prepareGlxImageDisplay(
-  model: DocumentModel, target: { pageId: string; blockId: string }, change: Exclude<GlxImageChange, { kind: 'replace' }>,
+  model: DocumentModel, target: { pageId: string; blockId: string }, change: Extract<GlxImageChange, { kind: 'display' | 'crop' }>,
 ) {
   const data = modelToProjectData(model)
   const block = editableImage(data, target.pageId, target.blockId)
@@ -105,5 +119,23 @@ export function prepareGlxImageDisplay(
     if (next.flipY !== y) [edges.top, edges.bottom] = [edges.bottom, edges.top]
     block.image = { ...next, crop: edges }
   }
+  return projectDataToGlxModel(parseProject(data), model)
+}
+
+/** An edited bitmap stays in its original format and location unless the author
+ * explicitly splits this placement. Write both changes in one project edit. */
+export function prepareGlxBitmap(model: DocumentModel, pageId: string, blockId: string, all: boolean,
+  bytes: Uint8Array, copyId: string) {
+  const data = modelToProjectData(model)
+  const block = editableImage(data, pageId, blockId)
+  if (!(data.files[block.path] instanceof Uint8Array)) throw new Error('当前图片不是位图。')
+  if (all && data.canvas.blocks.some(other => other.path === block.path && other.locked))
+    throw new Error('共享图片有锁定的放置，请仅修改此处。')
+  if (!all) {
+    const path = 'files/' + copyId + block.path.slice(block.path.lastIndexOf('.'))
+    if (Object.hasOwn(data.files, path)) throw new Error('图片副本已存在。')
+    block.path = path
+  }
+  data.files[block.path] = bytes
   return projectDataToGlxModel(parseProject(data), model)
 }

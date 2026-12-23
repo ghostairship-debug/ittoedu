@@ -3,7 +3,7 @@ import { isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { glxGestureSelector, writeGlxGesture, type GlxAction, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { flowElements, type GestureSite, type OriginalSite } from '../../core/v2/glxFlowHtml'
-import type { FlowEdit, FlowGraph, FlowResult, FlowSource } from './glxFlowSource'
+import type { FlowEdge, FlowEdit, FlowGraph, FlowResult, FlowSource } from './glxFlowSource'
 import type { Operations } from './glxPageOperations'
 
 export function placementTriggers(path: string) {
@@ -14,6 +14,7 @@ export function placementTriggers(path: string) {
 
 function attributes(source: string, site: OriginalSite, page: string, camera?: string) {
   const patch = site.patch(page)
+  if (camera && patch.href) { patch.href = '#'; patch['data-jump'] = page }
   if (camera) patch['data-camera'] = camera
   const result = applyHtmlSourceEdit(source, { type: 'attributes', target: site.node.address!, patch })
   if (!result.ok) throw new Error(result.message)
@@ -55,6 +56,12 @@ function trigger(value: string, edit: FlowEdit, previous: GlxTrigger | undefined
   }
 }
 
+export function existingResponse(edges: FlowEdge[], source: FlowSource, kind: string, except?: string) {
+  if (['event', 'time', 'drop', 'animationend'].includes(kind)) return
+  return edges.find(e => e.id !== except && e.trigger === kind &&
+    (e.sourceId === source.id || source.parents?.includes(e.sourceId)))
+}
+
 // A graph edit prepares the same original and project operations as a local
 // gesture edit. Nothing is published until the desktop transaction succeeds.
 export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit): FlowResult {
@@ -67,6 +74,7 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
   const from = sources.find(s => s.id === sourceId)
   const moved = !!edge && sourceId !== edge.sourceId
   const remove = !!edit.remove
+  if (remove && edge && !edge.canRemove) throw new Error('请在原件中调整组合动作。')
   if (moved && !edge.canMove || edit.copy && !edge?.canCopy) throw new Error('请在原件中调整组合动作。')
   if (edit.copy && !moved) throw new Error('请选择复制到的另一个对象。')
   if (remove && !edge || !remove && !route?.jump && (!from || from.from !== edit.from)) throw new Error('请重新选择触发对象。')
@@ -136,8 +144,14 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
     }
     const site = route?.site
     const kind = edit.trigger ?? carried ?? 'click'
-    if (other.some(e => e.trigger === kind) && (!edge || moved || changedTrigger) && !['event', 'time', 'drop', 'animationend'].includes(kind))
+    if ((!edge || moved || changedTrigger) && (source.computed?.includes(kind) || existingResponse(edges, source, kind, edge?.id)))
       throw new Error('这个触发已有动作，请编辑已有连线或在互动中添加分支。')
+    if (route?.program?.write) {
+      if (edge?.program === 'camera' && !cameraId) throw new Error('请选择目标镜头。')
+      const target = !changedTarget || cameraId && cameraId === edge?.cameraId ? undefined : cameraId || pageId
+      drafts.set(path, route.program.write({ target, threshold: edit.threshold, waitMs: edit.waitMs }))
+      return
+    }
     if (route?.original && !moved && kind === 'click' && !back && !disabled && (!cameraId || !route.original.node.attributes.onclick)) {
       drafts.set(path, attributes(original(path), route.original, pageId!, cameraId))
       return

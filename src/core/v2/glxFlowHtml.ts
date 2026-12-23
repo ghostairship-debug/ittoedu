@@ -1,8 +1,11 @@
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
-import { property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
+import { eventSites, type EventSite } from './glxEventSource'
 import { glxGestureId, type GlxGesture } from '../../shared/html/v2/glxGesture'
 import { gestureScripts } from '../../shared/html/v2/glxGestureSource'
+import { htmlOwner, localReference } from './glxDeliveryFiles'
+import { pathKey } from './projectPaths'
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 
 export type GestureSite = { gesture: GlxGesture; branch: number; index: number }
 export type OriginalSite = {
@@ -14,10 +17,10 @@ export type Route = {
   trigger: string; to?: string; cameraId?: string; stateId?: string; back?: boolean; disabled?: boolean
   relative?: number; jump?: boolean; restart?: boolean; outlet?: string
   target?: string; seconds?: number; name?: string; dropBlockId?: string
-  original?: OriginalSite; site?: GestureSite; issue?: string; inactive?: boolean
+  original?: OriginalSite; site?: GestureSite; program?: EventSite; issue?: string; inactive?: boolean
 }
 export type FlowItem = {
-  label: string; slot: number; start?: number; selector?: string; tag?: string; routes: Route[]
+  label: string; slot: number; start?: number; end?: number; selector?: string; tag?: string; routes: Route[]; computed?: string[]
 }
 const media = ['audio', 'video']
 const visible = ['a', 'button', 'img', 'input', 'textarea', 'select', 'canvas', 'svg', 'picture', ...media]
@@ -69,26 +72,13 @@ function triggerOf(event?: string) {
   return event ?? 'program'
 }
 
-// Only static reader calls are evidence. A local variable called reader, a
-// comment or a data record is not a navigation edge.
+// Only explicit destinations become graph edges. Computed calls still own
+// their trigger, so a second handler must not be installed on that gesture.
 function programCalls(source: string, nodes: HtmlSourceNode[], items: FlowItem[], authored: ReturnType<typeof gestureScripts>) {
-  if (!source.includes('reader')) return
-  const ast = syntax(scripts(source).inputs.filter(s => !authored.some(g => g.rules && g.from <= s.offset && s.offset < g.to)))
-  for (const call of ast.nodes) {
-    if (call.type !== 'CallExpression' || call.callee.type !== 'MemberExpression') continue
-    const ref = call.callee.object
-    if (ref.type === 'Identifier' && ref.name === 'reader') {
-      if (ast.bindingAt(ref, 'reader') !== undefined) continue
-    } else if (ref.type !== 'MemberExpression' || property(ref.property, ref.computed) !== 'reader' ||
-      ref.object.type !== 'Identifier' || ref.object.name !== 'window' || ast.bindingAt(ref.object, 'window') !== undefined) continue
-    const method = property(call.callee.property, call.callee.computed)
-    const id = string(call.arguments[0]) ?? undefined
-    const script = ast.script(call)
-    let event = script.attribute?.name.slice(2)
-    for (let parent = ast.parent(call); !event && parent; parent = ast.parent(parent)) {
-      if (parent.type === 'CallExpression' && parent.callee.type === 'MemberExpression' &&
-        property(parent.callee.property, parent.callee.computed) === 'addEventListener') event = string(parent.arguments[0]) ?? undefined
-    }
+  for (const action of eventSites(source, nodes, authored)) {
+    const { event, slot, method, id } = action
+    if (action.classTarget) continue
+    const item = items[slot]
     const route: Route = { trigger: triggerOf(event) }
     switch (method) {
       case 'go': route.to = id; break
@@ -101,27 +91,64 @@ function programCalls(source: string, nodes: HtmlSourceNode[], items: FlowItem[]
       case 'restart': route.restart = true; break
       default: continue
     }
-    const slot = script.attribute ? nodes.findLastIndex(n => (n.address?.from ?? Infinity) < script.offset) : -1
-    const item = items[slot]
-    if (item && event === 'click' && item.routes.some(r => r.original && r.to === id && method === 'go')) continue
-    if (item) {
-      const body = script.root.type === 'Program' ? script.root.body : []
-      if (!item.routes.length && event === 'click' && body.length === 1 &&
-        body[0].type === 'ExpressionStatement' && body[0].expression === call &&
-        ((method === 'go' || method === 'camera') && id && call.arguments.length === 1 || method === 'back' && !call.arguments.length)) {
-        route.original = { node: nodes[slot], patch: page => ({ onclick: null, 'data-jump': page || null }) }
+    if (item && event === 'click') {
+      const original = item.routes.find(r => r.original)
+      // sourcePageAction already projected this exact inline call. A second
+      // listener may reach the same page but has a different source span.
+      if (action.singleClick && original?.original?.node.attributes.onclick && original.to === id && method === 'go') continue
+      if (original && !original.original?.node.attributes.onclick) {
+        if (action.cancelsDefault) item.routes = item.routes.filter(r => r !== original)
+        else {
+          original.name = nodes[slot].attributes.href && !nodes[slot].attributes['data-jump'] ? '默认链接' : '默认跳转'
+          route.name = '程序动作'
+        }
       }
-      item.routes.push(route)
     }
-    else items.push({ slot: items.length, start: script.offset + call.start, label: script.label || '程序 · reader.' + method, routes: [route] })
+    if (!id && ['go', 'camera', 'outlet'].includes(method)) {
+      if (item) {
+        // The quick animation already exposes its destination as data-jump.
+        const handler = nodes[slot].attributes.onclick
+        if (action.inline && method === 'go' && handler?.includes('motion.finished.then(') &&
+          handler.includes('if (this.dataset.jump) window.reader.go(this.dataset.jump)')) continue
+        ;(item.computed ??= []).push(route.trigger)
+      } else items.push({ slot: items.length, start: action.start, label: action.label || '程序 · reader.' + method,
+        routes: [], computed: [route.trigger] })
+      continue
+    }
+    if (item) {
+      if (!item.routes.length && action.singleClick && ['go', 'camera', 'back'].includes(method)) {
+        route.original = { node: nodes[slot], patch: page => ({ onclick: null, 'data-jump': page || null }) }
+      } else if (action.write) route.program = action
+      item.routes.push(route)
+    } else items.push({ slot: items.length, start: action.start, label: action.label || '程序 · reader.' + method, routes: [route] })
   }
 }
 
-export function inspectFlowHtml(source: string, nodes = flowElements(source)) {
+type FileLinks = { path: string; pages: readonly { path: string; id: string }[] }
+function link(node: HtmlSourceNode, base: string, pages: FileLinks['pages']): Route | undefined {
+  const attrs = node.attributes, ref = attrs.href
+  if (node.name !== 'a' || !ref || !/\.html?(?:[?#]|$)/i.test(ref) || 'download' in attrs || attrs.onclick) return
+  const path = localReference(base, ref)
+  if (!path || pathKey(path) === pathKey(base) && ref.includes('#')) return
+  const targets = pages.filter(p => pathKey(p.path) === pathKey(path))
+  if (targets.length !== 1) return
+  return { trigger: 'click', to: targets[0].id, original: { node, patch(id): Record<string, string | null> {
+    if (!id) return { href: null }
+    const target = pages.find(p => p.id === id)!
+    if (pages.some(p => p !== target && pathKey(p.path) === pathKey(target.path)) || pathKey(target.path) === pathKey(base) && ref.includes('#'))
+      return { href: '#', 'data-jump': id }
+    const from = base.split('/').slice(0, -1), to = target.path.split('/')
+    while (from.length && from[0] === to[0]) { from.shift(); to.shift() }
+    return { href: '../'.repeat(from.length) + to.map(encodeURIComponent).join('/') + ref.slice(ref.split(/[?#]/)[0].length) }
+  } } }
+}
+
+export function inspectFlowHtml(source: string, nodes = flowElements(source), files?: FileLinks) {
+  const base = files && files.pages.length > 1 && /href/i.test(source) ? htmlOwner(files.path, scanHtmlSource(source).tokens) : undefined
   const items = nodes.map((node, slot): FlowItem => {
-    const route = fixed(node)
+    const route = fixed(node) ?? (base && files ? link(node, base, files.pages) : undefined)
     const id = node.attributes.id
-    return { slot, label: elementLabel(node), start: node.address?.from, tag: node.name,
+    return { slot, label: elementLabel(node), start: node.address?.from, end: node.address?.to, tag: node.name,
       selector: id ? glxGestureId(id) : node.name === 'body' ? 'body' : undefined, routes: route ? [route] : [] }
   })
   const authored = gestureScripts(source)
@@ -150,7 +177,7 @@ export function inspectFlowHtml(source: string, nodes = flowElements(source)) {
     }
   }
   return items.filter(item => {
-    if (item.routes.length) return true
+    if (item.routes.length || item.computed) return true
     const node = nodes[item.slot], a = node.attributes
     return node.name === 'body' || visible.includes(node.name) || a.id || a.role || a['aria-label'] ||
       node.children.some(n => n.kind === 'text' && n.value?.trim())

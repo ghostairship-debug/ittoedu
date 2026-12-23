@@ -22,6 +22,27 @@ async function fixture() {
 }
 
 describe('G20 S10 durable conversation metadata', () => {
+  it('reopens two independent citations of one picture and still rejects duplicate citation or plain attachment identities', async () => {
+    const { directory, store, workspace } = await fixture()
+    const { conversationId, revision } = await store.createConversation({ workspaceId: workspace.workspaceId })
+    const identity = { workspaceId: workspace.workspaceId, conversationId }
+    const picture = { attachmentId: crypto.randomUUID(), representationId: 'image' }
+    const refs = [1, 3].map(number => ({ ...picture, region: {
+      id: crypto.randomUUID(), number, originMessage: 'prior', mode: 'rectangle' as const, capturedAt: 1,
+      viewport: { width: 500, height: 400 }, crop: { x: 5, y: 10, width: 30, height: 20 }, candidates: [],
+    } }))
+    const saved = await store.updateConversation({ ...identity, expectedRevision: revision, patch: { inputAttachments: refs } })
+    const reopened = new ConversationStore({ directory })
+    expect((await reopened.readConversation(identity))?.inputAttachments).toEqual(refs)
+    for (const duplicate of [refs[0]!, picture]) {
+      await expect(reopened.updateConversation({ ...identity, expectedRevision: saved.revision,
+        patch: { inputAttachments: [duplicate, duplicate] } })).rejects.toThrow('会话更新不符合合同')
+    }
+    const removed = await reopened.updateConversation({ ...identity, expectedRevision: saved.revision,
+      patch: { inputAttachments: [refs[1]!] } })
+    expect(removed.inputAttachments[0]?.region?.number).toBe(3)
+  })
+
   it('assigns a home only to an empty new conversation and follows real location changes without moving its owner', async () => {
     const { directory, store } = await fixture()
     await store.registerWorkspace({ workspaceId: 'space-b', rootPath: 'C:/teaching/b', managed: false, authorization: 'user-selected' })

@@ -9,6 +9,7 @@ import { GlxFlowMap } from '../../../src/renderer/glx/GlxFlowMap'
 import { flowEdges } from '../../../src/renderer/glx/glxFlowSource'
 import { removalImpact, removePages, type RailEdit } from '../../../src/renderer/glx/glxPageOperations'
 import { readGlxGestures, writeGlxGesture } from '../../../src/shared/html/v2/glxGesture'
+import { freezeRegionTargets, resolveRegionTargets } from '../../../src/renderer/workbench/regions/regionTargets'
 
 afterEach(cleanup)
 
@@ -138,6 +139,48 @@ it('按章节定位，筛选实际断线，选新去向修复原件', async () =
   await click('应用修改')
   expect(edges()).toMatchObject([{ to: 'p1', broken: false }])
   expect(onError).not.toHaveBeenCalled()
+})
+
+it('框选前台连线只引用实际两端，不把后台页或看过的路线当成可写出口', async () => {
+  const { container, click, edges } = setup(p => { p.files['0.html'] = '<button data-jump="p2">小结</button>' })
+  const viewport = { x: 20, y: 10, width: 300, height: 200 }
+  const behind = document.createElement('div')
+  behind.className = 'glx-surface-page'
+  behind.dataset.pageId = 'p1'
+  behind.getBoundingClientRect = () => new DOMRect(20, 10, 300, 200)
+  container.prepend(behind)
+  const cite = async () => {
+    const route = container.querySelector<HTMLElement>('.glx-flow-route[data-from="p0"][data-to="p2"]')!
+    const line = container.querySelector('g[data-from="p0"][data-to="p2"]')!
+    expect(line.getAttribute('data-edge')).toBe(route.dataset.edge)
+    route.querySelector('button[data-end]')!.getBoundingClientRect = () => new DOMRect(30, 20, 12, 12)
+    const { candidates } = await resolveRegionTargets(freezeRegionTargets(container, viewport), viewport, {
+      crop: { x: 12, y: 12, width: 1, height: 1 }, rgba: new Uint8ClampedArray([0, 0, 0, 255]),
+    })
+    expect(candidates.filter(c => c.kind === 'page').map(c => c.id)).toEqual(['p0', 'p2'])
+    return candidates.find(c => c.kind === 'relation')
+  }
+  expect(await cite()).toMatchObject({ fromPage: 'p0', toPage: 'p2', id: edges()[0].id, role: 'hit', observed: false })
+  await click('本次经过')
+  expect(await cite()).toMatchObject({ fromPage: 'p0', toPage: 'p2', role: 'candidate', observed: true, id: '本次经过' })
+})
+
+it('画布选区超过 32 个实际命中会明确截断', async () => {
+  const root = document.createElement('div')
+  root.className = 'glx-surface-world'
+  const viewport = { x: 0, y: 0, width: 340, height: 10 }
+  for (let i = 0; i < 34; i++) {
+    const block = document.createElement('div')
+    block.className = 'glx-surface-block'
+    block.dataset.blockId = 'block-' + i
+    block.getBoundingClientRect = () => new DOMRect(i * 10, 0, 10, 10)
+    root.append(block)
+  }
+  const result = await resolveRegionTargets(freezeRegionTargets(root, viewport), viewport, {
+    crop: viewport, rgba: new Uint8ClampedArray(340 * 10 * 4).fill(255),
+  })
+  expect(result.candidates).toHaveLength(32)
+  expect(result.truncated).toBe(true)
 })
 
 it('删页同时改指并解除同一原件手势内两次跳转，保留其他动作与时序', () => {

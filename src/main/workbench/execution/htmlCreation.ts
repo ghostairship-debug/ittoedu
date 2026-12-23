@@ -7,7 +7,7 @@ import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { imageResultRewriter } from '../images/imageResultSources'
 import { runHtmlCreationGraph } from './htmlCreationGraph'
-import { htmlEditEvidence } from './htmlEditEvidence'
+import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
 
 export const pageCreation = 'html.create'
 export const generalEntry: ModelToolDefinition = {
@@ -21,7 +21,7 @@ export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelTo
   return [{ name: pageCreation,
     description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，逐步返回变化。只在确定完整文字时给 expect）。默认 index.html。'
       + (images ? '可选一张原创插画，填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
-      + '软件保存、试运行并返回桌面和手机画面、交互与可编辑性证据。按原需求判断，必要时用 file.patch 一次局改（自动保存复验），否则直接答复。',
+      + '软件保存、试运行并返回桌面和手机画面、交互与修改线索。按原需求判断，必要时用 file.patch 一次局改（自动保存复验），否则直接答复。',
     inputSchema: { type: 'object', properties: { path: text, ...(images && { illustration: text }), content: text, steps },
       required: ['content'], additionalProperties: false } }, generalEntry]
 }
@@ -52,12 +52,14 @@ export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatM
 /** The caller owns execution and transport. ACP can inspect a workspace page without reading its source. */
 export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'call' | 'result' | 'observationFailure'>>(
   host: (id: string, call: ModelToolCall) => Promise<T>, signal: AbortSignal | undefined, options:
-  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source?: string }) {
+  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source?: string; patch?: HtmlPagePatch }) {
   const draft = 'create' in options ? options.create : undefined
   let saved = 'saved' in options ? options.saved : undefined
   let source = draft?.content ?? ('source' in options ? options.source : undefined)
   const facts: Record<string, unknown> = {}
   const frames: T[] = []
+  const observations: (ToolResult | undefined)[] = []
+  let checked: ToolResult | undefined
   const artwork = draft?.illustration
   await runHtmlCreationGraph({
     artwork: artwork ? async () => {
@@ -86,6 +88,7 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
       const viewport = size === 'desktop' ? { width: 1280, height: 800 } : { width: 390, height: 844 }
       const frame = await host(size, { name: 'view.observe', input: { path: saved!.path, viewport, detail: 'low' } })
       const result = frame.result
+      observations.push(result)
       if (result?.kind !== 'read') { facts[size] = result; return false }
       const { errors, readyState, image, identity } = result.data as import('../observation/HtmlActionService').HtmlActionObservation
       if (identity && saved && !saved.identity)
@@ -102,6 +105,7 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
         ...(saved!.viewport && { viewport: saved!.viewport }), detail: 'state' }) }
       catch { facts.interaction = '步骤无法执行，改用 view.check 提交修正的步骤。'; return false }
       const { result } = await host('check', { name: 'view.check', input })
+      checked = result
       const summary = result && viewCheckModelResult(result, true)
       if (summary?.kind !== 'read') { facts.interaction = summary; return true }
       const { check, availableTargets, actionReceipt } = summary.data as { check?: unknown; availableTargets?: unknown; actionReceipt?: { application?: string } }
@@ -111,7 +115,8 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
       return true
     } : undefined,
   }, signal)
-  if (saved && source) facts.editing = htmlEditEvidence(source)
+  if (saved && source) facts.editing = htmlEditReceipt(source, saved.identity, 'saved' in options ? options.patch : undefined,
+    observations, checked)
   const result: ToolResult = { kind: 'read', data: { ...(source === undefined ? { path: saved?.path } : { savedPage: saved?.path ?? null }), ...facts } }
   return { result, saved, frames }
 }

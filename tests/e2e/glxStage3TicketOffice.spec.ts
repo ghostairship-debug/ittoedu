@@ -67,7 +67,11 @@ async function deliver(page: Page, app: ElectronApplication, file: string, locke
     await dialog.getByLabel('口令保护').check()
     await dialog.getByLabel('设置口令').fill(password)
     await dialog.getByLabel('确认口令').fill(password)
-  } else await dialog.getByLabel('增强档').check()
+  } else {
+    await dialog.getByRole('radio', { name: '读者网页', exact: true }).check()
+    await dialog.getByLabel('增强档').check()
+    await dialog.getByLabel('限制文本选择和复制').check()
+  }
   await dialog.getByRole('button', { name: locked ? '另存工程' : '导出网页' }).click()
   await expect(dialog.getByRole('status')).toContainText(file, { timeout: 40000 })
   if (!locked) await expect(dialog.getByRole('status')).not.toContainText('回退安全档')
@@ -105,7 +109,7 @@ async function hit(frame: Locator, selector: string) {
   return { x: bounds.x + at.x * bounds.width, y: bounds.y + at.y * bounds.height }
 }
 
-async function checkCanvas(page: Page, { book, doc, ppt, dashboard, price }: TicketLayout, sold: number, copies = true) {
+async function checkCanvas(page: Page, { book, doc, ppt, dashboard, boardId, price }: TicketLayout, sold: number, copies = true) {
   const copy = book.replace(/\.xlsx$/, '-copy.xlsx')
   await expect(page.locator('.glx-surface-block')).toHaveCount(copies ? 6 : 4)
   for (const path of [book, doc, ppt, dashboard]) await expect(original(page, path).first()).toBeInViewport()
@@ -120,7 +124,12 @@ async function checkCanvas(page: Page, { book, doc, ppt, dashboard, price }: Tic
     await expect.poll(async () => (await body.textContent())?.replace(/[\s,，]/g, '')).toContain(String(reportRevenue))
   }
   const seats = original(page, dashboard).contentFrame()
-  await expect(seats.locator('#sub')).toContainText('已售 ' + sold + ' / 200 张')
+  const count = '已售 ' + sold + ' / 200 张'
+  // A paused HTML program keeps its live state until the author accepts a changed workbook dependency.
+  const reload = page.locator('.glx-surface-block[data-block-id="' + boardId + '"]').getByRole('button', { name: '重载此处' })
+  await expect.poll(async () => await reload.isVisible() || await seats.locator('#sub').filter({ hasText: count }).isVisible()).toBe(true)
+  if (await reload.isVisible()) await reload.click({ timeout: 10000 })
+  await expect(seats.locator('#sub')).toContainText(count)
   await expect(seats.locator('#mainValue')).toHaveText(sold / 2 + '%')
 }
 
@@ -132,6 +141,7 @@ async function changeTickets(page: Page, layout: TicketLayout, before: number, a
   await expect(input).toHaveValue(String(before))
   await input.fill(String(after))
   await editor.getByRole('button', { name: '完成', exact: true }).click()
+  await page.getByRole('dialog', { name: '选择修改范围' }).getByRole('button', { name: '修改全部 2 处' }).click()
   await expect(editor).toHaveCount(0)
   await checkCanvas(page, layout, after)
 }
@@ -151,7 +161,8 @@ async function moveAndAlign(page: Page, { dashboard, price }: TicketLayout) {
   }
   const tools = page.getByRole('group', { name: '画布工具' })
   const board = original(page, dashboard)
-  await drag(canvas.x + 14 * scale, canvas.y + 350 * scale, 1240, 330)
+  // Start on the canvas gutter so the marquee belongs to the canvas, independently of the page HTML frame.
+  await drag(canvas.x - 8, canvas.y + 350 * scale, 1265, 330)
   const selected = page.locator('.glx-surface-block[data-selected=true]')
   await expect(selected).toHaveCount(2)
   await tools.getByLabel('组合', { exact: true }).click()
@@ -173,18 +184,25 @@ async function moveAndAlign(page: Page, { dashboard, price }: TicketLayout) {
   await expect(tools.getByLabel('右对齐')).toBeEnabled()
   await tools.getByLabel('右对齐').click()
   await expect.poll(positions).toEqual([[92, expect.closeTo(340, -1)], [623, expect.closeTo(340, -1)]])
+  const switchTab = async (selector: string) => {
+    // Electron can lag the canvas resize when a trial starts or resumes. Wait for the real tab before clicking once.
+    const tab = board.contentFrame().locator(selector)
+    await expect.poll(async () => {
+      const point = await hit(board, selector)
+      await page.mouse.move(point.x, point.y)
+      return tab.evaluate(el => el.matches(':hover'))
+    }).toBe(true)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
   await controls(page).getByRole('button', { name: '试运行', exact: true }).click()
-  await expect(async () => {
-    const moved = await hit(board, '#income')
-    await page.mouse.click(moved.x, moved.y)
-    await checkRevenue(board.contentFrame().locator('#mainValue'), 135 * price, 1200)
-  }).toPass({ timeout: 10000 })
+  await switchTab('#income')
+  await checkRevenue(board.contentFrame().locator('#mainValue'), 135 * price)
   await controls(page).getByRole('button', { name: '返回编辑' }).click()
   // Pausing retains the authored tab. Switch it back before checking the occupancy data.
   await checkRevenue(board.contentFrame().locator('#mainValue'), 135 * price)
   await controls(page).getByRole('button', { name: '继续运行', exact: true }).click()
-  const ticketsTab = await hit(board, '#tickets')
-  await page.mouse.click(ticketsTab.x, ticketsTab.y)
+  await switchTab('#tickets')
   await expect(board.contentFrame().locator('#mainValue')).toHaveText('67.5%')
   await controls(page).getByRole('button', { name: '返回编辑' }).click()
 }
@@ -211,6 +229,8 @@ test('票房联动、共享与副本、单步撤销、未存稿助手续改、�
   const title = '星河剧场 · 已售 158 张'
   const diskTickets = async (book: string) => tickets((await readGlxModel(file)).resources.assets[book]).A2
   const layout = await desktop(info, 'author', file, async (page, app) => {
+    // Wait for the first workspace mount before the fixture reloads it with its local assistant.
+    await expect(page.getByLabel('切换工作空间', { exact: true })).toBeVisible({ timeout: 20_000 })
     const { title: updated, layout } = await test.step('人改后通过桌面助手读取未存 Excel，改目录和移动座位图，整步撤销重做', () => continueTickets(page, file, async () => {
       const layout = await test.step('从空白工程插入四份原件，排版、关联并首次保存', () => createTicketProject(page, app, file, source))
       await waitForProject(page)

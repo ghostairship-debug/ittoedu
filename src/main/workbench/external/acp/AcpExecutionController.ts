@@ -1,5 +1,6 @@
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext';
 import { glxFocusLabel } from '../../../../shared/workbench/executionDesktop';
+import { isRegionLocation } from '../../../../shared/workbench/visualRegion';
 import { randomUUID } from 'node:crypto';
 import type { ConversationPatch, ConversationRecord } from '../../../../shared/workbench/conversations';
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionBlobRef, type ExecutionEventInput, type ExecutionProjection } from '../../../../shared/workbench/executionEvents';
@@ -169,7 +170,8 @@ export class AcpExecutionController {
       this.assertUnacceptedAuthority(authority);
       if (current.revision !== input.expectedRevision || current.inputDraft !== input.text || current.inputAttachments.length) throw new Error('会话草稿已有变化；新草稿已保留，请核对后重新发送');
       accepted = true;
-      return { inputDraft: '', title: current.title || input.text.slice(0, 30),
+      return { inputDraft: '', frozenContextRefs: current.frozenContextRefs.filter(ref => !isRegionLocation(ref)),
+        title: current.title || input.text.slice(0, 30),
         messages: [...current.messages, { messageId: input.submissionId, role: 'user', text: input.text, createdAt: turn.startedAt, attachmentIds: [], runId: turn.runId }],
         runIndex: { ...current.runIndex, externalRunIds: [...current.runIndex.externalRunIds, turn.runId] } };
     });

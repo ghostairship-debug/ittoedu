@@ -134,7 +134,11 @@ export function useGlxImageDrop(props: Props) {
       } else input = { kind: 'replace', ...file, bytes: Uint8Array.from(file.bytes) }
     }
     if (!('sourcePath' in input)) {
-      check()
+      // Deep editing suspends drops, but it still belongs to the same GLX revision.
+      if (input.kind === 'pixels') {
+        if (live.current.snapshot?.epoch !== snapshot.epoch || live.current.snapshot.revision !== snapshot.revision
+          || live.current.pageId !== page.id) throw new Error('原稿已改变，保留了当前图片编辑，请核对后再继续。')
+      } else check()
       result = await track(glx({ type: 'image', ...scope, pageId: page.id, change: input,
         ...(blockId ? { blockId, replaceShared } : { point: at, stateId }) }))
       if (!blockId) added = modelToProjectData(result.model).canvas.blocks.find(item =>

@@ -9,13 +9,14 @@ import './glxRecordActions.css'
 type List = NonNullable<EditorHit['list']>
 type Props = {
   source: string; program?: ProgramRoutes; page: number; html: boolean; hit?: EditorHit; blocked: boolean
+  reading?: { label: string; open(): void }
   thumbnail?: Thumbnail; onThumbnail?(value: Thumbnail | null): Promise<void>
   commit(source: string): Promise<boolean>; onStep(index: number): void
   locate(range?: { from: number; to: number }): void; issue(message: string): void
 }
 type Choice = { key: string; value: string | number | boolean }
 
-export function GlxRecordActions({ source, program, page, html, hit, blocked, thumbnail: chosen, onThumbnail,
+export function GlxRecordActions({ source, program, page, html, hit, blocked, reading, thumbnail: chosen, onThumbnail,
   commit, onStep, locate, issue }: Props) {
   const [prompt, setPrompt] = useState<{ list: List; key: string }>()
   const [compare, setCompare] = useState('')
@@ -99,6 +100,7 @@ export function GlxRecordActions({ source, program, page, html, hit, blocked, th
   return <div className="glx-record-actions">
     <div className="glx-source-fields">
       {list && <strong>记录 {list.key}</strong>}
+      {list && reading && <button disabled={blocked} onClick={reading.open}>查看原格 · {reading.label}</button>}
       {canCopy && <button disabled={blocked} onClick={() => void duplicate()}>{list ? copyKey === undefined ? '复制记录' : '确认复制' : '复制内页'}</button>}
       <button disabled={blocked} onClick={locateSource}>定位源码</button>
       {target && onThumbnail && <button disabled={blocked} onClick={() => void onThumbnail(current ? null : target)

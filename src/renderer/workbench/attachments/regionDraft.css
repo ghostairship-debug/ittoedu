@@ -1,0 +1,29 @@
+.region-draft__trigger { display: flex; align-items: center; gap: 4px; }
+.region-draft__bar {
+  grid-column: 1 / -1; order: -1; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 2px 0;
+  overflow-x: auto; scrollbar-width: thin; white-space: nowrap; font-size: 12px;
+}
+.region-draft__chip { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--border); border-radius: 8px; }
+.region-draft__chip[data-pinned=true] { border-color: var(--accent-edge); background: var(--accent-faint); }
+.region-draft__bar button, .region-draft__transfer button, .region-draft__transfer summary, .region-draft__preview button {
+  display: inline-flex; align-items: center; flex: none; min-height: 26px; border-radius: 6px; padding: 2px 5px;
+  background: transparent; border: 0; color: var(--text-secondary); font-size: 12px; cursor: pointer;
+}
+.region-draft__bar button:hover, .region-draft__transfer button:hover, .region-draft__transfer summary:hover,
+.region-draft__preview button:hover { background: var(--accent-soft); color: var(--green-deep); }
+.region-draft__bar button[aria-pressed=true], .region-draft__chip button:first-child { color: var(--green-deep); }
+.region-draft__bar .region-draft__missing { background: var(--danger-soft); color: var(--danger); }
+.region-draft__chip button:first-child { font-size: 15px; }
+.region-draft__thumb { gap: 4px; }
+.region-draft__thumb span { max-width: 132px; max-width: min(132px, 28cqi); overflow: hidden; text-overflow: ellipsis; }
+.region-draft__thumb img { width: 27px; height: 24px; object-fit: contain; border-radius: 4px; }
+.region-draft__preview { max-width: min(530px, 92vw); max-height: 85vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-bg); color: var(--text-primary); }
+.region-draft__preview[open] { display: grid; gap: 6px; }
+.region-draft__preview img { max-width: min(480px, 78vw); max-height: 45vh; object-fit: contain; }
+.region-draft__preview header, .region-draft__candidate { display: flex; align-items: center; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; font-size: 13px; }
+.region-draft__preview::backdrop { background: rgb(9 23 26 / 30%); }
+.region-draft__transfer summary { white-space: nowrap; }
+.region-draft__transfer[open] { max-width: min(150px, 36cqi); max-height: 120px; overflow: auto; }
+.region-draft__transfer button { width: 100%; text-align: left; color: var(--green-deep); }
+.region-draft__history { display: flex; flex-wrap: wrap; gap: 4px; }
+.region-draft__history button { font-size: 12px; border: none; border-radius: 6px; padding: 4px 7px; color: var(--green-deep); background: var(--accent-soft); cursor: pointer; }

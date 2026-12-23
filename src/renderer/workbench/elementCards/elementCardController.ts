@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { ConversationRecord } from '../../../shared/workbench/conversations'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
-import { disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
+import { disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../../shared/workbench/executionEvents'
 import { DEFAULT_PERMISSION_MODE, type ApprovalDecision, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionSettingsAPI } from '../../../shared/workbench/executionSettingsDesktop'
@@ -12,6 +12,8 @@ import { captureSelection, selectionReference, workbenchSelection, type Selectio
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { executionInputMessages, isExecutionInputError, type ExecutionInputErrorCode } from '../../../shared/workbench/executionInputMessages'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
+import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { attachmentDraftChange, sameAttachments } from '../attachments/attachmentDraftChange'
 
 /**
  * Element AI cards (M15): every element has its own card with its requests and replies. A card is backed by an
@@ -22,6 +24,7 @@ export type ElementCardEntryState = 'sending' | 'queued' | 'running' | 'complete
 export interface ElementCardEntry {
   submissionId: string
   text: string
+  attachments?: InputAttachmentReference[]
   state: ElementCardEntryState
   runId?: string
   reply?: string
@@ -34,6 +37,10 @@ export interface ElementCardEntry {
 export interface ElementCardStep { submissionId: string; fields: readonly string[] }
 interface ElementCardViewFields {
   key: string
+  regionOwner: string
+  regionBusy: boolean
+  attachments: InputAttachmentReference[]
+  canReceiveImage: boolean
   group?: readonly ExecutionSelectionTarget[]
   /** An element's card lives while its document is open; a text card while it is open on screen. */
   /** Unsent cards may be folded without ending their conversation or discarding input. */
@@ -94,6 +101,9 @@ export interface TextCardStart {
 type OpenText = TextCardStart & { documentId: string; anchor: { left: number; top: number } }
 interface CardRecord {
   key: string
+  regionOwner: string
+  regionBusy?: boolean
+  attachments: InputAttachmentReference[]
   group?: readonly ExecutionSelectionTarget[]
   kind: 'element' | 'text' | 'office' | 'studio'
   anchor: { left: number; top: number } | null
@@ -179,13 +189,16 @@ export class ElementCardController {
   private version = 0
   private workspace: { workspaceId: string } | null = null
   private permission: ExecutionPermissionMode = DEFAULT_PERMISSION_MODE
+  private canReceiveImage = true
   private events: { api: ExecutionDesktopAPI; stop(): void } | null = null
   private documents: { api: Pick<DocumentHostAPI, 'subscribe'>; stop(): void } | null = null
   private views = new Map<string, AnyElementCardView>()
   private readonly openRequests = new Set<string>()
   private readonly captures = new Map<string, () => Promise<SelectionCapture>>()
   private preserving?: Promise<void>
+  private readonly pendingPreservation = new Set<CardRecord>()
   private focus: { documentId: string | null; surfaceId: string | null } = { documentId: null, surfaceId: null }
+  private regionDocuments: readonly ExecutionDocumentReference[] = []
 
   constructor(private readonly ports: ElementCardPorts) {}
 
@@ -195,8 +208,14 @@ export class ElementCardController {
 
   /** The space the cards' conversations belong to and the permission level the assistant shows (the same for cards). */
   setWorkspace(workspaceId: string | null) { if (this.workspace?.workspaceId === workspaceId) return; this.workspace = workspaceId ? { workspaceId } : null; this.notify() }
-  setFocus(documentId: string | null, surfaceId: string | null) {
-    if (this.focus.documentId === documentId && this.focus.surfaceId === surfaceId) return
+  get focusedDocuments() { return this.regionDocuments }
+  setFocus(documentId: string | null, surfaceId: string | null, documents: readonly ExecutionDocumentReference[] = []) {
+    if (this.focus.documentId === documentId && this.focus.surfaceId === surfaceId && this.regionDocuments.length === documents.length &&
+      documents.every((doc, i) => {
+        const previous = this.regionDocuments[i]!
+        return doc.documentId === previous.documentId && doc.epoch === previous.epoch && doc.revision === previous.revision
+      })) return
+    this.regionDocuments = documents
     this.focus = { documentId, surfaceId }; this.notify()
   }
   inFocus(card: AnyElementCardView) {
@@ -209,6 +228,10 @@ export class ElementCardController {
   setPermission(mode: ExecutionPermissionMode) {
     if (this.permission === mode) return
     this.permission = mode; this.notify()
+  }
+  setImageSupport(supported: boolean) {
+    if (this.canReceiveImage === supported) return
+    this.canReceiveImage = supported; this.notify()
   }
   private canDirectText(card: CardRecord) {
     if (this.permission === 'read-only') return false
@@ -228,6 +251,7 @@ export class ElementCardController {
     const cached = this.views.get(key)
     if (cached) return cached
     const view: AnyElementCardView = {
+      regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, canReceiveImage: this.canReceiveImage,
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
       entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
@@ -244,7 +268,7 @@ export class ElementCardController {
   texts(): ElementCardView[] { return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.kind === 'text') }
   visible(): ElementCardView[] {
     return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.target !== null
-      && Boolean(!view.dismissed || view.draft.trim() || this.cards.get(view.key)?.foldedTask) && this.inFocus(view))
+      && Boolean(!view.dismissed || view.draft.trim() || view.regionBusy || view.attachments.length || this.cards.get(view.key)?.foldedTask) && this.inFocus(view))
   }
   reveal(key: string) { const card = this.cards.get(key); if (card) { card.dismissed = false; card.foldedTask = false; this.notify() } }
   registerCapture(key: string, capture?: () => Promise<SelectionCapture>) { if (capture) this.captures.set(key, capture); else this.captures.delete(key) }
@@ -263,7 +287,7 @@ export class ElementCardController {
     }
     if (!card || !view || card.sends.size || card.closing || card.unconfirmed
       || (card.kind !== 'element' || !card.refreshError) && (view.busy || view.question || view.approval)) return
-    card.dismissed = true; this.notify(); void this.flushDrafts().catch(error => { card.error = String(error); this.notify() })
+    card.dismissed = true; this.notify(); this.saveFolded(card)
   }
 
   /** Opens (or finds) the card of an element; its label and place follow the element. Call it outside rendering. */
@@ -278,6 +302,7 @@ export class ElementCardController {
       return key
     }
     this.cards.set(key, { key, group, kind: 'element', anchor: null, dismissed: true, documentId: input.documentId, label: input.label, target: structuredClone(input.target), workspaceId: this.workspace?.workspaceId ?? null,
+      regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
       conversation: null, entries: [], textStart: 0, projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.observeDocuments()
     this.notify()
@@ -293,6 +318,7 @@ export class ElementCardController {
     | { kind: 'studio'; studioContext: NonNullable<CardRecord['studioContext']> }) {
     const key = `${input.kind}:${crypto.randomUUID()}`
     this.cards.set(key, { key, ...input, anchor: null, documentId: key, label, target: null,
+      regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
       workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0,
       projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.notify()
@@ -315,6 +341,7 @@ export class ElementCardController {
     for (const card of [...this.cards.values()]) if (card.kind === 'text') this.dismissText(card.key)
     const key = `${input.documentId}:text:${crypto.randomUUID()}`
     this.cards.set(key, { key, kind: 'text', anchor: input.anchor, content: input.content ?? undefined, documentId: input.documentId, label: input.label,
+      regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
       restrictToSelection: input.capture.restrictToSelection, pickedText: structuredClone(input.pickedText),
       target: structuredClone(input.target), capture: structuredClone(input.capture), contentOutput: structuredClone(input.contentOutput), workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0, projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.observeDocuments()
@@ -362,12 +389,36 @@ export class ElementCardController {
     const card = this.cards.get(key)
     if (card) { card.draft = draft; this.notify() }
   }
+  // A dismissed card can finish receiving its image. A new card for the same
+  // canvas object has a different owner and must never inherit that result.
+  setRegionBusy(key: string, owner: string, busy: boolean) {
+    const card = this.cards.get(key)
+    if (!card || card.regionOwner !== owner || !!card.regionBusy === busy) return
+    card.regionBusy = busy; this.notify()
+  }
+  updateRegions(key: string, owner: string, next: InputAttachmentReference[], previous: readonly InputAttachmentReference[]) {
+    const card = this.cards.get(key)
+    if (!card || card.regionOwner !== owner || card.closing) return
+    card.attachments = attachmentDraftChange(card.attachments, previous, next)
+    this.notify()
+    if (card.dismissed) this.saveFolded(card)
+  }
+  private saveFolded(card: CardRecord) {
+    // The shared promise rejects on any failed card. Only the individual
+    // save knows which card should display that error.
+    void this.preserveDrafts([card]).catch(() => undefined)
+  }
   /** Window exit preserves unsent input in the existing conversation store, without sending or clearing it. */
   flushDrafts(): Promise<void> {
+    return this.preserveDrafts(this.cards.values())
+  }
+  private preserveDrafts(cards: Iterable<CardRecord>): Promise<void> {
+    for (const card of cards) this.pendingPreservation.add(card)
     if (this.preserving) return this.preserving
-    const work = Promise.allSettled([...this.cards.values()].map(async card => {
+    const preserve = async (card: CardRecord) => {
       await card.sending
-      if (this.cards.get(card.key) !== card || card.closing || !card.draft && !card.conversation?.inputDraft) return
+      if (this.cards.get(card.key) !== card || card.closing ||
+        !card.draft && !card.attachments.length && !card.conversation?.inputDraft && !card.conversation?.inputAttachments.length) return
       const api = this.ports.execution(), workspaceId = card.workspaceId ?? this.workspace?.workspaceId
       if (!api || !workspaceId) throw new Error('AI 卡草稿尚未保存：执行服务或工作空间尚未就绪。')
       if (!card.conversation) {
@@ -376,7 +427,7 @@ export class ElementCardController {
         card.workspaceId = workspaceId
         card.projection = emptyExecutionProjection(card.conversation.conversationId); this.listen(api)
       }
-      const snapshot = card.target && card.draft && !card.capture ? await this.ports.snapshot?.(card.documentId) : undefined
+      const snapshot = card.target && (card.draft || card.attachments.length) && !card.capture ? await this.ports.snapshot?.(card.documentId) : undefined
       const capture = card.capture ?? (snapshot && card.target ? { documentId: card.documentId, epoch: snapshot.epoch,
         revision: snapshot.revision, targets: structuredClone([...(card.group ?? [card.target])]), label: card.label } : undefined)
       const documents = capture ? [selectionReference(capture, this.permission !== 'read-only', card.restrictToSelection === true)] : []
@@ -387,19 +438,42 @@ export class ElementCardController {
           return ref.documentId === document.documentId && ref.epoch === document.epoch && ref.revision === document.revision
             && JSON.stringify(ref.selection) === JSON.stringify(document.selection) && JSON.stringify(ref.writeScope) === JSON.stringify(document.writable)
         })
-        if (current.inputDraft === card.draft && sameContext) {
+        if (current.inputDraft === card.draft && sameContext && sameAttachments(current.inputAttachments, card.attachments)) {
           card.conversation = current; return
         }
         try {
+          const { draft, attachments } = card
           card.conversation = await api.draft({ workspaceId, conversationId: current.conversationId,
-            expectedRevision: current.revision, text: card.draft, documents, attachments: [] })
-          if (card.conversation.inputDraft === card.draft) return
+            expectedRevision: current.revision, text: draft, documents, attachments })
+          if (draft === card.draft && attachments === card.attachments) return
         } catch (error) {
           if (!isExecutionInputError(error, 'conversation-draft-changed') || attempt >= 3) throw error
         }
       }
-    })).then(results => { for (const result of results) if (result.status === 'rejected') throw result.reason })
-    this.preserving = work.finally(() => { this.preserving = undefined })
+    }
+    // A late screenshot can arrive after its own card has already settled while
+    // another card is still saving. Drain those changes before releasing the caller.
+    this.preserving = (async () => {
+      let failure: PromiseRejectedResult | undefined
+      try {
+        do {
+          const batch = [...this.pendingPreservation]
+          this.pendingPreservation.clear()
+          const results = await Promise.allSettled(batch.map(card => {
+            const saved = preserve(card)
+            card.sending = saved.catch(error => {
+              if (this.cards.get(card.key) === card) {
+                card.error = error instanceof Error ? error.message : String(error)
+                this.notify()
+              }
+            })
+            return saved
+          }))
+          failure ??= results.find(result => result.status === 'rejected')
+        } while (this.pendingPreservation.size)
+        if (failure) throw failure.reason
+      } finally { this.preserving = undefined }
+    })()
     return this.preserving
   }
   private cancelPreparing(card: CardRecord): void {
@@ -420,7 +494,7 @@ export class ElementCardController {
   detachOffice(key: string): void {
     const card = this.cards.get(key)
     if (card?.kind !== 'office') return
-    if (!card.conversation && !card.sends.size && !card.draft.trim()) this.cards.delete(key)
+    if (!card.conversation && !card.sends.size && !card.draft.trim() && !card.attachments.length && !card.regionBusy) this.cards.delete(key)
     else card.dismissed = true
     this.notify()
   }
@@ -450,6 +524,8 @@ export class ElementCardController {
     const workspaceId = card?.workspaceId ?? this.workspace?.workspaceId
     if (!card || !text) return
     if (card.closing) throw new Error('这张卡正在关闭。')
+    if (card.regionBusy) throw new Error('选区正在准备，请稍候再发送。')
+    if (card.attachments.length && !this.canReceiveImage) throw new Error('当前内置模型不能接收图片，选区已保留。')
     if (card.unconfirmed) throw new Error('请先核对上次发送结果；原请求和输入仍保留。')
     if (!api || !workspaceId) throw new Error('AI 执行服务或工作空间尚未就绪。')
     card.workspaceId = workspaceId
@@ -468,7 +544,8 @@ export class ElementCardController {
     const done = new Promise<void>(resolve => { settle = resolve })
     const pending: PendingSend = { cancelled: false, invoked: false, done, settle }
     card.sends.set(submissionId, pending); card.sending = done
-    card.entries = [...card.entries, { submissionId, text, state: 'sending' }]; card.error = ''; this.notify()
+    const attachments = card.attachments
+    card.entries = [...card.entries, { submissionId, text, attachments, state: 'sending' }]; card.error = ''; this.notify()
     const alive = () => {
       if (this.cards.get(key) !== card || card.closing || pending.cancelled) throw new Error('发送已取消；未发送的输入保留。')
     }
@@ -483,6 +560,7 @@ export class ElementCardController {
       if ('error' in preparation) throw preparation.error
       const capture = preparation.capture
       const office = capture && 'fileContext' in capture ? capture : undefined
+      const project = office?.fileContext.officeCard?.project
       const document = capture && 'targets' in capture ? capture : undefined
       alive()
       if (card.kind === 'studio' ? !studioContext : card.kind === 'office' ? !office : !document || document.documentId !== card.documentId
@@ -511,7 +589,9 @@ export class ElementCardController {
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
           ? '选中位置（画面数据）' + JSON.stringify(document.visibleContext) : undefined].filter(Boolean).join('\n\n'),
-        documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection)] : [], attachments: [], mode: 'queue' as const,
+        documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection)]
+          : project ? [{ ...project, writable: permission === 'read-only' ? [] : [{ kind: 'document' as const }] }] : [],
+        attachments: structuredClone(attachments), mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),
         ...(contentOutput ? { contentOutput } : {}),
         ...(directOutput ? { directOutput } : {}),
@@ -532,7 +612,6 @@ export class ElementCardController {
         if (result.submission.runId) await api.stop(result.submission.runId)
         else if (result.submission.state === 'queued') this.applySubmission(card, await api.deleteSubmission(submissionIdentity(request)))
       }
-      if (card.draft.trim() === text && result.submission.state !== 'failed') card.draft = ''
       this.notify()
     } catch (error) {
       // A lost send ACK is queried with the original submission identity, never resent with a new one.
@@ -544,7 +623,6 @@ export class ElementCardController {
           if (known.runId) await api.stop(known.runId)
           else if (known.state === 'queued') this.applySubmission(card, await api.deleteSubmission(submissionIdentity(known)))
         }
-        if (known.state !== 'failed' && card.draft.trim() === text) card.draft = ''
         this.notify(); return
       }
       if (pending.invoked && pending.request) {
@@ -777,12 +855,20 @@ export class ElementCardController {
   }
   private applySubmission(card: CardRecord, submission: ExecutionSubmissionRecord, run?: ExecutionRunRecord | null, notify = true) {
     const confirmed = card.unconfirmed?.submissionId === submission.submissionId
-    if ((confirmed || card.sends.has(submission.submissionId)) && submission.state !== 'failed' &&
-      (card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface')) card.restrictToSelection = false
-    if (confirmed) {
-      // The visible instruction excludes the Office/Studio context in the frozen request.
+    const pending = card.sends.get(submission.submissionId)
+    if (submission.state === 'starting' && pending?.request) card.unconfirmed = pending.request
+    if ((confirmed || pending) && (submission.state === 'accepted' || submission.state === 'queued')) {
+      // Match the displayed instruction, not the request decorated with selection context.
+      // Draft updates replace the attachment array. A late ACK must leave newer input alone.
       const sent = card.entries.find(entry => entry.submissionId === submission.submissionId)
-      if (submission.state !== 'failed' && card.draft.trim() === sent?.text) card.draft = ''
+      if (sent && card.attachments === sent.attachments) {
+        if (card.draft.trim() === sent.text) card.draft = ''
+        card.attachments = []
+      }
+      if (card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface'
+        || submission.fileContext?.officeCard?.project) card.restrictToSelection = false
+    }
+    if (confirmed && submission.state !== 'starting') {
       card.unconfirmed = undefined
       card.error = ''
     }

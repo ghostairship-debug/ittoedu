@@ -1,10 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createCanvas } from '@napi-rs/canvas'
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, degrees } from 'pdf-lib'
 import { createRef, StrictMode, useLayoutEffect } from 'react'
 import sharp from 'sharp'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFilesService'
+import { editImageFile } from '../../src/main/workbench/mediaFiles/imageFileEditing'
+import { parseProject } from '../../src/core/v2/guolingProject'
+import { GlxBitmapEditor } from '../../src/renderer/glx/GlxBitmapEditor'
+import { bitmapPlacement, paintedBitmapRuns } from '../../src/renderer/documentFiles/media/bitmapPlacement'
 import { MediaFileEditor, type MediaFileEditorHandle } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { mediaRegionProposal } from '../../src/renderer/workbench/regions/MediaRegionAi'
@@ -48,6 +52,7 @@ function model(reply: string) {
     run: { runId: 'run', status: 'completed' },
   }))
   window.desktopAPI = {
+    ...window.desktopAPI,
     execution: { createConversation: async () => conversation, conversation: async () => conversation, send,
       subscribe: () => () => {}, deleteConversation: async () => {} },
     executionSettings: { read: async () => ({
@@ -128,6 +133,98 @@ it('proposes only an intent, applies both patches in a single undo step and save
   const result = await sharp((await reopen()).content.bytes).removeAlpha().raw().toBuffer()
   for (const [x, y] of [[34, 15], [80, 65]]) expect(result[(100 * y + x) * 3]).toBeGreaterThan(90)
   for (const [x, y] of [[54, 40], [26, 15], [40, 15]]) expect(result[(100 * y + x) * 3]).toBe(0)
+})
+
+it('brightens only the two user-selected areas without accepting model-supplied geometry', async () => {
+  const source = await sharp({ create: { width: 100, height: 100, channels: 3, background: '#555555' } }).png().toBuffer()
+  const { editor, step, frame, reopen } = await openEditor(source)
+  const selected = frame()
+  expect(mediaRegionProposal('{"intent":"brighten","rectangles":[]}', selected.anchors[0].media!, [])).toBeUndefined()
+  const { button, picker } = await propose(selected, '{"intent":"brighten","brightness":1.35}')
+  await act(async () => { fireEvent.click(button); await editor.current!.drain() })
+  picker.unmount()
+  expect(editor.current!.captureCopyDraft().operations).toMatchObject([{ type: 'image.adjust', brightness: 1.35 }])
+  await step('保存')
+  const result = await sharp((await reopen()).content.bytes).removeAlpha().raw().toBuffer()
+  for (const [x, y] of [[34, 15], [80, 65]]) expect(result[(100 * y + x) * 3]).toBeGreaterThan(85)
+  for (const [x, y] of [[54, 40], [26, 15], [40, 15]]) expect(result[(100 * y + x) * 3]).toBe(85)
+})
+
+it('clips the projected mask to the tilted placement and excludes corners hidden by a rounded crop', () => {
+  const size = { width: 200, height: 200 }
+  const view = (cornerRadius: number, rotation = 45) => bitmapPlacement({
+    id: 'first', pageId: 'A', shared: true, path: 'image.png', rotation,
+    frame: { x: 0, y: 0, w: 80, h: 80, z: 1 },
+    image: { fit: 'stretch', rotation: 90, flipX: true, cornerRadius,
+      crop: { left: .25, top: .25, right: .25, bottom: .25 } },
+  }, size)
+  const tip = [{ x: .4, y: 0, width: .2, height: .1 }]
+  const rectangular = view(0)
+  expect(rectangular.unproject([{ x: 0, y: 0, width: .15, height: .15 }])).toEqual([])
+  const corner = rectangular.unproject(tip)
+  expect(corner.length).toBeGreaterThan(0)
+  expect(corner.every(run => run.x >= .25 && run.y >= .25 && run.x + run.width <= .75 && run.y + run.height <= .75)).toBe(true)
+  const rounded = view(32)
+  expect(rounded.unproject(tip)).toEqual([])
+  expect(view(32, 0).unproject([{ x: 0, y: 0, width: .05, height: .05 }])).toEqual([])
+  expect(paintedBitmapRuns([{ x: .27, y: .27 }], .04, size, rounded)).toEqual([])
+  expect(paintedBitmapRuns([{ x: .5, y: .5 }], .04, size, rounded).length).toBeGreaterThan(0)
+})
+
+async function openGlxImage(shared: boolean) {
+  const bytes = Uint8Array.from(await sharp({ create: { width: 160, height: 160, channels: 3, background: '#606060' } }).png().toBuffer())
+  const project = parseProject({
+    manifest: { title: '图片', schemaVersion: 2, projectId: 'image', entry: 'A.html' },
+    deck: { pages: [{ id: 'A', title: 'A', path: 'A.html', width: 600, height: 600 }],
+      toc: [{ pageIds: ['A'] }], ...(shared && { background: { image: 'photo.png' } }) },
+    files: { 'photo.png': bytes, 'A.html': '<h1>编辑</h1>' }, bindings: { links: [] },
+    canvas: { cameras: [], states: [], blocks: [{ id: 'first', pageId: 'A', shared: true, path: 'photo.png',
+      frame: { x: 0, y: 0, w: 80, h: 80, z: 1 }, image: { fit: 'stretch', rotation: 90, flipX: true,
+        crop: { left: .25, top: .125, right: 0, bottom: .125 } } }] },
+  })
+  window.desktopAPI = { ...window.desktopAPI, mediaFiles: async request => {
+    if (request.type !== 'media-file.preview-image') throw new Error('GLX 图片不可写入独立文件')
+    return { binding: request.binding, content: await editImageFile(request.bytes, request.operations) }
+  } }
+  const onChange = vi.fn(), onClose = vi.fn(), dirty = vi.fn()
+  const ui = render(<StrictMode><GlxBitmapEditor block={project.canvas.blocks[0]} project={project} bytes={bytes} revision={4}
+    onChange={onChange} onClose={onClose} onDirtyChange={dirty} onSave={vi.fn()} onPlacement={vi.fn()}
+    canUndo={false} canRedo={false} onUndo={vi.fn()} onRedo={vi.fn()} /></StrictMode>)
+  await screen.findByRole('region', { name: '图片查看与编辑' })
+  return { ui, onChange, onClose, dirty }
+}
+
+it('edits an unshared bitmap in its current file without prompting or requesting a fork', async () => {
+  const { onClose, onChange } = await openGlxImage(false)
+  await act(async () => { fireEvent.click(screen.getByLabelText('顺时针旋转')) })
+  expect(screen.queryByLabelText('选择修改范围')).toBeNull()
+  fireEvent.click(screen.getByText('返回画布'))
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  expect(onChange).toHaveBeenCalledWith({ kind: 'pixels', operations: [{ type: 'image.rotate', degrees: 90 }] }, 'first', true)
+})
+
+it('projects AI masks into the GLX original, asking about a shared background only upon application', async () => {
+  const { ui, onChange, onClose, dirty } = await openGlxImage(true)
+  const page = ui.container.querySelector<HTMLElement>('.media-file-editor__page')!
+  page.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+  const bounds = { x: 0, y: 0, width: 100, height: 120 }
+  const { button, picker } = await propose({
+    anchors: freezeRegionTargets(ui.container, bounds), image: new Image(), bounds, capturedAt: 1,
+    location: { documentId: 'd', file: 'p.glx', surfaceId: 'A', stateId: '', revision: 4 },
+  }, '{"intent":"brighten"}')
+  expect(screen.queryByLabelText('选择修改范围')).toBeNull()
+  await act(async () => { fireEvent.click(button) })
+  picker.unmount()
+  expect(onChange).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(screen.getByText('只改此处')) })
+  fireEvent.click(screen.getByText('返回画布'))
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  expect(dirty).toHaveBeenLastCalledWith(false)
+  const [change, id, all] = onChange.mock.calls[0]
+  expect([id, all]).toEqual(['first', false])
+  expect(change.operations[0].rectangles).toHaveLength(2)
+  expect(change.operations[0].rectangles[0].x).toBeCloseTo(.275)
+  expect(change.operations[0].rectangles[0].y).toBeCloseTo(.325)
 })
 
 it('preserves PDF page identity, rotation and crop in one native multi-quad highlight, refusing stale replies', async () => {

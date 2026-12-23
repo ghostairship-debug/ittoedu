@@ -4,6 +4,9 @@ import { publicReadings as readerSheets } from '../../core/delivery/workbook'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { parseXlsxSelectionRange, xlsxSelectionContains } from '../../shared/workbench/xlsxSelection'
+import { rewriteXlsxReferences } from '../../shared/workbench/xlsxReferenceSyntax'
+import { displayCell, visiblePoint } from '../../shared/workbench/officeCellValue'
+import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 
 type Mode = 'links' | 'publicCells' | 'trials'
 type Usage = { mode: Mode; index: number; label: string }
@@ -35,6 +38,38 @@ type Props = {
   project: ProjectData; path: string; sheet: string; input: string
   inspect(input: unknown): Promise<GlxOfficeData>
   choose(mode: Mode, index: number): void
+}
+
+/** Show actual A1 precedents. An unsupported formula remains visible and
+ * navigable at its result cell. Do not guess inputs or flatten a result. */
+export function FormulaSources({ sheet, sheets, address, locate }: {
+  sheet: Worksheet; sheets: Worksheet[]; address: string; locate?(sheet: string, cell: string): void
+}) {
+  const result = sheet.cells.find(c => c.cell === address)
+  if (!result?.formula || !visiblePoint(sheet, address)) return null
+  const inputs = new Map<string, { sheet: string; cell: string; value: string }>()
+  try {
+    rewriteXlsxReferences(result.formula, 'structure', (range, name) => {
+      const owner = name ? sheets.find(s => s.name.toUpperCase() === name.toUpperCase()) : sheet
+      if (owner && range.first.column && range.first.row) {
+        const area = parseXlsxSelectionRange(range.source.replace(/\s/g, ''))
+        for (const entry of owner.cells) {
+          if (inputs.size >= 24 || !xlsxSelectionContains([area], entry.cell)) continue
+          const value = displayCell(owner, entry)
+          if (value) inputs.set(owner.name + '!' + entry.cell, { sheet: owner.name, cell: entry.cell, value })
+        }
+      }
+      return range.source
+    })
+  } catch { inputs.clear() }
+  return <>
+    <small>公式 {result.formula.startsWith('=') ? '' : '='}{result.formula}</small>
+    {inputs.size > 0 && <div className="glx-bind-values" aria-label="公式引用的单元格">
+      {[...inputs].map(([key, ref]) => <button type="button" key={key} title={'定位 ' + key} disabled={!locate}
+        onClick={() => locate?.(ref.sheet, ref.cell)}><b>{key}</b>{ref.value}</button>)}
+    </div>}
+    {inputs.size >= 24 && <small>显示前 24 格，可定位原格查看完整公式。</small>}
+  </>
 }
 
 /** Resolve Word paragraph/title references against their real field locations, never displayed text. */

@@ -1,114 +1,230 @@
+import { parse, type AnyNode, type IfStatement, type Literal, type Program, type Statement } from 'acorn'
 import { indexHtmlElements, scanHtmlSource } from '../htmlSourceScanner'
+import { number, string } from '../programRouteSyntax'
 import type { GlxAction, GlxBranch, GlxCondition, GlxGesture, GlxTrigger } from './glxGesture'
 import { gestureCode, revealTarget, ruleCode, triggerValue } from './glxGestureCode'
 import { glxGestureStart } from './glxGesture'
 
 const unknown = () => new Error('这段互动已由程序接管，请从源码修改。')
-type Script = { from: number; to: number; selector: string; rules?: GlxGesture[] }
+type Edit = { from: number; to: number; value: string }
+type Script = {
+  from: number; to: number; selector: string; rules?: GlxGesture[]
+  // Rebuilding a preview is only valid for a fully accounted-for program.
+  legacyTiming?: boolean; legacyAnimation?: boolean
+  patch?: (rules: GlxGesture[]) => Edit[] | undefined
+}
 
-// Only read the literal operands of our native statements. The regenerated source
-// must account for every statement before we offer a rewrite. Never run an input script.
-function action(code: string): GlxAction {
-  const reveal = /^reveal\(("(?:[^"\\]|\\.)*"), \(\) => (.+)\)$/.exec(code)
-  if (reveal) {
-    const inner = action(reveal[2])
-    if (inner.reveal || revealTarget(inner) !== JSON.parse(reveal[1])) throw unknown()
-    return { ...inner, reveal: true }
+type Node = AnyNode | null | undefined
+function member(node: Node) {
+  if (node?.type === 'ChainExpression') node = node.expression
+  if (node?.type !== 'MemberExpression' || node.computed || node.property.type !== 'Identifier') throw unknown()
+  return { name: node.property.name, subject: node.object }
+}
+function call(node: Node) {
+  if (node?.type === 'ChainExpression') node = node.expression
+  if (node?.type !== 'CallExpression') throw unknown()
+  return node
+}
+function text(node: Node) {
+  const value = string(node)
+  if (typeof value !== 'string') throw unknown()
+  return value
+}
+function literal(node: Node) {
+  const value = number(node) ?? (node?.type === 'Literal' ? node.value : undefined)
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw unknown()
+  return value
+}
+
+// Extract candidate operands. We check the rest of the tree, including the
+// receiver, event wiring and branch guards, against the writer below.
+function action(node: Node): GlxAction {
+  if (node?.type === 'AssignmentExpression')
+    return { kind: literal(node.right) ? 'hide' : 'show', target: text(call(member(node.left).subject).arguments[0]) }
+  const { callee, arguments: [first, second] } = call(node)
+  if (callee.type === 'Identifier') {
+    if (callee.name === 'animate') return { kind: 'animate', target: text(first),
+      ...(second && { element: text(call(second).arguments[0]) }) }
+    if (callee.name === 'reveal' && second?.type === 'ArrowFunctionExpression') {
+      const inner = action(second.body)
+      if (!inner.reveal && revealTarget(inner) === text(first)) return { ...inner, reveal: true }
+    }
+    throw unknown()
   }
-  if (code === 'window.reader.back(event)') return { kind: 'back' }
-  let match = /^window\.reader\.(go|outlet|camera)\((.*), event\)$/.exec(code)
-  if (match) return { kind: match[1] === 'go' ? 'page' : match[1] as GlxAction['kind'], target: JSON.parse(match[2]) }
-  match = /^document\.querySelector\((.*)\)\.(hidden = true|hidden = false|toggleAttribute\("hidden"\)|play\(\)|pause\(\))$/.exec(code)
-  if (match) {
-    const kind = match[2] === 'hidden = true' ? 'hide' : match[2] === 'hidden = false' ? 'show' :
-      match[2].startsWith('toggle') ? 'toggle' : match[2] === 'play()' ? 'play' : 'pause'
-    return { kind, target: JSON.parse(match[1]) }
+  const { name, subject } = member(callee)
+  switch (name) {
+    case 'back': return { kind: 'back' }
+    case 'go': case 'outlet': case 'camera': return { kind: name === 'go' ? 'page' : name, target: text(first) }
+    case 'toggleAttribute': case 'play': case 'pause':
+      return { kind: name === 'toggleAttribute' ? 'toggle' : name, target: text(call(subject).arguments[0]) }
+    case 'dispatchEvent':
+      if (first?.type === 'NewExpression') return { kind: 'event', target: text(first.arguments[0]) }
   }
-  match = /^element\.dispatchEvent\(new CustomEvent\((.*), \{ bubbles: true, detail \}\)\)$/.exec(code)
-  if (match) return { kind: 'event', target: JSON.parse(match[1]) }
-  match = /^animate\(("(?:[^"\\]|\\.)*")(?:, document\.querySelector\((.*)\))?\)$/.exec(code)
-  if (match) return { kind: 'animate', target: JSON.parse(match[1]), ...(match[2] && { element: JSON.parse(match[2]) }) }
   throw unknown()
 }
 
-function condition(line: string): GlxCondition {
-  const match = /^matches\((.+), value => value (===|!==|>=|<=|>|<) (.+), "(?:string|boolean|number)"\)$/.exec(line)
-  if (!match) throw unknown()
-  const [, expression, operator, expected] = match
-  const test = { op: operator.slice(0, 2) as GlxCondition['op'], value: JSON.parse(expected) }
-  const cell = /^window\.workbook\?\.sheet\((.*), (\d+)\)\?\.cell\((.*)\)$/.exec(expression)
-  if (cell) return { source: 'cell', sheet: JSON.parse(cell[1]), ...(Number(cell[2]) && { occurrence: Number(cell[2]) }), target: JSON.parse(cell[3]), ...test }
-  const detail = /^(.+)\.split\("\."\)\.reduce\(\(data, key\) => data\?\.\[key\], detail\)$/.exec(expression)
-  if (detail) return { source: 'event', target: JSON.parse(detail[1]), ...test }
-  const field = /^document\.querySelector\((.+)\)\?\.(value|checked|textContent)$/.exec(expression)
-  if (!field) throw unknown()
-  return { source: field[2] === 'textContent' ? 'text' : field[2] as GlxCondition['source'], target: JSON.parse(field[1]), ...test }
+function condition(node: Node): GlxCondition {
+  const [input, compare] = call(node).arguments
+  if (compare?.type !== 'ArrowFunctionExpression' || compare.body.type !== 'BinaryExpression') throw unknown()
+  const test = { op: compare.body.operator.slice(0, 2) as GlxCondition['op'], value: literal(compare.body.right) }
+  if (input?.type === 'ChainExpression' && input.expression.type === 'CallExpression') {
+    const [sheet, occurrence] = call(member(input.expression.callee).subject).arguments
+    const n = number(occurrence)
+    return { source: 'cell', sheet: text(sheet), ...(n && { occurrence: n }), target: text(input.expression.arguments[0]), ...test }
+  }
+  if (input?.type === 'CallExpression') {
+    const split = call(member(input.callee).subject)
+    return { source: 'event', target: text(member(split.callee).subject), ...test }
+  }
+  const { name, subject } = member(input)
+  if (!['textContent', 'value', 'checked'].includes(name)) throw unknown()
+  return { source: name === 'textContent' ? 'text' : name as 'value' | 'checked', target: text(call(subject).arguments[0]), ...test }
 }
 
-function branch(body: string): GlxBranch {
+function branch(node: IfStatement, extra: Set<Statement>): GlxBranch {
+  if (node.consequent.type !== 'BlockStatement') throw unknown()
   const actions: GlxAction[] = []
-  const when: GlxCondition[] = []
-  let parallel = false, any = false, nextClick = false
-  for (const line of body.split('\n').map(s => s.trim())) {
-    if (line.startsWith('matches(')) when.push(condition(line.replace(/,$/, '')))
-    if (line.startsWith('].some(')) any = true
-    if (/^if \(click\d+Step\d+ === [1-9]\d*\)/.test(line)) nextClick = true
-    if (line === 'await Promise.all([') parallel = false
-    const match = /^after\(visit, (.+?), (true|false), \(\) => (.+)\),$/.exec(line)
-    if (match) {
-      const delay = Number(match[1])
-      actions.push({ ...action(match[3]), ...(nextClick && { nextClick }), ...(parallel && { parallel }),
-        ...(delay && { delay }), ...(match[2] === 'false' && { disabled: true }) })
-      nextClick = false
-      parallel = true
+  function group(stmt: Statement, nextClick: boolean) {
+    if (stmt.type !== 'ExpressionStatement' || stmt.expression.type !== 'AwaitExpression') return
+    const array = call(stmt.expression.argument).arguments[0]
+    if (array?.type !== 'ArrayExpression') throw unknown()
+    for (const [i, item] of array.elements.entries()) {
+      const [, wait, enabled, callback] = call(item).arguments
+      if (callback?.type !== 'ArrowFunctionExpression') throw unknown()
+      const delay = number(wait)
+      actions.push({ ...action(callback.body), ...(nextClick && !i && { nextClick: true }), ...(i && { parallel: true }),
+        ...(delay && { delay }), ...(literal(enabled) === false && { disabled: true }) })
     }
   }
-  return { ...(when.length > 0 && { when, ...(any && { match: 'any' as const }) }), actions }
+  for (const stmt of node.consequent.body) {
+    if (stmt.type === 'IfStatement' && stmt.consequent.type === 'BlockStatement' && stmt.test.type === 'BinaryExpression') {
+      const start = actions.length
+      for (const part of stmt.consequent.body) group(part, start === actions.length && start > 0)
+    } else if (stmt.type === 'ExpressionStatement' && stmt.expression.type !== 'AwaitExpression' &&
+      !(stmt.expression.type === 'CallExpression' && stmt.expression.callee.type === 'Identifier' && stmt.expression.callee.name === 'report')) {
+      // A hand-added effect alongside a group must stay exactly where it was.
+      extra.add(stmt)
+    } else group(stmt, false)
+  }
+  if (node.test.type === 'Literal' && node.test.value === true) return { actions }
+  const { name, subject } = member(call(node.test).callee)
+  if (subject.type !== 'ArrayExpression') throw unknown()
+  return { when: subject.elements.map(condition), ...(name === 'some' && { match: 'any' }), actions }
 }
 
-function trigger(kind: GlxTrigger['kind'], arg: string | undefined): GlxTrigger {
-  const value = arg === undefined ? undefined : JSON.parse(arg)
+function trigger(kind: GlxTrigger['kind'], arg: Node): GlxTrigger {
   switch (kind) {
-    case 'time': return { kind, seconds: value }
-    case 'drop': return value ? { kind, target: value } : { kind }
-    case 'swipe': return { kind, direction: value }
+    case 'time': return { kind, seconds: number(arg) }
+    case 'drop': return text(arg) ? { kind, target: text(arg) } : { kind }
+    case 'swipe': return { kind, direction: text(arg) as GlxTrigger['direction'] }
     case 'animationend':
-    case 'event': return value ? { kind, name: value } : { kind }
+    case 'event': return text(arg) ? { kind, name: text(arg) } : { kind }
     case 'click': case 'dblclick': case 'drag': case 'enter': case 'ended': return { kind }
     default: throw unknown()
   }
 }
 
-function decode(selector: string, code: string): GlxGesture[] {
-  const rules: GlxGesture[] = []
-  for (const match of code.matchAll(/^    const ([a-z]+)(\d+)Enabled = (true|false)\n(?:    const \1\2Target = (.+)\n)?    async function \1\2\(.+?\n([\s\S]*?)^    \}$/gm)) {
-    const branches = match[5].split(/^      if \( *(\[|true)/m)
-    const rule: GlxGesture = { selector, trigger: trigger(match[1] as GlxTrigger['kind'], match[4]), branches: [],
-      ...(match[3] === 'false' && { enabled: false }) }
-    for (let i = 2; i < branches.length; i += 2) rule.branches.push(branch(branches[i]))
-    rules.push(rule)
+// Parse the executable structure, ignoring formatting only. Keep literal offsets
+// in the original script so a target/timing edit never reprints the author's JS.
+function shape(tree: Program, extra?: Set<Statement>) {
+  const operands: { token: Literal; minus?: number }[] = []
+  const structure = JSON.stringify(tree, (key, value) => {
+    if (key === 'start' || key === 'end' || key === 'raw') return
+    if (key === 'body' && extra?.size && Array.isArray(value)) return value.filter(s => !extra.has(s))
+    if (value?.type === 'UnaryExpression' && number(value) !== undefined) {
+      // The sign has its own span: "- /* threshold */ 20" may become positive.
+      operands.push({ token: value.argument, minus: value.start })
+      return 'Literal'
+    }
+    if (value?.type === 'Literal') {
+      operands.push({ token: value })
+      return 'Literal'
+    }
+    return value
+  })
+  return { structure, operands }
+}
+
+const parseScript = (code: string, comment?: () => void) =>
+  parse(code, { ecmaVersion: 'latest', onComment: comment })
+
+function decode(script: Script, tree: Program, statements: Statement[], offset: number, comment: boolean) {
+  const { selector } = script, rules: GlxGesture[] = []
+  const constants = new Map<string, Node>(), extra = new Set<Statement>()
+  for (const stmt of statements) {
+    if (stmt.type === 'VariableDeclaration' && stmt.kind === 'const') {
+      for (const binding of stmt.declarations) if (binding.id.type === 'Identifier') constants.set(binding.id.name, binding.init)
+    }
+    if (stmt.type !== 'FunctionDeclaration') continue
+    const name = stmt.id.name, match = /^([a-z]+)\d+$/.exec(name)
+    if (!match || !constants.has(name + 'Enabled')) continue
+    const branches = stmt.body.body.flatMap(s =>
+      s.type === 'IfStatement' && s.consequent.type === 'BlockStatement' ? [branch(s, extra)] : [])
+    rules.push({ selector, trigger: trigger(match[1] as GlxTrigger['kind'], constants.get(name + 'Target')),
+      branches, ...(literal(constants.get(name + 'Enabled')) === false && { enabled: false }) })
   }
-  if (!rules.length || gestureCode(selector, rules) !== code && gestureCode(selector, rules, true) !== code) throw unknown()
-  return rules
+  if (!rules.length) throw unknown()
+  const legacyTiming = !constants.has('clock')
+  const original = shape(tree, extra)
+  function compare(next: GlxGesture[], legacyAnimation: boolean) {
+    const expected = shape(parseScript(gestureCode(selector, next, legacyAnimation, legacyTiming)))
+    if (original.structure !== expected.structure) return
+    const edits: Edit[] = []
+    for (const [index, { token, minus }] of original.operands.entries()) {
+      const replacement = expected.operands[index]
+      if (minus !== undefined && replacement.minus === undefined)
+        edits.push({ from: minus + offset, to: minus + offset + 1, value: '' })
+      const sign = minus === undefined && replacement.minus !== undefined ? '-' : ''
+      if (sign || token.value !== replacement.token.value)
+        edits.push({ from: token.start + offset, to: token.end + offset, value: sign + replacement.token.raw! })
+    }
+    return edits
+  }
+  for (const legacyAnimation of [false, true]) {
+    if (compare(rules, legacyAnimation)?.length !== 0) continue
+    script.rules = rules
+    if (!extra.size) Object.assign(script, { legacyTiming, legacyAnimation })
+    script.patch = next => {
+      const edits = next.length ? compare(next, legacyAnimation) : undefined
+      if (!edits && (comment || extra.size)) throw unknown()
+      return edits
+    }
+    return
+  }
 }
 
 export function gestureScripts(source: string): Script[] {
-  if (!source.includes('const element = document.querySelector(')) return []
+  if (!source.includes('querySelector') || !source.includes('element')) return []
   const { tokens } = scanHtmlSource(source)
   const found: Script[] = []
   for (const [i, token] of tokens.entries()) {
     if (token.rawKind !== 'script' || tokens[i + 1]?.kind !== 'end-tag') continue
     const open = tokens[i - 1]
     if (open.attributes?.length) continue
-    const code = source.slice(token.span.start, token.span.end).trim().replaceAll('\r\n', '\n')
-    const head = /^\{\n  const element = document\.querySelector\((.+)\)\n  if \(element\) \{/.exec(code)
-    if (!head) continue
-    let selector
-    try { selector = JSON.parse(head[1]) } catch { continue }
-    if (typeof selector !== 'string') continue
-    const script: Script = { selector, from: open.span.start, to: tokens[i + 1].span.end }
-    try { script.rules = decode(selector, code) } catch { /* Preserve manual code verbatim. */ }
-    found.push(script)
+    const code = source.slice(token.span.start, token.span.end)
+    if (!code.includes('querySelector') || !code.includes('element')) continue
+    try {
+      let comment = false
+      const tree = parseScript(code, () => { comment = true })
+      const block = tree.body[0]
+      if (block?.type !== 'BlockStatement') continue
+      const [start, guard] = block.body
+      if (start?.type !== 'VariableDeclaration' || start.kind !== 'const' ||
+          guard?.type !== 'IfStatement' || guard.consequent.type !== 'BlockStatement') continue
+      // A custom event name or outer guard must not obscure a generated rule.
+      // An unrelated addEventListener alone is not evidence of one.
+      if (!guard.consequent.body.some(stmt => stmt.type === 'VariableDeclaration' && stmt.kind === 'const' &&
+        stmt.declarations.some(binding => binding.id.type === 'Identifier' && /^[a-z]+\d+Enabled$/.test(binding.id.name))) &&
+          !code.includes('glx.branch')) continue
+      const binding = start.declarations[0]
+      if (binding.id.type !== 'Identifier' || binding.id.name !== 'element') continue
+      const init = call(binding.init), { name, subject } = member(init.callee)
+      if (name !== 'querySelector' || subject.type !== 'Identifier' || subject.name !== 'document') continue
+      const script: Script = { selector: text(init.arguments[0]), from: open.span.start, to: tokens[i + 1].span.end }
+      // Keep an unrecognized handler reserved so adding another click cannot double-fire.
+      found.push(script)
+      decode(script, tree, guard.consequent.body, token.span.start, comment)
+    } catch { /* Preserve author code, including unsupported operands and conditions. */ }
   }
   return found
 }
@@ -167,6 +283,8 @@ export function gestureSource(source: string, gesture: GlxGesture | null, previo
         throw new Error('该事件已有互动，请为原互动添加分支或动作。')
       rules.splice(index, 0, gesture)
     }
+    const patch = script?.patch?.(rules)
+    if (patch) { edits.push(...patch); continue }
     const value = rules.length ? '<script>\n' + gestureCode(selector, rules) + '\n</script>' : ''
     if (script) edits.push({ ...script, value })
     else {

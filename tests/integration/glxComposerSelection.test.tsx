@@ -32,6 +32,8 @@ it('publishes the current GLX selection and page to a mounted composer without d
   const ref = createRef<LessonDocumentEditorHandle>()
   const changes = vi.fn(() => ref.current?.glxSelection?.())
   const off = workbenchSelection.subscribe(changes)
+  const scroll = Element.prototype.scrollIntoView
+  if (!scroll) Element.prototype.scrollIntoView = vi.fn()
   try {
     render(<GlxWorkspace ref={ref} active documentId="doc" api={api} onDirtyChange={() => {}} />)
     const viewport = await screen.findByRole('region', { name: '自由画布' })
@@ -53,5 +55,8 @@ it('publishes the current GLX selection and page to a mounted composer without d
     fireEvent.click(screen.getByTitle('首页'))
     expect(changes.mock.results.at(-1)?.value).toEqual({ pageId: 'start', blockIds: [] })
     expect(read).toHaveBeenCalledTimes(1)
-  } finally { off() }
+  } finally {
+    off()
+    if (!scroll) Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  }
 })

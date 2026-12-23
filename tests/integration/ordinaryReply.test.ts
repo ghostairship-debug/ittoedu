@@ -1541,6 +1541,11 @@ it('checks an author repair without regenerating the original page', async () =>
   previewPage(documents, 'ok', workspace.rootPath)
   const run = await send('创建计数网页，检查后修正。')
   expect(requests).toHaveLength(3)
+  expect(pageEvidence(requests[1]).data.editing).not.toHaveProperty('sourceWrite')
+  expect(pageEvidence(requests[2]).data.editing).toMatchObject({ directEdit: 'untested',
+    sourceWrite: { operation: 'file.patch', revision: expect.any(Number), afterRender: 'unverified' } })
+  expect(run.tools.map(t => t.call.name)).toEqual(['html.create', 'file.write', 'view.observe', 'view.observe', 'view.check',
+    'file.patch', 'file.save', 'view.observe', 'view.observe', 'view.check'])
   expect(run.tools.filter(t => t.call.name === 'view.check'), JSON.stringify(run.tools.find(t => t.call.name === 'file.patch')?.result)).toHaveLength(2)
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toContain('color:navy')
 })

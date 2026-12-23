@@ -52,6 +52,24 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('keeps a text region in the queued submission but only normal pins in the next draft', async () => {
+    const { service, directory, documents, conversation, identity } = await fixture(async () => completed(1))
+    try {
+      const filename = path.join(directory, 'target.md')
+      await fs.writeFile(filename, '保留原稿')
+      const { documentId, epoch, revision } = await documents.open(filename)
+      const refs = [':glx-focus:page', ':glx-focus:region:r1'].map(suffix => ({
+        documentId, epoch, revision, writable: [], referenceId: documentId + suffix, pinned: true, displayLabel: '定位参考',
+      }))
+      await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+      const result = await service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(),
+        expectedRevision: conversation.revision, text: '看看这里', documents: refs, permission: 'read-only' }) as ExecutionSendResult
+      expect(result.submission.documents.map(ref => ref.referenceId)).toEqual(refs.map(ref => ref.referenceId))
+      const next = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      expect(next.frozenContextRefs.map(ref => ref.referenceId)).toEqual([refs[0]!.referenceId])
+    } finally { await service.shutdown() }
+  })
+
   it('does not pause a new message when stop-and-pause arrives after the waiting turn started', async () => {
     let finishFirst!: () => void, finishNext!: () => void, calls = 0
     const firstResponse = new Promise<void>(resolve => { finishFirst = resolve })

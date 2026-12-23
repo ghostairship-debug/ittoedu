@@ -14,7 +14,12 @@ export type MotionTiming = Partial<{
 }>
 export type FrameEdit = { at?: number; percent?: number; values?: Record<string, string | null>; remove?: boolean }
 export type MotionFrame = { percent: number; values: Record<string, string> }
-export type GlxMotionTrack = Omit<MotionHit, 'motion'> & MotionTiming & {
+export type MotionFiles = { path: string; files: Readonly<Record<string, unknown>> }
+export type MotionSheet = { path: string; source: string; references: number }
+export type MotionChange = { path: string; before: string; after: string }
+export type MotionWrite = string | MotionChange[]
+export type ProjectMotionTrack = GlxMotionTrack<MotionWrite>
+export type GlxMotionTrack<Result = string> = Omit<MotionHit, 'motion'> & MotionTiming & {
   id: string
   name: string
   label: string
@@ -23,19 +28,21 @@ export type GlxMotionTrack = Omit<MotionHit, 'motion'> & MotionTiming & {
   groupKey?: string
   brushStart?: 'enter' | 'click'
   cue?: { seconds: number; write(value: number): string }
-  curve?: { d?: string; canvas: boolean; write(value: string, scope?: 'one' | 'all'): string }
+  curve?: { d?: string; canvas: boolean; write(value: string, scope?: 'one' | 'all'): Result }
+  stylesheet?: string
+  frameStylesheet?: string
   selector: string
   shared: number
   frames: MotionFrame[]
   readonly previewDelay?: number
   editableFrames: boolean
-  write(patch: MotionTiming, scope?: 'one' | 'all'): string
-  editFrame(change: FrameEdit, scope?: 'one' | 'all'): string
+  write(patch: MotionTiming, scope?: 'one' | 'all'): Result
+  editFrame(change: FrameEdit, scope?: 'one' | 'all'): Result
   copy?(targetName: string): string
 }
 
 export type Span = { from: number; to: number }
-export type Replacement = Span & { value: string }
+export type Replacement = Span & { value: string; sheet?: MotionSheet }
 export function revise(source: string, edits: Replacement[]) {
   for (const edit of edits.sort((a, b) => b.from - a.from))
     source = source.slice(0, edit.from) + edit.value + source.slice(edit.to)

@@ -6,14 +6,16 @@ import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxSourceTabs } from './GlxSourceTabs'
-import { stageReading } from './GlxBindingsHtml'
+import { bindingAtPoint, chartTableField, stageReading } from './GlxBindingsHtml'
+import { GlxInlineSvgEditor, inlineGraphic } from './GlxSvgEditor'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { replacePageCopy } from '../../shared/html/pageCopy'
 import { renderDocumentMath } from '../../shared/document/render'
 import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
 import { bytesToDataUrl } from '../export/base64'
-import { cssField, cssTargets, editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, moveHit, programSourceAt, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { cssField, cssTargets, editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, moveHit, programSourceAt, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { programInterior } from './glxProgramPoint'
 import './GlxSourceEditor.css'
 import { GlxResizeHandle } from './GlxResizeHandle'
 import { GlxRecordActions } from './GlxRecordActions'
@@ -216,8 +218,12 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   }
   function locate(hit: EditorHit) {
     if (!project || !onCommitSources) return false
-    const result = programSourceAt(root, props.source, { ...project.files, ...drafts() }, hit)
-    return !!result && open(result.path, { from: result.from, to: result.to })
+    const result = programSourceAt(root, props.source, project.files, hit)
+    if (result) return Object.hasOwn(drafts(), result.path) ? open(result.path) :
+      open(result.path, { from: result.from, to: result.to })
+    const issue = externalTextField(root, props.source, project.files, hit)?.issue
+    if (issue) throw new Error(issue)
+    return false
   }
   useImperativeHandle(ref, () => ({ flush, openSource: open, drafts, activePath: () => active }))
   const split = active !== root && !!(props.liveHost || props.previewUrl) && /\.html?$/i.test(root)
@@ -288,7 +294,7 @@ function SourceFailure({ frame, error, project, open, drafts }: {
 }
 
 const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
-  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
+  { project, source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
     thumbnail, onThumbnail, active, created, absent, saving, total, navigation, submit, discard, locate, pinned, returnToPage }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
@@ -322,6 +328,10 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
   const width = size?.width || point?.width || 1280, height = size?.height || point?.height || 720
   const tree = useMemo(() => html ? inspectHtmlSource(base.source) : undefined, [html, base.source])
+  const inlineSvg = useMemo(() => tree && hit && inlineGraphic(tree, hit), [tree, hit])
+  const [graphic, showGraphic] = useState<ReturnType<typeof inlineGraphic>>()
+  const [graphicDirty, setGraphicDirty] = useState(false)
+  const applyingGraphic = useRef(false)
   const program = useMemo(() => html ? inspectProgramRoutes(base.source)
     : /\.[cm]?js$/i.test(path) ? inspectProgramRoutes(base.source, 'module') : undefined, [html, path, base.source])
   const page = program ? Math.min(pageIndex, program.pages.length - 1) : 0
@@ -354,12 +364,12 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   useLayoutEffect(() => {
     if (!absent && stale && (!dirty || source === edit.source && !edit.error)) reset()
   }, [source, revision, absent])
-  useLayoutEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
+  useLayoutEffect(() => { onDirtyChange(dirty || graphicDirty) }, [dirty, graphicDirty, onDirtyChange])
   const commit = (next: string) => submit(next)
   const flush = () => submit()
   useImperativeHandle(ref, () => ({
     read: () => ({ before: base.created ? undefined : base.source, after: edit.source, dirty,
-      blocked: !!edit.error || stale && dirty, composing: composing.current }),
+      blocked: !!edit.error || stale && dirty || graphicDirty && !applyingGraphic.current, composing: composing.current }),
     accept(next) {
       reset(next)
       setBase({ source: next, revision, path, created: false })
@@ -535,7 +545,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             setIssue(`无法唯一定位这处${content}的源码。仍可编辑样式，请在右侧源码中修改${content}。`)
           }
         } else { setSelection(undefined); setIssue('无法唯一定位这处内容，请在右侧源码中修改。') }
-      } catch (error) { setIssue(message(error)) }
+      } catch (error) { setSelection(undefined); setIssue(message(error)) }
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
@@ -548,14 +558,14 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     setSelection(undefined)
     void commit(next)
   }
-  const replaceImage = async () => {
+  const replaceImage = async (all = false) => {
     if (!hit || !tree) return
     setBusy(true)
     setIssue('')
     try {
       const asset = await window.desktopAPI.selectImage()
       if (!asset || request.current !== hit.request || !stage.current || stage.current.closest('[hidden]')) return
-      const next = replaceHitImage(base.source, tree, hit, bytesToDataUrl(Uint8Array.from(asset.bytes), asset.mimeType))
+      const next = replaceHitImage(base.source, tree, hit, bytesToDataUrl(Uint8Array.from(asset.bytes), asset.mimeType), all)
       setDraft(next)
       setSelection(undefined)
       await commit(next)
@@ -563,7 +573,17 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     finally { setBusy(false) }
   }
   const label = hit?.box.at(-1)
+  const binding = useMemo(() => {
+    if (!project || !hit) return
+    const seed = bindingAtPoint(project, path, hit)
+    if (seed && (seed.targetPath !== path || seed.targetField?.startsWith('记录 · ') ||
+        project.bindings.links.some(({ to }) => to.path === seed.targetPath && to.field === seed.targetField))) return seed
+  }, [project, hit, path])
+  const origin = binding && project?.bindings.links.find(({ to }) => to.path === binding.targetPath && to.field === binding.targetField)?.from
+  const table = useMemo(() => html && hit && !origin && chartTableField(path, base.source, hit), [html, hit, origin, path, base.source])
   function bindPickedText() {
+    if (binding) return onBindings?.(binding)
+    if (table && selection?.field === table) return onBindings?.({ targetPath: path, targetField: table.key })
     if (!tree || !hit || !selection || !onBindings) return
     const node = elementAt(tree, hit.path)
     if (!node?.address || node.children.length !== 1 || node.children[0].kind !== 'text'
@@ -637,6 +657,13 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     hidden={!active && !pinned} data-pinned={pinned}
     onCompositionStart={() => { composing.current = true }}
     onCompositionEnd={() => { composing.current = false }}>
+    {graphic && <GlxInlineSvgEditor html={source} graphic={graphic} onDirty={setGraphicDirty} path={path}
+      project={project} onBindings={onBindings}
+      onClose={() => showGraphic(undefined)} commit={async next => {
+        applyingGraphic.current = true
+        try { return await commit(next) }
+        finally { applyingGraphic.current = false }
+      }} />}
     <div className="glx-source-tools">
       <button disabled={busy} title="返回画布" aria-label="返回画布" onClick={async () => { if (await flush()) onClose() }}><ArrowLeft /><span>返回画布</span></button>
       <strong title={path}>{path}</strong>
@@ -644,9 +671,11 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
         onClick={() => { if (input.current) focusInPanel(input.current) }}>
         <span>{selection.value.trim().slice(0, 28) || selection.label}</span>
       </button>}
-      {html && onBindings && selection?.label === '选中文字' && <button disabled={blocked} type="button"
+      {inlineSvg && <button type="button" disabled={blocked} onClick={() => showGraphic(inlineSvg)}>编辑 SVG</button>}
+      {table && <button type="button" disabled={blocked} onClick={() => select(table, '原表读数')}>编辑原表读数</button>}
+      {html && onBindings && !(origin && hit?.list) && (binding || selection?.label === '选中文字' || selection?.label === '原表读数') && <button disabled={blocked} type="button"
         title={dirty ? '先应用当前修改' : '查看来源、建立或更换此处的单元格联动'} onClick={bindPickedText}>
-        <Link2 /><span>数据联动</span></button>}
+        <Link2 /><span>{origin ? '查看数据来源' : '数据联动'}</span></button>}
       {html && onOrganize && <button disabled={blocked} className="glx-source-organize"
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
@@ -724,6 +753,11 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
                 if (Math.hypot(x, y) < 3) return
                 if (!hit || hit.request !== start.request) { setIssue('尚未定位目标，请点选后重试。'); return }
                 try {
+                  const box = event.currentTarget.getBoundingClientRect()
+                  if (programInterior(hit, (start.x - box.left) / scale, (start.y - box.top) / scale, scale)) {
+                    setIssue('拖动边框可移动整个程序。请在画布里拖动内部图形，向 AI 指明目标位置。')
+                    return
+                  }
                   const next = moveHit(base.source, tree, hit, x / scale, y / scale)
                   setDraft(next); setSelection(undefined); void commit(next)
                 } catch (error) { setIssue(message(error)) }
@@ -767,6 +801,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
           {program.orderIssue && <small>{program.orderIssue}</small>}
         </div>}
         <GlxRecordActions source={base.source} program={program} page={page} html={html} hit={hit}
+          reading={origin && onBindings ? { label: (origin.sheet ?? origin.path) + '!' + origin.field, open: bindPickedText } : undefined}
           blocked={blocked || playing} thumbnail={thumbnail} onThumbnail={onThumbnail} commit={commit}
           issue={setIssue} onStep={index => { previewIndex.current = index; setPageIndex(index) }}
           locate={range => { expand(true); setJump({ range, focus: 'code' }) }} />
@@ -782,8 +817,11 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             <button title="上移列表项" aria-label="上移列表项" disabled={blocked || !row.up} onClick={() => swapRow(row.up!)}><ArrowUp /></button>
             <button title="下移列表项" aria-label="下移列表项" disabled={blocked || !row.down} onClick={() => swapRow(row.down!)}><ArrowDown /></button>
           </>}
-          {hit?.path.at(-1)?.name === 'img' && <button disabled={blocked}
-            title="用同一张图片替换该位置的全部尺寸版本，保留布局和替代文字" onClick={() => void replaceImage()}>替换图片</button>}
+          {hit?.path.at(-1)?.name === 'img' && <button disabled={blocked || hit.rendition === null}
+            title="保留其他尺寸版本、布局和替代文字" onClick={() => void replaceImage()}>
+            {hit.rendition === null ? '当前图源不唯一' : hit.rendition ? '换当前图源' : '替换图片'}</button>}
+          {hit?.rendition !== undefined && <button disabled={blocked}
+            title="同时替换所有候选与回退图源" onClick={() => void replaceImage(true)}>换全部尺寸</button>}
           {style && <button disabled={blocked} onClick={() => select(style, '行内 CSS')}>{label?.name} 样式</button>}
           {rules.length > 0 && <select aria-label="CSS 规则" value="" disabled={blocked} onChange={event => {
             const rule = rules[Number(event.target.value)]!

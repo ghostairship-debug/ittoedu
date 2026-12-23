@@ -1,197 +1,150 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Brush, Check, Redo2, Scan, Sparkles, SquareDashed, Undo2, X } from 'lucide-react'
+import { Brush, ChevronDown, SquareDashed } from 'lucide-react'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
-import { visualRegionSchema, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import type { RegionFrame } from './captureRegionFrame'
-import { cropRegion, rectangle, regionMask, selectionBounds, type Mark, type Point } from './regionGeometry'
-import { MediaRegionAi, openMediaRegion } from './MediaRegionAi'
+import { RegionPicker, type RegionCallbacks, type RegionCapture, type RegionTool } from './RegionPicker'
 import './visualRegion.css'
 
-type AddRegion = (bytes: Uint8Array, region: VisualRegion) => void
-export function VisualRegionButton({ documents, disabled, add, report, allowMediaEdit = false }: {
+export { RegionPicker, type RegionCapture } from './RegionPicker'
+export type VisualRegionHandle = { open(updateId?: string): void; close(): void }
+interface Availability { canReceiveImage?: boolean; imageUnverified?: boolean; canLocate?: boolean; canCapture?: boolean }
+
+export function regionCapability({ canCapture = !!window.desktopAPI?.captureAuthoringObservation, canReceiveImage, imageUnverified, canLocate }: Availability) {
+  if (!canCapture) return { delivery: 'unavailable', message: '当前环境无法截取画面，请在桌面版打开文档。' } as const
+  if (canReceiveImage) return { delivery: 'image', message: imageUnverified ? '当前助手收图能力待确认' : '发送选中画面和定位信息' } as const
+  if (canLocate) return { delivery: 'location', message: '仅文字定位，不含截图' } as const
+  return { delivery: 'unavailable', message: '当前助手无法接收选区，请切换至支持图片的内置助手。' } as const
+}
+
+type Props = RegionCallbacks & Availability & {
   documents: readonly ExecutionDocumentReference[]
-  disabled: boolean
-  allowMediaEdit?: boolean
-  add: AddRegion
   report(message: string): void
-}) {
-  const [frame, setFrame] = useState<RegionFrame>()
+  draftKey?: string
+  shortcut?: boolean
+}
+type Session = { frame: RegionFrame; updateId?: string; delivery: 'image' | 'location'; pending: Set<RegionCapture['result']> }
+
+export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function VisualRegionButton({
+  documents, draftKey, shortcut, report, canReceiveImage, imageUnverified, canLocate, canCapture, ...callbacks
+}, ref) {
+  const [session, setSession] = useState<Session>()
   const [loading, setLoading] = useState(false)
-  const token = useRef(0), button = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => () => { ++token.current }, [])
-  const open = async () => {
+  const [mode, setMode] = useState<RegionTool>('rectangle')
+  const [menu, setMenu] = useState<DOMRect>()
+  const holder = useRef<HTMLDivElement>(null), popup = useRef<HTMLDivElement>(null)
+  const token = useRef(0)
+  const capability = regionCapability({ canReceiveImage, imageUnverified, canLocate, canCapture })
+  const close = () => {
+    ++token.current
+    setLoading(false)
+    setSession(undefined)
+    setMenu(undefined)
+  }
+  useLayoutEffect(() => {
+    close()
+    return () => { ++token.current }
+  }, [draftKey, capability.delivery])
+  // Finishing the gesture shouldn't invalidate hits still being read from its frozen frame.
+  useEffect(() => () => {
+    if (!session?.frame.release) return
+    if (session.pending.size) void Promise.allSettled(session.pending).then(session.frame.release)
+    else session.frame.release()
+  }, [session])
+  const open = async (updateId?: string) => {
+    setMenu(undefined)
+    if (capability.delivery === 'unavailable') return report(capability.message)
+    if (callbacks.disabled || loading) return
     const ticket = ++token.current
     setLoading(true)
+    setSession(undefined)
     try {
       const { captureRegionFrame } = await import('./captureRegionFrame')
       if (ticket !== token.current) return
-      const next = await captureRegionFrame(documents)
-      if (ticket === token.current) setFrame(next)
+      const frame = await captureRegionFrame(documents)
+      if (ticket !== token.current) { frame.release?.(); return }
+      if (capability.delivery === 'location' && !frame.location.documentId && !frame.location.file) {
+        frame.release?.()
+        return report('画面没有可用的文档位置，请切换至支持图片的内置助手。')
+      }
+      setSession({ frame, updateId, delivery: capability.delivery, pending: new Set() })
     } catch (error) {
       if (ticket === token.current) report(error instanceof Error ? error.message : '读取选区画面失败。')
-    } finally { if (ticket === token.current) setLoading(false) }
+    } finally {
+      if (ticket === token.current) setLoading(false)
+    }
   }
-  const close = () => { setFrame(undefined); button.current?.focus() }
-  return <>
-    <button ref={button} type="button" className="visual-region-trigger" disabled={disabled || loading}
-      title={allowMediaEdit ? '框选画面或自由涂抹，引用画面或修改图片、PDF 选区' : '框选画面或自由涂抹，引用到本条消息'} aria-label="框选画面" aria-haspopup="dialog" aria-busy={loading}
-      onClick={() => void open()}><Scan size={16} /></button>
-    {frame && createPortal(<RegionPicker frame={frame} close={close} disabled={disabled} allowMediaEdit={allowMediaEdit}
-      add={(bytes, region) => { add(bytes, region); setFrame(undefined) }} />, document.body)}
-  </>
-}
-
-function MarkView({ mark }: { mark: Mark }) {
-  if (mark.mode === 'rectangle') return <rect {...rectangle(mark.start, mark.end)} />
-  return mark.points.length === 1 ? <circle cx={mark.points[0].x} cy={mark.points[0].y} r={mark.size / 2} />
-    : <polyline points={mark.points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="currentColor"
-      strokeWidth={mark.size} strokeLinecap="round" strokeLinejoin="round" />
-}
-
-export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = false }: {
-  frame: RegionFrame; close(): void; add: AddRegion; disabled: boolean; allowMediaEdit?: boolean
-}) {
-  const dialog = useRef<HTMLDialogElement>(null), gesture = useRef<{ pointer: number; mark: Mark } | null>(null)
-  const [mode, setMode] = useState<Mark['mode']>('rectangle'), [size, setSize] = useState(44)
-  const [marks, setMarks] = useState<Mark[]>([]), [redo, setRedo] = useState<Mark[]>([])
-  const [pending, setPending] = useState<Mark>(), [cursor, setCursor] = useState<Point>()
-  const [saving, setSaving] = useState(false), [error, setError] = useState('')
-  const [edit, setEdit] = useState<ReturnType<typeof openMediaRegion>>()
-  const page = allowMediaEdit ? frame.anchors.find(anchor => anchor.media) : undefined
-  const live = useRef(false), addRef = useRef(add), disabledRef = useRef(disabled)
-  addRef.current = add; disabledRef.current = disabled
-  const { width, height } = frame.bounds, viewport = { width, height }
-  const crop = selectionBounds(marks, viewport)
-  useLayoutEffect(() => {
-    const node = dialog.current!
-    live.current = true
-    node.showModal()
-    return () => { live.current = false; node.close() }
-  }, [])
-  const cancelStroke = () => { gesture.current = null; setPending(undefined); setCursor(undefined) }
-  const undo = () => {
-    if (gesture.current) return cancelStroke()
-    if (marks.length) { setRedo([...redo, marks[marks.length - 1]]); setMarks(marks.slice(0, -1)) }
-  }
-  const restore = () => {
-    if (!gesture.current && redo.length) { setMarks([...marks, redo[redo.length - 1]]); setRedo(redo.slice(0, -1)) }
-  }
-  const modify = () => {
-    if (!page?.media || !crop || disabled || saving || gesture.current) return
-    setError('')
-    try { setEdit(openMediaRegion(page.media, regionMask(marks, crop).mask, page.visible, page.bounds)) }
-    catch (failure) { setError((failure as Error).message) }
-  }
-  const submit = async () => {
-    if (!crop || disabled || saving || gesture.current) return
-    setSaving(true); setError('')
-    try {
-      const [{ bytes, mask }, { resolveRegionTargets }] = await Promise.all([
-        cropRegion(frame.image, viewport, marks, crop), import('./regionTargets'),
-      ])
-      const targets = await resolveRegionTargets(frame.anchors, frame.bounds, mask)
-      if (!live.current) return
-      if (disabledRef.current) throw new Error('助手忙碌中，请稍后再添加。')
-      const region = visualRegionSchema.parse({ ...frame.location, capturedAt: frame.capturedAt,
-        mode: marks.every(mark => mark.mode === marks[0].mode) ? marks[0].mode : 'mixed', viewport, crop, ...targets })
-      addRef.current(bytes, region)
-    } catch (failure) {
-      if (live.current) setError(failure instanceof Error ? failure.message : '选区未能加入消息，请重试。')
-    } finally { if (live.current) setSaving(false) }
-  }
+  useImperativeHandle(ref, () => ({ open, close }))
   useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (edit || event.isComposing) return
-      const key = event.key.toLowerCase()
-      if (key === 'escape') { event.preventDefault(); event.stopPropagation(); if (gesture.current) cancelStroke(); else close() }
-      if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
-        event.preventDefault(); event.stopPropagation()
-        if (!saving) { if (key === 'y' || event.shiftKey) restore(); else undo() }
+    if (!menu && !session) return
+    function away(event: PointerEvent) {
+      const el = event.target
+      if (!(el instanceof Element) || holder.current?.contains(el) || popup.current?.contains(el)) return
+      setMenu(undefined)
+      if (session && !el.closest('.visual-region-dialog, .media-region-ai, .execution-assistant__composer, .element-ai-card')) close()
+    }
+    const esc = (event: KeyboardEvent) => {
+      if (menu && event.key === 'Escape') { event.stopPropagation(); setMenu(undefined) }
+    }
+    window.addEventListener('pointerdown', away, true)
+    window.addEventListener('keydown', esc, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('pointerdown', away, true)
+      window.removeEventListener('keydown', esc, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [menu, session])
+  useEffect(() => {
+    if (!shortcut || callbacks.disabled || session || loading) return
+    const ready = () => holder.current?.isConnected && !holder.current.closest('[hidden], [inert]') &&
+      !document.querySelector('dialog[open], .visual-region-dialog, .visual-region-capturing')
+    const key = (event: KeyboardEvent) => {
+      if (!event.repeat && !event.isComposing && (event.ctrlKey || event.metaKey) && event.shiftKey &&
+          !event.altKey && event.code === 'KeyX' && ready()) {
+        event.preventDefault()
+        event.stopPropagation()
+        void open()
       }
     }
-    window.addEventListener('keydown', keydown, true)
-    return () => window.removeEventListener('keydown', keydown, true)
+    const message = (event: MessageEvent) => {
+      if (event.data?.type !== 'glx.edit.regionShortcut' || !ready()) return
+      const active = document.activeElement
+      if (active instanceof HTMLIFrameElement && active.matches('.glx-frame') && active.contentWindow === event.source &&
+          active.closest('.glx-workspace[data-active="true"]') && !active.closest('[hidden], [inert]')) void open()
+    }
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('message', message)
+    return () => {
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('message', message)
+    }
   })
-  const position = (event: Pick<PointerEvent, 'clientX' | 'clientY'>, box: DOMRect) => {
-    return { x: Math.max(0, Math.min(width, (event.clientX - box.left) * width / box.width)),
-      y: Math.max(0, Math.min(height, (event.clientY - box.top) * height / box.height)) }
-  }
-  const start = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (saving || gesture.current || event.button !== 0) return
-    event.preventDefault()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    const point = position(event, event.currentTarget.getBoundingClientRect())
-    const mark: Mark = mode === 'rectangle' ? { mode, start: point, end: point } : { mode, size, points: [point] }
-    gesture.current = { pointer: event.pointerId, mark }
-    setPending(mark); setError('')
-  }
-  const move = (event: ReactPointerEvent<SVGSVGElement>, finish = false) => {
-    const current = gesture.current, box = event.currentTarget.getBoundingClientRect(), point = position(event, box)
-    if (mode === 'brush') setCursor(point)
-    if (!current || event.pointerId !== current.pointer) return
-    const mark = current.mark
-    if (mark.mode === 'rectangle') mark.end = point
-    else {
-      const append = (sample: Point) => {
-        const last = mark.points[mark.points.length - 1]
-        if (Math.hypot(last.x - sample.x, last.y - sample.y) >= 1) mark.points.push(sample)
-      }
-      for (const sample of event.nativeEvent.getCoalescedEvents?.() ?? []) append(position(sample, box))
-      append(point)
-    }
-    if (!finish) { setPending({ ...mark }); return }
-    cancelStroke()
-    if (mark.mode === 'rectangle' && (Math.abs(mark.end.x - mark.start.x) < 2 || Math.abs(mark.end.y - mark.start.y) < 2)) {
-      setError('拖动鼠标画出矩形，或切换到涂抹。'); return
-    }
-    setMarks([...marks, mark]); setRedo([])
-  }
-  const markViews = [...marks, ...(pending ? [pending] : [])].map((mark, index) => <MarkView key={index} mark={mark} />)
-  return <dialog ref={dialog} className="visual-region-dialog" style={{ width: `min(${width + 26}px, calc((100dvh - 172px) * ${width / height} + 26px))` }} aria-label="框选画面" onCancel={e => { e.preventDefault(); close() }}
-    onKeyDown={event => event.stopPropagation()}>
-    <div className="visual-region-tools">
-      <div className="visual-region-modes" role="group" aria-label="选区方式">
-        <button type="button" disabled={saving} aria-pressed={mode === 'rectangle'} onClick={() => setMode('rectangle')}><SquareDashed size={15} />矩形框选</button>
-        <button type="button" disabled={saving} aria-pressed={mode === 'brush'} onClick={() => setMode('brush')}><Brush size={15} />自由涂抹</button>
-      </div>
-      {mode === 'brush' && <label>笔宽<input type="range" aria-label="笔宽" min={6} max={160} step={2} disabled={saving}
-        value={size} onChange={event => setSize(Number(event.target.value))} /><output>{size}</output></label>}
-      <div className="visual-region-commands">
-        <button type="button" aria-label="撤销上一笔" title="撤销 (Ctrl+Z)" disabled={!marks.length || saving} onClick={undo}><Undo2 size={16} /></button>
-        <button type="button" aria-label="重做上一笔" title="重做 (Ctrl+Shift+Z)" disabled={!redo.length || saving} onClick={restore}><Redo2 size={16} /></button>
-      </div>
-    </div>
-    <div className="visual-region-stage" style={{ width: `min(${width}px, 100%, calc((100dvh - 172px) * ${width / height}))`, aspectRatio: `${width} / ${height}` }}>
-      <img src={frame.image.src} alt="当前文档画面" draggable={false} />
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-label="在画面上拖动选择区域"
-        onPointerDown={start} onPointerMove={e => move(e)} onPointerUp={e => move(e, true)} onPointerLeave={() => setCursor(undefined)}
-        onLostPointerCapture={event => { if (gesture.current?.pointer === event.pointerId) cancelStroke() }}
-        onPointerCancel={cancelStroke}>
-        <defs><mask id="visual-region-cutout">
-          <rect width={width} height={height} fill="white" />
-          <g fill="black" color="black">{markViews}</g>
-        </mask></defs>
-        {!!markViews.length && <>
-          <rect width={width} height={height} fill="#081a23" opacity=".52" mask="url(#visual-region-cutout)" />
-          <g fill="currentColor" opacity=".19">{markViews}</g>
-          {[...marks, ...(pending ? [pending] : [])].map((mark, i) => mark.mode === 'rectangle' &&
-            <rect key={i} {...rectangle(mark.start, mark.end)} fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
-        </>}
-        {mode === 'brush' && cursor && <circle cx={cursor.x} cy={cursor.y} r={size / 2} fill="#fff3" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-      </svg>
-    </div>
-    <div className="visual-region-footer">
-      {error ? <span role="alert">{error}</span> : <span role="status">{crop ? `${marks.length} 笔 · ${crop.width} × ${crop.height} · ${page ? '加入消息仅供参考' : '仅附所选像素和定位线索'}` : '可多次框选或涂抹，按 Esc 取消'}</span>}
-      <button type="button" onClick={close}><X size={15} />取消</button>
-      {page && <button type="button" className="visual-region-edit" disabled={!crop || !!pending || disabled || saving}
-        onClick={modify}><Sparkles size={15} />AI 修改选区</button>}
-      <button type="button" className="visual-region-confirm" disabled={!crop || !!pending || disabled || saving} onClick={() => void submit()}>
-        <Check size={15} />{saving ? '处理中…' : '加入消息'}</button>
-    </div>
-    {edit && <MediaRegionAi edit={edit} disabled={disabled || !allowMediaEdit} close={applied => {
-      if (applied) close()
-      else setEdit(undefined)
-    }} />}
-  </dialog>
-}
+  const Tool = mode === 'brush' ? Brush : SquareDashed
+  const description = (mode === 'brush' ? '自由涂抹' : '自由框选') + (shortcut ? ' · Ctrl+Shift+X' : '') + ' · ' + capability.message
+  return <div className="visual-region-entry" ref={holder}>
+    <button type="button" className="visual-region-trigger" disabled={callbacks.disabled || loading}
+      title={description} aria-label="选区" aria-pressed={!!session} aria-busy={loading}
+      aria-keyshortcuts={shortcut ? 'Control+Shift+X Meta+Shift+X' : undefined}
+      onClick={() => session ? close() : void open()}><Tool size={15} />选区</button>
+    <button type="button" title="选择选区工具" aria-label="选择选区工具" aria-haspopup="menu" aria-expanded={!!menu}
+      disabled={callbacks.disabled || loading}
+      onClick={event => setMenu(menu ? undefined : event.currentTarget.getBoundingClientRect())}><ChevronDown size={13} /></button>
+    {menu && createPortal(<div ref={popup} role="menu" aria-label="选区工具" className="visual-region-menu"
+      style={{ left: Math.max(6, Math.min(menu.x - 46, innerWidth - 202)),
+        ...(menu.top > 166 ? { bottom: innerHeight - menu.top + 6 } : { top: menu.bottom + 6 }) }}>
+      {(['rectangle', 'brush'] as const).map(tool => <button key={tool} type="button" role="menuitemradio"
+        aria-checked={mode === tool} onClick={() => { setMode(tool); setMenu(undefined); if (!session) void open() }}>
+        {tool === 'rectangle' ? <><SquareDashed size={16} />自由框选</> : <><Brush size={16} />自由涂抹</>}
+      </button>)}
+      <small>{capability.message}</small>
+    </div>, document.body)}
+    {session && createPortal(<RegionPicker {...callbacks} {...session} imageUnverified={imageUnverified} close={close} tool={mode} onTool={setMode}
+      onCapture={callbacks.onCapture && (request => {
+        const done = () => session.pending.delete(request.result)
+        session.pending.add(request.result)
+        void request.result.then(done, done)
+        callbacks.onCapture?.(request)
+      })} />, document.body)}
+  </div>
+})

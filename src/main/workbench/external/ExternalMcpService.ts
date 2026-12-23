@@ -26,6 +26,7 @@ import type { ToolResult, ToolResultImage } from '../../../shared/workbench/tool
 import type { LocalToolRunIntent, LocalToolRunPreview } from '../../../shared/workbench/toolPorts'
 import type { ConversationStore } from '../conversations/ConversationStore'
 import { executionContextCapabilityProfile, executionContextToolProfile } from '../execution/ExecutionContextProjection'
+import { EDITABLE_SOURCE_GUIDANCE, suggestEditableSource } from '../execution/editableSourceGuidance'
 import { pendingRewriteSource } from '../execution/AgentFileText'
 import { observationTextResult, observationTools } from '../execution/observationModelInput'
 import { continueDocumentTargets } from '../execution/continuationTargets'
@@ -206,6 +207,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
   private get managedAgent() { return !!this.options.managedConversation && !this.options.managedConversation.worker }
   private readonly directTools?: ReturnType<DocumentToolGateway['ordinaryTools']>
   private managedActive = false
+  // createAcpDomainBinding owns one private service per native conversation
+  // segment. Each prompt rotates taskId and runId inside that same segment.
+  private suggestedEditableSource = false
   private managedGeneration = 0
   private managedTask?: ManagedTaskPreparationInput
   private workingCopy?: { runId: string; documentId: string; copy: GlxWorkingCopyBridge; session: Session
@@ -409,6 +413,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
           } else if (current.length) result.documentTargets = Object.fromEntries(current.map(fact => [fact.documentId, fact.target]))
         }
         assertCurrent()
+        if (result && this.managedAgent && task?.taskId && !this.suggestedEditableSource &&
+            settings.permission !== 'read-only' && suggestEditableSource(task)) {
+          result.capabilityContext = [result.capabilityContext, EDITABLE_SOURCE_GUIDANCE].filter(Boolean).join('\n')
+          this.suggestedEditableSource = true
+        }
         this.managedActive = true
         return result
       } catch (error) {

@@ -7,6 +7,7 @@ import { GlxBehaviorBrush } from './glxBehaviorBrush'
 import { GlxBehaviorEntry } from './glxBehaviorEntry'
 import { GlxGestureEditor, type GlxGestureHandle, type GlxGestureOptions } from './GlxGestureEditor'
 import { GlxMotionTimeline, type GlxMotionTimelineHandle } from './GlxMotionTimeline'
+import { commitMotion, type MotionWorkspace } from './glxMotionApply'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { readGlxGestures } from '../../shared/html/v2/glxGesture'
 import { useBehaviorTiming } from './glxBehaviorTiming'
@@ -19,6 +20,7 @@ type Props = {
   ref?: Ref<GlxBehaviorHandle>
   onDirtyChange?(dirty: boolean): void
   source: string
+  motionFiles?: MotionWorkspace
   hit?: EditorHit
   pages: readonly { id: string; title: string }[]
   pageId: string
@@ -34,7 +36,7 @@ type Props = {
 }
 
 export function GlxBehaviorEditor({
-  source, hit, pages, pageId, mode, getFrame, outlets, gestures, sharedCount, onSource, onOutlet, onCode, disabled, ref, onDirtyChange,
+  source, motionFiles, hit, pages, pageId, mode, getFrame, outlets, gestures, sharedCount, onSource, onOutlet, onCode, disabled, ref, onDirtyChange,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [folded, setFolded] = useState<EditorHit>()
@@ -43,8 +45,8 @@ export function GlxBehaviorEditor({
   const pageGesture = gestures?.fromFlow && hit?.path.at(-1)?.name === 'body'
   const selected = useMemo<ReturnType<typeof glxBehaviorAt>>(() => {
     if (pageGesture && readGlxGestures(source).some(rule => rule.selector === 'body')) return { label: '整个页面' }
-    return hit && glxBehaviorAt(source, hit)
-  }, [source, hit, pageGesture])
+    return hit && glxBehaviorAt(source, hit, motionFiles)
+  }, [source, hit, pageGesture, motionFiles?.path, motionFiles?.files])
   const exits = useMemo(() => glxBehaviorOutlets(source), [source])
   const gesture = useRef<GlxGestureHandle>(null)
   const timeline = useRef<GlxMotionTimelineHandle>(null)
@@ -52,8 +54,9 @@ export function GlxBehaviorEditor({
   const [, redraw] = useReducer(n => n + 1, 0)
   const editing = child.current.gesture || child.current.timeline
   const { draft, busy, pending, composing, text, update, flush, field } = useBehaviorTiming(
-    { source, hit, target: selected }, selected?.emphasis?.duration?.seconds,
-    base => base.source === source && base.hit === hit, value => onSource(selected!.emphasis!.duration!.write(value)),
+    { source, revision: motionFiles?.revision, hit, target: selected }, selected?.emphasis?.duration?.seconds,
+    base => base.source === source && base.revision === motionFiles?.revision && base.hit === hit,
+    value => commitMotion(selected!.emphasis!.duration!.write(value), source, onSource, motionFiles),
     setError, value => onDirtyChange?.(value || editing))
   const target = draft.current?.context.target ?? selected
   const duration = target?.emphasis?.duration
@@ -189,9 +192,9 @@ export function GlxBehaviorEditor({
         {hit && <>
           <GlxBehaviorEntry source={source} hit={hit} disabled={locked} getFrame={getFrame} onError={setError}
             onPick={gestures?.onPick} onApply={applyGesture}/>
-          <GlxBehaviorBrush source={source} hit={hit} target={target} disabled={locked} discover={mode === 'animation'}
+          <GlxBehaviorBrush source={source} hit={hit} target={target} disabled={locked} discover={mode === 'animation'} motionFiles={motionFiles}
             getFrame={getFrame} onPick={gestures?.onPick} onApply={applyGesture} />
-          <GlxMotionTimeline ref={timeline} source={source} hit={hit} pageId={pageId} getFrame={getFrame}
+          <GlxMotionTimeline ref={timeline} source={source} hit={hit} pageId={pageId} getFrame={getFrame} motionFiles={motionFiles}
             disabled={unavailable || child.current.gesture} onDirtyChange={timelineDirty} onSource={onSource} onError={setError}
             onRelocate={gestures?.onRelocate}/>
         </>}

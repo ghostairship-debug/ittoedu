@@ -124,8 +124,8 @@ import { extendResponsesTurn, previousResponsesTurn, rememberResponsesTurn, resp
 import { compactObservationWindow } from './ExecutionModelImageProjection'
 import { htmlPageChanges } from './htmlPageChanges'
 import { executionAffinityConversation, executionAffinityIdentity } from './executionSessionAffinity'
+import { EDITABLE_SOURCE_GUIDANCE, suggestEditableSource } from './editableSourceGuidance'
 
-const EDITABLE_SOURCE_GUIDANCE = '在效果相当时，优先采用容易继续修改的标准写法。常改的文字尽量保留为文字，重复使用的数据和规则尽量共用来源。复杂视觉和交互按作品需要自由实现。'
 const DELIVERY_GUIDANCE = '达到当前要求后及时交付，不默认扩大验证或反复精修。复用已有证据，按需要验证变化、排查具体问题并修复核心错误。用户明确要求终稿、导出或完整验用时，完成其要求再交付。未完成项如实说明。'
 
 
@@ -2724,12 +2724,18 @@ export class ExecutionEngine {
         if (snapshot.binding.kind === 'file') boundPaths[document.documentId] = snapshot.binding.path
       }
       for (const [index, filename] of (frozen.boundReadPaths ?? []).entries()) boundPaths[`material:${index}`] = filename
-      if (frozen.fileContext?.officeCard) {
+      const projectOfficeCard = frozen.fileContext?.officeCard?.project ? frozen.fileContext.officeCard : undefined
+      if (projectOfficeCard?.project) {
+        const { documentId, epoch } = projectOfficeCard.project
+        const bound = frozen.documents.length === 1 && frozen.documents[0]
+        if (!bound || bound.documentId !== documentId || bound.epoch !== epoch || !this.options.registry.get(documentId).glx)
+          throw new Error('原件所属工程已改变，请在当前工程中重新选择。')
+      } else if (frozen.fileContext?.officeCard) {
         const verify = this.options.files?.verifyOfficeDraftTarget
         if (!verify) throw new Error('Office 草稿服务尚未就绪。')
         boundPaths.officeCard = await verify.call(this.options.files, frozen.fileContext.officeCard)
       }
-      if (frozen.fileContext) this.options.files?.captureOfficeDraftTargets?.(runId, frozen.fileContext)
+      if (frozen.fileContext && !projectOfficeCard) this.options.files?.captureOfficeDraftTargets?.(runId, frozen.fileContext)
       const fileReadPaths = [...new Set(Object.values(boundPaths))]
       preparationSignal.throwIfAborted()
       const assemblyReadRoots = (await Promise.all((verifiedLineage ?? []).filter(prior => prior.assemblyRoot && continuationReads.includes(prior.runId))
@@ -2767,7 +2773,8 @@ export class ExecutionEngine {
       const assemblyRoot = frozen.workspaceRoot && recordedPermissionMode(frozen.permission) !== 'read-only'
         ? await this.options.runs.assemblyDirectory(runId) : undefined
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents: frozen.documents, searchSelection: frozen.selection,
-        holdHumanEditing: !frozen.directOutput && !ordinaryRequest,
+        holdHumanEditing: !frozen.directOutput && !ordinaryRequest && !projectOfficeCard,
+        ...(projectOfficeCard && { projectOfficeCard }),
         ...(ordinaryProgram && frozen.permission !== 'read-only' && { coeditProgram: true }),
         speechSelection: structuredClone(frozen.speechSelection),
         ...(options?.delegatedBy ? { delegatedBy: structuredClone(options.delegatedBy) } : {}),
@@ -3172,8 +3179,9 @@ export class ExecutionEngine {
       }
       // One stable instruction for a writer, independent of wording, format
       // and subsequent tool calls. It neither triggers a write nor asks for review.
-      if (direct === 'html' || (!textOnly && permission !== 'read-only' && !contentOutput && !planningStage
-        && !options?.frozenReview && !frozen.studioProposal && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
+      if (!continuation && !previousPage && suggestEditableSource(frozen) &&
+        (direct === 'html' || !textOnly && permission !== 'read-only' && !options?.frozenReview && !frozen.studioProposal
+          && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
         stableSystem.push({ role: 'system', content: EDITABLE_SOURCE_GUIDANCE })
       if (!textOnly) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
       // The model chooses a preset or general work. The host keeps the actual grant
@@ -3196,6 +3204,7 @@ export class ExecutionEngine {
         try {
           const historyStart = textOnly ? 0 : 2
           compiled = await this.options.initialCompiler.compile({
+            documents: references,
             input: { id: frozen.inputContext?.id ?? this.id(), capturedAt: time,
               instruction: direct === 'html' && !frozen.instruction.trim() && !modelAttachments.length ? '生成网页' : singlePass ?? frozen.instruction,
               context: automatic.map((message, index) => ({ message, provenance: reference
@@ -4788,10 +4797,14 @@ export class ExecutionEngine {
       const alreadyRestricted = officeCard.restrictToSelection || priorOfficeEdits.some(prior =>
         (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
       if (alreadyRestricted && !officeCardAuxiliaryAllowed(tool.call.name)) throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
+      if (officeCard.separateBlockId && !officeCardAuxiliaryAllowed(tool.call.name))
+        throw new Error('只改此处时，请使用 Office 编辑工具修改当前放置的副本。')
       if (tool.call.name === 'office.edit' || tool.call.name === 'office.deepEdit' || tool.call.name === 'office.acceptCandidate') {
         const matrix = expandOfficeCardMatrix(officeCard, tool.call)
         const expanded = matrix ?? expandOfficeCardReplacement(officeCard, tool.call)
         if (expanded) tool.call.input = expanded
+        if (officeCard.project && projectOfficePath(tool.call) === undefined)
+          throw new Error('请修改这张编辑卡引用的工程原件。')
         const input = officeContentSchemas[tool.call.name].parse(tool.call.input)
         const previousEdits = priorOfficeEdits
         const restricted = alreadyRestricted || input.onlySelection
@@ -4807,7 +4820,7 @@ export class ExecutionEngine {
           // A newly observed revision may have inserted a row before the selected cells.
           // Only our own confined edit can advance their captured coordinates.
           const tableCells = matrix || selection?.format === 'pptx' && selection.tableCells
-          const expectedVersion = (tableCells ? previousVersion : stable ? input.expectedVersion ?? previousVersion : undefined) ?? officeCard.fileVersion
+          const expectedVersion = (tableCells || officeCard.project ? previousVersion : stable ? input.expectedVersion ?? previousVersion : undefined) ?? officeCard.fileVersion
           if (tableCells && input.expectedVersion && input.expectedVersion !== expectedVersion)
             throw new Error('表格选区版本已变化。请重新选中要修改的单元格。')
           if (input.expectedVersion && input.expectedVersion !== expectedVersion) throw new Error('精确文字选区已变化。请核对原文字范围，避免覆盖其他输入。')
@@ -4874,7 +4887,8 @@ export class ExecutionEngine {
         validateOfficeCardPath(officeCard, filePreflight.paths[0]!)
       }
     } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
-    else if (officeCard && isOfficeContentTool(tool.call.name) && !filePreflightError && tool.state !== 'returned') filePreflightError = 'Office 文件服务尚未就绪。'
+    else if (officeCard && !(officeCard.project && projectOffice) && isOfficeContentTool(tool.call.name) && !filePreflightError && tool.state !== 'returned')
+      filePreflightError = 'Office 文件服务尚未就绪。'
     // Resolve only the writable text target. Keep the full source local until the
     // canonical receipt proves which revision was changed; never publish the document.
     let beforeEdit: { documentId: string; revision: number; from: number; to: number; source: string } | undefined
@@ -6181,10 +6195,17 @@ export class ExecutionEngine {
     const id = page.identity
     if (!id || !this.options.registry.has(id.documentId)) return []
     let revision = id.revision
+    let changedText: string | undefined
     for (const tool of calls) {
       if (tool.call.name !== 'file.patch') continue
       const patch = committedFact(tool.call.name, tool.result)
-      if (patch?.documentId === id.documentId && patch.beforeRevision === revision) revision = patch.revision
+      if (patch?.documentId !== id.documentId || patch.beforeRevision !== revision || patch.status !== 'applied') continue
+      const input = tool.call.input as { newText?: unknown; oldText?: unknown; edits?: unknown }
+      // Only a single literal replacement can be compared with the existing
+      // rendered text observation. A batch still has its real commit receipt.
+      changedText = revision === id.revision && typeof input.newText === 'string' && input.oldText !== input.newText &&
+        !input.edits ? input.newText : undefined
+      revision = patch.revision
     }
     if (revision === id.revision) return []
     const current = this.options.registry.get(id.documentId).read()
@@ -6198,7 +6219,8 @@ export class ExecutionEngine {
     const saved = currentSave(saveFact('file.save', save.result))
     const review = saved ? await createAndReviewPage((step, call) => this.executeHost(active,
       requestId + ':review:' + step, requestId, call, steering), active.controller.signal,
-      { saved: { ...page, identity: { ...id, revision } }, source: current.model.source }) : undefined
+      { saved: { ...page, identity: { ...id, revision } }, source: current.model.source,
+        patch: { beforeRevision: id.revision, changedText } }) : undefined
     active.pageReview = review?.saved
     if (!review) active.pageMenu = undefined
     ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)

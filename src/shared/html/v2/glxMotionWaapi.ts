@@ -5,15 +5,15 @@ import { escapeHtmlAttribute } from '../htmlSourceEscaping'
 import { parseHtmlStartTag } from '../htmlSourceScanner'
 import { number, property, scripts, string, syntax } from '../programRouteSyntax'
 import type { Element } from './glxMotionCss'
-import { revise, validateTiming, type GlxMotionTrack, type MotionFrame, type MotionTiming } from './glxMotionTypes'
+import { revise, validateTiming, type GlxMotionTrack, type MotionTiming, type Replacement } from './glxMotionTypes'
 
 function object(node: AnyNode | undefined) {
   if (node?.type !== 'ObjectExpression') return
   const fields = new Map<string, AnyNode>()
   for (const pair of node.properties) {
-    if (pair.type !== 'Property' || pair.kind !== 'init' || pair.method || pair.shorthand) return
+    if (pair.type !== 'Property' || pair.kind !== 'init' || pair.method) return
     const key = property(pair.key, pair.computed)
-    if (!key || fields.has(key)) return
+    if (!key || key === '__proto__' || fields.has(key)) return
     fields.set(key, pair.value)
   }
   return fields
@@ -21,44 +21,59 @@ function object(node: AnyNode | undefined) {
 
 // WAAPI offsets are fractions, CSS stop labels are percentages. Do not
 // assign fictitious stops to procedural keyframes, or execute author code.
-function literalFrames(frames: AnyNode): MotionFrame[] {
+function literalFrames(frames: AnyNode) {
   const columns = object(frames)
+  const rows: Map<string, AnyNode>[] = []
   if (columns) {
-    const result: MotionFrame[] = []
     for (const [name, array] of columns) {
-      if (array.type !== 'ArrayExpression' || !array.elements.length || name === 'offset' ||
-          result.length && array.elements.length !== result.length) return []
+      if (array.type !== 'ArrayExpression' || !array.elements.length ||
+          rows.length && array.elements.length !== rows.length) return []
       for (const [index, field] of array.elements.entries()) {
-        const literal = string(field) ?? number(field)
-        if (literal === undefined) return []
-        const percent = array.elements.length === 1 ? 100 : index * 100 / (array.elements.length - 1)
-        result[index] ??= { percent, values: {} }
-        result[index].values[name] = String(literal)
+        if (!field) return []
+        rows[index] ??= new Map()
+        rows[index].set(name, field)
       }
     }
-    return result
+  } else if (frames.type === 'ArrayExpression') {
+    for (const node of frames.elements) {
+      const fields = object(node ?? undefined)
+      if (!fields) return []
+      rows.push(fields)
+    }
   }
-  if (frames.type !== 'ArrayExpression') return []
-  const rows: MotionFrame[] = []
-  let explicit: boolean | undefined
-  for (const node of frames.elements) {
-    const fields = object(node ?? undefined)
-    if (!fields) return []
-    const values: Record<string, string> = {}
+  // Implicit positions are evenly spaced between the neighboring fixed stops.
+  const offsets: number[] = []
+  for (const [index, fields] of rows.entries()) {
     const offset = fields.get('offset')
-    if (explicit !== undefined && explicit !== !!offset) return []
-    explicit = !!offset
-    const value = offset ? number(offset) : frames.elements.length === 1 ? 1 : rows.length / (frames.elements.length - 1)
-    if (value === undefined || value < 0 || value > 1) return []
+    const implicit = !offset || offset.type === 'Literal' && offset.value === null
+    if (implicit && index > 0 && index < rows.length - 1) continue
+    const value = implicit ? (index === rows.length - 1 ? 1 : 0) : number(offset)
+    const start = offsets.length - 1, previous = offsets[start]
+    if (value === undefined || value < 0 || value > 1 || start >= 0 && value <= previous) return []
+    for (let i = start + 1; i < index; i++) offsets[i] = previous + (value - previous) * (i - start) / (index - start)
+    offsets[index] = value
+  }
+  const stops = []
+  for (const [index, fields] of rows.entries()) {
+    const values: Record<string, string> = {}
     for (const [name, field] of fields) {
       if (name === 'offset') continue
       const literal = string(field) ?? number(field)
       if (literal === undefined) return []
       values[name] = String(literal)
     }
-    rows.push({ percent: value * 100, values })
+    stops.push({ percent: offsets[index] * 100, values, fields })
   }
-  return rows
+  return stops
+}
+
+function frameValue(name: string, input: string, field: AnyNode) {
+  const text = input.trim()
+  const key = name === 'easing' ? 'animation-timing-function' : name.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
+  if (!text || (name === 'composite' ? !/^(auto|replace|add|accumulate)$/.test(text)
+    : globalThis.CSS?.supports && !CSS.supports(key, text))) throw new Error('请填写有效的关键帧属性值。')
+  if (number(field) !== undefined && Number.isFinite(Number(text))) return String(Number(text))
+  return JSON.stringify(text).replaceAll('<', '\\u003c')
 }
 
 export function apiMotions(source: string, doc: DOM['document'], all: Element[],
@@ -67,6 +82,28 @@ export function apiMotions(source: string, doc: DOM['document'], all: Element[],
   if (!/\banimate\b/.test(source)) return results
   const ast = syntax(scripts(source).inputs)
   const bindings = new Map<AnyNode, Element>()
+  function constant(expr: AnyNode) {
+    if (expr.type !== 'Identifier') return
+    const id = ast.bindingAt(expr, expr.name)
+    const binding = id && ast.parent(id)
+    if (binding?.type !== 'VariableDeclarator' || binding.id !== id) return
+    const declaration = ast.parent(binding)
+    if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'const') return binding
+  }
+  // A primitive const can govern an independent timer too. Edit just the use.
+  function numeric(expr?: AnyNode) {
+    return number(expr?.type === 'Identifier' ? constant(expr)?.init : expr)
+  }
+  // Arrays and objects are mutable even under const. Only follow a declaration
+  // when this animate call is its sole reference in the same script.
+  function argument(expr: AnyNode) {
+    const binding = constant(expr)
+    if (expr.type !== 'Identifier' || !binding?.init || ast.script(binding) !== ast.script(expr) ||
+      !['ArrayExpression', 'ObjectExpression'].includes(binding.init.type)) return expr
+    const reused = ast.nodes.some(n => n.type === 'Identifier' && n.name === expr.name && n !== binding.id &&
+      n !== expr && ast.bindingAt(n, n.name) === binding.id)
+    return reused ? expr : binding.init
+  }
   function resolve(expr: AnyNode) {
     if (expr.type === 'Identifier') {
       const key = ast.bindingAt(expr, expr.name)
@@ -98,12 +135,12 @@ export function apiMotions(source: string, doc: DOM['document'], all: Element[],
     const el = resolve(node.callee.object), selected = el && target(el)
     if (!selected) continue
     const [frames, options] = node.arguments
-    const fields = number(options) !== undefined ? new Map([['duration', options]]) : object(options)
-    if (!fields) continue
+    const fields = numeric(options) !== undefined ? new Map([['duration', options]]) : object(argument(options))
+    const stops = literalFrames(argument(frames))
     const timing: MotionTiming = {}
-    const p = (name: string) => fields.get(name)
+    const p = (name: string) => fields?.get(name)
     for (const k of ['duration', 'delay', 'iterations'] as const) {
-      const n = p(k), value = number(n)
+      const n = p(k), value = numeric(n)
       if (value !== undefined) timing[k] = k === 'iterations' ? value : value / 1000
       if (k === 'iterations' && n?.type === 'Identifier' && n.name === 'Infinity' && ast.bindingAt(n, n.name) === undefined) timing[k] = Infinity
     }
@@ -111,24 +148,40 @@ export function apiMotions(source: string, doc: DOM['document'], all: Element[],
       const value = string(p(k))
       if (value) timing[k] = value
     }
-    if (!Object.keys(timing).length) continue
+    const editableFrames = stops.some(stop => Object.keys(stop.values).length)
+    if (!Object.keys(timing).length && !editableFrames) continue
     const script = ast.script(node), attr = script.attribute
+    function update(edits: Replacement[]) {
+      const code = revise(script.code, edits)
+      const value = attr ? escapeHtmlAttribute(code, attr.quote) : code
+      const end = attr?.valueSpan?.end ?? script.offset + script.code.length
+      return source.slice(0, script.offset) + value + source.slice(end)
+    }
     const group = attr ? selected.label + ' · ' + attr.name.slice(2) : '脚本触发 · ' + selected.label
     const id = 'api-' + results.length
     results.push({ ...selected, ...timing, id, group, groupKey: id, kind: 'waapi', shared: 1,
       name: string(p('id')) || 'animate(' + (results.length + 1) + ')',
-      frames: literalFrames(frames), editableFrames: false, previewDelay: fields.has('delay') ? timing.delay : 0,
-      editFrame() { throw new Error('此动画来自程序，请在源码中修改关键帧。') },
+      frames: stops.map(({ percent, values }) => ({ percent, values })), editableFrames,
+      previewDelay: fields && !fields.has('delay') ? 0 : timing.delay,
+      editFrame(change) {
+        const stop = stops.find(s => s.percent === change.at)
+        if (!stop || change.remove || (change.percent ?? change.at) !== change.at || !change.values)
+          throw new Error('此动画只能调整已有关键帧的属性值。')
+        return update(Object.entries(change.values).map(([name, next]) => {
+          const field = stop.fields.get(name)
+          if (!field || name === 'offset' || next === null) throw new Error('请选择关键帧已有的属性。')
+          return { from: field.start, to: field.end, value: frameValue(name, next, field) }
+        }))
+      },
       write(patch) {
         validateTiming(patch, timing)
-        const code = revise(script.code, Object.entries(patch).map(([key, next]) => {
+        return update(Object.entries(patch).map(([key, next]) => {
           const span = p(key)!
+          const pair = ast.parent(span)
+          const prefix = pair?.type === 'Property' && pair.shorthand ? key + ': ' : ''
           const value = typeof next === 'string' ? JSON.stringify(next) : key === 'iterations' ? String(next) : String(+(next * 1000).toFixed(6))
-          return { from: span.start, to: span.end, value }
+          return { from: span.start, to: span.end, value: prefix + value }
         }))
-        const value = attr ? escapeHtmlAttribute(code, attr.quote) : code
-        const end = attr?.valueSpan?.end ?? script.offset + script.code.length
-        return source.slice(0, script.offset) + value + source.slice(end)
       },
     })
   }

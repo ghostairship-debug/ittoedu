@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SelectionQuickBar } from '../../src/renderer/editing/quickbar/SelectionQuickBar'
 import { HtmlTargetAiButton } from '../../src/renderer/documentFiles/html/HtmlTargetAiButton'
 import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/ElementTextCards'
-import { ElementAiButton } from '../../src/renderer/workbench/elementCards/ElementAiCard'
+import { ElementAiButton, ElementAiCard } from '../../src/renderer/workbench/elementCards/ElementAiCard'
+import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
 import { ElementCardIndicator } from '../../src/renderer/workbench/elementCards/ElementCardIndicator'
 import { ElementCardController, elementCardKey, elementCards, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { workbenchSelection, type SelectionCapture } from '../../src/renderer/workbench/SelectionContextController'
 import type { ConversationElementScope, ConversationRecord } from '../../src/shared/workbench/conversations'
+import { inputAttachmentReferenceSchema } from '../../src/shared/workbench/attachments'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { directOutputIssue, type ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -21,7 +23,8 @@ import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from 
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 import { createRef } from 'react'
 import { glxInlinePoint, useGlxAiCard } from '../../src/renderer/glx/useGlxAiCard'
-import type { GlxInlineHit } from '../../src/renderer/glx/glxInlineTarget'
+import type { GlxInlineHit, InlinePlacement } from '../../src/renderer/glx/glxInlineTarget'
+import { programReference } from '../../src/renderer/glx/glxProgramPoint'
 import { createNamedSelectionFixture, sceneTarget } from '../helpers/g20NamedSelectionFixture'
 
 // M15: every object has its own AI card. A card's AI may change only its object; requests to one object queue.
@@ -65,7 +68,7 @@ function executionFixture() {
     }),
     draft: vi.fn(async (input: Omit<ExecutionSendInput, 'submissionId' | 'mode'>) => {
       const current = conversations.get(input.conversationId)!
-      const saved = { ...current, revision: current.revision + 1, inputDraft: input.text,
+      const saved = { ...current, revision: current.revision + 1, inputDraft: input.text, inputAttachments: structuredClone(input.attachments ?? []),
         frozenContextRefs: input.documents.map(ref => ({ contextRefId: ref.documentId, documentId: ref.documentId,
           epoch: ref.epoch, revision: ref.revision, selection: ref.selection, writeScope: ref.writable })) }
       conversations.set(saved.conversationId, saved)
@@ -75,11 +78,11 @@ function executionFixture() {
       const current = conversations.get(input.conversationId)!
       // As Main: a send names the revision it saw; across contextBridge only the fixed message arrives.
       if (input.expectedRevision !== current.revision) throw new Error(`消息尚未发送：${executionInputMessages['conversation-draft-changed'][0]}`)
-      const saved = { ...current, revision: current.revision + 1, ...(input.advancementMode ? { advancementMode: input.advancementMode } : {}) }
+      const saved = { ...current, revision: current.revision + 1, inputDraft: '', inputAttachments: [], ...(input.advancementMode ? { advancementMode: input.advancementMode } : {}) }
       conversations.set(saved.conversationId, saved)
       const runId = control.next === 'accepted' ? `run-${submissions.length + 1}` : undefined
       const submission: ExecutionSubmissionRecord = { submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
-        state: control.next, mode: input.mode ?? 'queue', text: input.text, documents: input.documents, attachments: [],
+        state: control.next, mode: input.mode ?? 'queue', text: input.text, documents: input.documents, attachments: structuredClone(input.attachments ?? []),
         model: { provider: 'fixture', model: 'fixture-model', accountId: 'account', billing: 'token-plan' }, createdAt: 2, updatedAt: 2, ...(runId ? { runId } : {}) }
       submissions.push(submission)
       if (runId) runs.set(runId, run(input.conversationId, runId))
@@ -184,6 +187,189 @@ it('tracks the visible GLX caption in page coordinates rather than the hidden ma
   const picked = { path: 'header.html', revision: 3, blockId: 'label', hit: { text: '示意标题' } } as GlxInlineHit
   expect(glxInlinePoint(view.container, picked)).toEqual({ surfaceId: 'live', revision: 3, x: 260, y: 360, rendered: 'header.html · 示意标题' })
   expect(glxInlinePoint(view.container, { ...picked, blockId: 'other' })).toBeUndefined()
+})
+
+function pickedRegion(number: number, page: number) {
+  return inputAttachmentReferenceSchema.parse({ attachmentId: crypto.randomUUID(), representationId: 'original-image',
+    role: 'reference', delivery: 'inline', region: { id: crypto.randomUUID(), number, pinned: true, mode: 'rectangle',
+      surfaceId: 'page-' + page, page, documentId: 'glx-card', revision: 1, capturedAt: 100,
+      viewport: { width: 240, height: 140 }, crop: { x: 3, y: 6, width: 80, height: 50 }, candidates: [] } })
+}
+
+it('persists a late screenshot for an already folded GLX card while a different draft is saving', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
+  cards.setWorkspace('workspace')
+  const first = cards.ensure({ documentId: 'doc', target: sceneTarget('first'), label: '标题' })
+  const second = cards.ensure({ documentId: 'doc', target: sceneTarget('second'), label: '图例' })
+  cards.dismiss(first)
+  await cards.flushDrafts()
+  const picture = pickedRegion(1, 2)
+  const save = f.api.draft.getMockImplementation()!
+  f.api.draft.mockImplementationOnce(async input => {
+    cards.updateRegions(first, cards.view(first)!.regionOwner, [picture], [])
+    return save(input)
+  })
+  cards.setDraft(second, '保留这条')
+  await cards.flushDrafts()
+  expect(await f.api.conversation('workspace', 'c1')).toMatchObject({ inputDraft: '保留这条' })
+  expect(await f.api.conversation('workspace', 'c2')).toMatchObject({ inputDraft: '', inputAttachments: [picture] })
+  expect(f.api.send).not.toHaveBeenCalled()
+})
+
+it('shows a failed save only on the folded card whose draft failed', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
+  cards.setWorkspace('workspace')
+  const first = cards.ensure({ documentId: 'doc', target: sceneTarget('first'), label: '标题' })
+  const second = cards.ensure({ documentId: 'doc', target: sceneTarget('second'), label: '图例' })
+  cards.setDraft(first, '第一条')
+  cards.setDraft(second, '第二条')
+  f.api.draft.mockRejectedValueOnce(new Error('标题草稿写入失败'))
+  cards.dismiss(first)
+  cards.dismiss(second)
+  await waitFor(() => expect(cards.view(first)?.error).toContain('标题草稿写入失败'))
+  expect(cards.view(second)?.error).toBeFalsy()
+  expect(await f.api.conversation('workspace', 'c2')).toMatchObject({ inputDraft: '第二条' })
+  expect(f.api.send).not.toHaveBeenCalled()
+})
+
+it('preserves image-only GLX card drafts, including changes with the same text, without transferring a grant', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
+  cards.setWorkspace('workspace')
+  cards.setPermission('workspace')
+  const block = sceneTarget('first'), documentId = 'glx-card'
+  const key = cards.ensure({ documentId, target: block, label: '标题' })
+  const owner = cards.view(key)!.regionOwner
+  const one = pickedRegion(1, 1), two = pickedRegion(2, 4)
+  cards.updateRegions(key, owner, [two], [])
+  await cards.flushDrafts()
+  expect(await f.api.conversation('workspace', 'c1')).toMatchObject({ inputDraft: '', inputAttachments: [two] })
+  cards.updateRegions(key, owner, [one], [])
+  await cards.flushDrafts()
+  expect(await f.api.conversation('workspace', 'c1')).toMatchObject({ inputDraft: '', inputAttachments: [one, two] })
+  expect(f.api.send).not.toHaveBeenCalled()
+  cards.setFocus(documentId, 'other')
+  expect(cards.visible()).toHaveLength(0)
+  cards.setFocus(documentId, block.surfaceId)
+  expect(cards.visible()[0]).toMatchObject({ attachments: [one, two], restrictToSelection: false })
+  cards.reveal(key)
+  cards.setDraft(key, '参考①改②')
+  const selection = { documentId, epoch: 'epoch', revision: 3, targets: [block], label: '标题' }
+  cards.setRegionBusy(key, owner, true)
+  await expect(cards.send(key, '参考①改②', selection)).rejects.toThrow('准备')
+  cards.setRegionBusy(key, owner, false)
+  cards.setImageSupport(false)
+  await expect(cards.send(key, '参考①改②', selection)).rejects.toThrow('不能接收图片')
+  cards.setImageSupport(true)
+  expect(f.api.send).not.toHaveBeenCalled()
+  cards.setSelectionRestriction(key, true)
+  await cards.send(key, '参考①改②', selection)
+  expect(f.api.send).toHaveBeenCalledTimes(1)
+  const sent = executionDesktopRequestSchema.parse({ type: 'send', ...f.api.send.mock.calls[0]![0] })
+  expect(sent).toMatchObject({ mode: 'queue', attachments: [one, two], documents: [{ writable: [block] }] })
+  expect(cards.view(key)).toMatchObject({ draft: '', attachments: [], restrictToSelection: false, entries: [{ attachments: [one, two] }] })
+  cards.forgetDocument(documentId)
+  cards.ensure({ documentId, target: block, label: '标题' })
+  cards.updateRegions(key, owner, [two], [])
+  expect(cards.view(key)?.attachments).toEqual([])
+})
+
+it('moves a pending capture and a pinned image into the GLX card, sends both once and can reuse the receipt', async () => {
+  const f = executionFixture(), previous = window.desktopAPI, documentId = 'glx-card'
+  const first = pickedRegion(1, 1), second = pickedRegion(2, 4)
+  let finish!: () => void
+  const waiting = new Promise<void>(resolve => { finish = resolve })
+  const receive = vi.fn(async () => {
+    await waiting
+    return { id: second.attachmentId, representations: [{ kind: 'image', id: second.representationId }] }
+  })
+  window.desktopAPI = { execution: f.execution, executionSettings: settings(), captureAuthoringObservation: vi.fn(),
+    attachments: { receive, readThumbnail: vi.fn().mockRejectedValue(new Error('no preview')) } } as unknown as typeof previous
+  const other = new RegionDraftModel({ owner: 'main', label: '主输入', workspaceId: 'glx-cards', text: '底部原稿',
+    attachments: [first], onChange: vi.fn(), report: vi.fn() }, vi.fn())
+  const release = other.mount()
+  other.capture({ id: second.region!.id!, delivery: 'image',
+    result: Promise.resolve({ bytes: new Uint8Array([1, 2, 3]), region: second.region! }) })
+  elementCards.setWorkspace('glx-cards')
+  const block = sceneTarget('first'), key = elementCards.ensure({ documentId, target: block, label: '标题' })
+  elementCards.reveal(key)
+  try {
+    render(<ElementAiCard cardKey={key} onClose={vi.fn()}
+      capture={async () => ({ documentId, epoch: 'e', revision: 1, targets: [block], label: '标题' })} />)
+    const input = screen.getByRole('textbox'), send = screen.getByRole('button', { name: '发送' })
+    fireEvent.change(input, { target: { value: '放大并对齐' } })
+    await waitFor(() => expect(receive).toHaveBeenCalledTimes(1))
+    for (const label of [/主输入 · ②/, /主输入 · ①/]) {
+      fireEvent.click(screen.getByLabelText('移到这里'))
+      fireEvent.click(screen.getByText(label))
+    }
+    expect(other.props).toMatchObject({ text: '底部原稿', attachments: [] })
+    expect(send).toBeDisabled()
+    expect(input).toHaveValue('放大并对齐')
+    fireEvent.click(screen.getByTitle('插入编号 ①'))
+    fireEvent.click(screen.getByTitle('插入编号 ②'))
+    expect(input).toHaveValue('放大并对齐①②')
+    await act(async () => { finish() })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(f.api.send).toHaveBeenCalledTimes(1)
+    expect(f.submissions[0]?.attachments).toMatchObject([
+      { attachmentId: second.attachmentId, region: { number: 1, page: 4 } },
+      { attachmentId: first.attachmentId, region: { number: 2, page: 1 } },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: /再引用选区②/ }))
+    expect(elementCards.view(key)?.attachments).toMatchObject([
+      { attachmentId: first.attachmentId, region: { number: 1, originMessage: f.submissions[0]!.submissionId } },
+    ])
+    expect(send).toBeDisabled()
+  } finally {
+    finish()
+    act(() => { release(); elementCards.forgetDocument(documentId); elementCards.setWorkspace(null) })
+    window.desktopAPI = previous
+  }
+})
+
+it('keeps the indicated simulation move in the GLX card and sends its coordinates only after confirmation', async () => {
+  const f = executionFixture(), previous = window.desktopAPI, documentId = 'glx-move'
+  const root = createRef<HTMLDivElement>()
+  const snapshot = { documentId, epoch: 'e', revision: 4, model: createNamedSelectionFixture() } as DocumentSnapshot
+  window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof previous
+  const unregister = workbenchSelection.register(documentId, async () => snapshot)
+  elementCards.setWorkspace('glx-move')
+  elementCards.setPermission('workspace')
+  const placement = { path: 'start.html', x: .5, y: .5, revision: 4, frame: { clientWidth: 640, clientHeight: 400 },
+    source: '<canvas id="demo"></canvas><script src="./draw.js"></script>' } as InlinePlacement
+  const hit = { box: [{ name: 'canvas', id: 'demo' }], rect: { x: 120, y: 100, width: 400, height: 200 } } as GlxInlineHit['hit']
+  const project = { files: { 'draw.js': 'const y=20' } }
+  const point = programReference(placement, hit, project, -70, 0)!
+  expect(point.spot).toEqual({ x: .5, y: .5 })
+  expect(programReference(placement, { ...hit, rect: { ...hit.rect, width: 0 } })).toBeUndefined()
+  function Canvas() {
+    const ask = useGlxAiCard({ documentId, root, active: true, onPage: vi.fn(), select: vi.fn() })
+    return <div ref={root}>
+      <div className="glx-surface-page" data-page-id="start" />
+      <button onClick={() => ask([], point.hint)}>让 AI 移到这里</button>
+      <ElementTextCardLayer />
+    </div>
+  }
+  try {
+    render(<Canvas />)
+    fireEvent.click(screen.getByRole('button', { name: '让 AI 移到这里' }))
+    const panel = within(await screen.findByRole('dialog', { name: /AI 修改：让 AI 移到这里/ }))
+    expect(f.api.send).not.toHaveBeenCalled()
+    fireEvent.change(panel.getByRole('textbox'), { target: { value: '移动圆点' } })
+    fireEvent.click(panel.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(1))
+    expect(f.submissions[0]?.text).toContain('从 (200, 100) 到 (130, 100) · start.html · canvas#demo')
+    expect(f.submissions[0]?.text).toContain('原稿版本 4 · draw.js')
+    expect(f.submissions[0]?.documents[0]).toMatchObject({
+      documentId, revision: 4, selection: [{ kind: 'course-surface', surfaceId: 'start' }],
+    })
+  } finally {
+    unregister()
+    act(() => { elementCards.forgetDocument(documentId); elementCards.setWorkspace(null); elementCards.setPermission('full') })
+    window.desktopAPI = previous
+  }
 })
 
 it('anchors a GLX group card to live objects and confines only its explicitly locked request', async () => {
@@ -927,13 +1113,17 @@ it('keeps a lost send ACK attached to its original submission until explicitly c
   cards.setWorkspace('workspace')
   const key = cards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
   cards.setDraft(key, '原发送')
+  const pictures = [pickedRegion(1, 2), pickedRegion(2, 5)]
+  cards.updateRegions(key, cards.view(key)!.regionOwner, pictures, [])
   await expect(cards.send(key, '原发送', capture('a'))).rejects.toThrow()
-  expect(cards.view(key)).toMatchObject({ unconfirmed: true, draft: '原发送' })
+  expect(cards.view(key)).toMatchObject({ unconfirmed: true, draft: '原发送', attachments: pictures })
   const originalId = f.api.send.mock.calls[0]![0].submissionId
   await expect(cards.send(key, '原发送', capture('a'))).rejects.toThrow('核对')
   expect(f.api.send).toHaveBeenCalledTimes(1)
   await cards.confirmSend(key)
   expect(f.api.send.mock.calls[1]![0].submissionId).toBe(originalId)
+  expect(f.api.send.mock.calls[1]![0].attachments).toEqual(pictures)
+  expect(cards.view(key)?.attachments).toEqual([])
   expect(f.submissions).toHaveLength(1)
   expect(cards.view(key)).toMatchObject({ unconfirmed: false, draft: '', busy: true, entries: [{ state: 'running' }] })
   expect(cards.view(key)?.entries[0].failure).toBeUndefined()

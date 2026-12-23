@@ -20,9 +20,10 @@ window.desktopAPI = { selectImage: async () => ({
   bytes: Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c=>c.charCodeAt(0)), mimeType:'image/png'}) }
 function Editor() {
   const [source, set] = useState(window.initial)
-  const project = {files:{[path]:source}, bindings:{}, manifest:{}, deck:{toc:[],pages:[{id:'1', path, width:900, height:580}]},
+  const project = {files:{[path]:source}, bindings:{links:window.links}, manifest:{}, deck:{toc:[],pages:[{id:'1', path, width:900, height:580}]},
     canvas:{blocks:[], cameras:[], states:[]}}
   const inline = useGlxInline({ active:true, pageId:'1', revision:window.saved.length, project,
+    onBindings:seed=>window.selectedReading=seed,
     onError:error, onDirtyChange:()=>{}, onOpen:()=>error('unexpected source editor'),
     onCommit:async (name,next,revision)=>{
       if(name!==path||revision!==window.saved.length) throw Error('wrong target')
@@ -55,7 +56,7 @@ it('同词段落按原位置合并独立手改，同段冲突和插入重名段�
   expect(merge(source.replace('<article>','<article><p>同词</p>'))).toBeUndefined()
 })
 
-async function inlineHost(html:string) {
+async function inlineHost(html:string, links: object[] = []) {
   const bundle = await build({ stdin: { contents: harness, loader: 'tsx', resolveDir: process.cwd() },
     bundle:true, write:false, outdir:'in-memory', platform:'browser', jsx:'automatic',
     loader:{'.woff2':'dataurl','.woff':'dataurl','.ttf':'dataurl'},
@@ -70,8 +71,8 @@ async function inlineHost(html:string) {
       body: '<!doctype html><main style="width:820px;height:540px"></main><output id="error"></output>' }))
     await page.goto('https://inline.test/')
     await page.addStyleTag({content:'.glx-frame{width:100%;height:100%;border:0}'})
-    await page.evaluate(([initial,bridge]) => Object.assign(window, {initial, bridge, saved:[]}) && true,
-      [html, '<script>' + glxEditorBridgeScript() + '</script>'])
+    await page.evaluate(props => Object.assign(window, props, { saved:[] }) && true,
+      { initial: html, bridge: '<script>' + glxEditorBridgeScript() + '</script>', links })
     for (const file of bundle.outputFiles) {
       if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
       else await page.addScriptTag({ content:file.text })
@@ -92,6 +93,27 @@ async function inlineHost(html:string) {
     return {page,browser,click,saved,errors}
   } catch (e) { await browser.close(); throw e }
 }
+
+it('双击已联动的读数定位原格，等值普通文本仍可直接编辑', async () => {
+  const html = '<!doctype html><body style="font:28px sans-serif;margin:80px">' +
+    '<output id="actual">246</output><hr><span id="unrelated">246</span>'
+  const to = { path: 'chapter.html', field: 'actual' }
+  const { page, browser, click, saved, errors } = await inlineHost(html,
+    [{ id: 'item', from: { path: 'data.xlsx', sheet: '报名', field: 'C1' }, to }])
+  try {
+    await click('#actual', true)
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'selectedReading'))).toMatchObject({
+      targetPath: to.path, targetField: 'actual',
+    })
+    expect(await page.getByLabel('原位编辑文字').count()).toBe(0)
+    await click('#unrelated', true)
+    const field = page.getByLabel('原位编辑文字')
+    await field.fill('347')
+    await field.press('Enter')
+    await expect.poll(async () => (await saved())[0]).toContain('<output id="actual">246</output><hr><span id="unrelated">347</span>')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15000)
 
 it('原位选词组合格式后一次提交，旁边的链接及混排不变，换图保留点击区与替代文字', async () => {
   const html = '<!doctype html><body style="font:24px sans-serif;margin:80px">' +

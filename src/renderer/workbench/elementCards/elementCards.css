@@ -17,7 +17,8 @@
 .element-ai-card__reply { color: var(--text-primary); }
 .element-ai-card__failure { color: var(--danger); }
 .element-ai-card__notice { color: #92400e; }
-.element-ai-card__form { display: grid; gap: 6px; }
+.element-ai-card__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.element-ai-card__region { max-width: 100%; justify-self: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border: 0; border-radius: 4px; padding: 3px 5px; color: var(--violet); background: var(--panel-bg); font: inherit; }
 .element-ai-card__form textarea { box-sizing: border-box; width: 100%; min-height: 48px; max-height: min(160px, 18dvh); resize: vertical; font: inherit; }
 .element-ai-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .element-ai-card__actions button { padding: 4px 12px; }

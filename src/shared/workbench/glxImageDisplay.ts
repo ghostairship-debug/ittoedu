@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { originalImageExtension } from '../document/fileResourceMime'
 import { escapeHtmlAttribute } from '../html/htmlSourceEscaping'
+import { mediaFileOperationSchema } from './mediaFiles'
 
 export const isGlxImage = (path: string) => path.includes('.') && (!!originalImageExtension(path) || /\.(?:avif|ico)$/i.test(path))
 
@@ -19,6 +20,7 @@ const controls = z.strictObject({
 export const glxImageDisplaySchema = controls.extend({ crop: crop.optional(), filters: filters.optional() })
 export type GlxImageDisplay = z.infer<typeof glxImageDisplaySchema>
 export const glxImageChangeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('pixels'), operations: z.array(mediaFileOperationSchema).min(1) }),
   z.strictObject({ kind: z.literal('display'), patch: controls.extend({ filters: filters.partial().optional() }) }),
   z.strictObject({ kind: z.literal('crop'), crop }),
   z.strictObject({ kind: z.literal('replace'), filename: z.string().min(1), mimeType: z.string().min(1), bytes: z.instanceof(Uint8Array) }),

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { JSDOM } from 'jsdom'
+import { previewNavigation } from '../../src/core/delivery/navigation'
 import { parseProject, type ProjectData } from '../../src/core/v2/guolingProject'
 import { prepareProjectEdit } from '../../src/core/v2/projectEdit'
 import { flowEdges, flowGraph, flowSources, flowTriggers, flowWrite, type FlowEdit } from '../../src/renderer/glx/glxFlowSource'
@@ -157,4 +159,138 @@ it('retains a placed SVG drop target and emphasis, and carries a swipe between a
   expect(html).toMatchObject({ kind: 'element', trigger: 'swipe-right', cameraId: 'detail' })
   p = apply(p, { edgeId: html.id, from: 'A', sourceId: sources.find(s => s.blockId === 'pic')!.id })
   expect(p.canvas.blocks[1].onClick).toEqual({ pageId: 'C', cameraId: 'detail', trigger: 'swipe-right' })
+})
+
+it('only rewrites the chosen operand of a delegated scoring handler and prevents duplicate navigation', () => {
+  const source = `<section id="choices"><button id="vote" aria-label="投票"><img alt="投票图标"></button>
+    <button id="other">别项</button></section><script>
+    let score = 0
+    const group = document.getElementById("choices")
+    group.addEventListener('click', e => {
+      const choice = e.target.closest('#vote')
+      if (!choice) return
+      score++
+      if (score >= 3) setTimeout(() => window.reader.go(/* 成功 */ 'B'), 400)
+      else reader.go('A')
+    })
+    document.querySelector('#other').addEventListener('click', () => console.log('visit'))
+    </script>`
+  const p = draft(source)
+  const { edges, sources } = flowGraph(p)
+  const [yes, no] = edges
+  expect(yes).toMatchObject({ source: '投票', to: 'B', threshold: 3, waitMs: 400, canMove: false, canRemove: false, readonly: false })
+  expect(no).toMatchObject({ source: '投票', to: 'A', condition: '否则 · score >= 3' })
+  const edit = { from: 'A', edgeId: yes.id, to: 'C' }
+  const changed = apply(p, edit)
+  expect(changed.files['A.html']).toBe(source.replace("'B'", '"C"'))
+  expect(flowEdges(changed).map(e => e.to)).toEqual(['C', 'A'])
+  const timed = apply(p, { ...edit, threshold: 5, waitMs: 20 })
+  expect(timed.files['A.html']).toBe(source.replace("'B'", '"C"').replace('>= 3', '>= 5').replace('400', '20'))
+  expect(() => flowWrite(p, { ...edit, remove: true })).toThrow('组合动作')
+  for (const name of ['投票','投票图标'])
+    expect(() => flowWrite(p, { from: 'A', sourceId: sources.find(s => s.source === name)!.id, to:'B' })).toThrow('已有动作')
+  const extra = apply(p, { from:'A', sourceId: sources.find(s => s.source === '别项')!.id, to:'B' })
+  expect(readGlxGestures(extra.files['A.html'] as string)).toMatchObject([{ selector:'#other' }])
+})
+
+it('keeps links relative, inline scripts escaped and computed destinations out of the graph', () => {
+  const p = draft(`<a href="./B.html?read=1#part">路标</a><a href="#top">回顶</a><a href="https://site.test/B.html">外部</a>
+    <button onclick="score++; reader.go('B')">得分</button><button id="calc">试走</button>
+    <script>document.querySelector('#calc').onclick = () => reader.go(destination())</script>`)
+  const { edges, sources } = flowGraph(p)
+  expect(edges.map(e => e.source)).toEqual(['路标','得分'])
+  const linked = apply(p, { from:'A', edgeId: edges[0].id, to:'C' })
+  expect(linked.files['A.html']).toContain('href="C.html?read=1#part"')
+  const inline = apply(linked, { from:'A', edgeId: edges[1].id, to:'C' })
+  expect(inline.files['A.html']).toContain('score++; reader.go(&quot;C&quot;)')
+  expect(flowEdges(inline).map(e => e.to)).toEqual(['C','C'])
+  expect(() => flowWrite(p, { from:'A', sourceId:sources.find(s=>s.source==='试走')!.id, to:'B' })).toThrow('已有动作')
+})
+
+it('retains computed navigation for path review without inventing routes, hiding unknown branches or counting descendants', () => {
+  const p = draft(`<button id="choose" onclick="reader.go(getTarget())"><img alt="看结果"></button>
+    <script>reader.go(getTarget())</script>`)
+  const { computed, edges } = flowGraph(p)
+  expect(edges).toHaveLength(0)
+  expect(computed).toMatchObject([
+    { kind:'element', selector:'#choose', computed:['click'] }, { kind:'program', computed:['program'] },
+  ])
+})
+
+it('shows one shared delegated response at each matching item and keeps unrelated siblings free', () => {
+  const p = draft(`<section id="box"><button class="choice">左</button><button class="choice">右</button>
+    <button>稍后</button></section>
+    <script>document.querySelector('#box').addEventListener('click', e => {
+      if (e.target.closest('.choice')) reader.go('C')
+    })</script>`)
+  const { edges, sources } = flowGraph(p)
+  expect(edges).toMatchObject([{ source:'左', shared:2 }, { source:'右', shared:2 }])
+  const next = apply(p,{ from:'A', edgeId:edges[1].id, to:'B' })
+  expect(flowEdges(next).map(e => e.to)).toEqual(['B','B'])
+  expect(() => flowWrite(p, { from:'A', sourceId:edges[1].sourceId, to:'B' })).toThrow('已有动作')
+  expect(() => flowWrite(p, { from:'A', sourceId:sources.find(s=>s.source==='稍后')!.id, to:'B' })).not.toThrow()
+})
+
+it('retargets the active listener when it cancels a link to the same page, leaving the authored fallback URL alone', () => {
+  const source = `<a id="route" href="B.html">查看</a><script>
+    document.querySelector('#route').addEventListener('click', e => {
+      e.preventDefault()
+      score++
+      window.reader.go('B')
+    })
+  </script>`
+  const p = draft(source)
+  const [active] = flowEdges(p)
+  const changed = apply(p,{ from:'A', edgeId:active.id, to:'C' })
+  expect(changed.files['A.html']).toBe(source.replace("'B'", '"C"'))
+  expect(flowEdges(changed)).toMatchObject([{ to:'C', program:'go', canMove:false, canRemove:false }])
+  expect(() => flowWrite(changed,{ from:'A', edgeId:active.id, to:'C', cameraId:'detail' })).toThrow('目标')
+  const conditional = draft(source.replace('e.preventDefault()', 'if (busy) e.preventDefault()'))
+  expect(flowEdges(conditional).map(e => e.triggerLabel)).toEqual(['单击 默认链接','单击 程序动作'])
+})
+
+it('identifies a braced delegate guard and the condition shared by both branches', () => {
+  const source = `<section id="list"><button id="choose">确定</button><button>跳过</button></section>
+    <script>document.getElementById('list').addEventListener('click', e => {
+      const choice = e.target.closest('#choose')
+      if (!choice) { return }
+      if (score > 3) reader.go("B")
+      else reader.go("C")
+    })</script>`
+  const p = draft(source)
+  const edges = flowEdges(p)
+  expect(edges.map(e => e.source)).toEqual(['确定','确定'])
+  expect(edges).toMatchObject([{ threshold:3, sharedThreshold:true }, { threshold:3, sharedThreshold:true }])
+  const changed = apply(p,{ from:'A', edgeId:edges[1].id, threshold:7 })
+  expect(changed.files['A.html']).toBe(source.replace('score > 3','score > 7'))
+  expect(flowEdges(changed).map(e => [e.to,e.threshold])).toEqual([['B',7],['C',7]])
+})
+
+it('keeps a data-jump fallback on early return and follows preview cancellation on unconditional preventDefault', () => {
+  const make = (guard: string) => draft(`<button id="open" data-jump="B">进入</button><script>
+    document.querySelector('#open').addEventListener('click', event => {
+      ${guard}
+      event.preventDefault()
+      window.reader.go('C')
+    })
+  </script>`)
+  const preview = (p: ProjectData, busy: boolean) => {
+    const { window } = new JSDOM(p.files['A.html'] as string)
+    const { document } = window, sent: string[] = []
+    try {
+      const run = new Function('window','document','parent','busy',previewNavigation(p,'A') + document.scripts[0].textContent)
+      run(window,document,{ postMessage(data: { pageId:string }) { sent.push(data.pageId) } },busy)
+      document.querySelector('button')!.click()
+      return sent
+    } finally { window.close() }
+  }
+  const unconditional = make('')
+  expect(preview(unconditional,true)).toEqual(['C'])
+  expect(flowEdges(unconditional)).toMatchObject([{ to:'C', program:'go' }])
+  const guarded = make('if (busy) return')
+  expect(preview(guarded,true)).toEqual(['B'])
+  expect(preview(guarded,false)).toEqual(['C'])
+  expect(flowEdges(guarded)).toMatchObject([{ to:'B', triggerLabel:'单击 默认跳转' }, { to:'C', program:'go' }])
+  const href = draft((guarded.files['A.html'] as string).replace('<button','<a').replace('</button>','</a>').replace('data-jump="B"','href="B.html"'))
+  expect(flowEdges(href)).toMatchObject([{ to:'B', triggerLabel:'单击 默认链接' }, { to:'C', program:'go' }])
 })

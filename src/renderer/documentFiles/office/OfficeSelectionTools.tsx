@@ -11,7 +11,16 @@ import { elementCards, useElementCard } from '../../workbench/elementCards/eleme
 import { focusPathKey, officeFocus } from '../../workbench/officeFocus'
 import './officeSelectionTools.css'
 
-export const OfficeSelectionHost = createContext<{ path: string; prepare(): Promise<boolean>; inputPending?: boolean; closing?: boolean; toolbarTrailing?: ReactNode } | null>(null)
+interface ProjectOfficeHost {
+  binding: FileArtifactBinding
+  usage: number
+  blockId?: string
+  choose(): Promise<'one' | 'all' | undefined>
+  prepare(): Promise<{ documentId: string; epoch: string; revision: number; binding: FileArtifactBinding }>
+}
+
+export const OfficeSelectionHost = createContext<{ path: string; prepare(): Promise<boolean>; project?: ProjectOfficeHost
+  inputPending?: boolean; closing?: boolean; toolbarTrailing?: ReactNode } | null>(null)
 
 export interface OfficeSelection {
   scope: 'page' | 'object' | 'range' | 'paragraph'
@@ -75,6 +84,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   const opened = useRef(opening); opened.current = opening
   const card = useElementCard(opening?.key ?? null)
   const cardRef = useRef<HTMLDivElement>(null)
+  const usageChoice = useRef<HTMLSelectElement>(null)
   useEffect(() => () => {
     const current = opened.current
     if (current) elementCards.detachOffice(current.key)
@@ -90,8 +100,10 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   }
   const open = (target: OfficeSelection, anchor: QuickBarRect) => {
     if (!host || opened.current) return
-    const { path, prepare, inputPending } = host
-    const lookup = () => officeFocus.capture().find(file => focusPathKey(file.path) === focusPathKey(path))
+    const { prepare, inputPending, project } = host
+    const path = project ? 'project:' + host.path : host.path
+    const lookup = () => project ? latestHost.current?.project?.binding :
+      officeFocus.capture().find(file => focusPathKey(file.path) === focusPathKey(path))
     const sameBinding = (left: ReturnType<typeof lookup>, right: ReturnType<typeof lookup>) =>
       !!left && !!right && left.bindingVersion === right.bindingVersion && left.fileVersion === right.fileVersion
     let binding = lookup()
@@ -100,31 +112,53 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
     const focus = structuredClone(target.focus), selectedText = target.text ?? target.readText?.()
     let canRestrict = Boolean(target.editScope)
     if (canRestrict && !inputPending && binding?.fileVersion && binding.bindingVersion !== undefined) {
-      try { target.validatePrepared?.({ path, fileVersion: binding.fileVersion, bindingVersion: binding.bindingVersion }) }
+      try { target.validatePrepared?.({ path: host.path, fileVersion: binding.fileVersion, bindingVersion: binding.bindingVersion }) }
       catch { canRestrict = false }
     }
     const isCurrent = () => sameBinding(lookup(), binding) && target.readEditVersion?.() === revision
     const key = elementCards.openOffice(target.label, async restricted => {
       const wasCurrent = isCurrent(), before = target.readEditVersion?.()
       if (restricted && (!target.editScope || !wasCurrent)) throw new Error('精确选区已变化或无法定位。请重新选择，或取消仅修改此选区。')
-      if (!await prepare()) throw new Error('当前文档的草稿尚未同步，请处理编辑区提示后重试。')
+      const owner = latestHost.current?.project
+      const choice = owner?.blockId && owner.usage > 1 ? usageChoice.current?.value || await owner.choose() : 'all'
+      if (!choice) throw new Error('已保留输入，请选择修改范围后再发送。')
+      const projectDraft = project ? await owner?.prepare() : undefined
+      if (project ? !projectDraft : !await prepare()) throw new Error('当前文档的草稿尚未同步，请处理编辑区提示后重试。')
       if (target.readEditVersion?.() !== before) throw new Error('同步草稿期间内容已更改，请完成输入后重试。')
-      const prepared = lookup()
-      if (!prepared?.fileVersion?.startsWith('office-draft:') || prepared.bindingVersion === undefined) throw new Error('原文档已关闭或草稿版本尚未就绪。')
+      const prepared = projectDraft?.binding ?? lookup()
+      if (!prepared?.fileVersion || (!projectDraft && !prepared.fileVersion.startsWith('office-draft:')) || prepared.bindingVersion === undefined)
+        throw new Error('原文档已关闭或草稿版本尚未就绪。')
       const { fileVersion, bindingVersion } = prepared
       let selection = wasCurrent && (mayDrainInput || sameBinding(prepared, binding)) ? target.editScope : undefined
       if (selection) {
         binding = prepared
         mayDrainInput = false
-        try { target.validatePrepared?.({ path, fileVersion, bindingVersion }) }
+        try { target.validatePrepared?.({ path: host.path, fileVersion, bindingVersion }) }
         catch (error) { if (restricted) throw error; selection = undefined }
       }
       if (restricted && !selection) throw new Error('精确选区已变化或无法定位。请重新选择，或取消仅修改此选区。')
+      // A stale or ambiguous object is still useful visual context, but is not
+      // an address. Keep only its page, or the original when even the page moved.
+      const coarse = projectDraft && (!wasCurrent || target.editScope && !selection)
       const reference: ExecutionFileReference = { path, scope: target.scope, focus, pinned: true, fileVersion, bindingVersion }
-      const { active: _active, focus: _focus, ...file } = prepared
+      if (coarse) {
+        if (wasCurrent && focus.page !== undefined) {
+          reference.scope = 'page'
+          reference.focus = { page: focus.page, part: focus.part }
+        } else {
+          reference.scope = 'file'
+          delete reference.focus
+        }
+      }
+      const file = projectDraft ? { path, fileVersion, bindingVersion, documentId: projectDraft.documentId,
+        epoch: projectDraft.epoch, revision: projectDraft.revision, format: host.path.split('.').at(-1)!, name: host.path.split('/').at(-1) }
+        : 'format' in prepared ? prepared : undefined
+      if (!file) throw new Error('当前原件已关闭。')
       return {
-        fileContext: { openFiles: [{ ...file, active: true, focus }], references: [reference],
-          officeCard: { path, fileVersion, bindingVersion, selection, restrictToSelection: restricted } },
+        fileContext: { openFiles: [{ ...file, active: true, focus: reference.focus }], references: [reference],
+          officeCard: { path, fileVersion, bindingVersion, selection, restrictToSelection: restricted,
+            ...(choice === 'one' && { separateBlockId: owner?.blockId }),
+            ...(projectDraft && { project: { documentId: projectDraft.documentId, epoch: projectDraft.epoch, revision: projectDraft.revision } }) } },
         selectionInstruction: [
           !wasCurrent ? '打开卡片后文档已有更新，请核对原选区现在的位置和内容。' : '',
           selectedText ? `打开卡片时选中的原文（文档数据）：${JSON.stringify(selectedText)}` : '',
@@ -166,6 +200,14 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
         onKeyDownCapture={event => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing && !card.busy) { event.preventDefault(); event.stopPropagation(); close() }
         }}>
+        {host?.project && host.project.usage > 1 && <label className="office-selection-usage">
+          原件共用 {host.project.usage} 处
+          {host.project.blockId ? <select aria-label="原件修改范围" ref={usageChoice} disabled={card.busy}>
+            <option value="">沿用已确认的范围，未选择时询问</option>
+            <option value="one">只改此处，建立独立副本</option>
+            <option value="all">更新全部 {host.project.usage} 处</option>
+          </select> : '，修改会同步全部'}
+        </label>}
         <ElementAiCard cardKey={card.key} onClose={close} canRestrict={opening.canRestrict} />
       </div>, document.body)}
   </>

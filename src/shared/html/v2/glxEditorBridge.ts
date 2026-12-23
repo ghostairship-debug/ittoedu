@@ -1,4 +1,5 @@
 import { inspectProgramRoutes } from '../programRoutes'
+import { mapSrcsetUrls } from '../responsiveImage'
 import { installGlxFrameControl } from './glxFrameControl'
 import { installGlxBehaviorPreview } from './glxBehaviorPreview'
 import { observeGlxResize } from './glxResizeObservation'
@@ -18,14 +19,81 @@ export function glxEditorBridgeScript(html = '') {
   // The sandbox has no access to the bundler's outer closure.
   return String.raw`(() => {
     const __name = fn => fn;
+    const mapSrcsetUrls = ${mapSrcsetUrls.toString()};
+    function rendition(img) {
+      const picture = img.closest('picture');
+      const variants = picture ? Array.from(picture.children).slice(0, Array.from(picture.children).indexOf(img))
+        .filter(el => el.localName === 'source' && el.getAttribute('srcset')) : [];
+      if (!variants.length && !img.srcset) return;
+      const matches = [];
+      function current(url) {
+        try { return !!url && new URL(url, document.baseURI).href === img.currentSrc; }
+        catch { return false; }
+      }
+      for (const [index, node] of [...variants, img].entries()) {
+        const media = node.getAttribute('media') || '';
+        if (media && !matchMedia(media).matches) continue;
+        let ordinal = 0;
+        const hits = [];
+        const descriptors = mapSrcsetUrls(node.getAttribute('srcset') || '', url => {
+          if (current(url)) hits.push(ordinal);
+          ordinal++;
+          return '*';
+        });
+        for (const candidate of hits) matches.push({
+          source: node === img ? -1 : index, media, descriptors, candidate
+        });
+      }
+      if (current(img.getAttribute('src'))) matches.push({source:-1, candidate:-1, media:'', descriptors:''});
+      return matches.length === 1 ? matches[0] : null;
+    }
     const observeResize = ${observeGlxResize.toString()};
     const observePassage = ${observeGlxPassage.toString()};
     const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')});
     (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
+    addEventListener('keydown', event => {
+      if (event.isTrusted && !event.repeat && !event.isComposing && (event.ctrlKey || event.metaKey)
+        && event.shiftKey && !event.altKey && event.code === 'KeyX') {
+        event.preventDefault();
+        event.stopPropagation();
+        parent.postMessage({ type: 'glx.edit.regionShortcut' }, '*');
+      }
+    }, true);
+    // A brush is drawn on a photograph. Never sample a later screen as if it
+    // were the one in the photograph. Observe only while the picker is open.
+    let photo;
+    function region(m) {
+      const reply = hits => parent.postMessage({ type: 'glx.edit.region.result', request: m.request, hits }, '*');
+      if (m.action === 'start') {
+        photo?.release();
+        if (!editable()) return reply();
+        const events = ['scroll','input','change','resize','pagehide','load'];
+        const watcher = new MutationObserver(release);
+        function release() {
+          watcher.disconnect();
+          for (const type of events) removeEventListener(type, release, true);
+          if (photo?.release === release) photo = undefined;
+        }
+        watcher.observe(document.documentElement, { subtree: true, attributes: true, characterData: true, childList: true });
+        for (const type of events) addEventListener(type, release, true);
+        photo = { token: m.token, release };
+        return reply([]);
+      }
+      if (!photo || photo.token !== m.token) return reply();
+      if (m.action === 'release') return photo.release();
+      if (!editable() || !Array.isArray(m.points)) return reply();
+      const hits = [];
+      for (const point of m.points) {
+        activate({ x: point.x, y: point.y, request: m.request, hover: true, region: true }, hit => hits.push(hit));
+      }
+      reply(hits);
+    }
     addEventListener('message', event => {
       const m = event.data;
       if (event.source !== parent || !document.body) return;
+      if (photo && (m?.type === 'glx.edit.control' || m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.page'))
+        photo.release();
       ${navigate}
       if (m?.type === 'glx.edit.scroll') {
         let moved = false;
@@ -46,8 +114,28 @@ export function glxEditorBridgeScript(html = '') {
         parent.postMessage({ type: 'glx.edit.scrolled', request: m.request, moved }, '*');
         return;
       }
-      if (m?.type !== 'glx.edit.activate') return;
-      const miss = () => parent.postMessage({ type: 'glx.edit.miss', request: m.request }, '*');
+      if (m?.type === 'glx.edit.region') return region(m);
+      if (m?.type === 'glx.edit.activate') activate(m, hit => parent.postMessage(hit, '*'));
+    });
+    // A miss (including a form field) is not evidence of transparency.
+    // Pass only bare document space and ordinary, unpainted layout boxes.
+    function clearBox(node, x, y) {
+      if (node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return true;
+      if (!/^(html|body|div|span|section|article|main|aside|header|footer)$/.test(node.localName)) return false;
+      const css = getComputedStyle(node);
+      if (css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.backgroundImage !== 'none' ||
+          css.boxShadow !== 'none' || css.backdropFilter !== 'none' ||
+          [css.borderLeftWidth, css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth].some(w => w !== '0px') ||
+          ['::before','::after'].some(p => getComputedStyle(node,p).content !== 'none')) return false;
+      for (const child of node.childNodes) if (child.nodeType === 3 && child.data.trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        for (const r of range.getClientRects()) if (x >= r.left && y >= r.top && x < r.right && y < r.bottom) return false;
+      }
+      return true;
+    }
+    function activate(m, send) {
+      const miss = () => send({ type: 'glx.edit.miss', request: m.request });
       if (!editable()) return miss();
       let x = m.x * innerWidth, y = m.y * innerHeight;
       const layers = [];
@@ -63,8 +151,14 @@ export function glxEditorBridgeScript(html = '') {
         x = rect.x + rect.width / 2;
         y = rect.y + rect.height / 2;
         layers.push(item);
-      } else for (const item of document.elementsFromPoint(x, y)) {
-        if (document.body.contains(item) && !layers.some(n => item.contains(n) || n.contains(item))) layers.push(item);
+      } else {
+        const elements = document.elementsFromPoint(x, y);
+        if (m.region && elements.every(node => clearBox(node, x, y)) &&
+            (elements.includes(document.body) || clearBox(document.body, x, y))) return send('clear');
+        for (const item of elements) {
+          if (m.region && item.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+          if (document.body.contains(item) && !layers.some(n => item.contains(n) || n.contains(item))) layers.push(item);
+        }
       }
       const top = layers[0];
       if (!top) return miss();
@@ -85,7 +179,7 @@ export function glxEditorBridgeScript(html = '') {
       const candidate = m.verify !== undefined ? previous?.candidate : m.candidate ?? (decoration ? 1 : 0);
       let el = layers[candidate];
       if (!el) return miss();
-      const candidates = layers.length > 1 ? layers.map((node, index) => ({ index, name: node.localName,
+      const candidates = !m.region && layers.length > 1 ? layers.map((node, index) => ({ index, name: node.localName,
         label: (node.getAttribute('aria-label') || node.getAttribute('alt') || node.textContent.trim() || node.id || node.localName)
           .replace(/\s+/g, ' ').slice(0, 32) })) : undefined;
       const math = el.closest('.katex,math')?.closest('.katex') || el.closest('math');
@@ -158,7 +252,7 @@ export function glxEditorBridgeScript(html = '') {
       const image = el.localName === 'img' && el.getAttribute('data-guoling-source-image');
       const imageIndex = image && /^\d+$/.test(image) &&
         document.querySelectorAll('img[data-guoling-source-image="' + image + '"]').length === 1 ? Number(image) : undefined;
-      const box = el.closest('a,button,[role=button]') || el;
+      const box = el.closest('a,button,[role=button],svg g[onclick],svg g[data-jump]') || el;
       const rect = box.getBoundingClientRect(), style = getComputedStyle(box);
       let matrix = new DOMMatrix();
       for (let p = box.parentElement; p; p = p.parentElement) {
@@ -170,7 +264,10 @@ export function glxEditorBridgeScript(html = '') {
         }
         if (s.rotate && s.rotate !== 'none') matrix = new DOMMatrix().rotate(parseFloat(s.rotate)).multiply(matrix);
       }
-      const inv = matrix.inverse();
+      // A nested SVG viewport has a viewBox scale that CSS transforms alone
+      // cannot recover. Drag the common hit group in its parent's coordinates.
+      const parentCTM = box.ownerSVGElement && box.parentElement?.getScreenCTM?.();
+      const inv = (parentCTM || matrix).inverse();
       const section = el.closest('section');
       const siblings = section && Array.from(section.parentElement.children).filter(n => n.localName === 'section');
       let motion;
@@ -184,14 +281,42 @@ export function glxEditorBridgeScript(html = '') {
           }
         }
         for (const sheet of document.styleSheets) {
-          if (sheet.disabled || sheet.href) continue;
+          if (sheet.disabled) continue;
           if (sheet.media?.length && !window.matchMedia?.(sheet.media.mediaText)?.matches) continue;
           if (sheet.media?.length) media.add(sheet.media.mediaText);
-          activeMedia(sheet.cssRules);
+          // Linked project CSS is compiled to a data URL. Its CSSOM may be
+          // opaque in the sandbox, so read its media queries in a detached
+          // stylesheet. Never mount another style or fetch an external URL.
+          if (!sheet.href) activeMedia(sheet.cssRules);
+          else if (sheet.href.startsWith('data:text/css;charset=utf-8,')) {
+            try {
+              const copy = new CSSStyleSheet();
+              copy.replaceSync(decodeURIComponent(sheet.href.slice(sheet.href.indexOf(',') + 1)));
+              activeMedia(copy.cssRules);
+            } catch {}
+          }
         }
         motion = { animationName: actual.animationName, transitionProperty: actual.transitionProperty, media: Array.from(media) };
       }
-      parent.postMessage({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+      if (m.region && el.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])')) return miss();
+      const paint = m.region && getComputedStyle(el);
+      const relation = el.closest('output[for], [aria-describedby], [aria-labelledby]');
+      const readingIds = relation && ['for','aria-describedby','aria-labelledby']
+        .flatMap(attr => (relation.getAttribute(attr) || '').split(/\s+/)).filter(Boolean);
+      send({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+        readingIds: readingIds || undefined,
+        rendition: imageIndex !== undefined && !m.hover ? rendition(el) : undefined,
+        style: paint ? { color: el instanceof SVGElement && paint.fill !== 'none' ? paint.fill : paint.color,
+          fontWeight: paint.fontWeight } : undefined,
+        programWrite: run ? globalThis.__glxTextWriter?.lookup?.(run) : undefined,
+        jsxSite: run && (() => {
+          const row = el.closest('[data-guoling-jsx-site]');
+          if (!row) return;
+          const token = row.getAttribute('data-guoling-jsx-site'), attr = token.split(':').pop();
+          const key = attr && row.getAttribute(attr);
+          const unique = key && Array.from(row.parentElement.children).filter(n => n.getAttribute(attr) === key).length === 1;
+          return {token, depth:path(row).length, key:unique ? key : undefined};
+        })(),
         motion, passage: !m.hover && !origin && !list && !coverage ? observePassage(el, run, inline?.offset, layers[candidate]) : undefined,
         inline, coverage, candidates, candidate, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
@@ -199,7 +324,7 @@ export function glxEditorBridgeScript(html = '') {
         pageIndex: section ? siblings.indexOf(section) : undefined,
         display: style.display, translate: style.translate, inverse: [inv.a, inv.b, inv.c, inv.d],
         rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
-      }, '*');
-    });
+      });
+    }
   })();`
 }

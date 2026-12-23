@@ -112,7 +112,8 @@ export function listenPlacementGestures(root: HTMLElement, blocks: Block[], navi
 // Serialized for the standalone reader. Keep the animation and its lifecycle
 // self-contained so preview, direct rehearsal and delivery use the same timing.
 export function placementPlayer() {
-  const running = new Map<HTMLElement, { animation: Animation; navigating: boolean }>()
+  type Pending = { animation: Animation; navigating: boolean; action: Action }
+  const running = new Map<HTMLElement, Pending>()
 
   function emphasizePlacement(element: HTMLElement, seconds: number) {
     if (!seconds || !element.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
@@ -124,6 +125,26 @@ export function placementPlayer() {
     for (const [item, { animation }] of running) if (root.contains(item)) {
       running.delete(item)
       animation.cancel()
+    }
+  }
+
+  // These animations belong to the canvas outside the page's frame. Keep
+  // their actual playhead and release the old visit if it was replaced.
+  function pausePlacementClicks(root: Element) {
+    const held = new Map<HTMLElement, Pending>()
+    for (const [item, pending] of running) {
+      if (!item.isConnected) { cancelPlacementClicks(item); continue }
+      if (!root.contains(item) || pending.animation.playState !== 'running') continue
+      pending.animation.pause()
+      held.set(item, pending)
+    }
+    return (resume?: (item: HTMLElement, action: Action) => boolean) => {
+      for (const [item, pending] of held) {
+        if (running.get(item) !== pending) continue
+        if (item.isConnected && root.contains(item) && resume?.(item, pending.action)) pending.animation.play()
+        else cancelPlacementClicks(item)
+      }
+      held.clear()
     }
   }
 
@@ -142,14 +163,14 @@ export function placementPlayer() {
     }
     const animation = emphasizePlacement(element, action.emphasis?.seconds ?? 0)
     if (!animation) return finish()
-    running.set(element, { animation, navigating })
+    running.set(element, { animation, navigating, action })
     animation.finished.then(() => {
       if (running.get(element)?.animation !== animation) return
       running.delete(element)
       finish()
     }, () => { if (running.get(element)?.animation === animation) running.delete(element) })
   }
-  return { emphasizePlacement, runPlacementClick, cancelPlacementClicks }
+  return { emphasizePlacement, runPlacementClick, pausePlacementClicks, cancelPlacementClicks }
 }
 
-export const { emphasizePlacement, runPlacementClick, cancelPlacementClicks } = placementPlayer()
+export const { emphasizePlacement, runPlacementClick, pausePlacementClicks, cancelPlacementClicks } = placementPlayer()

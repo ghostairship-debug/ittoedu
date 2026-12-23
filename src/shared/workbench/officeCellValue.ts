@@ -3,7 +3,7 @@ import type { OfficeRangeReading } from './officeFields'
 import { parseXlsxSelectionRange } from './xlsxSelection'
 import type { Worksheet } from './xlsxProductivity'
 
-function visiblePoint(sheet: Worksheet, cell: string) {
+export function visiblePoint(sheet: Worksheet, cell: string) {
   const point = position(cell)
   if (point && !sheet.hiddenRows?.includes(point.row)
     && !sheet.hiddenColumns?.some(col => col.min <= point.column && point.column <= col.max)) return point

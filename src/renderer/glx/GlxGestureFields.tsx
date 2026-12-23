@@ -4,6 +4,7 @@ import type { GlxAction, GlxBranch, GlxCondition, GlxTrigger } from '../../share
 import { actionLabels, directions, media, nodeActions, triggerLabels, type AnimationDraft, type GestureView } from './glxGestureDraft'
 import type { GlxGestureOptions } from './GlxGestureEditor'
 import { motionSequence } from './glxBehaviorMotion'
+import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 
 type Choice = { key: string; label: string }
 type Environment = Pick<GlxGestureOptions, 'cameras' | 'cells'> & {
@@ -48,6 +49,43 @@ export function GestureTarget({ label, value, change, allowPage = false, page = 
 function Name({ label, value, change }: { label:string; value?:string; change(value:string):void }) {
   return <input type="text" value={value ?? ''} placeholder={label} aria-label={label}
     onChange={e => change(e.currentTarget.value)} />
+}
+
+export function ProgramFields({ site, edit }: { site: EventSite; edit(patch?: EventEdit, staging?: boolean): void }) {
+  const { view, cameras } = useContext(GestureContext)!
+  const label = triggerLabels[site.event as GlxTrigger['kind']] || site.event
+  const change = (target: string) => edit({ target })
+  const classes = site.classTarget && new Set([site.id!,
+    ...view.entries.flatMap(e => e.node.attributes.class?.split(/\s+/) ?? []),
+    ...view.tree.rules.flatMap(rule => Array.from(rule.selector.matchAll(/\.([\w\u0080-\uffff-]+)/g), m => m[1]))])
+  return <div className="glx-g-entry">
+    <small>{label}{site.condition && ' · ' + site.condition}{site.shared && ' · 共用动作，' + site.shared + ' 处同步修改'}</small>
+    {classes ? <div className="glx-g-row">
+      <span title={site.classTarget}>{site.method === 'toggle' ? '切换类' : site.method === 'add' ? '添加类' : '移除类'}</span>
+      <Select label="样式类" value={site.id} choices={[...classes].filter(Boolean).map(key => ({ key, label: key }))} change={change} />
+    </div> : !site.write || !site.id ? <small>{site.id ? '程序动作 · ' + site.id : '由程序决定去向'}</small>
+      : site.method === 'camera' ? <Select label="程序目标镜头" value={site.id}
+        choices={(cameras ?? []).map(c => ({ key:c.id, label:c.name || c.title || c.id }))} change={change} />
+      : <GestureTarget label="程序目标页" page value={site.id} change={change}/>}
+    {site.write && (['threshold','waitMs'] as const).map(key => site[key] !== undefined &&
+      <label key={key + site[key]} className="glx-g-row">{key === 'waitMs' ? '等待（毫秒）' : '条件阈值'}
+        <input type="number" step="any" min={key === 'waitMs' ? 0 : undefined} defaultValue={site[key]}
+          onChange={e => {
+            const { valueAsNumber: value, validity } = e.currentTarget
+            edit(Number.isFinite(value) && validity.valid && value !== site[key] ? { [key]:value } : undefined, true)
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Escape') e.currentTarget.value = String(site[key])
+            if (e.key === 'Enter' || e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur() }
+          }}
+          onBlur={e => {
+            const input = e.currentTarget
+            if (!input.value || !input.validity.valid) input.value = String(site[key])
+            edit(input.valueAsNumber === site[key] ? undefined : { [key]:input.valueAsNumber })
+          }}/>
+      </label>)}
+    {site.sharedThreshold && <small>两个分支共用此阈值，修改会同时影响两条路径。</small>}
+  </div>
 }
 
 function MotionName({ action, value, change }: {

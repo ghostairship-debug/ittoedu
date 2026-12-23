@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { inputAttachmentReferenceSchema } from '../../../shared/workbench/attachments'
+import { inputAttachmentIdentity, inputAttachmentReferenceSchema } from '../../../shared/workbench/attachments'
 import {
   CONVERSATION_STORE_SCHEMA_VERSION,
   type ConversationDeletionPorts,
@@ -65,7 +65,7 @@ function validConversation(value: unknown, conversationId: string): value is Con
     && Array.isArray(item.attachmentIds) && uniqueIds(item.attachmentIds) && validRunIndex(item.runIndex)
     && validText(item.inputDraft) && Array.isArray(item.frozenContextRefs) && item.frozenContextRefs.every(validContextRef)
     && Array.isArray(item.inputAttachments) && item.inputAttachments.every(ref => inputAttachmentReferenceSchema.safeParse(ref).success)
-    && new Set(item.inputAttachments.map(ref => `${ref.attachmentId}:${ref.representationId}`)).size === item.inputAttachments.length
+    && new Set(item.inputAttachments.map(inputAttachmentIdentity)).size === item.inputAttachments.length
     && new Set(item.frozenContextRefs.map(reference => reference.contextRefId)).size === item.frozenContextRefs.length
     && (item.home === undefined || validConversationHome(item.home))
     && (item.element === undefined || validConversationElement(item.element))

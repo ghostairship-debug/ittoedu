@@ -6,13 +6,15 @@ import { readerMathFields } from '../../shared/document/readerMath'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
+import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
 import { referencedSources } from '../../shared/html/pageSources'
-import { parseSourceSyntax, type SourceSyntaxNode as Node } from '../../shared/html/modules/sourceSyntax'
-import { locateJsxData, type JsxModule } from '../../shared/html/modules/jsxData'
+import { writeProgramValue } from '../../shared/html/programDataRows'
+import { textWriters } from '../../shared/html/v2/glxTextWriter'
+import { jsxRowField } from '../../shared/html/modules/glxJsxRows'
 import { applyDirectEdit, mapDirectEdit } from '../../shared/html/v2/directEditFacade'
 import { applyElementDragToSource, translatedCss, visualTranslation } from '../../shared/html/v2/dragHitSync'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
@@ -26,7 +28,13 @@ const path = z.array(z.object({
 const n = z.number().finite()
 export const editorHit = z.object({
   type: z.literal('glx.edit.hit'), request: z.number().int(), path, box: path, text: z.string().optional(),
+  readingIds: z.array(z.string()).optional(),
+  rendition: z.object({ source: z.int().min(-1), candidate: z.int().min(-1), media: z.string(),
+    descriptors: z.string() }).nullable().optional(),
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
+  jsxSite: z.object({ token: z.string(), depth: z.int().positive(), key: z.string().optional() }).optional(),
+  programWrite: z.object({ file: z.int().nonnegative(), writer: z.int().nonnegative(), row: z.int().nonnegative(),
+    invalid: z.boolean().optional() }).optional(),
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),
   rect: z.object({ x: n, y: n, width: n.nonnegative(), height: n.nonnegative() }),
   modal: z.boolean().optional(),
@@ -49,10 +57,87 @@ export type Field = {
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
 }
 
+export type EffectiveText = { path: string; field?: Field; record?: string; key?: string; issue?: string }
+
+// A default JSON import exposes the parsed value. Let the existing JSX
+// resolver prove the import, row key and property, then undo the parse-only
+// prefix before any reading or edit uses the original JSON span.
+function importedRowField(scripts: { path: string; text: string }[], hit: EditorHit) {
+  const prefix = 'export default '
+  const match = jsxRowField(scripts.map(file => {
+    if (!/\.json$/i.test(file.path)) return file
+    try { JSON.parse(file.text.replace(/^\uFEFF/, '')) } catch { return { ...file, text: '' } }
+    return { ...file, text: prefix + file.text }
+  }), hit)
+  if (!match || !/\.json$/i.test(match.path)) return match
+  return { ...match, from: match.from - prefix.length, to: match.to - prefix.length }
+}
+
+// A script may replace the placeholder with the exact same string. Only an
+// observed assignment to this element from this record authorizes a write.
+export function externalTextField(path: string, html: string, files: Record<string, string | Uint8Array>,
+  hit: EditorHit): EffectiveText | undefined {
+  if (!hit.text || hit.latex !== undefined) return
+  if (hit.jsxSite && !hit.programWrite) {
+    const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
+    const match = importedRowField(linked.files.filter(item => item.script), hit)
+    const source = match && files[match.path]
+    if (match && typeof source === 'string') {
+      const { path, from, to, record, key } = match
+      return { path, record, key, field: { from, to, value: hit.text,
+        replace: value => writeProgramValue(source, { start: from, end: to }, value) } }
+    }
+    return { path, issue: '这处文字来自复用模板，无法确定单条记录。请查看原件或引用给 AI。' }
+  }
+  const scripts = textWriters(path, html, files)
+  const body = hit.path.findIndex(step => step.name === 'body')
+  const steps = hit.path.slice(body + 1)
+  function matches(target: { elementPath: number[]; part: { tag: string; id: string } }) {
+    const { elementPath, part } = target
+    const el = steps[elementPath.length - 1]
+    return body >= 0 && elementPath.every((index, i) => steps[i]?.index === index) &&
+      (!elementPath.length || (el?.name === part.tag && el.id === part.id))
+  }
+  const observed = hit.programWrite
+  if (observed) {
+    const script = scripts[observed.file]
+    const write = script?.writes[observed.writer], row = script?.records[observed.row]
+    const entry = write && row?.fields.get(write.key)
+    if (entry && write.target.elementPath.length === steps.length && matches(write.target) &&
+        String(entry.value) === hit.text) {
+      if (observed.invalid) {
+        const hint = [script.path, row.id, write.key].join(' · ')
+        return { path: script.path, record: row.id, key: write.key,
+          issue: '「' + hint + '」可能相关，但程序又改写了内容。请查看原件或引用给 AI。' }
+      }
+      const { start: from, end: to } = entry.span
+      return { path: script.path, record: row.id, key: write.key, field: { from, to, value: hit.text, replace(value) {
+        if (typeof entry.value === 'string') return writeProgramValue(script.text, entry.span, value)
+        const next = Number(value)
+        if (!Number.isFinite(next) || String(next) !== value) throw new Error('这是数值字段，请输入有效数字。')
+        return writeProgramValue(script.text, entry.span, next)
+      } } }
+    }
+    return { path, issue: '当前画面与原稿中的数据不一致，请重新选择或引用给 AI。' }
+  }
+  const possible = scripts.flatMap(file => file.assignments.flatMap(({ target, prop, node }) => {
+    if (['append', 'prepend', 'insertAdjacentHTML'].includes(prop) || !matches(target)) return []
+    const value = node.type === 'AssignmentExpression' ? node.right : node
+    const nearby = file.text.slice(value.start, value.end).replace(/\s+/g, ' ').slice(0, 52)
+    return [file.path + ' · ' + nearby]
+  }))
+  if (possible.length) return { path, issue: '无法确定单个字段。请核对「' + possible.slice(0, 2).join('」「') + '」或引用给 AI。' }
+}
+
 // The sandbox reports an actual DOM path and (for lists) the business key,
 // never a source offset. Only follow files imported by this HTML entry.
 export function programSourceAt(path: string, html: string, files: Record<string, string | Uint8Array>, hit: EditorHit) {
   if (!hit.text || !/<script\b/i.test(html)) return
+  if (hit.programWrite || hit.jsxSite) {
+    const result = externalTextField(path, html, files, hit)
+    if (result?.field) return { path: result.path, from: result.field.from, to: result.field.to }
+    return
+  }
   const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
   const scripts = linked.files.filter(file => file.script)
   if (!scripts.length) return
@@ -62,7 +147,8 @@ export function programSourceAt(path: string, html: string, files: Record<string
   const row = hit.list
   if (!row) return
   const ranges: { path: string; from: number; to: number }[] = []
-  const modules = new Map<string, JsxModule>()
+  const jsx = importedRowField(scripts, hit)
+  if (jsx) ranges.push({ path: jsx.path, from: jsx.from, to: jsx.to })
   for (const { path, text } of scripts) {
     // Reuse the existing DOM list binding for a script loaded by src. The
     // synthetic wrapper exists only for parsing, never for writing or running.
@@ -71,45 +157,6 @@ export function programSourceAt(path: string, html: string, files: Record<string
       const item = listFieldsAt(start + text + '</script>', hit)?.text
       if (item) ranges.push({ path, from: item.from - start.length, to: item.to - start.length })
     }
-    if (!/\.[jt]sx$/i.test(path)) continue
-    const tree = parseSourceSyntax(text)
-    if (!tree) continue
-    const imported = (request: string) => {
-      if (!/^\.{1,2}\//.test(request)) return
-      const source = new URL(request, 'https://page.invalid/content/' + path.split('/').map(encodeURIComponent).join('/'))
-      if (!source.pathname.startsWith('/content/')) return
-      const name = decodeURIComponent(source.pathname.slice('/content/'.length))
-      const body = files[name]
-      if (!modules.has(name) && typeof body === 'string') {
-        const tree = parseSourceSyntax(body)
-        if (tree) modules.set(name, { name, tree, source: body })
-      }
-      return modules.get(name)
-    }
-    // A matching string is insufficient. The visible data-* key must be
-    // exactly the expression used by JSX key, on the observed row element.
-    function visit(n: Node, parent?: Node) {
-      if (n.type === 'JSXElement') {
-        const tag = n.openingElement as Node, attrs = tag.attributes as Node[]
-        const value = (key: string) => {
-          const matches = attrs.filter(attr => (attr.name as Node)?.name === key)
-          const expr = matches.length === 1 && matches[0].value as Node
-          return expr && expr.type === 'JSXExpressionContainer' ? expr.expression as Node : undefined
-        }
-        const key = value('key'), visible = value('data-' + row!.attribute)
-        const body = (n.children as Node[]).filter(child => child.type !== 'JSXText' || String(child.value).trim())
-        const owner = parent?.openingElement as Node | undefined
-        const host = (owner?.attributes as Node[] | undefined)?.find(a => (a.name as Node)?.name === 'id')
-        if ((host?.value as Node)?.value === row!.host && (tag.name as Node).name === row!.tag && key && visible && body.length === 1 &&
-            body[0].type === 'JSXExpressionContainer' && text.slice(key.start, key.end) === text.slice(visible.start, visible.end)) {
-          const item = locateJsxData(tree!, body[0].expression as Node, hit.text!, row!.key, { imported })
-          if (item) ranges.push({ path: item.module?.name ?? path, from: item.from, to: item.to })
-        }
-      }
-      for (const child of Object.values(n)) for (const part of Array.isArray(child) ? child : [child])
-        if (part && typeof part === 'object' && 'type' in part) visit(part as Node, n.type === 'JSXElement' ? n : parent)
-    }
-    visit(tree)
   }
   return ranges.length === 1 ? ranges[0] : undefined
 }
@@ -148,21 +195,33 @@ export function elementAt(tree: Structure, path: EditorHit['path'], imageIndex?:
   return found?.address ? found : undefined
 }
 
-// A single selected image replaces all renditions of this picture. Store the
-// bytes once, leaving the surrounding link, alt text and layout intact.
-export function replaceHitImage(source: string, tree: Structure, hit: EditorHit, src: string) {
+// currentSrc identifies one candidate in the live viewport. Only an explicit
+// all-sizes command is allowed to change other URLs, including the fallback.
+export function replaceHitImage(source: string, tree: Structure, hit: EditorHit, src: string, all = false) {
   const image = elementAt(tree, hit.path, hit.imageIndex)
   if (image?.name !== 'img' || !image.address) throw new Error('无法定位这张图片的源码。')
   const parent = flattenHtmlSourceNodes(tree.roots).find(node => node.name === 'picture' && node.children.includes(image))
-  const commands: HtmlSourceEditLeafCommand[] = [{ type: 'attributes' as const, target: image.address, patch: { src, srcset: null } }]
-  if (parent) {
-    if (parent.children.filter(c => c.name === 'img').length !== 1) throw new Error('同一 picture 中有多张图片，请在源码中替换。')
-    const variants = parent.children.slice(0, parent.children.indexOf(image)).filter(c => c.name === 'source' && c.attributes.srcset)
-    for (const variant of variants) {
-      if (!variant.address) throw new Error('无法定位备选图片，请在源码中替换。')
-      commands.push({ type: 'attributes', target: variant.address, patch: { srcset: null } })
-    }
+  if (parent && parent.children.filter(c => c.name === 'img').length !== 1)
+    throw new Error('同一 picture 中有多张图片，请在源码中替换。')
+  const variants = parent?.children.slice(0, parent.children.indexOf(image)).filter(c => c.name === 'source' && c.attributes.srcset) ?? []
+  const choice = hit.rendition
+  const mismatch = '无法确定当前尺寸对应的图源，请重新选择、换全部尺寸或在源码中修改。'
+  const commands: HtmlSourceEditLeafCommand[] = []
+  if (all || !variants.length && !image.attributes.srcset && choice === undefined || choice?.source === -1 && choice.candidate === -1)
+    commands.push({ type: 'attributes', target: image.address, patch: { src } })
+  for (const [index, item] of [...variants, image].entries()) {
+    const set = item.attributes.srcset
+    if (!set || !all && (choice?.source !== (item === image ? -1 : index) || choice.candidate < 0)) continue
+    if (!item.address || !all && (!choice || (item.attributes.media ?? '') !== choice.media ||
+        mapSrcsetUrls(set, () => '*').trim() !== choice.descriptors.trim())) throw new Error(mismatch)
+    let ordinal = 0, found = false
+    const srcset = mapSrcsetUrls(set, () => {
+      if (all || ordinal++ === choice?.candidate) { found = true; return src }
+    })
+    if (!found) throw new Error(mismatch)
+    commands.push({ type: 'attributes', target: item.address, patch: { srcset } })
   }
+  if (!commands.length) throw new Error(mismatch)
   const result = applyHtmlSourceEdit(source, { type: 'batch', commands })
   if (!result.ok) throw new Error(result.message)
   return result.source

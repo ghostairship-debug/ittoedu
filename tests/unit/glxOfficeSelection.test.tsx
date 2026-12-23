@@ -4,7 +4,34 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { applyOfficeContentOffThread } from '../../src/main/workbench/office/officeContentWorker'
 import { GlxOfficeEditor } from '../../src/renderer/glx/GlxOfficeEditor'
+import { OfficeSelectionHost, OfficeSelectionTools } from '../../src/renderer/documentFiles/office/OfficeSelectionTools'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
+
+it('requires a shared write choice even for an unlocked Office card and honors an explicit placement override', async () => {
+  onTestFinished(() => { cleanup(); vi.restoreAllMocks() })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(100, 100, 360, 220))
+  const open = vi.spyOn(elementCards, 'openOffice')
+  const path = '登记.xlsx', binding = { path, fileVersion: 'original', bindingVersion: 1 }
+  const choose = vi.fn(async (): Promise<'one' | 'all' | undefined> => undefined)
+  const prepare = vi.fn(async () => ({ documentId: 'deck', epoch: 'epoch', revision: 4, binding }))
+  render(<OfficeSelectionHost.Provider value={{ path, prepare: async () => true,
+    project: { binding, choose, prepare, blockId: 'table', usage: 2 } }}>
+    <div id="shared-office" />
+    <OfficeSelectionTools active selectionKey="B2" viewport={() => document.getElementById('shared-office')}
+      measure={() => new DOMRect(110, 120, 90, 30)} selection={{ scope: 'range', label: '原表!B2',
+        focus: { sheet: '原表', range: 'B2' }, editScope: { format: 'xlsx', sheet: '原表', range: 'B2' } }} />
+  </OfficeSelectionHost.Provider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'AI 修改' }))
+  const capture = open.mock.calls[0]![1]
+  await expect(capture(false)).rejects.toThrow('请选择修改范围')
+  expect(prepare).not.toHaveBeenCalled()
+  choose.mockResolvedValue('all')
+  expect((await capture(false)).fileContext.officeCard?.separateBlockId).toBeUndefined()
+  fireEvent.change(screen.getByLabelText('原件修改范围'), { target: { value: 'one' } })
+  expect((await capture(false)).fileContext.officeCard).toMatchObject({ separateBlockId: 'table', restrictToSelection: false })
+  expect(choose).toHaveBeenCalledTimes(2)
+})
 
 it('opens the original cell, seeds bindings and places the current selection only after applying the pending value', async () => {
   const browserArray = globalThis.Uint8Array

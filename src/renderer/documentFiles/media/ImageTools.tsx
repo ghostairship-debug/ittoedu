@@ -4,10 +4,10 @@ import { FitRow } from '../../ui/FitRow'
 import { maxPlacedImageBytes, type MediaFileOperation, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import './imageTools.css'
 
-export type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand'
+export type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand' | 'brighten'
 type ImagePayload = { bytes: Uint8Array<ArrayBuffer>; url: string }
 type Fit = Extract<MediaFileOperation, { type: 'image.place' }>['fit']
-const tools = [['adjust', '调色'], ['mosaic', '马赛克'], ['expand', '扩边'], ['place', '叠加图片'], ['caption', '文字']] as const
+const tools = [['brighten', '局部调亮'], ['adjust', '调色'], ['mosaic', '马赛克'], ['expand', '扩边'], ['place', '叠加图片'], ['caption', '文字']] as const
 
 // Rasterize with local fonts once. Preview, undo, Save As and cold reopen use the same pixels.
 function renderCaption(text: string, color: string, bold: boolean): ImagePayload | undefined {
@@ -68,6 +68,7 @@ function Expand({ apply, disabled }: { apply(op: MediaFileOperation): void; disa
 
 export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) => void, color: string, disabled: boolean, apply: (op: MediaFileOperation) => void) {
   const [stroke, setStroke] = useState(9), [block, setBlock] = useState(16)
+  const [brightness, setBrightness] = useState(125)
   const [opacity, setOpacity] = useState(100), [fit, setFit] = useState<Fit>('contain')
   const [photo, setPhoto] = useState<ImagePayload>(), [text, setText] = useState(''), [bold, setBold] = useState(true)
   const [issue, setIssue] = useState(''), chosen = useRef(0)
@@ -90,7 +91,11 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
   }
   const body = mode === 'adjust' ? <Adjustments disabled={disabled} apply={apply} />
     : mode === 'expand' ? <Expand disabled={disabled} apply={apply} />
-    : mode === 'mosaic' ? <>
+    : mode === 'brighten' ? <>
+      <label>笔宽<input type="range" aria-label="调亮笔宽" min={1} max={40} value={stroke} onChange={e => setStroke(Number(e.target.value))} /><output>{stroke}%</output></label>
+      <label>亮度<input type="range" aria-label="局部亮度" min={101} max={200} value={brightness} onChange={e => setBrightness(Number(e.target.value))} /><output>{brightness}%</output></label>
+      <span>涂抹需要提亮的区域。</span>
+    </> : mode === 'mosaic' ? <>
       <label>笔宽<input type="range" aria-label="马赛克笔宽" min={1} max={40} value={stroke} onChange={e => setStroke(Number(e.target.value))} /><output>{stroke}%</output></label>
       <label>色块<input type="range" aria-label="马赛克色块" min={2} max={100} value={block} onChange={e => setBlock(Number(e.target.value))} /><output>{block}px</output></label>
       <span>拖动可局部打码。马赛克仅用于视觉处理。</span>
@@ -121,6 +126,7 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
     controls: body && <FitRow outerClassName="document-toolbar-shell" className="document-toolbar image-tools-panel" role="group" aria-label="图片工具选项">{body}</FitRow>,
     draw: mode !== 'select' && mode !== 'adjust' && mode !== 'expand' && (!placing || !!payload),
     mosaic: { strokeWidth: stroke / 100, block },
+    brightness: brightness / 100,
     place: (rectangle: MediaRectangle) => {
       if (payload) apply({ type: 'image.place', rectangle, opacity: opacity / 100, fit: objectFit, bytes: payload.bytes })
     },

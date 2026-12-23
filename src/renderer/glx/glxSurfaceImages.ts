@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
@@ -47,7 +47,14 @@ function painted(ctx: CanvasRenderingContext2D, source: HTMLImageElement, block:
   return ctx.getImageData(0, 0, 1, 1).data[3] !== 0
 }
 
-export function useImageHit(blocks: Block[], files: ProjectData['files'], preview: boolean) {
+type PaintProbe = (x: number, y: number) => boolean
+const imageProbes = new WeakMap<Element, (id: string) => PaintProbe | undefined>()
+export function imagePaintProbe(node: HTMLElement) {
+  const viewport = node.closest('.glx-surface-viewport')
+  return viewport && node.dataset.blockId ? imageProbes.get(viewport)?.(node.dataset.blockId) : undefined
+}
+
+export function useImageHit(blocks: Block[], files: ProjectData['files'], preview: boolean, viewport?: RefObject<HTMLElement | null>) {
   const images = useRef(new Map<string, HTMLImageElement>())
   const pixel = useRef<CanvasRenderingContext2D | null>(null)
   useLayoutEffect(() => {
@@ -61,16 +68,29 @@ export function useImageHit(blocks: Block[], files: ProjectData['files'], previe
       urls.push(image.src)
       cache.set(path, image)
     }
+    // A transparent clickable area still responds to a user click. A picture
+    // citation instead sees the pixels underneath. Keep the captured image.
+    const host = viewport?.current
+    if (host) imageProbes.set(host, id => {
+      const block = blocks.find(item => item.id === id)
+      const source = block && cache.get(block.path)
+      if (!block || !source?.naturalWidth) return
+      return (x, y) => sample(block, source, x, y)
+    })
     return () => {
+      if (host) imageProbes.delete(host)
       urls.forEach(url => URL.revokeObjectURL(url))
       cache.clear()
     }
-  }, [blocks, files, preview])
+  }, [blocks, files, preview, viewport])
   return (block: Block, x: number, y: number) => {
     if (block.onClick || block.outlets?.length) return true
     if (block.opacity === 0) return false
     const source = images.current.get(block.path)
     if (!source?.naturalWidth || !source.naturalHeight) return true
+    return sample(block, source, x, y)
+  }
+  function sample(block: Block, source: HTMLImageElement, x: number, y: number) {
     if (!pixel.current) {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
@@ -80,7 +100,7 @@ export function useImageHit(blocks: Block[], files: ProjectData['files'], previe
       return !pixel.current || painted(pixel.current, source, block, x, y)
     } catch {
       // SVGs with embedded foreign content may disallow reading pixels. Keep the placement selectable.
-      images.current.delete(block.path)
+      if (images.current.get(block.path) === source) images.current.delete(block.path)
       pixel.current = null
       return true
     }

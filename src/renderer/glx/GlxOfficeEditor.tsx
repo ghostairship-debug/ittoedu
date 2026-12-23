@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbookSheetHtml, workbookViewHtml } from '../../core/office/linkage/workbook'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
@@ -14,7 +14,10 @@ import type { OfficeEditorHandle } from '../documentFiles/office/officeEditorHan
 import type { OfficeLeafEditorProps } from '../documentFiles/office/officeLeafEditorProps'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { officePlacement, selectedSlides, type OfficeAction, type OfficePlacement, type OfficeRange } from './glxOfficePlacement'
-import { useGlxAiFocus } from './useGlxAiFocus'
+import { GlxAiDocument, useGlxAiFocus } from './useGlxAiFocus'
+import { useGlxSharedEdit } from './GlxSharedEdit'
+import { OfficeSelectionHost } from '../documentFiles/office/OfficeSelectionTools'
+import { workbenchSelection } from '../workbench/SelectionContextController'
 import './glxOfficeEditor.css'
 
 type Hit = { x: number; y: number; width?: number; height?: number; page?: number; cell?: string; sheet?: string; paragraph?: number; shapeId?: string; shapeKind?: 'shape' | 'table'; singlePage?: boolean }
@@ -269,12 +272,19 @@ function rangeFor(focus: Focus | undefined, deck?: Inspection<'pptx'>): OfficeRa
 }
 
 function selectionLabel(focus: Focus | undefined, deck?: Inspection<'pptx'>) {
-  if (focus?.sheet) return focus.sheet + '!' + (focus.cell ?? focus.ranges?.join('、') ?? '')
+  if (focus?.sheet) return focus.sheet + '!' + (focus.ranges?.join('、') || focus.cell || '')
+  if (focus?.image !== undefined) return '图片 ' + (focus.imageName || focus.image + 1)
   if (focus?.paragraph !== undefined) return '第 ' + (focus.paragraph + 1) +
     (focus.lastParagraph !== undefined ? '–' + (focus.lastParagraph + 1) : '') + ' 段'
-  if (focus?.slide !== undefined) return '第 ' + ((deck?.slides[focus.slide]?.sourceIndex ?? focus.slide) + 1) + ' 页' +
-    (focus.shapeId ? ' · 对象 ' + focus.shapeId + (focus.cell ? ' · ' + focus.cell : '') : '')
-  return '请在原件中选择内容'
+  if (focus?.slide !== undefined) {
+    const slide = deck?.slides.find(item => item.part === focus.part)
+    const ids = focus.shapeIds ?? (focus.shapeId ? [focus.shapeId] : [])
+    const cells = focus.tableCells?.map(cell => cellName({ row: cell.row + 1, column: cell.column + 1 })).join('、') || focus.cell
+    const stable = ids.length && ids.every(id => slide?.shapes.filter(shape => shape.shapeId === id).length === 1)
+    return '第 ' + ((slide?.sourceIndex ?? focus.slide) + 1) + ' 页' +
+      (stable ? ' · 对象 ' + ids.join('、') + (cells ? ' · ' + cells : '') : '')
+  }
+  return ''
 }
 
 /** Input belongs to the native editor until acknowledged by the project session.
@@ -291,7 +301,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const [dirty, setDirty] = useState(false), [writing, setWriting] = useState(false)
   const [error, setError] = useState(''), [discard, setDiscard] = useState(false)
   const [picked, setHit] = useState<Hit>()
-  const [quick, setQuick] = useState<boolean>()
+  const [quick, setQuick] = useState(false)
   const [selected, setSelected] = useState<Focus>()
   const [placing, setPlacing] = useState(false), [placeError, setPlaceError] = useState('')
   const [pages, setPages] = useState('')
@@ -309,14 +319,19 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     sheet: point.sheet ?? (view?.format === 'xlsx' ? view.sheet : undefined) })
   const slide = deck?.slides[hit?.page ?? shownSlide?.index ?? 0] ?? deck?.slides[0]
   const target = deck && slide && shapeAt(deck, slide.shapes, hit)
-  const quickText = !!deck && (!current?.bytes.length || (quick ?? !!(target && editableText(target))))
+  const quickText = !!deck && (!current?.bytes.length || quick)
   const ranges = rangeFor(selected, deck)
   const address = selectionLabel(selected, deck)
   const privateFile = props.project?.canvas.blocks.some(block => block.path === path && !block.shared)
   const busy = writing || placing || !!changed
+  const documentId = useContext(GlxAiDocument)
+  const usage = props.project?.canvas.blocks.filter(block => block.path === path).length ?? 1
+  const shared = useGlxSharedEdit(path, usage, props.placement?.id)
+  const location = { sourcePath: path, pageId: props.pageId, blockId: props.placement?.id }
   const selectedCells = selected?.ranges?.join('、') || selected?.cell
-  useGlxAiFocus(props.active !== false && selected?.sheet && selectedCells ? { kind: 'cell', sourcePath: path,
-    sheet: selected.sheet, range: selectedCells, pageId: props.pageId, blockId: props.placement?.id } : undefined)
+  useGlxAiFocus(props.active === false || !current ? undefined :
+    !changed && selected?.sheet && selectedCells ? { ...location, kind: 'cell', sheet: selected.sheet, range: selectedCells }
+    : { ...location, kind: 'office', range: !changed && selected ? [address, selected.part].filter(Boolean).join(' · ') : undefined })
   useEffect(() => {
     if (dirty || writing || current && !changed) return
     let active = true
@@ -344,8 +359,12 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       throw new Error('工程已更新，当前输入已保留。请核对新版本后再修改。')
     setWriting(true)
     try {
-      const data = await latest.current.edit({ path, expectedVersion: binding.fileVersion, content }, current.revision)
-      const next = open(data, path, 'replacement' in content ? content.replacement :
+      const scope = await shared.choose()
+      if (!scope) throw new Error('已取消修改范围选择，当前输入仍保留。')
+      const data = await latest.current.edit({ path, expectedVersion: binding.fileVersion, content,
+        ...(scope === 'one' && { separateBlockId: props.placement?.id }) }, current.revision)
+      if (data.revision !== current.revision) shared.confirm(scope)
+      const next = open(data, data.binding.path, 'replacement' in content ? content.replacement :
         latest.current.revision === data.revision ? latest.current.bytes : current.bytes)
       acknowledged.current = next
       setFile(next)
@@ -377,7 +396,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
         if (item.format === 'pptx' && inspection.format === 'pptx' && !inspection.slides.some(s => s.part === item.slidePart))
           throw new Error('请在更新后的原件中重新选择幻灯片。')
       }
-      const { operations, ids } = officePlacement(project, path, pageId, stateId, placement, views, mode)
+      const { operations, ids } = officePlacement(project, source.binding.path, pageId, stateId, placement, views, mode)
       await onPlace(operations, ids, source.revision)
     } catch (reason) { setPlaceError(message(reason)) }
     finally { setPlacing(false) }
@@ -437,6 +456,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       onDirtyChange={draft} onSelectionChange={focus} />
     const cell = slideCell(target, hit?.cell)
     return <PptxFileEditor {...common} snapshot={presentation}
+      initialText={!!point && !picked && target?.kind === 'shape' && !!target.text && editableText(target)}
       initialSelection={slide && { page: slide.index, part: slide.part, shapeIds: target ? [target.shapeId] : [],
         shapeKind: target?.kind === 'shape' || target?.kind === 'table' ? target.kind : undefined,
         ...(cell && { tableCells: [cell] }) }}
@@ -483,7 +503,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       <button type="button" disabled={writing || placing} title="返回原画面" onClick={async () => { if (await flush()) onClose() }}>完成</button>
     </div>
     {current && props.project && props.onPlace && <div className="glx-office-range" role="group" aria-label="原件选区">
-      <strong title={address}>{address}</strong>
+      <strong title={address}>{address || '请在原件中选择内容'}</strong>
       {props.placement && !props.placement.locked && <>
         <button type="button" disabled={busy || ranges.length !== 1} title="保留当前位置、大小和互动，仅修改这里显示的内容"
           onClick={() => void place('replace')}>仅显示所选</button>
@@ -509,8 +529,23 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     {changed && dirty && !writing && <p role="alert">工程已有更新，当前输入仍在编辑器中。请先复制需要保留的内容，再放弃输入并重新打开。</p>}
     {error && <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></p>}
     {current?.notices?.map((notice, i) => <p role="status" key={i}>{notice}</p>)}
+    {shared.prompt}
     <div className="glx-office-body" key={path}>
-      {current ? renderFile(current) : !error && <p role="status">正在读取工程原件…</p>}
+      <OfficeSelectionHost.Provider value={documentId && current ? {
+        path, inputPending: dirty, closing: props.active === false,
+        prepare: flush,
+        project: { binding: current.binding, usage, blockId: props.placement?.id, choose: shared.choose,
+          prepare: async () => {
+            const snapshot = await workbenchSelection.prepare(documentId)
+            const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
+            if (snapshot.revision !== source.revision || source.binding.path !== path)
+              throw new Error('工程或原件已更新，请重新选中当前内容。')
+            return { documentId, epoch: snapshot.epoch, revision: snapshot.revision, binding: source.binding }
+          },
+        },
+      } : null}>
+        {current ? renderFile(current) : !error && <p role="status">正在读取工程原件…</p>}
+      </OfficeSelectionHost.Provider>
     </div>
   </section>
 })

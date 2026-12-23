@@ -24,6 +24,8 @@ export type ToolTarget =
 export type TextFragmentTarget = Extract<ToolTarget, { kind: 'markdown-range' }>
 
 export interface ToolRunGrant {
+  /** Active Office card inside the current GLX draft, independent of disk-backed Office tabs. */
+  projectOfficeCard?: import('./fileContext').OfficeCardTarget
   /** Host-issued candidate preview authority, independent of formal document write grants. */
   frozenReview?: import('./toolPorts').FrozenReviewGrant
   /** Generation keeps the existing authoring session readable until this run tree settles. */

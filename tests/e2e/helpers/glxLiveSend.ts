@@ -2,6 +2,7 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { startObserve } from './glxLiveObserve'
+import { OPENAI_PLAN_BASE_URL } from '../../../src/shared/workbench/modelRouting'
 import { limitedCreationAccounting } from './limitedCreationObservation20261110'
 
 export async function sendLive(app: ElectronApplication, page: Page, dir: string, result: any) {
@@ -10,14 +11,16 @@ export async function sendLive(app: ElectronApplication, page: Page, dir: string
   const assistant = result.card ? page.getByRole('dialog', {name:/^AI 修改：/}).filter({visible:true}).last() : page.getByRole('region', {name:'创作助手',exact:true})
   const message = assistant.getByRole('textbox',{name:result.card?'AI 修改要求':'给果铃AI发消息',exact:true})
   const send = assistant.getByRole('button',{name:result.directText?'只改文字':'发送',exact:true})
-  result.model = await page.evaluate(async () => {
+  result.model = await page.evaluate(async planBase => {
     const settings = await window.desktopAPI.executionSettings!.read()
     const role = settings.profile.roles.conversation!, owner=settings.connections.find(i=>i.connection.id===role.connectionId)!
     return {model:role.model,effort:(role.parameters?.reasoning as any)?.effort,provider:owner.connection.provider,
-      protocol:owner.connection.protocol,enabled:owner.hasCredential && !owner.revoked}
-  })
-  expect(result.model).toMatchObject({model:'gpt-6-luna',effort:'high',provider:'openai',protocol:'chatgpt-responses',enabled:true})
-  await startObserve(app,dir)
+      protocol:owner.connection.protocol,enabled:owner.hasCredential && !owner.revoked,
+      subscribed:owner.connection.auth.kind === 'oauth' && owner.connection.billing.kind === 'subscription' &&
+        (owner.connection.protocol === 'chatgpt-responses' || owner.connection.protocol === 'openai-responses' && owner.connection.baseURL === planBase)}
+  }, OPENAI_PLAN_BASE_URL)
+  expect(result.model).toMatchObject({model:'gpt-6-luna',effort:'high',provider:'openai',enabled:true,subscribed:true})
+  await startObserve(app,dir,result.model.protocol)
   await page.evaluate(() => {
     const seen = (window as any).__glxRuns = {ids:[] as string[],first:{} as Record<string,number>}
     window.desktopAPI.execution!.subscribe(e=>{

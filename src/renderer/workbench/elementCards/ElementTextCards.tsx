@@ -143,7 +143,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
   const [selectionError, setSelectionError] = useState('')
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
-      if (pendingRebind || event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.selection-quick-bar')) return
+      if (pendingRebind || event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.selection-quick-bar,.region-draft__bar,.region-draft__trigger,.region-draft__preview,.visual-region-dialog,.visual-region-menu')) return
       // Only cancelling a selection in the original editor ends idle interaction; navigation merely hides it.
       const owner = locateTarget(card).node?.closest('.workspace,.document-editor,.ProseMirror,.cm-editor')
       if (owner?.contains(event.target as Node)) elementCards.dismiss(card.key)
@@ -176,7 +176,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
     void selectElementCardField(card)
       .catch(error => setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'))
   }
-  const fallback = card.anchor && (pendingRebind || detached && card.draft.trim()) ? { ...card.anchor } : null
+  const fallback = card.anchor && (pendingRebind || detached && (card.draft.trim() || card.attachments.length || card.regionBusy)) ? { ...card.anchor } : null
   if (fallback) {
     const { width, height } = holder.current?.getBoundingClientRect() ?? { width: 320, height: 300 }
     if (pendingRebind) {
@@ -230,7 +230,8 @@ export function ElementTextCardLayer() {
     {drafts.length > 0 && <div className="element-text-card-drafts" aria-label="已收起的修改要求">
       {drafts.map(card => <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`} title={card.draft}
         onClick={() => elementCards.reveal(card.key)}><span>{card.label}</span><small>{card.draft ||
-          (card.question || card.approval ? '等待你的确认' : card.busy ? 'AI 任务进行中' : '查看任务结果')}</small></button>)}
+          (card.question || card.approval ? '等待你的确认' : card.regionBusy ? '正在准备选区' : card.attachments.length
+            ? `${card.attachments.length} 个选区` : card.busy ? 'AI 任务进行中' : '查看任务结果')}</small></button>)}
     </div>}
   </>, document.body)
 }

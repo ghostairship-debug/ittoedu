@@ -1,4 +1,4 @@
-import { parseExpressionAt } from 'acorn'
+import { parseExpressionAt, type AnyNode } from 'acorn'
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
 import { DOMParser } from '@xmldom/xmldom'
 import { strFromU8, unzipSync } from 'fflate'
@@ -7,6 +7,8 @@ import { cellName, position, rangeContains } from '../../shared/workbench/xlsxCo
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { shiftEmbeddedWorkbookRef, type WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { directCell, type ProjectData } from './guolingProject'
+import { textRecordDeclarations } from '../../shared/html/programDataRows'
+import { scripts, syntax } from '../../shared/html/programRouteSyntax'
 
 type From = ProjectData['bindings']['links'][number]['from']
 
@@ -96,21 +98,75 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
 }
 
 type TextSpan = { start: number; end: number; current: string | number; encode(value: string | number): string }
+type ReadingSpan = TextSpan & { key: string }
+
+/** Address JSON rows by their own keys. Keep top-level field names readable
+ * by existing projects. Reject collisions instead of falling back to order. */
+export function recordReadings(path: string, source: string): ReadingSpan[] {
+  const found = new Map<string, ReadingSpan | null>()
+  function add(span: ReadingSpan) {
+    found.set(span.key, found.has(span.key) ? null : span)
+  }
+  if (/\.json$/i.test(path)) {
+    JSON.parse(source.replace(/^\uFEFF/, ''))
+    const keyOf = (name: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(name) ? '.' + name : '[' + JSON.stringify(name) + ']'
+    const entries = (node: AnyNode) => node.type === 'ObjectExpression' ? node.properties.flatMap(item =>
+      item.type === 'Property' && item.key.type === 'Literal' ? [{ name: String(item.key.value), value: item.value }] : []) : []
+    function visit(node: AnyNode, prefix: string, identity?: string) {
+      if (node.type === 'ArrayExpression') {
+        const rows = node.elements
+        for (const name of ['id', 'key', 'slug', 'code']) {
+          const ids = rows.map(row => {
+            if (!row) return
+            const hits = entries(row).filter(entry => entry.name === name)
+            const key = hits.length === 1 && hits[0].value
+            if (key && key.type === 'Literal' && (typeof key.value === 'number' || typeof key.value === 'string'))
+              return JSON.stringify(key.value)
+          })
+          if (ids.includes(undefined) || new Set(ids).size !== rows.length) continue
+          rows.forEach((row, i) => visit(row!, prefix + '[' + name + '=' + ids[i] + ']', name))
+          break
+        }
+        return
+      }
+      const pairs = entries(node)
+      const names = new Set<string>(), duplicates = new Set<string>()
+      for (const { name } of pairs) names.has(name) ? duplicates.add(name) : names.add(name)
+      for (const { name, value } of pairs) {
+        if (identity === name || duplicates.has(name)) continue
+        const nested = prefix + keyOf(name)
+        if (value.type === 'ObjectExpression' || value.type === 'ArrayExpression') visit(value, nested)
+        else {
+          const { start, end } = value
+          const current = JSON.parse(source.slice(start, end))
+          if (typeof current === 'string' || typeof current === 'number')
+            add({ key: prefix === '$' ? name : nested, current, start, end, encode: value => JSON.stringify(value) })
+        }
+      }
+    }
+    visit(parseExpressionAt(source, 0, { ecmaVersion: 'latest' }), '$')
+  } else if (/\.(?:html?|[cm]?js)$/i.test(path)) {
+    const kind = /\.html?$/i.test(path) ? 'html' : 'module'
+    const ast = syntax(scripts(source, kind).inputs)
+    for (const record of textRecordDeclarations(ast)) {
+      for (const [name, { span, value }] of record.fields) {
+        if (span.subtract || span.term) continue
+        add({ key: '记录 · ' + record.id + ' · ' + name, ...span, current: value,
+          encode: next => JSON.stringify(next).replace(/</g, '\\u003c') })
+      }
+    }
+  }
+  return [...found.values()].filter((span): span is ReadingSpan => !!span)
+}
 
 /** Locate only a unique direct text node or JSON primitive. Do not
  * serialize a whole DOM or rewrite unrelated numbers in the JSON. */
 export function textTarget(path: string, field: string, source: string): TextSpan {
   const conflict = () => new LinkageConflictError('无法唯一定位数据字段 ' + path + ' · ' + field)
-  if (/\.json$/i.test(path)) {
-    JSON.parse(source.replace(/^\uFEFF/, ''))
-    const node = parseExpressionAt(source, 0, { ecmaVersion: 'latest' })
-    if (node.type !== 'ObjectExpression') throw conflict()
-    const hits = node.properties.filter(item => item.type === 'Property' && item.key.type === 'Literal' && item.key.value === field)
-    if (hits.length !== 1 || hits[0].type !== 'Property') throw conflict()
-    const { start, end } = hits[0].value
-    const current = JSON.parse(source.slice(start, end))
-    if (typeof current !== 'string' && typeof current !== 'number') throw conflict()
-    return { start, end, current, encode: value => JSON.stringify(value) }
+  if (/\.(?:json|[cm]?js)$/i.test(path) || /\.html?$/i.test(path) && field.startsWith('记录 · ')) {
+    const hit = recordReadings(path, source).find(entry => entry.key === field)
+    if (!hit) throw conflict()
+    return hit
   }
   const svg = /\.svg$/i.test(path)
   if (!svg && !/\.html?$/i.test(path)) throw new Error('不支持的联动目标 ' + path)

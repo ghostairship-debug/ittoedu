@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, Paintbrush, X } from 'lucide-react'
 import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
+import type { MotionFiles } from '../../shared/html/v2/glxMotionTypes'
 import type { glxBehaviorAt } from './glxBehavior'
 import type { EditorHit } from './glxSourceEditing'
 import { gestureView } from './glxGestureDraft'
@@ -14,6 +15,7 @@ const workspace = (node: HTMLElement) => node.closest('.glx-workspace') ?? node.
 
 type Props = {
   source: string
+  motionFiles?: MotionFiles
   hit: EditorHit
   target: NonNullable<ReturnType<typeof glxBehaviorAt>>
   disabled: boolean
@@ -37,11 +39,11 @@ export function GlxBehaviorBrush(props: Props) {
     const path = target.path ?? hit.path
     const pick = path.length === hit.path.length ? hit : { path }
     try {
-      for (const t of glxMotionTracks(source, pick)) if (t.copy && (!preset?.copy || t.name !== preset.name))
+      for (const t of glxMotionTracks(source, pick, false, props.motionFiles)) if (t.copy && (!preset?.copy || t.name !== preset.name))
         items.push({ id: t.id, label: t.group + ' · ' + t.name, start: t.brushStart, copy: t.copy })
     } catch { /* The timeline reports malformed source when opened. */ }
     return items
-  }, [discover, hit, source, target])
+  }, [discover, hit, source, target, props.motionFiles?.files, props.motionFiles?.path])
   const current = choices.find(c => c.id === track) ?? choices[0]
   const save = (value?: Brush) => {
     const root = workspace(anchor.current!)

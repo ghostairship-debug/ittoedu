@@ -1,7 +1,7 @@
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
 export interface Box extends Point, Size {}
-export type Mark = { mode: 'rectangle'; start: Point; end: Point } | { mode: 'brush'; size: number; points: Point[] }
+export type Mark = { mode: 'rectangle'; start: Point; end: Point } | { mode: 'brush'; size: number; points: Point[]; erase?: boolean }
 
 export function intersection(a: Box, b: Box): Box | undefined {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
@@ -17,6 +17,7 @@ export function rectangle(a: Point, b: Point): Box {
 export function selectionBounds(marks: readonly Mark[], viewport: Size) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
   for (const mark of marks) {
+    if (mark.mode === 'brush' && mark.erase) continue
     const radius = mark.mode === 'brush' ? mark.size / 2 : 0
     for (const point of mark.mode === 'brush' ? mark.points : [mark.start, mark.end]) {
       left = Math.min(left, point.x - radius); right = Math.max(right, point.x + radius)
@@ -32,6 +33,7 @@ export function selectionBounds(marks: readonly Mark[], viewport: Size) {
 function paintMask(ctx: CanvasRenderingContext2D, marks: readonly Mark[]) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'
   for (const mark of marks) {
+    ctx.globalCompositeOperation = mark.mode === 'brush' && mark.erase ? 'destination-out' : 'source-over'
     if (mark.mode === 'rectangle') {
       const { x, y, width, height } = rectangle(mark.start, mark.end)
       ctx.fillRect(x, y, width, height)
@@ -142,6 +144,13 @@ export function regionMask(marks: readonly Mark[], crop: Box) {
   mask.translate(-crop.x, -crop.y)
   paintMask(mask, marks)
   return { canvasContext: mask, mask: { crop, rgba: mask.getImageData(0, 0, crop.width, crop.height).data } }
+}
+
+/** Erasing can shrink an edge or empty the whole selection. Compute it once when the stroke ends. */
+export function paintedBounds(marks: readonly Mark[], viewport: Size) {
+  const crop = selectionBounds(marks, viewport)
+  if (!crop || !marks.some(mark => mark.mode === 'brush' && mark.erase)) return crop
+  return maskBounds(regionMask(marks, crop).mask, crop)
 }
 
 /** Source-in discards pixels outside the painted selection before any attachment is created. */

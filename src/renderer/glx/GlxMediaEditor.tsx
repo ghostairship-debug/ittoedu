@@ -21,7 +21,7 @@ const label = (block: Block) => block.name ?? block.path.split('/').at(-1)
 const audio = (path: string) => fileResourceMime(path).startsWith('audio/')
 
 // Change volume continuously while dragging, but commit just once on release.
-function Volume({ value, disabled, onPreview, onCommit }: {
+export function Volume({ value, disabled, onPreview, onCommit }: {
   value: number; disabled?: boolean; onPreview(v: number): void; onCommit(v: number): void
 }) {
   const [level, setLevel] = useState<number>()

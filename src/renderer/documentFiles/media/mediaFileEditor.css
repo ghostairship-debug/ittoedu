@@ -37,9 +37,9 @@
 .media-file-editor__notice { background: var(--surface-muted); border-bottom: 1px solid var(--border); }
 .media-file-editor__error { color: var(--danger); background: var(--danger-soft); max-height: 30%; overflow: auto; }
 .media-file-editor__page { position: absolute; background: white; box-shadow: var(--shadow-md); }
-.media-file-editor__page > img, .media-file-editor__page > canvas { display: block; width: 100%; height: 100%; }
+.media-file-editor__original > img, .media-file-editor__original > canvas { display: block; width: 100%; height: 100%; }
 .media-file-editor__gesture { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-.media-file-editor__page > [role=alert] {
+.media-file-editor__original > [role=alert] {
   position: absolute; inset: 0; margin: 0; padding: 12px; overflow: auto;
   color: var(--danger); background: var(--danger-soft);
 }

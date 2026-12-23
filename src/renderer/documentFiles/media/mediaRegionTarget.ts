@@ -1,10 +1,12 @@
-import type { MediaFileOperation } from '../../../shared/workbench/mediaFiles'
+import type { MediaFileOperation, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 
-export type MediaRegionOperation = Extract<MediaFileOperation, { type: 'image.mosaic-region' | 'pdf.highlight-region' }>
+export type MediaRegionOperation = Extract<MediaFileOperation, { type: 'image.mosaic-region' | 'image.adjust' | 'pdf.highlight-region' }>
 export interface MediaRegionTarget {
   kind: 'image' | 'pdf'
   page: number
   autoSave: boolean
+  embedded?: boolean
+  unproject?(rectangles: MediaRectangle[]): MediaRectangle[]
   current(): boolean
   apply(operation: MediaRegionOperation): void
 }

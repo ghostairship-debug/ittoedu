@@ -145,7 +145,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const blocks = useMemo(() => blocksForPage(project, page.id), [project, page.id])
   // Keep the DOM order stable when only the layer order changes. Re-appending an iframe reloads it.
   const order = new Map(blocks.map((b, index) => [b.id, index + 1]))
-  const imageHit = useImageHit(blocks, project.files, preview)
+  const imageHit = useImageHit(blocks, project.files, preview, viewport)
   const background = backgroundForPage(project, page)
   const url = useProjectBackground(backgroundUrl ? undefined : background.image, project.files)
   const image = backgroundUrl ?? url
@@ -613,7 +613,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
       onDoubleClick={openAt} onKeyDown={keyboard}>
       <div className="glx-surface-world" ref={world} data-camera-id={camera?.id} data-zoom={zoom}
         data-rotation={rotation} style={{ transform: projection.transform }}>
-        <div className="glx-surface-page" data-page-id={page.id}
+        <div className="glx-surface-page" data-page-id={page.id} data-source-path={page.path}
           style={{ width: page.width, height: page.height, overflow: preview && !focus ? 'hidden' : 'visible',
             backgroundColor: background.color, backgroundImage: image ? 'url(' + JSON.stringify(image) + ')' : undefined }}>
           <div className="glx-surface-original" inert={!preview && !innerEdit(page.path)}>{views.page}</div>
@@ -623,7 +623,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
             const transparentTarget = !preview && !!b.onClick && (b.opacity === 0 || b.image?.opacity === 0)
             return <div key={b.id} className="glx-surface-block" data-block-id={b.id} data-selected={!framing && chosen.includes(original)}
               data-inner-edit={innerEdit(b.path)} data-hover={b.id === hovered} data-locked={b.locked} data-rotation={b.rotation}
-              data-transparent-target={transparentTarget || undefined}
+              data-source-path={b.path} data-transparent-target={transparentTarget || undefined}
               style={{ ...box(b.frame), zIndex: order.get(b.id), opacity: transparentTarget ? undefined : b.opacity,
                 transform: b.rotation ? 'rotate(' + b.rotation + 'deg)' : undefined }} hidden={!visible.includes(original)}>
               <div className="glx-surface-original" inert={!preview && !innerEdit(b.path)} style={scale}

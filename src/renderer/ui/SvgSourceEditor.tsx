@@ -5,7 +5,7 @@ import { bend, svgVertices, type Vertex } from './svgVertices'
 import './svgSourceEditor.css'
 
 const ns = 'http://www.w3.org/2000/svg'
-const kinds: Record<string, string> = { g:'组', use:'实例', path:'路径', text:'文字', tspan:'文字片段', image:'图片', rect:'矩形',
+const kinds: Record<string, string> = { g:'组', a:'链接组', use:'实例', path:'路径', text:'文字', tspan:'文字片段', image:'图片', rect:'矩形',
   circle:'圆', ellipse:'椭圆', line:'线', polyline:'折线', polygon:'多边形' }
 const frameMarkup = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'">
 <style>body,html{margin:0;width:100%;height:100%;overflow:hidden}</style><body></body>`
@@ -61,14 +61,22 @@ function SizeField({ label, value, change }: { label: string; value: number; cha
 }
 export type SvgAction = { type: 'bind'; id: string; beforeId?: string } | { type: 'behavior' }
 
-export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef }: {
+export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef, initialPath }: {
   source: string; onApply(source: string, action?: SvgAction): Promise<void>; onClose(): void
   scope?: ReactNode; onImage?(): void; bindings?: Map<string, string>; behavior?: boolean; separate?: boolean; actionLabel?: string; filename?: string
   onDirty?(dirty: boolean): void; onSave?(): Promise<unknown>
   flushRef?: Ref<{ flush(): Promise<boolean> }>
+  initialPath?: number[]
 }) {
   const [draft, setDraft] = useState(source)
-  const [index, select] = useState(0)
+  const [index, select] = useState(() => {
+    if (!initialPath?.length) return 0
+    const initial = parse(source)
+    if (!initial) return -1
+    let target: Element | undefined = initial.root
+    for (const i of initialPath) target = target?.children[i]
+    return initial.layers.findIndex(layer => layer === target)
+  })
   const [handles, setHandles] = useState<{ x: number; y: number }[]>([])
   const [corner, choose] = useState(-1)
   const [busy, wait] = useState(false)
@@ -86,6 +94,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const vertices = useMemo(() => layer ? svgVertices(layer) : [], [layer])
   const text = layer && ['text', 'tspan'].includes(layer.localName) && !layer.childElementCount
   const linked = layer?.id && bindings?.get(layer.id)
+  const reference = (el: Element) => el.getAttribute('href') ?? el.getAttribute('xlink:href')
+  const symbol = layer?.localName === 'use' && reference(layer)?.startsWith('#') ? reference(layer) : undefined
+  const instances = symbol && model?.layers.filter(el => el.localName === 'use' && reference(el) === symbol)
   const dirty = useRef(onDirty)
   dirty.current = onDirty
   const composing = useRef(false)
@@ -176,7 +187,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     let hit = frame.elementFromPoint(e.clientX - bounds.left, e.clientY - bounds.top)
     while (hit && !nodes.includes(hit as SVGGraphicsElement)) hit = hit.parentElement
     if (!hit) { select(-1); return }
-    const i = nodes[index]?.contains(hit) && !e.altKey ? index : nodes.indexOf(hit as SVGGraphicsElement)
+    const group = !e.altKey && hit.closest<SVGGraphicsElement>('a,g[role="button"],g[onclick],g[data-jump]')
+    const i = group && nodes.includes(group) ? nodes.indexOf(group)
+      : nodes[index]?.contains(hit) && !e.altKey ? index : nodes.indexOf(hit as SVGGraphicsElement)
     const node = nodes[i]
     select(i)
     const parent = node.parentElement as unknown as SVGGraphicsElement
@@ -294,6 +307,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
           })}</div>
           {layer && <fieldset disabled={busy} className="svg-source-fields">
             <strong>{kinds[layer.localName]}属性</strong>
+            {instances && <small>引用 {symbol}，共 {instances.length} 处。当前修改只作用于此实例。
+              {instances.map((item, i) => <button key={i} type="button" onClick={() => select(model!.layers.indexOf(item))}>
+                {item.id || '实例 ' + (i + 1)}</button>)}</small>}
             {text && <>
               <label>文字<input readOnly={!!linked} aria-label="图层文字" value={layer.textContent ?? ''}
                 onChange={e => edit(index,node => { node.textContent = e.target.value })} /></label>

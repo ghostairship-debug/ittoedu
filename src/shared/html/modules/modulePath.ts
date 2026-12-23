@@ -6,3 +6,8 @@ export function modulePathname(reference: string) {
 }
 
 export const moduleFileExtensions = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.json', '.css', '/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs', '/index.json']
+
+/** Keep extensionless relative imports in the same order as project capture. */
+export function moduleSourceNames(path: string) {
+  return /(?:^|\/)[^./]+$/.test(path) ? moduleFileExtensions.map(extension => path + extension) : [path]
+}

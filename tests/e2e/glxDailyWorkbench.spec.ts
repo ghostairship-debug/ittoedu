@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { action, active, filesFixture, heading, openFile, save, withFiles, type Desktop } from './helpers/glxDesktopFiles'
@@ -143,4 +144,90 @@ test('小窗跨原件替换可一次撤销重做，页序和图层保存后冷�
   const again = modelToProjectData(await readGlxModel(file))
   expect(again.files['A.html']).toContain('六月复盘 · A')
   expect(again.files['B.html']).toContain('渠道回顾 · B')
+})
+
+test('同图两处仅调亮旋转裁切后的笔画，撤销还原引用，重开仍能点图跳页和编辑 SVG 节点', async ({}, info) => {
+  test.setTimeout(150_000)
+  const files = filesFixture(info), file = join(files.workspace, '图片局部编辑.glx')
+  const png = await sharp({ create: { width: 160, height: 160, channels: 3, background: '#606060' } }).png().toBuffer()
+  const original = 'photo.png'
+  const first = { id: 'first', path: original, pageId: 'A', shared: true, onClick: { pageId: 'B' },
+    frame: { x: 135, y: 185, w: 360, h: 360, z: 1 },
+    image: { fit: 'stretch' as const, rotation: 90, flipX: true, crop: { left: .25, top: .125, right: 0, bottom: .125 } } }
+  const second = { id: 'second', path: original, pageId: 'A', shared: true,
+    frame: { x: 690, y: 185, w: 360, h: 360, z: 2 },
+    image: { crop: { left: 0, top: 0, right: .25, bottom: .25 } } }
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#428188"/></svg>'
+  await writeCanvas(file, ['A', 'B'].map(id => ({ id, title: id, source: '<h1>' + id + '</h1>' })), [
+    first, second, { id: 'drawing', path: 'drawing.svg', pageId: 'B', shared: true, frame: first.frame },
+  ], { [original]: png, 'drawing.svg': Buffer.from(drawing) })
+
+  await withFiles(files, async desktop => {
+    const { page } = desktop
+    await openFile(desktop, file)
+    await hit(canvasFrame(page, first.id), 'img', true)
+    const editor = active(page).getByRole('region', { name: '图片查看与编辑' })
+    await editor.getByRole('button', { name: '放大画布', exact: true }).click()
+    await editor.getByRole('button', { name: '局部调亮', exact: true }).click()
+    const gesture = editor.locator('svg[aria-label="拖动选择编辑区域"]')
+    await expect(gesture).toBeVisible()
+    const box = (await editor.locator('.media-file-editor__page').boundingBox())!
+    // Clockwise 90° followed by flip X swaps the axes. The middle of this stroke
+    // at (.25, .75) in the crop maps to (.6875, .4375) in the original.
+    await page.mouse.move(box.x + box.width * .2, box.y + box.height * .75)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * .3, box.y + box.height * .75, { steps: 8 })
+    await page.mouse.up()
+    await page.getByRole('dialog', { name: '选择修改范围' }).getByRole('button', { name: '只改此处' }).click()
+    await active(page).getByRole('button', { name: '返回画布', exact: true }).click()
+    await expect(editor).toHaveCount(0)
+    const block = active(page).locator('.glx-surface-block[data-block-id="first"]')
+    await expect(block).not.toHaveAttribute('data-source-path', original)
+    const copy = await block.getAttribute('data-source-path')
+    expect(copy).toBeTruthy()
+    await expect.poll(async () => (await docState(page, file)).undoDepth).toBe(1)
+    await action(page, '撤销').click()
+    await expect(block).toHaveAttribute('data-source-path', original)
+    const pictures = await page.evaluate(async path => {
+      const doc = (await window.desktopAPI.documents!.list()).find(d => d.binding.kind === 'file' && d.binding.path === path)
+      return doc?.model.kind === 'text' && Object.keys(doc.model.resources.assets).filter(name => name.endsWith('.png'))
+    }, file)
+    expect(pictures).toEqual([original])
+    await action(page, '重做').click()
+    await expect(block).toHaveAttribute('data-source-path', copy!)
+    await save(page)
+  })
+
+  const saved = modelToProjectData(await readGlxModel(file))
+  const changed = saved.canvas.blocks.find(item => item.id === first.id)!
+  expect(changed.path).not.toBe(original)
+  expect(changed).toMatchObject({ image: first.image, frame: first.frame, onClick: first.onClick })
+  expect(saved.canvas.blocks.find(item => item.id === second.id)).toMatchObject(second)
+  const pixels = async (path: string) => {
+    const { data, info } = await sharp(saved.files[path] as Uint8Array).greyscale().raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height]).toEqual([160, 160])
+    return (x: number, y: number) => data[y * info.width + x]
+  }
+  const before = await pixels(original), after = await pixels(changed.path)
+  expect(before(110, 70)).toBe(96)
+  expect(after(110, 70)).toBeGreaterThan(before(110, 70))
+  // The transposed, untransformed and clipped-out positions must all stay untouched.
+  for (const [x, y] of [[70, 110], [40, 120], [10, 10]]) expect(after(x, y)).toBe(before(x, y))
+
+  await withFiles({ ...files, profile: info.outputPath('cold') }, async desktop => {
+    const { page } = desktop
+    await openFile(desktop, file)
+    await action(page, '试运行').click()
+    await hit(canvasFrame(page, first.id), 'img')
+    await expect(active(page)).toHaveAttribute('data-active-page', 'B')
+    await action(page, '返回编辑').click()
+    await hit(canvasFrame(page, 'drawing'), 'img', true)
+    const svg = page.getByRole('dialog', { name: '编辑图形' })
+    await svg.getByRole('button', { name: '图形节点 2' }).press('ArrowDown')
+    await svg.getByRole('button', { name: '更新原件' }).click()
+    await expect(svg).toHaveCount(0)
+    await save(page)
+  })
+  const updated = modelToProjectData(await readGlxModel(file))
+  expect(updated.files['drawing.svg']).toMatch(/<path[^>]*\bd="[^"]*L\s*90[\s,]+11\b/)
 })

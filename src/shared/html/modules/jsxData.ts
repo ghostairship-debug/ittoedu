@@ -30,6 +30,34 @@ export function ownField(input: Node, name: string) {
   return result
 }
 
+// Filtering and sorting retain the objects only if the callback observes
+// their fields. Do not follow a callback that rewrites or exports its input.
+function readOnlyCallback(call: Node) {
+  const args = call.arguments as Node[]
+  if (!args.length) return true
+  if (args.length !== 1 || !['ArrowFunctionExpression', 'FunctionExpression'].includes(args[0].type) ||
+      (args[0].params as Node[]).some(param => param.type !== 'Identifier')) return false
+  function pure(n: Node): boolean {
+    if (!n) return false
+    switch (n.type) {
+      case 'Identifier': case 'Literal': return true
+      case 'MemberExpression': return !n.computed && pure(n.object as Node)
+      case 'CallExpression': {
+        const callee = n.callee as Node
+        return callee.type === 'MemberExpression' && !callee.computed &&
+          ['localeCompare', 'toLowerCase', 'toUpperCase', 'trim'].includes(String((callee.property as Node).name)) &&
+          pure(callee.object as Node) && (n.arguments as Node[]).every(pure)
+      }
+      case 'BinaryExpression': case 'LogicalExpression': return pure(n.left as Node) && pure(n.right as Node)
+      case 'UnaryExpression': return n.operator !== 'delete' && pure(n.argument as Node)
+      case 'BlockStatement': return (n.body as Node[]).length === 1 && pure((n.body as Node[])[0])
+      case 'ReturnStatement': return pure(n.argument as Node)
+      default: return false
+    }
+  }
+  return pure(args[0].body as Node)
+}
+
 /** Reordering a copy changes indices, never the source of an item. */
 export function arrayOwner(input: Node): Node | undefined {
   const array = unwrap(input)
@@ -40,9 +68,12 @@ export function arrayOwner(input: Node): Node | undefined {
   }
   if (array.type !== 'CallExpression') return
   const callee = array.callee as Node
-  if (member(callee)?.field === 'toReversed') return callee.object as Node
-  if (callee.type !== 'MemberExpression' || callee.computed || (callee.property as Node).name !== 'reverse') return
-  const object = callee.object as Node
+  if (callee.type !== 'MemberExpression' || callee.computed) return
+  const method = (callee.property as Node).name, object = callee.object as Node
+  if (method === 'toReversed' || method === 'slice' && (array.arguments as Node[]).every(a => a.type === 'Literal') ||
+      (method === 'filter' || method === 'toSorted') && readOnlyCallback(array)) return arrayOwner(object)
+  if (method !== 'reverse' && !(method === 'sort' && readOnlyCallback(array))) return
+  if (object.type === 'CallExpression') return arrayOwner(object)
   if (object.type !== 'ArrayExpression') return
   const items = object.elements as Node[]
   if (items.length === 1 && items[0]?.type === 'SpreadElement') return arrayOwner(items[0].argument as Node)
@@ -61,6 +92,20 @@ function bindings(root: Node) {
     }
   }
   index(root)
+  // A copied array still aliases the original objects. A copy that escapes
+  // into another binding can mutate a field before this component renders.
+  function renderedCopy(value: Node) {
+    while (true) {
+      const parent = parents.get(value)
+      if (parent?.type === 'ConditionalExpression' && parent.test !== value) { value = parent; continue }
+      if (parent?.type !== 'MemberExpression' || parent.object !== value || parent.computed) return false
+      const call = parents.get(parent)
+      if (call?.type !== 'CallExpression' || call.callee !== parent) return false
+      if ((parent.property as Node).name === 'map') return true
+      if (!arrayOwner(call)) return false
+      value = call
+    }
+  }
   const readOnly = (id: Node, scope: Node) => identifiers.every(ref => {
     if (ref === id || ref.name !== id.name || ref.start < scope.start || ref.end > scope.end) return true
     const parent = parents.get(ref)!
@@ -68,14 +113,16 @@ function bindings(root: Node) {
       || parent.type === 'ExportDefaultDeclaration') return true
     if ((parent.type === 'Property' && parent.key === ref && (!parent.shorthand || parents.get(parent)?.type === 'ObjectPattern')
       || parent.type === 'MemberExpression' && parent.property === ref) && !parent.computed) return true
-    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression'
-      || (parent.type === 'SpreadElement' && parents.get(parent)?.type === 'ArrayExpression')) return true
+    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression') return true
+    if (parent.type === 'SpreadElement' && parents.get(parent)?.type === 'ArrayExpression')
+      return renderedCopy(parents.get(parent)!)
     if (member(parent)?.owner !== ref) return false
     const usage = parents.get(parent)!
     if (usage.type === 'MemberExpression' && usage.object === parent && !usage.computed)
       return parents.get(usage)?.type === 'JSXExpressionContainer'
     return usage.type === 'JSXExpressionContainer' ||
-      (usage.type === 'CallExpression' && (usage.callee !== parent || ['map', 'toReversed'].includes(member(parent)!.field)))
+      (usage.type === 'CallExpression' && (usage.callee !== parent || member(parent)!.field === 'map' ||
+        !!arrayOwner(usage) && renderedCopy(usage)))
   })
   const constant = (reference: Node, context?: Context): Binding | undefined => {
     for (const id of identifiers) {

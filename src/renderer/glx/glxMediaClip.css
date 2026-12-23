@@ -1,0 +1,57 @@
+.glx-clip {
+  display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--panel-bg, white);
+  color: var(--text-primary, #192e35); font-size: 13px; outline: 0; container-type: inline-size;
+  --clip-line: var(--border, #d8e1e3); --clip-accent: var(--accent, #167763);
+}
+.glx-clip :is(button, input, select, textarea, .glx-clip-import) {
+  font: inherit; color: inherit; border-radius: 6px; box-sizing: border-box;
+  border: 1px solid var(--clip-line); padding: 5px 8px; background: var(--panel-bg, white); min-width: 0;
+}
+.glx-clip :is(button, .glx-clip-import, label) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+.glx-clip :is(button, .glx-clip-import, summary) { cursor: pointer }
+.glx-clip button:disabled { opacity: .5; cursor: default }
+.glx-clip :is(button:hover:enabled, .glx-clip-import:focus-within) { border-color: var(--clip-accent) }
+.glx-clip button.glx-primary { background: var(--clip-accent); color: white; border-color: transparent }
+.glx-clip input[type=number] { width: 6.4em }
+.glx-clip input[type=range] { accent-color: var(--clip-accent); padding: 0; width: 96px; margin: 0 }
+.glx-clip :is(time, output, small) { font-variant-numeric: tabular-nums }
+.glx-clip :is(small, details, [role=status]) { font-size: 12px; color: var(--text-secondary, #4f646c); line-height: 1.55 }
+.glx-clip [role=alert] { padding: 6px 12px; margin: 0; color: #7b4400; background: #fff4da }
+.glx-clip :is(header, .glx-clip-bar, .glx-clip-caption, .studio-row) {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.glx-clip header { padding: 8px 12px; border-bottom: 1px solid var(--clip-line) }
+.glx-clip header span { margin-right: auto }
+.glx-clip-body { display: grid; grid-template-columns: minmax(0,1fr) clamp(235px,26%,336px); flex: 1; min-height: 0 }
+.glx-clip-main { display: grid; grid-template-rows: minmax(135px,1fr) auto; min-height: 0; overflow: auto }
+.glx-clip-screen { background: #152027; position: relative; display: grid; place-items: center; color: white }
+.glx-clip-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none }
+.glx-clip-screen[data-audio=true] iframe { opacity: 0 }
+.glx-clip-screen > div { display: grid; gap: 8px; justify-items: center; font-size: 16px }
+.glx-clip-screen output { position: absolute; bottom: 5%; font-size: clamp(14px,1.6cqw,24px); background: #000b;
+  border-radius: 4px; padding: 5px 12px; max-width: 90%; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere }
+.glx-clip-screen output:empty { display: none }
+.glx-clip fieldset { border: 0; min-width: 0; margin: 0; padding: 0; display: grid; gap: 9px }
+.glx-clip fieldset.glx-clip-transport { padding: 12px 15px }
+.glx-clip-track { flex: 1; min-width: 110px; position: relative; display: flex; align-items: center }
+.glx-clip-track i { position: absolute; height: 18px; background: color-mix(in srgb, var(--clip-accent) 24%, transparent); border-radius: 3px }
+.glx-clip-track input[type=range] { position: relative; width: 100%; background: transparent }
+.glx-clip-bar small { margin-left: auto }
+.glx-clip aside { padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; min-width: 0; border-left: 1px solid var(--clip-line) }
+.glx-clip-caption { justify-content: space-between }
+.glx-clip-import { position: relative; overflow: hidden; font-size: 12px }
+.glx-clip-import input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100% }
+.glx-clip aside select { width: 100% }
+.glx-clip aside details { overflow-wrap: anywhere }
+.glx-clip-cues { flex: 1; overflow-y: auto; min-height: 90px }
+.glx-clip-cues > div { display: grid; gap: 4px; padding: 6px; border-radius: 6px }
+.glx-clip-cues [data-active=true] { background: color-mix(in srgb, var(--clip-accent) 10%, transparent) }
+.glx-clip-cues button { font-variant-numeric: tabular-nums; background: transparent; border: 0; padding: 3px 0; font-size: 12px }
+.glx-clip-cues [aria-pressed=true] { color: var(--clip-accent); font-weight: 600 }
+.glx-clip-cues textarea { width: 100%; resize: vertical }
+.glx-clip aside > button { justify-content: center }
+@container (max-width: 630px) {
+  .glx-clip-body { grid-template-columns: 1fr; display: block; overflow-y: auto }
+  .glx-clip-main { min-height: 90%; overflow: visible }
+  .glx-clip aside { border: 0; border-top: 1px solid var(--clip-line) }
+}

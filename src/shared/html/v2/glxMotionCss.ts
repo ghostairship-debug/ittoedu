@@ -1,14 +1,15 @@
 import { cssLanguage } from '@codemirror/lang-css'
 import { selectAll } from 'css-select'
 import type { Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
-import { parseHtmlStartTag } from '../htmlSourceScanner'
+import { motionSheets } from './glxMotionSheets'
 import { keyframeDefinition, type CssNode, type Definition } from './glxMotionKeyframes'
-import type { MotionTiming, Span } from './glxMotionTypes'
+import type { MotionFiles, MotionSheet, MotionTiming, Span } from './glxMotionTypes'
 
 export type Element = DOM['element']
 export type Family = 'animation' | 'transition'
 export type Key = keyof MotionTiming | 'name'
-export type Token = Span & { literal: string }
+type Variable = Span & { literal: string; sheet?: MotionSheet; inline?: Element; shared: boolean }
+export type Token = Span & { literal: string; variable?: Variable }
 type Part = { token?: Token; value?: number | string }
 export type Declaration = {
   parts: Part[]
@@ -16,6 +17,7 @@ export type Declaration = {
   end: number
   important: boolean
   inline?: Element
+  sheet?: MotionSheet
   rank: number
   order: number
 }
@@ -34,7 +36,7 @@ export const cssName = (family: Family, key: Key) => family + '-' +
   (key === 'name' ? family === 'animation' ? 'name' : 'property' : longhand[key])
 
 function part(key: Key, token: Token): Part {
-  const s = token.literal
+  const s = token.variable?.literal ?? token.literal
   if (key === 'name' && /^[-_a-z][-\w]*$/i.test(s) && !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(s))
     return { token, value: s }
   if (key === 'easing' && easing.test(s) || key === 'direction' && /^(normal|reverse|alternate|alternate-reverse)$/i.test(s)
@@ -49,7 +51,7 @@ function shorthand(family: Family, tokens: Token[]) {
   const slots: Partial<Record<Field, Part>> = {}
   let dynamic = false
   for (const token of tokens) {
-    const raw = token.literal
+    const raw = token.variable?.literal ?? token.literal
     if (family === 'animation' && /^(running|paused)$/i.test(raw)) {
       slots.play = { token, value: raw.toLowerCase() }
       continue
@@ -72,7 +74,7 @@ function shorthand(family: Family, tokens: Token[]) {
   return slots
 }
 
-function readDeclaration(css: string, node: CssNode, base: number) {
+function readDeclaration(css: string, node: CssNode, base: number, variable: (key: string) => Variable | undefined) {
   const key = node.getChild('PropertyName'), colon = node.getChild(':')
   if (!key || !colon) return
   const property = css.slice(key.from, key.to).toLowerCase()
@@ -85,7 +87,11 @@ function readDeclaration(css: string, node: CssNode, base: number) {
     if (n.name === 'Important') break
     if (n.name === 'Comment') continue
     if (n.name === ',') lists.push([])
-    else lists[lists.length - 1].push({ from: n.from + base, to: n.to + base, literal: css.slice(n.from, n.to) })
+    else {
+      const literal = css.slice(n.from, n.to)
+      const key = /^var\(\s*(--[\w-]+)\s*\)$/i.exec(literal)?.[1]
+      lists[lists.length - 1].push({ from: n.from + base, to: n.to + base, literal, variable: key ? variable(key) : undefined })
+    }
   }
   const slots: Partial<Record<Field, Part>>[] = lists.map(tokens => single === 'play'
     ? { play: { value: tokens[0]?.literal.toLowerCase() } }
@@ -95,7 +101,7 @@ function readDeclaration(css: string, node: CssNode, base: number) {
   const keys: Field[] = single ? [single] : ['name', ...fieldKeys(family)]
   if (property === 'animation') keys.push('play')
   return { family, slots, keys,
-    important: !!node.getChild('Important'), order: node.from + base }
+    important: !!node.getChild('Important') }
 }
 
 function specificity(selector: CssNode) {
@@ -108,58 +114,92 @@ function specificity(selector: CssNode) {
   return rank
 }
 
-function wins(current: Declaration | undefined, next: Declaration) {
+type Priority = Pick<Declaration, 'important' | 'rank' | 'order'>
+function wins(current: Priority | undefined, next: Priority) {
   return !current || (current.important !== next.important ? next.important
     : current.rank !== next.rank ? next.rank > current.rank : next.order >= current.order)
 }
 
-export function cssCascade(source: string, doc: DOM['document'], all: Element[], media?: string[]) {
+export function cssCascade(source: string, doc: DOM['document'], all: Element[], media?: string[], files?: MotionFiles) {
   const motion = new Map<Element, Cascade>()
-  const classes = new Map<string, Cascade>()
+  const classes = new Map<string, ((el: Element, style: Cascade) => void)[]>()
   const definitions = new Map<string, Definition>()
   const uncertain = new Set<string>()
-  function assign(css: string, block: CssNode, base: number, matches: Map<Element | string, number>, selector: string,
-    conditional: boolean, inline?: Element) {
-    for (const decl of block.getChildren('Declaration')) {
-      const parsed = readDeclaration(css, decl, base)
-      if (!parsed) continue
-      const { family, slots, keys, important, order } = parsed
-      for (const [el, rank] of matches) {
-        const style = (typeof el === 'string' ? classes.get(el) : motion.get(el)) ?? { animation: {}, transition: {} }
-        if (typeof el === 'string') classes.set(el, style)
-        else motion.set(el, style)
-        const row = style[family]
-        for (const key of keys) {
-          const declaration = { parts: slots.map(item => conditional ? {} : item[key] ?? {}), important, order, selector, rank, inline,
-            end: base + block.to - 1 }
-          if (wins(row[key], declaration)) row[key] = declaration
-        }
-      }
+  const { sheets, active: mediaActive } = motionSheets(source, all, files, media)
+  type Owner = Element | string
+  type Entry = (typeof sheets)[number]
+  type Binding = Priority & { variable?: Variable }
+  const variables = new Map<Owner, Map<string, Binding>>()
+  const uses = new Map<string, number>()
+  for (const { css } of sheets) for (const [, key] of css.matchAll(/\bvar\(\s*(--[\w-]+)/gi))
+    uses.set(key, (uses.get(key) ?? 0) + 1)
+  function resolve(owner: Element, name: string, activated?: string) {
+    const added = activated && variables.get(activated)?.get(name)
+    if (added && wins(variables.get(owner)?.get(name), added)) return added.variable
+    for (let item: Element | undefined = owner; item;) {
+      const binding = variables.get(item)?.get(name)
+      if (binding) return binding.variable
+      const parent: Element['parent'] = item.parent
+      item = parent && 'attribs' in parent ? parent : undefined
     }
   }
 
-  const mediaActive = (query: string) => {
-    const normalize = (s: string) => s.replace(/\s/g, '').toLowerCase()
-    return media?.some(m => normalize(m) === normalize(query))
-  }
-  for (const el of all) {
-    if (el.attribs.style && /\b(?:animation|transition|offset-path)/i.test(el.attribs.style)) {
-      const css = '*{' + el.attribs.style + '}'
-      const block = cssLanguage.parser.parse(css).topNode.getChild('RuleSet')?.getChild('Block')
-      if (block) assign(css, block, -2, new Map([[el, 1_000_000_000]]), '行内样式', false, el)
+  // A variable can be declared after its use and inherited from an ancestor.
+  // Finish its cascade first; a computed value never becomes a guessed time.
+  let order = 0
+  const pending: (() => void)[] = []
+  function collect({ css, base, sheet, inline }: Entry, block: CssNode, matches: Map<Owner, number>, selector: string, conditional: boolean) {
+    for (const decl of block.getChildren('Declaration')) {
+      const id = ++order
+      const custom = decl.getChild('VariableName')
+      if (custom) {
+        const key = css.slice(custom.from, custom.to)
+        const tokens: CssNode[] = []
+        for (let part = decl.getChild(':')?.nextSibling; part; part = part.nextSibling)
+          if (!['Comment', 'Important'].includes(part.name)) tokens.push(part)
+        const token = tokens[0]
+        const literal = token && css.slice(token.from, token.to)
+        // A second page may use this custom property for a different effect.
+        // Even "all" on this track only means all users of its timing rule.
+        const shared = (uses.get(key) ?? 0) > 1 || (sheet?.references ?? 1) > 1
+        const variable = !conditional && tokens.length === 1 && seconds.test(literal)
+          ? { from: base + token.from, to: base + token.to, literal, sheet, inline, shared } : undefined
+        for (const [owner, rank] of matches) {
+          if (!variables.has(owner)) variables.set(owner, new Map())
+          const map = variables.get(owner)!
+          const binding = { variable, important: !!decl.getChild('Important'), order: id, rank }
+          if (wins(map.get(key), binding)) map.set(key, binding)
+        }
+        continue
+      }
+      for (const [owner, rank] of matches) {
+        const assign = (el: Element, style: Cascade) => {
+          const parsed = readDeclaration(css, decl, base, key => resolve(el, key, typeof owner === 'string' ? owner : undefined))
+          if (!parsed) return
+          const { family, slots, keys, important } = parsed
+          const row = style[family]
+          for (const key of keys) {
+            const declaration = { parts: slots.map(item => conditional ? {} : item[key] ?? {}), important, order: id, selector,
+              rank, inline, sheet, end: base + block.to - 1 }
+            if (wins(row[key], declaration)) row[key] = declaration
+          }
+        }
+        if (typeof owner === 'string') {
+          if (!classes.has(owner)) classes.set(owner, [])
+          classes.get(owner)!.push(assign)
+        } else pending.push(() => {
+          if (!motion.has(owner)) motion.set(owner, { animation: {}, transition: {} })
+          assign(owner, motion.get(owner)!)
+        })
+      }
     }
-    if (el.name !== 'style' || el.startIndex === null || el.endIndex === null ||
-        el.attribs.type && el.attribs.type.toLowerCase() !== 'text/css') continue
-    const base = parseHtmlStartTag(source, el.startIndex)?.end
-    if (!base) continue
-    const css = source.slice(base, source.lastIndexOf('</', el.endIndex - 1))
-    if (!/\b(?:animation|transition|keyframes|offset-path)\b/i.test(css)) continue
-    const sheetActive = el.attribs.media ? mediaActive(el.attribs.media) : true
-    if (sheetActive === false) continue
+  }
+  for (const entry of sheets) {
+    const { css, base, inline, sheet } = entry
     cssLanguage.parser.parse(css).iterate({ enter(cursor) {
       if (cursor.name !== 'KeyframesStatement' && cursor.name !== 'RuleSet') return
       const rule = cursor.node
-      let conditional = sheetActive === undefined
+      let conditional = entry.conditional
       for (let parent = rule.parent; parent; parent = parent.parent) {
         if (parent.name === 'StyleSheet' || parent.name === 'Block') continue
         const block = parent.getChild('Block')
@@ -172,12 +212,16 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
         const def = keyframeDefinition(css, rule, base)
         if (def) {
           if (conditional) uncertain.add(def.name)
-          else { definitions.set(def.name, def); uncertain.delete(def.name) }
+          else { definitions.set(def.name, { ...def, sheet }); uncertain.delete(def.name) }
         }
         return false
       }
       const block = rule.getChild('Block')
-      if (!block || !/\b(?:animation|transition|offset-path)\b/i.test(css.slice(block.from, block.to))) return
+      if (!block || !/\b(?:animation|transition|offset-path)\b|--/i.test(css.slice(block.from, block.to))) return
+      if (inline) {
+        collect(entry, block, new Map([[inline, 1_000_000_000]]), '行内样式', false)
+        return false
+      }
       const matches = new Map<Element | string, number>()
       for (let part = rule.firstChild; part && part.from < block.from; part = part.nextSibling) {
         if (part.name === ',' || part.name === 'Comment') continue
@@ -187,20 +231,17 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
         if (/^\.[\w-]+$/.test(sel)) matches.set(sel.slice(1), rank)
         for (const target of elements) matches.set(target, Math.max(rank, matches.get(target) ?? 0))
       }
-      assign(css, block, base, matches, css.slice(rule.from, block.from).trim(), conditional)
+      collect(entry, block, matches, css.slice(rule.from, block.from).trim(), conditional)
     } })
   }
+  for (const apply of pending) apply()
   for (const name of uncertain) definitions.delete(name)
   // Click and gesture handlers add a named class only when activated.
   // Its declarations must not mask a separate on-load animation.
   function activated(el: Element, name: string) {
-    const row = { ...motion.get(el)?.animation }
-    const additions = classes.get(name)?.animation
-    if (additions) for (const key of Object.keys(additions) as Field[]) {
-      const next = additions[key]!
-      if (wins(row[key], next)) row[key] = next
-    }
-    return row
+    const style = { animation: { ...motion.get(el)?.animation }, transition: {} }
+    for (const activate of classes.get(name) ?? []) activate(el, style)
+    return style.animation
   }
   return { motion, definitions, activated }
 }

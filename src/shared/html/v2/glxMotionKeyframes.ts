@@ -1,9 +1,9 @@
 import { cssLanguage } from '@codemirror/lang-css'
-import { revise, type FrameEdit, type MotionFrame, type Replacement, type Span } from './glxMotionTypes'
+import { revise, type FrameEdit, type MotionFrame, type MotionSheet, type Replacement, type Span } from './glxMotionTypes'
 
 export type CssNode = ReturnType<typeof cssLanguage.parser.parse>['topNode']
 type Stop = Span & MotionFrame & { siblings: Span[]; block: Span; fields: Map<string, Span & { value: Span }> }
-export type Definition = Span & { name: string; nameSpan: Span; stops: Stop[]; editable: boolean }
+export type Definition = Span & { name: string; nameSpan: Span; stops: Stop[]; editable: boolean; sheet?: MotionSheet }
 
 // Both editors use the parser's UTF-16 selector/declaration spans. Commas in
 // keyframe selectors introduce separate stops with a shared declaration block.

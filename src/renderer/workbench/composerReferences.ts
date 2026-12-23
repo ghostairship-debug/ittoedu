@@ -1,4 +1,5 @@
 import { glxFocusLabel, type ExecutionDocumentReference, type ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
+import { candidateSummary, isRegionLocation, type VisualRegion } from '../../shared/workbench/visualRegion'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { blocksForPage } from '../../core/v2/guolingProject'
@@ -65,6 +66,19 @@ export function isGlxReference(reference: ExecutionDocumentReference) {
   return Boolean(glxFocusLabel(reference) || reference.glxSelection || reference.displayLabel === '全作' || reference.selection?.some(target =>
     target.kind === 'course-instance' || target.kind === 'course-surface' || target.kind === 'source-asset'))
 }
+
+/** Text-only transport reuses the current GLX read context. A hit is not a write scope. */
+export function regionLocation(documents: readonly ExecutionDocumentReference[], region: VisualRegion): ExecutionDocumentReference {
+  const base = documents.find(doc => isGlxReference(doc) && doc.documentId === region.documentId && doc.revision === region.revision)
+  const pageId = region.surfaceId
+  const hits = region.candidates.filter(item => item.role !== 'container' && item.kind !== 'page' && item.kind !== 'canvas')
+  if (!base || !pageId || !hits.length) throw new Error('没有可确认的当前文档对象，请切换至支持图片的内置助手。')
+  const blockIds = [...new Set(hits.flatMap(item => item.blockId ?? (item.kind === 'block' ? item.id : [])))]
+  const displayLabel = ['画面选区（仅文字定位，不含截图）', region.pageName || pageId,
+    ...hits.map(item => [item.sourcePath, candidateSummary(item), item.text].filter(Boolean).join(' · '))].join(' / ')
+  return { ...base, selection: undefined, canvasPoint: undefined, pinned: true, glxSelection: { pageId, blockIds }, displayLabel,
+    referenceId: base.documentId + ':glx-focus:region:' + region.id }
+}
 /** A canvas focus already locates its parent page. Keep page/file choices available without adding duplicate context. */
 export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[]) {
   return captured.flatMap(reference => {
@@ -100,7 +114,7 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
   // Pinning a page fixes its scope. Only a current automatic reference can supply a click.
   const pins = current.filter(item => item.pinned).map(item => {
     const pin = item.canvasPoint ? { ...item, canvasPoint: undefined } : item
-    if (pin.glxSelection && !pin.selection && !automatic.some(reference => reference.documentId === pin.documentId
+    if (pin.glxSelection && !pin.selection && !isRegionLocation(pin) && !automatic.some(reference => reference.documentId === pin.documentId
       && reference.epoch === pin.epoch && reference.glxSelection?.pageId === pin.glxSelection?.pageId
       && JSON.stringify(reference.glxSelection?.blockIds) === JSON.stringify(pin.glxSelection?.blockIds)))
       return { ...pin, glxSelection: undefined }

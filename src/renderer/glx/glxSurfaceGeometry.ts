@@ -45,13 +45,21 @@ export function surfaceRotation(el: HTMLElement) {
 }
 
 export function surfaceLocalPoint(el: HTMLElement, screen: { clientX: number; clientY: number }) {
+  return surfacePointProjection(el)(screen)
+}
+
+/** Save the inverse projection once for a frozen picture, including a scaled HTML frame. */
+export function surfacePointProjection(el: HTMLElement) {
   const r = el.getBoundingClientRect()
-  const delta = turn({ x: screen.clientX - r.left - r.width / 2, y: screen.clientY - r.top - r.height / 2 }, -surfaceRotation(el))
+  const angle = -surfaceRotation(el)
   const scale = Number(el.closest<HTMLElement>('.glx-surface-world')?.dataset.zoom ?? 1)
   const original = el.closest<HTMLElement>('.glx-surface-original')
   const width = el.offsetWidth * scale * Number(original?.dataset.scaleX ?? 1)
   const height = el.offsetHeight * scale * Number(original?.dataset.scaleY ?? 1)
-  return { x: .5 + delta.x / (width || r.width), y: .5 + delta.y / (height || r.height) }
+  return (screen: { clientX: number; clientY: number }) => {
+    const delta = turn({ x: screen.clientX - r.left - r.width / 2, y: screen.clientY - r.top - r.height / 2 }, angle)
+    return { x: .5 + delta.x / (width || r.width), y: .5 + delta.y / (height || r.height) }
+  }
 }
 
 export function localPoint({ frame, rotation }: Block, point: Point) {

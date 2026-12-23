@@ -1,8 +1,11 @@
 import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import { readFile, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
-import { action } from './helpers/glxDesktopFiles'
-import { canvasFrame, preview } from './helpers/glxLiveCanvas'
+import { join } from 'node:path'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { action, filesFixture, openFile, save as saveCurrent, withFiles } from './helpers/glxDesktopFiles'
+import { canvasFrame, editText, hit, preview, writeCanvas } from './helpers/glxLiveCanvas'
 import { deliver, desktop, offline, save } from './helpers/glxOfficeDesktop'
 
 test.use({ video: 'off', screenshot: 'off', trace: 'off' })
@@ -19,8 +22,8 @@ const source = async () => `<!doctype html><html lang="zh"><meta charset="utf-8"
   #gallery img{width:152px;height:76px}
 </style><body><h1>同名</h1><ul id="list"></ul>
 <picture style="position:absolute;left:720px;top:70px">
-  <source srcset="${await pngUrl(48, '#0a5896')}">
-  <img id="photo" width="180" height="90" alt="站点海报" src="${await pngUrl(24, '#969696')}">
+  <source media="(max-width: 1800px)" srcset="${await pngUrl(48, '#0a5896')} 1x">
+  <img id="photo" width="180" height="90" alt="站点海报" style="object-fit: cover" src="${await pngUrl(24, '#969696')}">
 </picture>
 <div id="gallery">
   <img src="${await pngUrl(60, '#177749')}">
@@ -194,7 +197,7 @@ test('同名列表调序后继续改同一项，图片替换与按钮放大的�
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
     }, replacement)
-    await editor.getByRole('button', { name: '替换图片', exact: true }).click()
+    await editor.getByRole('button', { name: '换当前图源', exact: true }).click()
     await checkPicture(view, 100)
     await checkGallery(view, 70)
     await pick(editor, '#gallery > img:first-child')
@@ -223,5 +226,62 @@ test('同名列表调序后继续改同一项，图片替换与按钮放大的�
     await deliver(page, app, reader)
   })
   expect(await readFile(reader, 'utf8')).not.toContain('data-guoling-source-image')
-  await offline(reader, page => exercise(page, original))
+  await offline(reader, async page => {
+    await exercise(page, original)
+    await page.setViewportSize({ width: 1900, height: 900 })
+    await checkPicture(page, 24)
+    await page.setViewportSize({ width: 680, height: 720 })
+    await checkPicture(page, 100)
+    await expect(page.locator('#photo')).toHaveCSS('object-fit', 'cover')
+  })
+})
+
+test('double-click follows the external record across redraw, undo, cold reopen and another edit', async ({}, info) => {
+  const fixture = filesFixture(info), file = join(fixture.workspace, '同名站点.glx')
+  const html = '<!doctype html><style>body{font:28px sans-serif;margin:72px}h1,h2,button{width:max-content}</style>' +
+    '<body><h1 id="title">东门</h1><h2 id="empty"></h2><button>调序</button><script src="./main.js"></script>'
+  const js = `const rows=[{id:'a',title:'东门'},{id:'b',title:'东门'}]
+    const unused=()=>'<h1>东门</h1>'
+    function show(){
+      const item=rows.find(row=>row.id==='b')
+      document.getElementById('title').textContent=item.title
+      document.getElementById('empty').textContent=item.title
+    }
+    document.querySelector('button').onclick=()=>{ rows.reverse(); show() }
+    show()`
+  await writeCanvas(file, [{ id: 'index', title: '同名站点', source: html }], [], { 'main.js': Buffer.from(js) })
+  async function checkSaved(value: string) {
+    const project = modelToProjectData(await readGlxModel(file))
+    expect(project.files['index.html']).toBe(html)
+    expect(project.files['main.js']).toBe(js.replace("id:'b',title:'东门'", "id:'b',title:" + JSON.stringify(value)))
+  }
+  await withFiles(fixture, async desktop => {
+    const { page } = desktop
+    await openFile(desktop, file)
+    const owner = canvasFrame(page), view = owner.contentFrame()
+    await expect(view.locator('#empty')).toHaveText('东门')
+    await editText(owner, '#title', '东门', '西门')
+    await expect(view.locator('#empty')).toHaveText('西门')
+    await expect(page.locator('.glx-inline-outline')).toBeVisible()
+    await action(page, '撤销').click()
+    await expect(view.locator('#empty')).toHaveText('东门')
+    await action(page, '重做').click()
+    await expect(view.locator('#title')).toHaveText('西门')
+    await saveCurrent(page)
+  })
+  await checkSaved('西门')
+  await withFiles({ ...fixture, profile: info.outputPath('cold') }, async desktop => {
+    const { page } = desktop
+    await openFile(desktop, file)
+    const owner = canvasFrame(page), view = owner.contentFrame()
+    await expect(view.locator('#title')).toHaveText('西门')
+    await editText(owner, '#empty', '西门', '北门')
+    await expect(view.locator('#title')).toHaveText('北门')
+    await preview(page)
+    await hit(owner, 'button')
+    await expect(view.locator('#title')).toHaveText('北门')
+    await preview(page, false)
+    await saveCurrent(page)
+  })
+  await checkSaved('北门')
 })

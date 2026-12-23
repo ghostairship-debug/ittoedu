@@ -8,6 +8,8 @@ import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
 import { sourceImports } from '../../shared/html/modules/sourceSyntax'
+import { markJsxRows } from '../../shared/html/modules/glxJsxRows'
+import { moduleSourceNames } from '../../shared/html/modules/modulePath'
 import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
 import { Marked } from 'marked'
 import { cssUrlReferences } from '../../shared/composition/projectReferences'
@@ -132,10 +134,15 @@ export class ReaderSources {
     this.resolve = sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? []])
   }
 
-  path(owner: string, ref: string) {
+  path(owner: string, ref: string, imported = false) {
     const address = decodeURIComponent(ref.split(/[?#]/)[0])
     if (address.startsWith('/')) throw new Error('只能引用工程内相对路径 ' + ref)
-    return this.resolve(posix.join(posix.dirname(owner), address))
+    const name = posix.join(posix.dirname(owner), address)
+    if (imported && /^\.{1,2}\//.test(ref)) {
+      const file = moduleSourceNames(name).find(path => Object.hasOwn(this.project.files, path))
+      if (file) return this.resolve(file)
+    }
+    return this.resolve(name)
   }
 
   pageLink(owner: string, ref: string, current?: string) {
@@ -225,7 +232,8 @@ export class ReaderSources {
           }
           const owner = args.namespace === 'project' ? args.importer : entries.get(Number(args.importer))!.path
           if (args.kind === 'url-token') return { path: this.assetUrl(owner, args.path), external: true }
-          return { path: this.path(owner, args.path), namespace: 'project', suffix: args.path.match(/[?#].*$/)?.[0] }
+          return { path: this.path(owner, args.path, args.kind === 'import-statement' || args.kind === 'dynamic-import'),
+            namespace: 'project', suffix: args.path.match(/[?#].*$/)?.[0] }
         })
         api.onLoad({ filter: /.*/, namespace: 'inline' }, args => {
           const { path, inline, loader } = entries.get(Number(args.path))!
@@ -235,7 +243,8 @@ export class ReaderSources {
           if (inlineAsset.test(args.path)) return { contents: this.asset(args.path), loader: 'text' }
           const loader = sourceLoader(args.path)
           if (!loader) throw new Error('不支持的导入 ' + args.path)
-          const body = this.text(args.path)
+          const original = this.text(args.path)
+          const body = this.markTextOrigins ? markJsxRows(args.path, original) : original
           return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, body), loader }
         })
       } }],

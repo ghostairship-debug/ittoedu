@@ -63,10 +63,10 @@ function cycles(links: Links) {
 }
 
 export function pathEvidence(project: ProjectData) {
-  const { edges, sources } = flowGraph(project)
+  const { edges, sources, computed } = flowGraph(project)
   const connected = new Set(edges.map(e => e.sourceId))
   const outlets = sources.filter(source => source.kind === 'outlet' && !connected.has(source.id))
-  return { edges, outlets }
+  return { edges, outlets, computed }
 }
 
 function inputLabel(input?: string) {
@@ -86,7 +86,7 @@ const sameGesture = (trigger: string, event?: string) => trigger === event ||
 
 export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof pathEvidence>,
   start = entryPage(project).id, goal = '', trail: readonly GlxTrailStep[] = [], required?: string) {
-  const { edges, outlets } = evidence
+  const { edges, outlets, computed } = evidence
   const { deck, canvas } = project
   const names = new Map(deck.pages.map((p, i) => [p.id, (i + 1) + ' · ' + p.title]))
   const page = (id: string) => names.get(id) ?? id
@@ -208,10 +208,13 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
   }
   for (const source of outlets) review.push({ pageId: source.from, blockId: source.blockId,
     title: page(source.from) + ' / ' + source.source, detail: '出口尚未接线。如果作品需要跳转，请指定目标。' })
+  const dynamicPages = new Set(computed.map(item => item.from))
+  for (const item of computed) review.push({ pageId: item.from, blockId: item.blockId,
+    title: page(item.from) + ' / ' + item.source, detail: '未确认实际去向' })
   for (const p of deck.pages) {
     if (!possible.has(p.id)) {
       if (!includingKeys.has(p.id)) review.push({ pageId: p.id, title: page(p.id), detail: '从所选起点未找到已知入口。独立页可保留，请核对程序路径。' })
-    } else if (!byPage.get(p.id)?.length && !controls.size) {
+    } else if (!byPage.get(p.id)?.length && !controls.size && !dynamicPages.has(p.id)) {
       notes.push({ pageId: p.id, title: page(p.id) + (goal === p.id ? ' · 指定终点' : ' · 可作终点'),
         detail: '未发现启用的跨页动作。可以在此结束，无需添加导航。' })
     }

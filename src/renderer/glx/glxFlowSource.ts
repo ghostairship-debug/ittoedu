@@ -8,12 +8,14 @@ export type FlowSource = {
   id: string; from: string; source: string; kind: 'element' | 'block' | 'outlet' | 'program'
   path: string; blockId?: string; shared: number; start?: number; selector?: string; outlet?: string
   tag?: string; issue?: string; canBack?: boolean; canCamera?: boolean
+  computed?: string[]; parents?: string[]
 }
-type TriggerOptions = { target?: string; seconds?: number; name?: string; dropBlockId?: string }
+type TriggerOptions = { target?: string; seconds?: number; name?: string; dropBlockId?: string; threshold?: number; waitMs?: number }
 export type FlowEdge = FlowSource & TriggerOptions & {
   sourceId: string; trigger: string; triggerLabel: string; to?: string; cameraId?: string; back?: boolean
   disabled?: boolean; relative?: number; readonly?: boolean; broken?: boolean
-  canDisable?: boolean; canMove?: boolean; canTrigger?: boolean; canCopy?: boolean
+  canDisable?: boolean; canMove?: boolean; canTrigger?: boolean; canCopy?: boolean; canRemove?: boolean
+  program?: 'go' | 'camera'; condition?: string; sharedThreshold?: boolean
 }
 export type FlowEdit = TriggerOptions & {
   from: string; sourceId?: string; edgeId?: string; trigger?: string; targetId?: string
@@ -41,14 +43,14 @@ const label = (r: Route) => (names[r.trigger] ?? r.trigger) +
   (r.target ? ' ' + r.target : r.seconds !== undefined ? ' ' + r.seconds + ' 秒' : r.name ? ' ' + r.name : '')
 
 export type FlowGraph = {
-  sources: FlowSource[]; edges: FlowEdge[]; routes: Map<string, Route>; slots: Map<string, number>
+  sources: FlowSource[]; edges: FlowEdge[]; computed: FlowSource[]; routes: Map<string, Route>; slots: Map<string, number>
 }
 
 // Everything is projected from the current manuscript. The graph owns neither
 // page order nor a second, independently editable list of connections.
 function graph(project: ProjectData, onlyPage?: string): FlowGraph {
   const { deck: { pages }, canvas } = project
-  const sources: FlowSource[] = [], edges: FlowEdge[] = []
+  const sources: FlowSource[] = [], edges: FlowEdge[] = [], computed: FlowSource[] = []
   const slots = new Map<string, number>(), routes = new Map<string, Route>()
   const html = new Map<string, FlowItem[]>()
   const counts = new Map<string, number>()
@@ -73,17 +75,19 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
         || !to && (relative || r.stateId || r.jump))
       const issue = r.issue || (r.cameraId && !camera ? '镜头已不存在' : to && !pages.some(p => p.id === to) ? '目标页不存在'
         : !to && !back ? relative ? '已到页序边界' : '未确认实际去向' : undefined)
-      const readonly = source.kind === 'program' && !r.jump || source.kind === 'element' && !r.original && !r.site
+      const readonly = source.kind === 'program' && !r.jump || source.kind === 'element' && !r.original && !r.site && !r.program
       const single = !r.site || r.site.gesture.branches.length === 1 && r.site.gesture.branches[0].actions.length === 1
-      const simple = !readonly && !r.jump && !r.original?.constrained
+      const simple = !readonly && !r.jump && !r.original?.constrained && !r.program
       const canMove = simple && single && !r.site?.gesture.branches[0].when?.length
       const drop = !dropBlockId && target && html.get(source.path)?.find(item => item.selector === target)?.label
       edges.push({ ...source, id, sourceId: source.id, trigger, triggerLabel: label(drop ? { ...r, target: drop } : r),
         to, cameraId: camera?.id ?? r.cameraId, back, disabled: r.inactive || r.disabled, relative, target, seconds, name, issue, readonly, broken,
         canMove, canDisable: simple && !r.inactive && (single || r.site?.gesture.enabled !== false),
         canTrigger: simple && single && (source.kind === 'element' || source.kind === 'block' && placementTriggers(source.path).length > 1),
-        dropBlockId, canCopy: canMove,
-        canBack: !readonly && !r.jump && !r.original?.constrained, canCamera: !readonly && !r.jump && !r.original?.constrained })
+        dropBlockId, canCopy: canMove, canRemove: canMove || !!r.jump,
+        ...(r.program && { program: r.cameraId ? 'camera' as const : 'go' as const, shared: source.shared * (r.program.shared ?? 1),
+          condition: r.program.condition, threshold: r.program.threshold, sharedThreshold: r.program.sharedThreshold, waitMs: r.program.waitMs }),
+        canBack: simple, canCamera: simple || r.program?.method === 'camera' })
       routes.set(id, r)
     }
     let jump = false
@@ -104,15 +108,24 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
         }
       }
       const raw = project.files[path]
-      if (!html.has(path)) html.set(path, typeof raw === 'string' && /\.html?$/i.test(path) ? inspectFlowHtml(raw) : [])
+      if (!html.has(path)) html.set(path, typeof raw === 'string' && /\.html?$/i.test(path) ? inspectFlowHtml(raw, undefined, { path, pages }) : [])
       const outlets = new Map<string, { element: FlowItem; action: Route }[]>()
+      const owners = html.get(path)!.filter(item => item.tag && (item.routes.length || item.computed))
       const prefix = block ? (block.name || path.split('/').at(-1) + ' ' + (placements[index].indexOf(block) + 1)) + ' · ' : ''
       for (const element of html.get(path)!) {
         const { slot, start, selector, tag } = element
         const item: FlowSource = { ...base, id: key('element', slot), start, selector, tag,
           shared: counts.get(path)!, source: prefix + element.label,
-          kind: tag ? 'element' : 'program' }
+          kind: tag ? 'element' : 'program', computed: element.computed }
+        // Report the authored location once, without promoting an observed
+        // destination or descendants of the trigger into separate routes.
+        if (element.computed) computed.push({ ...item })
         if (tag) {
+          const parents = owners.filter(p => p.start !== undefined && start !== undefined && p.start < start && start < p.end!)
+          if (parents.length) {
+            item.parents = parents.map(p => key('element', p.slot))
+            item.computed = [...element.computed ?? [], ...parents.flatMap(p => p.computed ?? [])]
+          }
           sources.push(item)
           slots.set(item.id, slot)
         }
@@ -147,7 +160,7 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
         { trigger: 'jump', jump: true })
     }
   }
-  return { sources, edges, slots, routes }
+  return { sources, edges, computed, slots, routes }
 }
 
 export function flowEdges(project: ProjectData): FlowEdge[] {
@@ -155,8 +168,8 @@ export function flowEdges(project: ProjectData): FlowEdge[] {
 }
 
 export function flowGraph(project: ProjectData) {
-  const { sources, edges } = graph(project)
-  return { sources, edges }
+  const { sources, edges, computed } = graph(project)
+  return { sources, edges, computed }
 }
 
 export function flowSources(project: ProjectData, pageId: string): FlowSource[] {

@@ -4,6 +4,8 @@ import { expect, it } from 'vitest'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { chartTableField } from '../../src/renderer/glx/GlxBindingsHtml'
+import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { insertTableFigure, refreshTableCells, sourceTables } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
 
 const options = { category: 0, value: 1, headers: 1, reading: 2 }
@@ -128,6 +130,14 @@ it('brings a visible range into the page as text and redraws it from the same ed
     await Promise.resolve()
     expect(document.querySelector('output')?.textContent).toContain('乙  70.0%')
     expect(document.querySelector('[role=meter]')?.getAttribute('aria-valuenow')).toBe('70')
+    for (const meter of document.querySelectorAll('[role=meter]')) {
+      const id = meter.getAttribute('aria-describedby')!
+      const cell = document.getElementById(id)
+      expect(cell?.textContent).toBe(meter.getAttribute('aria-valuetext'))
+      const field = chartTableField('index.html', source, { readingIds: [id] } as EditorHit)
+      expect(field?.replace('72%')).toContain('id="' + id + '"')
+      expect(field?.replace('72%')).toContain('>72%</td>')
+    }
     expect(document.querySelector('p')?.textContent).toBe('68.3%')
     target.querySelector('td:last-child')!.textContent = '待补'
     await Promise.resolve()

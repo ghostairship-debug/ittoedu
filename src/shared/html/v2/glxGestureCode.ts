@@ -194,7 +194,7 @@ ${[...targets].map(target => '    prepare(' + js(target) + ')').join('\n')}
 `
 }
 
-export function gestureCode(selector: string, rules: GlxGesture[], legacy = false) {
+export function gestureCode(selector: string, rules: GlxGesture[], legacy = false, legacyTiming = false) {
   const hasConditions = rules.some(r => r.branches.some(b => b.when?.length))
   const hasAnimation = rules.some(r => r.branches.some(b => b.actions.some(a => a.kind === 'animate')))
   return `{
@@ -204,13 +204,13 @@ export function gestureCode(selector: string, rules: GlxGesture[], legacy = fals
     function report(trigger, branch, reason) {
       element.dispatchEvent(new CustomEvent("glx.branch", { bubbles: true, detail: { trigger, branch, reason } }))
     }
-    async function after(visit, seconds, enabled, action) {
+${legacyTiming ? '' : '    const clock = window[Symbol.for("guoling.previewClock")] || window\n'}    async function after(visit, seconds, enabled, action) {
       if (!enabled) return
-      if (seconds) await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+      if (seconds${legacyTiming ? '' : ' || clock.paused === true'}) await new Promise(resolve => ${legacyTiming ? '' : 'clock.'}setTimeout(resolve, seconds * 1000))
       if (active && visit === epoch && element.isConnected) await action()
     }
 ${hasConditions ? comparison : ''}${hasAnimation ? animation(legacy) : ''}${reveals(rules)}${rules.map(ruleCode).join('\n')}
-${nativeListeners(rules)}
+${nativeListeners(rules, legacyTiming)}
   }
 }`
 }

@@ -24,7 +24,7 @@ export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image.rotate'), degrees: quarterTurn }).strict(),
   z.object({ type: z.literal('image.flip'), direction: z.enum(['horizontal', 'vertical']) }).strict(),
   z.object({ type: z.literal('image.adjust'), brightness: adjustment, saturation: adjustment, contrast: adjustment,
-    hue: z.number().int().min(-180).max(180) }).strict(),
+    hue: z.number().int().min(-180).max(180), rectangles: rectangles.optional() }).strict(),
   z.object({ type: z.literal('image.expand'), left: margin, top: margin, right: margin, bottom: margin, color,
     fill: z.enum(['background', 'copy', 'mirror']) }).strict().refine(op => op.left + op.top + op.right + op.bottom > 0),
   z.object({ type: z.literal('image.mosaic'), points: z.array(point).min(1).max(100000),
@@ -58,6 +58,7 @@ export const fileArtifactBindingSchema = z.object({ path: z.string().min(1), fil
 const edit = { binding: fileArtifactBindingSchema, operations: z.array(mediaFileOperationSchema) }
 export const mediaFileDraftInputSchema = z.object(edit).strict()
 export const mediaFilesRequestSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('media-file.preview-image'), bytes: z.custom<Uint8Array>(value => value instanceof Uint8Array), ...edit }).strict(),
   z.object({ type: z.literal('media-file.open'), workspaceId: z.string().min(1), entryId: z.string().min(1) }).strict(),
   z.object({ type: z.literal('media-file.open-path'), path: z.string().min(1) }).strict(),
   z.object({ type: z.literal('media-file.preview'), ...edit }).strict(),

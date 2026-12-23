@@ -68,6 +68,20 @@ async function fixture(permission: ExecutionPermissionMode = 'workspace',
   return { directory, workspace, host, service, state, events, approvals, connect }
 }
 
+it('offers one short editable-source preference on a managed writer, without extra reads or a repeated turn instruction', async () => {
+  const f = await fixture()
+  const execute = vi.spyOn(f.host.tools, 'executeOrdinary')
+  const prepare = (taskId: string, skills?: string[]) => f.service.prepareManagedTask({ taskId, skills, documents: [] })
+  expect((await prepare('import', ['build-courseware-project'])).capabilityContext).not.toContain('效果相当')
+  expect((await prepare('create')).capabilityContext).toMatch(/^效果相当.*自由实现。$/)
+  expect((await prepare('continue')).capabilityContext).not.toContain('效果相当')
+  expect(execute).not.toHaveBeenCalled()
+  const fresh = await fixture()
+  expect((await fresh.service.prepareManagedTask({ taskId: 'new-segment', documents: [] })).capabilityContext).toContain('效果相当')
+  const read = await fixture('read-only')
+  expect((await read.service.prepareManagedTask({ taskId: 'readonly', documents: [] })).capabilityContext).not.toContain('效果相当')
+})
+
 it('rejects hidden tools and the old bridge before approval, including when a delegate service is installed', async () => {
   const unused = vi.fn(async () => { throw new Error('unexpected dispatch') })
   const f = await fixture('ask', undefined, 'codex', { supportsTaskDelegation: false, delegation: {

@@ -44,9 +44,12 @@ import { ExecutionQuestionCard } from './ExecutionQuestionCard'
 import { ExecutionApprovalCard } from './ExecutionApprovalCard'
 import { htmlDraftDocumentId, pendingApproval, pendingQuestion } from './executionTimelineModel'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionModes, permissionDescriptions, permissionLabels, permissionShortLabels, type ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
-import { VisualRegionButton } from './regions/VisualRegionButton'
+import { RegionDraft, type RegionDraftHandle } from './attachments/RegionDraft'
+import { isDraftRegion, pendingRegionDraft, regionNumber } from './attachments/regionDraftModel'
+import { isRegionLocation } from '../../shared/workbench/visualRegion'
+import { modelAcceptsImages } from '../../shared/workbench/modelProvider'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
-import { attachmentDraftChange } from './attachments/attachmentDraftChange'
+import { attachmentDraftChange, canonicalJSON, sameAttachments } from './attachments/attachmentDraftChange'
 import { userMessageWindow } from './userMessageWindow'
 import { isExecutionInputError } from '../../shared/workbench/executionInputMessages'
 import './executionAssistant.css'
@@ -60,7 +63,7 @@ import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { savedFilePath } from '../../core/tools/modelToolResult'
-import { automaticComposerReferences, isGlxReference, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
+import { automaticComposerReferences, isGlxReference, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
@@ -106,6 +109,14 @@ const accountLabel = (entry: ExecutionSettingsView['connections'][number]) => {
   return compact.length > 12 ? `ChatGPT 账号 · 尾号 ${compact.slice(-4)}` : `ChatGPT 账号 · ${id}`
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
+const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
+// Main may restore a failed turn after the next screenshot was numbered but before it arrived.
+// Keep the new draft separate. The previous turn remains available in conversation history.
+function restoredOverCapture(record: ConversationRecord, reserved: readonly { number?: number; id: string }[]) {
+  return !!reserved.length && record.inputAttachments.every(ref => record.attachmentIds.includes(ref.attachmentId))
+    && record.inputAttachments.some(ref => isDraftRegion(ref)
+      && reserved.some(slot => slot.number === ref.region.number && slot.id !== ref.region.id))
+}
 const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentReference[] => conversation.frozenContextRefs.map(value => ({
   documentId: value.documentId, epoch: value.epoch, revision: value.revision,
   ...(value.selection?.length ? { selection: value.selection as ExecutionDocumentReference['selection'] } : {}),
@@ -120,8 +131,6 @@ const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentR
 }))
 // Structural equality: Main returns schema-ordered keys while the composer builds its own
 // order, so object keys are sorted; array order (documents, ranges) stays significant.
-const canonicalJSON = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
-  ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)
 const sameDocuments = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => canonicalJSON(a) === canonicalJSON(b)
 // Sending projects the selected permission onto writable scopes. That does not edit the teacher's
 // pinned references. Keep the exact scopes for persistence, continuation and authorization checks.
@@ -130,7 +139,10 @@ const draftPins = (references: readonly ExecutionDocumentReference[]) => canonic
 const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => sameDocuments(
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
-const sameAttachments = (a: readonly InputAttachmentReference[], b: readonly InputAttachmentReference[]) => canonicalJSON(a) === canonicalJSON(b)
+const incompleteResponse = (run: ExecutionRunRecord) => {
+  const failure = run.requests.at(-1)?.failure
+  return failure?.kind === 'protocol' && failure.code === 'response-incomplete'
+}
 const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
   const failure = run.requests.at(-1)?.failure
@@ -142,6 +154,7 @@ const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (failure.kind === 'rate-limit') return `模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`
   if (failure.kind === 'transport' || failure.kind === 'timeout') return '模型连接中断，生成重试未能恢复。已有成果和工具回执保留，请检查网络后继续此任务。'
   if (failure.kind === 'server') return `模型服务异常${status}，本轮已中断。已有成果保留，服务恢复后可继续此任务。`
+  if (incompleteResponse(run)) return '模型响应不完整，本次结果和用量未知。已有成果和工具回执保留，请先核对当前内容。'
   if (failure.kind === 'protocol') return `模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`
   return null
 }
@@ -350,6 +363,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [pendingRestore, setPendingRestore] = useState<ExecutionSubmissionRecord | null>(null)
   const localComposerRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = surface?.composerRef ?? localComposerRef
+  const regionDraft = useRef<RegionDraftHandle>(null)
   const [recoveryIssues, setRecoveryIssues] = useState<string[]>([])
   const [taskBrowser, setTaskBrowser] = useState<({ runId: string } & BrowserControlState) | null>(null)
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
@@ -388,7 +402,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }, [excel, selectedRange, plusOpen, popup])
   const currentFileScopes = currentFile && !currentFile.documentId ? fileScopeOptions(currentFile.path, currentFile) : undefined
   const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current).references
-  const beginNextInput = () => { removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1) }
+  const beginNextInput = (consumed = false) => {
+    regionDraft.current?.close()
+    removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1)
+    if (!consumed) return
+    const remaining = documentsRef.current.filter(value => !isRegionLocation(value))
+    if (remaining.length === documentsRef.current.length) return
+    documentsRef.current = remaining; setDocuments(remaining)
+    const frozen = remaining.some(value => value.pinned)
+    contextFrozenRef.current = frozen; setContextFrozen(frozen)
+    if (activeRef.current) {
+      documentsByConversation.current.set(activeRef.current.conversationId, remaining)
+      frozenByConversation.current.set(activeRef.current.conversationId, frozen)
+    }
+  }
   const updateFilePins = (next: ExecutionFileReference[]) => {
     filePinsRef.current = next; setFilePins(next)
     const id = activeRef.current?.conversationId
@@ -407,7 +434,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setAttachmentOwners(owners => owners.some(owner => owner.conversation.conversationId === active.conversationId)
       ? owners.map(owner => owner.conversation.conversationId === active.conversationId ? { conversation: active, directory: root ?? undefined, value: attachments } : owner)
       : [...owners, { conversation: active, directory: root ?? undefined, value: attachments }])
-    setAttachmentBusy(attachmentBusyOwners.has(active.conversationId))
+    setAttachmentBusy(attachmentBusyOwners.has(active.conversationId) || attachmentBusyOwners.has('region:' + active.conversationId))
   }, [active, attachments, root, attachmentBusyOwners])
   const closePopup = () => {
     setPopup(null)
@@ -466,8 +493,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setActive(conversation); activeRef.current = conversation
     updateFilePins(filePinsByConversation.current.get(conversation.conversationId) ?? [])
     beginNextInput()
-    setDraft(conversation.inputDraft); draftRef.current = conversation.inputDraft
-    setAttachments(conversation.inputAttachments); attachmentsRef.current = conversation.inputAttachments
+    const pending = pendingRegions(conversation)
+    const keepCapture = pending && restoredOverCapture(conversation, pending.pending)
+    const text = keepCapture ? pending.props.text : conversation.inputDraft
+    const pictures = keepCapture ? [...pending.props.attachments] : conversation.inputAttachments
+    setDraft(text); draftRef.current = text
+    setAttachments(pictures); attachmentsRef.current = pictures
     setRun(null); setSubmissions([]); setProjection(emptyExecutionProjection(conversation.conversationId)); setTimelinePage(null); timelinePageRef.current = null; setError('')
     const remembered = documentsByConversation.current.get(conversation.conversationId)
     const restored = remembered ?? restoredDocuments(conversation)
@@ -525,7 +556,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const automatic = automaticComposerReferences(captured)
       const focus = splitComposerReferences(captured).filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface').map(referenceIdentity).join('|')
       if (focus !== automaticFocus.current) { automaticFocus.current = focus; removedAutomatic.current.clear() }
-      elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null)
+      elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null, captured)
       if (draftRef.current.trim() && documentsRef.current.some(isGlxReference)) return documentsRef.current
       const refs = mergeAutomaticReferences(documentsRef.current, automatic, removedAutomatic.current)
       if (!sameDocuments(refs, documentsRef.current)) { setDocuments(refs); documentsRef.current = refs; documentsByConversation.current.set(selected.conversationId, refs) }
@@ -778,7 +809,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             const latest = await api.conversation(selected.workspaceId, conversationId)
             const activeNow = activeRef.current
             if (latest && !disposed && activeNow?.conversationId === conversationId && latest.revision > activeNow.revision) {
-              const hasLocalDraft = draftRef.current !== activeNow.inputDraft || !sameAttachments(attachmentsRef.current, activeNow.inputAttachments)
+              const hasLocalDraft = !!pendingRegions(activeNow) || draftRef.current !== activeNow.inputDraft || !sameAttachments(attachmentsRef.current, activeNow.inputAttachments)
                 || draftPins(documentsRef.current) !== draftPins(restoredDocuments(activeNow))
               setActive(latest); activeRef.current = latest
               setConversations(value => updateConversation(value, latest))
@@ -1034,6 +1065,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const conversationSelection = settings?.profile.roles.conversation
   const connection = settings?.connections.find(value => value.connection.id === conversationSelection?.connectionId)
+  const builtinImages = !!window.desktopAPI?.attachments && modelAcceptsImages(connection?.connection.capabilities?.vision ?? 'unknown')
+  const canReceiveImage = !acpExternal && builtinImages
+  useEffect(() => { elementCards.setImageSupport(builtinImages) }, [builtinImages])
   const configured = Boolean(conversationSelection && connection?.hasCredential && !connection.revoked)
   const selectedModel = conversationSelection && connection ? { connection: connection.connection, model: conversationSelection.model,
     parameters: conversationSelection.parameters, capabilityModel: conversationSelection.capabilityModel } : undefined
@@ -1264,10 +1298,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (!api) return
       const latest = await api.conversation(owner.workspaceId, owner.conversationId)
       if (!latest) return // Deleted conversations are never recreated or redirected.
-      const write = (base: ConversationRecord) => api.draft({ workspaceId: owner.workspaceId, conversationId: owner.conversationId,
-        expectedRevision: base.revision, text: ownerDraft?.text ?? base.inputDraft,
-        documents: ownerDraft?.documents ?? restoredDocuments(base),
-        attachments: ownerDraft?.attachments ?? attachmentDraftChange(base.inputAttachments, previous, next) })
+      const write = (base: ConversationRecord) => {
+        const replaced = !ownerDraft && !previous.length && restoredOverCapture(base, next.filter(isDraftRegion).map(ref => ref.region))
+        return api.draft({ workspaceId: owner.workspaceId, conversationId: owner.conversationId,
+          expectedRevision: base.revision, text: ownerDraft?.text ?? (replaced ? owner.inputDraft : base.inputDraft),
+          documents: ownerDraft?.documents ?? restoredDocuments(replaced ? owner : base),
+          attachments: ownerDraft?.attachments ?? (replaced ? next : attachmentDraftChange(base.inputAttachments, previous, next)) })
+      }
       const saved = await write(latest).catch(async failure => {
         if (!isExecutionInputError(failure, 'conversation-draft-changed')) throw failure
         const refreshed = await api.conversation(owner.workspaceId, owner.conversationId)
@@ -1370,7 +1407,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
     setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
     if (result.submission.state === 'queued' || result.submission.state === 'accepted') {
-      beginNextInput()
+      beginNextInput(true)
       documentsByConversation.current.set(result.conversation.conversationId, documentsRef.current)
       const frozen = documentsRef.current.some(reference => reference.pinned)
       setContextFrozen(frozen); contextFrozenRef.current = frozen
@@ -1390,7 +1427,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (accepted && draftRef.current === pending.text && !attachmentsRef.current.length) {
         setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
       }
-      if (accepted) { beginNextInput(); setUserHistoryOffsets(value => ({ ...value, [pending.conversationId]: 0 })); setLatestRequest(undefined) }
+      if (accepted) { beginNextInput(true); setUserHistoryOffsets(value => ({ ...value, [pending.conversationId]: 0 })); setLatestRequest(undefined) }
     }
     forgetPendingAcp(pending)
     return Boolean(accepted)
@@ -1440,7 +1477,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
-    if (surface?.mode !== 'home') surface?.expand()
+    // Keep the selected pages reachable while a visual edit runs. The compact
+    // status still opens the full transcript on demand.
+    if (surface?.mode !== 'home' && !attachmentsRef.current.some(isDraftRegion)) surface?.expand()
     const beforeSend = draftRef.current
     const submittedText = studioPlan ? studioInstruction(studioPlan) : beforeSend
     if (!retry && !continueRun && isStudioInstruction(submittedText)) {
@@ -1619,7 +1658,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
           setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
-          beginNextInput()
+          beginNextInput(true)
           revealSubmission(known)
         }
         setError(known.state === 'starting' ? '提交状态尚在确认中；再次确认会复用同一提交，不会创建第二次运行。' : known.failure?.message ?? '')
@@ -1823,6 +1862,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     finally { setBusy(false) }
   }
   const applyRestoredSubmission = (submission: ExecutionSubmissionRecord) => {
+    if (activeRef.current && pendingRegions(activeRef.current)) {
+      setPendingRestore(null); setError('选区还在加入消息，请稍后再恢复历史输入。'); return
+    }
     setDraft(submission.text); draftRef.current = submission.text
     setAttachments(submission.attachments); attachmentsRef.current = submission.attachments
     setDocuments(submission.documents); documentsRef.current = submission.documents
@@ -2028,6 +2070,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || bridgePending || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
   const updateText = (value: string) => { setDraft(value); draftRef.current = value }
+  const insertRegionNumber = (token: string) => {
+    const input = composerRef.current
+    if (!input) return
+    const from = input.selectionStart, to = input.selectionEnd
+    const value = input.value.slice(0, from) + token + input.value.slice(to)
+    updateText(panelControls ? displayDraft.compose(value) : value)
+    input.focus({ preventScroll: true })
+    requestAnimationFrame(() => {
+      if (input === composerRef.current && input.value === value) input.setSelectionRange(from + token.length, from + token.length)
+    })
+  }
+  const historicalRegions = useMemo(() => new Map(submissions.flatMap(item => {
+    if (item.conversationId !== active?.conversationId || item.state !== 'accepted') return []
+    const refs = item.attachments.filter(ref => ref.region)
+    return refs.length ? [[item.submissionId, refs] as const] : []
+  })), [active?.conversationId, submissions])
   const selectedTextReference = singleHtmlTextReference(documents)
   const firstDocument = selectedTextReference ?? documents[0]
   const firstFile = fileReferences[0]
@@ -2308,6 +2366,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
+          messageReferences={id => {
+            const refs = historicalRegions.get(id)
+            return refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
+              disabled={busy} title="将原画面作为本条新引用" onClick={() => regionDraft.current?.reuse([item], id)}>
+              再引用 {regionNumber(item.region!.number ?? index + 1)} {item.region!.pageName ?? item.region!.file}
+            </button>)}</div>
+          }}
           onOpenHtmlReply={openHtmlReply}
           delegation={delegationTimeline?.ownerConversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? delegationTimeline : undefined}
           onFirstVisible={api?.timing ? (taskId, itemId, stamp) => {
@@ -2336,7 +2401,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         {run && continuationNotice && <div className="execution-assistant__submission-note" role="alert">
           <p>{continuationNotice}{continuationSource && `继续时沿用原任务的引用和“${permissionLabels[recordedPermissionMode(continuationSource.permission)]}”权限。`}</p>
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
-            {interrupted ? '继续中断的任务' : '连接恢复后继续此任务'}
+            {interrupted ? '继续中断的任务' : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
           </button>
         </div>}
 
@@ -2394,7 +2459,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         {!panelControls && referenceDetails}
         {(active && !attachmentOwners.some(owner => owner.conversation.conversationId === active.conversationId)
           ? [...attachmentOwners, { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
-        <AttachmentComposer workspaceDirectory={owner.directory} value={owner.conversation.conversationId === active?.conversationId ? attachments : owner.value}
+        <AttachmentComposer workspaceDirectory={owner.directory} value={(owner.conversation.conversationId === active?.conversationId ? attachments : owner.value).filter(ref => !isDraftRegion(ref))}
           renderReferences={!panelControls || owner.conversation.conversationId !== active?.conversationId ? undefined : (summary, details) => {
             const count = summary.count + fileReferences.length + documents.length + displayDraft.snapshots.length
             const first = summary.error ? '附件出错' : summary.preparing ? '准备中' : summary.first ?? firstReference ?? '引用'
@@ -2421,7 +2486,31 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             const next = new Set(current); if (value) next.add(owner.conversation.conversationId); else next.delete(owner.conversation.conversationId); return next
           })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null : <div className="execution-assistant__input-row">
-            <div className="execution-assistant__plus">
+            <RegionDraft ref={regionDraft} shortcut owner={'main:' + owner.conversation.conversationId} label="主输入"
+              workspaceId={owner.conversation.workspaceId} documents={currentDocuments} attachments={attachments}
+              text={panelControls ? displayDraft.body : draft} inputRef={composerRef}
+              disabled={busy || !!pendingAcp} allowMediaEdit={permission !== 'read-only'}
+              canReceiveImage={canReceiveImage} canLocate={currentDocuments.some(isGlxReference)}
+              imageUnverified={canReceiveImage && connection?.connection.capabilities?.vision !== 'supported'}
+              onFocusInput={() => composerRef.current?.focus({ preventScroll: true })}
+              onBusyChange={value => setAttachmentBusyOwners(current => {
+                const key = 'region:' + owner.conversation.conversationId
+                if (current.has(key) === value) return current
+                const next = new Set(current)
+                if (value) next.add(key); else next.delete(key)
+                return next
+              })}
+              onInsert={insertRegionNumber} report={setError}
+              onChange={(next, previous) => changeOwnedAttachments(owner.conversation, previous, next)}
+              onLocation={(id, region) => {
+                if (activeRef.current?.conversationId !== owner.conversation.conversationId) return
+                const remaining = documentsRef.current.filter(doc => !isRegionLocation(doc, id))
+                if (!region && remaining.length === documentsRef.current.length) return
+                const refs = region ? pinReferences(remaining, [regionLocation(currentDocuments, region)]) : remaining
+                pinDraftContext(owner.conversation.conversationId, refs)
+                void persist(refs).catch(() => setError('选区定位未保存，请重试。'))
+              }}
+              prefix={<>
               <button type="button" ref={surface?.addMaterialsRef} className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen || popup === 'images'}
                 disabled={!active || busy} onClick={event => togglePopup('plus', event.currentTarget)}><Plus size={20}/></button>
               {createPortal(<div ref={plusOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__add-menu"
@@ -2456,9 +2545,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                   {currentFileScopes?.filter(option => option.id !== 'file').map(option => <button key={option.id} type="button" role="menuitem"
                     disabled={!option.available} onClick={() => void changeFocusedReference(option.id)}><FileText size={16}/>引用{option.label}</button>)}
                 </>}
-                {!acpExternal && window.desktopAPI?.captureAuthoringObservation && (!surface || surface.mode === 'document') &&
-                  <div onClick={() => setPopup(null)}><VisualRegionButton documents={currentDocuments} allowMediaEdit={permission !== 'read-only'} disabled={!actions.canAdd || busy || attachmentBusy}
-                    report={setError} add={(bytes, region) => { actions.addRegion(bytes, region); requestAnimationFrame(() => composerRef.current?.focus()) }} /></div>}
+                {window.desktopAPI?.captureAuthoringObservation && (!surface || surface.mode === 'document') &&
+                  <button type="button" role="menuitem" disabled={busy} onClick={() => { setPopup(null); regionDraft.current?.open() }}>
+                    框选或涂抹画面</button>}
                 <p>{acpExternal ? '原生助手支持文字和当前内容。添加本地材料请切回果铃内置助手。' : '也可以直接粘贴或拖入图片、文档。'}</p>
               </div>, document.body)}
               {popup === 'trial' && selectedRange && trialChoices.length > 0 && createPortal(
@@ -2476,7 +2565,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 <HtmlImageResults workspaceId={owner.conversation.workspaceId} busy={!actions.canAdd}
                   choose={item => { actions.addImageResult(item); closePopup() }} />
               </div>, document.body)}
-            </div>
+            </>} />
             <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={panelControls ? displayDraft.body : draft} disabled={!active} readOnly={busy}
               workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
               onFocus={() => setPopup(null)}

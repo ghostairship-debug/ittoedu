@@ -1,13 +1,14 @@
 import type { ElectronApplication } from '@playwright/test'
 
 /** Install after choosing the isolated test workspace, before the ordinary Send click. */
-export async function startObserve(app: ElectronApplication, dir: string): Promise<void> {
-  await app.evaluate(async ({ app }, dir) => {
+export async function startObserve(app: ElectronApplication, dir: string, protocol: string): Promise<void> {
+  await app.evaluate(async ({ app }, { dir, protocol }) => {
     const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
     const fs = process.getBuiltinModule('node:fs'), path = process.getBuiltinModule('node:path')
     const host = load('./dist-electron/main/workbench/documentHost.js').documentHost()
     const service = await load('./dist-electron/main/workbench/execution/ExecutionDesktopService.js').executionDesktopService()
-    const proto = load('./dist-electron/main/workbench/providers/ChatGPTResponsesProvider.js').ChatGPTResponsesProvider.prototype
+    const providers = load('./dist-electron/main/workbench/providers/ChatGPTResponsesProvider.js')
+    const proto = (protocol === 'openai-responses' ? providers.OpenAIResponsesProvider : providers.ChatGPTResponsesProvider).prototype
     const state = globalThis as any
     state.__glxLiveObserveOff?.()
     const send = proto.streamPrepared
@@ -97,5 +98,5 @@ export async function startObserve(app: ElectronApplication, dir: string): Promi
       offSaves()
       delete state.__glxLiveObserveOff
     }
-  }, dir)
+  }, { dir, protocol })
 }

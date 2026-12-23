@@ -49,6 +49,10 @@ export function originalMedia(snapshot: AttachmentSnapshot) {
 
 export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(), representationId: z.string().min(1), role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(), region: visualRegionSchema.optional() }).strict()
 export type InputAttachmentReference = z.infer<typeof inputAttachmentReferenceSchema>
+// One historical picture can be cited twice, and updating a citation may replace its image.
+export function inputAttachmentIdentity(ref: InputAttachmentReference) {
+  return ref.region?.id ? 'region:' + ref.region.id : `${ref.attachmentId}:${ref.representationId}`
+}
 export interface AttachmentReader {
   readSnapshot?(attachmentId: string): Promise<AttachmentSnapshot>
   officePreview?(source: AttachmentSnapshot, signal?: AbortSignal): Promise<string>

@@ -58,6 +58,7 @@ interface Run {
   /** Exact file reads in this run, pointing into the existing session history. */
   glxSourceReads?: Map<string, number>
   glxOfficeVersions?: Map<string, string>
+  glxOfficeCopy?: string
   grant: ToolRunGrant
   inlineProgramFiles?: (html: string) => Promise<ReadonlyMap<string, Uint8Array>>
   readWorkbookAttachment?: (id: string) => Promise<{ snapshot: { name: string }; bytes: Uint8Array }>
@@ -2815,13 +2816,25 @@ export class DocumentToolGateway implements ToolGateway {
       const { snapshot, services, session, access } = glx
       const { documentId, epoch } = snapshot
       const versions = run.glxOfficeVersions ??= new Map()
-      const key = JSON.stringify([documentId, epoch, path])
       const writable = run.grant.fileAccess?.permission !== 'read-only' && !!run.authorizedTargets.get(documentId)?.some(t => t.kind === 'document')
-      const result = await services.office(services.session(session, access), call.name, { ...call.input as object, path }, {
+      const card = run.grant.projectOfficeCard
+      const own = card && (card.path === 'project:' + path || path === run.glxOfficeCopy)
+      if (card && (card.project?.documentId !== documentId || card.project.epoch !== epoch || (write && !own)))
+        throw new ToolError('office-selection', '仅能修改此编辑卡所属的工程原件。')
+      // A placement-only edit changes the original's path in the same commit.
+      // Keep later operations of this card on that copy, including a queued call using the old name.
+      const activePath = own && run.glxOfficeCopy || path
+      const key = JSON.stringify([documentId, epoch, own ? card.path : path])
+      const result = await services.office(services.session(session, { ...access, historyGroup: 'office:' + key }),
+        call.name, { ...call.input as object, path: activePath }, {
         writable, expectedVersion: write ? versions.get(key) : undefined,
+        card: own ? { ...card, fileVersion: versions.get(key) ?? card.fileVersion,
+          ...(run.glxOfficeCopy && { path: 'project:' + activePath, separateBlockId: undefined }) } : undefined,
         readImage: source => this.hostTools.readImageReference(runId, source),
       })
-      versions.set(key, result.data.binding.fileVersion)
+      if (write && own && card.separateBlockId && result.data.path !== activePath) run.glxOfficeCopy = result.data.path
+      // An inspection can see newer human input. Only this card's successful writes advance its binding.
+      versions.set(key, own && !write ? versions.get(key) ?? card.fileVersion : result.data.binding.fileVersion)
       const target = this.capture(runId, session.read(), { kind: 'document' }, writable)
       const inspection = result.data.inspection
       return { ...result, kind: 'read', data: { ...result.data, documentId, epoch, target, path: 'project:' + result.data.path,

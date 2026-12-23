@@ -9,6 +9,9 @@ import { elementCardKey, elementCards, keptCurrentText, useElementCard, type Ele
 import './elementCards.css'
 import { ExecutionTimeline } from '../ExecutionTimeline'
 import { ExecutionReplyContent } from '../ExecutionReplyContent'
+import { RegionDraft, type RegionDraftHandle } from '../attachments/RegionDraft'
+import { regionNumber } from '../attachments/regionDraftModel'
+import { regionSummary } from '../../../shared/workbench/visualRegion'
 
 const STATE_LABEL: Record<ElementCardEntryState, string> = {
   sending: '发送中…', queued: '排队中', running: '进行中…', completed: '已完成', partial: '部分完成', failed: '未完成', stopped: '已停止', cancelled: '已取消',
@@ -22,6 +25,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const setDraft = (value: string) => elementCards.setDraft(cardKey, value)
   const [conflict, setConflict] = useState<{ direction: 'undo' | 'redo'; submissionId: string; fields: readonly string[] } | null>(null)
   const input = useRef<HTMLTextAreaElement>(null), body = useRef<HTMLDivElement>(null)
+  const regionDraft = useRef<RegionDraftHandle>(null)
   const count = card?.entries.length ?? 0
   const follow = useRef(true)
   useEffect(() => { if (body.current && follow.current) body.current.scrollTop = body.current.scrollHeight }, [count, card?.projection.cursor, card?.entries])
@@ -46,7 +50,19 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   }
   const question = card.question, approval = card.approval, text = card.kind === 'text', office = card.kind === 'office', studio = card.kind === 'studio', temporary = card.kind !== 'element'
   const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
-  const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || temporary && (card.busy || Boolean(card.textLost))
+  const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
+  const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
+  const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || card.regionBusy || cannotSendImages ||
+    temporary && (card.busy || Boolean(card.textLost))
+  const insertNumber = (value: string) => {
+    const node = input.current
+    const start = node?.selectionStart ?? draft.length, end = node?.selectionEnd ?? start
+    setDraft(draft.slice(0, start) + value + draft.slice(end))
+    requestAnimationFrame(() => {
+      if (!node?.isConnected) return
+      node.focus({ preventScroll: true }); node.setSelectionRange(start + value.length, start + value.length)
+    })
+  }
   const undoTitle = card.undo ? `撤销 AI 对${card.undo.fields.join('、')}的修改` : card.undoUnavailable ?? '没有可撤销的 AI 修改'
   const redoTitle = card.redo ? `重做 AI 对${card.redo.fields.join('、')}的修改` : '没有可重做的 AI 修改'
   const process = { ...card.projection, items: card.projection.items.filter(item => {
@@ -89,6 +105,11 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       : <ol className="element-ai-card__log" aria-label="修改记录">
         {card.entries.map(entry => <li key={entry.submissionId} className="element-ai-card__entry" data-state={entry.state}>
           <p className="element-ai-card__request">{entry.text}</p>
+          {showRegions && entry.attachments?.map(ref => ref.region && <button key={ref.region.id ?? ref.attachmentId} type="button"
+            className="element-ai-card__region" title={regionSummary(ref.region)}
+            onClick={() => regionDraft.current?.reuse([ref], entry.submissionId)}>
+            再引用选区{ref.region.number && regionNumber(ref.region.number)} · {ref.region.pageName ?? regionSummary(ref.region)}
+          </button>)}
           <p className="element-ai-card__state">{keptCurrentText(card, entry) ? '已保留现句，建议未应用'
             : text && entry.state === 'completed' && entry.reply && entry.change?.state === 'none' ? '已回复，未修改选区'
             : text && entry.state === 'completed' && entry.change?.state === 'applied' ? '已应用修改'
@@ -117,12 +138,19 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     </div>}
     </div>
     <form className="element-ai-card__form" onSubmit={event => { event.preventDefault(); void send() }}>
+      {showRegions && <RegionDraft ref={regionDraft} owner={card.regionOwner} workspaceId={card.workspaceId ?? undefined}
+        label={'浮卡 · ' + card.label} attachments={card.attachments} text={draft} report={setError}
+        documents={elementCards.focusedDocuments} inputRef={input}
+        disabled={sending || card.closing || card.unconfirmed} canReceiveImage={card.canReceiveImage} canLocate={false}
+        allowMediaEdit={false} onFocusInput={() => input.current?.focus({ preventScroll: true })} onInsert={insertNumber}
+        onChange={(next, previous) => elementCards.updateRegions(cardKey, card.regionOwner, next, previous)}
+        onBusyChange={busy => elementCards.setRegionBusy(cardKey, card.regionOwner, busy)} />}
       <textarea ref={input} aria-label="AI 修改要求" value={draft} rows={2}
         placeholder={card.busy ? temporary ? '等 AI 改完再继续追问' : '可以继续提要求，会排在后面' : text ? '继续告诉 AI 怎么改' : '告诉 AI 怎么改'}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-          event.preventDefault(); void send()
+          event.preventDefault(); if (!sendDisabled) void send()
         }} />
       {!studio && <label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
         disabled={office && (!canRestrict || card.busy) || glx && (sending || card.unconfirmed)}

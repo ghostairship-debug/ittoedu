@@ -1,0 +1,163 @@
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { ChevronDown, Pin, PinOff, RefreshCw, X } from 'lucide-react'
+import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
+import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
+import { candidateSummary, regionSummary } from '../../../shared/workbench/visualRegion'
+import { VisualRegionButton, type VisualRegionHandle } from '../regions/VisualRegionButton'
+import { observeRegions, regionNumber, regionVersion, RegionDraftModel, type RegionDestination, type RegionValue } from './regionDraftModel'
+import './regionDraft.css'
+
+export interface RegionDraftHandle {
+  open(updateId?: string): void
+  close(): void
+  reuse(attachments: readonly InputAttachmentReference[], originMessage: string): void
+}
+interface RegionDraftProps extends RegionDestination {
+  documents: readonly ExecutionDocumentReference[]
+  active?: boolean
+  allowMediaEdit?: boolean
+  canLocate?: boolean
+  imageUnverified?: boolean
+  shortcut?: boolean
+  prefix?: ReactNode
+  onInsert(token: string): void
+  onBusyChange?(busy: boolean): void
+  onFocusInput?(): void
+  inputRef?: RefObject<HTMLTextAreaElement | null>
+}
+
+function Image({ value, full }: { value: RegionValue; full?: boolean }) {
+  const [src, setSrc] = useState('')
+  const { attachmentId, representationId } = value
+  useEffect(() => {
+    const api = window.desktopAPI?.attachments
+    if (!api) return
+    let live = true, url: string | undefined
+    const load = async () => {
+      if (!full && api.readThumbnail) return api.readThumbnail(attachmentId, representationId)
+      const read = await api.readRepresentation(attachmentId, representationId)
+      return { bytes: read.bytes, mediaType: read.representation.mediaType }
+    }
+    void load().then(({ bytes, mediaType }) => {
+      if (!live) return
+      url = URL.createObjectURL(new Blob([Uint8Array.from(bytes).buffer], { type: mediaType }))
+      setSrc(url)
+    }).catch(() => setSrc(''))
+    return () => { live = false; if (url) URL.revokeObjectURL(url) }
+  }, [full, attachmentId, representationId])
+  return src ? <img alt="选中画面" src={src} /> : full ? <span>当前无法预览图片</span> : null
+}
+
+function RegionPreview({ value, stale, model, close, update }: {
+  value: RegionValue; stale: boolean; model: RegionDraftModel; close(): void; update(): void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => { const el = dialog.current!; el.showModal(); return () => el.close() }, [])
+  const r = value.region
+  return createPortal(<dialog ref={dialog} className="region-draft__preview" aria-label="回看选区" onCancel={close}
+    onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    <header><strong>{regionNumber(r.number)} {r.pageName ?? r.file ?? '画面选区'}</strong>
+      <button type="button" onClick={close}>关闭</button></header>
+    <div><Image value={value} full /></div>
+    <small>{regionSummary(r)} · {new Date(r.capturedAt).toLocaleString()}</small>
+    {r.originMessage && <small title={r.originMessage}>从历史消息再次引用</small>}
+    {stale && <span>原画面已变化或暂不可用，仅作画面参考。</span>}
+    {r.candidates.map((item, index) => <div className="region-draft__candidate" key={index}>
+      <span>{item.text || candidateSummary(item)}</span>
+      <button type="button" disabled={model.props.disabled} onClick={() => model.exclude(r.id, index)}>排除</button>
+    </div>)}
+    <button type="button" disabled={model.props.disabled || model.props.canReceiveImage === false}
+      onClick={() => { close(); update() }}>在当前画面重新选取</button>
+  </dialog>, document.body)
+}
+
+export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(function RegionDraft(props, ref) {
+  const { owner, shortcut, documents, text, disabled, report, active = true, canReceiveImage = true } = props
+  const tool = useRef<VisualRegionHandle>(null)
+  const model = useMemo(() => new RegionDraftModel(props, () => tool.current?.close()), [owner, props.workspaceId])
+  const [preview, setPreview] = useState<string>()
+  const [notice, setNotice] = useState('')
+  model.sync(props)
+  useSyncExternalStore(observeRegions, regionVersion)
+  useLayoutEffect(() => active ? model.mount() : undefined, [model, active])
+  const slots = model.slots
+  const pending = !!model.pending.length
+  const visible = slots.find(item => item.id === preview)?.ref
+  const stale = (value: RegionValue) => !!value.region.originMessage || !documents.some(doc =>
+    doc.documentId === value.region.documentId && doc.revision === value.region.revision)
+  // A saved reference can be restored by switching conversations without a capture event.
+  const ids = slots.map(slot => slot.id + ':' + slot.number).join('|')
+  useLayoutEffect(() => { if (active) model.notify() }, [active, disabled, ids])
+  useLayoutEffect(() => { props.onBusyChange?.(pending) }, [pending, props.onBusyChange])
+  useLayoutEffect(() => { if (disabled) tool.current?.close() }, [disabled])
+  useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer) } }, [notice])
+  useImperativeHandle(ref, () => ({
+    open: id => tool.current?.open(id),
+    close: () => tool.current?.close(),
+    reuse: (refs, originMessage) => { model.reuse(refs, originMessage); props.onFocusInput?.() },
+  }), [model, props.onFocusInput])
+  if (!active) return null
+  const missing = model.missing
+  const locate = (mark: string) => {
+    const input = props.inputRef?.current
+    if (!input) return
+    const start = input.value.indexOf(mark, input.selectionEnd)
+    const offset = start < 0 ? input.value.indexOf(mark) : start
+    if (offset < 0) return
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(offset, offset + mark.length)
+  }
+  const peers = canReceiveImage && !disabled ? model.peers : []
+  const update = (id: string) => tool.current?.open(id)
+  return <>
+    <div className={(shortcut ? 'execution-assistant__plus ' : '') + 'region-draft__trigger'}>
+      {props.prefix}
+      {window.desktopAPI?.captureAuthoringObservation && <VisualRegionButton ref={tool} documents={documents}
+        shortcut={shortcut} draftKey={owner} allowMediaEdit={props.allowMediaEdit} disabled={!!disabled}
+        pinnedIds={slots.filter(slot => slot.pinned).map(slot => slot.id)}
+        canReceiveImage={canReceiveImage} canLocate={!!props.canLocate} imageUnverified={props.imageUnverified}
+        report={report} onCapture={request => { model.capture(request); props.onFocusInput?.() }}
+        onPin={id => model.pin(id)} onRemove={id => model.remove(id)} />}
+      {!!peers.length && <details className="region-draft__transfer">
+        <summary aria-label="移到这里" title="从其他输入区移到这里">移到这里<ChevronDown size={12} /></summary>
+        {peers.flatMap(other => other.slots.map(item => <button key={item.id} type="button" onClick={e => {
+          e.currentTarget.closest('details')?.removeAttribute('open')
+          const change = model.moveHere(other, item.id)
+          if (change) setNotice('已移入 ' + change)
+        }}>{other.props.label} · {regionNumber(item.number)} {item.ref?.region.pageName || (item.pending ? '收图中' : '选区')}</button>))}
+      </details>}
+    </div>
+    {(slots.length > 0 || missing.length > 0 || notice) && <div className="region-draft__bar" aria-label="本条画面选区">
+      {slots.map(({ id, number, ref: value, pinned, pending: loading }) => {
+        const r = value?.region
+        const token = regionNumber(number)
+        const page = r?.pageName || (r?.page !== undefined ? '第' + (r.page + 1) + '页' : r?.file)
+        const hit = r?.candidates.find(candidate => candidate.role === 'hit')
+        const label = [page, hit?.text || (hit && candidateSummary(hit))].filter(Boolean).join(' · ') || '画面选区'
+        return <div key={id} className="region-draft__chip" data-pinned={pinned}>
+          <button type="button" title={'插入编号 ' + token} disabled={disabled} onClick={() => props.onInsert(token)}>{token}</button>
+          <button type="button" className="region-draft__thumb" title={'回看 ' + token + ' ' + label} disabled={!value}
+            onClick={() => setPreview(id)}>
+            {value && <Image key={value.attachmentId} value={value} />}
+            <span>{loading ? '收图中…' : label}</span>
+          </button>
+          {value && stale(value) && <small>仅作画面参考</small>}
+          <button type="button" title={pinned ? '取消固定' : '固定引用'} aria-label={(pinned ? '取消固定 ' : '固定引用 ') + token}
+            aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>{pinned ? <Pin size={14} /> : <PinOff size={14} />}</button>
+          <button type="button" disabled={disabled || !canReceiveImage} title="更新截图" aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>
+          <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title="移除选区" onClick={() => {
+            model.remove(id); model.close()
+            if (text.includes(token)) locate(token)
+          }}><X size={14} /></button>
+        </div>
+      })}
+      {!!slots.length && <button type="button" disabled={disabled} onClick={() => { model.remove(); model.close() }}>清空选区</button>}
+      {!!slots.length && !canReceiveImage && <span role="alert">已保留选区，请切回可收图的助手发送。</span>}
+      {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
+        onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
+      {notice && <span>{notice}</span>}
+    </div>}
+    {visible && <RegionPreview model={model} value={visible} stale={stale(visible)} close={() => setPreview(undefined)} update={() => update(visible.region.id)} />}
+  </>
+})

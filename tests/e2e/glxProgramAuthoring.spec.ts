@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { closeM20, launchM20 } from './helpers/g20M20Harness'
+import { filesFixture, openFile, save, withFiles } from './helpers/glxDesktopFiles'
+import { docState, preview, writeCanvas } from './helpers/glxLiveCanvas'
 
 test.use({ video: 'off', trace: 'off' })
 
@@ -169,4 +171,81 @@ test('拖动按钮子图形后文字与命中区域一起移动，撤销、重�
     await page.locator('.glx-actions').getByTitle('撤销', { exact: true }).click()
     await expect(body.locator('.label')).toHaveText('月标')
   } finally { await closeM20(cold.app) }
+})
+
+test('仿真内部拖动只生成可撤回示意，外框移动改原件，试运行手势交给程序', async ({}, info) => {
+  const fixture = filesFixture(info), file = join(fixture.workspace, '仿真.glx')
+  const html = `<!doctype html><style>body{margin:0}canvas{display:block;position:absolute;left:160px;top:130px;background:#d3f6f4}</style>
+    <body><canvas id="simulation" width="520" height="310"></canvas><output>未运行</output>
+    <script>
+      const board=document.querySelector('canvas'), ctx=board.getContext('2d')
+      ctx.fillStyle='navy'; ctx.fillRect(220,120,80,70)
+      board.onpointerdown=()=>{board.onpointermove=()=>{document.querySelector('output').textContent='正在拖动'}}
+      board.onpointerup=()=>{board.onpointermove=null}
+    </script>`
+  await writeCanvas(file, [{ id: 'start', title: '仿真', source: html }])
+  await withFiles(fixture, async app => {
+    await openFile(app, file)
+    const { page } = app, frame = surface(page)
+    const center = () => content(frame, '#simulation')
+    const before = await center()
+    const drag = async (from: typeof before, dx = 110, dy = 55, running = false) => {
+      if (running) await expect.poll(async () => {
+        const point = await screen(frame, from)
+        await page.mouse.move(point.x - 2, point.y)
+        await page.mouse.move(point.x, point.y)
+        return frame.contentFrame().locator('#simulation').evaluate(element => element.matches(':hover'))
+      }).toBe(true)
+      const start = await screen(frame, from)
+      const end = await screen(frame, { x: from.x + dx, y: from.y + dy })
+      await page.mouse.move(start.x, start.y)
+      await page.mouse.down()
+      await page.mouse.move(end.x, end.y, { steps: 8 })
+      await page.mouse.up()
+    }
+    const clean = await docState(page, file)
+    await drag(before)
+    const instruction = page.getByRole('button', { name: '让 AI 移到这里' })
+    await expect(instruction).toBeVisible()
+    await expect(sheet(page).locator('.glx-program-arrow')).toBeVisible()
+    await page.getByRole('button', { name: '取消移动示意' }).click()
+    await expect(instruction).toHaveCount(0)
+    expect(await center()).toEqual(before)
+    expect(await docState(page, file)).toEqual(clean)
+    await drag(before, 0, -85)
+    await expect(instruction).toBeVisible()
+    const arrow = sheet(page).locator('.glx-program-arrow svg')
+    await expect(arrow).toHaveCSS('overflow', 'visible')
+    expect(await arrow.locator('g').evaluate(g => (g as SVGGElement).getCTM()!.b)).toBeLessThan(-.95)
+    await page.keyboard.press('Escape')
+    await expect(instruction).toHaveCount(0)
+    expect(await docState(page, file)).toEqual(clean)
+    await drag(before, -110, 0)
+    await expect(instruction).toBeVisible()
+    await expect(arrow).toHaveCSS('overflow', 'visible')
+    expect(await arrow.locator('g').evaluate(g => (g as SVGGElement).getCTM()!.a)).toBeLessThan(-.95)
+    await instruction.click()
+    const card = page.locator('.element-ai-card')
+    await expect(card).toBeVisible()
+    const label = await card.locator('strong[title]').first().getAttribute('title')
+    expect(label).toContain('start.html · canvas#simulation')
+    const points = [...label!.matchAll(/\((-?\d+), (-?\d+)\)/g)].map(m => [Number(m[1]), Number(m[2])])
+    expect(points).toHaveLength(2)
+    expect(Math.abs(points[1][0] - points[0][0] + 110)).toBeLessThan(4)
+    expect(Math.abs(points[1][1] - points[0][1])).toBeLessThan(3)
+    await card.getByRole('button', { name: /^(关闭|收起) AI 卡$/ }).click()
+    expect(await docState(page, file)).toEqual(clean)
+    await drag({ x: before.x - 257, y: before.y })
+    await expect.poll(async () => (await center()).x).toBeGreaterThan(before.x + 100)
+    await save(page)
+    await preview(page)
+    await drag(await center(), 110, 55, true)
+    await expect(frame.contentFrame().locator('output')).toHaveText('正在拖动')
+    await expect(instruction).toHaveCount(0)
+    await preview(page, false)
+    expect((await docState(page, file)).dirty).toBe(false)
+  })
+  const saved = modelToProjectData(await readGlxModel(file))
+  expect(saved.files['start.html']).toMatch(/translate:\s*1\d\d/)
+  expect(saved.files['start.html']).not.toContain('glx-program-arrow')
 })

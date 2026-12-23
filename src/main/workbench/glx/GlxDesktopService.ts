@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
+import { prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { editImageFile } from '../mediaFiles/imageFileEditing'
 import { glxImageChangeSchema } from '../../../shared/workbench/glxImageDisplay'
 import { prepareImageResource } from '../admittedImageResource'
 import { GlxError, isGlxV2 } from '../../../core/glx/container'
@@ -158,10 +160,19 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   if (input.type === 'image') {
     const { change } = input
     const image = change.kind === 'replace' ? await prepareImageResource(change, randomUUID) : undefined
+    let edited: Uint8Array | undefined
+    if (change.kind === 'pixels') {
+      const project = modelToProjectData(snapshot.model)
+      const block = project.canvas.blocks.find(item => item.id === input.blockId)
+      const original = block && project.files[block.path]
+      if (!(original instanceof Uint8Array)) throw new Error('当前位图原件已不存在。')
+      edited = (await editImageFile(original, change.operations)).bytes
+    }
     const operationId = randomUUID()
     const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId,
       requestDigest: documentDigest({ ...input, change: image?.meta ?? change }) }, ({ model, revision }) => {
       if (revision !== baseRevision) throw new Error('工程已更新，请重新选择图片。')
+      if (change.kind === 'pixels') return prepareGlxBitmap(model, input.pageId, input.blockId!, !!input.replaceShared, edited!, operationId)
       if (change.kind !== 'replace') {
         if (!input.blockId) throw new Error('请在当前页选择要调整的图片')
         return prepareGlxImageDisplay(model, { pageId: input.pageId, blockId: input.blockId }, change)

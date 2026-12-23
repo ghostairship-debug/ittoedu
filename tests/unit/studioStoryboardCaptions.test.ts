@@ -12,6 +12,18 @@ vi.mock('electron', () => ({ dialog: { showSaveDialog: saveDialog } }))
 import { writeBinaryExportFile } from '../../src/main/fileDialogs'
 
 const file = { name: '字幕.vtt', text: '\uFEFFWEBVTT\r\n\r\nA\r\n00:00.100 --> 00:00.800\r\nA &amp; B\r\n第二行\r\n\r\n00:00:00.500 --> 00:00:01.300\r\n跨镜\r\n' }
+it('edits one source cue without flattening multiline, identifier, positioning or ignored blocks', () => {
+  const source = file.text.replace('00:00.800', '00:00.800 align:start') + '\r\nNOTE 旁白\r\n\r\nbad --> range\r\n待改'
+  const track = readVtt(source)
+  expect(track.edit({ 1: '次镜' })).toBe(source.replace('跨镜', '次镜'))
+  expect(track.edit({ 0: 'A\nB' })).toBe(source.replace('A &amp; B\r\n第二行', 'A\r\nB'))
+  expect(track.edit({ 0: 'A\r\nB' })).toBe(source.replace('A &amp; B\r\n第二行', 'A\r\nB'))
+  expect(track.edit({ 0: 'A &amp; B\r\n第二行' })).toBe(source)
+  expect(() => track.edit({ 0: 'A\r\rB' })).toThrow('空行')
+  expect(track.edit({}, .1)).toContain('00:00:00.200 --> 00:00:00.900 align:start')
+  expect(() => track.edit({}, -.2)).toThrow('早于原片开始')
+})
+
 function project() {
   const value = emptyStory()
   const shot: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), name: '短片.webm', mime: 'video/webm',

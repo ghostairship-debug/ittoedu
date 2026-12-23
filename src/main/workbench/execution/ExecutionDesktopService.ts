@@ -18,6 +18,7 @@ import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbe
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import type { ModelChatMessage, ModelConnectionSnapshot, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
+import { isRegionLocation } from '../../../shared/workbench/visualRegion'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import { directHtmlRepresentation } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
@@ -976,7 +977,7 @@ export class ExecutionDesktopService {
   private async acceptSubmission(record: StoredExecutionSubmission, current: ConversationRecord): Promise<StoredExecutionSubmission> {
     if (record.advancementMode) await this.conversations.setAdvancementMode({ workspaceId: current.workspaceId, conversationId: current.conversationId, advancementMode: record.advancementMode })
     const conversation = await this.conversations.updateConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId, expectedRevision: current.revision,
-      patch: { inputDraft: '', inputAttachments: [], frozenContextRefs: this.refs(record.documents),
+      patch: { inputDraft: '', inputAttachments: [], frozenContextRefs: this.refs(record.documents.filter(ref => !isRegionLocation(ref))),
         title: current.title || record.text.slice(0, 30) || '附件会话', attachmentIds: [...new Set([...current.attachmentIds, ...record.attachmentIds])] } })
     return this.submissions.update(record.submissionId, { conversationRevision: conversation.revision, updatedAt: Date.now() })
   }

@@ -2,6 +2,21 @@ import type { HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
 import { glxBehaviorAt } from './glxBehavior'
 import { gestureView, writeGestureDraft, type GestureView } from './glxGestureDraft'
 import type { EditorHit } from './glxSourceEditing'
+import type { MotionChange, MotionFiles, MotionWrite } from '../../shared/html/v2/glxMotionTypes'
+
+export type MotionWorkspace = MotionFiles & {
+  revision: number
+  onWrite(changes: MotionChange[], revision: number): Promise<void>
+}
+
+export function commitMotion(next: MotionWrite, source: string, onSource: (source: string) => void | Promise<void>,
+  workspace?: MotionWorkspace) {
+  if (typeof next === 'string') return next === source ? undefined : onSource(next)
+  if (!workspace) throw new Error('请从当前工程的动画时间轴修改外部样式。')
+  const changes = next.filter(({ before, after }) => before !== after)
+  if (changes.some(({ path, before }) => workspace.files[path] !== before)) throw new Error('样式已变化，请重新选择此动画。')
+  if (changes.length) return workspace.onWrite(changes, workspace.revision)
+}
 
 export type MotionStart = 'click' | 'enter'
 export type MotionCopy = { start: MotionStart; copy(name: string): string }

@@ -1,17 +1,19 @@
 // @vitest-environment node
 import { build } from 'esbuild'
+import type { Page } from 'playwright'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
-import { createGlxPreview } from '../../../src/main/workbench/glx/GlxPreview'
+import { createGlxPreview, renderGlxSource } from '../../../src/main/workbench/glx/GlxPreview'
 import { glxPreviewResponse } from '../../../src/main/workbench/glx/GlxPreviewProtocol'
 import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
 import { glxOfficeSession } from '../../helpers/glxOfficeSession'
-import { programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { editorHit, programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { effectiveTextField } from '../../../src/renderer/glx/glxInlineTarget'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -244,6 +246,125 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
   } finally { await browser.close() }
 }, 30_000)
 
+function editorPicker(page: Page) {
+  const frame = page.frameLocator('iframe')
+  return async (selector: string, request: number, verify?: number) => {
+    const point = await frame.locator(selector).evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return { x: (rect.x + 7) / innerWidth, y: (rect.y + 7) / innerHeight }
+    })
+    return page.evaluate(message => new Promise(resolve => {
+      const target = document.querySelector('iframe')!.contentWindow!
+      function receive(event: MessageEvent) {
+        if (event.source !== target || event.data?.request !== message.request) return
+        window.removeEventListener('message', receive)
+        resolve(event.data)
+      }
+      window.addEventListener('message', receive)
+      target.postMessage(message, '*')
+    }), { type: 'glx.edit.activate', ...point, request, verify })
+  }
+}
+
+it('edits only the observed external record despite matching placeholders, unused templates and runtime sorting', async () => {
+  const html = '<!doctype html><body><h1 id="title">东门</h1><h2 id="empty"></h2><h3 id="derived">东门</h3>' +
+    '<h4 id="static">东门</h4><h5 id="changed">东门</h5><button>调序</button><script src="main.js"></script>' +
+    '<script src="patch.js"></script><script>function mutateInside(row,key){row[key]="东门"}</script>'
+  const js = `const items=[{id:'a',title:'东门'},{id:'b',title:'东门'}]
+    function unused(){document.querySelector('#title').textContent='东门'}
+    const overridden={name:'东门'}
+    overridden.name='东门'
+    document.querySelector('#changed').textContent=overridden.name
+    function show(){
+      const item=items.find(it=>it.id==='b')
+      document.getElementById('title').textContent=item.title
+      document.querySelector('#empty').innerText=item.title
+      document.querySelector('#derived').textContent=item.title.trim()
+    }
+    document.querySelector('button').onclick=()=>{ items.reverse(); show() }
+    show()
+    window.stations=items
+    window.redraw=show`
+  const patch = `window.updateItem=(mode)=>{
+    const row=window.stations.find(it=>it.id==='b')
+    const key='title', changes={title:'东门'}
+    switch(mode){
+      case 'dynamic': {
+        const fn=()=>{}
+        fn()
+        row[key]='东门'
+        break
+      }
+      case 'assign': Object.assign(row, changes); break
+      case 'reflect': Reflect.set(row,key,'东门'); break
+      case 'after': row[key]='东门'; return
+      case 'destructure': ({title:row.title}=changes); break
+      case 'array': [row.title]=['东门']; break
+      case 'define': Object.defineProperties(row,{title:{value:'东门'}}); break
+      case 'inline': window.mutateInside(row,key); break
+      case 'text': document.getElementById('title').firstChild.data='东门'; return
+      case 'other': window.stations.find(it=>it.id==='a').title='东门'; break
+    }
+    window.redraw()
+  }`
+  const app = await glxOfficeSession({ 'index.html': html, 'main.js': js, 'patch.js': patch })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(2500)
+    const project = app.snapshot()
+    const render = (editing = true) => renderGlxSource(project, 'index.html', {
+      renderOffice: async () => '', mediaUrl: () => '', editing,
+    })
+    const frame = page.frameLocator('iframe')
+    await page.route('https://editor.test/**', async route => {
+      const body = route.request().url().endsWith('/preview') ? await render()
+        : '<iframe width="650" height="460" sandbox="allow-scripts" src="/preview"></iframe>'
+      await route.fulfill({ body, contentType: 'text/html; charset=utf-8' })
+    })
+    async function display() {
+      await page.goto('https://editor.test/')
+      await frame.locator('#empty').waitFor()
+    }
+    const pick = editorPicker(page)
+    const resolve = (hit: EditorHit) => effectiveTextField('index.html', html, project.files, hit)
+    for (const mode of ['dynamic', 'assign', 'destructure', 'array', 'define', 'reflect', 'after', 'inline', 'text', 'other']) {
+      await display()
+      await frame.locator('#title').evaluate((_, mode) => Reflect.get(window, 'updateItem')(mode), mode)
+      const match = resolve(editorHit.parse(await pick('#title', 10)))
+      if (mode === 'other') expect(match.record).toContain('b')
+      else {
+        expect(match.field, mode).toBeUndefined()
+        expect(match.issue, mode).toMatch(/main\.js.*b.*title/)
+      }
+    }
+    await display()
+    const first = editorHit.parse(await pick('#title', 1))
+    expect(first.text).toBe('东门')
+    expect(resolve({ ...first, programWrite: undefined }).field).toBeUndefined()
+    await frame.locator('button').click()
+    expect(await pick('#title', 2, 1)).toMatchObject({ type: 'glx.edit.miss' })
+    const actual = editorHit.parse(await pick('#title', 3))
+    const verified = resolve(editorHit.parse(await pick('#title', 4, 3)))
+    expect(verified).toMatchObject({ path: 'main.js', key: 'title', record: expect.stringContaining('b') })
+    expect(programSourceAt('index.html', html, project.files, actual)).toEqual({
+      path: 'main.js', from: verified.field!.from, to: verified.field!.to,
+    })
+    expect(resolve(editorHit.parse(await pick('#empty', 5))).record).toBe(verified.record)
+    expect(resolve(editorHit.parse(await pick('#derived', 6))).issue).toContain('main.js · item.title.trim()')
+    expect(resolve(editorHit.parse(await pick('#changed', 9))).issue).toContain('main.js')
+    expect(resolve(editorHit.parse(await pick('#static', 7))).field?.replace('静态')).toBe(html.replace('id="static">东门', 'id="static">静态'))
+    project.files[verified.path] = verified.field!.replace('西门')
+    expect(project.files['main.js']).toBe(js.replace("id:'b',title:'东门'", 'id:\'b\',title:"西门"'))
+    expect(project.files['index.html']).toBe(html)
+    expect(resolve(first).field).toBeUndefined()
+    await display()
+    expect(await frame.locator('#title').textContent()).toBe('西门')
+    expect(resolve(editorHit.parse(await pick('#empty', 8))).field?.value).toBe('西门')
+    expect(await render(false)).not.toContain('__glxTextWriter')
+  } finally { await browser.close() }
+}, 20_000)
+
 it('locates a reordered, repeated TSX row in the actual imported data by its visible key', () => {
   const html = '<main id="people"></main><script type="module" src="./App.tsx"></script>'
   const app = 'import { people } from "./records.ts"; export function App(){ return <ul id="list">{people.map(item=>' +
@@ -258,7 +379,73 @@ it('locates a reordered, repeated TSX row in the actual imported data by its vis
   expect(locate(reordered)?.from).toBe(reordered.indexOf('"同名"'))
   expect(locate(data.replace('"a"', '"b"'))).toBeUndefined()
   expect(locate(data, app.replace('data-id={item.id}', 'data-id={item.name}'))).toBeUndefined()
+  for (const list of ['people.slice().sort((a,b)=>a.id.localeCompare(b.id))', '[...people].sort((a,b)=>b.id.localeCompare(a.id))'])
+    expect(locate(data, app.replace('people.map', list + '.map'))?.from).toBe(data.lastIndexOf('"同名"'))
+  expect(locate(data, app.replace('people.map', 'people.slice().sort((a,b)=>mutate(a,b)).map'))).toBeUndefined()
+  for (const alias of ['people.slice()', '[...people]']) {
+    const template = app.replace('export function', 'const copy=' + alias + '; copy[1].name="同名"; export function')
+    expect(locate(data, template)).toBeUndefined()
+  }
+  const native = { ...hit, path: hit.path.map(step => step.name === 'li' ? { ...step, id: 'b' } : step) }
+  expect(programSourceAt('src/index.html', html, {
+    'src/App.tsx': app.replace('data-id={item.id}', 'id={item.id}'), 'src/records.ts': data,
+  }, native)?.from).toBe(data.lastIndexOf('"同名"'))
 })
+
+it('commits the displayed nested React field by call site and record key after filtering and sorting', async () => {
+  const runtime = await build({ stdin: { contents: 'export { default as React } from "react"; export {createRoot} from "react-dom/client"',
+    resolveDir: process.cwd() }, format: 'esm', write: false, bundle: true, minify: true, platform: 'browser',
+    define: { 'process.env.NODE_ENV': '"production"' } })
+  const html = '<!doctype html><html><head></head><body><main><div><ul></ul><ul><li>同名</li><li>同名</li></ul></div></main>' +
+    '<script type="module" src="./Cards.tsx"></script></body></html>'
+  const cards = `import {React,createRoot} from './runtime.js'
+    import {people} from './records'
+    function Cards() { return <div>
+      <ul>{people.filter(p=>p.active).sort((a,b)=>a.rank-b.rank).map(row=>
+        <li key={row.id} id={row.id}><b>{row.group}</b><span><strong>{row.name}</strong></span></li>)}</ul>
+      <ul>{people.map(row=><li key={row.id}>{row.name}</li>)}</ul>
+    </div> }
+    createRoot(document.querySelector('main')).render(<Cards />)`
+  const data = 'export const people=[{id:"a",name:"同名",group:"同名",rank:2,active:true},' +
+    '{id:"b",name:"同名",group:"同名",rank:1,active:true},{id:"c",name:"同名",group:"同名",rank:0,active:false}]'
+  const app = await glxOfficeSession({ 'index.html': html, 'Cards.tsx': cards, 'records.ts': data,
+    'runtime.js': runtime.outputFiles[0].text })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage(), pick = editorPicker(page)
+    page.setDefaultTimeout(3500)
+    const project = app.snapshot()
+    let editing = true
+    await page.route('https://editor.test/**', async route => {
+      const body = route.request().url().endsWith('/preview') ? await renderGlxSource(project, 'index.html', {
+        editing, renderOffice: async () => '', mediaUrl: () => '',
+      }) : '<iframe width="640" height="460" sandbox="allow-scripts" src="/preview"></iframe>'
+      await route.fulfill({ body, contentType: 'text/html; charset=utf-8' })
+    })
+    await page.goto('https://editor.test/')
+    const f = page.frameLocator('iframe')
+    await f.locator('#b strong').waitFor()
+    expect(await f.locator('ul:first-child li').evaluateAll(nodes => nodes.map(n => n.id))).toEqual(['b', 'a'])
+    const select = async (selector: string, request: number) =>
+      effectiveTextField('index.html', html, project.files, editorHit.parse(await pick(selector, request)))
+    const selected = await select('#b strong', 1)
+    expect(selected).toMatchObject({ path: 'records.ts', record: 'id:"b"', key: 'name' })
+    expect((await select('ul:last-child li:nth-child(2)', 2)).field).toBeUndefined()
+    const next = selected.field!.replace('改第二条')
+    expect(next).toBe(data.replace('id:"b",name:"同名"', 'id:"b",name:"改第二条"'))
+    project.files[selected.path] = next
+    await app.session.commit(project, app.session.revision)
+    expect((await app.history('undo')).files['records.ts']).toBe(data)
+    expect((await app.history('redo')).files['records.ts']).toBe(next)
+    expect((await app.save()).files).toMatchObject({ 'index.html': html, 'Cards.tsx': cards, 'records.ts': next })
+    editing = false
+    await page.goto('https://editor.test/')
+    await f.locator('#b strong').waitFor()
+    expect(await f.locator('ul:first-child strong').allTextContents()).toEqual(['改第二条', '同名'])
+    expect(await f.locator('#b b').textContent()).toBe('同名')
+    expect(await f.locator('[data-guoling-jsx-site]').count()).toBe(0)
+  } finally { await browser.close() }
+}, 30_000)
 
 it('retains open source inputs across tabs and external updates, then applies files and entry together', async () => {
   const html = '<link rel="stylesheet" href="src/page.css"><p>欢迎</p><ul id="rows"></ul><script type="module" src="src/list.js"></script>'

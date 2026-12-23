@@ -3,6 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FormulaSources } from '../../../src/renderer/glx/GlxBindingsObservation'
+import type { Worksheet } from '../../../src/shared/workbench/xlsxProductivity'
 import { expect, it } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { publicReadings } from '../../../src/core/delivery/workbook'
@@ -35,6 +39,16 @@ const harness = `
   window.show = (project,selection)=>{seed=selection; sequence++; show(project)}
   window.findFixed = project => searchIndex(project, false, [], 0).entries.find(entry=>entry.binding?.mode==='publicCells')
 `
+
+it('keeps a visible blank formula and its precedent available, without showing hidden rows', () => {
+  const sheet = { name: '报名', cells: [{ cell: 'A1', value: 0 },
+    { cell: 'B2', display: '', formula: 'IF(A1=0,"",A1)' }] } as Worksheet
+  const render = () => renderToStaticMarkup(createElement(FormulaSources, { sheet, sheets: [sheet], address: 'B2' }))
+  expect(render()).toContain('公式 =IF(A1=0')
+  expect(render()).toContain('报名!A1')
+  sheet.hiddenRows = [2]
+  expect(render()).toBe('')
+})
 
 it('binds visible fields and previews an Excel range, open cells and a trial in the live project dialog', async () => {
   const [book, word, deck] = await Promise.all([
@@ -91,6 +105,12 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await label('目标原件').selectOption('note.docx')
     await address.fill('C1')
     await page.locator('.glx-bind-preview strong').filter({ hasText: /^41$/ }).waitFor()
+    const inputs = page.getByLabel('公式引用的单元格')
+    expect(await inputs.locator('button').allInnerTexts()).toEqual([expect.stringContaining('A1'), expect.stringContaining('B1')])
+    await inputs.locator('button').last().click()
+    expect(await page.evaluate(() => Reflect.get(window, 'located'))).toEqual({
+      path: 'data.xlsx', point: { x: 0, y: 0, sheet: '报名', cell: 'B1' },
+    })
     const box = page.locator('textarea')
     expect(await box.inputValue()).toBe('本场 40 人')
     // Drag across just the digits. Read-only caret keys and whether a double-

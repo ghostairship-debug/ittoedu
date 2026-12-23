@@ -11,9 +11,12 @@ import { launchTestChromium } from '../../helpers/launchTestChromium'
 const harness = `
   import { createRoot } from 'react-dom/client'
   import { GlxOfficeEditor } from './src/renderer/glx/GlxOfficeEditor'
+  import { GlxAiDocument } from './src/renderer/glx/useGlxAiFocus'
+  import { workbenchSelection } from './src/renderer/workbench/SelectionContextController'
   const root = createRoot(document.getElementById('root'))
+  window.currentReference = () => workbenchSelection.getGlxFocus('activity')
   window.show = (path, revision, point, bytes) => {
-    const render = () => root.render(<GlxOfficeEditor key={path} path={path} revision={revision} point={point} bytes={bytes}
+    const render = () => root.render(<GlxAiDocument.Provider value="activity"><GlxOfficeEditor key={path} path={path} revision={revision} point={point} bytes={bytes}
       onClose={() => root.render(null)} inspect={window.read} onSelectionChange={focus => window.focusTarget = focus}
       edit={async (...args) => {
         const updated = await window.write(...args)
@@ -21,7 +24,7 @@ const harness = `
         bytes = Uint8Array.from(updated.bytes)
         render()
         return updated
-      }} />)
+      }} /></GlxAiDocument.Provider>)
     window.externalChange = () => { revision++; render() }
     render()
   }
@@ -68,7 +71,9 @@ it('edits the double-clicked Excel cell, Word paragraph and PowerPoint shape in 
       const { data } = await executeGlxOffice(session, 'office.edit', input, { expectedRevision })
       return { ...data, bytes: [...bytes(data.path)] }
     })
-    await page.setContent('<!doctype html><meta charset="utf-8"><div id="root" style="width:1100px;height:680px"></div>')
+    await page.route('http://localhost/editor', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><meta charset="utf-8"><div id="root" style="width:1100px;height:680px"></div>' }))
+    await page.goto('http://localhost/editor')
     for (const file of bundle.outputFiles) {
       if (file.path.endsWith('.css')) await page.addStyleTag({ content: file.text })
       if (file.path.endsWith('.js')) await page.addScriptTag({ content: file.text })
@@ -87,6 +92,12 @@ it('edits the double-clicked Excel cell, Word paragraph and PowerPoint shape in 
     const formula = page.getByLabel('单元格内容或公式')
     expect(await formula.inputValue()).toBe('41')
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-cell') === 'B2')
+    const reference = () => page.evaluate(() => Reflect.get(window, 'currentReference')())
+    expect(await reference()).toMatchObject({ kind: 'cell', sourcePath: xlsx, sheet: '报名', range: 'B2' })
+    await page.getByLabel('报名!B3', { exact: true }).click({ modifiers: ['Shift'] })
+    await page.waitForFunction(() => Reflect.get(window, 'currentReference')()?.range === 'B2:B3')
+    expect(await reference()).toMatchObject({ kind: 'cell', sourcePath: xlsx, sheet: '报名', range: 'B2:B3' })
+    await page.getByLabel('报名!B2', { exact: true }).click()
     await formula.fill('43')
     await finish()
     expect(inspectOfficeContent(bytes(xlsx), 'xlsx')).toMatchObject({
@@ -95,11 +106,33 @@ it('edits the double-clicked Excel cell, Word paragraph and PowerPoint shape in 
     await show(docx, .1, 72 / 360)
     await page.getByRole('textbox', { name: '第 2 段' }).waitFor()
     expect(await page.evaluate(() => Reflect.get(window, 'focusTarget'))).toMatchObject({ paragraph: 1 })
+    expect(await reference()).toMatchObject({ kind: 'office', sourcePath: docx, range: '第 2 段' })
     await page.keyboard.press('End')
     await page.keyboard.insertText(' 43 人')
     await finish()
     expect(inspectOfficeContent(bytes(docx), 'docx')).toMatchObject({ paragraphs: [{ text: '活动简报' }, { text: '现场报名 43 人' }] })
     await show(pptx, 750 / 960, 455 / 540)
+    const canvas = page.getByTestId('pptx-edit-surface')
+    await canvas.waitFor()
+    await page.waitForFunction(() => Reflect.get(window, 'focusTarget')?.shapeIds?.length === 1)
+    const inspected = inspectOfficeContent(bytes(pptx), 'pptx')
+    if (inspected.format !== 'pptx') throw new Error('未读到演示文稿')
+    expect(await page.evaluate(() => Reflect.get(window, 'focusTarget'))).toMatchObject({
+      slide: 0, shapeId: inspected.slides[0].shapes.find(item => item.text === '现场入场')!.shapeId,
+    })
+    expect(await page.getByLabel('幻灯片文字').count()).toBe(0)
+    await page.waitForFunction(() => document.activeElement?.getAttribute('contenteditable') === 'true'
+      && window.getSelection()?.toString().trim() === '现场入场')
+    expect(await reference()).toMatchObject({ kind: 'office', sourcePath: pptx, range: expect.stringContaining('第 1 页 · 对象') })
+    await page.getByRole('button', { name: 'AI 修改', exact: true }).click()
+    expect(errors).toEqual([])
+    const card = page.getByRole('dialog', { name: /AI 修改/ })
+    await card.waitFor()
+    await page.keyboard.press('Escape')
+    await card.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '精细属性', exact: true }).click()
+    expect(await page.getByLabel('对象文字', { exact: true }).inputValue()).toBe('现场入场')
+    await page.getByRole('button', { name: '快速改字' }).click()
     const text = page.getByRole('textbox', { name: '幻灯片文字' })
     expect(await text.inputValue()).toBe('现场入场')
     await page.frameLocator('[title="原件幻灯片"]').locator('svg').first().waitFor()
@@ -111,6 +144,11 @@ it('edits the double-clicked Excel cell, Word paragraph and PowerPoint shape in 
     })
     expect(revision).toBe(6)
     await text.fill('待核对的人工输入')
+    await text.dispatchEvent('compositionstart')
+    await done.click()
+    expect(await text.inputValue()).toBe('待核对的人工输入')
+    expect(revision).toBe(6)
+    await text.dispatchEvent('compositionend')
     revision++
     await page.evaluate(() => Reflect.get(window, 'externalChange')())
     await done.click()

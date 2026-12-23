@@ -1,47 +1,69 @@
-.visual-region-dialog {
-  position: fixed;
-  inset: 0;
-  margin: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 16px);
-  box-shadow: var(--shadow-lg);
+/* Hide author overlays for the frame only. Keep the page, hover and keyboard focus intact. */
+.visual-region-capturing :is(.element-text-card, .element-ai-card, .element-card-result-highlight,
+  .selection-quick-bar, .glx-inline-outline, .glx-inline-resize, .glx-surface-selection,
+  .glx-surface-controls, .glx-surface-guides, .glx-surface-marquee, .visual-region-menu,
+  .visual-region-dialog, .execution-assistant__popup, .region-draft__preview, .image-edit-panel--floating),
+.visual-region-capturing .glx-surface-block[data-transparent-target]::after { opacity: 0 !important; }
+
+.visual-region-entry, .visual-region-menu, .visual-region-dialog {
+  font-size: 12px;
   color: var(--text-primary);
-  background: var(--panel-bg-elevated, var(--panel-bg));
-  width: fit-content;
-  min-width: min(510px, 94vw);
-  max-width: 96vw;
-  max-height: 98dvh;
-  box-sizing: border-box;
-  padding: 12px;
-  font-size: 13px;
+  --region-accent: var(--accent, #007f70);
 }
-.visual-region-dialog::backdrop { background: rgb(9 23 26 / 62%); }
-.visual-region-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
-.visual-region-tools, .visual-region-modes, .visual-region-commands, .visual-region-footer,
-.visual-region-dialog label, .visual-region-dialog button { display: flex; align-items: center; gap: 6px; }
-.visual-region-tools, .visual-region-footer { flex-wrap: wrap; }
-.visual-region-commands { margin-left: auto; }
-.visual-region-dialog button {
-  min-height: 32px; border: none; border-radius: var(--radius-sm, 6px);
-  padding: 6px 10px; background: transparent; color: var(--text-primary); cursor: pointer;
+.visual-region-entry {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border-radius: 8px;
 }
-.visual-region-dialog button:disabled { opacity: .45; cursor: default; }
+.visual-region-entry button, .visual-region-menu button, .visual-region-dialog button {
+  display: inline-flex; gap: 4px; align-items: center; justify-content: center;
+  border: none; border-radius: 6px; padding: 5px 7px; min-height: 30px;
+  background: transparent; color: inherit; white-space: nowrap; font: inherit; cursor: pointer;
+}
+.visual-region-entry .visual-region-trigger { padding-right: 3px; }
+.visual-region-entry button + button { padding-inline: 2px; }
+.visual-region-entry button:disabled, .visual-region-dialog button:disabled { opacity: .45; cursor: default; }
+.visual-region-entry button:enabled:hover, .visual-region-menu button:enabled:hover,
 .visual-region-dialog button:enabled:hover { background: var(--surface-muted); }
-.visual-region-dialog button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
-.visual-region-footer .visual-region-confirm { background: var(--accent); color: var(--on-accent, white); }
-.visual-region-footer .visual-region-confirm:enabled:hover { background: var(--accent-hover); }
-.visual-region-footer span { flex: 1; min-width: 110px; font-size: 12px; color: var(--text-secondary); }
-.visual-region-footer [role=alert] { color: var(--danger, #bd4740); overflow-wrap: anywhere; }
-.visual-region-dialog label { font-size: 12px; color: var(--text-secondary); padding-left: 5px; }
-.visual-region-dialog input[type=range] { width: 82px; accent-color: var(--accent); }
-.visual-region-dialog output { min-width: 3ch; }
-.visual-region-stage {
-  flex: none; position: relative; margin: auto; overflow: hidden; isolation: isolate; max-width: calc(96vw - 26px);
-  border-radius: var(--radius-sm, 6px); box-shadow: 0 0 0 1px var(--border-strong); user-select: none;
+.visual-region-entry button[aria-pressed=true], .visual-region-dialog button[aria-pressed=true],
+.visual-region-menu button[aria-checked=true] { color: var(--region-accent); background: var(--accent-soft); }
+.visual-region-tools, .visual-region-menu, .visual-region-actions {
+  box-sizing: border-box; border: 1px solid var(--border);
+  background: var(--panel-bg-elevated, var(--panel-bg)); padding: 4px;
+  box-shadow: var(--shadow-lg, 0 3px 15px #152b3830); border-radius: 10px;
 }
+.visual-region-menu {
+  position: fixed; display: grid; z-index: 1050; gap: 3px; width: min(196px, calc(100vw - 12px));
+}
+.visual-region-menu button { justify-content: flex-start; gap: 8px; }
+.visual-region-menu small { color: var(--text-secondary); padding: 5px 7px; font-size: 11px; }
+.visual-region-dialog {
+  position: fixed; z-index: 1000; box-sizing: border-box; isolation: isolate;
+  outline: 2px solid var(--region-accent); outline-offset: -2px;
+}
+.visual-region-stage { position: absolute; inset: 0; overflow: hidden; user-select: none; overscroll-behavior: contain; }
 .visual-region-stage img, .visual-region-stage svg { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .visual-region-stage svg { touch-action: none; cursor: crosshair; color: #00b99a; }
-.visual-region-footer .visual-region-edit { background: var(--violet-soft); color: var(--violet); }
+.visual-region-tools, .visual-region-actions {
+  position: absolute; display: flex; align-items: center; gap: 2px;
+  max-width: calc(100% - 8px); overflow-x: auto; scrollbar-width: thin;
+}
+.visual-region-tools { left: 50%; transform: translateX(-50%); }
+.visual-region-tools label { display: flex; align-items: center; gap: 5px; margin-inline: 4px; }
+.visual-region-tools input[type=range] { width: clamp(54px, 8vw, 90px); accent-color: var(--region-accent); margin: 0; }
+.visual-region-tools output { min-width: 3ch; }
+.visual-region-actions { width: max-content; }
+.visual-region-actions .visual-region-confirm { background: var(--region-accent); color: var(--on-accent, white); }
+.visual-region-actions .visual-region-confirm:enabled:hover { background: var(--accent-hover, #086e63); }
+.visual-region-actions .visual-region-edit { background: var(--violet-soft); color: var(--violet); }
+.visual-region-hint {
+  position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 28px);
+  pointer-events: none; padding: 4px 8px; border-radius: 6px; color: white;
+  background: rgb(9 23 26 / 78%); font-size: 12px;
+}
+.visual-region-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.visual-region-hint:has([role=alert]) { background: #a93036; }
 .media-region-ai { padding: 0; border: 0; border-radius: 8px; background: transparent; max-height: 94dvh; }
 .media-region-ai::backdrop { background: rgb(9 23 26 / 36%); }
 .media-region-ai .element-ai-card { width: min(390px, 90vw); max-height: 90dvh; }

@@ -101,6 +101,14 @@ export function insertTableFigure(analysis: HtmlSourceAnalysis, table: DataTable
   }
   const tableId = importedId && !node ? importedId : identify(node, 'table')
   const readingId = existingReadingId ?? ids.get(`${reading}:${value}`) ?? identify(cells?.[reading][value], 'value')
+  // Each plotted value can be picked independently, including after a row
+  // moves. Retain author ids and give unnamed cells a regular HTML id.
+  for (let row = headers; row < rows.length; row++) {
+    const key = `${row}:${value}`
+    if (row === reading || ids.has(key)) continue
+    const cell = cells?.[row][value]
+    if (cell?.attributes.id === undefined) ids.set(key, identify(cell, 'value'))
+  }
   const readerLabel = options.readerInputLabel?.trim()
   const address = (index: number) => cellName({ row: coordinates!.rows.at(index)!, column: coordinates!.columns.at(index)! })
   const trialOrigin = readerLabel && series && coordinates

@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { queryElementLink, querySlideNotes } from '@web-ppt/edit-core'
@@ -28,7 +29,10 @@ const harness = `
     if (type === 'preview') return 'about:blank'
     return window.office(action, input, baseRevision)
   } }
-  const api = { read: window.read, dispatch: window.dispatch, saveWithDialog: window.save, subscribe: () => () => {} }
+  const api = { read: window.read, dispatch: window.dispatch, saveWithDialog: window.save, subscribe: listener => {
+    window.notify = async () => listener({ type: 'changed', snapshot: await window.read() })
+    return () => { delete window.notify }
+  } }
   createRoot(document.querySelector('main')).render(<GlxWorkspace api={api} documentId={window.documentId}
     active onDirtyChange={() => {}} />)
 `
@@ -63,7 +67,10 @@ it('distinguishes a PPT title and table sharing an ID across quick edits, canvas
   const { model } = createCourseFromPptx(bytes, '活动.pptx', { width: 1280, height: 720 })
   const bundle = await build({ stdin: { contents: harness, loader: 'tsx', resolveDir: process.cwd() },
     bundle: true, platform: 'browser', write: false, outdir: 'in-memory', jsx: 'automatic', logLevel: 'silent',
-    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl' } })
+    plugins: [{ name: 'workspace-url', setup(builder) {
+      builder.onLoad({ filter: /pdf\.worker\.min\.mjs$/ }, async args => ({ contents: await readFile(args.path), loader: 'dataurl' }))
+    } }],
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' } })
   const browser = await launchTestChromium()
   const dir = await mkdtemp(join(tmpdir(), 'glx-pptx-'))
   const file = join(dir, '活动.glx')
@@ -100,6 +107,8 @@ it('distinguishes a PPT title and table sharing an ID across quick edits, canvas
     await block.waitFor()
     const box = (await block.boundingBox())!
     await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height * .2)
+    await page.getByTestId('pptx-edit-surface').waitFor()
+    await page.getByRole('button', { name: '快速改字' }).click()
     await page.getByLabel('幻灯片文字').fill('进入活动')
     await page.getByLabel('文字对象').selectOption({ index: 2 })
     await page.getByLabel('表格单元格').selectOption('1,1')
@@ -110,6 +119,30 @@ it('distinguishes a PPT title and table sharing an ID across quick edits, canvas
     const canvas = page.locator('.pptx-editor')
     await canvas.getByText(/已选 1 个对象/).waitFor()
     expect(session.read().undoDepth).toBe(1)
+    // Keep the presentation open while the agent edits a different shape in the project draft.
+    const runId = randomUUID()
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }],
+      fileAccess: { permission: 'workspace', workspaceRoot: dir } })
+    try {
+      const source = 'project:' + path
+      const current = inspectOfficeContent(project.snapshot().files[path] as Uint8Array, 'pptx')
+      if (current.format !== 'pptx') throw new Error('演示文稿丢失')
+      const shapeId = current.slides[0].shapes.find(shape => shape.text === '局部正文1')!.shapeId
+      expect(await host.tools.execute(runId, randomUUID(), { name: 'office.inspect', input: { path: source } }))
+        .toMatchObject({ kind: 'read' })
+      expect(await host.tools.execute(runId, randomUUID(), { name: 'office.edit', input: { path: source,
+        content: { format: 'pptx', edits: [{ slide: 0, shapeId, text: '更新的正文' }] } } }))
+        .toMatchObject({ kind: 'read', data: { applied: true } })
+      await page.evaluate(() => Reflect.get(window, 'notify')())
+      const surface = canvas.getByTestId('pptx-edit-surface')
+      const displayed = async () => (await surface.locator('[data-edit-id]').allTextContents()).join('')
+      await expect.poll(displayed, { timeout: 6500 }).toContain('更新的正文')
+      await canvas.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect.poll(displayed, { timeout: 6500 }).toContain('局部正文1')
+      expect(await displayed()).toContain('进入活动')
+      expect(session.read()).toMatchObject({ dirty: true, undoDepth: 1, redoDepth: 1 })
+      checkSlide(project.snapshot().files[path] as Uint8Array)
+    } finally { await host.tools.stop(runId) }
     await canvas.getByRole('button', { name: '精细属性' }).click()
     expect(await canvas.getByLabel('第 2 行第 2 列').inputValue()).toBe('两份中的一份')
     await page.getByRole('button', { name: '快速改字' }).click()

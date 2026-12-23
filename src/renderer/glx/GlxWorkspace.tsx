@@ -21,6 +21,8 @@ import { GlxDeliveryDialog } from './GlxDeliveryDialog'
 import { GlxInspector, type GlxInspectorHandle } from './GlxInspector'
 import { GlxImageEditor } from './GlxImageEditor'
 import { GlxOfficeEditor } from './GlxOfficeEditor'
+import { GlxBitmapEditor } from './GlxBitmapEditor'
+import { GlxMediaClip } from './GlxMediaClip'
 import { GlxPageRail } from './GlxPageRail'
 import { GlxSurface, type GlxSurfaceProps } from './GlxSurface'
 import { useGlxTrial } from './useGlxTrial'
@@ -31,6 +33,7 @@ import type { FlowEdge } from './glxFlowSource'
 import { GlxReachability } from './GlxReachability'
 import { GlxAiDocument } from './useGlxAiFocus'
 import { publicReadings } from './GlxBindingsObservation'
+import { bindingAtPoint } from './GlxBindingsHtml'
 import { GlxBindingsDialog, type GlxBindingSeed } from './GlxBindingsDialog'
 import { GlxSourceEditor } from './GlxSourceEditor'
 import { GlxLiveFrame } from './GlxLiveFrame'
@@ -180,6 +183,19 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       (old.snapshot.sequence ?? old.snapshot.revision) > (snapshot.sequence ?? snapshot.revision))) return
     const project = old && snapshot.revision === old.snapshot.revision ? old.project : modelToProjectData(snapshot.model)
     latest.current = { snapshot, project }
+    // Editing a shared original for just this placement and undoing it both
+    // rebind the placement. Never keep the inspector pointed at the other copy.
+    if (old && old.project !== project) setFocus(current => {
+      if (!current?.blockId || current.textSource) return current
+      const before = old.project.canvas.blocks.find(item => item.id === current.blockId)
+      if (before?.path !== current.path) return current
+      const block = project.canvas.blocks.find(item => item.id === current.blockId)
+      if (!block || block.path === current.path) return current
+      if (/\.(pptx|docx|xlsx)$/i.test(current.path) && /\.(pptx|docx|xlsx)$/i.test(block.path) ||
+          isGlxImage(current.path) && isGlxImage(block.path) || isGlxMedia(old.project, current.path) && isGlxMedia(project, block.path))
+        return { ...current, path: block.path }
+      return current
+    })
     show(latest.current)
     for (const listener of listeners.current) listener()
   }, [documentId])
@@ -427,7 +443,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
   }, [active, suspended, dialog, search, preview, map, history, drain, focus, imageBlock, pages, page, onPage, pauseRun, report])
-  const trial = useGlxTrial({ root, active: active && !suspended && preview, revision: snapshot?.revision,
+  const trial = useGlxTrial({ root, paused: !!paused && paused.pageId === pageId, active: active && !suspended && preview, revision: snapshot?.revision,
     project, pageId, stateId, cameraId, onPage, camera, scene, report, setPreviewRun })
 
   const presenter = useGlxPresenter({ project, root, preview, paused: !!paused, runKey: previewRun, pageId, cameraId, stateId, onPage, camera, scene,
@@ -447,13 +463,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const inline = useGlxInline({
     active: active && !preview && !map && !focus && !suspended && !search && !dialog && !imageBlock, project, pageId,
     revision: snapshot?.revision, readOnly: snapshot?.humanEditingBlocked, onDirtyChange: inlineDirty,
+    onBindings: seed => openBindings({ ...seed, pageId }),
     onCommit: async (path, source, revision) => {
       const before = project?.files[path]
       await commitSource(path, source, revision)
       if (typeof before === 'string' && pageId && before !== source && /style\s*=|<style\b/i.test(source))
         setLastStyle({ path, before, after: source, pageId, blockId: picked?.blockId })
     },
-    onAsk: item => ask(item.blockId ? [item.blockId] : [], item.hit.text?.trim().slice(0, 90) || (item.hit.imageIndex !== undefined ? `${item.path} · 图片 ${item.hit.imageIndex + 1}` : item.path),
+    onAsk: item => ask(item.blockId ? [item.blockId] : [], item.hint || item.hit.text?.trim().slice(0, 90) || (item.hit.imageIndex !== undefined ? `${item.path} · 图片 ${item.hit.imageIndex + 1}` : item.path),
       root.current?.querySelector<HTMLElement>('.glx-inline-outline')?.getBoundingClientRect()),
     onBehavior: (item, mode) => { setBehaviorMode(mode); setPicked({ ...item, hit: { ...item.hit } }); select(item.blockId ? [item.blockId] : []) },
     onSelectWhole: item => { setPicked(undefined); select(item.blockId ? [item.blockId] : []) },
@@ -549,11 +566,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const candidates = matches.filter(b => ids.includes(b.id))
     const block = placementId !== undefined ? matches.find(b => b.id === placementId)
       : candidates.length === 1 ? candidates[0] : matches.length === 1 ? matches[0] : undefined
-    if (isGlxImage(path) && Object.hasOwn(project.files, path) && matches.length) {
-      if (!block) { setError('请在画布上双击要编辑的图片。'); return }
+    if ((isGlxImage(path) || isGlxMedia(project, path)) && matches.length) {
+      if (!block) { setError('请在画布上双击要编辑的原件。'); return }
+      if (block.locked || block.hidden || preview) return
       setError('')
       select([block.id])
-      setImageId(block.id)
+      if (isGlxMedia(project, path) || project.files[path] instanceof Uint8Array && /\.(?:png|jpe?g|webp|avif)$/i.test(path))
+        setFocus({ path, blockId: block.id, ownerPageId: from.id })
+      else setImageId(block.id)
       return
     }
     if (typeof project.files[path] !== 'string' && !/\.(xlsx|docx|pptx)$/i.test(path)) {
@@ -682,6 +702,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const find = workbench?.openSearch ?? (() => openGlxSearch())
   const next = pages[index + 1], previous = pages[index - 1]
   const file = focus && (focus.textSource && typeof project.files[focus.path] !== 'string' ? '' : project.files[focus.path])
+  const deepBlock = focus?.blockId ? project.canvas.blocks.find(b => b.id === focus.blockId && b.path === focus.path) : undefined
+  const originalControls = { onClose: closeEditor, onDirtyChange: setEditing, onSave: () => save(),
+    canUndo: snapshot.undoDepth > 0, canRedo: snapshot.redoDepth > 0,
+    onUndo: () => history('undo', true), onRedo: () => history('redo', true) }
   return <GlxAiDocument.Provider value={active && !suspended ? documentId : undefined}>
   <div className="glx-workspace" data-flow={!!map} ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
     data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
@@ -712,8 +736,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button className="glx-condense" disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
         <button className="glx-condense" disabled={blocked} title="导入网页为新页" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
         <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
-        <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => openBindings(hit?.hit.text && !hit.hit.list && hit.hit.path.at(-1)?.id
-          ? { targetPath: hit.path, targetField: hit.hit.path.at(-1)!.id, pageId, blockId: hit.blockId } : undefined)}><Link2 />数据联动</button>
+        <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => {
+          const seed = hit && bindingAtPoint(project, hit.path, hit.hit)
+          openBindings(seed && { ...seed, pageId, blockId: hit?.blockId })
+        }}><Link2 />数据联动</button>
         <button disabled={blocked} title="取出工程、对照修改和合回" onClick={() => openExternal(host.path)}>来源与外改</button>
         {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
           <button onClick={() => setExample({ style: lastStyle, id: lastStyle.blockId })}>示范样式</button>}
@@ -753,7 +779,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button disabled={blocked} title="修改工程显示标题" onClick={() => afterInputs(() => setRename(true))}>{project.manifest.title}</button>
         <span aria-hidden>›</span>
         <strong>{index + 1}　{page.title}</strong>
+        {pausedPage?.id === page.id && trial.unmanaged && <span className="glx-trial-feedback" role="status"
+          title="自定义程序可能仍在运行，使用 AI 选区可引用这一帧">部分程序仍可能运行</span>}
         <span className="glx-spacer" />
+        {ids.length === 1 && !hit && isGlxImage(host.path) && <button disabled={blocked}
+          onClick={() => afterInputs(() => setImageId(ids[0]))} title="换图、裁切与调整图框">图片外观</button>}
         {ids.length === 0 && !hit && <button onClick={() => ask([], page.title)} title="以本页打开独立 AI 浮卡">问本页</button>}
         <GlxReachability project={project} pageId={pageId} trail={trial.trail} onLocate={locateRoute} onTry={tryFrom} />
         <button title="检查原件与引用" onClick={() => afterInputs(() => setSearch('check'))}>检查文件</button>
@@ -782,6 +812,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         })}
         </GlxMediaShelf>
         {showBehavior && <div className="glx-behavior-host"><GlxBehaviorEditor ref={behaviorEditor} onDirtyChange={behaviorDirty} key={JSON.stringify([pageId, placementId, host.path])}
+          motionFiles={{ path: host.path, files: project.files, revision: snapshot.revision, onWrite: async (changes, revision) => {
+            await writeSources(changes, revision)
+            if (hit && latest.current) setPicked({ ...hit, revision: latest.current.snapshot.revision })
+          } }}
           getFrame={() => activeHolder()?.querySelector<HTMLIFrameElement>(':scope > .glx-surface-original iframe.glx-frame')}
           gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
             onRelocate: next => {
@@ -923,7 +957,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       }} inspect={inspect} edit={edit} onClose={() => { setDialog(undefined); setBindingSeed(undefined) }} />}
     {focus && <section className="glx-deep" role="region" aria-label="原件编辑"
       style={snapshot.humanEditingBlocked ? { display: 'none' } : undefined}>
-      {typeof file === 'string' ? <Source key={focus.path} ref={handle => { editor.current = handle }} frame={{...scope, pageId: focus.ownerPageId ?? pageId, path: focus.path, blockId: focus.blockId}}
+      {deepBlock && isGlxMedia(project, focus.path)
+        ? <GlxMediaClip key={deepBlock.id} ref={editor} blockId={deepBlock.id} project={project}
+          pageId={focus.ownerPageId ?? pageId} scope={scope} active={active && !suspended && !snapshot.humanEditingBlocked && !dialog}
+          onWrite={writeSources} {...originalControls} />
+        : deepBlock && isGlxImage(focus.path) && file instanceof Uint8Array
+        ? <GlxBitmapEditor key={deepBlock.id} ref={editor} block={deepBlock} bytes={file} project={project}
+          revision={snapshot.revision} onChange={images.change} {...originalControls}
+          onPlacement={() => { closeEditor(); setImageId(deepBlock.id) }} />
+        : typeof file === 'string' ? <Source key={focus.path} ref={handle => { editor.current = handle }} frame={{...scope, pageId: focus.ownerPageId ?? pageId, path: focus.path, blockId: focus.blockId}}
         project={project} onExternal={openExternal}
         onCommitSources={async (change, expectedRevision) => receive(await track(glx({ ...change, ...scope, baseRevision: expectedRevision })))}
         thumbnail={page.thumbnail}
@@ -944,8 +986,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         }}
         onCommit={async (source, expectedRevision) => receive(await track(glx({ type: 'source', ...scope, baseRevision: expectedRevision, path: focus.path, source })))} />
         : <GlxOfficeEditor ref={editor} key={JSON.stringify([focus.path, focus.point?.sheet, focus.point?.page, focus.point?.cell, focus.point?.shapeId, focus.point?.paragraph, focus.blockId])} bytes={file} path={focus.path} point={focus.point}
-          revision={snapshot.revision} inspect={inspect} edit={edit} onClose={closeEditor} onDirtyChange={setEditing}
-          placement={project.canvas.blocks.find(b => b.id === focus.blockId)}
+          revision={snapshot.revision} inspect={inspect} edit={edit} {...originalControls}
+          placement={deepBlock}
           project={project} pageId={focus.ownerPageId ?? pageId} stateId={stateId} onBindings={openBindings}
           onPlace={async (operations, ids, expectedRevision) => {
             receive(await track(glx({ type: 'project', ...scope, baseRevision: expectedRevision, operations })))
@@ -953,8 +995,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
             select(ids)
             closeEditor()
           }}
-          onSave={() => save()} draftDirty={snapshot.dirty} active={active}
-          canUndo={snapshot.undoDepth > 0} canRedo={snapshot.redoDepth > 0} onUndo={() => history('undo', true)} onRedo={() => history('redo', true)} />}
+          draftDirty={snapshot.dirty} active={active} />}
     </section>}
   </div>
   </GlxAiDocument.Provider>

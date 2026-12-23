@@ -14,6 +14,12 @@
   pointer-events: none;
   background: rgb(11 150 133 / 5%);
 }
+.glx-inline-outline.glx-program-arrow {
+  background: transparent;
+  color: #5946cb;
+  outline: none;
+}
+.glx-program-arrow svg { display: block; overflow: visible; }
 .glx-inline-outline[data-moving=true] {
   background: rgb(11 150 133 / 14%);
   outline-style: dashed;

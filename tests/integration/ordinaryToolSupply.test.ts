@@ -383,6 +383,8 @@ it('patches the current untitled web page from the human revision without needin
     result: { result: { status: 'applied', documentId } } })
   expect(follow.messages.at(-1)?.content).toBe(updated)
   expect(bodies).toHaveLength(4)
+  expect(JSON.stringify(bodies[0].messages)).toContain('效果相当')
+  expect(JSON.stringify(bodies[2].messages)).not.toContain('效果相当')
   expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
   expect(bodies[2].messages.some(message => String(message.content).includes(human))).toBe(true)
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])

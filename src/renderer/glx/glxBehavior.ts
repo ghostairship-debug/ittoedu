@@ -1,10 +1,11 @@
-import { parse, type AnyNode } from 'acorn'
+import { parse } from 'acorn'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
 import { readerCall } from '../../shared/html/glxBehaviorOutlets'
-import { property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
+import { eventSites } from '../../core/v2/glxEventSource'
 import { mapCssEdit } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
+import type { MotionFiles, MotionWrite } from '../../shared/html/v2/glxMotionTypes'
 import { glxGestureId, readGlxGestures } from '../../shared/html/v2/glxGesture'
 import { elementAt, type EditorHit } from './glxSourceEditing'
 import { editSequence, motionRule, motionSequence, type Accent, type AccentEdit, type Sequence } from './glxBehaviorMotion'
@@ -83,18 +84,18 @@ function pulseAt(code: string) {
   if (name && action && (code === pulseHandler(name, action) || code === pulseHandler(name, action, true))) return { name, action }
 }
 
-function durationAt(source: string, name: string, hit: EditorHit) {
+function durationAt(source: string, name: string, hit: EditorHit, files?: MotionFiles) {
   // The shorthand literal only identifies our pristine template. A later
   // longhand or inline override must be read and edited by the same cascade
   // as the timeline. A shared track is isolated before writing.
   try {
-    const tracks = glxMotionTracks(source, hit, true).filter(t => t.kind === 'animation' && t.name === name)
+    const tracks = glxMotionTracks(source, hit, true, files).filter(t => t.kind === 'animation' && t.name === name)
     const track = tracks.length === 1 ? tracks[0] : tracks.find(t => t.path.length === hit.path.length &&
       t.path.every((step, i) => step.index === hit.path[i].index && step.name === hit.path[i].name))
     if (track?.duration === undefined) return
     const span = mapCssEdit(source, { kind: 'css', selector: '.' + name, property: 'animation', part: 'duration' })
     const literal = span.status === 'mapped' ? span.value : track.duration + 's'
-    return { seconds: track.duration, literal, shared: track.shared, write(value: number) {
+    return { seconds: track.duration, literal, shared: track.shared, external: !!(track.stylesheet || track.frameStylesheet), write(value: number) {
       return track.write({ duration: value })
     } }
   } catch { /* The source editor remains available for unresolved CSS. */ }
@@ -106,41 +107,15 @@ function navigation(node: HtmlSourceNode) {
     !!a.href && a.href !== '#'
 }
 
-// A program may already own this exact button even when the start tag has
-// no onclick attribute. Recognize simple direct assignments and listeners
-// without executing the program or inferring what its callbacks do.
+// An analytics listener by itself does not own the navigation. Check the
+// same actual effects used by the flow map and the local gesture inspector.
 function scriptOwnsClick(source: string, path: HtmlSourceNode[], all: HtmlSourceNode[]) {
   if (!/\.\s*(?:addEventListener|onclick)\b/.test(source)) return false
-  const ast = syntax(scripts(source).inputs.filter(input => !input.attribute))
-  const refs = new Set<AnyNode>()
-  const selected = (value: AnyNode) => {
-    if (value.type === 'Identifier') {
-      const declaration = ast.bindingAt(value, value.name)
-      return declaration ? refs.has(declaration) : path.some(n => n.attributes.id === value.name)
-    }
-    if (value.type !== 'CallExpression' || value.callee.type !== 'MemberExpression') return false
-    const fn = value.callee
-    if (fn.object.type !== 'Identifier' || fn.object.name !== 'document') return false
-    const method = property(fn.property, fn.computed), key = string(value.arguments[0])
-    if (!key) return false
-    if (method === 'getElementById') return path.some(n => n.attributes.id === key)
-    if (method !== 'querySelector') return false
-    const first = all.find(n => n.kind === 'element' && (n.name === key || n.attributes.id && '#' + n.attributes.id === key ||
-      n.attributes.class?.split(/\s+/).some(c => '.' + c === key)))
-    return !!first && path.includes(first)
-  }
-  for (const n of ast.nodes) {
-    if (n.type === 'VariableDeclarator' && n.init && selected(n.init)) refs.add(n.id)
-    if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' &&
-      property(n.left.property, n.left.computed) === 'onclick' && selected(n.left.object)) return true
-    if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' &&
-      property(n.callee.property, n.callee.computed) === 'addEventListener' &&
-      string(n.arguments[0]) === 'click' && selected(n.callee.object)) return true
-  }
-  return false
+  const nodes = all.filter(n => n.kind === 'element')
+  return eventSites(source, nodes).some(s => !s.inline && s.event === 'click' && path.includes(nodes[s.slot]))
 }
 
-type BehaviorTarget = {
+type BehaviorTarget<Result = MotionWrite> = {
   label: string
   issue?: string
   outlet?: string
@@ -150,7 +125,7 @@ type BehaviorTarget = {
   brush?(copy: (name: string) => string): string
   emphasis?: {
     name: string
-    duration?: ReturnType<typeof durationAt>
+    duration?: Omit<NonNullable<ReturnType<typeof durationAt>>, 'write'> & { write(value: number): Result }
     steps?: Sequence
     copy?(name: string): string
     edit?(operation: AccentEdit, accent: Accent, beat: number): string
@@ -160,7 +135,9 @@ type BehaviorTarget = {
 
 /** The original DOM element owns the click. Don't put a second navigation
  * on the image inside an existing button, or on an ancestor with an action. */
-export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | undefined {
+export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget<string> | undefined
+export function glxBehaviorAt(source: string, hit: EditorHit, files: MotionFiles | undefined): BehaviorTarget | undefined
+export function glxBehaviorAt(source: string, hit: EditorHit, files?: MotionFiles): BehaviorTarget | undefined {
   const tree = inspectHtmlSource(source)
   const item = elementAt(tree, hit.path, hit.imageIndex)
   if (!item || ['html', 'body'].includes(item.name)) return
@@ -188,8 +165,8 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
     a.href && a.href !== '#' || (action && !direct && !(pulse && action === jump)) ||
     (direct && 'data-jump' in a) || flattenHtmlSourceNodes(target.children).some(navigation) ||
     scriptOwnsClick(source, path, all)) {
-    return { label, issue: '已有链接或程序动作，请在源码中编辑。',
-      emphasis: pulse && { name: pulse.name, duration: durationAt(source, pulse.name, targetHit) } }
+    return { label, issue: '已有链接或程序动作，可在手势与条件中查看，或打开源码。',
+      emphasis: pulse && { name: pulse.name, duration: durationAt(source, pulse.name, targetHit, files) } }
   }
   const change = (patch: Record<string, string | null>) => {
     const result = applyHtmlSourceEdit(source, { type: 'attributes', target: address, patch })
@@ -219,7 +196,7 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
     return changed.slice(0, at) + style + changed.slice(at)
   }
   if (pulse) {
-    const duration = durationAt(source, pulse.name, targetHit)
+    const duration = durationAt(source, pulse.name, targetHit, files)
     const steps = motionSequence(tree.rules, pulse.name)
     result.emphasis = { name: pulse.name, duration, remove() {
       const code = change({ onclick: pulse.action === jump ? null : pulse.action })
@@ -231,7 +208,7 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
     } }
     // Never overwrite a manually edited or shared keyframe declaration when
     // only the timing or the destination still has an unambiguous source.
-    if (steps && duration) {
+    if (steps && duration && !duration.external) {
       const style = pulseStyle(pulse.name, duration.literal, steps)
       const refs = source.replace(style, '').match(new RegExp('\\b' + pulse.name + '\\b', 'g'))
       if (source.includes(style) && refs?.length === 1) {

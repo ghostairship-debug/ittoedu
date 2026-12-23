@@ -1,4 +1,5 @@
 import type { ProjectData } from '../v2/guolingProject'
+import { mediaClock } from '../../shared/html/v2/glxMediaClock'
 import { escapeHtml } from './html'
 
 type Block = ProjectData['canvas']['blocks'][number]
@@ -21,44 +22,15 @@ export function renderMedia(tag: 'audio' | 'video', url: string, block: Block | 
 // Use the same player in the sandboxed preview and the offline reader. A timer
 // between timeupdate events keeps short cuts responsive at any playback rate.
 export const clipPlayback = `
+  {
+  ${mediaClock}
   for (const media of document.querySelectorAll('audio,video')) {
     if (media.dataset.volume !== undefined) media.volume = Number(media.dataset.volume)
     if (media.dataset.rate !== undefined)
       media.defaultPlaybackRate = media.playbackRate = Number(media.dataset.rate)
     if (media.dataset.clipStart == null) continue
-    const start = Number(media.dataset.clipStart)
-    const end = Number(media.dataset.clipEnd ?? Infinity)
-    let timer
-    function sync(event) {
-      clearTimeout(timer)
-      if (!media.readyState) return
-      const stop = Math.min(end, media.duration)
-      if (stop <= start) {
-        media.pause()
-        media.replaceWith('入点超出原片时长（' + media.duration.toFixed(2) + ' 秒），请调整裁剪。')
-        return
-      }
-      const now = media.currentTime
-      if (now < start - 0.000001 || (event?.type === 'play' && now >= stop - 0.000001)) {
-        media.currentTime = start
-        return
-      }
-      if (now >= stop) {
-        if (media.loop && !media.paused && !media.seeking) {
-          media.currentTime = start
-          return
-        }
-        media.pause()
-        if (now > stop + 0.000001) media.currentTime = stop
-        return
-      }
-      if (!media.paused && !media.seeking && media.readyState >= 3 && media.playbackRate > 0 && end < media.duration) {
-        timer = setTimeout(sync, Math.max(5, (stop - now) * 1000 / media.playbackRate))
-      }
-    }
-    for (const name of ['loadedmetadata','durationchange','play','playing','pause','timeupdate','seeking','seeked','ratechange'])
-      media.addEventListener(name, sync)
-    sync()
+    watchClip(media)
+  }
   }
   // Standalone reader only. The desktop preview receives an explicit play
   // grant from its host. Observe final visibility after cross-page moves.

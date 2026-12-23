@@ -2,11 +2,13 @@ import { selectAll } from 'css-select'
 import { parse } from 'parse5'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { escapeHtmlAttribute } from '../htmlSourceEscaping'
-import { parseHtmlStartTag } from '../htmlSourceScanner'
+import { parseHtmlStartTag, scanHtmlSource } from '../htmlSourceScanner'
 import { glxGestureId, readGlxGestures, writeGlxGesture, type GlxAction, type GlxGesture } from './glxGesture'
 import { cssCascade, cssName, defaults, fieldKeys, type Cascade, type Element, type Family, type Key } from './glxMotionCss'
 import { duplicateDefinition, frameChanges, type Definition } from './glxMotionKeyframes'
 import { revise, validateTiming, type GlxMotionTrack, type MotionHit, type MotionTiming, type Replacement } from './glxMotionTypes'
+import type { MotionFiles, MotionSheet, ProjectMotionTrack } from './glxMotionTypes'
+import { writeMotion } from './glxMotionSheets'
 import { apiMotions } from './glxMotionWaapi'
 import { motionCurve } from './glxMotionCurve'
 
@@ -53,34 +55,45 @@ type TrackSource = {
   timing: MotionTiming
 }
 
+// Resolve the write target once for both the source caption and the editor.
+function timingOrigin({ row, index, count, el }: TrackSource, key: Key) {
+  const declaration = row[key] ?? row.name!
+  const token = row[key]?.parts[index % declaration.parts.length].token
+  const variable = token?.variable
+  const owner = variable && !variable.shared && (!variable.inline || variable.inline === el) &&
+    declaration.parts.length >= count ? variable : declaration
+  return { declaration, token, owner }
+}
+
 function timingChanges(source: string, track: TrackSource, patch: MotionTiming & { name?: string }, isolate: boolean) {
   const { el, family, row, index, count } = track
   const edits: Replacement[] = [], inline: Replacement[] = []
-  const append = new Map<number, string[]>()
+  const append = new Map<string, { end: number; declarations: string[]; sheet?: MotionSheet }>()
   const keys = (Object.keys(patch) as Key[]).sort((a, b) => Number(a === 'delay') - Number(b === 'delay'))
   if (keys.includes('delay') && !row.duration?.parts[index % row.duration.parts.length]?.token && !keys.includes('duration')
     && row.delay?.order === row.duration?.order && row.delay && !row.delay.parts[index % row.delay.parts.length]?.token)
     keys.unshift('duration')
   for (const key of keys) {
-    const declaration = row[key] ?? row.name!
-    const part = row[key]?.parts[index % declaration.parts.length]
-    const value = literal(key, patch[key] ?? 0, part?.token?.literal)
+    const { declaration, token, owner } = timingOrigin(track, key)
+    const value = literal(key, patch[key] ?? 0, token?.variable?.literal ?? token?.literal)
     const local = isolate || !!declaration.inline
     const changes = local ? inline : edits
-    if (!isolate && part?.token && declaration.parts.length >= count) {
-      changes.push({ ...part.token, value })
+    if (!isolate && token && declaration.parts.length >= count) {
+      const { from, to } = 'parts' in owner ? token : owner
+      const target = owner.inline ? inline : edits
+      target.push({ from, to, value, sheet: owner.sheet })
       continue
     }
     // A missing shorthand token has its own insertion point. Multiple name
     // slots may instead cycle a shorter longhand list; expand only that field.
     const name = row.name!.parts[index].token
-    if (!isolate && !part?.token && name && row[key]?.order === row.name!.order && count === 1 &&
+    if (!isolate && !token && name && row[key]?.order === row.name!.order && count === 1 &&
       !(key === 'delay' && row.duration?.order !== declaration.order)) {
       const at = Math.max(name.to, ...Object.values(row).filter(d => d.order === declaration.order)
         .map(d => d.parts[index]?.token?.to ?? 0))
-      const last = changes.find(e => e.from === at && e.from === e.to)
+      const last = changes.find(e => e.sheet === declaration.sheet && e.from === at && e.from === e.to)
       if (last) last.value += ' ' + value
-      else changes.push({ from: at, to: at, value: ' ' + value })
+      else changes.push({ from: at, to: at, value: ' ' + value, sheet: declaration.sheet })
       continue
     }
     const list = Array.from({ length: count }, (_, i) => {
@@ -92,17 +105,19 @@ function timingChanges(source: string, track: TrackSource, patch: MotionTiming &
       throw new Error('同一列表中的其他轨道由表达式控制，请在源码中编辑。')
     })
     const end = local ? -1 : declaration.end
-    const additions = append.get(end) ?? []
-    additions.push(cssName(family, key) + ': ' + list.join(', ') + (declaration.important ? ' !important' : '') + ';')
-    append.set(end, additions)
+    const sheet = local ? undefined : declaration.sheet
+    const ref = JSON.stringify([sheet?.path, end])
+    const additions = append.get(ref) ?? { end, sheet, declarations: [] as string[] }
+    additions.declarations.push(cssName(family, key) + ': ' + list.join(', ') + (declaration.important ? ' !important' : '') + ';')
+    append.set(ref, additions)
   }
   const style = el.attribs.style ?? ''
-  for (const [end, declarations] of append) {
+  for (const { end, declarations, sheet } of append.values()) {
     const at = end === -1 ? style.length : end
-    const text = end === -1 ? style : source.slice(0, end)
+    const text = end === -1 ? style : (sheet?.source ?? source).slice(0, end)
     const separator = !text || /[;{]\s*$/.test(text) ? ' ' : '; '
     const changes = end === -1 ? inline : edits
-    changes.push({ from: at, to: at, value: separator + declarations.join(' ') })
+    changes.push({ from: at, to: at, value: separator + declarations.join(' '), sheet })
   }
   if (inline.length) edits.push(attribute(source, el, 'style', revise(style, inline)))
   return edits
@@ -116,7 +131,7 @@ function copyStyle(source: string, track: TrackSource, to: string, timing: Motio
     throw new Error('动效含有程序参数，请在源码中复制。')
   const rule = '.' + to + ' { animation: ' + [to, duration + 's', easing, delay + 's',
     literal('iterations', iterations!), direction, fill].join(' ') + ';' + (path ? ' offset-path: ' + path + ';' : '') + ' }'
-  return rule + '\n' + duplicateDefinition(source, track.definition, to, frames)
+  return rule + '\n' + duplicateDefinition(track.definition.sheet?.source ?? source, track.definition, to, frames)
 }
 
 // Named effects generated by the simple editor use the same class and
@@ -126,14 +141,22 @@ function isolateEffect(source: string, t: TrackSource, frames: Replacement[], pa
   const def = t.definition!
   let i = 1
   const base = t.trigger && !t.trigger.gesture ? 'pulseAction' : t.name + 'Copy'
-  while (source.includes(base + i)) i++
+  while (source.includes(base + i) || def.sheet?.source.includes(base + i)) i++
   const name = base + i
+  const insert = (css: string) => {
+    if (!def.sheet) return { from: def.to, to: def.to, value: '\n' + css }
+    const boundary = scanHtmlSource(source).tokens.find(token =>
+      token.kind === 'end-tag' && ['head', 'body', 'html'].includes(token.name!) ||
+      token.kind === 'start-tag' && token.name === 'body')
+    const at = boundary?.span.start ?? source.length
+    return { from: at, to: at, value: '\n<style>' + css + '</style>' }
+  }
   if (!t.trigger) {
-    const css = duplicateDefinition(source, def, name, frames)
-    return revise(source, [...timingChanges(source, t, { name }, true), { from: def.to, to: def.to, value: '\n' + css }])
+    const css = duplicateDefinition(def.sheet?.source ?? source, def, name, frames)
+    return revise(source, [...timingChanges(source, t, { name }, true), insert(css)])
   }
   const css = copyStyle(source, t, name, { ...t.timing, ...patch }, frames, path)
-  const style = { from: def.to, to: def.to, value: '\n' + css }
+  const style = insert(css)
   const { gesture, action } = t.trigger
   if (gesture) {
     const branches = gesture.branches.map(branch => ({ ...branch,
@@ -153,8 +176,10 @@ function label(el: Element) {
     || (a.id ? '#' + a.id : el.name)
 }
 
-export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers = false): GlxMotionTrack[] {
-  if (!/\b(?:animation|transition|animate)\b/i.test(source)) return []
+export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers?: boolean): GlxMotionTrack[]
+export function glxMotionTracks(source: string, hit: MotionHit | undefined, includeOthers: boolean, files: MotionFiles | undefined): ProjectMotionTrack[]
+export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers = false, files?: MotionFiles): ProjectMotionTrack[] {
+  if (!/\b(?:animation|transition|animate)\b/i.test(source) && !(files && /<link\b|@import/i.test(source))) return []
   const doc = parse(source, { treeAdapter: adapter, sourceCodeLocationInfo: true })
   const all = selectAll<DOM['node'], Element>('*', doc)
   const images = all.filter(el => el.name === 'img')
@@ -170,7 +195,19 @@ export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers =
     return { path, imageIndex, selected, label: label(el), selector: el.attribs.id ? '#' + el.attribs.id : el.name }
   }
 
-  const { motion, definitions, activated } = cssCascade(source, doc, all, hit?.motion?.media)
+  // Only the selected, structurally identified path is observed in the held
+  // frame. Replay its current class names for selector matching, not the click.
+  if (hit?.motion) {
+    let parent: DOM['document'] | Element = doc
+    for (const step of hit.path) {
+      const el: DOM['childNode'] = parent.children.filter(n => 'attribs' in n)[step.index]
+      if (!el || !('attribs' in el) || el.name !== step.name || (el.attribs.id ?? '') !== step.id) break
+      if (step.className) el.attribs.class = step.className
+      else delete el.attribs.class
+      parent = el
+    }
+  }
+  const { motion, definitions, activated } = cssCascade(source, doc, all, hit?.motion?.media, files)
   const sources: TrackSource[] = []
   function collect(el: Element, family: Family, row: Cascade[Family], trigger?: TrackSource['trigger'], only?: string) {
     if (!row.name && family === 'transition' && row.duration)
@@ -233,7 +270,7 @@ export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers =
       users.get(d.order)!.add(el)
     }
   }
-  const results: GlxMotionTrack[] = []
+  const results: ProjectMotionTrack[] = []
   for (const track of sources) {
     const { family, el, name, definition, timing, row, index, trigger } = track
     const item = address(el)
@@ -247,8 +284,8 @@ export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers =
         /^(?:Copy\d+)+$/.test(name.slice(observed.length))
       if (observed !== name && !isolated) continue
     }
-    const shared = Math.max(definition && references.get(definition) || 1, ...Object.values(row)
-      .map(d => !d.inline && users.get(d.order)?.size || 1))
+    const shared = Math.max(definition && references.get(definition) || 1, definition?.sheet?.references ?? 1,
+      ...Object.values(row).map(d => Math.max(!d.inline && users.get(d.order)?.size || 1, d.sheet?.references ?? 1)))
     const group = trigger?.group ?? (family === 'animation' ? '进入页面' : '样式变化 · ' + item.label)
     const owner = item.path.map(step => step.index).join('.')
     const groupKey = trigger?.groupKey ?? (trigger ? 'click:' + owner : family === 'animation' ? 'enter' : 'transition:' + owner)
@@ -265,33 +302,37 @@ export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers =
         if (!Number.isFinite(seconds) || seconds < 0) throw new Error('请输入有效的媒体秒点。')
         return writeGlxGesture(source, { ...rule, trigger: { ...rule.trigger, seconds } }, rule)
       } } : undefined
+    const frameSource = definition?.sheet?.source ?? source
     const writeFrames = (changes: Replacement[], scope: 'one' | 'all') =>
-      scope === 'one' && shared > 1 ? isolateEffect(source, track, changes) : revise(source, changes)
-    const curve = definition?.editable ? motionCurve(source, definition, row.curve, writeFrames, (d, scope) => {
+      scope === 'one' && shared > 1 ? isolateEffect(source, track, changes)
+        : writeMotion(source, files, changes.map(edit => ({ ...edit, sheet: definition?.sheet })))
+    const curve = definition?.editable ? motionCurve(frameSource, definition, row.curve, writeFrames, (d, scope) => {
       const decl = row.curve!, token = decl.parts[0].token!
       const value = 'path("' + d + '")'
       const local = el.attribs.style ?? ''
-      if (scope === 'one' && !decl.inline && (users.get(decl.order)?.size ?? 0) > 1) {
+      if (scope === 'one' && !decl.inline && Math.max(users.get(decl.order)?.size ?? 0, decl.sheet?.references ?? 1) > 1) {
         if (trigger) return isolateEffect(source, track, [], undefined, value)
         const css = local + (local && !local.trim().endsWith(';') ? '; ' : '') + 'offset-path: ' + value +
           (decl.important ? ' !important' : '') + ';'
         return revise(source, [attribute(source, el, 'style', css)])
       }
-      const edit = { ...token, value }
-      return decl.inline ? revise(source, [attribute(source, el, 'style', revise(local, [edit]))]) : revise(source, [edit])
+      const edit = { ...token, value, sheet: decl.sheet }
+      return decl.inline ? revise(source, [attribute(source, el, 'style', revise(local, [edit]))]) : writeMotion(source, files, [edit])
     }) : undefined
+    const stylesheet = timingOrigin(track, 'duration').owner.sheet?.path
     results.push({ ...item, id, name, kind: family, group, groupKey, cue, shared, selector: row.name!.selector, ...timing,
+      stylesheet, frameStylesheet: definition?.sheet?.path,
       frames: definition?.stops.map(({ percent, values }) => ({ percent, values })) ?? [],
       editableFrames: !!definition?.editable, curve, brushStart,
       write(patch, scope = 'one') {
         validateTiming(patch, timing)
         const isolate = scope === 'one' && shared > 1
         if (isolate && trigger) return isolateEffect(source, track, [], patch)
-        return revise(source, timingChanges(source, track, patch, isolate))
+        return writeMotion(source, files, timingChanges(source, track, patch, isolate))
       },
       editFrame(change, scope = 'one') {
         if (!definition) throw new Error('未找到可定位的关键帧定义。')
-        return writeFrames(frameChanges(source, definition, change), scope)
+        return writeFrames(frameChanges(frameSource, definition, change), scope)
       },
       copy: definition && Object.keys(timing).length === 6
         ? to => '<style>\n' + copyStyle(source, track, to, timing) + '\n</style>' : undefined,

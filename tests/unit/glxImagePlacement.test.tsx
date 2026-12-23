@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, within } from '@testing-li
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { renderGlxImage } from '../../src/shared/workbench/glxImageDisplay'
+import { bitmapPlacement } from '../../src/renderer/documentFiles/media/bitmapPlacement'
 import { useGlxImageDrop } from '../../src/renderer/glx/useGlxImageDrop'
 import { acceptsImages, dragImageChoice, readImageTransfer } from '../../src/renderer/glx/glxImageTransfer'
 import { WORKSPACE_IMAGE_DRAG_TYPE, WORKSPACE_MEDIA_DRAG_TYPE } from '../../src/renderer/lessonWorkspace/workspaceMediaDrag'
@@ -52,6 +53,65 @@ it('changes one cropped placement, undoes it and explicitly rebinds only unlocke
   const image = JSDOM.fragment(renderGlxImage('photo.png', two)).querySelector('img')!
   expect(image.alt).toBe(cropped.image!.alt)
   expect(image.style.objectPosition).toBe('0% 100%')
+})
+
+it('projects a visible mask to source pixels and commits the bitmap and placement as a single GLX edit', async () => {
+  const path = 'files/photo.png'
+  const first = { ...placement, path, outlets: [{ id: 'go', pageId: 'start' }],
+    image: { fit: 'stretch', rotation: 90, flipX: true, crop: { left: .25, right: 0, top: .125, bottom: .125 } } }
+  const other = { ...placement, path, id: 'other', image: { fit: 'cover' } }
+  const size = { width: 160, height: 160 }
+  const source = await sharp({ create: { ...size, channels: 4, background: { r: 88, g: 88, b: 88, alpha: .5 } } }).png().toBuffer()
+  const h = await glxOfficeSession({ [path]: Uint8Array.from(source),
+    '.guoling/canvas.json': JSON.stringify({ blocks: [first, other], cameras: [], states: [] }) })
+  const before = h.snapshot().canvas.blocks
+  const view = bitmapPlacement(before[0], size)
+  const center = view.toImage({ x: .25, y: .75 })
+  expect(center.x).toBeCloseTo(110 / size.width)
+  expect(center.y).toBeCloseTo(70 / size.height)
+  const rectangles = view.unproject([{ x: .2, y: .7, width: .1, height: .1 }])
+  const edit = (replaceShared: boolean) => operateGlx(h.host, undefined!, {
+    type: 'image', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, pageId: 'start',
+    blockId: 'first', replaceShared, change: { kind: 'pixels', operations: [
+      { type: 'image.adjust', rectangles, brightness: 1.25, contrast: 1, saturation: 1, hue: 0 },
+    ] },
+  })
+  await edit(false)
+  const [changed, untouched] = h.snapshot().canvas.blocks
+  expect(changed.path).not.toBe(path)
+  expect(changed).toEqual({ ...before[0], path: changed.path })
+  expect(untouched).toEqual(before[1])
+  expect((await h.history('undo')).files[changed.path]).toBeUndefined()
+  expect(h.snapshot().canvas.blocks).toEqual(before)
+  await h.history('redo')
+  const saved = await h.save()
+  const raw = (file: string) => sharp(saved.files[file] as Uint8Array).ensureAlpha().raw().toBuffer()
+  const [pixels, pristine] = await Promise.all([raw(changed.path), raw(path)])
+  const at = (x: number, y: number) => 4 * (x + y * size.width)
+  expect(pixels[at(110, 70)]).toBeGreaterThan(pristine[at(110, 70)])
+  expect(pixels[at(110, 70) + 3]).toBe(pristine[at(110, 70) + 3])
+  for (const [x, y] of [[103, 70], [110, 76], [40, 120]]) expect(pixels[at(x, y)]).toBe(pristine[at(x, y)])
+  await h.history('undo')
+  await edit(true)
+  expect(h.snapshot().canvas.blocks).toEqual(before)
+  const shared = await sharp(h.bytes(path)).ensureAlpha().raw().toBuffer()
+  expect(shared[at(110, 70)]).toBe(pixels[at(110, 70)])
+})
+
+it('leaves an animated original intact when a pixel edit is requested', async () => {
+  const path = 'files/two-frames.gif'
+  const gif = await sharp(Buffer.from([255, 0, 0, 0, 255, 0]), {
+    raw: { width: 1, height: 2, pageHeight: 1, channels: 3 },
+  }).gif().toBuffer()
+  const h = await glxOfficeSession({ [path]: Uint8Array.from(gif),
+    '.guoling/canvas.json': JSON.stringify({ blocks: [{ ...placement, path }], cameras: [], states: [] }) })
+  const baseRevision = h.session.revision
+  await expect(operateGlx(h.host, undefined!, {
+    type: 'image', documentId: h.documentId, epoch: h.epoch, baseRevision, pageId: 'start', blockId: 'first',
+    change: { kind: 'pixels', operations: [{ type: 'image.rotate', degrees: 90 }] },
+  })).rejects.toThrow('多帧')
+  expect(h.session.revision).toBe(baseRevision)
+  expect((await sharp(h.bytes(path), { animated: true }).metadata()).pages).toBe(2)
 })
 
 it('drops at the scaled pointer, offers to replace on an image, and leaves input paste alone', async () => {

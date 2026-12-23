@@ -498,6 +498,43 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
   return visible
 }
 
+/** Direct scalar properties only. The observed object identity selects a
+ * declaration. An inherited, derived or workbook value has no such range. */
+export function textRecordDeclarations(ast: Syntax, keys?: Set<string>) {
+  const records: { node: AnyNode; id: string; fields: Map<string, { span: Span; value: string | number }> }[] = []
+  for (const group of programDataDeclarations(ast)) {
+    for (const [index, row] of group.model.rows.entries()) {
+      const node = group.nodes[index]
+      if (node.type !== 'ObjectExpression' || row.id.startsWith('@')) continue
+      const fields = new Map<string, { span: Span; value: string | number }>()
+      for (const field of row.fields) {
+        const span = group.values[index].get(field.key)
+        if (span && (!keys || keys.has(field.key)) && !field.source && !field.reading && typeof field.value !== 'boolean')
+          fields.set(field.key, { span, value: field.value })
+      }
+      if (fields.size) records.push({ node, id: group.model.name + ' · ' + row.id, fields })
+    }
+  }
+  for (const node of ast.nodes) {
+    if (node.type !== 'ObjectExpression' || ast.parent(node)?.type !== 'VariableDeclarator') continue
+    const owner = declaration(node, ast)
+    if (!owner) continue
+    const seen = new Set<string>(), fields = new Map<string, { span: Span; value: string | number }>()
+    for (const item of node.properties) {
+      const key = item.type === 'Property' && property(item.key, item.computed)
+      if (!key || seen.has(key)) { fields.clear(); break }
+      seen.add(key)
+      const value = scalar(item.value)
+      if ((!keys || keys.has(key)) && !candidateKey(key) && (typeof value === 'string' || typeof value === 'number')) {
+        const offset = ast.script(node).offset
+        fields.set(key, { value, span: { start: offset + item.value.start, end: offset + item.value.end } })
+      }
+    }
+    if (fields.size) records.push({ node, id: owner.name, fields })
+  }
+  return records
+}
+
 export function inspectProgramDataRows(html: string, pageName?: string, kind: 'html' | 'module' = 'html'): ProgramDataRows[] {
   return inspect(html, pageName, kind).map(group => group.model)
 }

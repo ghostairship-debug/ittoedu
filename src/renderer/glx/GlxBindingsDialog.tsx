@@ -4,14 +4,14 @@ import { ArrowRight, Calculator, Link2, Plus, Sheet, Trash2, X } from 'lucide-re
 import { nanoid } from 'nanoid'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
-import { textTarget } from '../../core/v2/guolingLinkageTargets'
+import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
 import { displayCell, readCell } from '../../shared/workbench/officeCellValue'
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
-import { GlxBindingsObservation } from './GlxBindingsObservation'
+import { FormulaSources, GlxBindingsObservation } from './GlxBindingsObservation'
 import { htmlReadingFields, stageReading, type GlxTargetField } from './GlxBindingsHtml'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { useGlxAiFocus } from './useGlxAiFocus'
@@ -88,14 +88,11 @@ function addresses(sheet: Worksheet, text: string) {
 
 function fields(path: string, source: ProjectData['files'][string] | undefined): GlxTargetField[] {
   if (typeof source !== 'string') return []
-  if (/\.json$/i.test(path)) {
-    try {
-      const values = JSON.parse(source.replace(/^\uFEFF/, ''))
-      return Object.entries(values).flatMap(([key, v]) =>
-        typeof v === 'string' || typeof v === 'number' ? [{ key, value: String(v), numeric: typeof v === 'number' }] : [])
-    } catch { return [] }
-  }
-  return htmlReadingFields(source, /\.svg$/i.test(path))
+  const text = /\.(?:html?|svg)$/i.test(path) ? htmlReadingFields(source, /\.svg$/i.test(path)) : []
+  try {
+    return text.concat(recordReadings(path, source).map(({ key, current }) =>
+      ({ key, value: String(current), numeric: typeof current === 'number' })))
+  } catch { return text }
 }
 
 function useProjection(inspect: Props['inspect'], project: ProjectData, path: string, word?: string) {
@@ -167,7 +164,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const sources = all.filter(path => book(path) || canUseWord && /\.docx$/i.test(path))
   const [path, setPath] = useState(link?.from.path ?? open?.path ?? trial?.path ?? seed?.sourcePath ?? sources.find(book) ?? sources[0] ?? '')
   const word = /\.docx$/i.test(path)
-  const targets = all.filter(p => word ? /\.pptx$/i.test(p) : /\.(?:docx|pptx|html?|svg|json)$/i.test(p))
+  const targets = all.filter(p => word ? /\.pptx$/i.test(p) : /\.(?:docx|pptx|html?|svg|json|[cm]?js)$/i.test(p))
   const [destination, setDestination] = useState(link?.to.path ?? seed?.targetPath ?? targets.find(office) ?? targets[0] ?? '')
   const to = mode === 'links' ? targets.includes(destination) ? destination : link || seed?.targetPath ? '' : targets[0] ?? '' : ''
   const [tab, setTab] = useState(link?.from.sheet ?? open?.sheet ?? trial?.sheet ?? seed?.sheet ?? '')
@@ -404,6 +401,8 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           {sheet && address && <div className="glx-bind-origin">
             <strong>{sheet.name}!{address}</strong>
             {cell && <span>{cell.value}</span>}
+            <FormulaSources sheet={sheet} sheets={sheets} address={address}
+              locate={onLocate && ((name, cell) => onLocate(path, { x: 0, y: 0, sheet: name, cell }))} />
             {link && link.from.field !== address && <small>原来源 {link.from.sheet}!{link.from.field} · 只换当前字段</small>}
             {mode === 'links' && !range && address.includes(':') ? <small>单个字段只能取一格。整片关联请新建联动并选择 Word 或 PPT 中的表格。</small>
               : link && !cell && !loading && <small>当前来源没有可用读数，保留原值。可重新选格。</small>}
@@ -458,7 +457,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
             }}>
               {!field && <option value="">请重新选择可定位的字段</option>}
               {candidates.map((f, i) => <option key={f.key} value={f.key}>{f.element ? '文字 ' + (i + 1) : f.key} · {f.value}</option>)}
-            </select>{!field && <small>选择网页或 SVG 中的独立文字，或数据文件中的顶层文本、数字。</small>}</label>}
+            </select>{!field && <small>选择网页或 SVG 中的独立文字，或可定位的数据记录字段。</small>}</label>}
           {decorate && <div className="glx-bind-row">
             <label>前缀<input placeholder="例如 本场 " value={prefix} onChange={e => setPrefix(e.target.value)} /></label>
             <label>后缀或单位<input placeholder="例如 人" value={suffix} onChange={e => setSuffix(e.target.value)} /></label>

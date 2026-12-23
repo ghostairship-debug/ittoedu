@@ -53,6 +53,8 @@ export interface PptxFileEditorProps {
   revealField?: { id: string; handled(): void }
   initialSlidePart?: string
   initialSelection?: CanvasSelection
+  /** Continue a canvas double-click inside the selected, editable text shape. */
+  initialText?: boolean
   isDisplayedSlide?(part: string): boolean
   onDiscardLocalChanges?(): Promise<void>
   name: string
@@ -134,8 +136,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const rememberedPart = useRef(props.initialSelection?.part ?? props.initialSlidePart), rememberedIndex = useRef(props.initialSelection?.page ?? 0)
   const handledReveal = useRef<PptxFileEditorProps['revealField']>(undefined)
   const rememberedSelection = useRef<CanvasSelection | null>(props.initialSelection ?? null), deferredSnapshot = useRef(false)
+  const enterText = useRef(props.initialText)
   const unwatch = useRef<(() => void) | null>(null)
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
+  const mountVersion = useRef(0)
   const [page, setPage] = useState<SlideId | null>(null), [selection, setSelection] = useState<Selection>({ kind: 'none' })
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [playing, setPlaying] = useState(false)
   const pageVersions = useRef(new Map<SlideId, number>())
@@ -318,7 +322,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           // SDK listeners update their DOM/text selection after the model notification.
           queueMicrotask(() => { if (alive.current && session.current === opened) setSelection({ ...opened.editor.selection }) })
         })
-        setReady(value => value + 1)
+        // A fast reopen may be batched with setReady(0). A new editor must
+        // always remount its slide view, even when React never paints the gap.
+        setReady(++mountVersion.current)
       } catch (reason) { if (!cancelled) setOpenError(message(reason)) }
     })()
     return () => { cancelled = true }
@@ -355,6 +361,20 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
+    if (enterText.current) {
+      enterText.current = false
+      // The SDK starts its own text editor on double-click. Forward the opening
+      // gesture only to the object already resolved by part and shape identity.
+      const selection = current.editor.selection
+      const id = selection.kind === 'elements' && selection.ids.length === 1 ? selection.ids[0] : undefined
+      if (id && current.editor.doc.elements[id]?.src.kind === 'shape' && current.editor.doc.elements[id].meta.ph?.type !== 'pic') {
+        const node = container.querySelector('[data-edit-id="' + CSS.escape(id) + '"]')
+        node?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }))
+        const field = document.activeElement
+        if (field instanceof HTMLElement && field.isContentEditable && container.contains(field))
+          window.getSelection()?.selectAllChildren(field)
+      }
+    }
     return () => { resizeCanvas.current = null; unregister(); observer.disconnect(); mounted.destroy(); if (view.current === mounted) view.current = null }
   }, [ready, props.active, playing])
 

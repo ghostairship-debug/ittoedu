@@ -4,6 +4,8 @@ import { expect, it } from 'vitest'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { installGlxBehaviorPreview } from '../../../src/shared/html/v2/glxBehaviorPreview'
 import { glxMotionTracks } from '../../../src/shared/html/v2/glxMotion'
+import { glxBehaviorAt } from '../../../src/renderer/glx/glxBehavior'
+import type { EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
 
 const source = `<!doctype html><style>#map { animation: fly 1s linear .25s both; }
 @keyframes fly { 0% { opacity:.2 } 100% { opacity:1 } }
@@ -35,6 +37,68 @@ function Editor() {
 }
 createRoot(document.querySelector('main')).render(<Editor/>)
 `
+
+it('finishes a retimed click once under reduced motion and replays once after cancelling a normal run', async () => {
+  const hit = { path: [{ name: 'img', index: 0, className: '', id: '' }], imageIndex: 0 } as EditorHit
+  const source = glxBehaviorAt('<img width="160" height="90" data-jump="B" alt="花灯">', hit)!.add!()
+  const edited = glxMotionTracks(source)[0].write({ duration: 5 })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, reducedMotion: 'reduce' })
+    page.setDefaultTimeout(2500)
+    await page.setContent(edited + '<output></output><script>window.reader = { go(id) { document.querySelector("output").value += id } }</script>')
+    const image = page.locator('img'), output = page.locator('output')
+    await image.click()
+    await expect.poll(() => output.textContent()).toBe('B')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await image.click()
+    expect(await image.evaluate(el => el.getAnimations()[0].effect?.getTiming().duration)).toBe(5000)
+    await page.evaluate(() => window.dispatchEvent(new Event('glx.pagehide')))
+    await expect.poll(() => image.evaluate(el => el.getAnimations().length)).toBe(0)
+    expect(await output.textContent()).toBe('B')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await image.click()
+    await expect.poll(() => output.textContent()).toBe('BB')
+    expect(await image.evaluate(el => el.getAnimations().length)).toBe(0)
+  } finally { await browser.close() }
+}, 12_000)
+
+it('only surfaces writable frame properties, keeping duration available for procedural animations', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
+    page.setDefaultTimeout(3000)
+    const source = '<div id="lamp">花灯</div><script>const lamp = document.querySelector("#lamp");' +
+      'lamp.animate([{opacity:0},{opacity:1}],{duration:750,id:"点亮"}).finished.then(go);' +
+      'lamp.animate(makeFrames(),{duration:500,id:"飘动"})</script>'
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 100, y: 100, width: 80, height: 36 } }
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview: '<div id="lamp">花灯</div>', writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    await page.getByLabel('选取关键帧').selectOption('100')
+    const field = page.getByLabel('属性值', { exact: true })
+    expect(await field.inputValue()).toBe('1')
+    expect(await page.getByLabel('关键帧属性').locator('option').count()).toBe(1)
+    expect(await page.getByLabel('位置 %').count()).toBe(0)
+    expect(await page.getByLabel('删除关键帧').count()).toBe(0)
+    await field.fill('.7')
+    await field.press('Enter')
+    await page.getByRole('button', { name: '花灯 · 飘动' }).click()
+    expect(await page.getByLabel('选取关键帧').count()).toBe(0)
+    expect(await page.locator('.glx-time-row[data-selected=true] .glx-time-diamond').count()).toBe(0)
+    expect(await page.getByRole('button', { name: '预演动画' }).isDisabled()).toBe(true)
+    const duration = page.getByLabel('时长', { exact: true })
+    await duration.fill('1.25')
+    await duration.press('Enter')
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'source'))).toBe(
+      source.replace('opacity:1', 'opacity:0.7').replace('duration:500', 'duration:1250'))
+  } finally { await browser.close() }
+}, 20_000)
 
 it('edits source timing, keyframe stops and canvas points and samples the real frame without clicks or animation events', async () => {
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',

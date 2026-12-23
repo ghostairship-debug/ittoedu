@@ -1,8 +1,10 @@
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
-import { editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, type EditorHit } from './glxSourceEditing'
+import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt,
+  type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
-export type GlxInlineHit = { path: string; blockId?: string; revision: number; hit: EditorHit }
+export type GlxInlineHit = { path: string; blockId?: string; revision: number; hit: EditorHit
+  hint?: string; spot?: { x: number; y: number } }
 export type InlinePlacement = {
   frame: HTMLIFrameElement; host: HTMLElement; source: string; revision: number
   path: string; blockId?: string; x: number; y: number
@@ -84,7 +86,15 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
 export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void) {
   const observer = new MutationObserver(check)
   function check() {
-    if (signal.aborted || !p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
+    if (signal.aborted || !p.host.isConnected) return observer.disconnect()
+    // Changed dependencies replace an unstarted frame. Only follow a frame in
+    // this same original, then recheck the record and value with the caller.
+    if ((before.programWrite || before.jsxSite) && !p.frame.isConnected) {
+      const frame = p.host.querySelector<HTMLIFrameElement>('iframe.glx-frame')
+      if (!frame) return
+      p.frame = frame
+    }
+    if (!p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
     if (!canWriteFrame(p.frame)) return
     observer.disconnect()
     void requestInlineHit(p, signal).then(hit => {
@@ -103,6 +113,11 @@ export function blankHit(frame: HTMLIFrameElement, hit: EditorHit) {
   const tag = hit.box.at(-1)?.name
   return tag === 'html' || tag === 'body' || (['div', 'section', 'main', 'article'].includes(tag ?? '') &&
     hit.rect.width >= frame.clientWidth - 1 && hit.rect.height >= frame.clientHeight - 1)
+}
+
+export function effectiveTextField(path: string, source: string, files: Record<string, string | Uint8Array>,
+  hit: EditorHit): EffectiveText {
+  return externalTextField(path, source, files, hit) ?? { path, field: inlineField(source, hit) }
 }
 
 export function inlineField(source: string, hit: EditorHit) {
