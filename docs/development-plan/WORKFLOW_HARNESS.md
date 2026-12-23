@@ -1,6 +1,6 @@
 # 果铃内置 AI 怎样使用几百个工作流
 
-面向内容设计、互动前端和持续改编，见[创作 Agent 的工作流与预编排方案](CREATIVE_WORKFLOW_PLAN.md)。其中列出已实现边界、编排模型如何介入、优先验证的问题和对照方法。独立网页交付的最新行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。
+面向内容设计、互动前端和持续改编，见[创作 Agent 整合方案](CREATIVE_WORKFLOW_INTEGRATED.md)、[执行任务包](CREATIVE_WORKFLOW_PACKAGES.md)与[联合评审记录](CREATIVE_WORKFLOW_REVIEW.md)。保留[首版论证](CREATIVE_WORKFLOW_PLAN.md)供追溯。独立网页现有交付行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。
 
 2026-12-23 与 Antigravity 联合评审，原设计基于 `36a8f9641`，实施前基线为 `b3224d0bb`。先看[实施结果](#implemented)，其后的原始设计和可行性实验保留当时口径。
 
