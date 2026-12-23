@@ -147,6 +147,12 @@ for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna
     for (const method of ['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults', 'recordModelCatalog']) {
       await assert.rejects(async () => settings[method]({}), /日常模型角色/);
     }
+    const { id, revision } = parent.connection;
+    const catalog = { connectionId: id, connectionRevision: revision, source: 'live', models: [{ id: model }], capabilitiesVerified: false };
+    await settings.recordModelCatalog(catalog);
+    assert.deepEqual(await settings.cachedModelCatalog(id, revision), { ...catalog, source: 'cache' });
+    assert.equal(await settings.cachedModelCatalog(id, revision + 1), undefined);
+    assert.equal(state.permanentWrites, 0);
     await assert.rejects(async () => settings.captureDelegationSelection({ connectionId: 'existing-oauth', model: 'other-model' }, parent), /Other models/);
     await assert.rejects(async () => settings.captureDelegationSelection({ connectionId: 'existing-oauth', model, parameters: { reasoning: { effort: 'low' } } }, parent), /Other child parameters/);
     await assert.rejects(async () => settings.captureDelegationSelection(undefined, { ...parent, parameters: { reasoning: { effort: 'low' } } }), /Other inherited parameters/);

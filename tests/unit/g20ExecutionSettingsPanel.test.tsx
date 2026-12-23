@@ -336,6 +336,88 @@ it('reuses the signed-in ChatGPT account when a pending login and an active plan
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
+it('switches all five linked roles between saved ChatGPT accounts in one save without signing in again', async () => {
+  const { api, state } = setup(); imageSettings(state)
+  const first = state.connections[0]!
+  first.hasCredential = true
+  first.connection.accountId = 'account-0000-1111'
+  const account = (id: string): ExecutionConnectionView => ({
+    ...first, connection: { ...first.connection, id, accountId: `account-0000-${id}` },
+  })
+  state.connections.push(account('2222'), { ...account('3333'), revoked: true }, { ...account('4444'), hasCredential: false })
+  const roles = (connectionId: string) => ({
+    conversation: { connectionId, model: 'gpt-6-luna', parameters: { reasoning: { effort: 'max' } } },
+    vision: { connectionId, model: 'gpt-6-sol' },
+    compression: { connectionId, model: 'gpt-6-luna', parameters: { reasoning: { effort: 'low' } } },
+    imageGenerate: { connectionId, model: 'gpt-image-2', followOAuthDefault: true as const },
+    imageEdit: { connectionId, model: 'gpt-image-2.6-sunburst' },
+  })
+  state.profile.roles = roles('oauth')
+  state.profile.revision = 7
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const switchTo = (suffix: string) => screen.findByRole('button', { name: `切换到 ChatGPT 账号 · 尾号 ${suffix}` })
+  const next = await switchTo('2222')
+  await waitFor(() => expect(next).toBeEnabled())
+  expect(screen.getAllByRole('button', { name: /^切换到 ChatGPT 账号/ })).toHaveLength(1)
+  fireEvent.click(next)
+  await waitFor(() => expect(screen.getByLabelText('主力模型连接')).toHaveValue('2222'))
+  expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 7, roles: roles('2222') })
+  const back = await switchTo('1111')
+  await waitFor(() => expect(back).toBeEnabled())
+  fireEvent.click(back)
+  await waitFor(() => expect(screen.getByLabelText('主力模型连接')).toHaveValue('oauth'))
+  expect(api.saveProfile).toHaveBeenCalledTimes(2)
+  expect(api.saveProfile).toHaveBeenLastCalledWith({ expectedRevision: 8, roles: roles('oauth') })
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+  expect(api.revokeConnection).not.toHaveBeenCalled()
+})
+
+it('keeps the original login on cancellation and reuses the pending ChatGPT connection without moving a separate API role', async () => {
+  const { api, state } = setup(); imageSettings(state)
+  const first = state.connections[0]!
+  first.hasCredential = true
+  first.connection.accountId = 'account-0000-1111'
+  const vision = { connectionId: 'text-api', model: 'custom-vision', parameters: { detail: 'high' } }
+  state.profile.roles = { ...state.profile.roles, conversation: { connectionId: 'oauth', model: 'gpt-6-sol' }, vision }
+  const pending = { ...first, hasCredential: false, connection: { ...first.connection, id: 'new', accountId: 'pending-login' } }
+  vi.mocked(api.saveConnection).mockImplementation(async () => {
+    state.connections.push(pending)
+    return structuredClone(pending)
+  })
+  vi.mocked(api.cancelOAuthLogin).mockImplementation(async () => {
+    vi.mocked(api.oauthLoginStatus).mockResolvedValue({ loginId: 'login', status: 'cancelled' })
+  })
+  render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
+  const add = () => screen.getByRole('button', { name: '添加并切换 ChatGPT 账号' })
+  await waitFor(() => expect(add()).toBeEnabled())
+  fireEvent.click(add())
+  fireEvent.click(await screen.findByRole('button', { name: '取消 ChatGPT 登录' }))
+  await waitFor(() => expect(api.cancelOAuthLogin).toHaveBeenCalledWith('login'))
+  await waitFor(() => expect(add()).toBeEnabled())
+  expect(api.saveConnection).toHaveBeenCalledWith({ connection: expect.objectContaining({
+    accountId: 'pending-login', protocol: 'chatgpt-responses', authKind: 'oauth',
+  }) })
+  expect(api.saveProfile).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('主力模型连接')).toHaveValue('oauth')
+  vi.mocked(api.oauthLoginStatus).mockImplementation(async () => {
+    pending.hasCredential = true
+    pending.connection.accountId = 'account-0000-2222'
+    pending.connection.revision = 2
+    return { loginId: 'login', status: 'connected' as const, connection: structuredClone(pending) }
+  })
+  fireEvent.click(add())
+  await waitFor(() => expect(screen.getByLabelText('主力模型连接')).toHaveValue('new'))
+  expect(api.saveConnection).toHaveBeenCalledTimes(1)
+  expect(api.startOAuthLogin).toHaveBeenCalledTimes(2)
+  expect(api.startOAuthLogin).toHaveBeenLastCalledWith('new', 1)
+  expect(api.saveProfile).toHaveBeenCalledTimes(1)
+  expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 0, roles: {
+    conversation: { connectionId: 'new', model: 'gpt-6-sol' }, vision, imageGenerate: null, imageEdit: null,
+  } })
+  expect(api.revokeConnection).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole('button', { name: '切换到 ChatGPT 账号 · 尾号 1111' })).toBeEnabled())
+})
+
 it('shows main, compression and unified image choices first while connection details and Pixabay stay collapsed', async () => {
   const { api, state } = setup(); imageSettings(state)
   state.connections[0]!.hasCredential = true

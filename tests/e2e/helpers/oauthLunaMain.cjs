@@ -74,10 +74,20 @@ app.whenReady().then(async () => {
     }
   }
   const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth 模型设置，不修改日常模型角色。'); };
+  // Live discovery must not persist a catalog or resolve default roles in the user's profile.
+  let localCatalog;
   const settings = new Proxy(ownerStore, { get(target, name) {
     if (name === 'read') return async () => ({ ...(await target.read()), connections, profile: structuredClone(isolatedProfile) });
     if (name === 'snapshot') return async roleName => { if (!frozen[roleName]) throw new ExecutionSettingsError('role-unconfigured', 'This acceptance role is unconfigured'); return frozen[roleName]; };
-    if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults', 'recordModelCatalog'].includes(name)) return blocked;
+    if (name === 'recordModelCatalog') return async catalog => {
+      if (catalog.connectionId !== selected.connection.id || catalog.connectionRevision !== selected.connection.revision) return blocked();
+      localCatalog = { ...structuredClone(catalog), source: 'cache', capabilitiesVerified: false };
+    };
+    if (name === 'cachedModelCatalog') return async (id, revision) => {
+      if (id !== selected.connection.id || revision !== selected.connection.revision) return undefined;
+      return localCatalog ? structuredClone(localCatalog) : target.cachedModelCatalog(id, revision);
+    };
+    if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults'].includes(name)) return blocked;
     if (name === 'availableDelegationModels') return async () => [{ ...role(model, effort), provider: 'openai', protocol: selected.connection.protocol }];
     if (name === 'captureDelegationSelection') return async (input, inherited) => {
       if (input) {

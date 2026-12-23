@@ -111,6 +111,14 @@
   border-bottom: 1px solid var(--border);
 }
 .settings-account > div { display: grid; gap: 6px; }
+.settings-account .settings-account-switch {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.settings-account-switch small { flex-basis: 100%; }
 .settings-count { display: grid; grid-template-columns: max-content 76px; align-items: center; gap: 10px; }
 .settings-model { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .execution-settings-primary-models > .settings-model,

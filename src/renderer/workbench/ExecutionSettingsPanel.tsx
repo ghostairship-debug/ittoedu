@@ -12,6 +12,7 @@ import { normalizeModelOutputParameters } from '../../shared/workbench/modelOutp
 import { readModelReasoningEffort, resolveModelReasoning, withModelReasoning, withoutManagedModelReasoning, type ResolvedModelReasoning } from '../../shared/workbench/modelReasoning'
 import { ModelThinkingBudgetControl } from './ModelThinkingBudgetControl'
 import { ModelReferencePicker } from './ModelReferencePicker'
+import { chatGPTAccountLabel, chatGPTAlternatives, currentChatGPTAccount, switchChatGPTAccount } from './chatGPTAccounts'
 import { SearchSettingsSection } from './SearchSettingsSection'
 import { SpeechSettingsSection } from './SpeechSettingsSection'
 import { PixabaySettingsSection } from './PixabaySettingsSection'
@@ -115,6 +116,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const [confirmImageUnification, setConfirmImageUnification] = useState(false)
   const [loginId, setLoginId] = useState('')
   const loginRef = useRef('')
+  const switchFrom = useRef<string | undefined>(undefined)
   const liveDrafts = useRef({ roles, profile: settings?.profile, imageConnectionId, imageModel })
   liveDrafts.current = { roles, profile: settings?.profile, imageConnectionId, imageModel }
   const mergeLatestProfile = useCallback((value: ExecutionSettingsView) => {
@@ -133,12 +135,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     || selected.connection.baseURL !== connection.baseURL || selected.connection.accountId !== connection.accountId
     || (selected.connection.imageProtocol ?? null) !== connection.imageProtocol
     || selected.connection.protocol !== connection.protocol || selected.connection.auth.kind !== connection.authKind || selected.connection.billing.kind !== connection.billing.kind))
-  const choose = (entry?: ExecutionConnectionView) => {
+  const choose = useCallback((entry?: ExecutionConnectionView) => {
     setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setModels([]); setStatus(''); setError('')
     if (!entry) { setConnection(blankConnection()); return }
     const { provider, protocol, imageProtocol, baseURL, accountId, auth, billing } = entry.connection
     setConnection({ provider, protocol, imageProtocol: imageProtocol ?? null, baseURL, accountId, authKind: auth.kind, billing: { ...billing } })
-  }
+  }, [])
   useEffect(() => {
     const ticket = ++generation.current
     setApiKey(''); setError(''); setStatus(''); setModels([]); setCatalogs({}); setCatalogErrors({}); catalogRequested.current.clear()
@@ -175,8 +177,37 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       }
     }).catch(() => { if (generation.current === ticket) setError('连接设置暂不可读取，原配置未改变。') })
       .finally(() => { if (generation.current === ticket) setBusy(false) })
-    return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; setLoginId(''); priorFocus?.focus() }
+    return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; switchFrom.current = undefined; setLoginId(''); priorFocus?.focus() }
   }, [open, api, entry])
+  const finishLogin = useCallback(async (target: ExecutionConnectionView, directoryError?: string) => {
+    const ticket = generation.current, from = switchFrom.current
+    let value = await api!.read()
+    if (ticket !== generation.current) return
+    let message = 'ChatGPT 已登录。未配置的模型角色已按推荐设置，已有选择保留。'
+    const failure = directoryError ? `ChatGPT 已登录。${directoryError}` : ''
+    if (from) {
+      const current = currentChatGPTAccount(value)
+      if (current?.connection.id !== from) message = '登录期间主力账号已变化，已保留最新选择。'
+      else if (current.connection.accountId === target.connection.accountId)
+        message = '登录的是当前账号。请在浏览器中选择另一个 ChatGPT 账号。'
+      else {
+        try {
+          value = await switchChatGPTAccount(api!, value, target)
+          message = `已切换到 ${chatGPTAccountLabel(target)}。原账号仍已登录。`
+        } catch {
+          message = '新账号已登录，未确认切换成功。请在账号列表中确认主力账号。'
+          value = await api!.read()
+        }
+      }
+    } else if (isPlan(target)) {
+      message = value.profile.roles.conversation?.connectionId === target.connection.id
+        ? '已启用 ChatGPT 套餐直连。图片生成和编辑仍使用原有设置。' : '套餐直连已登录。主力模型保持原设置，可在模型角色中选择直连。'
+    }
+    if (ticket !== generation.current) return
+    mergeLatestProfile(value); choose(target)
+    if (failure) setError(failure)
+    setStatus(directoryError && !from ? '账号已登录，模型目录读取失败，可重试目录。' : message)
+  }, [api, choose, mergeLatestProfile])
   useEffect(() => {
     if (!open || !api || !loginId) return
     let active = true, timer: ReturnType<typeof setTimeout> | undefined
@@ -186,13 +217,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         if (!active) return
         if (result.status === 'pending') { timer = setTimeout(() => { void poll() }, 1000); return }
         if (result.status === 'connected') {
-          const value = await api.read(); if (!active) return
-          mergeLatestProfile(value); choose(result.connection)
-          if (result.modelDirectoryError) setError(`ChatGPT 已登录。${result.modelDirectoryError}`)
-          setStatus(result.modelDirectoryError ? '账号已登录，模型目录读取失败，可重试目录。'
-            : isPlan(result.connection) ? (value.profile.roles.conversation?.connectionId === result.connection.connection.id
-              ? '已启用 ChatGPT 套餐直连。图片生成和编辑仍使用原有设置。' : '套餐直连已登录。主力模型保持原设置，可在模型角色中选择直连。')
-            : 'ChatGPT 已登录。未配置的模型角色已按推荐设置，已有选择保留。')
+          await finishLogin(result.connection, result.modelDirectoryError)
+          if (!active) return
         } else if (result.status === 'failed') setError(result.message)
         else setStatus('已取消登录，原连接配置已保留。')
         loginRef.current = ''; setLoginId('')
@@ -200,7 +226,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     }
     timer = setTimeout(() => { void poll() }, 500)
     return () => { active = false; clearTimeout(timer) }
-  }, [open, api, loginId, mergeLatestProfile])
+  }, [open, api, loginId, finishLogin])
   const acceptCatalog = useCallback(async (target: ExecutionConnectionView, result: DiscoveredModels, ticket: number) => {
     if (generation.current !== ticket) return
     const key = catalogKey(target)
@@ -372,18 +398,30 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     await api!.revokeConnection(selectedId); setApiKey(''); setModels([]); await refresh()
     setStatus('已撤销该连接的全部历史凭据，后续请求不可再使用。已发出的请求及费用不受此操作保证。')
   })
-  const startLogin = (mode?: 'plan' | 'codex') => perform(async () => {
+  const switchAccount = (target: ExecutionConnectionView) => perform(async () => {
+    if (!settings || loginId) return
+    if (hasConnectionChanges) throw new Error('请先保存当前连接，再切换账号。')
+    const value = await switchChatGPTAccount(api!, settings, target)
+    mergeLatestProfile(value); choose(target)
+    setStatus(`已切换到 ${chatGPTAccountLabel(target)}，下次新任务生效。原账号仍已登录。`)
+  })
+  const startLogin = (mode?: 'plan' | 'codex' | 'add') => perform(async () => {
     if (hasConnectionChanges) throw new Error('请先保存当前 ChatGPT 连接，再登录。')
-    let target = mode === 'plan' ? planLogin : mode === 'codex' ? loginConnection : selected
+    let target = mode === 'add' ? oauthImageConnections.find(item => !item.hasCredential && item.connection.accountId === 'pending-login')
+      : mode === 'plan' ? planLogin : mode === 'codex' ? loginConnection : selected
     if (!target && mode) {
       const input = executionSettingsConnectionSchema.parse({ connection: mode === 'plan' ? planConnection() : oauthConnection() })
       target = await api!.saveConnection(input)
-      await refresh(); choose(target)
+      await refresh(); if (mode !== 'add') choose(target)
     }
     if (!target || !(isPlan(target) || isOAuthImageConnection(target)) || target.revoked) throw new Error('请先选择有效的 ChatGPT 连接。')
+    switchFrom.current = mode === 'add' ? primaryAccount?.connection.id : undefined
     const result = await api!.startOAuthLogin(target.connection.id, target.connection.revision)
-    if (result.status === 'pending') { loginRef.current = result.loginId; setLoginId(result.loginId); setStatus('等待浏览器完成 ChatGPT 登录。请使用当前账号登录，回调后会自动更新。') }
-    else if (result.status === 'connected') { await refresh(); choose(result.connection); setStatus('ChatGPT 账号已登录。') }
+    if (result.status === 'pending') {
+      loginRef.current = result.loginId; setLoginId(result.loginId)
+      setStatus(mode === 'add' ? '请在浏览器里登录另一个 ChatGPT 账号。原账号将保持登录。' : '等待浏览器完成 ChatGPT 登录。请使用当前账号登录，回调后会自动更新。')
+    }
+    else if (result.status === 'connected') await finishLogin(result.connection, result.modelDirectoryError)
     else if (result.status === 'failed') throw new Error(result.message)
   })
   const cancelLogin = async () => {
@@ -435,6 +473,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const imageConnections = settings?.connections.filter(item => isImageConnection(item) && !item.revoked) ?? []
   const oauthImageConnections = imageConnections.filter(isOAuthImageConnection)
   const loggedInAccounts = oauthImageConnections.filter(item => item.hasCredential)
+  const primaryAccount = settings && currentChatGPTAccount(settings)
+  const otherAccounts = settings ? chatGPTAlternatives(settings) : []
   const loginConnection = selected && !selected.revoked && isOAuthImageConnection(selected) ? selected : loggedInAccounts[0] ?? oauthImageConnections[0]
   const planLogin = selected && !selected.revoked && isPlan(selected) ? selected
     : settings?.connections.find(item => isPlan(item) && !item.revoked)
@@ -596,7 +636,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <div>
         <h3>ChatGPT 登录</h3>
         <p>一次登录即可用于对话、看图、生图和改图。保留已选模型和 API 设置。</p>
-        {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('、')}</small>}
+        {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId.length > 16 ? chatGPTAccountLabel(item) : item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('、')}</small>}
+        {primaryAccount?.hasCredential && !primaryAccount.revoked && <strong>当前主力 · {chatGPTAccountLabel(primaryAccount)}</strong>}
         {entry === 'chatgpt-oauth' && !loginConnection?.hasCredential && <small>登录会打开系统浏览器并读取模型目录，不会发起生成。</small>}
         </div>
         <div>
@@ -606,8 +647,16 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <button type="button" className={loginConnection?.hasCredential || planInUse ? 'secondary-button' : 'primary-button'} disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('codex')}>
           {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '使用 ChatGPT 登录'}
         </button>
+        {loggedInAccounts.length > 0 && <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)}
+          onClick={() => void startLogin('add')}>{primaryAccount ? '添加并切换 ChatGPT 账号' : '添加 ChatGPT 账号'}</button>}
         {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()}>取消 ChatGPT 登录</button>}
         </div>
+        {otherAccounts.length > 0 && <div className="settings-account-switch">
+          <small>切换主力账号时，使用同一连接的模型角色一起切换。已提交的任务保持原账号。</small>
+          {otherAccounts.map(item => <button key={item.connection.id} type="button" className="secondary-button"
+            disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)}
+            onClick={() => void switchAccount(item)}>切换到 {chatGPTAccountLabel(item)}</button>)}
+        </div>}
         <details style={{ gridColumn: '1 / -1' }}>
           <summary>可选连接 · ChatGPT 套餐直连{planInUse ? ' · 主力模型正在使用' : planLogin?.hasCredential ? ' · 已登录' : ''}</summary>
           <p>适用于对话和看图。仅在需要直连时单独授权，然后在模型角色中选择。生图和改图沿用图片服务设置。</p>

@@ -1510,6 +1510,39 @@ it('treats an explicit empty OAuth effort directory as authoritative', async () 
   expect(within(effort).getByRole('button', { name: '默认' })).toBeInTheDocument()
 })
 
+it.each(['quota', 'rate-limit'] as const)('switches the ChatGPT account after a %s failure without changing models, signing in or replaying the task', async kind => {
+  const restored = conversation('a', '恢复会话')
+  restored.runIndex.builtinRunIds = ['run']
+  const { api } = executionFixture([restored])
+  const settingsAPI = settingsFixture(true), state = settingsView(true)
+  const chat = state.connections[0]!
+  chat.connection = { ...chat.connection, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
+    accountId: 'one@example.com', auth: { kind: 'oauth', credentialRef: 'one' }, billing: { kind: 'subscription' } }
+  state.connections.push({ ...chat, connection: { ...chat.connection, id: 'second', accountId: 'two@example.com',
+    auth: { kind: 'oauth', credentialRef: 'two' } } })
+  vi.mocked(settingsAPI.read).mockImplementation(async () => structuredClone(state))
+  vi.mocked(settingsAPI.saveProfile).mockImplementation(async input => {
+    state.profile = { ...state.profile, revision: state.profile.revision + 1, roles: input.roles }
+    return structuredClone(state.profile)
+  })
+  const failed = run('a')
+  failed.status = 'failed'
+  failed.input.selection.connection = chat.connection
+  failed.requests = [{ requestId: 'request', state: 'failed', failure: {
+    outcome: 'rejected', kind, code: 'http-429', message: 'HTTP 429', httpStatus: 429 } }]
+  vi.mocked(api.run).mockResolvedValue(failed)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  fireEvent.click(await screen.findByRole('button', { name: '切换到 two@example.com' }))
+  expect(await screen.findByText('后续任务使用 two@example.com，本次任务未重发。')).toBeVisible()
+  expect(state.profile.roles.conversation).toEqual({ connectionId: 'second', model: 'fixture-model' })
+  fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
+  expect(within(screen.getByRole('group', { name: '对话模型选择' })).getByRole('button', { name: '切换到 one@example.com' })).toBeVisible()
+  expect(settingsAPI.saveProfile).toHaveBeenCalledTimes(1)
+  expect(settingsAPI.startOAuthLogin).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('distinguishes the optional plan from the default ChatGPT connection on the same account', async () => {
   const { api } = executionFixture([conversation('a', '课堂讨论')])
   const settingsAPI = settingsFixture(true), state = settingsView(true)

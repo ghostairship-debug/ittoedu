@@ -451,6 +451,9 @@
 .execution-assistant__model-list { flex: 1 0 160px; min-height: 160px; overflow-y: auto; display: grid; align-content: start; gap: 3px; }
 .execution-assistant__model-list > input { position: sticky; top: 0; z-index: 1; background: var(--panel-bg); }
 .execution-assistant__model-list > p { margin: 5px 4px; color: var(--text-secondary); font-size: 12px; }
+.execution-assistant__account-switch { display: block; max-width: 100%; padding: 5px 7px; border: 0; border-radius: 7px; background: transparent; color: var(--accent); text-align: left; overflow-wrap: anywhere; font: inherit; cursor: pointer; }
+.execution-assistant__account-switch:hover:not(:disabled) { background: var(--accent-soft); }
+.execution-assistant__account-switch:disabled { opacity: .6; cursor: wait; }
 .execution-assistant__model-group { display: grid; gap: 3px; padding-top: 7px; border-top: 1px solid var(--border); }
 .execution-assistant__model-group > strong { padding: 2px 4px; font-size: 12px; overflow-wrap: anywhere; }
 .execution-assistant__model-group > small, .execution-assistant__model-group > p, .execution-assistant__catalog-error p { margin: 3px 4px; color: var(--text-secondary); font-size: 12px; }

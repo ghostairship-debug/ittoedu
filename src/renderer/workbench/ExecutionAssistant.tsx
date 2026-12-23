@@ -33,6 +33,8 @@ import { effectiveModelProtocol, isOpenAIPlanConnection } from '../../shared/wor
 import { modelCapabilitySelection } from '../../shared/workbench/modelCapabilities'
 import type { ExternalMcpAPI } from '../../shared/workbench/external'
 import { ExecutionSettingsPanel } from './ExecutionSettingsPanel'
+import { chatGPTAccountLabel, chatGPTAlternatives, currentChatGPTAccount, switchChatGPTAccount } from './chatGPTAccounts'
+import { supportsChatGPTOAuthImages } from '../../shared/workbench/images'
 import { ExternalMcpPanel } from './ExternalMcpPanel'
 import { useExternalUiStateProvider } from './useExternalUiState'
 import { ExecutionTimeline, type ExecutionTimelineProps, type ExecutionTimelineReadingState } from './ExecutionTimeline'
@@ -104,10 +106,10 @@ const knownModelGuidance: Record<string, string> = {
 const accountLabel = (entry: ExecutionSettingsView['connections'][number]) => {
   const id = entry.connection.accountId
   if (entry.connection.auth.kind !== 'oauth') return id
-  const plan = isOpenAIPlanConnection(entry.connection)
-  if (id.includes('@')) return plan ? `ChatGPT 套餐直连 · ${id}` : id
+  if (!isOpenAIPlanConnection(entry.connection)) return chatGPTAccountLabel(entry)
+  if (id.includes('@')) return `ChatGPT 套餐直连 · ${id}`
   const compact = id.replace(/[^a-zA-Z0-9]/g, '')
-  return `${plan ? 'ChatGPT 套餐直连' : 'ChatGPT 账号'} · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
+  return `ChatGPT 套餐直连 · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
@@ -1216,6 +1218,19 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void switchConversationModel({ ...selection, parameters: withoutManagedModelReasoning(selection.parameters ?? {}),
       ...(key ? { capabilityModel: key } : { followOAuthDefault }) }, true)
   }
+  const openChatGPTAccounts = () => { setPopup(null); setSettingsEntry('chatgpt-oauth'); setSettingsOpen(true) }
+  const chooseChatGPTAccount = async (target: ExecutionConnectionView) => {
+    if (!settingsAPI || !settings || busy) return
+    setBusy(true); setError('')
+    try {
+      setSettings(await switchChatGPTAccount(settingsAPI, settings, target))
+      if (modelMenuOpen) closePopup()
+    } catch (failure) {
+      const refreshed = await settingsAPI.read().catch(() => null)
+      if (refreshed) setSettings(refreshed)
+      setError(failure instanceof Error ? failure.message : '账号切换失败，请检查连接或重试。')
+    } finally { setBusy(false) }
+  }
   const switchConversationModel = async (choice: ExecutionRoleSelection, keepMenuOpen = false) => {
     if (!settingsAPI || !settings || busy) return
     const selected = settings.profile.roles.conversation
@@ -2179,6 +2194,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const nativeLabel = nativePermissionMode ? '原生权限' : 'Agent 工作模式'
   const nativeName = acpState?.agents.find(item => item.id === externalId)?.name ?? 'Agent'
   const nativeSummary = nativeModeLabel ?? ('由 ' + nativeName + ' 管理')
+  const chatGPTAccount = settings && currentChatGPTAccount(settings)
+  const accountButtons = (settings ? chatGPTAlternatives(settings) : []).map(entry =>
+    <button key={entry.connection.id} type="button" className="execution-assistant__account-switch"
+      disabled={busy} onClick={() => void chooseChatGPTAccount(entry)}>切换到 {chatGPTAccountLabel(entry)}</button>)
+  const lastFailure = run?.requests.at(-1)?.failure?.kind
+  const chatGPTLimit = !acpExternal && run && (lastFailure === 'quota' || lastFailure === 'rate-limit')
+    && supportsChatGPTOAuthImages(run.input.selection.connection) && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked
   const controls = <>
     {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
@@ -2199,6 +2221,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <strong>下次任务使用</strong>
           <div className="execution-assistant__model-list" role="group" aria-label="全部连接与模型">
               <input aria-label="搜索模型" value={modelQuery} onChange={event => setModelQuery(event.target.value)} placeholder="搜索模型或连接" />
+              {!query && accountButtons}
               {matchingModelGroups.map(group => {
                 const key = group.entry ? `${group.id}:${group.entry.connection.revision}` : undefined
                 const available = group.entry?.hasCredential && !group.entry.revoked
@@ -2216,7 +2239,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </div>
           {favoriteError && <p role="alert">{favoriteError}</p>}
           <p>{bodyStreamingLabel(bodyStreaming)}</p>
-          <button type="button" className="execution-assistant__manage-models" onClick={() => { setPopup(null); setSettingsEntry('chatgpt-oauth'); setSettingsOpen(true) }}>登录 ChatGPT（OAuth）…</button>
+          <button type="button" className="execution-assistant__manage-models" onClick={openChatGPTAccounts}>登录 ChatGPT（OAuth）…</button>
           <button type="button" className="execution-assistant__manage-models" onClick={() => { setPopup(null); setSettingsEntry('default'); setSettingsOpen(true) }}>管理模型与连接…</button>
         </div>, document.body)}
       </div>}
@@ -2409,6 +2432,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         </section>}
         {run && continuationNotice && <div className="execution-assistant__submission-note" role="alert">
           <p>{continuationNotice}{continuationSource && `继续时沿用原任务的引用和“${permissionLabels[recordedPermissionMode(continuationSource.permission)]}”权限。`}</p>
+          {chatGPTLimit && (chatGPTAccount.connection.id === run.input.selection.connection.id ? <>
+            <p>切换账号仅影响后续任务，不会自动重发。</p>
+            {accountButtons.length ? accountButtons : <button type="button" disabled={busy} onClick={openChatGPTAccounts}>添加 ChatGPT 账号…</button>}
+          </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
             {interrupted ? '继续中断的任务' : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
           </button>
