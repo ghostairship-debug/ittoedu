@@ -3,11 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { StudioStoryboard } from '../../src/renderer/workbench/studio/StudioStoryboard'
+import { ClipActions } from '../../src/renderer/workbench/studio/ClipActions'
 import { emptyStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
 import { readStoryDraft, saveStoryDraft } from '../../src/renderer/workbench/studio/storyboardStorage'
 import type { ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
 
-vi.mock('../../src/renderer/workbench/studio/storyboardStorage', () => ({
+vi.mock('../../src/renderer/workbench/studio/storyboardStorage', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/renderer/workbench/studio/storyboardStorage')>(),
   readStoryDraft: vi.fn(), saveStoryDraft: vi.fn(async () => {}),
 }))
 vi.mock('../../src/renderer/workbench/studio/storyboardMedia', () => ({
@@ -50,7 +52,8 @@ it('routes the assistant to the current clip only, previews the whole timeline s
     }) },
   } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('alpha')
-  const surface = { mode: 'studio', section: 'storyboard', studioReference: { current: null }, studioEdit: { current: null } } as unknown as WorkbenchSurface
+  const surface = { mode: 'studio', section: 'storyboard', studioReference: { current: null }, studioEdit: { current: null },
+    clipEdit: { current: null } } as unknown as WorkbenchSurface
   const insert = vi.fn()
   const view = render(<WorkbenchSurfaceContext.Provider value={surface}>
     <StudioStoryboard workspaceId="alpha" onInsert={insert}/>
@@ -141,6 +144,31 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   expect(latest().story.shots).toEqual([])
   await key('z', true)
   expect(latest().story).toEqual(before.story)
+  // The single cut and the storyboard can refer to the same file, but their edits are independent.
+  const reopen = vi.fn(), patch = vi.fn(), currentShot = surface.studioReference.current!()
+  const cut = (end: number) => <WorkbenchSurfaceContext.Provider value={surface}>
+    <ClipActions scope="clip:alpha:one" name={video.name} duration={6} clip={{ start: 1, end }} edits={{}}
+      reopen={reopen} onInsert={insert} onError={reason => { throw reason }} apply={patch}
+      deselect={vi.fn()} setCaption={vi.fn()} removeCaption={vi.fn()} />
+  </WorkbenchSurfaceContext.Provider>
+  const single = render(cut(5))
+  expect(surface.studioReference.current!()).toBe(currentShot)
+  fireEvent.click(within(single.container).getByRole('button', { name: '加入对话' }))
+  const snapshot = insert.mock.lastCall![0]
+  single.rerender(cut(4))
+  expect(surface.clipEdit!.current!(snapshot, '缩短一秒')).toBe(false)
+  expect(reopen).not.toHaveBeenCalled()
+  single.rerender(cut(5))
+  reply = { changes: [{ id: 1, patch: { end: 4 } }] }
+  await act(async () => { expect(surface.clipEdit!.current!(snapshot, '缩短一秒')).toBe(true) })
+  expect(reopen).toHaveBeenCalledOnce()
+  expect(patch).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(screen.getByText('应用修改')) })
+  expect(patch).toHaveBeenCalledWith({ end: 4 })
+  expect(latest().story).toEqual(before.story)
+  await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
+  single.unmount()
+  expect(surface.clipEdit!.current).toBeNull()
   view.unmount()
   expect(surface.studioEdit?.current).toBeNull()
 })

@@ -22,8 +22,8 @@ export function ClipRange({ start, end, update, preview }: {
 
 /** Non-destructive in/out points and source-clock captions. The workspace
  * retains one editable cut independently of the multi-shot storyboard. */
-export function StudioClip({ workspaceId, close, open = true, onInsert }: {
-  workspaceId: string; close(): void; open?: boolean; onInsert?(snapshot: string): void
+export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }: {
+  workspaceId: string; close(): void; open?: boolean; onInsert?(snapshot: string): void; reopen?(): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const player = useRef<HTMLVideoElement>(null)
@@ -163,7 +163,7 @@ export function StudioClip({ workspaceId, close, open = true, onInsert }: {
         <ClipActions scope={'clip:' + workspaceId + ':' + sourceId} name={draft.name} duration={draft.duration}
           clip={{ start: draft.trimStart, end: draft.trimEnd, offset: track?.offsetSeconds }}
           track={parsed} edits={draft.edits} selected={selected} disabled={busy || !draft.duration}
-          onInsert={onInsert && (snapshot => { onInsert(snapshot); close() })} onError={reason => setError(message(reason))}
+          onInsert={onInsert && (snapshot => { onInsert(snapshot); close() })} reopen={reopen} onError={reason => setError(message(reason))}
           deselect={() => setSelected(undefined)} removeCaption={removeCaption}
           setCaption={(i, text) => edit({ ...draft, edits: { ...draft.edits, [i]: text } })}
           apply={patch => edit({ ...draft, trimStart: patch.start ?? draft.trimStart, trimEnd: patch.end ?? draft.trimEnd,

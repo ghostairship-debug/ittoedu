@@ -26,6 +26,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
   const fileSearch = useRef<((query?: string) => void) | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
+  const clipEdit = useRef<((snapshot: string, instruction: string) => boolean) | null>(null)
   const canvasReference = useRef<(() => string) | null>(null)
   const [studioHost, mountStudio] = useState<HTMLDivElement | null>(null)
   const [studioTitle, setStudioTitle] = useState('')
@@ -109,7 +110,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
       if (navigation === tabs.captureNavigationIdentity()) editor.openGlxOffline()
     }) } : undefined,
     composerRef, fileSearch, openSearch: () => search.current?.(),
-    mode, hasDocument, section, studioTabs, studioReference, studioEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
+    mode, hasDocument, section, studioTabs, studioReference, studioEdit, clipEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,
     showInspector: () => { if (inspector) layout.setInspectorOpen(inspector, true) },

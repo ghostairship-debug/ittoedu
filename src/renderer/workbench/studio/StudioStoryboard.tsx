@@ -524,7 +524,8 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       onClick={() => play(true)} title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}>
       <Film size={16}/><span>导出 WebM</span>
     </button>}/>
-    {clipOpen !== undefined && <StudioClip workspaceId={workspaceId} open={clipOpen} onInsert={onInsert} close={() => setClipOpen(false)} />}
+    {clipOpen !== undefined && <StudioClip workspaceId={workspaceId} open={clipOpen} onInsert={onInsert}
+      reopen={busy ? undefined : () => setClipOpen(true)} close={() => setClipOpen(false)} />}
     {storageError && <DismissibleError className="story-alert" message={storageError}><span>分镜尚未保存</span></DismissibleError>}
     {error && <DismissibleError className="story-alert" message={error} onDismiss={() => setError('')}/>}
     {pendingList && <div className="story-confirm" role="status">

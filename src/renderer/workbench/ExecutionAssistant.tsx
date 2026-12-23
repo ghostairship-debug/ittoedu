@@ -2624,15 +2624,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               <button type="button" className="studio-selection-edit" aria-label="预览当前选区修改" title="用输入框中的要求修改当前选区，预览后再应用。保留对话草稿。"
                 disabled={busy || attachmentBusy} onClick={() => {
                   const edit = surface.studioEdit?.current
-                  if (!edit) { surface.expand(); setError('请先选择可编辑的图层、镜头、工作流节点或资料条目。'); return }
-                  if (displayDraft.snapshots.length && (displayDraft.snapshots.length !== 1
-                    || displayDraft.snapshots[0]!.text !== surface.studioReference.current?.())) {
-                    surface.expand()
-                    setError('草稿引用与当前选区不同。请移除旧引用或用发送按钮继续讨论。')
-                    return
-                  }
+                  const instruction = displayDraft.body.trim()
+                  const { snapshots } = displayDraft
                   setError('')
-                  try { edit(displayDraft.body.trim()) }
+                  try {
+                    if (snapshots.length === 1 && surface.clipEdit?.current?.(snapshots[0].text, instruction)) return
+                    if (snapshots.length && (snapshots.length !== 1 || snapshots[0].text !== surface.studioReference.current?.()))
+                      throw new Error('草稿引用与当前选区不同。请移除旧引用或用发送按钮继续讨论。')
+                    if (!edit) throw new Error('请先选择可编辑的图层、镜头、工作流节点或资料条目。')
+                    edit(instruction)
+                  }
                   catch (error) { surface.expand(); setError(error instanceof Error ? error.message : '无法打开选区修改。') }
                 }}><Pencil size={16}/></button>}
             {!acpExternal && permission !== 'read-only' && !attachments.length && !fileReferences.length && !displayDraft.snapshots.length

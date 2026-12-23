@@ -41,6 +41,7 @@ type Props = {
   scope: string; name: string; duration?: number; clip: Clip; disabled?: boolean
   track?: Track; edits: Record<number, string>; selected?: number; deselect(): void
   onInsert?(snapshot: string): void | Promise<void>
+  reopen?(): void
   onError(reason: unknown): void
   apply(patch: Partial<Clip>): void
   setCaption(index: number, raw: string): void
@@ -48,7 +49,7 @@ type Props = {
 }
 
 export function ClipActions({ scope, name, duration, clip, disabled, track, edits, selected, deselect,
-  onInsert, onError, apply, setCaption, removeCaption }: Props) {
+  onInsert, reopen, onError, apply, setCaption, removeCaption }: Props) {
   const index = selected !== undefined && track?.cues[selected] ? selected : undefined
   const cue = index !== undefined ? track!.cues[index] : undefined
   const values: Record<string, number | string | boolean> = {}
@@ -75,7 +76,7 @@ export function ClipActions({ scope, name, duration, clip, disabled, track, edit
       <strong>{cue ? item.label : '当前片段'}</strong>
       {onInsert && <button type="button" disabled={disabled} onClick={() => void insert()}>
         <MessageSquarePlus size={14} aria-hidden="true" />加入对话</button>}
-      <StudioObjectAi tool="storyboard" selectionReference={false} {...selection}
+      <StudioObjectAi tool="storyboard" selectionReference={false} reopenClip={reopen} {...selection}
         disabled={disabled || (!cue && !duration)}
         hint={cue ? '只修改当前字幕 caption。保留 WebVTT 行内标记。' :
           'start 和 end 是原片入点和出点（秒）。offset 为字幕整体偏移（秒）。rate 为播放倍速 0.25 至 4，volume 为音量 0 至 1。仅修改已有字段。'}

@@ -1,6 +1,6 @@
 import { Sparkles } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { ElementAiCard } from '../elementCards/ElementAiCard'
 import { elementCards, useElementCard, type ElementCardEntry } from '../elementCards/elementCardController'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
@@ -22,6 +22,7 @@ type ProposalTarget = Selection & {
 }
 type Props = ProposalTarget & {
   tool: StudioSection; label: string; hint?: string; disabled?: boolean; buttonLabel?: string; selectionReference?: boolean
+  reopenClip?(): void
   summary?(changes: StudioChange[]): string
   apply(changes: StudioChange[]): void
 }
@@ -88,6 +89,20 @@ export function StudioObjectAi(props: Props) {
   const surface = useWorkbenchSurface()
   const reference = props.selectionReference !== false && surface?.mode === 'studio' && surface.section === props.tool ? surface.studioReference : null
   const edit = surface?.studioEdit
+  const clipEdit = surface?.mode === 'studio' && surface.section === props.tool && props.reopenClip ? surface.clipEdit : null
+  useLayoutEffect(() => {
+    if (!clipEdit || props.disabled) return
+    // Never replace the storyboard's foreground selection with a hidden clip.
+    clipEdit.current = (snapshot, instruction) => {
+      const current = latest.current
+      if (!current.reopenClip || snapshot !== studioSelectionSnapshot(current)) return false
+      // Open the editing surface before its modal AI card so the card stays on top.
+      flushSync(current.reopenClip)
+      open(instruction)
+      return true
+    }
+    return () => { clipEdit.current = null }
+  }, [clipEdit, props.disabled])
   // Only the foreground editor supplies the picker. Read the same editable
   // fields as the temporary card, once, when the user explicitly requests them.
   useLayoutEffect(() => {
