@@ -26,7 +26,8 @@ const hash = (data: string | Uint8Array) => createHash('sha256').update(data).di
 type StoredImageJob = ImageJobSnapshot & { request: ImageGenerationRequest }
 const expose = ({ request: _request, ...job }: StoredImageJob): ImageJobSnapshot => structuredClone(job)
 const queues = new Map<string, Promise<unknown>>()
-const active = new Map<string, { controller: AbortController; promise: Promise<ImageJobSnapshot>; started: Promise<ImageJobSnapshot>; requestDigest: string; sequence: number }>()
+const active = new Map<string, { controller: AbortController; providerInvoked: boolean; promise: Promise<ImageJobSnapshot>;
+  started: Promise<ImageJobSnapshot>; requestDigest: string; sequence: number }>()
 function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
   const result = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(operation), tail = result.catch(() => undefined)
   queues.set(key, tail); void tail.finally(() => { if (queues.get(key) === tail) queues.delete(key) }); return result
@@ -141,24 +142,26 @@ export class ImageGenerationService {
     }
     // Capture admitted pixels before scheduling I/O; the source owner can change independently of this job.
     const admittedReferences = options.admittedReferences ? structuredClone(options.admittedReferences) : undefined
+    const { beforeDispatch } = options
     const controller = new AbortController(), abort = () => { controller.abort(); void this.stop(request.jobId).catch(() => undefined) }
     options.signal?.addEventListener('abort', abort, { once: true }); if (options.signal?.aborted) controller.abort()
     const sequence = ++this.runSequence
     let accepted!: (value: ImageJobSnapshot) => void, rejectStart!: (error: unknown) => void
     const started = new Promise<ImageJobSnapshot>((resolve, reject) => { accepted = resolve; rejectStart = reject })
-    const promise = this.maintenance.then(() => this.execute(request, key, requestDigest, controller, accepted, admittedReferences))
+    const promise = this.maintenance.then(() => this.execute(request, key, requestDigest, controller, accepted, admittedReferences, beforeDispatch))
       .catch(error => { rejectStart(error); throw error }).finally(() => {
       options.signal?.removeEventListener('abort', abort); active.delete(key)
       for (const listener of this.settledListeners) { try { listener() } catch { /* Cleanup observers cannot change a model result. */ } }
     })
     // Both waiting and background callers see their own rejection; an unused branch is not unhandled.
     void started.catch(() => undefined); void promise.catch(() => undefined)
-    const entry = { controller, promise, started, requestDigest, sequence }
+    const entry = { controller, providerInvoked: false, promise, started, requestDigest, sequence }
     active.set(key, entry)
     return entry
   }
   private async execute(request: ImageGenerationRequest, filename: string, requestDigest: string, controller: AbortController,
-    accepted: (job: ImageJobSnapshot) => void, admittedReferences?: readonly ImageProviderReference[]): Promise<ImageJobSnapshot> {
+    accepted: (job: ImageJobSnapshot) => void, admittedReferences?: readonly ImageProviderReference[],
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ImageJobSnapshot> {
     const initial = await serial(filename, async () => {
       try {
         const retired = JSON.parse(await fs.readFile(this.retiredKey(request.jobId), 'utf8')) as { jobId?: unknown; requestDigest?: unknown }
@@ -183,7 +186,8 @@ export class ImageGenerationService {
     accepted(expose(initial.job))
     if (initial.existing || initial.job.stopped) return expose(initial.job)
     const references: ImageProviderReference[] = []
-    let providerInvoked = false, providerFinished = false, referencesFinished = false, resourcesStarted = false, resourcesFinished = false
+    const work = active.get(filename)!
+    let providerFinished = false, referencesFinished = false, resourcesStarted = false, resourcesFinished = false
     this.timing(filename, 'image.references.started', { referenceCount: (request.referenceIds ?? []).length })
     try {
       for (const referenceId of request.referenceIds ?? []) {
@@ -211,10 +215,28 @@ export class ImageGenerationService {
       this.timing(filename, 'image.references.finished', { outcome: 'completed', referenceCount: references.length })
       if (controller.signal.aborted) return await this.stop(request.jobId)
       await this.update(filename, job => { if (!job.stopped) job.status = 'running' })
-      providerInvoked = true
-      this.timing(filename, 'image.provider.started', { referenceCount: references.length })
       let result: Awaited<ReturnType<ImageProviderPort['generate']>>
       for (let attempt = 1; ; attempt++) {
+        // Admission can change while preparing references, persisting "running" or waiting out a 429.
+        try {
+          if (beforeDispatch) await beforeDispatch()
+          if (controller.signal.aborted) throw new ImageGenerationError('run-stopped', '运行已停止，图片请求未发送。')
+        } catch (error) {
+          const code = (error as { code?: unknown } | null)?.code
+          const limited = code === 'image-rate-limited-for-run'
+          if (attempt > 1) this.timing(filename, 'image.provider.finished', { outcome: 'rejected' })
+          return this.update(filename, job => {
+            delete job.retryAt
+            job.stopped ||= !limited
+            job.status = job.stopped ? 'stopped' : 'failed'
+            job.failure = { outcome: 'not-sent', kind: limited ? 'rate-limit' : 'aborted',
+              code: typeof code === 'string' ? code : 'image-dispatch-blocked',
+              message: error instanceof Error ? error.message : '图片请求已取消，未发送。' }
+          })
+        }
+        if (attempt === 1) this.timing(filename, 'image.provider.started', { referenceCount: references.length })
+        work.providerInvoked = true
+        providerFinished = false
         const at = this.now().toISOString()
         result = await this.options.provider.generate(request, references, { signal: controller.signal,
           onTiming: (stage, detail) => this.timing(filename, stage, detail) })
@@ -227,11 +249,11 @@ export class ImageGenerationService {
         const delay = Math.max(1000, result.failure.retryAfterMs ?? 1000 * attempt)
         const failure = result.failure
         providerFinished = true
+        work.providerInvoked = false
         await this.update(filename, job => { job.retryAt = new Date(this.now().getTime() + delay).toISOString(); job.failure = failure })
         await waitForGenerationRetry(delay, controller.signal)
         if (controller.signal.aborted) break
         await this.update(filename, job => { delete job.retryAt; delete job.failure })
-        providerFinished = false
       }
       providerFinished = true
       this.timing(filename, 'image.provider.finished', { outcome: result.status === 'completed' ? 'completed' : result.failure.outcome,
@@ -252,9 +274,9 @@ export class ImageGenerationService {
       })
     } catch {
       if (!referencesFinished) this.timing(filename, 'image.references.finished', { outcome: 'failed', referenceCount: references.length })
-      if (providerInvoked && !providerFinished) this.timing(filename, 'image.provider.finished', { outcome: 'unknown' })
+      if (work.providerInvoked && !providerFinished) this.timing(filename, 'image.provider.finished', { outcome: 'unknown' })
       if (resourcesStarted && !resourcesFinished) this.timing(filename, 'image.resources.finished', { outcome: 'failed' })
-      return await this.update(filename, job => { job.failure = { outcome: providerInvoked ? 'unknown' : 'not-sent', kind: 'protocol', code: 'image-resource-preparation-failed', message: '图片或参考素材未能完整处理，未应用到文档；不会自动重发。' }
+      return await this.update(filename, job => { job.failure = { outcome: work.providerInvoked ? 'unknown' : 'not-sent', kind: 'protocol', code: 'image-resource-preparation-failed', message: '图片或参考素材未能完整处理，未应用到文档；不会自动重发。' }
         job.status = job.failure.outcome === 'unknown' ? 'unknown' : job.stopped ? 'stopped' : 'failed' })
     }
   }
@@ -283,7 +305,8 @@ export class ImageGenerationService {
     return result
   }
   async stop(jobId: string): Promise<ImageJobSnapshot> {
-    const filename = this.key(jobId); active.get(filename)?.controller.abort()
+    const filename = this.key(jobId), work = active.get(filename)
+    work?.controller.abort()
     return serial(filename, async () => {
       const job = await this.load(filename)
       if (!job) throw new ImageGenerationError('unknown-image-job', '图片任务不存在。')
@@ -291,7 +314,7 @@ export class ImageGenerationService {
       // an already-known outcome or claim that a completed image was stopped by its user.
       if (job.status !== 'preparing' && job.status !== 'running') return expose(job)
       job.stopped = true
-      if (job.status === 'preparing') job.status = 'stopped'
+      if (job.status === 'preparing' || work && !work.providerInvoked) job.status = 'stopped'
       else if (job.status === 'running') { job.status = 'unknown'; job.failure = { outcome: 'unknown', kind: 'aborted', code: 'image-stopped-after-send', message: '图片请求已停止等待，结果和费用未知；未自动重发。' } }
       job.updatedAt = this.now().toISOString(); await this.atomic(filename, job); this.publish(job); return expose(job)
     })

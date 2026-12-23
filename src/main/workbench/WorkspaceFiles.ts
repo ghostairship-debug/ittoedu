@@ -357,6 +357,7 @@ export class WorkspaceFiles {
             try { await fs.link(temporary, target.resolvedPath) }
             catch (error) {
               if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+              beforeCommit?.()
               await fs.copyFile(temporary, target.resolvedPath, constants.COPYFILE_EXCL)
             }
             await fs.rm(temporary, { force: true }).catch(() => {})

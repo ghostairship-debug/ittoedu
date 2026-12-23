@@ -102,11 +102,11 @@ export function resolveEffectivePageDraft(input: {
 /** Inspect the writer's final source, including any merged edits and inline images. */
 export async function registerSavedPage(root: ExecutionRunRecord['input']['workspaceRoot'], input: {
   store: EffectivePageDraftStore; callId: string; path: string; source: string; receipt?: ToolResult
-  identity?: PageIdentity; inlined?: boolean
+  identity?: PageIdentity; inlined?: boolean; unresolvedRefs?: string[]
 }) {
   const refs = (await collectPageFiles(input.source, [], undefined, false)).missing
   const missing = refs.length ? await missingDiskReferences(root, input.path, refs) : []
-  const draft = resolveEffectivePageDraft({ ...input, missing })
+  const draft = resolveEffectivePageDraft({ ...input, missing: [...input.unresolvedRefs ?? [], ...missing] })
   if (input.receipt?.kind === 'read') Object.assign(input.receipt.data as object, { missing: draft.missing })
   return draft
 }
@@ -309,20 +309,24 @@ export function writtenPageTiming(run: ExecutionRunRecord, write: ExecutionToolR
   return pageDeliveryTimingBreakdown(pageTimingEvents(run, write.requestId, waits, stages))
 }
 
-/** Wall-clock receipts, in milliseconds. Overlapping approvals count once. */
+function mergedIntervals(intervals: PageInterval[]) {
+  const merged: PageInterval[] = []
+  for (const t of intervals.sort((a, b) => a.startedAt - b.startedAt)) {
+    const last = merged.at(-1)
+    if (last && t.startedAt <= last.endedAt) last.endedAt = Math.max(last.endedAt, t.endedAt)
+    else merged.push({ startedAt: t.startedAt, endedAt: t.endedAt })
+  }
+  return merged
+}
+
+/** Wall-clock receipts, in milliseconds. Overlapping approvals and images count once. */
 export function pageDeliveryTimingBreakdown({ createdAt, model, authorizations = [], approvalCallIds = [], stages = [], verdict, missing }: PageTimingEvents) {
   const elapsed = (start?: number, end?: number) => start !== undefined && end !== undefined && end >= start ? end - start : undefined
   // An observed job can prove ownership of an approval without providing a duration.
   const owners = new Set([...approvalCallIds, ...stages.map(t => t.callId)])
   const valid = stages.filter((t): t is PageStage & PageInterval =>
     t.startedAt !== undefined && t.endedAt !== undefined && t.endedAt >= t.startedAt)
-  const waits: PageInterval[] = []
-  for (const t of authorizations.filter(t => t.endedAt >= t.startedAt && (!t.callId || owners.has(t.callId)))
-    .sort((a, b) => a.startedAt - b.startedAt)) {
-    const last = waits.at(-1)
-    if (last && t.startedAt <= last.endedAt) last.endedAt = Math.max(last.endedAt, t.endedAt)
-    else waits.push({ startedAt: t.startedAt, endedAt: t.endedAt })
-  }
+  const waits = mergedIntervals(authorizations.filter(t => t.endedAt >= t.startedAt && (!t.callId || owners.has(t.callId))))
   const first = (items: PageInterval[]) => items.length ? Math.min(...items.map(t => t.endedAt)) : undefined
   const duration = (items: PageInterval[]) => items.length ? items.reduce((sum, { startedAt, endedAt }) => {
     const wait = waits.reduce((ms, w) => ms + Math.max(0, Math.min(endedAt, w.endedAt) - Math.max(startedAt, w.startedAt)), 0)
@@ -334,7 +338,7 @@ export function pageDeliveryTimingBreakdown({ createdAt, model, authorizations =
   return {
     modelEndedAt: model?.endedAt, modelDurationMs: elapsed(model?.startedAt, model?.endedAt),
     authorizationWaitMs: waits.length ? waits.reduce((ms, t) => ms + t.endedAt - t.startedAt, 0) : undefined,
-    assetDurationMs: duration(valid.filter(t => t.stage === 'artwork')),
+    assetDurationMs: duration(mergedIntervals(valid.filter(t => t.stage === 'artwork'))),
     firstSaveAt, firstSaveLatencyMs: elapsed(createdAt, firstSaveAt),
     firstPreviewAt, firstPreviewLatencyMs: elapsed(createdAt, firstPreviewAt),
     mechanicalCheckDurationMs: duration(mechanical),
