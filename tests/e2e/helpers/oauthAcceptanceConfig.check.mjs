@@ -111,7 +111,7 @@ function mockedBootstrap(overrides = {}, env = {}) {
     if (name.startsWith('node:')) return require(name);
     state.loaded.push(name);
     const built = relative => path.join(config.root, 'dist-electron/main', relative);
-    for (const relative of ['../shared/workbench/images', '../shared/workbench/modelRouting', '../shared/workbench/executionDesktop',
+    for (const relative of ['../shared/workbench/images', '../shared/workbench/executionDesktop',
       'workbench/images/frozenImageRoles', 'workbench/images/imageRoute']) {
       if (name === built(relative + '.js')) return require('../../../src/main/' + relative + '.ts');
     }
@@ -188,26 +188,26 @@ test('opt-in image roles refuse a non-subscription connection', async () => {
   assert.match(JSON.parse(state.writes.at(-1).content).failure.message, /ChatGPT subscription/);
 });
 
-test('public Responses follows the owner plan and keeps only its explicitly assigned Codex image roles', async () => {
+test('engineering acceptance uses one Codex grant even when the optional plan is connected', async () => {
   const { state, start } = mockedBootstrap({ model: 'gpt-6-luna', effort: 'max' }, { GUOLING_GPT_OAUTH_IMAGES: '1' });
   const roles = state.original.profile.roles;
   const plan = { ...state.original.connections[0].connection, id: 'plan', protocol: 'openai-responses',
     baseURL: 'https://api.openai.com/v1', auth: { kind: 'oauth', credentialRef: 'plan-reference' } };
   state.original.connections.push({ connection: plan, hasCredential: true, revoked: false });
-  roles.conversation.connectionId = plan.id;
   roles.imageGenerate = { connectionId: 'existing-oauth', model: 'gpt-image-2' };
   roles.imageEdit = { ...roles.imageGenerate };
   start(); await new Promise(resolve => setImmediate(resolve));
   const facts = JSON.parse(state.writes.at(-1).content);
   assert.equal(facts.status, 'ready', facts.failure?.message);
-  assert.equal(facts.protocol, 'openai-responses');
-  for (const name of ['conversation', 'compression']) assert.equal((await state.settings.snapshot(name)).connection.id, 'plan');
-  assert.equal((await state.settings.availableDelegationModels())[0].protocol, 'openai-responses');
-  assert.deepEqual((await state.settings.read()).connections.map(row => row.connection.id), ['plan', 'existing-oauth']);
+  assert.equal(facts.protocol, 'chatgpt-responses');
+  for (const name of ['conversation', 'compression']) assert.equal((await state.settings.snapshot(name)).connection.id, 'existing-oauth');
+  assert.equal((await state.settings.availableDelegationModels())[0].protocol, 'chatgpt-responses');
+  assert.deepEqual((await state.settings.read()).connections.map(row => row.connection.id), ['existing-oauth']);
   for (const role of Object.values(facts.imageRoles)) {
     assert.equal(role.route, 'chatgpt-oauth'); assert.equal(role.connectionId, 'existing-oauth'); assert.equal(role.model, 'gpt-image-2');
   }
   assert.deepEqual(Object.keys(facts.imageRoles), ['generate', 'edit']);
+  assert.equal(state.credentialReads, 1);
   await state.global.__guolingVerifyOAuthAcceptanceOwner();
   assert.equal(state.permanentWrites, 0);
 });

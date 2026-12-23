@@ -1,7 +1,7 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { OAuthLoginStatus } from '../../../shared/workbench/executionSettingsDesktop'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
-import { ChatGPTOAuthClient, ChatGPTOAuthError } from './ChatGPTOAuthClient'
+import { ChatGPTOAuthClient, ChatGPTOAuthError, type OAuthResolveOptions } from './ChatGPTOAuthClient'
 import { ExecutionSettingsError, type ExecutionSettingsStore } from './ExecutionSettingsStore'
 import { createOAuthSecurePersistence } from './OAuthSecurePersistence'
 
@@ -111,9 +111,9 @@ export class OAuthDesktopService {
     for (const session of this.sessions.values()) if (session.connectionId === id) await this.cancel(session.status.loginId)
     await this.options.store.revokeConnection(id)
   }
-  async resolveCredential(connection: Readonly<ModelConnectionSnapshot>): Promise<{ accessToken: string; accountId: string }> {
+  async resolveCredential(connection: Readonly<ModelConnectionSnapshot>, options?: OAuthResolveOptions): Promise<{ accessToken: string; accountId: string }> {
     await this.options.store.assertOAuthConnection(connection)
-    const result = await this.resolver.resolveCredential(connection)
+    const result = await this.resolver.resolveCredential(connection, options)
     await this.options.store.assertOAuthConnection(connection)
     return result
   }

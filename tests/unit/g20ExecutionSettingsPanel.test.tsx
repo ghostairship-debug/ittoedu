@@ -220,7 +220,7 @@ it('keeps login and surfaces the specific directory failure instead of a blank m
     capabilities: { tools: 'unknown' as const, vision: 'unknown' as const, stream: 'unknown' as const, reasoning: 'unknown' as const } }
   state.connections = [{ connection, hasCredential: false, revoked: false }]
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
-  const login = await screen.findByRole('button', { name: '登录 ChatGPT' })
+  const login = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
   await waitFor(() => expect(login).toBeEnabled())
   const connected = { connection, hasCredential: true, revoked: false }
   vi.mocked(api.oauthLoginStatus).mockResolvedValue({ loginId: 'login', status: 'connected', connection: connected,
@@ -238,7 +238,7 @@ it('selects an existing unconnected OAuth account on the direct login entry and 
     accountId: 'existing-account', auth: { kind: 'oauth', credentialRef: 'private-reference' }, billing: { kind: 'subscription' },
     capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' } }, hasCredential: false, revoked: false }]
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
-  const login = await screen.findByRole('button', { name: '登录 ChatGPT' })
+  const login = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
   await waitFor(() => expect(login).toBeEnabled())
   expect(screen.queryByLabelText('供应商标识')).toBeNull()
   fireEvent.click(login)
@@ -247,12 +247,15 @@ it('selects an existing unconnected OAuth account on the direct login entry and 
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
-it('starts direct plan sign-in separately from the original image account', async () => {
+it('opens the optional direct plan sign-in only on request', async () => {
   const { api } = setup()
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
-  const direct = await screen.findByRole('button', { name: '使用 ChatGPT 继续' })
+  const optional = screen.getByText('可选连接 · ChatGPT 套餐直连')
+  expect(optional.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(optional)
+  const direct = await screen.findByRole('button', { name: '登录套餐直连' })
   await waitFor(() => expect(direct).toBeEnabled())
-  expect(screen.getByRole('button', { name: '登录 ChatGPT' })).toBeVisible()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
   fireEvent.click(direct)
   await waitFor(() => expect(api.saveConnection).toHaveBeenCalledWith({ connection: {
     provider: 'openai', protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1',
@@ -262,11 +265,13 @@ it('starts direct plan sign-in separately from the original image account', asyn
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
-it('creates the OAuth connection and starts browser login with one click without assigning any model role', async () => {
+it('uses one ChatGPT sign-in for conversation and images without requesting a plan grant', async () => {
   const { api } = setup()
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
-  const login = await screen.findByRole('button', { name: '登录 ChatGPT' })
+  const login = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
   await waitFor(() => expect(login).toBeEnabled())
+  expect(login).toHaveClass('primary-button')
+  expect(screen.getByText('登录套餐直连')).not.toBeVisible()
   expect(screen.queryByRole('button', { name: '保存连接' })).toBeNull()
   fireEvent.click(login)
   await waitFor(() => expect(api.saveConnection).toHaveBeenCalledWith({ connection: {
@@ -274,6 +279,8 @@ it('creates the OAuth connection and starts browser login with one click without
     imageProtocol: null, accountId: 'pending-login', authKind: 'oauth', billing: { kind: 'subscription' },
   } }))
   await waitFor(() => expect(api.startOAuthLogin).toHaveBeenCalledWith('connection', 1))
+  expect(api.startOAuthLogin).toHaveBeenCalledOnce()
+  expect(api.saveConnection).toHaveBeenCalledOnce()
   expect(api.saveProfile).not.toHaveBeenCalled()
   expect(screen.getByRole('status')).toHaveTextContent('等待浏览器')
 })
@@ -307,6 +314,27 @@ function imageSettings(state: ExecutionSettingsView) {
     { connection: { ...shared, id: 'text-api', provider: 'text-provider', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1', accountId: 'text-account', auth: { kind: 'api-key', credentialRef: 'private-reference' } }, hasCredential: true, revoked: false },
   ]
 }
+
+it('reuses the signed-in ChatGPT account when a pending login and an active plan also exist', async () => {
+  const { api, state } = setup(); imageSettings(state)
+  const chat = state.connections[0]!
+  chat.hasCredential = true
+  state.connections.unshift(
+    { ...chat, connection: { ...chat.connection, id: 'plan', protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1' } },
+    { ...chat, hasCredential: false, connection: { ...chat.connection, id: 'pending', accountId: 'pending-login' } },
+  )
+  state.profile.roles.conversation = { connectionId: 'plan', model: 'gpt-6-sol' }
+  render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
+  const login = await screen.findByRole('button', { name: '重新登录 ChatGPT' })
+  expect(screen.getByLabelText('ChatGPT 账号')).toHaveValue('oauth')
+  expect(screen.getByLabelText('主力模型连接')).toHaveValue('plan')
+  expect(screen.getByText(/套餐直连 · 主力模型正在使用/)).toBeVisible()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+  fireEvent.click(login)
+  await waitFor(() => expect(api.startOAuthLogin).toHaveBeenCalledWith('oauth', 1))
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.saveProfile).not.toHaveBeenCalled()
+})
 
 it('shows main, compression and unified image choices first while connection details and Pixabay stay collapsed', async () => {
   const { api, state } = setup(); imageSettings(state)
@@ -357,7 +385,7 @@ it('offers one-click ChatGPT login from default settings while editing an existi
   const { api, state } = setup(); imageSettings(state)
   state.profile.roles.conversation = { connectionId: 'text-api', model: 'text-model' }
   render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
-  const login = await screen.findByRole('button', { name: '登录 ChatGPT' })
+  const login = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
   await waitFor(() => expect(login).toBeEnabled())
   expect(screen.getByLabelText('选择连接')).toHaveValue('text-api')
   fireEvent.click(login)
@@ -489,7 +517,7 @@ it('keeps TeamoRouter API keys out of the ChatGPT login account picker', async (
     auth: { kind: 'api-key', credentialRef: 'teamo-private-reference' }, billing: { kind: 'metered' },
     capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' } }, hasCredential: true, revoked: false })
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
-  const login = await screen.findByRole('button', { name: '登录 ChatGPT' })
+  const login = await screen.findByRole('button', { name: '使用 ChatGPT 登录' })
   expect(screen.queryByLabelText('ChatGPT 账号')).toBeNull()
   fireEvent.click(login)
   await waitFor(() => expect(api.startOAuthLogin).toHaveBeenCalledWith('oauth', 1))

@@ -24,7 +24,9 @@
 
 **可复用流程。** Studio 可将整图或选中片段保存到当前工作空间。手选运行沿当前图直接执行。启用聊天复用后，普通会话只增加一个提交成果目标的入口。名称、别名、上游依赖和整图组合在本地解析。有歧义时只暴露相关差异。[实现与 500 项测量](../WORKFLOW_HARNESS.md#implemented)
 
-**ChatGPT 套餐直连。** 在模型设置中点“使用 ChatGPT 继续”，用果铃自己的授权直连 `https://api.openai.com/v1/responses`。登录后可用的同名 Codex 对话、视觉和压缩模型转到直连，保留参数、独立 API 选择和图片设置。直连出错不会改用付费 API。[套餐接口支持看图，暂不支持托管生图](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。需要插画时，由模型随 `html.create` 提交需求，果铃用已配置的图片连接生成、内嵌，再把页面预览交回模型。新设备只登录套餐直连时还需要配置图片连接。
+**ChatGPT 登录。** 在模型设置中点“使用 ChatGPT 登录”，果铃通过 Codex OAuth 获取授权。新用户一次登录即可用同一连接对话、看图、压缩上下文、生图和改图。主力模型可看图时无需单独配置视觉模型。需要插画时，模型随 `html.create` 提交需求，果铃生成图片并内嵌到页面。内置 AI 无需安装或启动 Codex 客户端。工程验收的文字与启用的图片角色也使用同一条 Codex OAuth 连接。
+
+**可选的 ChatGPT 套餐直连。** 需要直接调用 `https://api.openai.com/v1/responses` 时，展开“可选连接”授权并在模型角色中选择。登录和刷新目录保留已有角色及自选 API，不会自动切换同名模型。[直连支持看图，暂不支持托管生图](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。生成和编辑图片沿用图片设置。两种登录都不会在失败时改用付费 API。
 
 单个 `html.create` 参数流中断时，沿现有重试机制保留未执行的源码。下一次完整调用从原文末尾续写，拼接吻合后再交工作流。受管 ACP 对已保存的独立网页可用 `view.check` 的 `detail="review"` 一次取得双屏预览和实点变化。外写按同一路径同步，已有手改时保留未保存稿。画面文字有多个写入来源时，双击可选匹配的程序数据项。[交付与接手实测](../GLX_V2_G27.md#cloud)
 

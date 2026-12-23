@@ -8,6 +8,7 @@ import { serverSentEvents } from './serverSentEvents'
 import { modelFetch, responseIdleTimeoutCode, transportDiagnostic } from './modelFetch'
 import { httpFailure, providerStreamFailure } from './providerHttpFailure'
 import { providerSessionCacheParameters, providerSessionAffinityHeaders } from './providerSessionAffinity'
+import type { OAuthResolveOptions } from './ChatGPTOAuthClient'
 
 export const CHATGPT_RESPONSES_BASE_URL = 'https://chatgpt.com/backend-api/codex'
 interface ResponsesTransportOptions {
@@ -18,7 +19,7 @@ interface ResponsesTransportOptions {
 }
 export interface ChatGPTResponsesProviderOptions extends ResponsesTransportOptions {
   /** Resolver must honor the exact frozen connection/revision and reject revoked credentials. */
-  credentialResolver(connection: Readonly<ModelConnectionSnapshot>): Promise<{ accessToken: string; accountId: string }>
+  credentialResolver(connection: Readonly<ModelConnectionSnapshot>, options?: OAuthResolveOptions): Promise<{ accessToken: string; accountId: string }>
 }
 export interface OpenAIResponsesProviderOptions extends ResponsesTransportOptions {
   /** Main-owned resolver receives the original connection, including its exact credential identity. */
@@ -28,6 +29,18 @@ export interface OpenAIResponsesProviderOptions extends ResponsesTransportOption
 type ResponsesProtocol = 'chatgpt-responses' | 'openai-responses'
 const object = (v: unknown): v is ModelJsonObject => v !== null && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+type Credential = string | { accessToken: string; accountId: string }
+
+/** Only an HTTP rejection before streaming permits resending with a fresh Codex grant. */
+export async function refreshRejectedCodexToken(response: Response, connection: Readonly<ModelConnectionSnapshot>,
+  credential: Credential, resolve: (options: OAuthResolveOptions) => Promise<Credential>, signal: AbortSignal): Promise<string | undefined> {
+  if (response.status !== 401 || connection.protocol !== 'chatgpt-responses' || typeof credential === 'string') return
+  await response.body?.cancel().catch(() => undefined)
+  const next = await waitForModelOperation(() => resolve({ rejectedAccessToken: credential.accessToken, signal }), signal)
+  signal.throwIfAborted()
+  if (typeof next !== 'string' && next.accountId === connection.accountId && text(next.accessToken)
+    && next.accessToken !== credential.accessToken && !/[\r\n]/.test(next.accessToken)) return next.accessToken
+}
 class ProtocolError extends Error {
   constructor(readonly code: 'chatgpt-protocol-mismatch' | 'chatgpt-response-body-missing' | 'chatgpt-unexpected-json' | 'chatgpt-unexpected-html' | 'chatgpt-unexpected-media-type' = 'chatgpt-protocol-mismatch') { super(code) }
 }
@@ -212,10 +225,10 @@ class ResponsesProvider implements ModelProvider {
     let lastEventType: ModelTransportDiagnostic['lastEventType']
     try {
       const request = input
-      let credential: string | { accessToken: string; accountId: string }
+      let credential: Credential
       const { connection } = request.selection
       try {
-        credential = await waitForModelOperation<string | { accessToken: string; accountId: string }>(() => {
+        credential = await waitForModelOperation<Credential>(() => {
           if (!isOpenAIPlanConnection(connection)) return this.options.credentialResolver(connection)
           if (!('oauthCredentialResolver' in this.options) || !this.options.oauthCredentialResolver) throw new Error('oauth-unavailable')
           return this.options.oauthCredentialResolver(connection)
@@ -243,10 +256,20 @@ class ResponsesProvider implements ModelProvider {
       controller.signal.throwIfAborted()
       attempted = true
       stamp('fetchStartedAt')
-      response = await modelFetch(this.options.fetch)(prepared.endpoint, {
+      const send = () => modelFetch(this.options.fetch)(prepared.endpoint, {
         method: 'POST', redirect: 'error', signal: controller.signal,
-        headers, body: serialized,
+        headers: { ...headers }, body: serialized,
       })
+      response = await send()
+      if (response.status === 401) {
+        const token = await refreshRejectedCodexToken(response, connection, credential,
+          options => this.options.credentialResolver(connection, options), controller.signal)
+          .catch(() => { controller.signal.throwIfAborted(); return undefined })
+        if (token) {
+          headers.Authorization = `Bearer ${token}`
+          response = await send()
+        }
+      }
       stamp('headersReceivedAt')
       providerRequestId = response.headers.get('x-request-id') ?? response.headers.get('request-id') ?? undefined
       credential = { accessToken: '', accountId: '' }
@@ -456,7 +479,7 @@ class ResponsesProvider implements ModelProvider {
   }
 }
 
-/** Direct ChatGPT Responses transport. No Codex process, login, retry or alternate billing route. */
+/** Direct ChatGPT Responses transport. No Codex process, interactive login or alternate billing route. */
 export class ChatGPTResponsesProvider extends ResponsesProvider {
   constructor(options: ChatGPTResponsesProviderOptions) { super(options, 'chatgpt-responses') }
 }

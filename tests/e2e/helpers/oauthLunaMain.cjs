@@ -39,14 +39,14 @@ app.whenReady().then(async () => {
   facts.nativeConcurrencySource = nativeConcurrency === 'owner' ? 'owner-snapshot' : 'explicit-acceptance';
   facts.nativeConcurrencyLimit = nativeConcurrencyLimit;
   facts.ownerNativeConcurrencyLimit = original.profile.nativeConcurrencyLimit;
-  const { isOpenAIPlanConnection } = require(path.join(root, 'dist-electron/shared/workbench/modelRouting.js'));
   const { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages } = require(path.join(root, 'dist-electron/shared/workbench/images.js'));
   const candidates = original.connections.filter(value => value.hasCredential && !value.revoked
-    && (supportsChatGPTOAuthImages(value.connection) || isOpenAIPlanConnection?.(value.connection)));
+    && supportsChatGPTOAuthImages(value.connection));
   const configured = original.profile.roles.conversation?.connectionId;
   const selected = configured ? candidates.find(value => value.connection.id === configured)
     : candidates.length === 1 ? candidates[0] : undefined;
-  assert(selected, 'An unambiguous existing GPT OAuth login is required; no alternative provider is allowed');
+  assert(selected, 'Engineering acceptance requires a configured ChatGPT (Codex OAuth) connection for text and images');
+  assert(selected.connection.billing.kind === 'subscription', 'Acceptance requires a ChatGPT subscription');
   facts.protocol = selected.connection.protocol;
   const connections = [selected];
   assert(await ownerStore.readOAuthCredential(selected.connection.auth.credentialRef).then(value => Boolean(value.credential)), 'Existing OAuth credential is unavailable');
@@ -59,20 +59,14 @@ app.whenReady().then(async () => {
     ...(await ownerStore.captureDelegationSelection(isolatedProfile.roles[name], parent)), role: name,
     profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit,
   });
-  // Plan text and Codex images have separate grants. Only the owner's explicit
-  // Codex image roles may accompany a direct plan text selection.
+  // Exercise one sign-in for the entire run, including any enabled image roles.
   if (process.env.GUOLING_GPT_OAUTH_IMAGES === '1') {
-    const plan = isOpenAIPlanConnection?.(selected.connection);
-    const catalog = plan ? undefined : await ownerStore.cachedModelCatalog(selected.connection.id, selected.connection.revision);
+    const { connection } = selected;
+    const catalog = await ownerStore.cachedModelCatalog(connection.id, connection.revision);
     const ids = catalog?.models.map(item => item.id) ?? [];
     for (const [name, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']]) {
       const current = original.profile.roles[name];
-      const entry = plan ? candidates.find(value => value.connection.id === current?.connectionId) : selected;
-      if (!entry || !supportsChatGPTOAuthImages(entry.connection)) continue;
-      const { connection } = entry;
-      assert(connection.billing.kind === 'subscription', 'Image acceptance requires a ChatGPT subscription');
-      if (!connections.includes(entry)) connections.push(entry);
-      const imageModel = current?.connectionId === connection.id && (plan || !current.followOAuthDefault)
+      const imageModel = current?.connectionId === connection.id && !current.followOAuthDefault
         ? current.model : preferredChatGPTOAuthImageModel(ids, operation);
       isolatedProfile.roles[name] = { connectionId: connection.id, model: imageModel };
       frozen[name] = Object.freeze({ connection, model: imageModel, role: name,
@@ -118,9 +112,9 @@ app.whenReady().then(async () => {
   settingsModule.executionSettingsStore = async () => settings;
   settingsModule.executionOAuthService = async () => oauth;
   settingsModule.operateExecutionSettings = raw => { assert(!String(raw?.type).startsWith('oauth-login'), 'Acceptance cannot start or alter a login'); return desktop.operate(raw); };
-  settingsModule.resolveOAuthCredential = connection => {
+  settingsModule.resolveOAuthCredential = (connection, options) => {
     assert(connections.some(entry => entry.connection.id === connection.id && entry.connection.revision === connection.revision), 'Connection not frozen for this acceptance');
-    return oauth.resolveCredential(connection);
+    return oauth.resolveCredential(connection, options);
   };
   fs.mkdirSync(profile, { recursive: true });
   app.setPath('userData', profile); app.setPath('sessionData', profile);

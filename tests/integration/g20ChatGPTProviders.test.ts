@@ -484,6 +484,27 @@ it('distinguishes active-stop aborts from real transport failures with a dedicat
   expect(terminal.failure.message).not.toContain('任务已停止')
 })
 
+it.each(['refresh-failed', 'same-token', 'other-account', 'second-401', 'cancelled'])(
+  'stops Codex HTTP 401 recovery after %s', async mode => {
+    const controller = new AbortController()
+    let sends = 0, refreshes = 0
+    const provider = new ChatGPTResponsesProvider({ fetch: async () => { sends++; return new Response(null, { status: 401 }) },
+      credentialResolver: async (_connection, options) => {
+        if (!options?.rejectedAccessToken) return { accessToken: 'fixture-before', accountId: 'account' }
+        refreshes++
+        if (mode === 'refresh-failed') throw new Error('fixture-refresh-private')
+        if (mode === 'cancelled') controller.abort()
+        return { accessToken: mode === 'same-token' ? 'fixture-before' : 'fixture-after',
+          accountId: mode === 'other-account' ? 'another' : 'account' }
+      } })
+    const events = await collect(provider, request(), controller.signal)
+    expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: mode === 'cancelled'
+      ? { kind: 'aborted' } : { kind: 'auth', outcome: 'rejected', httpStatus: 401 } })
+    expect(JSON.stringify(events)).not.toMatch(/fixture-/)
+    expect(refreshes).toBe(1)
+    expect(sends).toBe(mode === 'second-401' ? 2 : 1)
+  })
+
 it('classifies ChatGPT structured 429 insufficient_quota without leaking its response', async () => {
   const transport = await serve(async (req, res) => {
     await body(req)

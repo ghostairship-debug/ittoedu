@@ -7,6 +7,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { OAuthDesktopService } from '../../src/main/workbench/providers/OAuthDesktopService'
+import { ChatGPTResponsesProvider } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { ExecutionSettingsDesktopService } from '../../src/main/workbench/providers/executionSettingsService'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
 
@@ -183,6 +184,50 @@ async function imageDefaultsFixture() {
     expiresAt: Date.now() + 3_600_000 })).toBe(true)
   return { store, connection: (await store.read()).connections[0]!.connection }
 }
+
+it('renews one locally unexpired Codex grant for simultaneous model and catalog HTTP 401s', async () => {
+  const { store, connection } = await imageDefaultsFixture()
+  const openExternal = vi.fn(), renew = vi.fn<typeof fetch>(async () =>
+    Response.json({ access_token: token(), refresh_token: 'rotated-refresh', expires_in: 3600 }))
+  const oauth = new OAuthDesktopService({ store, openExternal, fetch: renew })
+  let rejected = 0, release!: () => void
+  const both = new Promise<void>(resolve => { release = resolve })
+  const transport = vi.fn<typeof fetch>(async (url, init) => {
+    const headers = new Headers(init?.headers)
+    expect(headers.get('chatgpt-account-id')).toBe(connection.accountId)
+    if (headers.get('authorization') === 'Bearer fixture-access') {
+      if (++rejected === 2) release()
+      await both
+      return new Response(null, { status: 401 })
+    }
+    expect(headers.get('authorization')).toBe(`Bearer ${token()}`)
+    if (String(url).includes('/models?')) return Response.json({ models: [{ slug: 'gpt-6-luna' }] })
+    const done = { type: 'response.completed', response: { id: 'ok', status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '完成' }] }] } }
+    return new Response(`data: ${JSON.stringify(done)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const directory = new ExecutionSettingsDesktopService(store, transport, oauth)
+  const provider = new ChatGPTResponsesProvider({ fetch: transport, credentialResolver: oauth.resolveCredential.bind(oauth) })
+  const stream = async () => {
+    let last
+    for await (const event of provider.stream({ requestId: 'once', selection: { model: 'gpt-6-luna', connection },
+      messages: [{ role: 'user', content: '测试' }] })) last = event
+    return last
+  }
+  const [catalog, terminal] = await Promise.all([
+    directory.operate({ type: 'discover-models', id: connection.id, revision: connection.revision }),
+    stream(),
+  ])
+  expect(catalog).toMatchObject({ source: 'live', models: [{ id: 'gpt-6-luna' }] })
+  expect(terminal).toMatchObject({ requestId: 'once', type: 'response.completed' })
+  expect(transport).toHaveBeenCalledTimes(4)
+  const posts = transport.mock.calls.filter(([url]) => String(url).endsWith('/responses'))
+  expect(posts).toHaveLength(2)
+  expect(posts[1]![1]?.body).toEqual(posts[0]![1]?.body)
+  expect(renew).toHaveBeenCalledTimes(1)
+  expect((await oauth.resolveCredential(connection)).accessToken).toBe(token())
+  expect(openExternal).not.toHaveBeenCalled()
+})
 
 it.each([
   { imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.7-flare-4k-upscale'],

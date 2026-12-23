@@ -9,13 +9,13 @@ import { ExecutionSettingsError, ExecutionSettingsStore } from './ExecutionSetti
 import { createElectronCredentialEncryption } from './providerCredentials'
 import { DesktopOperationError } from '../../errors'
 import { OAuthDesktopService } from './OAuthDesktopService'
-import { ChatGPTOAuthError } from './ChatGPTOAuthClient'
+import { ChatGPTOAuthError, type OAuthResolveOptions } from './ChatGPTOAuthClient'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
 import { isOpenAIPlanConnection } from '../../../shared/workbench/modelRouting'
 import type { ModelProvider } from '../../../shared/workbench/modelProvider'
 import type { ExecutionConnectionView } from '../../../shared/workbench/executionSettings'
 import { OpenAIChatProvider } from './OpenAIChatProvider'
-import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL } from './ChatGPTResponsesProvider'
+import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL, refreshRejectedCodexToken } from './ChatGPTResponsesProvider'
 import { AnthropicMessagesProvider } from './AnthropicMessagesProvider'
 import { routeModelProviders } from './ModelProviderRouter'
 import { ModelCapabilityProbe } from './ModelCapabilityProbe'
@@ -198,8 +198,8 @@ export class ExecutionSettingsDesktopService {
       } }),
       onProtocolShape: shape => diagnosticLog.append({ source: 'main', message: 'OpenAI Chat tool fragment protocol', details: {
         chatToolCode: shape.code, chatToolType: shape.type, chatToolIndex: shape.index, chatToolHasFunction: shape.hasFunction } }) })
-    const oauthCredentialResolver = async (connection: Readonly<ModelConnectionSnapshot>) => {
-      const credential = await this.requireOAuth().resolveCredential(connection)
+    const oauthCredentialResolver = async (connection: Readonly<ModelConnectionSnapshot>, options?: OAuthResolveOptions) => {
+      const credential = await this.requireOAuth().resolveCredential(connection, options)
       onCredential?.(credential.accessToken)
       return credential
     }
@@ -269,7 +269,7 @@ export class ExecutionSettingsDesktopService {
   private async fetchModelCatalog(current: ExecutionConnectionView, isOAuth: boolean): Promise<DiscoveredModels> {
     const { id, revision } = current.connection
     const credential = isOAuth ? await this.requireOAuth().resolveCredential(current.connection) : await this.store.resolveCredential(current.connection)
-    const secret = typeof credential === 'string' ? credential : credential.accessToken
+    let secret = typeof credential === 'string' ? credential : credential.accessToken
     const plan = isOpenAIPlanConnection(current.connection)
     const accountId = typeof credential === 'string' || plan ? undefined : credential.accountId
     const nativeAnthropic = current.connection.protocol === 'anthropic-messages'
@@ -282,11 +282,21 @@ export class ExecutionSettingsDesktopService {
     activity()
     let response: Response | undefined
     try {
-      response = await this.transport(endpoint, {
+      const send = () => this.transport(endpoint, {
         headers: { ...(nativeAnthropic ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' }
           : { Authorization: `Bearer ${secret}` }), Accept: 'application/json', ...(accountId ? { 'chatgpt-account-id': accountId } : {}) },
         signal: abort.signal, redirect: 'error',
       })
+      response = await send()
+      if (response.status === 401) {
+        const token = await refreshRejectedCodexToken(response, current.connection, credential,
+          options => this.requireOAuth().resolveCredential(current.connection, options), abort.signal)
+        if (token) {
+          secret = token
+          activity()
+          response = await send()
+        }
+      }
       activity()
       if (!response.ok) throw new ExecutionSettingsError('model-discovery-http', `模型目录请求返回 HTTP ${response.status}；未切换连接。`)
       if (!response.body) throw new ExecutionSettingsError('model-discovery-invalid', '模型服务没有返回可读取的目录。')
@@ -323,6 +333,7 @@ export class ExecutionSettingsDesktopService {
       await this.store.recordModelCatalog(result)
       return { ...result, models: await this.store.modelKnowledge.enrich(current.connection, models) }
     } catch (error) {
+      if (error instanceof ChatGPTOAuthError) throw error
       if (!(error instanceof ExecutionSettingsError) || error.code === 'model-discovery-http' && response && (response.status === 429 || response.status >= 500)) {
         const cached = await this.store.cachedModelCatalog(id, revision)
         if (cached?.models.length) return { ...cached, models: await this.store.modelKnowledge.enrich(current.connection, cached.models) }
@@ -370,6 +381,6 @@ export function executionOAuthService(): Promise<OAuthDesktopService> {
   })().catch(error => { oauthSingleton = undefined; throw error })
 }
 /** Engine uses the same frozen connection and encrypted store as the settings login UI. */
-export async function resolveOAuthCredential(connection: Readonly<ModelConnectionSnapshot>): Promise<{ accessToken: string; accountId: string }> {
-  return (await executionOAuthService()).resolveCredential(connection)
+export async function resolveOAuthCredential(connection: Readonly<ModelConnectionSnapshot>, options?: OAuthResolveOptions): Promise<{ accessToken: string; accountId: string }> {
+  return (await executionOAuthService()).resolveCredential(connection, options)
 }

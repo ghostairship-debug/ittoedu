@@ -298,7 +298,7 @@ export class ExecutionSettingsStore {
     }
     return result
   }
-  /** Refresh opted-in models, and also seed empty roles when an account first connects. */
+  /** Sign-in may fill empty roles. Only an explicit role selection can switch connections. */
   applyOAuthModelDefaults(id: string, revision: number, models: readonly DiscoveredModel[], options?: { fillEmpty: boolean }): Promise<void> {
     return this.serial(async () => {
       const state = await this.load(), entry = this.current(state, id)
@@ -306,15 +306,6 @@ export class ExecutionSettingsStore {
         throw new ExecutionSettingsError('stale-discovery', '读取期间连接已改变或撤销，请重新读取。')
       if (!supportsOAuthLogin(entry.connection)) return
       const roles = this.resolveOAuthModelDefaults(state.profile.roles, entry.connection, models, options?.fillEmpty)
-      // An explicit plan sign-in can move the same text models off Codex. Catalog refresh never switches connections.
-      if (options?.fillEmpty && isOpenAIPlanConnection(entry.connection)) {
-        for (const role of ['conversation', 'vision', 'compression'] as const) {
-          const selected = roles[role]
-          if (!selected || !models.some(model => model.id === selected.model)) continue
-          const source = this.current(state, selected.connectionId)
-          if (source && supportsChatGPTOAuthImages(source.connection)) roles[role] = { ...selected, connectionId: id }
-        }
-      }
       if (!isDeepStrictEqual(roles, state.profile.roles)) {
         state.profile.roles = roles
         state.profile.revision++; state.profile.updatedAt = this.now().toISOString()

@@ -33,12 +33,13 @@ const blankConnection = (): ConnectionDraft => ({ provider: '', protocol: 'opena
 const oauthConnection = (): ConnectionDraft => ({ provider: 'openai', protocol: 'chatgpt-responses', imageProtocol: null, baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'pending-login', authKind: 'oauth', billing: { kind: 'subscription' } })
 const planConnection = (): ConnectionDraft => ({ ...oauthConnection(), protocol: 'openai-responses', baseURL: OPENAI_PLAN_BASE_URL })
 const isPlan = (entry: ExecutionConnectionView) => isOpenAIPlanConnection(entry.connection)
-const providerLabel = (entry: ExecutionConnectionView) => isPlan(entry) ? 'ChatGPT 套餐直连' : entry.connection.provider
+const providerLabel = (entry: ExecutionConnectionView) => isPlan(entry) ? 'ChatGPT 套餐直连'
+  : supportsChatGPTOAuthImages(entry.connection) ? 'ChatGPT' : entry.connection.provider
 const connectionPresets: { label: string; connection: ConnectionDraft }[] = [
   { label: 'TeamoRouter API', connection: { provider: 'teamorouter', protocol: 'openai-chat', imageProtocol: null, baseURL: 'https://api.teamorouter.com/v1', accountId: '默认账号', authKind: 'api-key', billing: { kind: 'metered' } } },
   { label: 'DeepSeek API', connection: { provider: 'deepseek', protocol: 'openai-chat', imageProtocol: null, baseURL: 'https://api.deepseek.com/v1', accountId: '默认账号', authKind: 'api-key', billing: { kind: 'metered' } } },
-  { label: 'ChatGPT 套餐直连', connection: planConnection() },
   { label: 'ChatGPT 登录', connection: oauthConnection() },
+  { label: 'ChatGPT 套餐直连（可选）', connection: planConnection() },
 ]
 const roleLabels: Record<ExecutionRole, string> = { conversation: '主力模型', vision: '视觉理解', imageGenerate: '图片生成', imageEdit: '图片编辑', compression: '上下文压缩' }
 const isImageRole = (role: ExecutionRole) => role === 'imageGenerate' || role === 'imageEdit'
@@ -146,7 +147,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     const priorFocus = document.activeElement as HTMLElement | null
     setCurrentSection('account')
     dialog.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    setSettings(null); setSelectedId(''); setConnection(entry === 'chatgpt-oauth' ? planConnection() : blankConnection()); setRoles(roleDrafts())
+    setSettings(null); setSelectedId(''); setConnection(entry === 'chatgpt-oauth' ? oauthConnection() : blankConnection()); setRoles(roleDrafts())
     if (!api) { setError('当前环境没有模型连接设置服务。'); return }
     setKnowledgeError('')
     void api.knownModels().then(entries => {
@@ -162,9 +163,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         setImageConnectionId(generate.connectionId); setImageModel(generate.model)
       }
       if (entry === 'chatgpt-oauth') {
-        const existing = value.connections.find(item => isPlan(item) && !item.revoked)
-          ?? value.connections.find(item => isOAuthImageConnection(item) && !item.revoked && !item.hasCredential)
-          ?? value.connections.find(item => isOAuthImageConnection(item) && !item.revoked)
+        const accounts = value.connections.filter(item => isOAuthImageConnection(item) && !item.revoked)
+        const existing = accounts.find(item => item.hasCredential && item.connection.id === value.profile.roles.conversation?.connectionId)
+          ?? accounts.find(item => item.hasCredential) ?? accounts[0]
         if (existing) choose(existing)
       } else {
         const existing = value.connections.find(item => item.connection.id === value.profile.roles.conversation?.connectionId && !item.revoked)
@@ -191,7 +192,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           setStatus(result.modelDirectoryError ? '账号已登录，模型目录读取失败，可重试目录。'
             : isPlan(result.connection) ? (value.profile.roles.conversation?.connectionId === result.connection.connection.id
               ? '已启用 ChatGPT 套餐直连。图片生成和编辑仍使用原有设置。' : '套餐直连已登录。主力模型保持原设置，可在模型角色中选择直连。')
-            : 'ChatGPT 已登录，未配置的模型角色已按推荐设置；已有配置保留。图片默认使用 GPT Image，实际权限以执行结果为准。')
+            : 'ChatGPT 已登录。未配置的模型角色已按推荐设置，已有选择保留。')
         } else if (result.status === 'failed') setError(result.message)
         else setStatus('已取消登录，原连接配置已保留。')
         loginRef.current = ''; setLoginId('')
@@ -433,10 +434,11 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     parameters: clearManagedParameters(roles[role].parameters, { ...roles[role], model, capabilityModel: '' }) })
   const imageConnections = settings?.connections.filter(item => isImageConnection(item) && !item.revoked) ?? []
   const oauthImageConnections = imageConnections.filter(isOAuthImageConnection)
-  const loginConnection = selected && !selected.revoked && isOAuthImageConnection(selected) ? selected : oauthImageConnections[0]
+  const loggedInAccounts = oauthImageConnections.filter(item => item.hasCredential)
+  const loginConnection = selected && !selected.revoked && isOAuthImageConnection(selected) ? selected : loggedInAccounts[0] ?? oauthImageConnections[0]
   const planLogin = selected && !selected.revoked && isPlan(selected) ? selected
     : settings?.connections.find(item => isPlan(item) && !item.revoked)
-  const loggedInAccounts = oauthImageConnections.filter(item => item.hasCredential)
+  const planInUse = planLogin?.hasCredential && settings?.profile.roles.conversation?.connectionId === planLogin.connection.id
   const chosenImageConnection = imageConnections.find(item => item.connection.id === imageConnectionId)
   const savedImageModels = [settings?.profile.roles.imageGenerate, settings?.profile.roles.imageEdit]
     .filter((role): role is NonNullable<typeof role> => Boolean(role && role.connectionId === imageConnectionId)).map(role => role.model)
@@ -592,30 +594,27 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       <div className="execution-settings-panel__body" onScroll={entry === 'default' ? event => followScroll(event.currentTarget) : undefined}>
       <section aria-label="ChatGPT 登录" className="settings-account" data-settings-section="account" tabIndex={-1}>
         <div>
-        <h3>ChatGPT 套餐直连</h3>
-        <p>用 ChatGPT 套餐直接调用 OpenAI。登录后，原 Codex 连接中同名可用的对话、视觉和压缩模型切到直连。自选 API 和图片设置保留。</p>
-        {planLogin?.hasCredential && <small>已登录套餐直连{settings?.profile.roles.conversation?.connectionId === planLogin.connection.id ? ' · 主力模型正在使用' : ''}</small>}
-        </div>
-        <div>
-        <button type="button" className="primary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('plan')}>
-          {planLogin?.hasCredential ? '重新登录套餐直连' : '使用 ChatGPT 继续'}
-        </button>
-        </div>
-        <div>
-        <h3>图片与原有连接</h3>
-        <p>套餐直连可看图。生成和编辑图片可继续使用原 ChatGPT 连接，或在图片设置中选择已接通的图片服务。</p>
-        {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('；')}</small>}
-        {entry === 'chatgpt-oauth' && <p style={{ margin: 0 }}>通过系统浏览器登录当前账号，读取模型目录；此过程不会发起生成。</p>}
+        <h3>ChatGPT 登录</h3>
+        <p>一次登录即可用于对话、看图、生图和改图。保留已选模型和 API 设置。</p>
+        {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('、')}</small>}
+        {entry === 'chatgpt-oauth' && !loginConnection?.hasCredential && <small>登录会打开系统浏览器并读取模型目录，不会发起生成。</small>}
         </div>
         <div>
         {oauthImageConnections.length > 1 && <label style={field}>ChatGPT 账号<select aria-label="ChatGPT 账号" value={loginConnection?.connection.id ?? ''} onChange={event => choose(oauthImageConnections.find(item => item.connection.id === event.target.value))}>
           {oauthImageConnections.map(item => <option key={item.connection.id} value={item.connection.id}>{item.connection.accountId}{item.hasCredential ? '（已登录）' : '（未登录）'}</option>)}
         </select></label>}
-        <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('codex')}>
-          {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '登录 ChatGPT'}
+        <button type="button" className={loginConnection?.hasCredential || planInUse ? 'secondary-button' : 'primary-button'} disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('codex')}>
+          {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '使用 ChatGPT 登录'}
         </button>
         {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()}>取消 ChatGPT 登录</button>}
         </div>
+        <details style={{ gridColumn: '1 / -1' }}>
+          <summary>可选连接 · ChatGPT 套餐直连{planInUse ? ' · 主力模型正在使用' : planLogin?.hasCredential ? ' · 已登录' : ''}</summary>
+          <p>适用于对话和看图。仅在需要直连时单独授权，然后在模型角色中选择。生图和改图沿用图片服务设置。</p>
+          <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('plan')}>
+            {planLogin?.hasCredential ? '重新登录套餐直连' : '登录套餐直连'}
+          </button>
+        </details>
       </section>
       {settings && !settings.secureStorageAvailable && <p role="alert">系统安全凭据存储不可用，无法修改模型角色或读取密钥；免 Key 搜索设置仍可保存，原配置保留。</p>}
       {entry === 'default' && <fieldset data-settings-section="agents" tabIndex={-1} disabled={busy || !settings} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
@@ -639,7 +638,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <label style={field}>图片账号<select aria-label="图片账号" value={imageConnectionId} onChange={event => { setImageConnectionId(event.target.value); setImageModel(''); setConfirmImageUnification(false) }}>
           <option value="">未选择</option>
           {imageConnections.map(item => <option key={item.connection.id} value={item.connection.id} disabled={!item.hasCredential}>
-            {item.connection.provider} · {item.connection.accountId} · {billingLabels[item.connection.billing.kind]}{item.hasCredential ? '' : isOAuthImageConnection(item) ? '（未登录）' : '（未接通 API Key）'}
+            {providerLabel(item)} · {item.connection.accountId} · {billingLabels[item.connection.billing.kind]}{item.hasCredential ? '' : isOAuthImageConnection(item) ? '（未登录）' : '（未接通 API Key）'}
           </option>)}
         </select></label>
         <label style={field}>图片模型<select aria-label="图片模型" value={imageChoices.includes(imageModel) ? imageModel : ''} disabled={!chosenImageConnection?.hasCredential} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }}>

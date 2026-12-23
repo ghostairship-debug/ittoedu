@@ -10,6 +10,7 @@ export interface ChatGPTOAuthCredential {
   connectionId: string; revision: number; accountId: string; accessToken: string; refreshToken: string; expiresAt: number
   plan?: { hostId: string; clientId: string }
 }
+export interface OAuthResolveOptions { signal?: AbortSignal; rejectedAccessToken?: string }
 type PlanIdentity = Required<Pick<ChatGPTOAuthCredential, 'accountId' | 'plan'>>
 export interface OAuthSecureEntry { version: number; credential: ChatGPTOAuthCredential | null }
 /** Main-only port. Implementations must encrypt durable data, retain tombstone versions and serialize leases across all instances. */
@@ -223,7 +224,7 @@ export class ChatGPTOAuthClient {
     if (!await this.options.persistence.compareAndSet(flow.target.credentialRef, flow.version, credential)) throw new ChatGPTOAuthError('credential-changed-during-login')
     return summary(flow.target.credentialRef, credential)
   }
-  async resolveCredential(connection: Readonly<ModelConnectionSnapshot>, options: { signal?: AbortSignal } = {}): Promise<{ accessToken: string; accountId: string }> {
+  async resolveCredential(connection: Readonly<ModelConnectionSnapshot>, options: OAuthResolveOptions = {}): Promise<{ accessToken: string; accountId: string }> {
     const direct = isOpenAIPlanConnection(connection)
     if (connection.auth.kind !== 'oauth' || !direct && connection.protocol !== 'chatgpt-responses') throw new ChatGPTOAuthError('wrong-connection-protocol')
     const ref = connection.auth.credentialRef
@@ -231,7 +232,11 @@ export class ChatGPTOAuthClient {
       const entry = await this.options.persistence.read(ref), credential = entry.credential
       if (!credential || direct !== !!credential.plan || credential.connectionId !== connection.id || credential.revision !== connection.revision || credential.accountId !== connection.accountId) throw new ChatGPTOAuthError('credential-revoked-or-mismatched')
       let current = credential
-      if (current.expiresAt <= this.now() + (this.options.refreshMarginMs ?? 60_000)) {
+      // Another request may have renewed this grant while we waited for the lease.
+      const refresh = !direct && options.rejectedAccessToken !== undefined
+        ? current.accessToken === options.rejectedAccessToken
+        : current.expiresAt <= this.now() + (this.options.refreshMarginMs ?? 60_000)
+      if (refresh) {
         const { plan, accountId, refreshToken } = current
         const token = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken,
           client_id: plan?.clientId ?? this.options.clientId }, options.signal, direct)

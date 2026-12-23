@@ -29,7 +29,7 @@ import { readModelReasoningEffort, readModelThinkingBudget, resolveModelReasonin
 import { ModelThinkingBudgetControl } from './ModelThinkingBudgetControl'
 import { ModelReferencePicker } from './ModelReferencePicker'
 import { findModelKnowledgeReference, type ModelKnowledgeEntry } from '../../shared/workbench/modelKnowledge'
-import { effectiveModelProtocol } from '../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, isOpenAIPlanConnection } from '../../shared/workbench/modelRouting'
 import { modelCapabilitySelection } from '../../shared/workbench/modelCapabilities'
 import type { ExternalMcpAPI } from '../../shared/workbench/external'
 import { ExecutionSettingsPanel } from './ExecutionSettingsPanel'
@@ -104,9 +104,10 @@ const knownModelGuidance: Record<string, string> = {
 const accountLabel = (entry: ExecutionSettingsView['connections'][number]) => {
   const id = entry.connection.accountId
   if (entry.connection.auth.kind !== 'oauth') return id
-  if (id.includes('@')) return id
+  const plan = isOpenAIPlanConnection(entry.connection)
+  if (id.includes('@')) return plan ? `ChatGPT 套餐直连 · ${id}` : id
   const compact = id.replace(/[^a-zA-Z0-9]/g, '')
-  return compact.length > 12 ? `ChatGPT 账号 · 尾号 ${compact.slice(-4)}` : `ChatGPT 账号 · ${id}`
+  return `${plan ? 'ChatGPT 套餐直连' : 'ChatGPT 账号'} · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)

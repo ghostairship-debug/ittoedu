@@ -16,7 +16,7 @@ import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { EditEvent } from '../../../shared/workbench/editSession'
-import type { ModelChatMessage, ModelConnectionSnapshot, ModelSelection } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { isRegionLocation } from '../../../shared/workbench/visualRegion'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
@@ -37,7 +37,7 @@ import { ExecutionSubmissionStore, referencesOfficeDraft, type StoredExecutionSu
 import { findOfficeDraft, officeDraftSession } from '../office/OfficeDrafts'
 import { EditSessionService } from './EditSessionService'
 import { OpenAIChatProvider } from '../providers/OpenAIChatProvider'
-import { ChatGPTResponsesProvider, OpenAIResponsesProvider } from '../providers/ChatGPTResponsesProvider'
+import { ChatGPTResponsesProvider, OpenAIResponsesProvider, type ChatGPTResponsesProviderOptions } from '../providers/ChatGPTResponsesProvider'
 import { AnthropicMessagesProvider } from '../providers/AnthropicMessagesProvider'
 import { routeModelProviders, serializeModelPayload } from '../providers/ModelProviderRouter'
 import { DesktopOperationError } from '../../errors'
@@ -197,8 +197,8 @@ export class ExecutionDesktopService {
       } }),
       onProtocolShape: shape => diagnosticLog.append({ source: 'main', message: 'OpenAI Chat tool fragment protocol', details: {
         chatToolCode: shape.code, chatToolType: shape.type, chatToolIndex: shape.index, chatToolHasFunction: shape.hasFunction } }) })
-    const oauthCredentialResolver = async (connection: Readonly<ModelConnectionSnapshot>) =>
-      (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection)
+    const oauthCredentialResolver: ChatGPTResponsesProviderOptions['credentialResolver'] = async (connection, resolveOptions) =>
+      (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection, resolveOptions)
     const oauth = new ChatGPTResponsesProvider({ credentialResolver: oauthCredentialResolver, fetch: options.fetch })
     const responses = new OpenAIResponsesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), oauthCredentialResolver, fetch: options.fetch })
     const anthropic = new AnthropicMessagesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })

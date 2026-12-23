@@ -820,7 +820,7 @@ it('opens ChatGPT OAuth setup directly from the assistant model menu without cha
   fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
   fireEvent.click(within(screen.getByRole('group', { name: '对话模型选择' })).getByRole('button', { name: '登录 ChatGPT（OAuth）…' }))
   await screen.findByRole('dialog', { name: '模型与连接' })
-  await waitFor(() => expect(screen.getByRole('button', { name: '登录 ChatGPT' })).toBeEnabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '使用 ChatGPT 登录' })).toBeEnabled())
   expect(screen.queryByLabelText('API 地址')).toBeNull()
   expect(screen.queryByRole('button', { name: '保存连接' })).toBeNull()
   expect(settingsAPI.saveProfile).not.toHaveBeenCalled()
@@ -1508,6 +1508,24 @@ it('treats an explicit empty OAuth effort directory as authoritative', async () 
   await waitFor(() => expect(effort).toHaveTextContent('此连接目录未提供可选强度'))
   expect(within(effort).getAllByRole('button')).toHaveLength(1)
   expect(within(effort).getByRole('button', { name: '默认' })).toBeInTheDocument()
+})
+
+it('distinguishes the optional plan from the default ChatGPT connection on the same account', async () => {
+  const { api } = executionFixture([conversation('a', '课堂讨论')])
+  const settingsAPI = settingsFixture(true), state = settingsView(true)
+  const chat = state.connections[0]!
+  chat.connection = { ...chat.connection, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
+    auth: { ...chat.connection.auth, kind: 'oauth' }, billing: { kind: 'subscription' } }
+  state.connections.push({ ...chat, connection: { ...chat.connection, id: 'plan', protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1' } })
+  vi.mocked(settingsAPI.read).mockResolvedValue(state)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  await waitFor(() => expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model'))
+  fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
+  const menu = screen.getByRole('group', { name: '全部连接与模型' })
+  expect(within(menu).getByRole('group', { name: /连接 openai · ChatGPT 账号/ })).toBeVisible()
+  expect(within(menu).getByRole('group', { name: /连接 openai · ChatGPT 套餐直连/ })).toBeVisible()
+  expect(settingsAPI.startOAuthLogin).not.toHaveBeenCalled()
 })
 
 it('shows all account models immediately, pins favorites first, and searches without auto-favoriting OAuth models', async () => {

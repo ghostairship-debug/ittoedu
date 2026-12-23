@@ -69,12 +69,25 @@ it('assigns only text defaults to a plan and does not treat its login as an Imag
   await expect(store.reserveOAuthLogin(other.connection.id, 1)).rejects.toMatchObject({ code: 'invalid-oauth-connection' })
 })
 
-it('moves matching Codex text roles on deliberate plan sign-in only, preserving images, explicit APIs and frozen runs', async () => {
+it('keeps one Codex login for text, compression and images after adding an optional plan connection', async () => {
+  const { store, login, open } = await fixture()
+  const primary = await login(codex)
+  await store.applyOAuthModelDefaults(primary.connectionId, primary.revision, models, { fillEmpty: true })
+  const before = (await store.read()).profile
+  expect(before.roles.vision).toBeNull() // The main model handles image inputs.
+  for (const role of ['conversation', 'compression', 'imageGenerate', 'imageEdit'] as const)
+    expect(before.roles[role]?.connectionId).toBe(primary.connectionId)
+  const plan = await login(direct)
+  await store.applyOAuthModelDefaults(plan.connectionId, plan.revision, models, { fillEmpty: true })
+  expect((await open().read()).profile).toEqual(before)
+})
+
+it('changes to the optional plan only by role selection, preserving images, explicit APIs and frozen runs', async () => {
   const { store, login } = await fixture()
   const old = await login(codex), plan = await login(direct)
   const api = await store.saveConnection({ connection: { ...direct, authKind: 'api-key', billing: { kind: 'metered' } }, apiKey: 'fixture-key' })
   const main = { connectionId: old.connectionId, model: 'gpt-6-luna', parameters: { reasoning_effort: 'max', service_tier: 'default' } }
-  const { roles } = await store.saveProfile({ roles: { conversation: main, vision: { ...main, model: 'unlisted' },
+  const { roles } = await store.saveProfile({ roles: { conversation: main, vision: { ...main, model: 'gpt-6.2-sol' },
     compression: { ...main, connectionId: api.connection.id }, imageGenerate: { ...main, model: 'gpt-image-2.6-flare' },
     imageEdit: { ...main, model: 'gpt-image-2.6-sunburst' } } })
   const frozen = await store.snapshot('conversation')
@@ -82,7 +95,11 @@ it('moves matching Codex text roles on deliberate plan sign-in only, preserving 
     checkedAt: new Date().toISOString(), models, source: 'live', capabilitiesVerified: false })
   expect((await store.read()).profile.roles).toEqual(roles)
   await store.applyOAuthModelDefaults(plan.connectionId, plan.revision, models, { fillEmpty: true })
-  expect((await store.read()).profile.roles).toEqual({ ...roles, conversation: { ...main, connectionId: plan.connectionId } })
+  expect((await store.read()).profile.roles).toEqual(roles)
+  const chosen = { ...roles, conversation: { ...main, connectionId: plan.connectionId } }
+  await store.saveProfile({ roles: chosen })
+  await store.applyOAuthModelDefaults(old.connectionId, old.revision, models, { fillEmpty: true })
+  expect((await store.read()).profile.roles).toEqual(chosen)
   expect((await store.snapshot('conversation')).connection.protocol).toBe('openai-responses')
   expect((await store.snapshot('imageGenerate')).connection.protocol).toBe('chatgpt-responses')
   expect(frozen.connection.protocol).toBe('chatgpt-responses')
