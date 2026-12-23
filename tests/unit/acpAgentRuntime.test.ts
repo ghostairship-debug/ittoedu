@@ -132,6 +132,20 @@ describe('ACP new connection runtime', () => {
     assert.equal((await prepare()).command, first.command);
   });
 
+  it('uses installed Antigravity only, even when repair is enabled or ACP is incompatible', async () => {
+    const f = await fixture();
+    const manual = (error: unknown) => error instanceof AcpRepairRequired && error.action === 'manual' && error.message.includes('agy');
+    await assert.rejects(prepareAcpAgent('antigravity', f), manual);
+    const agy = await f.launcher('agy', 'echo 1.6.3');
+    const { launch } = await prepareAcpAgent('antigravity', f);
+    assert.deepEqual(launch, { id: 'antigravity', command: agy, nativeCommand: agy,
+      nativeVersion: '1.6.3', adapterVersion: '1.6.3', args: ['acp'] });
+    await assert.rejects(prepareAcpAgent('antigravity', { ...f, incompatible: launch }), manual);
+    assert.equal(await rollbackAcpAgent(launch, f), undefined);
+    await assert.rejects(f.calls(), { code: 'ENOENT' });
+    await assert.rejects(readdir(f.runtimeDirectory), { code: 'ENOENT' });
+  });
+
   it('updates OpenCode as one native acp executable and can restore it without an adapter', async () => {
     const f = await fixture();
     const prepare = async () => (await prepareAcpAgent('opencode', f)).launch;
@@ -189,7 +203,7 @@ describe('ACP new connection runtime', () => {
     await f.launcher('codex', 'echo codex-cli 0.170.0');
     const other = await prepareAcpAgent('opencode', f);
     assert.deepEqual(other.launch.args, ['acp']);
-    assert.equal(other.agents.length, 3);
+    assert.equal(other.agents.length, 4);
     const progress: string[] = [];
     const result = await prepareAcpAgent('codex', { ...f, onProgress: (_, action) => progress.push(action) });
     assert.equal(progress[0], 'update');

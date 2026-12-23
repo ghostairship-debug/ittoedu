@@ -1,5 +1,9 @@
 /** Product-facing ACP state. Capability values always originate in the native Agent response. */
-export type AcpAgentId = 'builtin' | 'codex' | 'claude' | 'opencode';
+export const acpExternalAgentIds = ['codex', 'claude', 'opencode', 'antigravity'] as const;
+export type AcpAgentId = 'builtin' | typeof acpExternalAgentIds[number];
+export function isAcpExternalAgentId(value: unknown): value is Exclude<AcpAgentId, 'builtin'> {
+  return acpExternalAgentIds.some(id => id === value);
+}
 
 /** An explicit workflow executor choice. Built-in workers keep their native execution loop. */
 export interface AcpWorkerExecutor {
@@ -39,6 +43,7 @@ export interface AcpAgentChoice {
   id: Exclude<AcpAgentId, 'builtin'>;
   name: string;
   nativeInstalled: boolean;
+  manualInstallation?: boolean;
   adapterInstalled: boolean;
   readiness: AcpAgentReadiness;
   detail?: string;

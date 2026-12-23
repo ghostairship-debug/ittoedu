@@ -7,6 +7,8 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { OAuthDesktopService } from '../../src/main/workbench/providers/OAuthDesktopService'
+import { ChatGPTOAuthClient } from '../../src/main/workbench/providers/ChatGPTOAuthClient'
+import { createOAuthSecurePersistence } from '../../src/main/workbench/providers/OAuthSecurePersistence'
 import { ChatGPTResponsesProvider } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { ExecutionSettingsDesktopService } from '../../src/main/workbench/providers/executionSettingsService'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
@@ -27,7 +29,7 @@ async function setup() {
     capabilities: { tools: 'unknown', stream: 'unknown', reasoning: 'unknown', vision: 'unknown' } } })
   return { directory, port, store, saved }
 }
-const token = (account = 'current-account') => `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account } })).toString('base64url')}.fixture-signature`
+const token = (account = 'current-account', claims = {}) => `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account }, ...claims })).toString('base64url')}.fixture-signature`
 async function tokenServer(handler?: (fields: URLSearchParams, response: ServerResponse) => Promise<void> | void): Promise<typeof fetch> {
   const server = createServer((req, res) => { void (async () => {
     expect(req.url).toBe('/oauth/token'); const parts: Buffer[] = []; for await (const value of req) parts.push(Buffer.from(value))
@@ -40,6 +42,51 @@ async function tokenServer(handler?: (fields: URLSearchParams, response: ServerR
 }
 function callback(authorizationURL: string, state?: string) { const auth = new URL(authorizationURL), url = new URL(auth.searchParams.get('redirect_uri')!)
   url.search = new URLSearchParams({ state: state ?? auth.searchParams.get('state')!, code: 'new-owner-code' }).toString(); return url.toString() }
+
+it('reads display emails from expired Codex grants only for account settings and isolates unreadable grants', async () => {
+  const { store, port, saved } = await setup()
+  const { auth, id, revision, ...draft } = saved.connection
+  const second = await store.saveConnection({ connection: { ...draft, authKind: auth.kind } })
+  for (const [entry, claims] of [[saved, { email: 'first@example.test' }],
+    [second, { 'https://api.openai.com/profile': { email: 'second@example.test' } }]] as const) {
+    const target = await store.reserveOAuthLogin(entry.connection.id, entry.connection.revision)
+    await store.compareAndSetOAuthCredential(target.credentialRef, 0, { connectionId: target.connectionId,
+      revision: target.revision, accountId: 'current-account', accessToken: token('current-account', claims),
+      refreshToken: 'fixture-refresh', expiresAt: 1 })
+  }
+  const decrypt = vi.spyOn(port, 'decryptString')
+  const readEmails = async () => (await store.read({ includeAccountEmails: true })).connections.map(c => c.accountEmail)
+  expect(JSON.stringify(await store.read())).not.toContain('@example.test')
+  expect(decrypt).not.toHaveBeenCalled()
+  expect(await readEmails()).toEqual(['first@example.test', 'second@example.test'])
+  decrypt.mockImplementationOnce(() => { throw new Error('unavailable') })
+  expect(await readEmails()).toEqual([undefined, 'second@example.test'])
+  await store.revokeConnection(second.connection.id)
+  expect(await readEmails()).toEqual(['first@example.test', undefined])
+})
+
+it('retains only an encrypted display email from the Codex ID token across refresh without changing identity', async () => {
+  const { store, saved, port, directory } = await setup()
+  const target = await store.reserveOAuthLogin(saved.connection.id, saved.connection.revision)
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ access_token: token(), expires_in: 1, refresh_token: 'fixture-refresh',
+      id_token: token('not-the-account-id', { email: 'display@example.test' }) }))
+    .mockResolvedValueOnce(Response.json({ access_token: token(), expires_in: 3600 }))
+  const client = new ChatGPTOAuthClient({ clientId: 'fixture', redirectURI: 'http://localhost:1455/auth/callback',
+    originator: 'fixture', persistence: createOAuthSecurePersistence(store), fetch: transport })
+  const flow = await client.beginAuthorization(target)
+  const summary = await client.completeAuthorization(flow.loginId, callback(flow.authorizationURL))
+  expect(summary.accountId).toBe('current-account')
+  expect(summary).not.toHaveProperty('accountEmail')
+  const login = (await store.read({ includeAccountEmails: true })).connections[0]!
+  expect(login.accountEmail).toBe('display@example.test')
+  expect(login.connection).not.toHaveProperty('accountEmail')
+  expect(await client.resolveCredential(login.connection)).toEqual({ accessToken: token(), accountId: 'current-account' })
+  expect(transport).toHaveBeenCalledTimes(2)
+  const reopened = new ExecutionSettingsStore({ directory, encryption: port })
+  expect((await reopened.read({ includeAccountEmails: true })).connections[0]!.accountEmail).toBe('display@example.test')
+  expect(await fs.readFile(path.join(directory, 'execution-settings-v1.json'), 'utf8')).not.toContain('display@example.test')
+})
 
 it('opens plan sign-in on its own dynamic IPv4 loopback callback without replacing the image login', async () => {
   const { store, saved } = await setup()

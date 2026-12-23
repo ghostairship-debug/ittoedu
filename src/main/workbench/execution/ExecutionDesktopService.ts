@@ -4,6 +4,7 @@ import { AcpExecutionController } from '../external/acp/AcpExecutionController'
 import { AcpHtmlEntry } from '../external/acp/AcpHtmlEntry'
 import { receiveAcpImage } from '../external/acp/AcpImageResult'
 import type { AcpSnapshotEvent } from '../../../shared/workbench/acpDesktop'
+import { isAcpExternalAgentId } from '../../../shared/workbench/acp'
 import type { AcpSessionSegment } from '../../../shared/workbench/acp'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -533,7 +534,7 @@ export class ExecutionDesktopService {
     let value: Record<string, unknown>
     try { value = JSON.parse(output) as Record<string, unknown> } catch { return }
     if (!value || value.kind !== 'acp-session-segment' || typeof value.id !== 'string' || !value.id
-      || !['codex', 'claude', 'opencode'].includes(String(value.agentId))
+      || !isAcpExternalAgentId(value.agentId)
       || typeof value.nativeSessionId !== 'string' || !value.nativeSessionId
       || typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt))) return
     return { id: value.id, agentId: value.agentId as AcpSessionSegment['agentId'], nativeSessionId: value.nativeSessionId, startedAt: value.startedAt,

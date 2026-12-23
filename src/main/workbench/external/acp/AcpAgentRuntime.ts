@@ -64,7 +64,7 @@ async function inspect(definition: AcpDefinition, options: RuntimeOptions, compo
     if (components[role] && !local[role]) local.damaged = true;
   };
   await find('native');
-  if (definition.id === 'opencode') local.adapter = local.native;
+  if (definition.native === definition.adapter) local.adapter = local.native;
   else await find('adapter');
   if (local.native && local.adapter) local.launch = launchOf(definition, local.native, local.adapter);
   return local;
@@ -97,6 +97,7 @@ async function revert(definition: AcpDefinition, root: string, pair: ManagedPair
 export async function rollbackAcpAgent(launch: AcpAgentLaunch, options: RuntimeOptions): Promise<AcpAgentLaunch | undefined> {
   if (!options.runtimeDirectory) return;
   const definition = acpAgentDefinitions.find(agent => agent.id === launch.id)!;
+  if (!definition.nativePackage) return;
   const root = path.resolve(options.runtimeDirectory, launch.id);
   const pair = await readManagedPair(root);
   if (!pair.previous) return;
@@ -126,7 +127,7 @@ async function refresh(definition: AcpDefinition, pair: ManagedPair, local: Loca
   }
   try {
     const native = await stage('native', !local.native);
-    const adapter = definition.id === 'opencode' ? native : await stage('adapter',
+    const adapter = definition.native === definition.adapter ? native : await stage('adapter',
       !local.adapter || !compatible(definition, native, local.adapter), native);
     if (!staged.length) return;
     if (!compatible(definition, native, adapter)) throw new Error('该适配器与当前 CLI 的 MCP 和设置传递方式不兼容');
@@ -187,7 +188,7 @@ export async function prepareAcpAgent(agentId: ExternalAgentId, options: Runtime
   options.signal?.throwIfAborted();
   const definition = acpAgentDefinitions.find(agent => agent.id === agentId);
   if (!definition) throw new Error('未知 Agent');
-  const root = options.runtimeDirectory ? path.resolve(options.runtimeDirectory, agentId) : '';
+  const root = options.runtimeDirectory && definition.nativePackage ? path.resolve(options.runtimeDirectory, agentId) : '';
   const pair = root ? await readManagedPair(root) : { current: {} };
   const local = await inspect(definition, options, pair.current);
   const incompatible = !!(local.launch && options.incompatible && matches(local.launch, options.incompatible));
@@ -197,6 +198,8 @@ export async function prepareAcpAgent(agentId: ExternalAgentId, options: Runtime
   if (launch) {
     if (controlled) void begin(definition, root, pair, local, options, 'background').promise.catch(() => undefined);
   } else {
+    if (!definition.nativePackage) throw new AcpRepairRequired('manual', incompatible
+      ? `请通过官方渠道更新 ${definition.name} CLI，确认支持 ${definition.native} acp` : definition.installHint);
     if (root) launch = await revert(definition, root, pair, local, options);
     if (!launch) {
       const action = pair.damaged || local.damaged || incompatible ? 'update' : 'install';

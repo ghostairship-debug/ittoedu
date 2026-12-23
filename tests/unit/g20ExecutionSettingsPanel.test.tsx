@@ -336,6 +336,34 @@ it('reuses the signed-in ChatGPT account when a pending login and an active plan
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
+it('shows saved login emails and queries each account on demand without blocking switching on a partial failure', async () => {
+  const { api, state } = setup(); imageSettings(state)
+  const first = state.connections[0]!
+  first.hasCredential = true
+  first.accountEmail = 'first@example.com'
+  first.connection.accountId = 'account-0000-1111'
+  state.connections.push({ ...first, accountEmail: 'second@example.com',
+    connection: { ...first.connection, id: 'other', accountId: 'account-0000-2222' } })
+  state.profile.roles.conversation = { connectionId: 'oauth', model: 'gpt-6-luna' }
+  api.chatGPTUsage = vi.fn(async (id: string) => {
+    if (id === 'other') throw new Error('untrusted response')
+    return { windows: [{ seconds: 604800, usedPercent: 100, resetsAt: 1813442400 }, { seconds: 18000, usedPercent: 24 }] }
+  })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  expect(await screen.findByText(/当前主力 · first@example.com/)).toBeVisible()
+  expect(screen.getByLabelText('ChatGPT 账号')).toHaveTextContent('second@example.com')
+  expect(api.chatGPTUsage).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '查询额度' }))
+  expect(await screen.findByText(/每周额度剩余/)).toHaveTextContent(/0%.*重置/)
+  expect(screen.getByText(/5 小时额度剩余/)).toHaveTextContent('76%')
+  expect(screen.getByText(/暂时查不到额度/)).toBeVisible()
+  expect(api.chatGPTUsage).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('untrusted response')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '切换到 second@example.com · 尾号 2222' }))
+  expect(await screen.findByText(/当前主力 · second@example.com/)).toBeVisible()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+})
+
 it('switches all five linked roles between saved ChatGPT accounts in one save without signing in again', async () => {
   const { api, state } = setup(); imageSettings(state)
   const first = state.connections[0]!
@@ -434,7 +462,7 @@ it('shows main, compression and unified image choices first while connection det
   expect(within(primary).getByLabelText('图片模型')).toHaveValue('gpt-image-2')
   expect(screen.getByRole('heading', { name: '模型与连接' })).toBeVisible()
   expect(screen.getByRole('button', { name: '重新登录 ChatGPT' })).toBeVisible()
-  expect(screen.getByText(/已登录 ChatGPT：image-account · 订阅/)).toBeVisible()
+  expect(screen.getByText(/当前主力 · image-account · 订阅/)).toBeVisible()
   expect(screen.getByText('连接详情').closest('details')).not.toHaveAttribute('open')
   expect(screen.getByText('可选：Pixabay 图库').closest('details')).not.toHaveAttribute('open')
   expect(screen.getByLabelText('选择连接')).toHaveValue('oauth')

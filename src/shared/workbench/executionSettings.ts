@@ -44,6 +44,8 @@ export interface SaveExecutionConnection {
 }
 export interface ExecutionConnectionView {
   connection: ModelConnectionSnapshot
+  /** Display only in local account settings. Never part of a model selection or identity. */
+  accountEmail?: string
   hasCredential: boolean
   revoked: boolean
 }

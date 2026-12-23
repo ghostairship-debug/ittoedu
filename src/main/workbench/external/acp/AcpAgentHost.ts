@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isAcpExternalAgentId } from '../../../../shared/workbench/acp';
 import type { AcpAgentId, AcpAuthenticationMethod, AcpConnectionFacts, AcpHostEvent, AcpHostSnapshot, AcpPermissionPrompt, AcpSessionSegment, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
 import { type AcpAgentSession, AcpSessionError, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from './AcpAgentSession';
 import type { ModelUsage } from '../../../../shared/workbench/modelProvider';
@@ -143,7 +144,7 @@ export class AcpAgentHost {
   }
 
   async installAgent(agentId: ExternalAgentId): Promise<AcpHostSnapshot> {
-    if (!['codex', 'claude', 'opencode'].includes(agentId)) throw new Error('未知 Agent');
+    if (!isAcpExternalAgentId(agentId)) throw new Error('未知 Agent');
     if (this.prompting) throw new Error('请等待当前任务处理结束后安装 Agent');
     return this.connect(agentId, { install: true });
   }
@@ -163,7 +164,7 @@ export class AcpAgentHost {
   }
 
   private async connect(agentId: AcpAgentId, input: { fresh?: boolean; install?: boolean }): Promise<AcpHostSnapshot> {
-    if (!['builtin', 'codex', 'claude', 'opencode'].includes(agentId)) throw new Error('未知 Agent');
+    if (agentId !== 'builtin' && !isAcpExternalAgentId(agentId)) throw new Error('未知 Agent');
     if (this.transition) throw new Error('正在切换 Agent，请等待当前操作结束');
     if (!input.fresh && this.retainSelection(agentId)) return this.snapshot;
     const generation = ++this.generation;

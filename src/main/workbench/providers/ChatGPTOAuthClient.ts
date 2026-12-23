@@ -8,6 +8,7 @@ export interface OAuthCredentialTarget {
 }
 export interface ChatGPTOAuthCredential {
   connectionId: string; revision: number; accountId: string; accessToken: string; refreshToken: string; expiresAt: number
+  accountEmail?: string
   plan?: { hostId: string; clientId: string }
 }
 export interface OAuthResolveOptions { signal?: AbortSignal; rejectedAccessToken?: string }
@@ -57,12 +58,23 @@ type Pending = { target: OAuthCredentialTarget; version: number; exchanging?: bo
   | { kind: 'browser'; state: string; verifier: string; nonce: string }
   | { kind: 'device'; deviceAuthId: string; userCode: string; nextPollAt: number; intervalMs: number; expiresAt?: number }
 )
-function accountOf(accessToken: string): string {
+function tokenClaims(token: unknown): Record<string, unknown> | undefined {
+  if (typeof token !== 'string') return
   try {
-    const payload: unknown = JSON.parse(Buffer.from(accessToken.split('.')[1]!, 'base64url').toString('utf8'))
-    const auth = object(payload) ? payload['https://api.openai.com/auth'] : undefined
-    if (object(auth) && nonempty(auth.chatgpt_account_id)) return auth.chatgpt_account_id
+    const payload: unknown = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8'))
+    if (object(payload)) return payload
   } catch { /* Never expose token fragments. */ }
+}
+/** Local display hint only. No token refresh or account matching uses this value. */
+export function chatGPTDisplayEmail(token: unknown): string | undefined {
+  const claims = tokenClaims(token), profile = claims?.['https://api.openai.com/profile']
+  for (const value of [claims?.email, object(profile) && profile.email]) {
+    if (nonempty(value) && /^[^@\s]+@[^@\s]+$/.test(value.trim())) return value.trim()
+  }
+}
+function accountOf(accessToken: string): string {
+  const auth = tokenClaims(accessToken)?.['https://api.openai.com/auth']
+  if (object(auth) && nonempty(auth.chatgpt_account_id)) return auth.chatgpt_account_id
   throw new ChatGPTOAuthError('account-identity-missing')
 }
 function summary(ref: string, credential: ChatGPTOAuthCredential): ChatGPTOAuthSummary {
@@ -201,22 +213,25 @@ export class ChatGPTOAuthClient {
       return { status: 'complete', account: await this.persist(loginId, flow, token) }
     } finally { if (this.pending.get(loginId) === flow) this.pending.delete(loginId) }
   }
-  private credential(target: OAuthCredentialTarget, token: Record<string, unknown>, existingRefresh?: string, identity?: PlanIdentity): ChatGPTOAuthCredential {
-    const refreshToken = nonempty(token.refresh_token) ? token.refresh_token : existingRefresh
+  private credential(target: OAuthCredentialTarget, token: Record<string, unknown>, previous?: ChatGPTOAuthCredential, identity?: PlanIdentity): ChatGPTOAuthCredential {
+    const refreshToken = nonempty(token.refresh_token) ? token.refresh_token : previous?.refreshToken
     if (!nonempty(token.access_token) || !nonempty(refreshToken) || typeof token.expires_in !== 'number'
       || !Number.isFinite(token.expires_in) || token.expires_in <= 0 || token.expires_in > 365 * 24 * 3600) throw new ChatGPTOAuthError('invalid-token-response')
     if (identity) {
       if (!nonempty(token.token_type) || token.token_type.toLowerCase() !== 'bearer') throw new ChatGPTOAuthError('invalid-token-response')
       // Refresh without a scope retains the prior grant. A new grant must explicitly cover plan usage.
-      if (!existingRefresh || token.scope !== undefined) {
+      if (!previous || token.scope !== undefined) {
         const scopes = nonempty(token.scope) ? token.scope.split(/\s+/) : []
         if (!scopes.includes(PLAN_USAGE) || !scopes.includes('resource.invoke')) throw new ChatGPTOAuthError('plan-usage-not-authorized')
       }
     }
     const accountId = identity?.accountId ?? accountOf(token.access_token)
     if (target.expectedAccountId && accountId !== target.expectedAccountId) throw new ChatGPTOAuthError('account-mismatch')
+    // Keep only a fallback label in the encrypted grant, never the ID token.
+    const accountEmail = identity ? undefined : chatGPTDisplayEmail(token.id_token)
+      ?? chatGPTDisplayEmail(previous?.accessToken) ?? previous?.accountEmail
     return { connectionId: target.connectionId, revision: target.revision, accountId, accessToken: token.access_token,
-      refreshToken, expiresAt: this.now() + token.expires_in * 1000, ...(identity && { plan: identity.plan }) }
+      refreshToken, expiresAt: this.now() + token.expires_in * 1000, ...(identity && { plan: identity.plan }), ...(accountEmail && { accountEmail }) }
   }
   private async persist(loginId: string, flow: Pending, token: Record<string, unknown>, identity?: PlanIdentity): Promise<ChatGPTOAuthSummary> {
     if (this.getPending(loginId) !== flow) throw new ChatGPTOAuthError('login-expired-or-cancelled')
@@ -241,7 +256,7 @@ export class ChatGPTOAuthClient {
         const token = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken,
           client_id: plan?.clientId ?? this.options.clientId }, options.signal, direct)
         current = this.credential({ credentialRef: ref, connectionId: current.connectionId, revision: current.revision, expectedAccountId: accountId },
-          token, refreshToken, plan && { plan, accountId })
+          token, current, plan && { plan, accountId })
         if (!await this.options.persistence.compareAndSet(ref, entry.version, current)) throw new ChatGPTOAuthError('credential-changed-during-refresh')
       }
       options.signal?.throwIfAborted()

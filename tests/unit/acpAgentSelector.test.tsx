@@ -66,6 +66,32 @@ describe('ACP Agent selector', () => {
     } finally { cleanup(); }
   });
 
+  it('offers a native Antigravity setup guide, then connects Gemini and shows native login help', async () => {
+    const state = snapshot(), events: string[] = []
+    const native = { ...state.agents[2]!, id: 'antigravity' as const, name: 'Antigravity', manualInstallation: true, nativeLoginHint: 'agy login' }
+    state.agents.push(native)
+    const selector = () => <AcpAgentSelector snapshot={state} onSelect={async id => { events.push('select ' + id) }}
+      onInstall={async id => { events.push('install ' + id) }} onDocumentation={async id => { events.push('docs ' + id) }} />
+    const view = render(selector())
+    try {
+      const trigger = view.getByRole('button', { name: '选择 Agent' })
+      fireEvent.click(trigger)
+      assert.equal(view.queryByRole('menuitem', { name: '安装 Antigravity' }), null)
+      await act(async () => { fireEvent.click(view.getByRole('menuitem', { name: /Antigravity CLI 安装说明/ })) })
+      native.adapterInstalled = native.nativeInstalled = true
+      native.readiness = 'unverified'
+      view.rerender(selector())
+      fireEvent.click(trigger)
+      await act(async () => { fireEvent.click(view.getByRole('menuitemradio', { name: /Antigravity.*Gemini/ })) })
+      assert.deepEqual(events, ['docs antigravity', 'select antigravity'])
+      state.selectedAgentId = native.id
+      native.readiness = 'authentication_required'
+      view.rerender(selector())
+      fireEvent.click(trigger)
+      assert.ok(view.getByText(/agy login/))
+    } finally { cleanup() }
+  })
+
   it('connects a managed adapter even when its bundled native CLI is not on PATH', async () => {
     const state = snapshot(); state.agents[0].nativeInstalled = false;
     const selected: string[] = [];

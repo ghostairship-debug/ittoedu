@@ -14,7 +14,7 @@ import {
   type ExecutionSelectionSnapshot, type ExecutionSettingsView, type SaveExecutionConnection, type SaveExecutionProfile,
 } from '../../../shared/workbench/executionSettings'
 import type { CredentialEncryptionPort } from './providerCredentials'
-import type { ChatGPTOAuthCredential, OAuthCredentialTarget, OAuthSecureEntry } from './ChatGPTOAuthClient'
+import { chatGPTDisplayEmail, type ChatGPTOAuthCredential, type OAuthCredentialTarget, type OAuthSecureEntry } from './ChatGPTOAuthClient'
 import { executionDelegationModelSchema, executionNativeConcurrencySchema, type DiscoveredModel, type DiscoveredModels } from '../../../shared/workbench/executionSettingsDesktop'
 import { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../../shared/workbench/images'
 import { modelKnowledgeEntrySchema } from '../../../shared/workbench/modelKnowledge'
@@ -76,6 +76,7 @@ const queues = new Map<string, Promise<unknown>>()
 const oauthLeases = new Map<string, Promise<unknown>>()
 const oauthReservations = new Map<string, { connection: ModelConnectionSnapshot; expectedRevision: number }>()
 const oauthCredentialSchema = z.object({ connectionId: identity, revision: z.number().int().positive(), accountId: identity,
+  accountEmail: z.string().optional(),
   plan: z.object({ hostId: identity, clientId: identity }).strict().optional(),
   accessToken: z.string().min(1), refreshToken: z.string().min(1), expiresAt: z.number().finite().positive() }).strict()
 const supportsOAuthLogin = (connection: ModelConnectionSnapshot) => supportsChatGPTOAuthImages(connection) || isOpenAIPlanConnection(connection)
@@ -213,12 +214,24 @@ export class ExecutionSettingsStore {
     for (let index = state.revisions.length - 1; index >= 0; index--) if (state.revisions[index]!.connection.id === id) return state.revisions[index]
     return undefined
   }
-  read(): Promise<ExecutionSettingsView> {
+  read(options?: { includeAccountEmails?: boolean }): Promise<ExecutionSettingsView> {
     return this.serial(async () => {
       const state = await this.load(), latest = new Map<string, StoredRevision>()
       for (const entry of state.revisions) latest.set(entry.connection.id, entry)
-      return { connections: [...latest.values()].map(entry => expose(entry, state)), profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
-        capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable: await this.available() }
+      const secureStorageAvailable = await this.available()
+      const connections = await Promise.all([...latest.values()].map(async entry => {
+        const view = expose(entry, state)
+        if (options?.includeAccountEmails && secureStorageAvailable && view.hasCredential && supportsChatGPTOAuthImages(view.connection)) {
+          try {
+            const grant = await this.decryptOAuthCredential(credentialOwner(state.revisions, entry))
+            const email = chatGPTDisplayEmail(grant.accessToken) ?? grant.accountEmail
+            if (email) view.accountEmail = email
+          } catch { /* An unreadable display hint does not invalidate the rest of the settings. */ }
+        }
+        return view
+      }))
+      return { connections, profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
+        capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable }
     })
   }
   setModelFavorite(input: ExecutionModelFavorite & { favorite: boolean }): Promise<ExecutionModelFavorite[]> {

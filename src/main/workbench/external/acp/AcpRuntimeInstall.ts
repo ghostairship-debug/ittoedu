@@ -95,6 +95,7 @@ export async function checkCommand(command: string, env: NodeJS.ProcessEnv, sign
 /** A usable component is refreshed only in the background. Missing and incompatible ones bypass the daily check. */
 export async function stageComponent(definition: AcpDefinition, role: AcpComponent, current: Installed | undefined,
   native: Installed | undefined, context: InstallContext): Promise<Installed> {
+  if (!definition.nativePackage) throw new Error(definition.installHint);
   const { root, signal, env, progress } = context;
   const marker = path.join(root, role + '.checked');
   if (current) {

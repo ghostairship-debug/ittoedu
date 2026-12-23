@@ -26,6 +26,7 @@ export const executionSettingsConnectionSchema = z.object({
 }).strict()
 export const executionSettingsRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('read') }).strict(),
+  z.object({ type: z.literal('chatgpt-usage'), id: identity, revision: z.number().int().positive() }).strict(),
   z.object({ type: z.literal('test-search'), query: z.string().trim().min(1) }).strict(),
   z.object({ type: z.literal('save-connection'), input: executionSettingsConnectionSchema }).strict(),
   z.object({ type: z.literal('save-profile'), input: z.object({ expectedRevision: z.number().int().nonnegative().optional(), roles: executionSettingsRolesSchema, search: searchSettingsSchema.optional(), speech: speechGenerationSelectionSchema.nullable().optional(), nativeConcurrencyLimit: executionNativeConcurrencySchema.optional() }).strict() }).strict(),
@@ -65,8 +66,11 @@ export type OAuthLoginStatus = { loginId: string } & (
   | { status: 'cancelled' }
   | { status: 'failed'; code: string; message: string }
 )
+/** Rate-limit window lengths and optional Unix reset times are in seconds. */
+export type ChatGPTUsage = { windows: { seconds: number; usedPercent: number; resetsAt?: number }[] }
 export interface ExecutionSettingsAPI {
   read(): Promise<ExecutionSettingsView>
+  chatGPTUsage?(id: string, revision: number): Promise<ChatGPTUsage>
   testSearch?(query: string): Promise<import('./webSearch').WebSearchResult>
   saveConnection(input: SaveExecutionConnectionDesktop): Promise<ExecutionConnectionView>
   saveProfile(input: SaveExecutionProfile): Promise<ExecutionProfile>

@@ -64,7 +64,7 @@ async function fixture() {
     } catch (error) { errors.push(error); throw error }
   } }
   const acp = new AcpDelegationRunner({
-    discover: async () => ({ agents: [], launches: (['codex', 'opencode'] as const).map(id => ({ id, command: process.execPath, nativeCommand: process.execPath, args: [executable, auditPath, id] })) }),
+    discover: async () => ({ agents: [], launches: (['codex', 'opencode', 'antigravity'] as const).map(id => ({ id, command: process.execPath, nativeCommand: process.execPath, args: [executable, auditPath, id] })) }),
     createBinding: async request => ({ cwd: request.copyRoot, mcpServers: [], handoff: emptyAcpHandoff(),
       activate: async () => undefined, revoke: async () => undefined, settle: async () => undefined, dispose: async () => undefined }),
   })
@@ -165,18 +165,18 @@ it('mixes native work, independent Codex/OpenCode ACP workers and a mechanical j
   expect(JSON.parse(await fs.readFile(path.join(h.workspaceRoot, 'joined.json'), 'utf8')).goal).toBe('CODEX_BRANCH')
 }, 20_000)
 
-it('publishes a named ACP manuscript, passes its exact text and version, and retains a truncated successor as partial', async () => {
+it.each(['codex', 'antigravity'] as const)('publishes a named %s ACP manuscript, passes its exact text and version, and retains a truncated successor as partial', async agentId => {
   const h = await fixture(), planPath = '稿件/内容策划.md', scriptPath = '稿件/呈现脚本.md'
   const definition = compileWorkflowPlan({ tasks: [
     { name: '策划', task: 'write-opening', skills: ['orchestrate-courseware#references/creation-plan.md'],
-      executor: { kind: 'acp', agentId: 'codex', modelId: 'fixture-small' }, output: { path: planPath, format: 'text' } },
+      executor: { kind: 'acp', agentId, modelId: 'fixture-small' }, output: { path: planPath, format: 'text' } },
     { name: '脚本', task: 'truncated-manuscript', after: ['策划'], skills: ['orchestrate-courseware#references/presentation-script.md'],
       executor: { kind: 'acp', agentId: 'opencode' }, output: { path: scriptPath, format: 'text' } },
   ] })
   const ended = await h.finish(await h.start(definition))
   expect(ended.status, JSON.stringify(ended.workflow)).toBe('partial')
   const prompts = (await h.audit()).filter(value => value.method === 'accepted')
-  expect(prompts.map(value => value.agentId)).toEqual(['codex', 'opencode'])
+  expect(prompts.map(value => value.agentId)).toEqual([agentId, 'opencode'])
   const plan = ended.workflow!.nodes[workflowTaskIdentity('策划')]!, script = ended.workflow!.nodes[workflowTaskIdentity('脚本')]!
   const written = await fs.readFile(path.join(h.workspaceRoot, planPath), 'utf8')
   expect(written).toBe('final:' + prompts[0]!.goal)

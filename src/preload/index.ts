@@ -308,6 +308,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     oauthLoginStatus: loginId => invoke(IPC_CHANNELS.executionSettings, { type: 'oauth-login-status', loginId }),
     cancelOAuthLogin: loginId => invoke(IPC_CHANNELS.executionSettings, { type: 'oauth-login-cancel', loginId }),
     read: () => invoke(IPC_CHANNELS.executionSettings, { type: 'read' }),
+    chatGPTUsage: (id, revision) => invoke(IPC_CHANNELS.executionSettings, { type: 'chatgpt-usage', id, revision }),
     saveConnection: input => invoke(IPC_CHANNELS.executionSettings, { type: 'save-connection', input }),
     saveProfile: input => invoke(IPC_CHANNELS.executionSettings, { type: 'save-profile', input }),
     setModelFavorite: input => invoke(IPC_CHANNELS.executionSettings, { type: 'set-model-favorite', input }),

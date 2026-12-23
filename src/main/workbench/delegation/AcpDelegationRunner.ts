@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { isAcpExternalAgentId } from '../../../shared/workbench/acp'
 import type { AcpWorkerExecutor, AcpWorkerSessionReceipt } from '../../../shared/workbench/acp'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
@@ -74,11 +75,11 @@ export class AcpDelegationRunner {
   constructor(private readonly options: AcpDelegationRunnerOptions = {}) {}
 
   async availability(executor: AcpWorkerExecutor, cwd: string): Promise<{ ready: boolean; reason: string }> {
-    if (executor.kind !== 'acp' || !['codex', 'claude', 'opencode'].includes(executor.agentId))
+    if (executor.kind !== 'acp' || !isAcpExternalAgentId(executor.agentId))
       return { ready: false, reason: '未知 ACP 执行器；未切换为其他模型或渠道' }
     const found = await (this.options.discover?.(cwd) ?? discoverAcpAgents({ cwd, runtimeDirectory: this.options.runtimeDirectory }))
     const agent = found.agents.find(value => value.id === executor.agentId)
-    if (this.options.runtimeDirectory && !this.options.discover && (agent?.readiness === 'missing' || agent?.readiness === 'adapter_missing'))
+    if (this.options.runtimeDirectory && !this.options.discover && !agent?.manualInstallation && (agent?.readiness === 'missing' || agent?.readiness === 'adapter_missing'))
       return { ready: true, reason: '连接所选 Agent 时将自动准备缺少的本机组件，原生认证和模型能力待核对' }
     return { ready: found.launches.some(value => value.id === executor.agentId),
       reason: agent?.detail ?? '尚未发现所选 Agent 的 ACP 入口，未切换执行器' }
@@ -109,7 +110,7 @@ export class AcpDelegationRunner {
       options.signal?.throwIfAborted()
       if (!request.runId || !request.jobId || !request.taskId || !request.goal.trim() || !path.isAbsolute(request.copyRoot))
         throw new Error('ACP 作业身份、目标或副本无效')
-      if (request.executor.kind !== 'acp' || !['codex', 'claude', 'opencode'].includes(request.executor.agentId))
+      if (request.executor.kind !== 'acp' || !isAcpExternalAgentId(request.executor.agentId))
         throw new Error('ACP 执行器无效；内置 worker 不经过 ACP')
       root = await fs.realpath(request.copyRoot)
       if (!(await fs.stat(root)).isDirectory()) throw new Error('ACP 副本不是目录')

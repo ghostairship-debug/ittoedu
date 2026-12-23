@@ -2186,6 +2186,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const agentSwitch = api?.acp && acpState && <div className="execution-assistant__agent-switch">{panelControls && <><Bot size={16}/>助手</>}<AcpAgentSelector snapshot={acpState}
             onSelect={agentId => operateAcp({ action: 'select', agentId } as AcpDesktopRequest)}
             onInstall={agentId => operateAcp({ action: 'install', agentId } as AcpDesktopRequest)}
+            onDocumentation={agentId => operateAcp({ action: 'documentation', agentId } as AcpDesktopRequest)}
             onAuthenticate={methodId => operateAcp({ action: 'authenticate', methodId } as AcpDesktopRequest)} /></div>
   const thinkingBudget = resolvedReasoning && readModelThinkingBudget(conversationSelection?.parameters, resolvedReasoning)
   const effortSummary = thinkingBudget?.type === 'enabled' ? thinkingBudget.budgetTokens + ' tokens'

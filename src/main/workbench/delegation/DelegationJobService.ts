@@ -7,6 +7,7 @@ import { pageSource } from '../../../shared/html/htmlReplyCandidates'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { CodexDelegationRunner, type DelegationEvent, type DelegationExecutionResult } from './CodexDelegationRunner'
 import { AcpDelegationRunner } from './AcpDelegationRunner'
+import { isAcpExternalAgentId } from '../../../shared/workbench/acp'
 import type { AcpWorkerExecutor, AcpWorkerSessionReceipt } from '../../../shared/workbench/acp'
 import { LocalToolRunner, type PreparedLocalCommand } from './LocalToolRunner'
 import type { ReadonlyTaskRunner } from './ReadonlyTaskRunner'
@@ -606,7 +607,7 @@ export class DelegationJobService {
   async startAcp(input: TaskIdentity & TaskSourcePreparation & { permission: ExecutionPermissionMode; intent: AcpDelegationIntent }): Promise<DelegationJobSnapshot> {
     this.assertRunning(input.runId)
     input = { ...input, intent: structuredClone(input.intent) }
-    if (input.intent.executor.kind !== 'acp' || !['codex', 'claude', 'opencode'].includes(input.intent.executor.agentId))
+    if (input.intent.executor.kind !== 'acp' || !isAcpExternalAgentId(input.intent.executor.agentId))
       throw new DelegationJobError('invalid-input', 'ACP worker 需要明确的外部执行器')
     const textDelivery = input.intent.delivery === 'text'
     if (textDelivery && input.intent.outputs !== undefined)

@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 
+import type { AcpAgentId } from '../../../../shared/workbench/acp';
+
 type JsonObject = Record<string, unknown>;
 type RpcId = string | number;
 type RpcMessage = JsonObject & { id?: RpcId; method?: string; params?: JsonObject };
@@ -58,7 +60,7 @@ function mcpActivity(value: unknown, previous?: McpActivity | null): McpActivity
 
 export interface AcpSessionOptions {
   transport: AcpTransport;
-  agentId?: 'codex' | 'claude' | 'opencode';
+  agentId?: Exclude<AcpAgentId, 'builtin'>;
   /** Return an offered optionId. No policy means reject; titles never grant permission. */
   permissionPolicy?: (request: AcpPermissionRequest, signal: AbortSignal) => string | undefined | Promise<string | undefined>;
   /** Composition owner revokes domain writes before protocol cancellation/owned-process cleanup. */

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { createSearchRouter } from '../network/searchService'
 import { freezeSearchSelection } from '../network/SearchRouter'
 import { WebResearchService } from '../network/WebResearchService'
-import { executionSettingsRequestSchema, type DiscoveredModel, type DiscoveredModels,
+import { executionSettingsRequestSchema, type ChatGPTUsage, type DiscoveredModel, type DiscoveredModels,
   type DiscoveredReasoningEffort } from '../../../shared/workbench/executionSettingsDesktop'
 import { ExecutionSettingsError, ExecutionSettingsStore } from './ExecutionSettingsStore'
 import { createElectronCredentialEncryption } from './providerCredentials'
@@ -12,6 +12,7 @@ import { OAuthDesktopService } from './OAuthDesktopService'
 import { ChatGPTOAuthError, type OAuthResolveOptions } from './ChatGPTOAuthClient'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
 import { isOpenAIPlanConnection } from '../../../shared/workbench/modelRouting'
+import { supportsChatGPTOAuthImages } from '../../../shared/workbench/images'
 import type { ModelProvider } from '../../../shared/workbench/modelProvider'
 import type { ExecutionConnectionView } from '../../../shared/workbench/executionSettings'
 import { OpenAIChatProvider } from './OpenAIChatProvider'
@@ -130,7 +131,8 @@ export class ExecutionSettingsDesktopService {
       if (!parsed.success) throw new ExecutionSettingsError('invalid-settings-request', '连接设置请求无效，未修改配置。')
       const input = parsed.data
       switch (input.type) {
-        case 'read': return await this.store.read()
+        case 'read': return await this.store.read({ includeAccountEmails: true })
+        case 'chatgpt-usage': return await this.chatGPTUsage(input.id, input.revision)
         case 'test-search': {
           const credentialResolver = (connection: Readonly<ModelConnectionSnapshot>) => this.store.resolveCredential(connection)
           const provider = this.provider()
@@ -242,6 +244,41 @@ export class ExecutionSettingsDesktopService {
       }
       return this.store.recordCapabilityProbe(selection, { ...result, outcomes, facts })
     } finally { usedSecrets.clear() }
+  }
+  private async chatGPTUsage(id: string, revision: number): Promise<ChatGPTUsage> {
+    const entry = (await this.store.read()).connections.find(item => item.connection.id === id)
+    if (!entry || entry.connection.revision !== revision || !entry.hasCredential || entry.revoked || !supportsChatGPTOAuthImages(entry.connection))
+      throw new ExecutionSettingsError('chatgpt-usage-unavailable', '请使用当前已登录的 ChatGPT 连接查询额度。')
+    const { connection } = entry
+    const oauth = this.requireOAuth()
+    const signal = AbortSignal.timeout(15_000)
+    const credential = await oauth.resolveCredential(connection, { signal })
+    const send = (token: string) => this.transport('https://chatgpt.com/backend-api/wham/usage', {
+      method: 'GET', signal, redirect: 'error',
+      headers: { Authorization: `Bearer ${token}`, 'chatgpt-account-id': credential.accountId, Accept: 'application/json' },
+    })
+    let response = await send(credential.accessToken)
+    if (response.status === 401) {
+      const refreshed = await refreshRejectedCodexToken(response, connection, credential,
+        options => oauth.resolveCredential(connection, options), signal)
+      if (refreshed) response = await send(refreshed)
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new ExecutionSettingsError('chatgpt-usage-http', `ChatGPT 额度查询返回 HTTP ${response.status}，仍可切换账号。`)
+    }
+    // The primary window can be weekly. Keep the actual durations and expose no billing or identity fields.
+    const limits = record(record(await response.json())?.rate_limit)
+    const windows: ChatGPTUsage['windows'] = []
+    for (const raw of [limits?.primary_window, limits?.secondary_window]) {
+      const window = record(raw)
+      const seconds = window?.limit_window_seconds, usedPercent = window?.used_percent, resetsAt = window?.reset_at
+      if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0 ||
+        typeof usedPercent !== 'number' || !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100) continue
+      windows.push({ seconds, usedPercent, ...(typeof resetsAt === 'number' && Number.isSafeInteger(resetsAt) && resetsAt > 0 ? { resetsAt } : {}) })
+    }
+    if (!windows.length) throw new ExecutionSettingsError('chatgpt-usage-missing', 'ChatGPT 未返回可显示的额度信息。')
+    return { windows }
   }
   private async discoverModels(id: string, revision: number, mode?: 'auto'): Promise<DiscoveredModels> {
     const current = (await this.store.read()).connections.find(entry => entry.connection.id === id)

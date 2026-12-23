@@ -17,6 +17,8 @@ export const acpAgentDefinitions = [
   { id: 'codex', name: 'Codex', native: 'codex', nativePackage: '@openai/codex', variable: 'CODEX_PATH', adapter: 'codex-acp', package: '@agentclientprotocol/codex-acp', args: [], documentationUrl: 'https://github.com/agentclientprotocol/codex-acp', nativeLoginHint: 'codex login' },
   { id: 'claude', name: 'Claude Code', native: 'claude', nativePackage: '@anthropic-ai/claude-code', variable: 'CLAUDE_CODE_EXECUTABLE', adapter: 'claude-agent-acp', package: '@agentclientprotocol/claude-agent-acp', args: [], documentationUrl: 'https://github.com/agentclientprotocol/claude-agent-acp', nativeLoginHint: 'claude auth login' },
   { id: 'opencode', name: 'OpenCode', native: 'opencode', nativePackage: 'opencode-ai', variable: 'OPENCODE_PATH', adapter: 'opencode', package: 'opencode-ai', args: ['acp'], documentationUrl: 'https://opencode.ai/docs/acp/', nativeLoginHint: 'opencode auth login' },
+  { id: 'antigravity', name: 'Antigravity', native: 'agy', nativePackage: undefined, variable: undefined, adapter: 'agy', package: undefined, args: ['acp'], documentationUrl: 'https://antigravity.google/docs/cli/acp/', nativeLoginHint: 'agy login',
+    installHint: '尚未发现 Antigravity CLI，请通过官方渠道安装 agy 并运行 agy login' },
 ] as const;
 
 export type AcpDefinition = (typeof acpAgentDefinitions)[number];
@@ -60,6 +62,7 @@ export async function findAcpCommand(command: string, options: CommandDiscoveryO
 }
 
 export function selectedCli(definition: AcpDefinition, env: NodeJS.ProcessEnv): string | undefined {
+  if (!definition.variable) return undefined;
   return env[definition.variable]?.trim().replace(/^"|"$/g, '') || undefined;
 }
 
@@ -91,9 +94,17 @@ export async function findAgentComponent(definition: AcpDefinition, role: AcpCom
   const env = options.env ?? process.env;
   const selected = role === 'native' && selectedCli(definition, env);
   if (selected) return findAcpCommand(selected, options);
-  const filePath = (options.platform ?? process.platform) === 'win32' ? path.win32 : path.posix;
+  const windows = (options.platform ?? process.platform) === 'win32';
+  const filePath = windows ? path.win32 : path.posix;
   const home = env.USERPROFILE || env.HOME;
   const command = definition[role];
+  if (definition.id === 'antigravity') {
+    // A running desktop may predate the installer's PATH update. agy ships its own ACP server.
+    const directory = windows ? env.LOCALAPPDATA && filePath.join(env.LOCALAPPDATA, 'agy', 'bin')
+      : home && filePath.join(home, '.local', 'bin');
+    return await findAcpCommand(command, options)
+      ?? (directory ? findAcpCommand(command, { ...options, directories: [directory] }) : undefined);
+  }
   const system = await findAcpCommand(command, options)
     ?? (role === 'native' && home ? await findAcpCommand(command, { ...options, directories: [
       filePath.join(home, '.local', 'bin'), filePath.join(home, '.opencode', 'bin'),
@@ -113,16 +124,19 @@ export async function discoverAcpAgents(options: CommandDiscoveryOptions & {
 }): Promise<{ agents: AcpAgentChoice[]; launches: AcpAgentLaunch[] }> {
   const agents: AcpAgentChoice[] = [], launches: AcpAgentLaunch[] = [];
   for (const definition of acpAgentDefinitions) {
-    const components = options.runtimeDirectory ? (await readManagedPair(path.join(options.runtimeDirectory, definition.id))).current : undefined;
+    const components = options.runtimeDirectory && definition.nativePackage ? (await readManagedPair(path.join(options.runtimeDirectory, definition.id))).current : undefined;
+    const nativeAcp = definition.native === definition.adapter;
     const [native, separateAdapter] = await Promise.all([
       findAgentComponent(definition, 'native', { ...options, components }),
-      definition.id === 'opencode' ? undefined : findAgentComponent(definition, 'adapter', { ...options, components }),
+      nativeAcp ? undefined : findAgentComponent(definition, 'adapter', { ...options, components }),
     ]);
-    const adapter = definition.id === 'opencode' ? native : separateAdapter;
+    const adapter = nativeAcp ? native : separateAdapter;
     const selected = selectedCli(definition, options.env ?? process.env);
     agents.push({ id: definition.id, name: definition.name, nativeInstalled: !!native, adapterInstalled: !!adapter,
+      ...(!definition.nativePackage && { manualInstallation: true }),
       readiness: !native ? 'missing' : adapter ? 'unverified' : 'adapter_missing',
-      detail: !native && selected ? `未找到指定的 ${definition.variable}，请检查可执行文件路径`
+      detail: !native && !definition.nativePackage ? definition.installHint
+        : !native && selected ? `未找到指定的 ${definition.variable}，请检查可执行文件路径`
         : !adapter ? `尚未发现 ${definition.adapter}（${definition.package}），安装后自动连接`
         : !native ? `尚未发现 ${definition.name} CLI，连接时自动安装` : '已发现 CLI 和 ACP 入口，连接后确认认证和能力',
       documentationUrl: definition.documentationUrl, nativeLoginHint: definition.nativeLoginHint });
@@ -147,7 +161,7 @@ export function acpLaunchInvocation(launch: AcpAgentLaunch, platform: NodeJS.Pla
     const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
     config.agent = { ...config.agent, title: { ...config.agent?.title, disable: true } };
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
-  } else {
+  } else if (launch.id === 'codex' || launch.id === 'claude') {
     if (!launch.nativeCommand) throw new Error('未指定本机 CLI，不能使用适配器的内置副本');
     if (launch.id === 'codex') {
       env.CODEX_PATH = launch.nativeCommand;

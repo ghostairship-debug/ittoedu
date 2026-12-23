@@ -131,7 +131,8 @@
                       "enum": [
                         "codex",
                         "claude",
-                        "opencode"
+                        "opencode",
+                        "antigravity"
                       ],
                       "type": "string"
                     },

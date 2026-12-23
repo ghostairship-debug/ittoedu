@@ -111,14 +111,20 @@
   border-bottom: 1px solid var(--border);
 }
 .settings-account > div { display: grid; gap: 6px; }
-.settings-account .settings-account-switch {
-  grid-column: 1 / -1;
+.settings-account .settings-account-list { grid-column: 1 / -1; min-width: 0; gap: 0; }
+.settings-account-heading, .settings-account-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-block: 6px;
 }
-.settings-account-switch small { flex-basis: 100%; }
+.settings-account-row { border-top: 1px solid var(--border); }
+.settings-account-row > div { min-width: 0; overflow-wrap: anywhere; }
+.settings-account-row button { flex-shrink: 0; }
+.settings-account-row .settings-account-usage { display: block; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.settings-account-usage b { color: var(--text-primary); }
 .settings-count { display: grid; grid-template-columns: max-content 76px; align-items: center; gap: 10px; }
 .settings-model { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .execution-settings-primary-models > .settings-model,

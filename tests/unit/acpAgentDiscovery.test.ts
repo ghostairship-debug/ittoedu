@@ -18,6 +18,27 @@ describe('ACP installation discovery', () => {
     assert.equal(result.agents.some(agent => agent.readiness === 'ready'), false);
   });
 
+  it('finds the official Windows agy before a PATH refresh and starts only its native acp command', async () => {
+    const env = { Path: 'D:\\tools', LOCALAPPDATA: 'C:\\Users\\Me Smith\\AppData\\Local' };
+    const installed = env.LOCALAPPDATA + '\\agy\\bin\\agy.exe';
+    const files = new Set([installed]);
+    const options = { cwd: 'D:\\work', env, platform: 'win32' as const, exists: async (file: string) => files.has(file) };
+    const { agents, launches } = await discoverAcpAgents(options);
+    const agent = agents.find(item => item.id === 'antigravity')!;
+    assert.equal(agent.readiness, 'unverified');
+    assert.equal(agent.nativeLoginHint, 'agy login');
+    assert.deepEqual(launches, [{ id: 'antigravity', command: installed, nativeCommand: installed, args: ['acp'] }]);
+    assert.deepEqual(acpLaunchInvocation(launches[0], 'win32', env), { command: installed, args: ['acp'], env });
+    files.add(env.Path + '\\agy.exe');
+    assert.equal((await discoverAcpAgents(options)).launches[0].command, env.Path + '\\agy.exe');
+    files.clear();
+    const missing = (await discoverAcpAgents(options)).agents.find(item => item.id === 'antigravity')!;
+    assert.equal(missing.readiness, 'missing');
+    assert.equal(missing.manualInstallation, true);
+    assert.match(missing.detail!, /官方.*agy/);
+    assert.doesNotMatch(missing.detail!, /自动安装|undefined/);
+  });
+
   it('discovers Windows npm shims without launching them or changing the user environment', async () => {
     const env = { Path: 'C:\\Users\\Me\\AppData\\Roaming\\npm', PATHEXT: '.EXE;.CMD' };
     const files = new Set([env.Path + '\\codex-acp.cmd']);

@@ -2,10 +2,11 @@ import { executionRoles, type ExecutionConnectionView, type ExecutionSettingsVie
 import type { ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
 import { supportsChatGPTOAuthImages } from '../../shared/workbench/images'
 
-export function chatGPTAccountLabel({ connection }: ExecutionConnectionView) {
+export function chatGPTAccountLabel({ connection, accountEmail }: ExecutionConnectionView) {
   const id = connection.accountId
-  if (id.includes('@')) return id
   const compact = id.replace(/[^a-zA-Z0-9]/g, '')
+  if (accountEmail) return compact.length > 12 && !id.includes('@') ? `${accountEmail} · 尾号 ${compact.slice(-4)}` : accountEmail
+  if (id.includes('@')) return id
   return `ChatGPT 账号 · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
 }
 

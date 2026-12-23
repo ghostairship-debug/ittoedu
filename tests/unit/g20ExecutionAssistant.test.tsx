@@ -1517,8 +1517,9 @@ it.each(['quota', 'rate-limit'] as const)('switches the ChatGPT account after a 
   const settingsAPI = settingsFixture(true), state = settingsView(true)
   const chat = state.connections[0]!
   chat.connection = { ...chat.connection, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
-    accountId: 'one@example.com', auth: { kind: 'oauth', credentialRef: 'one' }, billing: { kind: 'subscription' } }
-  state.connections.push({ ...chat, connection: { ...chat.connection, id: 'second', accountId: 'two@example.com',
+    accountId: 'user-1', auth: { kind: 'oauth', credentialRef: 'one' }, billing: { kind: 'subscription' } }
+  chat.accountEmail = 'one@example.com'
+  state.connections.push({ ...chat, accountEmail: 'two@example.com', connection: { ...chat.connection, id: 'second', accountId: 'user-2',
     auth: { kind: 'oauth', credentialRef: 'two' } } })
   vi.mocked(settingsAPI.read).mockImplementation(async () => structuredClone(state))
   vi.mocked(settingsAPI.saveProfile).mockImplementation(async input => {

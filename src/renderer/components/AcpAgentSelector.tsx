@@ -9,6 +9,7 @@ export interface AcpAgentSelectorProps {
   snapshot: AcpHostSnapshot;
   onSelect(agentId: AcpAgentId): Promise<unknown>;
   onInstall(agentId: Exclude<AcpAgentId, 'builtin'>): Promise<unknown>;
+  onDocumentation?(agentId: Exclude<AcpAgentId, 'builtin'>): Promise<unknown>;
   onAuthenticate?(methodId: string): Promise<unknown>;
 }
 
@@ -65,7 +66,7 @@ function useAcpMenu(placement: 'above' | 'below', preferredWidth: number, align:
 }
 
 /** The header opens a compact list; installation and connection remain owned by the host. */
-export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate }: AcpAgentSelectorProps) {
+export function AcpAgentSelector({ snapshot, onSelect, onInstall, onDocumentation, onAuthenticate }: AcpAgentSelectorProps) {
   const popup = useAcpMenu('above', 264, 'start');
   const [busyAgentId, setBusyAgentId] = useState<AcpAgentId | null>(null);
   const inFlight = useRef(false);
@@ -103,7 +104,8 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
       {snapshot.agents.map(agent => {
         const active = snapshot.selectedAgentId === agent.id;
         const setup = snapshot.setup?.agentId === agent.id ? snapshot.setup : undefined;
-        const needsInstall = setup ? setup.action !== 'manual' : !agent.adapterInstalled;
+        const manual = agent.manualInstallation && (!agent.adapterInstalled || setup?.action === 'manual');
+        const needsInstall = !manual && (setup ? setup.action !== 'manual' : !agent.adapterInstalled);
         const installing = setup ? setup.status === 'running' : agent.readiness === 'installing' || busyAgentId === agent.id && needsInstall;
         const status = setup ? setupLabel(setup) : installing ? '正在安装' : active && snapshot.phase === 'prompting' ? '处理中' : readinessLabel[agent.readiness];
         const action = setup?.action === 'update' ? '更新' : '安装';
@@ -117,9 +119,12 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
             </button>
           </div> : <button type="button" role="menuitemradio" aria-checked={active} className="acp-agent-menu__choice" disabled={setup ? setupBlocked : changing}
             onClick={() => { void invoke(agent.id, () => onSelect(agent.id)); }}>
-            <span><strong>{agent.name}</strong><small>{active ? `当前使用 · ${status}` : status}</small></span>
+            <span><strong>{agent.name}</strong><small>{agent.id === 'antigravity' ? 'Gemini · ' : ''}{active ? `当前使用 · ${status}` : status}{manual && ' · 点击重新检测'}</small></span>
             {busyAgentId === agent.id || active && ['connecting', 'installing'].includes(agent.readiness) ? <LoaderCircle size={15} className="acp-menu__spinner" /> : active && <Check size={15} aria-hidden="true" />}
           </button>}
+          {manual && onDocumentation && <button type="button" role="menuitem" className="acp-agent-menu__login" disabled={changing}
+            onClick={() => { void invoke(agent.id, () => onDocumentation(agent.id)); }}>Antigravity CLI 安装说明</button>}
+          {authenticating && agent.id === 'antigravity' && <small>可在终端运行 {agent.nativeLoginHint}，完成后重新选择 Antigravity。</small>}
           {authenticating && onAuthenticate && snapshot.authenticationMethods.map(method => <button type="button" role="menuitem" key={method.id}
             className="acp-agent-menu__login" disabled={changing} title={method.description}
             onClick={() => { void invoke(agent.id, () => onAuthenticate(method.id)); }}>{method.name}</button>)}
@@ -130,7 +135,7 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onAuthenticate
   </div>;
 }
 
-const agentNames = { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' };
+const agentNames = { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode', antigravity: 'Antigravity' };
 type Setup = NonNullable<AcpHostSnapshot['setup']>;
 
 function setupLabel(setup: Setup) {

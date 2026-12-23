@@ -2,13 +2,13 @@ import { z } from 'zod'
 import { documentDigest } from '../documents/documentDigest'
 import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 import { workflowSaveNode, type WorkflowArtifactReference, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
-import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
+import { acpExternalAgentIds, type AcpWorkerExecutor } from '../../shared/workbench/acp'
 import { fileSaveInputSchema } from './DocumentDeliveryTools'
 import { independentHtmlSlides } from '../../shared/html/independentHtmlSlides'
 
 const text = z.string().trim().min(1)
 export const workflowWorkerExecutorSchema = z.object({
-  kind: z.literal('acp'), agentId: z.enum(['codex', 'claude', 'opencode']),
+  kind: z.literal('acp'), agentId: z.enum(acpExternalAgentIds),
   modelId: text.optional(), effort: text.optional(), configuration: z.record(text, z.union([z.string(), z.boolean()])).optional(),
 }).strict() satisfies z.ZodType<AcpWorkerExecutor>
 const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
