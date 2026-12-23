@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useRef, useState } from 'react'
 import { answerProblem, type UserAnswer } from '../../shared/workbench/userQuestion'
 import { readableExecutionData, type PendingQuestion } from './executionTimelineModel'
@@ -42,7 +43,7 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
       {question.options.map((option, index) => <button type="button" key={index} disabled={locked}
         className="execution-question__option" onClick={() => void send({ choices: [index] })}>{option.label}</button>)}
     </div>
-    {error && <p className="execution-question__error" role="alert">{error}</p>}
+    <DismissibleError className="execution-question__error" message={error} onDismiss={() => setError('')} />
   </section>
   return <section className="execution-question" aria-label="AI 的提问">
     <header><strong>{pending.delegation ? '子任务需要你的回答' : question.options.length ? 'AI 需要你的回答' : 'AI 需要你的文字回答'}</strong>
@@ -69,6 +70,6 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
     <p className="execution-question__note" role={submitted ? 'status' : undefined}>{submitted ? '已提交回答，任务继续中…' : onAnswer
       ? pending.delegation ? '回答将直接提交给这个子任务，并让它继续处理。'
         : '回答后同一任务继续；输入框里的新消息会排在本任务之后。停止任务则不再回答。' : '当前环境不能提交回答。'}</p>
-    {error && <p className="execution-question__error" role="alert">{error}</p>}
+    <DismissibleError className="execution-question__error" message={error} onDismiss={() => setError('')} />
   </section>
 }

@@ -15,6 +15,7 @@ import { WorkspaceMediaSourceProvider } from '../workspaceMediaSourceContext'
 import { ElementTextCardLayer } from '../../workbench/elementCards/ElementTextCards'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from './WorkbenchSurface'
 import { WorkspaceStart } from './WorkspaceStart'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 export type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 
@@ -24,7 +25,6 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
   const search = useRef<(() => void) | null>(null)
   const fileSearch = useRef<((query?: string) => void) | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
-  const addMaterialsRef = useRef<HTMLButtonElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
   const canvasReference = useRef<(() => string) | null>(null)
   const [studioHost, mountStudio] = useState<HTMLDivElement | null>(null)
@@ -108,7 +108,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
       if (!await editor.session.drain()) throw new Error('请先处理当前工程中正在编辑的内容。')
       if (navigation === tabs.captureNavigationIdentity()) editor.openGlxOffline()
     }) } : undefined,
-    composerRef, addMaterialsRef, fileSearch, openSearch: () => search.current?.(),
+    composerRef, fileSearch, openSearch: () => search.current?.(),
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,
@@ -117,6 +117,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     assistantDock: layout.sizes.dock,
     setAssistantDock: layout.sizes.canDockRight ? layout.setAssistantDock : undefined,
     expand, expanded, setExpanded,
+    revealComposer: () => { if (layout.prefs.chatClosed) layout.setChatClosed(false) },
     welcomeActions: <WorkspaceStart host={props}
       openStudio={window.desktopAPI?.execution ? openStudio : undefined}
       revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />,
@@ -141,7 +142,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>
       <WorkspaceChrome props={props} layout={layout} searchRef={search} />
-      {state.error && <div role="alert" className="lesson-workspace-error">{state.error}</div>}
+      <DismissibleError className="lesson-workspace-error" message={state.error} onDismiss={actions.dismissError} />
       {state.importingCourse && <div role="status" className="lesson-workspace-import-status">正在导入原件… <button type="button" onClick={actions.cancelImportGlx}>取消导入</button></div>}
       <WorkspaceGrid layout={layout} mobilePane={state.mobilePane} selectPane={actions.setMobilePane}
         inspectors={<>

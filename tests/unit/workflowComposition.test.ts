@@ -39,6 +39,17 @@ it('resolves a batch locally through one explicitly shared source and only publi
   expect(whole.status === 'ready' && whole.plan.nodes).toHaveLength(3)
 })
 
+it('distinguishes a new flow from inserting beside the only unfinished node', () => {
+  const draft = node('nDraft', '手改标题', 'worker', [], '')
+  const existing = { name: '我的流程', brief: '', nodes: [draft] }
+  expect(insertLibraryItem(existing, source, {}, shared)).toMatchObject({
+    name: existing.name, nodes: [draft, { label: '资料核查', context: shared }],
+  })
+  expect(insertLibraryItem(null, source, {}, shared)).toMatchObject({
+    name: source.plan.name, brief: shared, nodes: [{ label: '资料核查' }],
+  })
+})
+
 it('preserves ordered cut edges and local context without publishing intermediates on insertion', () => {
   const left = node('na', '左', 'image'), middle = node('nb', '中', 'image'), right = node('nc', '右', 'image')
   const page = node('nh', '网页', 'html', ['nc', 'nb', 'na'], '制作{{需求}}')

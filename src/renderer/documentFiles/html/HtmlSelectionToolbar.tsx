@@ -1,7 +1,7 @@
 import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
 import { authorInlineGraphic, authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
-import { CodeXml, MoreHorizontal, Pencil, Check } from 'lucide-react'
+import { CodeXml, MoreHorizontal, Pencil, Check, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { SelectionQuickBar, QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../../editing/quickbar/SelectionQuickBar'
@@ -96,6 +96,9 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
         <HtmlTargetAiButton target={target} committed={committed} lease={lease} prepareTarget={prepareTarget} />
       </>}
     </fieldset>
-    {issue && <span role="alert">{issue}</span>}
+    {issue && <>
+      <span role="alert" className="selection-quick-bar__notice" title={issue}>{issue}</span>
+      <QuickBarButton label="关闭提示" icon={<X size={14} />} onClick={() => setIssue(null)} />
+    </>}
   </SelectionQuickBar>
 }

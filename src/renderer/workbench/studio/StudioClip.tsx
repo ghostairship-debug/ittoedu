@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { readVtt } from './storyboardCaptions'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Redo2, Undo2 } from 'lucide-react'
+import { DismissibleError } from '../../ui/DismissibleError'
+import { ClipActions, useClipHistory } from './ClipActions'
+import { cueText, readVtt } from './storyboardCaptions'
 import { alignVtt, loadCurrentClip, saveCurrentClip, trimClip } from './storyboardStorage'
 
-type Draft = Parameters<typeof saveCurrentClip>[1]
+type Draft = Omit<Parameters<typeof saveCurrentClip>[1], 'revision'> & { edits: Record<number, string> }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export function ClipRange({ start, end, update, preview }: {
@@ -19,27 +22,40 @@ export function ClipRange({ start, end, update, preview }: {
 
 /** Non-destructive in/out points and source-clock captions. The workspace
  * retains one editable cut independently of the multi-shot storyboard. */
-export function StudioClip({ workspaceId, close }: { workspaceId: string; close(): void }) {
+export function StudioClip({ workspaceId, close, open = true, onInsert }: {
+  workspaceId: string; close(): void; open?: boolean; onInsert?(snapshot: string): void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const player = useRef<HTMLVideoElement>(null)
-  const [draft, setDraft] = useState<Draft>()
+  const history = useClipHistory<Draft>()
+  const { draft } = history
+  const [revision, setRevision] = useState<string | null>(null)
+  const [selected, setSelected] = useState<number>()
   const [url, setUrl] = useState<string>()
   const [clock, setClock] = useState(0)
   const [busy, setBusy] = useState(true)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const media = draft?.media
-  const cues = useMemo(() => draft?.captions ? readVtt(draft.captions.vtt).cues : [], [draft?.captions?.vtt])
+  const sourceId = useMemo(() => crypto.randomUUID(), [media])
+  const track = draft?.captions
+  const parsed = useMemo(() => track && readVtt(track.vtt), [track?.vtt])
+  const cues = parsed?.cues
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    if (open) node.showModal()
+    else { player.current?.pause(); node.close() }
+    return () => node.close()
+  }, [open])
   useEffect(() => {
     let live = true
-    const node = dialog.current!
-    node.showModal()
     void loadCurrentClip(workspaceId).then(clip => {
       if (!live || !clip) return
       if (clip.captions) readVtt(clip.captions.vtt)
-      setDraft({ ...clip, name: clip.name || '已存片段', revision: clip.revision ?? null })
+      setRevision(clip.revision ?? null)
+      history.reset({ ...clip, name: clip.name || '已存片段', edits: {} })
     }).catch(reason => { if (live) setError(message(reason)) }).finally(() => { if (live) setBusy(false) })
-    return () => { live = false; node.close() }
+    return () => { live = false }
   }, [workspaceId])
   useEffect(() => {
     if (!media) return
@@ -68,7 +84,7 @@ export function StudioClip({ workspaceId, close }: { workspaceId: string; close(
       setClock(now)
       if (video.paused || video.seeking || video.playbackRate <= 0 || video.readyState < 3) return
       let next = end
-      for (const cue of cues) {
+      for (const cue of cues ?? []) {
         if (cue.start + offset > now) next = Math.min(next, cue.start + offset)
         if (cue.end + offset > now) next = Math.min(next, cue.end + offset)
       }
@@ -82,73 +98,127 @@ export function StudioClip({ workspaceId, close }: { workspaceId: string; close(
       for (const name of events) video.removeEventListener(name, update)
     }
   }, [url, end, cues, offset])
-  function edit(next: Draft) { setDraft(next); setError(''); setStatus('') }
+  function edit(next: Draft, field?: string) { history.record(next, field); setError(''); setStatus('') }
+  function undo(redo: boolean) {
+    if (busy || !(redo ? history.canRedo : history.canUndo)) return
+    history.undo(redo); setSelected(undefined); setError(''); setStatus('')
+  }
+  function removeCaption(index: number) {
+    if (!draft || !track || !parsed) return
+    const next = parsed.removeCue(index, draft.edits)
+    edit({ ...draft, captions: next && { ...track, vtt: next.vtt }, edits: next?.edits ?? {} })
+    setSelected(undefined)
+  }
   async function run(action: () => Promise<void>) {
     setBusy(true); setError(''); setStatus('')
     try { await action() } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
-  const track = draft?.captions
   const time = clock - offset
   return <dialog ref={dialog} className="studio-clip" aria-label="单片段裁剪"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}
-    onKeyDown={event => event.stopPropagation()} onDrop={event => event.stopPropagation()}>
-    <div className="studio-row"><strong>单片段裁剪</strong><button type="button" disabled={busy} onClick={close}>关闭</button></div>
-    <p>工作区保留一段音频或视频。保存只更新裁剪区间和字幕，原文件保持不变。</p>
+    onBlur={history.endField} onKeyDown={event => {
+      event.stopPropagation()
+      if (event.nativeEvent.isComposing || (event.target as HTMLElement).closest('input,textarea')) return
+      const key = event.key.toLowerCase()
+      if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+        event.preventDefault(); undo(event.shiftKey || key === 'y')
+      } else if ((key === 'delete' || key === 'backspace') && selected !== undefined && !busy) {
+        event.preventDefault(); removeCaption(selected)
+      }
+    }} onDrop={event => event.stopPropagation()}>
+    <div className="studio-row"><strong>单片段裁剪</strong>
+      <button type="button" disabled={busy || !history.canUndo} aria-label="撤销" onClick={() => undo(false)}><Undo2 size={15} /></button>
+      <button type="button" disabled={busy || !history.canRedo} aria-label="重做" onClick={() => undo(true)}><Redo2 size={15} /></button>
+      <button type="button" disabled={busy} onClick={close}>关闭</button></div>
+    <p>工作区保留一段音频或视频。保存裁剪区间和字幕，原文件保持不变。</p>
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     <fieldset disabled={busy}>
-      <label>选择原片<input type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,video/mp4,video/webm,video/ogg"
-        onChange={event => {
-          const file = event.target.files?.[0]
-          if (!file) return
-          setUrl(undefined)
-          edit({ media: file, name: file.name, revision: draft?.revision ?? null, duration: 0, trimStart: 0, trimEnd: 0 })
-        }} /></label>
+      <div className="studio-row">
+        <label className="clip-file">{draft ? '更换原片' : '选择音频或视频'}
+          <input type="file" aria-label="选择原片" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,video/mp4,video/webm,video/ogg"
+            onChange={event => {
+              const file = event.target.files?.[0]
+              if (!file) return
+              event.target.value = ''
+              setUrl(undefined); setSelected(undefined); setClock(0); setError(''); setStatus('')
+              history.reset({ media: file, name: file.name, duration: 0, trimStart: 0, trimEnd: 0, edits: {} })
+            }} /></label>
+        {draft && <strong>{draft.name}</strong>}
+      </div>
       {draft && <>
-        <strong>{draft.name}</strong>
-        {url && <video key={url} ref={player} src={url} controls preload="metadata"
+        {url && <video key={url} ref={player} src={url} controls preload="metadata" data-audio={draft.media.type.startsWith('audio/')}
           onError={() => setError('无法播放这份音视频，请检查格式。')}
           onLoadedMetadata={({ currentTarget: video }) => {
             if (!Number.isFinite(video.duration)) return setError('无法读取原片时长。')
-            if (!draft.duration) edit({ ...draft, duration: video.duration, trimEnd: video.duration })
+            if (!draft.duration) history.reset({ ...draft, duration: video.duration, trimEnd: video.duration })
             video.currentTime = draft.trimStart
           }}
           onPlay={({ currentTarget: video }) => {
             if (video.currentTime < draft.trimStart || video.currentTime >= draft.trimEnd) video.currentTime = draft.trimStart
           }} />}
         <output>{clock >= draft.trimStart && clock < draft.trimEnd &&
-          cues.filter(cue => cue.start <= time && time < cue.end).map(cue => cue.text).join('\n')}</output>
+          cues?.flatMap((cue, i) => cue.start <= time && time < cue.end
+            ? [draft.edits[i] === undefined ? cue.text : cueText(draft.edits[i])] : []).join('\n')}</output>
+        <ClipActions scope={'clip:' + workspaceId + ':' + sourceId} name={draft.name} duration={draft.duration}
+          clip={{ start: draft.trimStart, end: draft.trimEnd, offset: track?.offsetSeconds }}
+          track={parsed} edits={draft.edits} selected={selected} disabled={busy || !draft.duration}
+          onInsert={onInsert && (snapshot => { onInsert(snapshot); close() })} onError={reason => setError(message(reason))}
+          deselect={() => setSelected(undefined)} removeCaption={removeCaption}
+          setCaption={(i, text) => edit({ ...draft, edits: { ...draft.edits, [i]: text } })}
+          apply={patch => edit({ ...draft, trimStart: patch.start ?? draft.trimStart, trimEnd: patch.end ?? draft.trimEnd,
+            captions: track && { ...track, offsetSeconds: patch.offset ?? offset } })}/>
         <ClipRange start={draft.trimStart} end={draft.trimEnd}
-          update={(trimStart, end) => edit({ ...draft, trimStart, trimEnd: end ?? draft.duration })}
+          update={(trimStart, end) => { setSelected(undefined); edit({ ...draft, trimStart, trimEnd: end ?? draft.duration }, 'range') }}
           preview={() => void run(async () => {
             trimClip(draft)
             const video = player.current!
             video.currentTime = draft.trimStart
             await video.play()
           })} />
-        <label>WebVTT 字幕<input key={url} type="file" accept=".vtt,text/vtt" onChange={event => {
-          const file = event.target.files?.[0]
-          if (file) void run(async () => {
-            const vtt = await file.text()
-            const { skipped } = readVtt(vtt)
-            edit({ ...draft, captions: { vtt, offsetSeconds: 0 } })
-            if (skipped.length) setStatus('已保留原字幕，预览和导出会跳过 ' + skipped.length + ' 条异常字幕。')
-          })
-        }}/></label>
-        {track && <div className="studio-row">
+        <div className="studio-row">
+          <label className="clip-file">{track ? '更换字幕' : '导入 WebVTT 字幕'}
+            <input key={url} type="file" aria-label="WebVTT 字幕" accept=".vtt,text/vtt" onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void run(async () => {
+                const vtt = await file.text()
+                const { skipped } = readVtt(vtt)
+                setSelected(undefined)
+                edit({ ...draft, captions: { vtt, offsetSeconds: 0 }, edits: {} })
+                if (skipped.length) setStatus('已保留原字幕，预览和导出会跳过 ' + skipped.length + ' 条异常字幕。')
+              })
+            }}/></label>
+          {cues && <span>已载入 {cues.length} 条字幕</span>}
+        </div>
+        {track && parsed && <><div className="studio-row">
           <label>字幕偏移（秒）<input type="number" step="0.1" value={track.offsetSeconds}
-            onChange={event => edit({ ...draft, captions: { ...track, offsetSeconds: Number(event.target.value) } })}/></label>
+            onChange={event => edit({ ...draft, captions: { ...track, offsetSeconds: Number(event.target.value) } }, 'offset')}/></label>
           <button type="button" onClick={() => void run(async () => {
-            const vtt = alignVtt(track.vtt, draft, track.offsetSeconds)
+            const vtt = alignVtt(parsed.edit(draft.edits), draft, track.offsetSeconds)
             await window.desktopAPI!.exportBinary({ extension: 'vtt', bytes: new TextEncoder().encode(vtt),
               suggestedName: draft.name.replace(/\.[^.]+$/, '') + '.vtt' })
           })}>导出对轴字幕</button>
-        </div>}
+          <button type="button" onClick={() => { setSelected(undefined); edit({ ...draft, captions: undefined, edits: {} }) }}>移除字幕</button>
+        </div>
+        <div className="clip-subtitles">
+          {parsed.cues.map((cue, i) => <div key={i}>
+            <button type="button" aria-pressed={selected === i} onClick={() => {
+              setSelected(i)
+              if (player.current) { player.current.pause(); player.current.currentTime = Math.max(0, cue.start + offset) }
+            }}>{(cue.start + offset).toFixed(3)} – {(cue.end + offset).toFixed(3)} 秒</button>
+            <textarea aria-label={'第 ' + (i + 1) + ' 条字幕'} rows={1} value={draft.edits[i] ?? parsed.parts[i].raw}
+              onFocus={() => setSelected(i)}
+              onChange={e => edit({ ...draft, edits: { ...draft.edits, [i]: e.target.value } }, 'cue:' + i)} />
+          </div>)}
+        </div></>}
         <button type="button" className="studio-run" disabled={!draft.duration} onClick={() => void run(async () => {
-          const revision = await saveCurrentClip(workspaceId, draft)
-          setDraft({ ...draft, revision }); setStatus('片段已保存到本工作区。')
-        })}>{draft.revision ? '更新已存片段' : '保存片段'}</button>
+          const saved = await saveCurrentClip(workspaceId, { ...draft, revision,
+            captions: track && parsed && { ...track, vtt: parsed.edit(draft.edits) } })
+          setRevision(saved); setStatus('片段已保存到本工作区。')
+        })}>{revision ? '更新已存片段' : '保存片段'}</button>
       </>}
     </fieldset>
-    {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
+    {status && <p role="status">{status}</p>}
   </dialog>
 }

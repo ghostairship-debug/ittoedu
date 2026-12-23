@@ -68,8 +68,7 @@ for (const prepared of [false, true]) test((prepared ? '一次整理后' : '原�
   const first = project.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
   const title = '空椅子的故事', time = '1月19日晚八点　梧桐小厅'
   try {
-    await menu(page, '导入原件与资料')
-    await page.getByRole('button', { name: '从原件创建工程' }).click()
+    await menu(page, '用已有文件新建果铃工程')
     await expect(project.locator('.glx-rail-head')).toContainText('1 / 1')
     await expect(first.locator('section')).toHaveCount(22)
     await expect(first.locator('section.on h1')).toBeVisible()
@@ -136,8 +135,7 @@ for (const prepared of [false, true]) test((prepared ? '一次整理后' : '原�
   expect(await readFile(input, 'utf8')).toBe(original)
   const cold = await launch(join(root, 'cold'), output, output)
   try {
-    await menu(cold.page, '打开作品')
-    await cold.page.getByRole('button', { name: '选择本地文件' }).click()
+    await menu(cold.page, '打开文件')
     const project = cold.page.locator('.glx-workspace')
     await expect(project.locator('.glx-rail-head')).toContainText('1 / 1')
     await project.getByRole('button', { name: '编辑本页' }).click()
@@ -170,8 +168,7 @@ test('内置 22 幕脚本原稿经整壳点选改字、调序、撤销与跨进�
   const workspace = page.locator('.glx-workspace')
   const first = workspace.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
   try {
-    await menu(page, '自然语言创作')
-    await page.getByRole('button', { name: '新建 果铃工程' }).click()
+    await menu(page, '新建 果铃工程')
     await workspace.getByRole('button', { name: '导入网页' }).click()
     await expect(first.locator('#film > section')).toHaveCount(22)
     console.log('22 幕原稿已经在画布载入。')
@@ -229,8 +226,7 @@ test('内置 22 幕脚本原稿经整壳点选改字、调序、撤销与跨进�
   } finally { await app.close() }
   const cold = await launch(join(root, 'cold'), output, output)
   try {
-    await menu(cold.page, '打开作品')
-    await cold.page.getByRole('button', { name: '选择本地文件' }).click()
+    await menu(cold.page, '打开文件')
     const project = cold.page.locator('.glx-workspace')
     const frame = project.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
     await expect(project.locator('.glx-rail-head')).toContainText('1 / 2')

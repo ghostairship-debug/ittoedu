@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreHorizontal, Sparkles } from 'lucide-react'
@@ -266,7 +267,7 @@ function QuickBarAiForm({ targetLabel, disabledReason, onSubmit, instruction: co
         event.preventDefault(); void send()
       }} />
     {disabledReason && <p role="status">{disabledReason}</p>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => { setError(''); input.current?.focus() }} />
     <div className="selection-quick-bar__ai-actions">
       {footer}
       {onCancel && <button type="button" onClick={onCancel}>取消</button>}

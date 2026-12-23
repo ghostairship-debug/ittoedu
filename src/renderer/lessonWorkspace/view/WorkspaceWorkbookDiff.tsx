@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { WorkspaceVersion } from '../../../shared/workbench/workspaceVersions'
@@ -35,7 +36,7 @@ export function WorkspaceWorkbookDiff({ files, workspaceId, path, before, after,
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)) })
     return () => { active = false }
   }, [files, workspaceId, path, before.commit, after.commit, diskBlob])
-  if (error) return <p role="alert">{error}</p>
+  if (error) return <DismissibleError message={error} />
   if (!changes) return <p role="status">正在读取两个工作簿…</p>
   return <WorkbookChanges changes={changes} before={before.name} after={after.name} />
 }

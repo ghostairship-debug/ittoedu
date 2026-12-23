@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { WorkflowLibraryAPI, WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { compileStudioPlan, freezeStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
-import { connect, readBoard, removeNode, researchPlan, template } from '../../src/renderer/workbench/studio/board'
+import { connect, readBoard, removeSelection, researchPlan, template } from '../../src/renderer/workbench/studio/board'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
 
@@ -74,6 +74,8 @@ it('saves and reconnects a selected fragment without sending its example or libr
   expect(entries[0]).toMatchObject({ enabled: true, aliases: ['私有别名'], inputs: [{ label: '交互设计' }] })
   fireEvent.click(screen.getByLabelText('关闭流程库'))
   fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'blank' } })
+  fireEvent.click(screen.getByText('添加第一个节点'))
+  fireEvent.click(screen.getByRole('button', { name: '分析与写作' }))
   fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '确定用途' } })
   fireEvent.click(screen.getByRole('button', { name: '流程库' }))
   fireEvent.change(screen.getByLabelText('查找流程'), { target: { value: '私有别名' } })
@@ -155,7 +157,7 @@ it('only uses a resolved result from a preceding image and never accepts arbitra
   expect(() => connect(board, graph.nodes[1].id, graph.nodes[0].id)).toThrow('循环')
   expect(() => readBoard({ ...board, plan: { ...board.plan, nodes: board.plan.nodes.map((n, i) =>
     i === 1 ? { ...n, kind: 'worker' } : n) } })).toThrow('图片结果')
-  expect(removeNode(board, graph.nodes[0].id).plan.nodes.every(n => !n.needs.length)).toBe(true)
+  expect(removeSelection(board, [graph.nodes[0].id]).plan.nodes.every(n => !n.needs.length)).toBe(true)
   expect(() => readBoard({ ...board, permission: 'full' })).toThrow()
 })
 
@@ -206,6 +208,7 @@ it('keeps drafts isolated by workspace, persists edits and requires explicit rev
 it('keeps studio edits across conversations without carrying over a pending submission', () => {
   const props = { workspaceId: 'alpha', draft: '甲', route: 'test', onClose: vi.fn(), onRun: vi.fn() }
   const view = render(<WorkflowStudio {...props} conversationId="first"/>)
+  fireEvent.click(screen.getByText('检索 1'))
   fireEvent.change(screen.getByLabelText('节点名称'), { target: { value: '已编辑节点' } })
   fireEvent.click(screen.getByText('运行流程'))
   fireEvent.click(screen.getByLabelText('将当前草稿加入共同要求一并发送'))
@@ -238,6 +241,11 @@ it('keeps the initial graph stable after reopening and does not overwrite anothe
   fireEvent.change(screen.getByLabelText('流程名称'), { target: { value: '保留外部更新' } })
   expect(localStorage.getItem(key)).toEqual('other window')
   expect(screen.getByText(/其他窗口已更新/)).toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText('关闭提示'))
+  fireEvent.change(screen.getByLabelText('流程名称'), { target: { value: '仍在编辑' } })
+  expect(screen.queryByText(/其他窗口已更新/)).toBeNull()
+  expect(screen.getByText('未保存')).toBeVisible()
+  expect(localStorage.getItem(key)).toEqual('other window')
   fireEvent.click(screen.getByText('运行流程'))
   expect(screen.getByText('确认运行')).toBeDisabled()
   expect(screen.getByText(/只读权限只支持/)).toBeInTheDocument()

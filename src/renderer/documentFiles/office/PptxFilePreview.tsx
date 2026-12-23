@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Presentation, Slide } from '@web-ppt/core'
 import type { Viewer } from '@web-ppt/viewer-core'
@@ -377,10 +378,12 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       {missingFonts.length ? <p role="status">本机未匹配到这些字体，可能使用替代字体：{missingFonts.join('、')}。</p> : null}
       {loaded?.embeddedFontFailures.length ? <p role="status">这些嵌入字体未能载入，已使用本机字体：{[...new Set(loaded.embeddedFontFailures)].join('、')}。</p> : null}
       {linkNotice && <p role="status">{linkNotice}</p>}
-      {actionError && <p role="alert">{actionError}</p>}
+      <DismissibleError message={actionError} onDismiss={() => setActionError(null)} />
       {history?.notice && <p role="status">{history.notice}</p>}
       {editing && history?.entries.length ? <details><summary>共同编辑历史（{history.entries.length}）</summary><ol>{history.entries.slice(-12).map(entry => <li key={entry.id}>{entry.actor === 'human' ? '手动' : 'AI'} · {entry.label}</li>)}</ol></details> : null}
-      {error && <p role="alert">PPTX 预览失败：{error}。可重新载入或用系统应用打开原件。</p>}
+      {error && <DismissibleError message="PPTX 预览失败。可重新载入或用系统应用打开原件。">
+        <details><summary>技术详情</summary>{error}</details>
+      </DismissibleError>}
     </div>
     <div className="pptx-file-preview__body">
     <div className="pptx-file-preview__viewport" ref={viewport} tabIndex={0} aria-label="幻灯片画面；选择对象可移动，播放时空格推进动画"

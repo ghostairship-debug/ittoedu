@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { flattenHtmlSourceNodes, inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
@@ -42,6 +43,7 @@ export function GlxDemonstration({ snapshot, project, pageId, id, example, onClo
   const origin = project.canvas.blocks.find(item => item.id === id)
   const initial = useRef(snapshot.revision)
   const [issue, warn] = useState('')
+  const [error, setError] = useState('')
   const [busy, submitting] = useState(false)
   useEffect(() => { ref.current?.showModal() }, [])
   const changes = useMemo(() => {
@@ -52,10 +54,12 @@ export function GlxDemonstration({ snapshot, project, pageId, id, example, onClo
   }, [origin, example])
   const source = origin?.name ?? origin?.path ?? example?.path
   async function add(data: FormData) {
+    setError('')
     const destination = data.getAll('page').map(String)
     const fields = data.getAll('change').map(String)
     if (!fields.length || !destination.length) return warn('请选取示范的属性和应用页面。')
     if (initial.current !== snapshot.revision) return warn('示范后原稿已更改，请重新选择。')
+    warn('')
     submitting(true)
     const label = '手改示范 · ' + source
     try {
@@ -66,7 +70,7 @@ export function GlxDemonstration({ snapshot, project, pageId, id, example, onClo
       await workbenchSelection.addToDraft(selection,
         `请参照我在 ${pageId} 的 ${source}${id ? '（' + id + '）' : ''} 所做的调整，将${fields.join('、')}应用到${where.join('、')}的${description}。保留示范、其他属性和已有手改。跳过锁定项，列出修改处和无法确定的地方。`)
       ref.current?.close()
-    } catch (e) { warn(e instanceof Error ? e.message : '暂时无法加入草稿。'); submitting(false) }
+    } catch (e) { setError(e instanceof Error ? e.message : '暂时无法加入草稿。'); submitting(false) }
   }
   return <dialog ref={ref} aria-label="手改示范" className="glx-example" onClose={onClose}>
     <form onSubmit={event => { event.preventDefault(); void add(new FormData(event.currentTarget)) }}>
@@ -81,6 +85,7 @@ export function GlxDemonstration({ snapshot, project, pageId, id, example, onClo
       </fieldset>
       <input name="description" aria-label="同类对象" placeholder="同类对象，如每页第一行的标题" />
       {issue && <p role="alert">{issue}</p>}
+      <DismissibleError message={error} onDismiss={() => setError('')} />
       <footer><button type="button" onClick={() => ref.current?.close()}>取消</button>
         <button disabled={!changes.length || busy}>加入 AI 草稿</button></footer>
     </form>

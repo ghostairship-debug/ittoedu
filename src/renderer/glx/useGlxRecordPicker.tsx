@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProjectData } from '../../core/v2/guolingProject'
@@ -152,8 +153,8 @@ function RecordPanel({ draft, options, busy, update, close, submit }: {
             {choice.context && <small>{choice.context}</small>}
           </button>)}
         </div>}
-        {(conflict || draft.error) && <div role="alert">{conflict ? changed : draft.error}
-          {conflict && <div>原先选中的是“{selected.value}”</div>}</div>}
+        {conflict ? <div role="alert">{changed}<div>原先选中的是“{selected.value}”</div></div>
+          : <DismissibleError message={draft.error} onDismiss={() => update({ ...draft, error: undefined })} />}
         {selected && <label>{selected.title} · {selected.key}
           <textarea aria-label="编辑所选字段" rows={3} value={value} disabled={busy || options.readOnly}
             onChange={event => update({ ...draft, value: event.target.value, error: undefined })}

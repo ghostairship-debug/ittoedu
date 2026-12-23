@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
@@ -51,8 +51,9 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('alpha')
   const surface = { mode: 'studio', section: 'storyboard', studioReference: { current: null }, studioEdit: { current: null } } as unknown as WorkbenchSurface
+  const insert = vi.fn()
   const view = render(<WorkbenchSurfaceContext.Provider value={surface}>
-    <StudioStoryboard workspaceId="alpha" onInsert={vi.fn()}/>
+    <StudioStoryboard workspaceId="alpha" onInsert={insert}/>
   </WorkbenchSurfaceContext.Provider>)
   await screen.findByLabelText('镜头字幕')
   expect(surface.studioReference.current!()).toContain('当前镜头')
@@ -92,6 +93,54 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots).toEqual([video, still])
   await act(async () => { fireEvent.click(screen.getByLabelText('重做分镜编辑')) })
   expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story).toEqual(saved.story)
+
+  // Select the first and third clips. All actions must leave the intervening
+  // manually edited subtitle and its original media untouched.
+  const bar = within(screen.getByRole('toolbar', { name: '镜头操作' }))
+  const click = async (name: string) => act(async () => { fireEvent.click(bar.getByRole('button', { name })) })
+  const clips = () => within(screen.getByLabelText('镜头序列')).getAllByRole('button')
+  const key = async (key: string, ctrlKey = false) => act(async () => {
+    fireEvent.keyDown(screen.getByLabelText('视频分镜'), { key, ctrlKey })
+  })
+  const latest = () => vi.mocked(saveStoryDraft).mock.lastCall![2]
+  await click('复制')
+  fireEvent.click(clips()[1])
+  await act(async () => { fireEvent.change(screen.getByLabelText('镜头字幕'), { target: { value: '保留手改' } }) })
+  const before = latest()
+  fireEvent.click(clips()[0])
+  fireEvent.click(clips()[2], { ctrlKey: true })
+  await click('加入对话')
+  expect(insert).toHaveBeenCalledWith(surface.studioReference.current!())
+  expect(insert.mock.lastCall![0]).toContain('新片头')
+  expect(insert.mock.lastCall![0]).toContain('远景')
+  expect(insert.mock.lastCall![0]).not.toContain('保留手改')
+  reply = { changes: [{ id: 1, patch: { caption: '更新近景' } }], intent: { order: [2, 1] } }
+  await click('AI 修改')
+  fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '两镜互换，近景字幕改为更新近景' } })
+  await act(async () => { fireEvent.click(screen.getByText('发送')) })
+  const group = JSON.parse(send.mock.lastCall![0].text.split('\n').at(-1)!)
+  expect(group.items.map((item: { values: { caption: string } }) => item.values.caption)).toEqual(['新片头', '远景'])
+  expect(latest()).toBe(before)
+  await act(async () => { fireEvent.click(screen.getByText('应用修改')) })
+  await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
+  expect(latest().story.shots.map(s => s.caption)).toEqual(['远景', '保留手改', '更新近景'])
+  expect(latest().story.shots[1]).toEqual(before.story.shots[1])
+  await key('z', true)
+  expect(latest().story).toEqual(before.story)
+  await key('Delete')
+  expect(latest().story.shots).toEqual([before.story.shots[1]])
+  await key('z', true)
+  expect(latest().media.get(video.asset)).toBe(project.media.get(video.asset))
+  await key('d', true)
+  expect(latest().story.shots.map(s => s.caption)).toEqual(['新片头', '保留手改', '远景', '新片头', '远景'])
+  await key('z', true)
+  fireEvent.click(clips()[2], { shiftKey: true })
+  fireEvent.keyDown(screen.getByLabelText('镜头字幕'), { key: 'Backspace' })
+  expect(latest().story).toEqual(before.story)
+  await click('移除')
+  expect(latest().story.shots).toEqual([])
+  await key('z', true)
+  expect(latest().story).toEqual(before.story)
   view.unmount()
   expect(surface.studioEdit?.current).toBeNull()
 })

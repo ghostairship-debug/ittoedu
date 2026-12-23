@@ -2,6 +2,7 @@ import { expect, test, type ElectronApplication, type Locator, type TestInfo } f
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chooseM20Workspace, closeM20, launchM20 } from './helpers/g20M20Harness'
+import { studioProposalModel } from './helpers/studioProposalModel'
 
 test.use({ trace: 'off', video: 'off' })
 
@@ -35,32 +36,48 @@ const samples = [
 ]
 type Sample = typeof samples[number]
 
-async function desktop(info: TestInfo, step: string, body: (app: ElectronApplication, clip: Locator) => Promise<void>) {
+type Model = Awaited<ReturnType<typeof studioProposalModel>>
+async function desktop(info: TestInfo, step: string, body: (app: ElectronApplication, clip: Locator, model?: Model) => Promise<void>) {
   const directory = info.outputPath(step), workspace = info.outputPath('workspace')
   for (const folder of [directory, workspace]) mkdirSync(folder, { recursive: true })
   if (step === 'launch-0') writeFileSync(join(workspace, '解说.vtt'), vtt)
   const { app, page } = await launchM20({ directory, workspace, profile: info.outputPath('profile') },
     { runtimeRoot: process.env.GUOLING_E2E_RUNTIME_ROOT })
   const errors: string[] = []
+  let model: Model | undefined
   page.on('pageerror', error => errors.push(error.message))
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false))
+    if (step === 'launch-0') model = await studioProposalModel(page)
     await page.context().setOffline(true)
     await chooseM20Workspace(app, page, workspace)
     await page.getByLabel('新建标签页', { exact: true }).click()
     const menu = page.locator('.lesson-new-tab-popover')
-    await menu.getByRole('button', { name: '自然语言创作' }).click()
     await menu.getByRole('button', { name: '分镜剪辑' }).click()
     const studio = page.getByRole('region', { name: '视频分镜' })
     await studio.getByRole('button', { name: '更多', exact: true }).click()
     await studio.getByRole('button', { name: '单片段裁剪' }).click()
     const clip = page.getByRole('dialog', { name: '单片段裁剪' })
     await expect(clip.getByLabel('选择原片')).toBeEnabled()
-    await body(app, clip)
+    await body(app, clip, model)
     await clip.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(clip).toHaveCount(0)
     expect(errors).toEqual([])
-  } finally { await closeM20(app) }
+  } finally { await model?.close(); await closeM20(app) }
+}
+
+async function applyClipProposal(clip: Locator, model: Model, request: string, patch: Record<string, string | number>) {
+  model.reply({ changes: [{ id: 1, patch }] })
+  await clip.getByRole('button', { name: 'AI 修改', exact: true }).click()
+  const card = clip.page().locator('.studio-object-ai')
+  await card.getByLabel('AI 修改要求').fill(request)
+  await card.getByRole('button', { name: '发送', exact: true }).click()
+  await card.getByRole('button', { name: '应用修改' }).click()
+  await card.getByRole('button', { name: '关闭 AI 卡' }).click()
+  const prompt = JSON.stringify(model.requests.at(-1)?.messages)
+  expect(prompt).toContain(request)
+  expect(prompt).not.toContain('data:audio/')
+  return prompt
 }
 
 async function checkClip(clip: Locator, sample: Sample) {
@@ -108,7 +125,7 @@ test('workspace single clip keeps editable audio, video and source-clock VTT acr
   test.setTimeout(180000)
   // File objects only. After each process exit, the workspace owns the sole available copy.
   for (let step = 0; step <= samples.length; step++) {
-    await desktop(info, 'launch-' + step, async (app, clip) => {
+    await desktop(info, 'launch-' + step, async (app, clip, model) => {
       if (step) {
         const previous = samples[step - 1]
         await checkClip(clip, previous)
@@ -124,9 +141,45 @@ test('workspace single clip keeps editable audio, video and source-clock VTT acr
       const save = clip.getByRole('button', { name: step ? '更新已存片段' : '保存片段' })
       await save.click()
       await expect(clip.getByRole('alert')).toContainText('裁剪区间须在原片时长内')
+      await clip.getByRole('button', { name: '关闭提示' }).click()
+      await expect(clip.getByRole('alert')).toHaveCount(0)
+      await expect(end).toHaveValue('8')
       await end.fill(sample.end)
       await clip.getByLabel('WebVTT 字幕').setInputFiles(info.outputPath('workspace', '解说.vtt'))
       await clip.getByLabel('字幕偏移（秒）').fill(sample.offset)
+      await expect(clip.getByText('已载入 3 条字幕')).toBeVisible()
+      if (model) {
+        const undo = clip.getByRole('button', { name: '撤销', exact: true })
+        const range = await applyClipProposal(clip, model, '把出点设为 1.7 秒', { end: 1.7 })
+        expect(range).toContain(sample.name)
+        await expect(end).toHaveValue('1.7')
+        await undo.click()
+        await expect(end).toHaveValue(sample.end)
+        const first = clip.getByLabel('第 1 条字幕')
+        await first.fill('开场手改')
+        const cue = await applyClipProposal(clip, model, '把当前字幕改为序章', { caption: '序章' })
+        expect(cue).toContain('开场手改')
+        await expect(first).toHaveValue('序章')
+        await expect(clip.getByLabel('第 2 条字幕')).toHaveValue('收尾')
+        await clip.screenshot({ path: info.outputPath('clip-actions.png') })
+        await clip.getByRole('button', { name: '删除此句' }).click()
+        await expect(first).toHaveValue('收尾')
+        await undo.click()
+        await expect(first).toHaveValue('序章')
+        await undo.click()
+        await expect(first).toHaveValue('开场手改')
+        await undo.click()
+        await expect(first).toHaveValue('开场')
+        await first.focus()
+        await clip.getByRole('button', { name: '加入对话' }).click()
+        const page = clip.page(), studio = page.getByRole('region', { name: '视频分镜' })
+        await expect(clip).toHaveCount(0)
+        await expect(page.locator('.execution-assistant__reference-summary')).toContainText('第 1 条字幕')
+        await expect(page.getByRole('button', { name: '展开对话', exact: true })).toBeVisible()
+        await studio.getByRole('button', { name: '更多', exact: true }).click()
+        await studio.getByRole('button', { name: '单片段裁剪' }).click()
+        await expect(first).toHaveValue('开场')
+      }
       await checkClip(clip, sample)
       await exportTrack(app, clip, sample, info.outputPath('before-' + step + '.vtt'))
       await save.click()

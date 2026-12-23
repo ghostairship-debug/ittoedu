@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
 import { executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
@@ -76,7 +77,7 @@ function ReplyCopyAction({ text, readText, version, more, target }: {
     <button type="button" aria-label="复制内容" title="复制这段已收到的完整内容" onClick={() => void copy()}><Copy size={14} /></button>
     {target && <ExecutionHtmlReplyAction key={version} target={target} shown={text} readMore={more ? readText : undefined} />}
     {result === 'copied' && <small role="status">已复制</small>}
-    {result === 'failed' && <small role="alert">复制失败，请重试。</small>}
+    {result === 'failed' && <DismissibleError message="复制失败，请重试。" onDismiss={() => setResult('idle')} />}
   </div>
 }
 function TextContent({ text, reply = false, target }: { text: string; reply?: boolean; target?: HtmlReplyTarget }) {
@@ -102,7 +103,7 @@ function BlobContent({ content, readBlob, reply = false, target }: { content: Ex
   if (text !== null) return <TextContent text={text} reply={reply} target={target} />
   return <div className="execution-timeline__blob">
     <button type="button" onClick={() => void load()} disabled={!readBlob || busy}>{busy ? '读取中…' : `读取完整内容（${content.ref.bytes} 字节）`}</button>
-    {error && <span role="alert">{error}</span>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
   </div>
 }
 async function completeText(item: DisplayItem, part: number, readBody: ReadBody) {
@@ -141,7 +142,7 @@ function WindowTextContent({ item, part, readBody, snapshotVersion, target }: { 
     {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{draftId
       ? <><DraftStatus documentId={draftId} />{shown.text.slice(draftCreationText.length)}</> : shown.text}</pre>}
     {shown.hasMore && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {shown.total - shown.offset - shown.text.length} 字符）</button>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} target={target} text={shown.text}
       more={shown.hasMore || shown.offset !== 0} readText={() => completeText(item, part.part, readBody)} />}</>
 }
@@ -192,7 +193,7 @@ function OpenDraftButton({ documentId, name: initialName, onLocateDocument }: Pi
         surface?.showDocument()
       } catch { setFailed(true) }
     }}><FileText size={15} /><span>打开草稿{name ? `：${readableExecutionData(name)}` : ''}</span><ArrowRight size={14} /></button>
-    {failed && <p role="alert">无法打开这份草稿，请检查它是否已关闭。</p>}
+    {failed && <DismissibleError message="无法打开这份草稿，请检查它是否已关闭。" onDismiss={() => setFailed(false)} />}
   </>
 }
 const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
@@ -310,7 +311,7 @@ function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimeli
     <header><strong>搜索会话历史</strong><button type="button" onClick={onClose}>关闭搜索</button></header>
     <form onSubmit={event => { event.preventDefault(); void search() }}><input aria-label="历史关键词" value={query} maxLength={500} onChange={event => { ticket.current++; setBusy(false); setPage(null); setQuery(event.target.value) }} />
       <button type="submit" disabled={!query.trim() || busy}>{busy ? '搜索中…' : '搜索全部历史'}</button></form>
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {page && <><p role="status">本页找到 {page.hits.length} 条历史事件{page.hasMore ? '，后面仍有记录可搜索' : '，已搜索到末尾'}。历史快照可能已被后续更新替换。</p>
       {page.hits.map(({ event, excerpt }) => <details key={event.eventId}><summary>{titles[event.type]} · 历史事件 {event.sequence} · {readableExecutionData(excerpt)}</summary>
         {(['text', ...executionDetailKeys] as const).map(field => { const ref = event.data[`${field}Ref`], text = event.data[field], reply = field === 'text' && event.type === 'text'; return ref ? <BlobContent key={field} content={{ kind: 'blob', ref }} readBlob={readBlob} reply={reply} /> : text !== undefined ? <TextContent key={field} text={text} reply={reply} /> : null })}
@@ -548,7 +549,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   return <section ref={region} className="execution-timeline" aria-label="任务过程" aria-busy={page.activity.busy || busy || control.busy}>
     {searchEvents && historySearchOpen === undefined && !localSearchOpen && <button type="button" onClick={() => setLocalSearchOpen(true)}>搜索历史</button>}
     {searchEvents && (historySearchOpen ?? localSearchOpen) && <HistorySearch searchEvents={searchEvents} readBlob={readBlob} onClose={historySearchOpen === undefined ? () => setLocalSearchOpen(false) : onHistorySearchClose ?? (() => {})} />}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {page.start > 0 && <button type="button" disabled={busy} onClick={() => {
       const host = scroller.current; if (host) prepend.current = { height: host.scrollHeight, top: host.scrollTop }
       follow.current = false; setFollowing(false); void requestPage({ start: Math.max(0, page.start - PAGE_SIZE), limit: PAGE_SIZE })

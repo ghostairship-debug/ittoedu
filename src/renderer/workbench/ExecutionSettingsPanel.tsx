@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
+import { DismissibleError } from '../ui/DismissibleError'
 import './ExecutionSettingsPanel.css'
 import type { ExecutionConnectionView, ExecutionProfile, ExecutionRole, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import { DEFAULT_NATIVE_CONCURRENCY_LIMIT, MAX_NATIVE_CONCURRENCY_LIMIT, executionRoles } from '../../shared/workbench/executionSettings'
@@ -20,6 +21,7 @@ import { modelCapabilityIdentity, modelCapabilityRecord, modelCapabilitySelectio
 import { CHATGPT_IMAGE_MODEL_PREFERENCES, DEFAULT_CHATGPT_IMAGE_EDIT_MODEL, DEFAULT_CHATGPT_IMAGE_MODEL, openAIImagesEndpoint, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../shared/workbench/images'
 
 export interface ExecutionSettingsPanelProps {
+  readDiagnostics?(): Promise<{ recoveryIssues?: string[]; archivedDrafts?: number }>
   open: boolean
   entry?: 'default' | 'chatgpt-oauth'
   onClose(): void
@@ -91,7 +93,7 @@ const field: CSSProperties = { display: 'grid', gap: 5, minWidth: 0 }
 const grid: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(250px,100%),1fr))', gap: 12 }
 const settingsSections = [
   ['account', '账号登录'], ['agents', '子任务'], ['models', '模型角色'],
-  ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'],
+  ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'], ['diagnostics', '诊断信息'],
 ] as const
 
 function usageWindowLabel(seconds: number) {
@@ -151,8 +153,35 @@ function ChatGPTAccountRows({ accounts, primary, alternatives, query, disabled, 
   </div>
 }
 
+function RecoveryDiagnostics({ read }: { read?: ExecutionSettingsPanelProps['readDiagnostics'] }) {
+  const [report, setReport] = useState<{ recoveryIssues?: string[]; archivedDrafts?: number }>()
+  const [error, setError] = useState('')
+  const refresh = () => {
+    setError(''); setReport(undefined)
+    void read?.().then(({ recoveryIssues, archivedDrafts }) => setReport({ recoveryIssues, archivedDrafts }))
+      .catch(() => setError('暂时无法读取恢复记录。请稍后重试。'))
+  }
+  return <details data-settings-section="diagnostics" tabIndex={-1} onToggle={event => {
+    if (event.target === event.currentTarget && event.currentTarget.open) refresh()
+  }}>
+    <summary>诊断信息</summary>
+    <p>本机历史记录</p>
+    {read && !report && !error && <p role="status">正在检查恢复记录…</p>}
+    {report && !error && <>
+      <p>{report.recoveryIssues?.length ? '部分记录未能恢复。原始记录已保留。' : '未发现需要处理的恢复问题。'}</p>
+      {!!report.archivedDrafts && <p>保留了 {report.archivedDrafts} 份旧版工程记录。当前版本无法直接打开这些旧格式，原记录没有删除或转换。</p>}
+      {!!report.recoveryIssues?.length && <details>
+        <summary>查看 {report.recoveryIssues.length} 项恢复问题的详情</summary>
+        {report.recoveryIssues.map((message, index) => <p key={index} style={{ overflowWrap: 'anywhere' }}>{message}</p>)}
+      </details>}
+    </>}
+    <DismissibleError message={error} />
+    {read && <button type="button" className="secondary-button" disabled={!report && !error} onClick={refresh}>刷新诊断信息</button>}
+  </details>
+}
+
 /** Only edits next-task settings. Saving a connection never claims that a model has been verified. */
-export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved }: ExecutionSettingsPanelProps) {
+export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
   const [currentSection, setCurrentSection] = useState('account')
@@ -719,7 +748,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           </button>
         </details>
       </section>
-      {settings && !settings.secureStorageAvailable && <p role="alert">系统安全凭据存储不可用，无法修改模型角色或读取密钥；免 Key 搜索设置仍可保存，原配置保留。</p>}
+      {settings && !settings.secureStorageAvailable && <DismissibleError message="系统凭据存储不可用，暂时无法读取密钥或修改模型。原配置已保留。" />}
       {entry === 'default' && <fieldset data-settings-section="agents" tabIndex={-1} disabled={busy || !settings} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
         <legend style={{ fontWeight: 600 }}>子任务协作</legend>
         <FitRow className="settings-actions">
@@ -749,7 +778,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           {imageChoices.map(model => <option key={model} value={model}>{model}{isOAuthImageProjectCandidate(chosenImageConnection, model) ? model === DEFAULT_CHATGPT_IMAGE_MODEL ? '（推荐：快速生图）' : model === DEFAULT_CHATGPT_IMAGE_EDIT_MODEL ? '（精确编辑）' : '' : imageCatalog?.models.some(item => item.id === model) ? '（目录列出，图片能力待验证）' : '（已存配置）'}</option>)}
         </select></label>
         {chosenImageConnection && isApiImageConnection(chosenImageConnection) && <label style={field}>自定义图片模型 ID<input aria-label="自定义图片模型 ID" value={imageModel} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }} placeholder="供应商实际支持的 Images 模型 ID" /></label>}
-        {imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><small role="alert">{imageCatalogError}</small>
+        {imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><DismissibleError message={imageCatalogError} />
           <button type="button" className="secondary-button" aria-label="重试图片模型目录" onClick={() => void retryCatalog(chosenImageConnection!)} style={{ justifySelf: 'start' }}>重试模型目录</button>
         </div>}
         {imageRolesDiffer && <label><input type="checkbox" checked={confirmImageUnification} onChange={event => setConfirmImageUnification(event.target.checked)} /> 确认将图片生成和编辑统一为上方选定的账号、模型及计费来源</label>}
@@ -825,9 +854,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         onSaved={value => { setSettings(value); setProfileRevision(value.profile.revision); onSaved?.(value) }} />}
       {entry === 'default' && settings && api && <SearchSettingsSection settings={settings} api={api} onSaved={value => { setSettings(value); setProfileRevision(value.profile.revision); onSaved?.(value) }} />}
       {entry === 'default' && <details><summary>可选：Pixabay 图库</summary><PixabaySettingsSection /></details>}
+      {entry === 'default' && <RecoveryDiagnostics read={readDiagnostics} />}
       </div>
       {(error || status) && <footer className="settings-feedback">
-        {error && <p role="alert">{error}</p>}
+        <DismissibleError message={error} onDismiss={() => setError('')} />
         {status && <p role="status">{status}</p>}
       </footer>}
     </section>

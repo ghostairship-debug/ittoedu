@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 import { HtmlImageResults } from '../../documentFiles/html/HtmlImageResults'
@@ -41,6 +42,6 @@ export function WorkspaceImagePicker({ workspaceId, label, source, apply }: {
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
     </div>
     {open && <HtmlImageResults {...(workspaceId ? { workspaceId } : { directory })} busy={busy} choose={item => { void choose(item) }} />}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
   </div>
 }

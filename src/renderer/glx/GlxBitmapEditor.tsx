@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { glxImageUsage } from '../../core/v2/glxImage'
@@ -88,7 +89,7 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
       {original && <button type="button" aria-pressed={full} onClick={() => setFull(!full)}>{full ? '查看放置效果' : '查看完整原图'}</button>}
       <button type="button" onClick={() => void leave(props.onPlacement)}>图片外观</button>
       {dirty && stale && !saving.current && <>
-        <span role="alert">工程已更新，图片草稿尚未写入。</span>
+        <DismissibleError message="工程已更新，图片草稿尚未写入。" />
         <button type="button" onClick={() => {
           if (!window.confirm('放弃当前图片草稿，读取工程里的最新原件？')) return
           setOriginal(undefined)
@@ -96,7 +97,7 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
         }}>放弃草稿并重读</button>
       </>}
     </div>
-    {message ? <p role="alert">{message}</p> : original && (!stale || dirty)
+    {message ? <DismissibleError message={message} /> : original && (!stale || dirty)
       ? <MediaFileEditor key={original.binding.fileVersion} ref={view} snapshot={original} port={port}
         onDirtyChange={changeDirty} embedded={{
           block: full ? undefined : block, canUndo: props.canUndo, canRedo: props.canRedo,

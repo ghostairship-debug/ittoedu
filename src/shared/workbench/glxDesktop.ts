@@ -54,7 +54,7 @@ export type GlxDesktopResponse<T extends GlxDesktopRequest> =
   T extends { type: 'office' } ? GlxOfficeData :
   T extends { type: 'external' } ? GlxExternalResult :
   T extends { type: 'deliver' } ? GlxDeliveryReceipt | null :
-  T extends { type: 'insert' | 'add-page' | 'materials' } ? DocumentSnapshot | null :
+  T extends { type: 'import' | 'insert' | 'add-page' | 'materials' } ? DocumentSnapshot | null :
   DocumentSnapshot
 
 export type GlxDesktopAPI = <T extends GlxDesktopRequest>(input: T) => Promise<GlxDesktopResponse<T>>

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useRef, useState } from 'react'
 import type { OfficeContentInspection, PptxObjectEdit, PptxObjectInspection, PptxTextStyle } from '../../../shared/workbench/officeFiles'
 
@@ -127,7 +128,7 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
   return <aside className="pptx-object-panel" aria-label="演示文稿对象编辑">
     <header><strong>{object.name || kinds[object.kind]}</strong><span>{object.chart ? '图表数据' : kinds[object.kind]}</span></header>
     {stale && <p role="alert">原件中的这个对象已更新。当前输入保留，应用前请核对。</p>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError(null)} />
     <fieldset disabled={disabled || applying}>
       {object.chart && (object.chart.series.some(series => series.values.length) ? <>
         {object.chart.embeddedWorkbook && <>

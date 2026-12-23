@@ -1,9 +1,11 @@
 import { z } from 'zod'
-import { studioLabels, studioLevels, studioBoardPlanSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+import { studioLabels, studioLevels, studioBoardPlanSchema, studioNodeSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 
 export const position = z.object({ x: z.number().finite().min(0).max(60000), y: z.number().finite().min(0).max(60000) }).strict()
 export type Point = z.infer<typeof position>
-export const boardSchema = z.object({ version: z.literal(1), plan: studioBoardPlanSchema,
+// An empty draft can be saved and reopened. Library entries and executable plans still require a node.
+const draftPlan = studioBoardPlanSchema.extend({ nodes: z.array(studioNodeSchema).max(100) })
+export const boardSchema = z.object({ version: z.literal(1), plan: draftPlan,
   positions: z.record(z.string().regex(/^n[\w-]{1,64}$/), position) }).strict()
 export type Board = z.infer<typeof boardSchema>
 export const collectionSchema = z.object({ active: z.string(), items: z.array(z.object({ id: z.string(), board: boardSchema })).min(1) })
@@ -43,8 +45,9 @@ export function forgetEditedOrigins(before: Board, after: Board): Board {
     if (n.needs.some(source => changed.has(source))) changed.add(n.id)
   return { ...after, plan: { ...after.plan, nodes: after.plan.nodes.map(n => changed.has(n.id) ? { ...n, origin: undefined } : n) } }
 }
+const nodeId = () => 'n' + crypto.randomUUID().slice(0, 12)
 export function makeNode(kind: StudioKind, task = '', needs: string[] = [], label = studioLabels[kind]): StudioNode {
-  return { id: 'n' + crypto.randomUUID().slice(0, 12), kind, label, task, needs,
+  return { id: nodeId(), kind, label, task, needs,
     ...(kind === 'html' || kind === 'worker' ? { singlePass: true } : {}) }
 }
 export function researchPlan(entries: string[], brief = ''): Board {
@@ -72,7 +75,7 @@ export function template(kind: 'blank' | 'research' | 'visual' | 'story' | 'data
     const check = makeNode('worker', '核对规格与上游 HTML 候选，逐条检查验收步骤。区分实测与仅阅读代码的判断，给出问题所在和改法。', [spec.id, app.id], '独立复核')
     return makeBoard({ name: '轻应用开发与复核', brief: '做一个专注计时器，可以暂停、重置、修改时长并查看本机历史记录。', nodes: [spec, app, check] })
   }
-  if (kind === 'blank') return makeBoard({ name: '新工作流', brief: '', nodes: [makeNode('worker')] })
+  if (kind === 'blank') return makeBoard({ name: '新工作流', brief: '', nodes: [] })
   if (kind === 'visual') {
     const key = makeNode('image', '雨后的小城，浅灰石桥，水面有一艘暖黄色小船。安静的水彩插画。', [], '确定主视觉')
     return makeBoard({ name: '同一场景的多版构图', brief: '保留船的形状和配色，不添加文字。', nodes: [key,
@@ -98,10 +101,45 @@ export function connect(board: Board, from: string, to: string): Board {
   return { ...board, plan: { ...board.plan, nodes } }
 }
 
-export function removeNode(board: Board, id: string): Board {
-  if (board.plan.nodes.length <= 1) throw new Error('请至少保留一个节点')
+export type BoardSelection = string[] | { from: string; to: string }
+
+export function removeSelection(board: Board, selection: BoardSelection): Board {
+  if (!Array.isArray(selection)) {
+    const nodes = board.plan.nodes.map(node => node.id !== selection.to ? node :
+      { ...node, needs: node.needs.filter(id => id !== selection.from) })
+    return { ...board, plan: { ...board.plan, nodes } }
+  }
+  const removed = new Set(selection)
   const positions = { ...board.positions }
-  delete positions[id]
-  return { ...board, positions, plan: { ...board.plan, nodes: board.plan.nodes.filter(node => node.id !== id)
-    .map(node => ({ ...node, needs: node.needs.filter(value => value !== id) })) } }
+  for (const id of removed) delete positions[id]
+  const nodes = board.plan.nodes.filter(node => !removed.has(node.id))
+    .map(node => ({ ...node, needs: node.needs.filter(value => !removed.has(value)) }))
+  return { ...board, positions, plan: { ...board.plan, nodes } }
+}
+
+/** Keep internal connections in the copy, leaving the rest of the flow untouched. */
+export function copyNodes(board: Board, chosen: StudioNode[]) {
+  if (board.plan.nodes.length + chosen.length > 100) throw new Error('复制后将超过 100 个节点，请减少选中的节点。')
+  const ids = new Map(chosen.map(node => [node.id, nodeId()]))
+  const positions = { ...board.positions }
+  const offset = Math.max(...Object.values(positions).map(p => p.y)) + 162 - Math.min(...chosen.map(n => positions[n.id].y))
+  const copies = chosen.map(node => {
+    const id = ids.get(node.id)!, { x, y } = positions[node.id]
+    positions[id] = { x, y: Math.min(60000, y + offset) }
+    return { ...node, id, origin: undefined, needs: node.needs.filter(source => ids.has(source)).map(source => ids.get(source)!) }
+  })
+  return { board: { ...board, positions, plan: { ...board.plan, nodes: [...board.plan.nodes, ...copies] } }, ids: [...ids.values()] }
+}
+
+/** Neighbours explain what flows into and out of the selection, without sending their task text. */
+export function workflowItems(plan: StudioPlan, chosen: StudioNode[]) {
+  if (!chosen.length) return []
+  const byId = new Map(plan.nodes.map((node, index) => [node.id, {
+    number: index + 1, label: node.label, type: studioLabels[node.kind], selected: chosen.includes(node),
+  }]))
+  return chosen.map(node => ({
+    id: node.id, label: node.label || studioLabels[node.kind], values: { label: node.label, task: node.task },
+    context: { number: plan.nodes.indexOf(node) + 1, type: studioLabels[node.kind],
+      upstream: node.needs.map(id => byId.get(id)), downstream: plan.nodes.filter(n => n.needs.includes(node.id)).map(n => byId.get(n.id)) },
+  }))
 }

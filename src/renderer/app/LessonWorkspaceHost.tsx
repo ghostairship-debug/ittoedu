@@ -11,6 +11,7 @@ import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthor
 import { createDesktopDocumentPort } from './lessonDocumentPort'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../workbench/ExecutionAssistant'
 import { WorkspaceRecoveryPanel } from '../workbench/WorkspaceRecoveryPanel'
+import { DismissibleError } from '../ui/DismissibleError'
 import type { DocumentHostAPI, SaveDirectoryContext } from '../../shared/workbench/desktop'
 
 export interface LessonWorkspaceHostProps {
@@ -61,7 +62,10 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
     const stopClosed = documents?.subscribe(event => { if (event.type === 'closed') workbenchSelection.closeDocument(event.documentId, event.epoch) })
     return () => { stopClosed?.(); stopFallback() }
   }, [documents])
-  if (!api?.lesson || !api.workspaceFiles || !port) return <p role="alert">工作台服务不可用，请重新打开应用。</p>
+  if (!api?.lesson || !api.workspaceFiles || !port) return <main>
+    <DismissibleError message="工作台服务不可用，请重新打开应用。" />
+    <button type="button" onClick={() => window.location.reload()}>重新载入工作台</button>
+  </main>
   const material = (sourcePath: string | undefined, lesson: LessonWorkspace | null) => {
     const service = api.lessonMaterials
     if (!lesson || !service) return <p>请先打开课例，再添加或读取材料。</p>

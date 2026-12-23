@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair, Paintbrush, X } from 'lucide-react'
 import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
@@ -134,7 +135,7 @@ function BrushTargets({ source, hit, target, disabled, onApply, onPick, getFrame
         <button type="button" disabled={disabled || !start || !selected.length} onClick={() => apply(selected)}>
           应用到 {selected.length} 项</button>
       </div>
-      {issue && <small role="alert">{issue}</small>}
+      <DismissibleError message={issue} onDismiss={() => report('')} />
       <div className="glx-brush-list" aria-label="批量应用目标">
         {targets.map(row => <label key={row.key}><input type="checkbox" checked={selected.includes(row.key)} disabled={disabled}
           onChange={() => toggle(row.key)}/><span>{row.label}</span></label>)}

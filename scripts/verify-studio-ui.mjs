@@ -54,7 +54,9 @@ try {
   const inspector = page.locator('.workspace-inspectors')
   const openTool = async name => {
     await page.locator('.workspace-studio-menu > summary').click()
-    await page.getByRole('group', { name: '可用创作工具' }).getByRole('button', { name, exact: true }).click()
+    const tools = page.locator('.lesson-new-tab-popover').getByRole('group', { name: '可用创作工具' })
+    if (name === '定时任务' || name === '项目资料') await tools.getByRole('button', { name: '更多工具' }).click()
+    await tools.getByRole('button', { name, exact: true }).click()
   }
   const composer = page.getByRole('textbox', { name: '给果铃AI发消息' })
   const cite = async (label, value) => {

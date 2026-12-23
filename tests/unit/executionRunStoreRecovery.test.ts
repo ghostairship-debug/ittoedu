@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { decodeRunCheckpoint } from '../../src/main/workbench/execution/executionRunCheckpoint'
+import { validateWorkflowState } from '../../src/main/workbench/execution/workflowGraph'
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 const directories: string[] = []
@@ -39,6 +40,39 @@ async function currentTail(filename: string): Promise<string> {
   const checkpoint = decodeRunCheckpoint(await fs.readFile(filename, 'utf8'))
   return `${filename}.${checkpoint.generation}.changes`
 }
+
+it('reads finished pre-GLX linking receipts without converting or reauthorizing the workflow', async () => {
+  const h = await fixture()
+  const gate = (...path: string[]) => ({ $ref: { node: 'review', path: ['data', ...path] } })
+  const revision = { $ref: { node: 'links', path: ['result', 'revision'] } }
+  const workflow = {
+    revision: 1, status: 'paused',
+    definition: { schemaVersion: 2, name: 'legacy', nodes: [
+      { id: 'review', kind: 'tool', call: { name: 'workflow.review-gate', input: { mode: 'delivery', units: [], links: [] } } },
+      { id: 'links', kind: 'tool', needs: ['review'], call: { name: 'batch', input: {
+        expected: gate('currentDocument'), operations: gate('linkOperations') } } },
+      { id: 'save', kind: 'tool', needs: ['links'], call: { name: 'file.save', input: { expected: {
+        documentId: gate('currentDocument', 'documentId'), epoch: gate('currentDocument', 'epoch'),
+        revision } } } },
+      { id: 'check', kind: 'tool', needs: ['save'], call: { name: 'view.check', input: {} } },
+    ] },
+    nodes: { review: { status: 'succeeded' }, links: { status: 'succeeded' }, save: { status: 'succeeded' }, check: { status: 'failed' } },
+  }
+  const write = (status: string, graph: unknown) => fs.writeFile(h.filename, JSON.stringify({ ...h.record, status, workflow: graph }))
+  await write('partial', workflow)
+  const reopened = new ExecutionRunStore(h.directory)
+  const [receipt] = await reopened.list()
+  expect(reopened.recoveryIssues).toEqual([])
+  expect(receipt?.status).toBe('partial')
+  expect(receipt?.workflow).toEqual(workflow)
+  expect(() => validateWorkflowState(receipt?.workflow)).toThrow('旧版工作流仅供查看')
+  await write('running', workflow)
+  expect(await reopened.list()).toEqual([])
+  revision.$ref.path = ['data', 'revision']
+  await write('partial', workflow)
+  expect(await reopened.list()).toEqual([])
+  expect(reopened.recoveryIssues).toHaveLength(1)
+})
 
 it('reuses the run owner document index and reads only associated current records after initialization', async () => {
   const h = await fixture()

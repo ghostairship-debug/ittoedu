@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
+import { DismissibleError } from '../ui/DismissibleError'
 import { unlockGlx } from '../glx/openGlx'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentHostAPI, DocumentRecoverySummary } from '../../shared/workbench/desktop'
@@ -185,14 +186,14 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
         <button type="button" onClick={() => { setOpen(false); container.current?.querySelector('button')?.focus() }}>关闭</button>
       </FitRow>
     </div>
-    {loadError && <p role="alert">{loadError}。请重试读取。</p>}
+    <DismissibleError message={loadError ? loadError + '。请重试读取。' : null} />
     <ul>{items.map(item => {
       const id = item.snapshot.documentId, name = nameOf(item.snapshot)
       return <li key={id}>
         <div><strong>{name}</strong><span>{typeLabel(item.snapshot)} · {item.restored ? '已恢复，等待打开' : '尚未恢复'}</span>
           {item.snapshot.binding.kind === 'file' && <small title={item.snapshot.binding.path}>{item.snapshot.binding.path}</small>}</div>
-        {item.snapshot.recoveryUnavailable && <p role="alert">{item.snapshot.recoveryUnavailable}</p>}
-        {item.error && <p role="alert">{item.error}</p>}
+        <DismissibleError message={item.snapshot.recoveryUnavailable} />
+        <DismissibleError message={item.error} />
         <FitRow className="workspace-recovery-panel__actions">
           {item.snapshot.recoveryUnavailable ? <button type="button" disabled={busy !== null} onClick={() => void restore(id, false, 'saved')}>保留损坏记录后打开已保存稿</button> : <>
           <button type="button" disabled={busy !== null} onClick={() => void restore(id, item.restored)}>{item.restored ? '打开已恢复稿' : item.snapshot.rawInputOnly ? '打开文件并接续原始输入' : '恢复并打开'}</button>

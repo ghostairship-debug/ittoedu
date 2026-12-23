@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlipHorizontal2, FlipVertical2 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
@@ -103,7 +104,7 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
       {mode === 'place' ? <>
         <input type="file" aria-label="选择叠加图片" accept="image/png,image/jpeg,image/webp,image/avif" disabled={disabled}
           onChange={e => { const file = e.target.files?.[0]; if (file) void pickImage(file) }} />
-        {issue && <span role="alert">{issue}</span>}
+        <DismissibleError message={issue} onDismiss={() => setIssue('')} />
         <select aria-label="图片填充方式" value={fit} onChange={e => setFit(e.target.value as Fit)}>
           <option value="contain">完整显示</option><option value="cover">裁切填满</option><option value="fill">拉伸</option>
         </select>

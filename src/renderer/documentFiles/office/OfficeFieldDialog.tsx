@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileText, History, Link2, ListChecks, RefreshCw, Sheet, Unlink2, X } from 'lucide-react'
 import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
@@ -344,7 +345,7 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
       </>}
     </fieldset>
     </div>
-    {(error || notice) && <p role="alert">{error || notice}</p>}
+    {error ? <DismissibleError message={error} /> : notice && <p role="alert">{notice}</p>}
     {status && <p role="status">{status}</p>}
     <footer>
       {error && path && !rangeTarget && !pinned && !restored &&

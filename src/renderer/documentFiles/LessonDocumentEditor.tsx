@@ -1,4 +1,5 @@
-import { documentSaveLabel } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
+import { DismissibleError } from '../ui/DismissibleError'
+import { documentSaveLabel, saveFailureMessage } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { editorShortcut } from '../../shared/editorShortcuts'
 import type { MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection, workbenchSelection } from '../workbench/SelectionContextController'
@@ -342,7 +343,19 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
         <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />
       </FitRow>}
     </header>}
-    {(error || state.error) && <div role="alert">{error ?? state.error}<button type="button" onClick={() => { void flush() }}>重试保存</button>{onClosed && <><button type="button" onClick={() => { void preserveAndClose().then(closed => { if (closed) onClosed() }) }}>保留恢复稿后关闭</button><button type="button" onClick={() => { void session.discardAndClose().then(closed => { if (closed) onClosed() }) }}>放弃未保存更改并关闭</button></>}</div>}
+    <DismissibleError message={error ?? (committed?.saveError && state.error === committed.saveError
+      ? saveFailureMessage(committed.saveError) + '当前稿仍保留。' : state.error)} onDismiss={() => setError(null)}>
+      {!error && committed?.saveError && state.error === committed.saveError &&
+        <details><summary>技术详情</summary>{committed.saveError}</details>}
+      {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError) && <>
+        <button type="button" disabled={state.saving || state.composing} onClick={() => { void flush(true) }}>重试保存</button>
+        <button type="button" disabled={state.saving || state.composing} onClick={() => { void saveAs() }}>另存当前稿</button>
+      </>}
+      {onClosed && <>
+        <button type="button" onClick={() => { void preserveAndClose().then(closed => { if (closed) onClosed() }) }}>保留恢复稿后关闭</button>
+        <button type="button" onClick={() => { void session.discardAndClose().then(closed => { if (closed) onClosed() }) }}>放弃未保存更改并关闭</button>
+      </>}
+    </DismissibleError>
     {state.recovery && <aside role="alert">已找到未保存恢复稿，请比较后继续。{state.conflictHunks.length ? <span>请逐处处理下方冲突。</span> : <button type="button" onClick={() => { void session.resolveConflict('recovery') }}>保留恢复稿并保存</button>}</aside>}
     {state.retainedSourceConflicts.length > 0 && <aside aria-label="保留的手动合并恢复稿"><p>原冲突上下文尚未匹配，以下输入可复制到当前冲突处，原记录继续保留。</p>{state.retainedSourceConflicts.map((candidate, index) => <details key={index}><summary>手动合并候选 {index + 1}</summary><details><summary>原始源文</summary><pre>{candidate.source}</pre></details>{candidate.hunks.map((hunk, hunkIndex) => <label key={hunkIndex}>未应用输入<textarea readOnly value={hunk.text} /></label>)}</details>)}</aside>}
     {state.conflict && <aside role="alert">

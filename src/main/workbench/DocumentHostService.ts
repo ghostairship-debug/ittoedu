@@ -351,6 +351,7 @@ export class DocumentHostService {
   }
 
   get recoveryIssues(): readonly string[] { return [...this.fileCoordinator.recoveryIssues, ...this.journal.recoveryIssues] }
+  get archivedDrafts(): number { return this.journal.archivedDrafts }
 
   /** GUI composition connects the existing renderer input owner; headless hosts have no renderer drafts. */
   setDocumentInputPreparer(prepare?: (documentId: string) => Promise<void>): void { this.documentInputPreparer = prepare }

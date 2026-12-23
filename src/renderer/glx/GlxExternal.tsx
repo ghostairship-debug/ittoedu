@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { RefreshCw, Undo2, X } from 'lucide-react'
@@ -128,7 +129,7 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
               streaming={project.manifest.media?.includes(path)} destinations={upstreams ?? []} />}
         </div>
         <footer>
-          {error ? <div className="glx-external-grow" role="alert">{error}</div>
+          {error ? <DismissibleError className="glx-external-grow" message={error} onDismiss={() => setError('')} />
             : <div className="glx-external-grow" role="status">{busy ? '正在处理…' : message ||
               '基稿、待处理差异与跟随关系保留到关闭当前文档。'}</div>}
           {undoRevision === scope.baseRevision && <button disabled={busy} onClick={() => void run(async () => {

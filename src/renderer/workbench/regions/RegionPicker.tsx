@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Brush, Check, Eraser, Pin, Redo2, Sparkles, SquareDashed, Undo2, X } from 'lucide-react'
+import { Brush, Check, Eraser, Redo2, Sparkles, SquareDashed, Undo2, X } from 'lucide-react'
 import { visualRegionSchema, type VisualRegion } from '../../../shared/workbench/visualRegion'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { RegionFrame } from './captureRegionFrame'
 import { cropRegion, paintedBounds, rectangle, regionMask, type Box, type Mark, type Point } from './regionGeometry'
 import { MediaRegionAi, openMediaRegion } from './MediaRegionAi'
@@ -13,16 +14,13 @@ export interface RegionCallbacks {
   allowMediaEdit?: boolean
   add?(bytes: Uint8Array, region: VisualRegion): void
   onCapture?(request: RegionCapture): void
-  onPin?(id: string): void
-  onRemove?(id: string): void
-  pinnedIds?: readonly string[]
+  onFinish?(): void
 }
 interface Props extends RegionCallbacks {
   frame: RegionFrame
   close(): void
   updateId?: string
   delivery?: RegionCapture['delivery']
-  imageUnverified?: boolean
   tool?: RegionTool
   onTool?(tool: RegionTool): void
 }
@@ -48,7 +46,7 @@ async function collectRegion(frame: RegionFrame, marks: Mark[], crop: Box, id: s
 }
 
 export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = false, updateId,
-  delivery = 'image', imageUnverified, tool, onTool, onCapture, onRemove, onPin, pinnedIds }: Props) {
+  delivery = 'image', tool, onTool, onCapture, onFinish }: Props) {
   const maskId = useId()
   const gesture = useRef<{ pointer: number; mark: Mark } | null>(null)
   const [localTool, setLocalTool] = useState<RegionTool>('rectangle'), [size, setSize] = useState(44)
@@ -60,7 +58,7 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
   const [pending, setPending] = useState<Mark>(), [cursor, setCursor] = useState<Point>()
   const [edit, setEdit] = useState<ReturnType<typeof openMediaRegion>>()
   const page = allowMediaEdit ? frame.anchors.find(anchor => anchor.media) : undefined
-  const active = useRef<string | undefined>(undefined), updating = useRef(updateId)
+  const [continued, setContinued] = useState(false)
   const live = useRef(false)
   const { width, height, x, y } = frame.bounds
   useLayoutEffect(() => {
@@ -72,25 +70,14 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
     setLocalTool(next)
     onTool?.(next)
   }
-  function clearUnpinned() {
-    if (active.current && active.current !== updating.current) onRemove?.(active.current)
-    active.current = undefined
-  }
   function apply(next: Mark[], future: Mark[]) {
     setMarks(next)
     setRedo(future)
     setError('')
     try {
-      const box = paintedBounds(next, { width, height })
-      setCrop(box)
-      if (!box) { clearUnpinned(); return }
-      if (!onCapture) return
-      const id = active.current ?? updating.current ?? crypto.randomUUID()
-      active.current = id
-      // Hand the draft its placeholder before collecting pixels or probing any child frames.
-      const result = Promise.resolve().then(() => collectRegion(frame, next, box, id))
-      onCapture({ id, delivery, result })
+      setCrop(paintedBounds(next, { width, height }))
     } catch (reason) {
+      setCrop(undefined)
       setError((reason as Error).message)
     }
   }
@@ -98,8 +85,8 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
   function cancelStroke() { finishStroke(); setCursor(undefined) }
   function cancel() {
     if (gesture.current) return cancelStroke()
-    clearUnpinned()
     close()
+    if (continued) onFinish?.()
   }
   function undo() {
     if (gesture.current) return cancelStroke()
@@ -114,30 +101,28 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
     try { setEdit(openMediaRegion(page.media, regionMask(marks, crop).mask, page.visible, page.bounds)) }
     catch (failure) { setError((failure as Error).message) }
   }
-  function nextRegion() {
-    active.current = undefined
-    updating.current = undefined
-    apply([], [])
-    setErase(false)
-  }
-  function pin() {
-    if (!active.current || !onPin || gesture.current) return
-    onPin(active.current)
-    nextRegion()
-  }
-  useLayoutEffect(() => {
-    if (active.current && active.current !== updating.current && pinnedIds?.includes(active.current)) nextRegion()
-  }, [pinnedIds])
-  async function done() {
-    if (gesture.current) return
-    if (!onCapture && add && crop) {
+  async function confirm(keepSelecting = false) {
+    if (gesture.current || !crop || disabled) return
+    // Strokes belong to this picker until confirmed. Cancelling a retake keeps the previous screenshot intact.
+    const id = !continued && updateId ? updateId : crypto.randomUUID()
+    if (onCapture) {
+      const result = Promise.resolve().then(() => collectRegion(frame, marks, crop, id))
+      onCapture({ id, delivery, result })
+    } else if (add) {
       try {
-        const { bytes, region } = await collectRegion(frame, marks, crop, crypto.randomUUID())
+        const { bytes, region } = await collectRegion(frame, marks, crop, id)
         if (!live.current) return
         add(bytes, region)
       } catch (failure) { if (live.current) setError((failure as Error).message); return }
     }
-    close()
+    if (keepSelecting) {
+      setContinued(true)
+      apply([], [])
+      setErase(false)
+    } else {
+      close()
+      onFinish?.()
+    }
   }
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -185,19 +170,19 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
     if (!finish) { setPending({ ...mark }); return }
     finishStroke()
     if (disabled) return
-    if (mark.mode === 'rectangle' && (Math.abs(mark.end.x - mark.start.x) < 2 || Math.abs(mark.end.y - mark.start.y) < 2)) {
-      setError('拖动鼠标画出矩形，或切换到涂抹。'); return
-    }
+    if (mark.mode === 'rectangle' && (Math.abs(mark.end.x - mark.start.x) < 2 || Math.abs(mark.end.y - mark.start.y) < 2)) return
     apply([...marks, mark], [])
   }
   const narrow = width < 500
   const controlsY = y >= 50 ? -45 : 6
   useLayoutEffect(() => {
-    // The original image/PDF action can share the row with the pin.
+    // Keep the actions near the selection, including on narrow image and PDF panels.
     const bar = actions.current
-    if (bar && crop) bar.style.left = Math.max(4, Math.min(width - 4, crop.x + crop.width) - bar.offsetWidth) + 'px'
-  }, [crop, width, !!pending, !!page, !!onPin])
-  const pinY = crop ? crop.y + crop.height + 44 <= height ? crop.y + crop.height + 5 : Math.max(5, crop.y - 42) : 0
+    if (!bar || !crop) return
+    bar.style.left = Math.max(4, Math.min(width - 4, crop.x + crop.width) - bar.offsetWidth) + 'px'
+    const below = crop.y + crop.height + 5
+    bar.style.top = (below + bar.offsetHeight <= height ? below : Math.max(5, crop.y - bar.offsetHeight - 5)) + 'px'
+  }, [crop, width, height, !!pending, !!page])
   return <section role="dialog" className="visual-region-dialog" style={{ left: x, top: y, width, height }}
     aria-label="AI 选区" onKeyDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="visual-region-stage">
@@ -228,23 +213,22 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
         value={size} onChange={event => setSize(Number(event.target.value))} /><output>{size}</output></label>}
       <button type="button" aria-label="撤销上一笔" title="撤销上一笔" disabled={!marks.length || disabled} onClick={undo}><Undo2 size={16} /></button>
       <button type="button" aria-label="重做上一笔" title="重做上一笔" disabled={!redo.length || disabled} onClick={restore}><Redo2 size={16} /></button>
-      <button type="button" aria-label="取消" title="取消本次选区 (Esc)" onClick={cancel}><X size={16}/></button>
-      <button type="button" aria-label="完成选区" title="收起工具并保留选区" disabled={!!pending} onClick={() => void done()}>
-        <Check size={16}/>{!narrow && (onCapture ? '完成' : '加入消息')}</button>
+      {continued && !crop ? <button type="button" title="结束连续选区" onClick={cancel}><Check size={16}/>返回输入框</button>
+        : <button type="button" aria-label="取消" title="取消本次选区 (Esc)" onClick={cancel}><X size={16}/></button>}
     </div>
-    {!pending && crop && (onPin || page) && <div ref={actions} className="visual-region-actions" style={{ top: pinY }}>
-      {onPin && <button type="button" className="visual-region-confirm" title="本条保留，继续选下一处" onClick={pin}>
-        <Pin size={14}/>固定引用</button>}
+    {!pending && crop && <div ref={actions} className="visual-region-actions">
+      <button type="button" className="visual-region-confirm" disabled={disabled} onClick={() => void confirm()}>
+        <Check size={14}/>{delivery === 'location' ? '引用位置' : !continued && updateId ? '更新截图' : '引用截图'}</button>
+      {onCapture && <button type="button" disabled={disabled} onClick={() => void confirm(true)}>引用并继续</button>}
       {page && <button type="button" className="visual-region-edit" disabled={disabled} onClick={modify}><Sparkles size={14}/>AI 修改选区</button>}
     </div>}
-    <div className="visual-region-hint">
-      {error ? <span role="alert">{error}</span> : <span role="status">
-        {delivery === 'location' ? '仅文字定位，不含截图' : imageUnverified ? '收图能力待确认' : '取自此刻画面'}
-        {crop ? ` · ${marks.length} 笔 · ${crop.width} × ${crop.height}` : ' · 拖动选区，Esc 退出'}
-      </span>}
-    </div>
+    {error ? <DismissibleError className="visual-region-hint" message={error} onDismiss={() => setError('')} /> :
+      <div className="visual-region-hint" role="status">
+        {delivery === 'location' && '仅文字定位，不含截图 · '}
+        {crop ? `${marks.length} 笔 · ${crop.width} × ${crop.height}` : continued ? '继续选择下一处，或返回输入框' : '拖动选择，Esc 取消'}
+      </div>}
     {edit && <MediaRegionAi edit={edit} disabled={disabled || !allowMediaEdit} close={applied => {
-      if (applied) { clearUnpinned(); close() }
+      if (applied) close()
       else setEdit(undefined)
     }} />}
   </section>

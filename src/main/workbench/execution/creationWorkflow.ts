@@ -1318,10 +1318,12 @@ export function creationHostReferences(node: WorkflowNode): string[] {
 }
 
 /** Internal operations are executable graph protocol, not model-supplied proof. */
-export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<string, WorkflowNode>): void {
-  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save', 'project.edit'].includes(node.call.name)) return
+export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<string, WorkflowNode>, purpose: 'execution' | 'history' = 'execution'): void {
+  if (node.kind !== 'tool') return
+  const linkTransaction = node.call.name === 'project.edit' || purpose === 'history' && node.call.name === 'batch'
+  if (!linkTransaction && !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save'].includes(node.call.name)) return
   const input = object(node.call.input)
-  if (['file.save', 'project.edit'].includes(node.call.name) && input?.expected === undefined) return
+  if ((node.call.name === 'file.save' || linkTransaction) && input?.expected === undefined) return
   if (!input) fail('creation-candidate-protocol', '内部创作节点参数无效')
   if (input.hostEvidence !== undefined || input.hostReview !== undefined)
     fail('creation-review-protocol', '内部检查不能从图参数接收宿主动作证明')
@@ -1333,7 +1335,7 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
       fail('creation-candidate-protocol', '候选或检查须引用原图的相应完整回执')
     return source
   }
-  if (node.call.name === 'project.edit') {
+  if (linkTransaction) {
     const gate = sourceNode(input.expected, 'workflow.review-gate', ['data', 'currentDocument'])
     if (gate.kind !== 'tool' || !object(gate.call.input)?.links
       || sourceNode(input.operations, 'workflow.review-gate', ['data', 'linkOperations']).id !== gate.id)
@@ -1344,7 +1346,14 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
     const expected = object(input.expected)
     let gate: WorkflowNode
     if (expected?.revision !== undefined) {
-      const links = sourceNode(expected.revision, 'project.edit', ['data', 'revision'])
+      // The retired batch transaction returned result.revision. Only historical
+      // receipts may use that exact pair. Both paths require the same review gate.
+      const revisionPath = object(object(expected.revision)?.$ref)?.path
+      const prior = Array.isArray(revisionPath) && revisionPath[0] === 'result'
+      const links = prior ? sourceNode(expected.revision, 'batch', ['result', 'revision'])
+        : sourceNode(expected.revision, 'project.edit', ['data', 'revision'])
+      if (prior && purpose !== 'history')
+        fail('creation-candidate-protocol', '旧版工作流仅供查看。请在当前版本新建工作流后运行。')
       gate = sourceNode(expected.documentId, 'workflow.review-gate', ['data', 'currentDocument', 'documentId'])
       if (links.kind !== 'tool' || sourceNode(object(links.call.input)?.expected, 'workflow.review-gate', ['data', 'currentDocument']).id !== gate.id
         || sourceNode(expected.epoch, 'workflow.review-gate', ['data', 'currentDocument', 'epoch']).id !== gate.id)

@@ -6,7 +6,7 @@ import { deserialize, serialize } from 'node:v8'
 import { isDeepStrictEqual } from 'node:util'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof, type DocumentSourcePublication } from '../../shared/workbench/documentSave'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
-import { JournalBindingIndex, journalIdentity, type JournalBindingMetadata } from './JournalBindingIndex'
+import { isArchivedCourse, JournalBindingIndex, journalIdentity, type JournalBindingMetadata } from './JournalBindingIndex'
 import { DocumentJournalCodec, DocumentJournalDecoder } from './documentJournalCodec'
 import { bindGlxDocument, getGlxKey, GlxLockedError, protectGlx, protectGlxJson, readGlxJournalPayload, readGlxJson } from '../../core/glx/auxiliary'
 import { glxFileVersion, type GlxKey } from '../../core/glx/container'
@@ -45,6 +45,10 @@ interface SaveIntent {
 function matchesSaveIdentity(saved: DocumentSaveIdentity, requested: DocumentSaveIdentity): boolean {
   return saved.runId === requested.runId && saved.operationId === requested.operationId && saved.requestDigest === requested.requestDigest
     && (requested.expectedDocument === undefined || isDeepStrictEqual(saved.expectedDocument, requested.expectedDocument))
+}
+
+class ArchivedJournal extends Error {
+  constructor() { super('此恢复稿使用已停用的旧版工程格式。原始记录已保留。') }
 }
 
 export class DocumentJournalError extends Error {
@@ -172,10 +176,18 @@ async function scan(filename: string, documentId?: string, options: { offset?: n
           state = applyDocumentStateTransition(latest, decoded.value)
         } else {
           state = decoded.value
+          // Copied profiles and older builds may have no usable locator. Inspect the committed
+          // checkpoint before attempting current-schema validation or repairing any tail.
+          if (!latest && !key && isArchivedCourse(state?.model?.kind) && typeof state.documentId === 'string'
+            && (!documentId || documentId === state.documentId)
+            && path.basename(filename) === `${digest(Buffer.from(state.documentId))}.journal`) throw new ArchivedJournal()
           checkState(state, documentId ?? state.documentId)
           options.onCheckpoint?.(offset, end - offset)
         }
-      } catch { throw new DocumentJournalError('journal-corrupt', '恢复日志完整记录无法解码或状态无效') }
+      } catch (error) {
+        if (error instanceof ArchivedJournal) throw error
+        throw new DocumentJournalError('journal-corrupt', '恢复日志完整记录无法解码或状态无效')
+      }
       if (Boolean(key) !== Boolean(state.model.resources.glx)
         || path.basename(filename) !== `${digest(Buffer.from(state.documentId))}.journal`
         || latest && (state.documentId !== latest.documentId || state.sequence <= latest.sequence))
@@ -425,6 +437,7 @@ export interface DocumentJournal extends DocumentPersistence {
   list(): Promise<string[]>
   listBindings(): Promise<readonly JournalBindingMetadata[]>
   readonly recoveryIssues: readonly string[]
+  readonly archivedDrafts: number
   assertAvailable(paths?: readonly string[], documentIds?: readonly string[], readOnly?: boolean): Promise<void>
   /** Diagnostic read: never truncates a torn tail or updates a save binding. */
   inspect(documentId: string): Promise<DurableDocumentState | null>
@@ -455,6 +468,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   // optional locator index exists. Only a journal observed as locked may
   // receive a temporary picker id. scan authenticates its real id on unlock.
   const lockedTargets = new Map<string, string>()
+  let archivedDrafts = 0
   const unavailable = new Map<string, { documentId?: string; path?: string; message: string }>()
   const intentKeys = new WeakMap<SaveIntent, GlxKey>()
   // Save As/rekey can publish an intent before the new DEK is adopted. Keep
@@ -757,11 +771,14 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     let names: string[]
     try { names = await fs.readdir(directory) } catch (error) { if (missing(error)) return []; throw error }
     const found: JournalBindingMetadata[] = []
+    let archived = 0
     for (const name of names.filter(value => /^[a-f0-9]{64}\.journal$/.test(value)).sort()) {
       const target = path.join(directory, name)
       try {
       const entry = await serial(fileKey(target), async () => {
-        let metadata = await bindings.read(target)
+        let retired = false
+        let metadata = await bindings.read(target, false, () => { retired = true })
+        if (retired) { archived++; return null }
         if (needsBindingUpdate(metadata)) { await load(target); metadata = await bindings.read(target) }
         if (!metadata || metadata.disposition !== 'active') return null
         const intent = await readIntent(metadata.documentId)
@@ -776,6 +793,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       if (entry) found.push(entry)
       unavailable.delete(target)
       } catch (error) {
+        if (error instanceof ArchivedJournal) { archived++; unavailable.delete(target); continue }
         // A locked draft is not a corrupt file. Do not prevent a user from
         // opening the project to unlock that draft, or repair/truncate it.
         if (error instanceof GlxLockedError) {
@@ -804,6 +822,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
         if (prior) found.push({ ...prior, unavailable: true })
       }
     }
+    archivedDrafts = archived
     for (const filename of unavailable.keys()) if (!names.includes(path.basename(filename))) unavailable.delete(filename)
     return found
   }
@@ -949,6 +968,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     },
     listBindings,
     get recoveryIssues() { return [...unavailable.values()].map(issue => issue.message) },
+    get archivedDrafts() { return archivedDrafts },
     async assertAvailable(paths = [], documentIds = [], _readOnly = false) {
       await listBindings()
       const contains = (parent: string, child: string) => { const rel = path.relative(fileKey(parent), fileKey(child)); return !rel || rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) }

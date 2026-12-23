@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import {flowObjectDropPreviewPlugin,showFlowObjectDropPreview,type FlowObjectDropPreview} from './documentFlowObjectPreview'
 import { bindMarkdownIdentities, type MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { editMarkdownSource, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
@@ -9,7 +10,7 @@ import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProj
 import { projectDocumentRanges } from '../../shared/document/textInteraction'
 import { pinnedSelectionKey, pinnedSelectionPlugin, sourcePinnedSelectionEffect, sourcePinnedSelectionField } from './selectionDecorations'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useMemo, type ReactNode } from 'react'
-import { Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser } from 'lucide-react'
+import { Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser, X } from 'lucide-react'
 import { stepFontSize } from '../../shared/fontSizeStep'
 import { LatexFormulaAuthoringEditor } from '../ui/LatexFormulaAuthoringEditor'
 import { TextFormatControls } from '../editing/quickbar/TextFormatControls'
@@ -330,6 +331,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const manualTarget = useRef<DocumentContextSelection | null>(null)
   const [localPin, setLocalPin] = useState<{mode: 'layout' | 'source'; from: number; to: number; revision: string} | null>(null)
   const [commandError, setCommandError] = useState('')
+  const [operationError, setOperationError] = useState('')
   const [insertionFallback, setInsertionFallback] = useState<{ blockId: string; kind: DocumentBlockKind | 'chart'; message: string } | null>(null)
   const editorRoot = useRef<HTMLDivElement | null>(null)
   const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null)
@@ -456,7 +458,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     }
     return () => { window.removeEventListener('scroll', position, true); window.removeEventListener('resize', position); observer?.disconnect(); mutation?.disconnect() }
   }, [documentScope, contextualTarget, mode, localPin, props.quickBarViewport])
-  const fail = (message: string) => reportDiagnostics([{ message, offset: 0, endOffset: 0, line: 1, column: 1 }])
+  // A failed clipboard or editing operation must not replace source diagnostics.
+  const fail = (reason: unknown) => setOperationError(reason instanceof Error ? reason.message : String(reason))
   const previewBlocked = () => setCommandError('正在生成的范围暂时只读。请先停止生成，再编辑这一处。')
   const pinPlugin = useMemo(() => pinnedSelectionPlugin(), [])
   const flowEditingPlugin = useMemo(() => documentFlowEditingPlugin({ isMultiColumnLayout: id => latest.current.isMultiColumnLayout?.(id) ?? false }), [])
@@ -1366,7 +1369,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       <button type="button" aria-pressed={mode === 'source'} onMouseDown={event => event.preventDefault()} onClick={() => { if (mode !== 'source') switchMode() }}>源码</button>
     </div>
     {mode === 'source' && diagnostics.length > 0 && commandError
-      ? <div role="alert" className="shared-document-more__mode-notice">{commandError}</div>
+      ? <DismissibleError className="shared-document-more__mode-notice" message={commandError} onDismiss={() => setCommandError('')} />
       : null}
   </>
   const typefaceControls = <>
@@ -1562,7 +1565,10 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         onSubmit={sendContextualInstruction} onCancel={dismissContextualTarget}
         footer={manualTarget.current && manualTarget.current !== contextualTarget ? <button type="button" onClick={rebindToCurrentSelection}>改为当前选择</button> : null} />}
       {props.renderQuickBarMenu?.(contextualTarget)}
-      {commandError && <span role="alert" className="selection-quick-bar__notice" title={commandError}>{commandError}</span>}
+      {commandError && <>
+        <span role="alert" className="selection-quick-bar__notice" title={commandError}>{commandError}</span>
+        <QuickBarButton label="关闭提示" icon={<X size={14} />} onClick={() => setCommandError('')} />
+      </>}
     </SelectionQuickBar>
   async function completeFlowInput() {
     const editor = layout.current
@@ -1780,7 +1786,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
      </div>}
      {props.active !== false && blockDrop && !flowDrag.current?.preview && createPortal(<div className="document-block-drop-indicator" style={{ left: blockDrop.left, top: blockDrop.top, width: blockDrop.width }} />, window.document.body)}
       {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && handleBlock && <DocumentBlockHandle blockId={handleBlock.id} rect={handleBlock.rect} commands={activeBlockMenu(handleBlock.id)} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(handleBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
-     {props.active !== false && allPreviews.length > 0 && <div className="document-generation-status" role="status">{allPreviews.length} 处正文正在生成，生成部分尚未保存。{allPreviews.map((preview, index) => <button key={preview.editId} type="button" aria-label={`停止生成第 ${index + 1} 处`} onClick={preview.cancel}>停止生成 {index + 1}</button>)}{commandError && <span role="alert">{commandError}</span>}</div>}
+     {props.active !== false && allPreviews.length > 0 && <div className="document-generation-status" role="status">{allPreviews.length} 处正文正在生成，生成部分尚未保存。{allPreviews.map((preview, index) => <button key={preview.editId} type="button" aria-label={`停止生成第 ${index + 1} 处`} onClick={preview.cancel}>停止生成 {index + 1}</button>)}<DismissibleError message={commandError} onDismiss={() => setCommandError('')} /></div>}
+    <DismissibleError message={operationError} onDismiss={() => setOperationError('')} />
     {diagnostics.length > 0 && <ul role="alert" aria-label="源文问题">{diagnostics.map((diagnostic, index) => <li key={index}><button type="button" onMouseDown={event => event.preventDefault()} onClick={() => locateDiagnostic(diagnostic)}>第 {diagnostic.line} 行，第 {diagnostic.column} 列：{diagnostic.message}</button></li>)}</ul>}
      {mode === 'layout' ? <div ref={layoutHost} /> : <div ref={sourceHost} />}
   </div>

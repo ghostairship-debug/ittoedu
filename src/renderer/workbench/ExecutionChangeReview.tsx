@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import type { ChangeReviewEntry, ChangeReviewPage, ChangeRollbackResult } from '../../shared/workbench/executionReview'
 
@@ -20,6 +21,7 @@ const PAGE_SIZE = 50
 /** Per-file receipt review. A button always submits one new rollback request; no bulk/workspace-wide undo exists. */
 export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocument }: ExecutionChangeReviewProps) {
   const [offset, setOffset] = useState(0)
+  const [reload, setReload] = useState(0)
   const [page, setPage] = useState<ChangeReviewPage | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -33,7 +35,7 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '变更审阅暂不可读取') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [runId, offset, loadPage])
+  }, [runId, offset, loadPage, reload])
 
   const revert = async (entry: ChangeReviewEntry) => {
     if (busyEntry || entry.availability !== 'ready') return
@@ -53,7 +55,8 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
     <h3>本次变更</h3>
     <p>按文件核对已返回的宿主回执。回退会逐项执行，并在提交前检查当前版本。</p>
     {loading && <p role="status">正在读取变更记录…</p>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} />
+    {error && <button type="button" onClick={() => setReload(value => value + 1)}>重新读取变更记录</button>}
     {page && <>
       <p>共 {page.total} 项；当前显示第 {offset + 1}–{offset + page.entries.length} 项。</p>
       {page.files.map(file => <section key={file.path} aria-label={`文件变更：${file.path}`}>

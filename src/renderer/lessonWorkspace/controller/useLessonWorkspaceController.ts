@@ -195,7 +195,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setActiveDirectory(current => current?.kind === 'project' && normalized(current.project.normalizedPath) === key ? { kind: 'workspace' } : current)
   }
   function openDirectoryContext(target: DirectoryContext) { setActiveDirectory(target) }
-  async function activate(next: LessonWorkspace | null, path = next ? lessonProjectPath(next) : undefined) {
+  async function activate(next: LessonWorkspace | null, path = next ? lessonProjectPath(next) : undefined, title?: string) {
     props.tabs.cancelNavigation()
     const generation = workspaceGeneration.current
     const navigation = captureCurrentNavigation()
@@ -203,7 +203,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     if (generation !== workspaceGeneration.current || !path && navigation !== captureCurrentNavigation()) return false
     const api = window.desktopAPI?.glx
     if (!api) throw new Error('工程服务尚未连接。')
-    const opened = path ? await openGlx(path) : await api({ type: 'new' })
+    const opened = path ? await openGlx(path) : await api({ type: 'new', ...(title && { title }) })
     if (!opened) return false
     // An explicit open that has already reached Main keeps its tab. The later
     // navigation still owns the visible document and lesson.
@@ -292,7 +292,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
       if (result.opened === false) throw new Error(`无法用系统应用打开 ${entry.name}：${result.openError ?? '没有可用的关联程序'}`)
     }, Boolean(restoring))
   }
-  const newStandaloneProject = () => activate(null)
+  const newStandaloneProject = (title?: string) => activate(null, undefined, title)
   async function prepareGlxSource(source: GlxImportSource): Promise<GlxImportSource | undefined> {
     if (!('path' in source)) return source
     const { path, embedded } = source
@@ -332,9 +332,15 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
       }
       const prepared = 'bytes' in source ? source : await prepareGlxSource(source)
       if (!isCurrent() || !prepared) return false
+      if ('path' in prepared && /\.ppt$/i.test(prepared.path)) {
+        controller.signal.addEventListener('abort', () => {
+          void window.desktopAPI?.legacyPpt?.({ operation: 'cancel' }).catch(() => undefined)
+        }, { once: true })
+      }
       const opened = 'bytes' in prepared
         ? await api({ type: 'import-ppt', ...prepared })
         : await api({ type: 'import', source: prepared })
+      if (!opened) return false
       if (!isCurrent() || !await props.tabs.focusDocument(opened.documentId)) {
         await window.desktopAPI?.documents?.close(opened.documentId, true)
         return false
@@ -359,6 +365,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     state: { workspace, standalone, recent, selectedDirectory, lessons, lesson, name, creating, error, busy, importingCourse, treeVersion, explorerOpen, mobilePane, projects, activeDirectory, projectFolder, projectName, projectNotice },
     actions: {
       captureNavigationIdentity: () => String(workspaceGeneration.current),
+      dismissError: () => setError(null),
       newCourse: newStandaloneProject, importGlx, prepareGlxSource, cancelImportGlx, run, openWorkspace, removeWorkspace, activate: async (next: LessonWorkspace) => { await activate(next) }, createLesson, createOffice, openFile, newStandaloneProject,
       loadProjects, createLessonProject, removeProject, pickProjectFolder, cancelProjectPick, openDirectoryContext,
       setSelectedDirectory, setName, setCreating, refreshTree: () => { if (workspace) { setSelectedDirectory(workspace); setTreeVersion(value => value + 1) } },

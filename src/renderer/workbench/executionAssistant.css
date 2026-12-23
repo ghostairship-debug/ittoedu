@@ -15,6 +15,27 @@
 :where(.execution-assistant, .execution-assistant__sessions) :where(button, input, textarea) { font: inherit; }
 .execution-assistant__main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .execution-assistant__main > * { min-width: 0; }
+.execution-assistant__main[data-welcome] { --conversation-width: 716px; }
+.execution-assistant__main[data-welcome] > .execution-assistant__history {
+  flex: none; margin-top: auto; padding: clamp(18px, 4vh, 46px) 16px 12px; overflow: visible;
+}
+.execution-assistant__main[data-welcome] .execution-assistant__welcome h2 {
+  font-size: clamp(23px, 4cqi, 32px); margin-bottom: 0;
+}
+.execution-assistant__main[data-welcome] > .execution-assistant__composer {
+  flex: none; margin-bottom: 0; width: min(716px, 100% - 32px); max-height: min(55vh, 520px);
+}
+.execution-assistant__main[data-welcome] .execution-assistant__plus-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: auto; gap: 5px; padding-inline: 6px; font-size: 13px; white-space: nowrap;
+}
+.execution-assistant__main[data-welcome] > .workspace-start {
+  flex: none; width: min(716px, 100% - 32px); margin-bottom: auto; padding-bottom: clamp(20px, 5vh, 56px);
+}
+.execution-assistant__composer > details.attachment-composer__reference { grid-column: 1 / -1; }
+@container assistant (width < 720px) {
+  .execution-assistant__main[data-welcome] .execution-assistant__plus-button span { display: none; }
+}
 .execution-assistant__header { flex: none; position: relative; z-index: 3; padding: 6px 14px; border-bottom: 1px solid var(--border); }
 .execution-assistant__heading { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .execution-assistant__title { display: flex; flex: 1; min-width: 0; }

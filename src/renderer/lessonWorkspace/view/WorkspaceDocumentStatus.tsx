@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentFileSession } from '../../documentFiles/documentFileSession'
@@ -13,7 +14,7 @@ export function documentSaveLabel(snapshot: DocumentSaveStatus): string {
   return snapshot.dirty ? '未保存' : snapshot.binding.kind === 'file' ? '已保存' : '尚未保存'
 }
 
-function saveFailureMessage(error: string): string {
+export function saveFailureMessage(error: string): string {
   if (/\b(?:EACCES|EPERM|EROFS)\b/.test(error)) return '文件只读、被占用或没有写入权限。'
   if (/\bENOSPC\b/.test(error)) return '磁盘空间不足。'
   if (/\bENOENT\b/.test(error)) return '保存位置已不存在。'
@@ -59,9 +60,10 @@ export function WorkspaceDocumentStatus({ api, documentId, session }: {
     return () => { active = false; stop() }
   }, [api, documentId, session])
   if (!current || current.documentId !== documentId) return null
-  return <span className="workspace-document-status" role="status" data-save-state={current.saving ? 'saving' : current.saveError ? 'failed' : current.dirty ? 'dirty' : current.binding.kind === 'file' ? 'saved' : 'untitled'}>
+  return <div className="workspace-document-status" role="status" data-save-state={current.saving ? 'saving' : current.saveError ? 'failed' : current.dirty ? 'dirty' : current.binding.kind === 'file' ? 'saved' : 'untitled'}>
     <span className="workspace-document-status__label">{documentSaveLabel(current)}</span>
-    {current.saveError && <span className="workspace-document-status__error">{saveFailureMessage(current.saveError)}当前稿仍保留，可重试或另存。</span>}
-    {!!current.recoveryDiagnostics?.length && <details><summary>恢复历史需处理</summary>{current.recoveryDiagnostics.map((message, index) => <p key={index}>{message}</p>)}</details>}
-  </span>
+    {current.saveError && !current.saving && <DismissibleError key={current.documentId} className="workspace-document-status__error"
+      message={saveFailureMessage(current.saveError) + '当前稿仍保留，可重试或另存。'} dismissLabel="关闭保存提示" />}
+    {!!current.recoveryDiagnostics?.length && <details><summary>查看此文件的恢复记录</summary>{current.recoveryDiagnostics.map((message, index) => <p key={index}>{message}</p>)}</details>}
+  </div>
 }

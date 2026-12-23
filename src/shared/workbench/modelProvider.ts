@@ -4,6 +4,8 @@ export type ModelJsonObject = { [key: string]: ModelJson }
 export type ModelCapability = 'supported' | 'unsupported' | 'unknown'
 /** Unknown uses the selected connection's real request path; only an explicit rejection disables input. */
 export const modelAcceptsImages = (capability: ModelCapability): boolean => capability !== 'unsupported'
+/** An explicitly configured vision role takes over only when chat has no confirmed image support. */
+export const needsVisionRole = (capability: ModelCapability): boolean => capability !== 'supported'
 
 export interface ModelConnectionSnapshot {
   id: string

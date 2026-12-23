@@ -1,0 +1,35 @@
+.clip-actions, .clip-actions > div {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px;
+}
+.clip-actions {
+  padding: 7px 12px; background: var(--surface-muted, #f3f7f6);
+  border-block: 1px solid var(--border, #d8e1e3);
+}
+.clip-actions > div > strong { color: var(--accent, #167763); font-size: 13px }
+.clip-actions > div > button {
+  border: 1px solid var(--border, #d8e1e3); background: var(--panel-bg, white); padding: 4px 7px;
+}
+.clip-actions > small { color: var(--text-secondary, #4f646c); font-size: 12px }
+.glx-clip > .clip-actions { border-top: none; justify-content: space-between }
+.studio-clip[open] { width: min(540px, 90vw); padding: 0 18px 16px; max-height: 90vh; overflow: auto; box-sizing: border-box }
+.studio-clip > .studio-row:first-child {
+  padding: 10px 0; background: var(--panel-bg); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 1; align-items: center;
+}
+.studio-clip > .studio-row > strong { margin-right: auto }
+.studio-clip .studio-row { flex-wrap: wrap }
+.studio-clip .studio-row > label { flex: 1; min-width: 100px }
+.studio-clip .studio-row input { width: 100% }
+.studio-clip .clip-actions { border: 0; border-radius: 8px; padding: 8px }
+.studio-clip .studio-row > label.clip-file {
+  position: relative; overflow: hidden; flex: none; padding: 5px 10px; text-align: center;
+  border: 1px solid var(--accent-edge); color: var(--accent); border-radius: var(--radius-sm);
+}
+.studio-clip .clip-file:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
+.studio-clip .clip-file [type=file] { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer }
+.studio-clip video[data-audio=true] { height: 60px; background: transparent }
+.studio-clip output:empty { display: none }
+.studio-clip .clip-subtitles { display: grid; gap: 6px; max-height: 144px; overflow: auto }
+.studio-clip .clip-subtitles > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px }
+.studio-clip .clip-subtitles button { font-variant-numeric: tabular-nums; font-size: 12px }
+.studio-clip .clip-subtitles textarea { flex: 1; min-width: min(100%, 150px); min-height: 32px }

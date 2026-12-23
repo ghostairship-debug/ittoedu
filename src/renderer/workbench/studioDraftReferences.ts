@@ -23,7 +23,8 @@ export function studioDraftReferences(draft: string) {
     if (!title || !rows.length) break
     const kind = title[2]
     if (kind === '画布快照' ? rows.length !== 2 || !rows[1].startsWith('{') : !rows.every(row => /^.+ \{.*\}$/.test(row))) break
-    const name = kind === '画布快照' ? title[1] : rows[0].split(' {')[0] || title[1]
+    const unit = title[1] === '工作流节点' ? '个节点' : title[1] === '设计图层' ? '个图层' : title[1].includes('镜头') ? '个镜头' : '项'
+    const name = kind === '画布快照' ? title[1] : rows.length > 1 ? rows.length + ' ' + unit : rows[0].split(' {')[0] || title[1]
     snapshots.unshift({ name, kind, text })
     body = split < 0 ? '' : body.slice(0, split)
   }

@@ -190,7 +190,7 @@ test('GLX 原件与画幅一致，保存当前放置，外层首拖、运行原�
     await page.mouse.down()
     await page.mouse.move(title.x + 4, title.y + 4)
     await page.mouse.up()
-    await picker.getByRole('button', { name: '完成选区' }).click()
+    await picker.getByRole('button', { name: '引用截图' }).click()
     await expect(page.locator('.region-draft__thumb')).toContainText('渠道明细')
     await page.getByRole('button', { name: '清空选区' }).click()
     expect(await scroll()).toBe(position)

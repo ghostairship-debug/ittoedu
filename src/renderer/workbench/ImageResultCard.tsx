@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { suggestedImageFrame } from '../../core/v2/glxImage'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
@@ -23,6 +24,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   api: ImageResultsDesktopAPI; owner: ImageResultOwner; refreshVersion?: number; documents?: DocumentHostAPI;
 }) {
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [readError, setReadError] = useState(''), [reload, setReload] = useState(0)
   const [available, setAvailable] = useState<DocumentSnapshot[]>([])
   const [destination, setDestination] = useState<{ documentId: string; epoch: string }>()
   const [pageId, setPageId] = useState(''), [blockId, setBlockId] = useState('')
@@ -36,10 +38,10 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const identity = JSON.stringify(owner)
   useEffect(() => {
     let alive = true
-    const refresh = () => { void api.read(owner).then(value => { if (alive) { setView(value); setResourceId(current => value.job.resources.some(item => item.resourceId === current) ? current : value.job.resources[0]?.resourceId ?? '') } }).catch(cause => { if (alive) setError((cause as Error).message) }) }
+    const refresh = () => { void api.read(owner).then(value => { if (alive) { setReadError(''); setView(value); setResourceId(current => value.job.resources.some(item => item.resourceId === current) ? current : value.job.resources[0]?.resourceId ?? '') } }).catch(cause => { if (alive) setReadError(cause instanceof Error && cause.message ? cause.message : '暂时无法读取图片成果。') }) }
     const stop = api.subscribe(event => { if (event.job.jobId === owner.jobId && event.conversationId === owner.conversationId && event.workspaceId === owner.workspaceId) refresh() })
     refresh(); return () => { alive = false; stop() }
-  }, [api, identity, refreshVersion])
+  }, [api, identity, refreshVersion, reload])
   useEffect(() => {
     if (!documents) return
     let alive = true
@@ -122,7 +124,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const htmlImage = field?.kind === 'html-author-field' && field.field === 'src' && field.record.kind === 'image'
     && !authorInlineGraphic(field.record) ? field : null
   const act = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setError(''); try { await work() } catch (cause) { setError((cause as Error).message) } finally { setBusy(false) } }
-  const refresh = async () => setView(await api.read(owner))
+  const refresh = async () => { setView(await api.read(owner)); setReadError('') }
   const capture = async (mode: 'insert' | 'replace'): Promise<ImageApplyCapture> => {
     if (!documents || !selected) throw new Error('请选择要应用图片的文档')
     const exact = htmlImage && structuredClone(htmlImage)
@@ -151,7 +153,11 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     if (!('revision' in result)) throw new Error(result.message)
     retryApply.current = null; setRetryKind(null); await refresh()
   }
-  if (!view) return <section className="image-result-card" aria-label="图片成果"><span>读取图片成果…</span>{error && <p role="alert">{error}</p>}</section>
+  const readFailure = readError && <>
+    <DismissibleError message={readError} />
+    <button type="button" onClick={() => { setReadError(''); setReload(value => value + 1) }}>重新读取图片成果</button>
+  </>
+  if (!view) return <section className="image-result-card" aria-label="图片成果">{readFailure || <span>读取图片成果…</span>}</section>
   const provenance = view.job.provenance, applied = view.applications.filter(value => 'revision' in value.result)
   return <section className="image-result-card" aria-label="图片成果">
     <header><strong>{view.job.operation === 'edit' ? '图片编辑结果' : '图片生成结果'}</strong><span role="status">{applied.length ? '已有正式应用记录' : labels[view.job.status]}</span></header>
@@ -161,7 +167,8 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     <small>配置计费来源：{billingLabels[provenance.billing.kind]}；单次实际费用未知，以账号账单为准。</small>
     {provenance.outputWarnings?.length ? <p role="status">实际图片的尺寸或格式与请求不同，请预览确认后再应用。</p> : null}
     {view.job.retryAt && <p role="status">当前图片作业等待限流冷却，预计 {new Date(view.job.retryAt).toLocaleTimeString()} 后继续；可停止，不会更换模型或账号。</p>}
-    {view.job.failure && !view.job.retryAt && <p role="alert">{view.job.failure.message}</p>}
+    {readFailure}
+    {view.job.failure && !view.job.retryAt && <DismissibleError message={view.job.failure.message} />}
     {['preparing', 'running'].includes(view.job.status) && <button type="button" disabled={busy} onClick={() => void act(async () => setView(await api.stop(owner)))}>停止图片请求</button>}
     {applied.length > 0 && <p>已应用 {applied.length} 次；文件保存状态请查看文档头部。撤销后当前内容以文档为准。</p>}
     {view.job.resources.length > 0 && <>
@@ -175,7 +182,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         <option value="">请选择果铃工程或网页</option>
         {available.map(doc => <option key={doc.documentId} value={doc.documentId}>{doc.binding.kind === 'untitled' ? doc.binding.suggestedName : doc.binding.path.split(/[\\/]/).pop()}</option>)}
       </select></label>
-      {model?.resources.glx && !project && <p role="alert">无法读取当前工程的页面，请检查文档后重试。</p>}
+      {model?.resources.glx && !project && <DismissibleError message="无法读取当前工程的页面，请检查文档后重试。" />}
       {project && <label>目标页面<select value={page?.id ?? ''} disabled={busy} onChange={event => { setPageId(event.target.value); setBlockId('') }}>
         <option value="">请选择页面</option>
         {project.deck.pages.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.title}</option>)}
@@ -208,6 +215,6 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     })}>查询上次操作结果</button>}
     {retryKind && <button type="button" disabled={busy} onClick={() => { retryApply.current = null; retryEdit.current = null; setRetryKind(null) }}>已检查当前结果，重新选择操作</button>}
     <button type="button" disabled={busy} onClick={() => void act(refresh)}>刷新状态</button>
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
   </section>
 }

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import type { ExecutionSettingsView, ExecutionRoleSelection } from '../../shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
@@ -40,8 +41,9 @@ export function SearchSettingsSection({ settings, api, onSaved }: { settings: Ex
     <button type="button" className="secondary-button" onClick={() => void save()} style={{ justifySelf: 'start' }}>保存搜索设置</button>
     {api.testSearch && <div className="settings-service-test"><input aria-label="搜索测试词" placeholder="输入检索词，测试已保存配置" value={query} onChange={event => setQuery(event.target.value)} /><button type="button" onClick={() => void test()} disabled={!query.trim()}>测试搜索</button></div>}
     <small>保存后从下次运行生效。主动测试使用已保存的选择并复用已保存的主力模型；OpenAI/DeepSeek 的模型请求按供应商计费或订阅规则使用。</small>
-    {error && <p role="alert">{error}</p>}
     {result && (result.status === 'results' ? <div><small>实际服务：{result.provider} · {result.results.length} 条结果</small>{result.results.map(hit => <div key={hit.url}><ReplyLink href={hit.url}>{hit.title}</ReplyLink></div>)}{result.diagnostics?.map((message, index) => <p key={index}>{message}</p>)}</div> : <p role="status">{result.reason}</p>)}
     {result?.attempts?.map((attempt, index) => <small key={index}>尝试 {index + 1}：{attempt.provider} · {attempt.outcome}{attempt.model ? ` · 实际模型 ${attempt.model}` : ''}{attempt.usage ? ` · 已报告输入 ${attempt.usage.inputTokens ?? '未知'} / 输出 ${attempt.usage.outputTokens ?? '未知'} token` : ''}{attempt.error ? ` · ${attempt.error.message}` : ''}</small>)}
-  </fieldset></section>
+  </fieldset>
+  <DismissibleError message={error} onDismiss={() => setError('')} />
+  </section>
 }

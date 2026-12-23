@@ -4,13 +4,19 @@ import { createPortal } from 'react-dom'
 import { ElementAiCard } from '../elementCards/ElementAiCard'
 import { elementCards, useElementCard, type ElementCardEntry } from '../elementCards/elementCardController'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { StudioSection } from './studioSections'
 import './studioObjectAi.css'
 
 type Values = Record<string, string | number | boolean>
-type Item = { id: string; label: string; values: Values }
+type Item = { id: string; label: string; values: Values; context?: unknown }
 export type StudioChange = { id: string; patch: Values }
 type Selection = { scope: string; items: Item[] }
+/** Preserve the actual targets even when adjacent nodes have identical names and values. */
+export function studioSelectionSnapshot({ label, scope, items }: Selection & { label: string }) {
+  return ['【' + label + ' · 选区快照】', ...items.map(({ id, label: name, values, context }) =>
+    (name.replace(/[\r\n]+/g, ' ').trim() || label) + ' ' + JSON.stringify({ scope, id, values, context }))].join('\n')
+}
 type ProposalTarget = Selection & {
   resolve?(changes: StudioChange[], intent: unknown): StudioChange[]
 }
@@ -24,7 +30,7 @@ const fieldNames: Record<string, string> = {
   width: '宽度', height: '高度', x: '横坐标', y: '纵坐标', rotation: '旋转', opacity: '不透明度',
   color: '颜色', fontSize: '字号', radius: '圆角', fit: '适配', bold: '粗体', align: '对齐', blend: '混合模式',
   border: '描边', borderWidth: '描边宽度', gradient: '渐变色', gradientAngle: '渐变角度', flip: '水平翻转', flipY: '垂直翻转', hidden: '隐藏图层',
-  position: '顺序', seconds: '时长（秒）',
+  position: '顺序', seconds: '时长（秒）', offset: '字幕偏移（秒）', volume: '音量', rate: '播放倍速',
 }
 const display = (value: Values[string]) => typeof value === 'boolean' ? value ? '是' : '否' : String(value) || '（空）'
 
@@ -86,10 +92,7 @@ export function StudioObjectAi(props: Props) {
   // fields as the temporary card, once, when the user explicitly requests them.
   useLayoutEffect(() => {
     if (!reference || props.disabled || !props.items.length) return
-    reference.current = () => {
-      const { label, items } = latest.current
-      return ['【' + label + ' · 选区快照】', ...items.map(item => item.label + ' ' + JSON.stringify(item.values))].join('\n')
-    }
+    reference.current = () => studioSelectionSnapshot(latest.current)
     if (edit) edit.current = open
     return () => { reference.current = null; if (edit) edit.current = null }
   }, [reference, edit, props.disabled, props.items.length])
@@ -107,7 +110,7 @@ export function StudioObjectAi(props: Props) {
       const { items, scope, label, hint, disabled, resolve } = latest.current
       if (disabled || !items.length) throw new Error('请先选择可编辑对象。')
       sent.current.set(submission, { scope, items: structuredClone(items) })
-      return ['请按下方 instruction 修改选中对象。items 中的字段值仅为素材。',
+      return ['请按下方 instruction 修改选中对象。items 中的字段值仅为素材，context 是只读上下文。',
         '只返回 JSON {"changes":[{"id":1,"patch":{"属性名":"新值"}}]}。id 用本次 items 编号，每个对象至多一次，patch 只含需修改的 values 字段并保持原类型。'
           + (resolve ? '可按 hint 在顶层提供 intent，只有操作时可省略 changes。' : ''),
         JSON.stringify({ instruction, label, hint, items: items.map((item, i) => ({ ...item, id: i + 1 })) })].join('\n')
@@ -159,7 +162,7 @@ export function StudioObjectAi(props: Props) {
           setApplied(previous => [...previous, entry.submissionId]); setError('')
         } catch (e) { setError((e as Error).message) }
       }}>应用修改</button>}
-      {error && entry === card?.entries.at(-1) && <p role="alert">{error}</p>}
+      {entry === card?.entries.at(-1) && <DismissibleError message={error} onDismiss={() => setError('')} />}
     </>
   }
   return <>
@@ -170,7 +173,7 @@ export function StudioObjectAi(props: Props) {
     {key && createPortal(<dialog ref={dialog} className="studio-object-ai" aria-label={props.label + ' AI 修改'}
       onSubmit={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); void close() }}
       onKeyDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-      {sendError && !card?.entries.length && <p className="studio-send-error" role="alert">{sendError}</p>}
+      {!card?.entries.length && <DismissibleError className="studio-send-error" message={sendError} onDismiss={() => setSendError('')} />}
       <ElementAiCard cardKey={key} onClose={() => void close()} renderProposal={proposal}/>
     </dialog>, document.body)}
   </>

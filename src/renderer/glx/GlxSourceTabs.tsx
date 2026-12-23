@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FilePlus2, FolderOpen, GitFork, X } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
@@ -82,7 +83,7 @@ export function GlxSourceTabs({ project, active, disabled, entry, onEntry, tabs,
       <button type="submit" disabled={disabled}>新建</button>
       <button type="button" onClick={() => { add(false); warn('') }}>取消</button>
     </form>}
-    {error && <div role="alert" className="glx-source-issue">{error}</div>}
+    <DismissibleError className="glx-source-issue" message={error} onDismiss={() => warn('')} />
     {review && <div className="glx-source-links">
       <label>工程入口页
         <select aria-label="工程入口页" value={entry} disabled={disabled} onChange={e => onEntry(e.currentTarget.value)}>

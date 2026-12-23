@@ -60,8 +60,8 @@
   color: var(--text-primary);
   box-shadow: var(--shadow-md);
   overflow-wrap: anywhere;
-  pointer-events: none;
 }
+.glb-editor__message[role=status] { pointer-events: none; }
 .glb-editor__tips {
   padding: 7px 12px;
   display: flex;

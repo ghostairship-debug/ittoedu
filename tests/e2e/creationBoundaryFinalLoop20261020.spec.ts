@@ -221,10 +221,9 @@ test('F03 mixed HTML, nested audio and navigation survive GLX editing, save as, 
     warmPid = before.pid
     facts.warmBefore = before
     await chooseInput(app, join(source, 'mixed.html'))
-    const menu = page.getByRole('button', { name: '导入原件与资料', exact: true }).first()
+    const menu = page.getByRole('button', { name: '用已有文件新建果铃工程', exact: true }).first()
     if (!await menu.isVisible()) await page.getByLabel('新建标签页').first().click()
     await menu.click()
-    await page.getByRole('button', { name: '从原件创建工程' }).click()
     await expect(heading(page)).toHaveText(title)
     await chooseInput(app, join(source, 'arrival.html'))
     await action(page, '导入网页').click()

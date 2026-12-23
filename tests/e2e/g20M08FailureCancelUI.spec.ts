@@ -62,7 +62,7 @@ test('M08-T04 selected files: failed read retries, large read cancels and remove
     }, largePath)
 
     await app.evaluate(({ dialog }, paths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths }) }, [goodPath, retryPath, largePath])
-    await page.getByRole('button', { name: '添加', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+    await page.getByRole('button', { name: '添加参考资料', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
 
     const failed = page.getByLabel('附件准备：retry.txt')
     await expect(failed).toContainText('失败，此项不会发送')

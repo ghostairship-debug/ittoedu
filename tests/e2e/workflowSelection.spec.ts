@@ -1,0 +1,113 @@
+import { expect, test } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chooseM20Workspace, closeM20, launchM20 } from './helpers/g20M20Harness'
+import { studioProposalModel } from './helpers/studioProposalModel'
+
+test('workflow node selection, references, local proposal, undo and an empty draft', async ({}, info) => {
+  test.setTimeout(120000)
+  const directory = info.outputPath('workflow'), workspace = join(directory, 'workspace')
+  const evidence = process.env.GUOLING_WORKFLOW_EVIDENCE ?? directory
+  mkdirSync(workspace, { recursive: true })
+  writeFileSync(join(workspace, '调研笔记.txt'), '工作流画布体验验证')
+  mkdirSync(evidence, { recursive: true })
+  const { app, page } = await launchM20({ directory, workspace, profile: join(directory, 'profile') },
+    { runtimeRoot: process.env.GUOLING_E2E_RUNTIME_ROOT })
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const shot = (name: string) => page.screenshot({ path: join(evidence, name + '.png'), scale: 'css', animations: 'disabled', timeout: 12000 })
+  const open = async () => {
+    await page.getByLabel('新建标签页', { exact: true }).click()
+    await page.locator('.lesson-new-tab-popover').getByRole('button', { name: '工作流画布' }).click()
+  }
+  const canvas = page.locator('.studio-stage')
+  const nodes = canvas.locator('.studio-node-body')
+  const wires = canvas.locator('.studio-wire')
+  const toolbar = page.getByRole('toolbar', { name: '工作流选区操作' })
+  const button = (name: string) => toolbar.getByRole('button', { name, exact: true })
+  let endpoint: Awaited<ReturnType<typeof studioProposalModel>> | undefined
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false))
+    endpoint = await studioProposalModel(page)
+    await chooseM20Workspace(app, page, workspace)
+    await open()
+    await expect(nodes).toHaveCount(3)
+    await nodes.first().click()
+    await expect(button('AI 修改')).toBeVisible()
+    await nodes.last().click({ modifiers: ['Shift'] })
+    await expect(toolbar).toContainText('已选 2 个节点')
+    await button('加入对话').click()
+    await expect(page.getByRole('button', { name: /查看引用与附件.*2 个节点/ })).toBeVisible()
+    await shot('selection')
+    const collapse = page.getByRole('button', { name: '收起对话', exact: true })
+    if (await collapse.isVisible()) await collapse.click()
+    endpoint.reply({ changes: [{ id: 1, patch: { label: '查找降温证据' } }, { id: 2, patch: { label: '比较证据' } }] })
+    await button('AI 修改').click()
+    const card = page.getByRole('dialog', { name: '工作流节点 AI 修改' })
+    await card.getByLabel('AI 修改要求').fill('把所选两项依次改名为“查找降温证据”和“比较证据”')
+    await card.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(card.getByText('应用修改', { exact: true })).toBeEnabled()
+    await expect(nodes.first()).toContainText('检索 1')
+    const request = JSON.stringify(endpoint.requests[0].messages)
+    expect(request).toContain('upstream')
+    expect(request).toContain('检索 2')
+    expect(request).not.toContain('屋顶花园 维护成本 城市案例')
+    await shot('preview')
+    await card.getByText('应用修改', { exact: true }).click()
+    await card.getByLabel('关闭 AI 卡').click()
+    await expect(nodes.first()).toContainText('查找降温证据')
+    await expect(nodes.nth(1)).toContainText('检索 2')
+    await expect(nodes.last()).toContainText('比较证据')
+    await page.getByTitle('撤销', { exact: true }).click()
+    await expect(nodes.first()).toContainText('检索 1')
+    await expect(nodes.last()).toContainText('核对与汇总')
+    await button('复制节点').click()
+    await expect(nodes).toHaveCount(5)
+    await expect(wires).toHaveCount(3)
+    await nodes.last().click({ button: 'right' })
+    await button('删除节点').click()
+    await expect(nodes).toHaveCount(3)
+    await expect(wires).toHaveCount(2)
+    await canvas.getByTitle('适应窗口').click()
+    await wires.first().click()
+    await expect(button('删除连线')).toBeVisible()
+    await page.keyboard.press('Delete')
+    await expect(wires).toHaveCount(1)
+    await page.keyboard.press('Control+z')
+    await expect(wires).toHaveCount(2)
+    const viewport = canvas.locator('.studio-viewport')
+    const rect = (await viewport.boundingBox())!
+    await page.mouse.move(rect.x + 12, rect.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width - 12, rect.y + rect.height - 12, { steps: 8 })
+    await page.mouse.up()
+    await expect(toolbar).toContainText('已选 3 个节点')
+    await viewport.click({ position: { x: 14, y: 14 } })
+    await expect(toolbar).toBeHidden()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Backspace')
+    await expect(nodes).toHaveCount(0)
+    await page.keyboard.press('Control+z')
+    await expect(nodes).toHaveCount(3)
+    await expect(wires).toHaveCount(2)
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Delete')
+    await expect(canvas.getByText('添加第一个节点')).toBeVisible()
+    await page.reload()
+    await open()
+    await expect(canvas.getByText('添加第一个节点')).toBeVisible()
+    await expect(page.getByRole('button', { name: '运行流程' })).toBeDisabled()
+    await shot('empty-reopened')
+    expect(errors).toEqual([])
+    expect(endpoint.requests).toHaveLength(1)
+    writeFileSync(join(evidence, 'workflow.json'), JSON.stringify({ requests: endpoint.requests.length, model: 'local fixture',
+      selected: 2, applied: ['查找降温证据', '比较证据'], undone: true, copiedNodes: 2, copiedWires: 1,
+      lasso: 3, restoredAfterDelete: { nodes: 3, wires: 2 }, reopenedEmpty: true, errors }, null, 2))
+  } catch (error) {
+    await shot('failure').catch(() => {})
+    throw error
+  } finally {
+    await endpoint?.close()
+    await closeM20(app)
+  }
+})

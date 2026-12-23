@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useState } from 'react'
 import { z } from 'zod'
 import type { ExecutionBlobRef } from '../../shared/workbench/executionEvents'
@@ -117,6 +118,6 @@ export function ExecutionApprovalCard({ pending, onDecide, readBlob }: Execution
       ? local ? '工作空间的文件权限不包括本地命令。允许后仅运行以上内容，拒绝或停止后不启动。'
         : singleUse ? '允许后执行这一次操作。拒绝或停止后不执行。'
         : '允许后才会写入，可在文档中撤销。拒绝则文档不变，AI 会收到拒绝。停止任务则这次修改不会执行。' : '当前环境不能提交决定。'}</p>
-    {error && <p className="execution-question__error" role="alert">{error}</p>}
+    <DismissibleError className="execution-question__error" message={error} onDismiss={() => setError('')} />
   </section></ApprovalSurface>
 }

@@ -118,7 +118,7 @@ export class RegionDraftModel {
     const previous = this.slots.find(slot => slot.id === id)
     // Text-only hits become normal document references. They have no screenshot to number or transfer.
     const job: Job = { id, number: delivery === 'image' ? previous?.number ?? this.next() : undefined,
-      pinned: previous?.pinned ?? false, to: this, delivery }
+      pinned: previous?.pinned ?? true, to: this, delivery }
     jobs.set(id, job)
     publish()
     void result.then(async ({ bytes, region }) => {

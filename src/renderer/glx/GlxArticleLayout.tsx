@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useMemo, useState } from 'react'
 import { Columns2, ImagePlus, ListTree, PanelsTopLeft } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
@@ -86,7 +87,8 @@ function LayoutPanel({ source, from, to, path, project, onSource, onLocate, clos
           onClick={() => { close(); onLocate?.(from) }}><small>H{level}</small>{title}</button>)}
       </>}
     </fieldset>
-    {(issue || stale) && <p role="alert">{stale ? '正文位置已变化，请重新选段。' : issue}</p>}
+    {stale ? <p role="alert">正文位置已变化，请重新选段。</p>
+      : <DismissibleError message={issue} onDismiss={() => setIssue('')} />}
   </div>
 }
 

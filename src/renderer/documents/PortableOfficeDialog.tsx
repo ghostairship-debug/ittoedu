@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileSpreadsheet, FileText, Link2, X } from 'lucide-react'
@@ -72,7 +73,7 @@ export function PortableOfficeDialog({ preview, save, close }: {
         {preview.skipped.map((item, index) => <p key={index}>{item.document} · {item.count} 处 · {item.source}<br />{item.reason}</p>)}
       </details>}
       {(!!skipped || selected.size !== preview.groups.length) && <p>未转换的文字保持原值。取出 Office 文件后，原有的外部引用仍在。</p>}
-      {error && <p role="alert">{error}</p>}
+      <DismissibleError message={error} onDismiss={() => setError('')} />
     </div>
     <div className="modal__actions">
       <button type="button" className="secondary-button" disabled={pending} onClick={close}>取消</button>

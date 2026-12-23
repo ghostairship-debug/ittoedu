@@ -36,7 +36,7 @@
 .office-field-dialog button:hover:not(:disabled) { background: var(--panel-bg-hover); }
 .office-field-dialog p { margin: 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .office-field-dialog mark { color: var(--green-deep); background: var(--accent-soft); padding: 2px 4px; border-radius: 4px; }
-.office-field-dialog p[role] { margin-top: 8px; }
+.office-field-dialog :is(p[role], .dismissible-error) { margin-top: 8px; }
 .office-field-dialog [role=alert] { color: var(--danger); }
 .office-field-dialog__formats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .office-field-dialog__formats button { justify-content: center; }

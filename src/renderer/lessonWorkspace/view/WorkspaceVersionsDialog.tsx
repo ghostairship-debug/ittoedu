@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { File, FolderOpen, History, X } from 'lucide-react'
@@ -196,7 +197,7 @@ export function WorkspaceVersionsDialog({ workspaceId, files, targets, onClose, 
         <WorkspaceVersionSourcesPanel key={active.commit} workspaceId={workspaceId} files={files} commit={active.commit} />}
     </section>
     <footer>
-      {error && <p role="alert">{error}</p>}
+      <DismissibleError message={error} onDismiss={() => setError('')} />
       {copies && <section role="status">
         <div>
           <span>已取出 {copies.paths.length} 个文件到「{copies.directory}」</span>

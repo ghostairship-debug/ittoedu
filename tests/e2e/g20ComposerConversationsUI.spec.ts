@@ -76,7 +76,7 @@ test('M07-T03/T04 complete Composer keeps attachments, queues two messages, dele
   try {
     const composer = page.getByLabel('给果铃AI发消息')
     await app.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, join(h.workspace, '参考资料.md'))
-    await page.getByRole('button', { name: '添加', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+    await page.getByRole('button', { name: '添加参考资料', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
     await page.locator('.attachment-composer__reference > summary').filter({ hasText: '参考资料.md' }).click()
     await expect(page.getByRole('button', { name: '预览材料内容', exact: true })).toBeEnabled()
     await composer.fill('M07 原任务，包含明确选择的附件')

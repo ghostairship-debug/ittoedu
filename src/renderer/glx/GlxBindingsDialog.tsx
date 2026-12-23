@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, Calculator, Link2, Plus, Sheet, Trash2, X } from 'lucide-react'
@@ -510,7 +511,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           {!sample && cell && <p>实报 · {address} = {cell.value}</p>}
         </>}
         {loading && <p>正在读取原件…</p>}
-        {error && <p role="alert">{error}</p>}
+        <DismissibleError message={error} />
       </>)}
       {trial && !reconnecting && sources.includes(trial.path) && <div className="glx-bind-row">
         <button className="secondary-button" type="button" disabled={!savedTrial || loading || !sources.includes(trial.path)}
@@ -625,7 +626,7 @@ export function GlxBindingsDialog(props: Props) {
             ? { targetPath: scoped, pageId: props.seed?.pageId, blockId: props.seed?.blockId } : undefined}
             mode={mode} index={index} pending={pending} run={run} choose={choose} />}
       </div>
-      {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
+      {error ? <DismissibleError message={error} onDismiss={() => setError('')} /> : status && <p role="status">{status}</p>}
     </section>
   </div>, document.body)
 }

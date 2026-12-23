@@ -491,8 +491,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'WORKSPACE_FILE_OPERATION_FAILED', title: '未能打开所选文件',
     message: '文件选择未完成。', suggestion: '请确认文件仍在原位置。',
   }, async () => {
-    const choice = await dialog.showOpenDialog(requireWindow(context), { title: '打开作品', properties: ['openFile'],
-      filters: [{ name: '作品与原件', extensions: ['glx', 'html', 'htm', 'docx', 'xlsx', 'pptx', 'md', 'txt', 'pdf'] },
+    const choice = await dialog.showOpenDialog(requireWindow(context), { title: '打开文件', properties: ['openFile'],
+      filters: [{ name: '常用文件', extensions: ['glx', 'html', 'htm', 'docx', 'xlsx', 'pptx', 'md', 'txt', 'pdf'] },
         { name: '全部文件', extensions: ['*'] }] })
     return choice.canceled || !choice.filePaths[0] ? null
       : (await import('./workbench/workspaceFilesDesktopService.js')).authorizeSelectedFile(choice.filePaths[0])

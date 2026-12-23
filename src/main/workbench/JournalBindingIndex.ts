@@ -19,6 +19,8 @@ export interface JournalBindingMetadata {
   unavailable?: boolean
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+// Only classify old files for the recovery inventory. Never grant them a current document binding.
+export function isArchivedCourse(kind: unknown) { return kind === 'course-v9' || kind === 'course-v10' || kind === 'course-v11' }
 export async function journalIdentity(filename: string): Promise<string | null> {
   try {
     const s = await fs.stat(filename, { bigint: true })
@@ -31,7 +33,7 @@ export class JournalBindingIndex {
   private readonly memory = new Map<string, JournalBindingMetadata>()
   private readonly pending = new Map<string, JournalBindingMetadata>()
   private readonly writing = new Map<string, Promise<void>>()
-  async read(filename: string, allowStale = false): Promise<JournalBindingMetadata | null> {
+  async read(filename: string, allowStale = false, onArchived?: () => void): Promise<JournalBindingMetadata | null> {
     const identity = await journalIdentity(filename)
     if (!identity) { this.memory.delete(filename); return null }
     const known = this.memory.get(filename)
@@ -51,10 +53,13 @@ export class JournalBindingIndex {
         || !Number.isSafeInteger(entry.offset) || entry.offset < 0
         || !Number.isSafeInteger(entry.sequence) || entry.sequence < 0
         || !Number.isSafeInteger(entry.revision) || !entry.epoch
-        || !['text', 'markdown'].includes(entry.kind)
         || !entry.binding || !['file', 'untitled'].includes(entry.binding.kind)
         || entry.binding.kind === 'file' && (!path.isAbsolute(entry.binding.path)
           || !Number.isSafeInteger(entry.binding.bindingVersion))) return null
+      if (!['text', 'markdown'].includes(entry.kind)) {
+        if (onArchived && entry.identity === identity && isArchivedCourse(entry.kind)) onArchived()
+        return null
+      }
       this.memory.set(filename, entry)
       return structuredClone(entry)
     } catch { return null /* Missing/stale index must be rebuilt from the authoritative journal. */ }

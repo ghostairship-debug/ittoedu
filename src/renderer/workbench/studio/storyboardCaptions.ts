@@ -75,7 +75,18 @@ export function readVtt(text: string) {
     })
     return output.join('')
   }
-  return { cues, simplified, skipped, parts, edit }
+  function removeCue(at: number, edits: Record<number, string>) {
+    if (!parts[at]) throw new Error('这条字幕已变化，请重新选择。')
+    if (parts.length === 1) return undefined
+    const output = [...blocks]
+    output.splice(parts[at].index - 1, 2)
+    const remaining: Record<number, string> = {}
+    for (const [key, text] of Object.entries(edits)) {
+      if (+key !== at) remaining[+key > at ? +key - 1 : +key] = text
+    }
+    return { vtt: output.join(''), edits: remaining }
+  }
+  return { cues, simplified, skipped, parts, edit, removeCue }
 }
 
 // Split intersections at edit boundaries without cutting or duplicating media.

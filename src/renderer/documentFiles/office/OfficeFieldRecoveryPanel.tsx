@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useId, useState } from 'react'
 import { officeSourceLabel } from '../../../shared/workbench/officeFields'
 import type { OfficeFieldRecoveryChoice } from '../../../shared/workbench/officeFieldRecovery'
@@ -100,7 +101,7 @@ export function OfficeFieldRecoveryPanel({ current, paths, versions, busy, disab
         {!!preview.missing.length && <p>当前文字不会改变。确认后请保存演示文稿。</p>}
       </>}
     </fieldset>
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} />
     <footer>
       <button type="button" disabled={busy} onClick={back}>返回</button>
       <button type="button" disabled={busy || disabled || !baseline || !preview || !choices.length}

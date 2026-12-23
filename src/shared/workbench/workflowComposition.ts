@@ -60,14 +60,13 @@ function instantiate(item: WorkflowLibraryItem, bindings: Map<string, StudioNode
   })
 }
 
-/** Insert a frozen copy into a draft. The origin is descriptive and never resolves an operation. */
-export function insertLibraryItem(plan: StudioPlan, item: WorkflowLibraryItem, bindings: Record<string, string>, brief?: string): StudioPlan {
-  const source = new Map(plan.nodes.map(n => [n.id, n]))
+/** Only "new from library" passes null. A node without task text is still the author's node. */
+export function insertLibraryItem(plan: StudioPlan | null, item: WorkflowLibraryItem, bindings: Record<string, string>, brief?: string): StudioPlan {
+  const source = new Map(plan?.nodes.map(n => [n.id, n]))
   const inputs = new Map(Object.entries(bindings).map(([id, sourceId]) => [id, source.get(sourceId)!]))
-  const blank = plan.nodes.length === 1 && plan.nodes[0].kind === 'worker' && !plan.nodes[0].task.trim() && !plan.brief.trim()
   const context = brief ?? (item.replaceBrief ? '' : item.plan.brief)
-  const nodes = instantiate(item, inputs, blank ? '' : context, item.plan.nodes, undefined, context)
-  const merged = blank ? { name: item.plan.name, brief: context, nodes }
+  const nodes = instantiate(item, inputs, plan ? context : '', item.plan.nodes, undefined, context)
+  const merged = !plan ? { name: item.plan.name, brief: context, nodes }
     : { name: plan.name, brief: plan.brief, nodes: [...plan.nodes, ...nodes] }
   studioLevels(merged.nodes)
   return studioBoardPlanSchema.parse(merged)

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import type { ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
@@ -70,8 +71,8 @@ export function SpeechSettingsSection({ settings, api, onSaved, disabled = false
       {enabled && selected && <small>所选 API：{selected.connection.baseURL} · {selected.connection.accountId} · {selected.connection.billing.kind}。
         {!selected.hasCredential ? '尚未接通 API Key，生成时会提示缺少凭据。' : '凭据由既有安全存储管理。'}</small>}
       <button type="button" className="secondary-button" onClick={() => void save()} style={{ justifySelf: 'start' }}>保存语音设置</button>
-      {error && <p role="alert">{error}</p>}
       {status && <p role="status">{status}</p>}
     </fieldset>
+    <DismissibleError message={error} onDismiss={() => setError('')} />
   </section>
 }

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, History, Link2, RotateCw, X } from 'lucide-react'
@@ -139,7 +140,7 @@ function LinkedVersionChoice({ data, windows, onNext, onBack }: {
         onChange={event => setSelected(event.target.checked ? [...selected, path] : selected.filter(name => name !== path))} />
       <span>{path}</span><small>{label}</small>
     </label>)}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     <footer><button type="button" disabled={pending} onClick={onBack}>返回关联</button>
       <span>已选 {selected.length} 个文件</span>
       <button type="button" disabled={pending || !selected.length} onClick={() => void next()}>{pending ? '读取中…' : '下一步'}</button>
@@ -208,7 +209,7 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
       ? <LinkedVersionChoice data={data} windows={/^[A-Za-z]:[\\/]/.test(root.resolvedPath) || root.resolvedPath.startsWith('\\\\')}
         onNext={onVersions} onBack={() => setChoosing(false)} />
       : <><strong>{data?.path ?? entry.name}</strong>
-    {error ? <p role="alert">{error}</p> : !data ? <p role="status">正在读取工作空间中已保存的关联…</p> : <>
+    {error ? <DismissibleError message={error} /> : !data ? <p role="status">正在读取工作空间中已保存的关联…</p> : <>
       {(query || data.references.length > 1 || data.internal?.length) ? <input type="search" className="form-input" value={query}
         aria-label="查找文件关联" placeholder="搜索文件、单元格、采用值或状态" onChange={e => setQuery(e.target.value)} /> : null}
       <p>{keyword && !matches && !internal?.length && !via?.length ? '没有找到相符的关联或原件。'

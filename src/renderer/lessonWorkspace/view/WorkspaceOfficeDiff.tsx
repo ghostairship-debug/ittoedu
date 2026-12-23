@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState, type ReactNode } from 'react'
 import { documentSourceEdits, sequenceSourceEditRanges } from '../../../shared/document/sourceMerge'
 import type { OfficeFieldParagraph } from '../../../shared/workbench/officeFields'
@@ -58,7 +59,7 @@ export function WorkspaceOfficeDiff({ files, workspaceId, path, before, after, d
       .catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)) })
     return () => { current = false }
   }, [files, workspaceId, path, before.commit, after.commit, diskBlob])
-  if (error) return <p role="alert">{error}</p>
+  if (error) return <DismissibleError message={error} />
   if (!changes) return <p role="status">正在读取两版文字…</p>
   return <OfficeChanges changes={changes} before={before.name} after={after.name} path={path} />
 }

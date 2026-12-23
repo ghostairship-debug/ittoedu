@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { DiamondPlus, ListVideo, Minus, Pause, Play, Plus, Route, Square, Trash2, X } from 'lucide-react'
@@ -477,7 +478,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       </>}
       <button type="button" className="glx-time-close" disabled={blocked} aria-label="关闭时间轴" title="关闭时间轴" onClick={close}><X /></button>
     </div>
-    {error && <div role="alert">{error}{draft && <button type="button" onClick={() => { record(); report('') }}>取消输入</button>}</div>}
+    <DismissibleError message={error}>{draft && <button type="button" onClick={() => { record(); report('') }}>取消输入</button>}</DismissibleError>
     {!matched && !result.error && getFrame && <div className="glx-time-settings">
       <label>所选对象<select aria-label="路径触发方式" disabled={blocked} value={pathStart}
         onChange={e => setPathStart(e.currentTarget.value as MotionStart)}>

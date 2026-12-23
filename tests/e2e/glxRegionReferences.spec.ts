@@ -53,10 +53,12 @@ async function mark(page: Page, selector: string, brush: boolean) {
     await stroke(.37, .45, .63, .45)
   } else {
     await stroke(.01, .08, .99, .92)
-    await button(page, '固定引用').click()
   }
-  await button(page, '完成选区').click()
+  await button(page, '引用截图').click()
+  await expect(page.getByRole('dialog', { name: 'AI 选区' })).toHaveCount(0)
+  await expect(message(page)).toBeFocused()
   await expect(chip(page).last().locator('.region-draft__thumb')).toBeEnabled()
+  await expect(chip(page).last().getByAltText('选中画面')).toBeVisible()
 }
 
 type Part = { type: string; text?: string; image_url?: { url: string } }
@@ -123,8 +125,21 @@ for (const reverse of [false, true]) test('跨页框选与涂抹 · ' + (reverse
       const before = await docState(page, file)
       expect(before.dirty).toBe(true)
       await turn(page, 'p2')
+      const compactBefore = await button(page, '展开对话').isVisible()
       await mark(page, '#title', false)
       await expect(chip(page)).toHaveAttribute('data-pinned', 'true')
+      if (compactBefore) await expect(button(page, '展开对话')).toBeVisible()
+      if (!reverse) {
+        const thumb = chip(page).getByAltText('选中画面')
+        await expect.poll(() => thumb.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(10)
+        await page.screenshot({ path: info.outputPath('first-reference.png') })
+        await thumb.click()
+        const preview = page.getByRole('dialog', { name: '回看选区' })
+        await expect(preview).toContainText('本期趋势')
+        await expect(preview.getByAltText('选中画面')).toBeVisible()
+        await page.screenshot({ path: info.outputPath('preview.png') })
+        await preview.getByRole('button', { name: '关闭', exact: true }).click()
+      }
       if (reverse) {
         await editText(canvasFrame(page), '#title', '本期趋势', '下一期趋势')
         await action(page, '编辑本页').click()
@@ -146,6 +161,7 @@ for (const reverse of [false, true]) test('跨页框选与涂抹 · ' + (reverse
       await turn(page, 'p5')
       await mark(page, '#legend', true)
       await expect(chip(page)).toHaveCount(2)
+      if (!reverse) await page.screenshot({ path: info.outputPath('second-reference.png') })
       const prompt = reverse ? '照②改①，②不变' : '照①的颜色和字重改②，①不变'
       await message(page).fill(prompt)
       const send = assistant(page).getByRole('button', { name: '发送', exact: true })

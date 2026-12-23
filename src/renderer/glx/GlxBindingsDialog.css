@@ -78,7 +78,7 @@
 .glx-bind-preview { flex-wrap: wrap; border-radius: 8px; padding: 9px 12px; max-height: 150px; overflow-wrap: anywhere; }
 .glx-bind p, .glx-bind small { margin: 0; font-size: 12px; color: var(--text-secondary); }
 .glx-bind p { user-select: text; }
-.glx-bind > p { border-top: 1px solid var(--border); padding: 10px 20px; max-height: 65px; overflow-y: auto; }
+.glx-bind > :is(p, .dismissible-error) { border-top: 1px solid var(--border); padding: 10px 20px; max-height: 65px; overflow-y: auto; }
 .glx-bind [role=alert], .glx-bind footer .secondary-button { color: var(--danger); }
 .glx-bind form > p { margin: 20px; }
 .glx-bind footer { border-top: 1px solid var(--border); padding: 12px 20px; }

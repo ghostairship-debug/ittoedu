@@ -177,7 +177,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('element-change'), submissionId: id }).strict(),
   z.object({ type: z.literal('element-revert'), submissionId: id, direction: z.enum(['undo', 'redo']), force: z.boolean().optional() }).strict(),
 ])
-export interface ExecutionWorkspace { workspace: WorkspaceRecord; conversations: ConversationRecord[]; recoveryIssues?: string[] }
+export interface ExecutionWorkspace { workspace: WorkspaceRecord; conversations: ConversationRecord[]; recoveryIssues?: string[]; archivedDrafts?: number }
 export interface ExecutionSendInput {
   directOutput?: ExecutionDirectOutput
   studioPlan?: StudioPlan

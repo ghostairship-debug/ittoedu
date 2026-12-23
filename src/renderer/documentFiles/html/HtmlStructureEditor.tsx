@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -292,6 +293,6 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
         <button type="button" disabled={!editable} onClick={applyJson}>应用数据</button></>
         : !programs.length && <p>此页未找到可直接编辑的程序页序、列表或 JSON 数据。</p>}
     </>}
-    {issue && <p role="alert">{issue}</p>}
+    <DismissibleError message={issue} onDismiss={() => setIssue(null)} />
   </aside>
 }

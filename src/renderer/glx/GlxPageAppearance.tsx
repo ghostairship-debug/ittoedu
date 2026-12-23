@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useState } from 'react'
 import { ImagePlus } from 'lucide-react'
 import { backgroundForPage, type ProjectData } from '../../core/v2/guolingProject'
@@ -131,7 +132,7 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
       finally { setImporting(false) }
     }}><ImagePlus size={14} />{importing ? '正在导入…' : importError ? '重新导入背景图' : '导入背景图'}</button>
       : !sources.length && <p>可选用工程中的图片文件。</p>}
-    {importError && <p role="alert">{importError}</p>}
+    <DismissibleError message={importError} onDismiss={() => setImportError('')} />
     <PageTransition key={JSON.stringify([page.transition, reset])} page={page} forms={forms} />
   </div>
 }

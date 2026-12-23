@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, Focus, RotateCcw } from 'lucide-react'
 import type { MediaFileOperation } from '../../../shared/workbench/mediaFiles'
@@ -123,7 +124,7 @@ export default function GlbModelEditor({ bytes, disabled, apply, onGesture, onIn
         const field = event.currentTarget.closest('.glb-editor')?.querySelector<HTMLInputElement>('input[data-pending]:focus')
         if (field) { event.preventDefault(); event.stopPropagation(); field.blur() }
       }} />
-      {(issue || selection?.reason) && <p className="glb-editor__message" role="alert">{issue || selection?.reason}</p>}
+      <DismissibleError className="glb-editor__message" message={issue || selection?.reason} onDismiss={() => setIssue('')} />
       {loading && !nodes.length && <p className="glb-editor__message" role="status">正在读取模型…</p>}
     </div>
     <div className="glb-editor__tips">

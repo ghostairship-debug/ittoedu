@@ -34,6 +34,7 @@ export interface LessonWorkspaceViewProps {
     projectNotice: string | null;
   };
   actions: {
+    dismissError(): void;
     run(action: () => Promise<void>): Promise<void>;
     openWorkspace(directory?: string | WorkspaceFolderSelection, create?: boolean, onOpened?: () => void): Promise<void>;
     removeWorkspace(directory: string): Promise<void>;
@@ -44,7 +45,7 @@ export interface LessonWorkspaceViewProps {
     createOffice(format: import('../../../shared/workbench/officeFiles').OfficeFormat, name?: string): Promise<boolean>;
     openFile(entry: LessonDirectoryEntry): Promise<void>;
     newStandaloneProject(): Promise<boolean>;
-    newCourse(): Promise<boolean>;
+    newCourse(title?: string): Promise<boolean>;
     importGlx(source?: GlxImportSource | { name: string; bytes: Uint8Array }): Promise<boolean>;
     prepareGlxSource(source: GlxImportSource): Promise<GlxImportSource | undefined>;
     cancelImportGlx(): void;

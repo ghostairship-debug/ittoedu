@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useContext, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
@@ -151,7 +152,7 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
         <button type="button" title="只移除本机记住的来源和比对值，保留网页内容" disabled={busy}
           onClick={() => void forgetSource()}>取消本机关联</button>
       </div>}
-      {origins.storageIssue && <p role="alert">{origins.storageIssue}</p>}
+      <DismissibleError message={origins.storageIssue} />
       {selection === 'paste' && <textarea aria-label="粘贴表格选区" placeholder="从 Excel 复制表格，在此粘贴。每行一条记录，列之间用制表符分隔。" rows={4}
         value={pasted} disabled={busy} onChange={event => { paste(event.target.value); setReading(undefined) }} />}
       {rows.length > 0 && <label className="html-table-chart__header">
@@ -175,7 +176,8 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
         {trial && <label className="html-table-chart__header"><input type="checkbox" disabled={busy} checked={takeaway}
           onChange={event => setTakeaway(event.target.checked)} />允许读者带走试算结果</label>}
       </>}
-      {error || issue ? <p role="alert">{error || issue}</p> : notice ? <p role="status">{notice}</p>
+      {error ? <DismissibleError message={error} onDismiss={() => setError('')} />
+        : issue ? <p role="alert">{issue}</p> : notice ? <p role="status">{notice}</p>
         : trial ? <p role="status">{busy ? '正在用工作簿公式计算 ' + (trial.maximum - trial.minimum + 1) + ' 组结果…'
           : '试算在副本中计算，读者的操作不改动原表。保存后，本机会记住来源和比对值，支持从原选区刷新。'}</p>
         : <p>{table.node ? '图表插在原表下方。' : selection === 'paste' ? '网页将保留可编辑的表格副本。'

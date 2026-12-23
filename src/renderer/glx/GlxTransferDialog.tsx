@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowRight, ArrowUp, Boxes, FileStack, GripVertical, RefreshCw, Search, X } from 'lucide-react'
@@ -87,7 +88,10 @@ export function GlxTransferDialog(props: Props) {
           <RefreshCw size={14}/></button>
         <button ref={close} type="button" title="关闭" aria-label="关闭跨工程复用" disabled={busy} onClick={onClose}><X size={16}/></button>
       </header>
-      {error || data?.error ? <p className="glx-transfer-empty" role="alert">{error || data?.error}</p>
+      {error || data?.error ? <div className="glx-transfer-empty">
+        <DismissibleError key={revision} message={error || data?.error} />
+        请切换或刷新来源工程。
+      </div>
         : snapshot && data?.source ? <Transfer key={JSON.stringify([snapshot.documentId, snapshot.epoch])}
           {...props} source={data.source} snapshot={snapshot} busy={busy || loading} setBusy={setBusy} />
         : <p className="glx-transfer-empty" role="status">{loading ? '正在读取已打开的工程…'
@@ -224,7 +228,7 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
         {seed && seed.baseRevision !== baseRevision && <p>来源有新修改，当前预览使用最新稿，仅创建副本。</p>}
         {!!missing && <p>来源中有 {missing} 项已移除，请核对剩余选择。</p>}
         {!visible.length && <p className="glx-transfer-empty">{byPage ? '勾选来源页，再拖动调整插入顺序。' : '勾选对象或组合，查看需要一起带入的文件和跳转。'}</p>}
-        {preview?.error && <p role="alert">{preview.error}</p>}
+        <DismissibleError message={preview?.error} />
         {summary && <>
           <strong>{byPage ? '插入顺序' : '已选对象'} · {visible.length}</strong>
           {byPage ? <ol>{visible.map((id, i) => <li key={id} draggable={!busy} data-over={over === i} onDragStart={e => {
@@ -265,8 +269,9 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
       </div>
     </fieldset>
     <footer>
-      <span role={error ? 'alert' : 'status'}>{error || (busy ? '正在处理…' : unresolved ? '还需处理 ' + unresolved + ' 个去向'
-        : summary ? summary.blockIds.length + ' 个对象 · ' + summary.files.length + ' 个文件' : '')}</span>
+      {error ? <DismissibleError message={error} onDismiss={() => setError('')} />
+        : <span role="status">{busy ? '正在处理…' : unresolved ? '还需处理 ' + unresolved + ' 个去向'
+          : summary ? summary.blockIds.length + ' 个对象 · ' + summary.files.length + ' 个文件' : ''}</span>}
       <button type="button" disabled={busy} onClick={onClose}>取消</button>
       <button type="button" disabled={busy || !summary || !!unresolved || !target} className="glx-transfer-submit" onClick={apply}>
         {byPage ? '插入页面副本' : '放入对象副本'}</button>

@@ -10,6 +10,7 @@ import { glxImageChangeSchema } from '../../../shared/workbench/glxImageDisplay'
 import { prepareImageResource } from '../admittedImageResource'
 import { GlxError, isGlxV2 } from '../../../core/glx/container'
 import { UserFacingError } from '../../../shared/errors'
+import { readSelectedPresentation } from '../../pptImportService'
 import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
@@ -76,15 +77,23 @@ const command = z.discriminatedUnion('type', [
 export async function operateGlx(host: DocumentHostService, window: BrowserWindow, raw: unknown) {
   const input = command.parse(raw)
   if (input.type === 'pick-original') {
-    const choice = await dialog.showOpenDialog(window, { title: '导入原件', properties: ['openFile'],
-      filters: [{ name: '原件', extensions: input.includeCaptions ? [...glxImportExtensions, 'vtt'] : glxImportExtensions }] })
+    const choice = await dialog.showOpenDialog(window, { title: input.includeCaptions ? '导入原件' : '用已有文件新建果铃工程', properties: ['openFile'],
+      filters: [{ name: '支持的文件', extensions: [...glxImportExtensions, input.includeCaptions ? 'vtt' : 'ppt'] }] })
     if (choice.canceled || !choice.filePaths[0]) return null
     return (await import('../workspaceFilesDesktopService.js')).authorizeSelectedFile(choice.filePaths[0])
   }
   if (input.type === 'import' || input.type === 'import-ppt') {
-    const result = input.type === 'import-ppt'
-      ? await importGlxPptx(host, input.name, input.bytes)
-      : await importGlxOriginal(host, input.source, authorize)
+    let result
+    if (input.type === 'import-ppt') result = await importGlxPptx(host, input.name, input.bytes)
+    else if ('path' in input.source && /\.ppt$/i.test(input.source.path)) {
+      const { path } = input.source
+      const converted = await readSelectedPresentation(window, () => authorize(path)).catch(cause => {
+        throw new UserFacingError('演示文稿转换失败', '无法将这份 PPT 转成可编辑的演示文稿，原文件已保留。',
+          '请用 PowerPoint 或 LibreOffice 将它另存为 .pptx 后重试。', { cause })
+      })
+      if (!converted) return null
+      result = await importGlxPptx(host, converted.name, converted.bytes)
+    } else result = await importGlxOriginal(host, input.source, authorize)
     host.attachTab(result.documentId)
     return uiDocumentSnapshot(result)
   }
