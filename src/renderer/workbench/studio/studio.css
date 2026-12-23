@@ -91,6 +91,8 @@
 .studio-inspector :is(small,legend), .studio-footer { font-size: 12px; color: var(--text-muted); }
 .studio-footer { min-height: 32px; box-sizing: border-box; gap: 8px; padding: 4px 12px; border-top: 1px solid var(--border); }
 .studio-footer:has(button) { min-height: 38px; }
+/* The floating conversation sits outside Studio's stacking context at layer 18. */
+.workspace-grid[data-floating=true] .studio:has(.studio-overlay) { z-index: 19; }
 .studio-overlay { position: absolute; inset: 0 0 var(--assistant-clearance, 0px); background: var(--scrim); z-index: 4; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
 .studio-review { box-sizing: border-box; width: min(500px, 94%); max-height: 92%; padding: 18px; border-radius: var(--radius-md); background: var(--panel-bg-elevated); box-shadow: var(--shadow-lg); overflow: auto; overflow-wrap: anywhere; }
 .studio-review h3 { margin-top: 0; font-size: 17px; }
