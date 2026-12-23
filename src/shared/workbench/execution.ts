@@ -139,6 +139,8 @@ export interface ExecutionToolRecord {
   call: ModelToolCall
   state: 'pending' | 'executing' | 'returned'
   result?: ToolResult
+  /** Actual tool dispatch, before any approval wait. */
+  startedAt?: number
   /** Durable timestamp makes a reconstructed commit event identical after a crash. */
   receiptTime?: number
   /** Derived from host-issued handles before dispatch; never supplied in model arguments. */
@@ -183,6 +185,7 @@ export interface ExecutionModelRecord {
     preparationStartedAt: number
     preparationFinishedAt: number
     adapterEnteredAt?: number
+    completedAt?: number
     provider?: import('./modelProvider').ModelProviderTiming
     /** Time spent consuming yielded events, including awaited persistence/display; not upstream generation time. */
     consumption?: { events: number; totalMs: number; maxMs: number }

@@ -43,8 +43,9 @@ const hit = { title: '公开来源', url, sourceId: 'result-1' }
 
 type Step = { name: string; input: unknown }
 type Steps = (Step | Step[] | ((request: ModelRequest) => Step))[]
+type Approval = (engine: ExecutionEngine, runId: string, callId: string) => Promise<unknown>
 async function run(steps: Steps | ((root: string) => { actions: Steps; images: HostToolServices['images']; jobs: HostJobService }),
-  deny = false, professional = false, configured = true, desktop = false) {
+  deny = false, professional = false, configured = true, desktop = false, onApproval?: Approval) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-external-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const { actions, images, jobs } = typeof steps === 'function' ? steps(root) : { actions: steps, images: undefined, jobs: undefined }
@@ -77,10 +78,12 @@ async function run(steps: Steps | ((root: string) => { actions: Steps; images: H
         assistant: { role: 'assistant', content: step ? '' : '已核对实际结果。', ...(step ? { tool_calls: calls.map(call => ({
           id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
     } } })
+  let response: Promise<unknown> | undefined
   engine.subscribe(event => {
     if (event.type === 'tool' && event.data.status === 'approval') {
       if (event.data.toolName) approvals.push(event.data.toolName)
-      void engine.decide({ runId: event.runId, callId: event.itemId, decision: deny ? 'deny' : 'allow' })
+      response = onApproval ? onApproval(engine, event.runId, event.itemId)
+        : engine.decide({ runId: event.runId, callId: event.itemId, decision: deny ? 'deny' : 'allow' })
     }
   })
   const workspaceRoot = desktop ? await mkdtemp(join(root, 'new-')) : root
@@ -89,21 +92,27 @@ async function run(steps: Steps | ((root: string) => { actions: Steps; images: H
     documents: [], workspaceRoot, permission: deny && !professional ? 'ask' : 'workspace',
     ...(professional && { orchestration: 'workflow' as const }) })
   const record = await engine.wait(runId)
+  await response
   return { root: workspaceRoot, host, record, packets, approvals, search, open, generate, imageConnection }
 }
 
 const search = { name: 'file.grep', input: { source: 'web', query: '资料' } }
 const create = { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '海岸线' } }
 
-async function runWithImage(actions: Steps, pending?: Promise<void>, desktop = false) {
+async function runWithImage(actions: Steps, pending?: Promise<void>, desktop = false,
+  timing?: { approval: Approval; generationMs: number; receiptDelayMs: number }) {
   const bytes = await readFile('tests/fixtures/g20M17/local-media.png')
   let waitForResult: boolean | undefined
   onTestFinished(() => { vi.doUnmock('../../src/main/workbench/workbenchToolServices.js') })
   const f = await run(root => {
     const images = new ImageGenerationService({ directory: join(root, 'images'), provider: { async generate(request) {
       if (!waitForResult) await pending
+      if (timing) vi.setSystemTime(Date.now() + timing.generationMs)
       return { status: 'completed', images: [{ bytes, mimeType: 'image/png', filename: 'coast.png' }], provenance: imageProvenance(request) }
     } } })
+    if (timing) images.subscribe(job => {
+      if (job.status === 'ready') vi.setSystemTime(Date.now() + timing.receiptDelayMs)
+    })
     vi.doMock('../../src/main/workbench/workbenchToolServices.js', () => ({ workbenchImageService: () => images }))
     return { actions, jobs: new HostJobService({ images }), images: {
       selection: () => ({ imageModel: 'fixture', connection: { ...selection.connection, imageProtocol: 'openai-images' } }),
@@ -114,20 +123,41 @@ async function runWithImage(actions: Steps, pending?: Promise<void>, desktop = f
       read: images.read.bind(images), stop: images.stop.bind(images), readResource: images.readResource.bind(images),
       readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images),
     } }
-  }, false, false, true, desktop)
+  }, false, false, true, desktop, timing?.approval)
   return { ...f, waitForResult, bytes, data: 'data:image/png;base64,' + bytes.toString('base64') }
 }
 
-it('runs a single illustrated submission through approval, embedding and review', async () => {
+it.each([true, false])('runs a single illustrated submission through approval, embedding and review (finish=%s)', async finish => {
   const content = '<!doctype html><html><body><img src="cw-result:artwork" alt="海岸"></body></html>'
-  const f = await runWithImage([{ name: 'html.create', input: { content, illustration: '海岸线' } }], undefined, true)
+  const f = await runWithImage([{ name: 'html.create', input: { content, illustration: '海岸线', ...(!finish && { finish }) } }], undefined, true)
   expect(f.record.status, JSON.stringify(f.record.tools.filter(t => t.result?.kind === 'error'))).toBe('completed')
   expect(f.waitForResult, JSON.stringify(f.record.tools.map(t => [t.call.name, t.result]))).toBe(true)
   expect(f.approvals).toEqual(['image.generate'])
-  expect(f.packets).toHaveLength(2)
+  if (finish) expect(f.packets).toHaveLength(1)
+  else expect(f.packets).toHaveLength(2)
   expect(f.record.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['html.create'])
+  const [parent, art, write, desktop, mobile] = f.record.tools
+  expect([art, write, desktop, mobile].map(t => t.call.name)).toEqual(['image.generate', 'file.write', 'view.observe', 'view.observe'])
+  expect(parent.result).toMatchObject({ data: {
+    effectiveDraft: { callId: write.callId, path: join(f.root, 'index.html'), inlined: true, status: 'verified', missing: [] },
+    timing: { firstSaveAt: write.receiptTime, firstSaveLatencyMs: write.receiptTime! - f.record.createdAt,
+      firstPreviewAt: desktop.receiptTime, firstPreviewLatencyMs: desktop.receiptTime! - f.record.createdAt,
+      modelEndedAt: f.record.requests[0].timing!.completedAt, modelDurationMs: expect.any(Number),
+      authorizationWaitMs: expect.any(Number), assetDurationMs: expect.any(Number),
+      mechanicalCheckDurationMs: desktop.receiptTime! - desktop.startedAt! + mobile.receiptTime! - mobile.startedAt!,
+      firstPassedAt: expect.any(Number) } } })
+  expect(JSON.stringify([f.record.tools, f.record.messages])).not.toContain(f.bytes.toString('base64'))
   expect(await readFile(join(f.root, 'index.html'), 'utf8')).toBe(content.replace('cw-result:artwork', f.data))
   expect(JSON.stringify(f.packets)).not.toContain(f.bytes.toString('base64'))
+})
+
+it('does not complete a missing illustration when no artwork was delivered or saved', async () => {
+  const f = await run([{ name: 'html.create', input: { content: '<img src="cw-result:artwork">', illustration: '云朵' } }],
+    false, false, false, true)
+  expect(f.record.tools[0].result).toMatchObject({ data: { savedPage: null, missing: ['cw-result:artwork'] } })
+  expect(f.generate).not.toHaveBeenCalled()
+  expect(f.record.status).toBe('partial')
+  expect(f.record.remainingGoal?.join(' ')).toContain('cw-result:artwork')
 })
 
 it('waits for one generated image and delivers a standalone page on the next request without polling or sending pixels', async () => {
@@ -142,7 +172,79 @@ it('waits for one generated image and delivers a standalone page on the next req
   expect(f.record.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['image.generate', 'file.write'])
   expect(f.record.tools[0].result).toMatchObject({ kind: 'read', data: { status: 'ready', resources: [{ htmlSource: expect.stringMatching(/^cw-result:/) }] } })
   expect(await readFile(join(f.root, 'index.html'), 'utf8')).toBe(page(f.data))
+  const [image, write, preview] = f.record.tools
+  expect(write.result).toMatchObject({ data: { timing: { firstSaveAt: write.receiptTime,
+    firstPreviewAt: preview.receiptTime, authorizationWaitMs: expect.any(Number), assetDurationMs: expect.any(Number),
+    firstPassedAt: expect.any(Number) }, effectiveDraft: { status: 'verified' } } })
+  const { timing } = (write.result as { data: { timing: { authorizationWaitMs: number; assetDurationMs: number } } }).data
+  expect(timing.authorizationWaitMs + timing.assetDurationMs).toBe(image.receiptTime! - image.startedAt!)
   expect(JSON.stringify([f.packets, f.record.messages, f.record.tools])).not.toContain(f.bytes.toString('base64'))
+})
+
+function delayedApproval(decision: 'steering' | 'stopped' | 'allow'): Approval {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  return (engine, runId, callId) => {
+    vi.setSystemTime(Date.now() + 30_000)
+    if (decision === 'steering') return engine.steer(runId, 'omit-art', '不用生图了')
+    if (decision === 'stopped') return engine.stop(runId)
+    return engine.decide({ runId, callId, decision })
+  }
+}
+
+it.each(['steering', 'stopped'] as const)('R2 B05 counts approval interrupted by %s without charging unstarted artwork', async decision => {
+  const f = await run([{ name: 'html.create', input: { content: '<img src="cw-result:artwork">', illustration: '海岸线' } }],
+    false, false, true, true, delayedApproval(decision))
+  expect(f.approvals).toEqual(['image.generate'])
+  expect(f.imageConnection).not.toHaveBeenCalled()
+  expect(f.generate).not.toHaveBeenCalled()
+  const [parent, artwork] = f.record.tools
+  expect(artwork.result).toMatchObject(decision === 'steering'
+    ? { kind: 'read', data: { status: 'not-started' } } : { kind: 'error', code: 'run-stopped' })
+  expect(parent.result).toMatchObject({ data: { savedPage: null, timing: { authorizationWaitMs: 30_000 } } })
+  expect(parent.result).not.toHaveProperty('data.timing.assetDurationMs')
+})
+
+async function saveWithAsyncImage(finish?: false) {
+  let release!: () => void, jobId!: string
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const f = await runWithImage([
+    [create, search],
+    request => {
+      jobId = JSON.parse(String(request.messages.find(m => m.role === 'tool')?.content)).data.job
+      release()
+      return { name: 'file.read', input: { source: 'jobs', job: jobId, waitMs: 5000 } }
+    },
+    request => {
+      const { snapshot } = JSON.parse(String(request.messages.findLast(m => m.role === 'tool')?.content)).data
+      expect(snapshot).not.toHaveProperty('createdAt')
+      expect(snapshot).not.toHaveProperty('updatedAt')
+      const content = `<!doctype html><html><body><img src="${snapshot.resources[0].htmlSource}" alt="海岸"></body></html>`
+      return { name: 'file.write', input: { path: 'index.html', mode: 'create', content, finish } }
+    },
+  ], pending, false, { approval: delayedApproval('allow'), generationMs: 750, receiptDelayMs: 1200 })
+  expect(f.waitForResult).toBe(false)
+  const [image, , read, write] = f.record.tools
+  expect(image.result).toMatchObject({ data: { job: jobId, status: expect.stringMatching(/^(preparing|running)$/) } })
+  expect(read.result).toMatchObject({ data: { kind: 'image', jobId, status: 'ready', snapshot: { jobId } } })
+  return { ...f, write }
+}
+
+it('R2 B05 attributes the ready jobs snapshot to its asynchronous image approval and generation, excluding receipt delay', async () => {
+  const { write } = await saveWithAsyncImage()
+  expect(write.result).toMatchObject({ data: { timing: { authorizationWaitMs: 30_000, assetDurationMs: 750 } } })
+})
+
+it('R3 B04 keeps asynchronous image and save timing without preview or pass on finish=false followed by a text reply', async () => {
+  const { record, packets, write } = await saveWithAsyncImage(false)
+  expect(packets).toHaveLength(4)
+  expect(write.result).toMatchObject({ data: { timing: {
+    authorizationWaitMs: 30_000, assetDurationMs: 750,
+    firstSaveAt: write.receiptTime, firstSaveLatencyMs: write.receiptTime! - record.createdAt,
+  } } })
+  const { timing } = (write.result as { data: { timing: { firstPreviewAt?: number; firstPassedAt?: number } } }).data
+  expect(timing.firstPreviewAt).toBeUndefined()
+  expect(timing.firstPassedAt).toBeUndefined()
 })
 
 it.each(['placeholder', 'src', 'target'] as const)('embeds a late image by patching the %s of the current page', async mode => {
