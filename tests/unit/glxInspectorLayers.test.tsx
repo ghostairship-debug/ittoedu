@@ -90,6 +90,22 @@ it('translates and rotates a selection around its new center in one edit', async
   expect(b.frame.y).toBeCloseTo(305)
 })
 
+it('shows all four selection edges while typing and applies fractional dimensions in one edit', async () => {
+  const { project, apply } = mount(['a', 'b'])
+  const edges = () => screen.getByRole('group', { name: '选区边界' })
+  expect(edges()).toHaveTextContent(/左 0.*上 30.*右 450.*下 150/)
+  change('选区X', '-')
+  expect(edges()).toHaveTextContent('右 —')
+  change('选区X', '-2.25')
+  change('选区Y', '12')
+  change('选区宽', '225')
+  change('选区高', '60.5')
+  expect(edges()).toHaveTextContent(/左 -2.25.*上 12.*右 222.75.*下 72.5/)
+  await apply('应用选区位置与尺寸')
+  expect(project().canvas.blocks[1].frame).toMatchObject({ x: 122.75, y: 12, w: 100, h: 60.5 })
+  expect(edges()).toHaveTextContent(/右 222.75.*下 72.5/)
+})
+
 it('keeps layer search through a reorder and separates editing visibility from reader visibility', async () => {
   const { project, apply, act } = mount()
   change('搜索图层', 'a.html')
@@ -141,6 +157,24 @@ it('applies page sizing to selected pages, fits cameras, and restores global cov
   expect(project().deck.background?.image).toBe('logo.svg')
   await apply('继承底色')
   expect(project().deck.pages[0].background).toBeUndefined()
+})
+
+it('fits global placements once with the whole deck unless explicitly excluded', async () => {
+  const { project, act, apply } = mount()
+  await act(() => change('所在层', 'front'))
+  fireEvent.click(button('页面'))
+  change('画幅范围', 'all')
+  change('画幅变更方式', 'scale')
+  expect(screen.getByLabelText('同时适配全局层')).toBeChecked()
+  change('画幅宽', '480')
+  change('画幅高', '270')
+  await apply('应用画幅')
+  expect(project().canvas.blocks[0].frame).toMatchObject({ y: 15, w: 100, h: 60 })
+  expect(project().deck.pages.map(p => p.width)).toEqual([480, 480, 480])
+  fireEvent.click(screen.getByLabelText('同时适配全局层'))
+  await apply('恢复默认')
+  expect(project().canvas.blocks[0].frame).toMatchObject({ y: 15, w: 100, h: 60 })
+  expect(project().deck.pages.map(p => p.width)).toEqual([1280, 1280, 1280])
 })
 
 it('retains image presentation and outlet targets on a new reference without surfacing named states for a new page', async () => {

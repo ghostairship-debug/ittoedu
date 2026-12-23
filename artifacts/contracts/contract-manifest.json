@@ -17,37 +17,37 @@
       "name": "glx-v2.deck",
       "file": "glx-v2.deck.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "484b1a0f5d93de2a9ab68bda2a094ef4934d823b0bbef925d0ed9e9cad47c9dc"
+      "sha256": "820557acb86eaf4cc6b6246725cbd01fea7692bf0139b160181ef8d6ef218c1f"
     },
     {
       "name": "glx-v2.canvas",
       "file": "glx-v2.canvas.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "69d7eb10de8a1ec8ff3c989ca6d328d2a9499811986ac6dc1770967648a414c2"
+      "sha256": "1b561b6dbbac1686eb5f3583282aadaee28fc43ac3ecca7ea2d68cecee2b971f"
     },
     {
       "name": "glx-v2.bindings",
       "file": "glx-v2.bindings.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "9a2a1be001304f90245a37b024ddf7766a0022c8a80a2f4344c10945a93c5d04"
+      "sha256": "8a8596daf6c9d2be07afaab3a211c75f9ce296a48eaf841894bb5a202f5d8c5d"
     },
     {
       "name": "project.edit",
       "file": "project.edit.schema.json",
       "sourceOfTruth": "src/core/v2/projectEdit.ts",
-      "sha256": "1e8b149eb19ceaa7d432f31269945df76a9549652365e85215ea562271100206"
+      "sha256": "08e48aeb1b9fce5ce6b4ce791ff49253047458d6ec8bee5ecb57da85887479b5"
     },
     {
       "name": "desktop.glx-delivery",
       "file": "desktop.glx-delivery.schema.json",
       "sourceOfTruth": "src/shared/workbench/glxDelivery.ts",
-      "sha256": "be854651c32773d5b21c7d93a9b131297f020faeabc5a71522c370a217611106"
+      "sha256": "86d35c81ddefba3f8d5a4958f06fa69ccc66872d72a43fb791da3d5de8e6fedd"
     },
     {
       "name": "execution.document-reference",
       "file": "execution.document-reference.schema.json",
       "sourceOfTruth": "src/shared/workbench/executionDesktop.ts",
-      "sha256": "2a2a132d32a0d313a07f628fa58909a40eb6ce494323e9f999bb62e1a75a5bfb"
+      "sha256": "31ea85a1094d3979b041442315a33f3c33ec7523a2bb61638d2bebd6457ebdfa"
     },
     {
       "name": "execution.permission-mode",
@@ -149,7 +149,7 @@
       "name": "document.export",
       "file": "document.export.schema.json",
       "sourceOfTruth": "src/core/tools/DocumentDeliveryTools.ts",
-      "sha256": "8b16e075677d96bf513f449d9aa8ce021791e865c8a8d0d5610305ac6f806640"
+      "sha256": "6eb4022c2c45152fb67e5416f47f8a7cf49aee73c2b5f9b0165f16c4d4b2151a"
     }
   ]
 }

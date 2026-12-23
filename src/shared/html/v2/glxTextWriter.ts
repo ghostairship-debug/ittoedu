@@ -16,19 +16,24 @@ function linkedScripts(path: string, html: string, files: Files) {
 // Observe the actual receiver, including a destructuring destination or a
 // dynamic key. Keep the assignment itself and its evaluation order intact.
 // A write to another object (or a branch never taken) cannot veto this row.
-function observeMutations(source: string, kind: 'html' | 'module', keys: Set<string>) {
+export function observeMutations(source: string, kind: 'html' | 'module', keys: Set<string>, bridge = '__glxTextWriter') {
   const ast = syntax(scripts(source, kind).inputs)
   const boundaries = new Set(ast.nodes.filter(n => n.type === 'ExpressionStatement' &&
     ['Program', 'BlockStatement', 'SwitchCase', 'StaticBlock'].includes(ast.parent(n)?.type ?? ''))
     .map(n => ast.script(n).offset + n.start))
   const insertions: { at: number; text: string }[] = []
+  const trackArrays = bridge === '__guolingText' && [...keys].some(key => /^\d+$/.test(key))
   function observe(object: AnyNode | undefined, key?: string | null) {
     if (!object || object.type === 'Super' || object.type === 'SpreadElement' || object.type === 'ObjectExpression' ||
         (key && !keys.has(key)) || ast.script(object).attribute || ast.bindingAt(object, 'globalThis') !== undefined) return
+    // Wrapping a prefix of a?.items.push(...) would terminate the chain
+    // before .push. An explicit ChainExpression already ends that chain.
+    for (let n: AnyNode = object; n.type === 'MemberExpression' || n.type === 'CallExpression';
+      n = n.type === 'MemberExpression' ? n.object : n.callee) if (n.optional) return
     const offset = ast.script(object).offset
     // A nested non-editor reader may load the same script without the bridge.
     const prefix = boundaries.has(offset + object.start) ? ';' : ''
-    insertions.push({ at: offset + object.start, text: prefix + '(globalThis.__glxTextWriter?.touch??(o=>o))((' },
+    insertions.push({ at: offset + object.start, text: prefix + '(globalThis.' + bridge + '?.touch??(o=>o))((' },
       { at: offset + object.end, text: '),' + JSON.stringify(key ?? null) + ')' })
   }
   function target(node: AnyNode | null) {
@@ -44,6 +49,9 @@ function observeMutations(source: string, kind: 'html' | 'module', keys: Set<str
       target(node.left)
     if (node.type === 'UpdateExpression' || (node.type === 'UnaryExpression' && node.operator === 'delete'))
       target(node.argument)
+    if (trackArrays && node.type === 'CallExpression' && node.callee.type === 'MemberExpression' &&
+        ['sort', 'reverse', 'shift', 'unshift', 'splice', 'copyWithin', 'fill', 'pop', 'push']
+          .includes(property(node.callee.property, node.callee.computed) ?? '')) observe(node.callee.object)
     if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression' ||
         node.callee.object.type !== 'Identifier' || !['Object', 'Reflect'].includes(node.callee.object.name)) continue
     const method = property(node.callee.property, node.callee.computed)

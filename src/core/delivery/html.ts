@@ -123,6 +123,7 @@ type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css' }
 export class ReaderSources {
   private readonly resolve
   readonly externalHosts = new Set<string>()
+  readonly diagnostics: string[] = []
 
   noteExternal(ref: string) {
     if (!/^(?:https?:)?\/\//i.test(ref)) return
@@ -304,11 +305,22 @@ export const srcdocFragmentClick = `event => {
 /** Preserve authored markup, script order, classic script globals and inert
  * script types. Rebuilding the document through a DOM would add an HTML shell. */
 export async function compileHtml(html: string, owner = '', sources?: ReaderSources, setup = '',
-  srcdocChain?: string[], childSetup = ''): Promise<string> {
+  srcdocChain?: string[], childSetup = '', diagnostics = sources?.diagnostics): Promise<string> {
   const ancestors = srcdocChain ?? [owner]
   if (/cw-html-(?:authoring-|frame-bootstrap)|--flow-bilateral|cw-paragraph-image-layout|__cwPageTextOverrides/.test(html)) {
-    const { refreshHtmlAuthoringConsumer } = await import('../../shared/html/htmlAuthoringRecords.js')
+    const { refreshHtmlAuthoringConsumer, analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID } =
+      await import('../../shared/html/htmlAuthoringRecords.js')
     html = refreshHtmlAuthoringConsumer(html)
+    // Only the reader copy omits unresolved editor data. Keep the original
+    // intact and tell the author which material didn't reach the reader.
+    if (html.includes(HTML_AUTHORING_DATA_ID)) {
+      const analysis = analyzeHtmlAuthoringRecords(html), block = analysis.legacyData()
+      if (block) {
+        const count = Object.keys(analysis.authoringRecords).length
+        diagnostics?.push((owner ? owner + ' ' : '网页') + '有 ' + count + ' 处旧手改仅保留在原稿中，读者页面未显示。')
+        html = html.slice(0, block.start) + html.slice(block.end)
+      }
+    }
   }
   if (sources?.markTextOrigins && /\.html?$/i.test(owner)) html = sources.markTextOrigins(html)
   html = renderReaderMath(html)
@@ -381,7 +393,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         const lowered = await lowerClassicSource(body, true, !sources?.markTextOrigins)
         if (lowered !== body) replacement = a.name + '="' + escapeHtml(lowered).replaceAll('\r', '&#13;') + '"'
       } else if (a.name === 'srcdoc' && a.decodedValue) {
-        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors)) + '"'
+        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors, '', diagnostics)) + '"'
       } else if (name === 'iframe' && a.name === 'src' && attributes.some(item => item.name === 'srcdoc')) {
         replacement = ''
       } else if (sources && ref && a.name === 'srcset' && (name === 'source' || name === 'img')) {
@@ -419,7 +431,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {
           const path = sources.path(owner, ref)
           if (ancestors.includes(path)) throw new Error('嵌套网页循环引用 ' + path)
-          const nested = await compileHtml(sources.text(path), path, sources, '', [...ancestors, path])
+          const nested = await compileHtml(sources.text(path), path, sources, '', [...ancestors, path], '', diagnostics)
           replacement = 'srcdoc="' + escapeHtml(nested) + '"'
         } else if (a.name === 'poster' || a.name === 'src' && ['img', 'source', 'audio', 'video', 'track'].includes(name!) ||
           name === 'image' && (a.name === 'href' || a.name === 'xlink:href')) {

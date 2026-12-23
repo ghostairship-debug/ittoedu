@@ -4,7 +4,7 @@ import { blockOnPage, blocksForPage, canAnchorPlacement, type ProjectData } from
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { bounds, changes, rotate, scaled } from './glxSurfaceGeometry'
 import { NumberInput, RectFields } from './GlxInspectorFields'
-import { readNumber, readRect, type InspectorForms } from './useGlxInspectorDrafts'
+import { decimal, readNumber, readRect, type InspectorForms } from './useGlxInspectorDrafts'
 
 type Block = ProjectData['canvas']['blocks'][number]
 type Operations = ProjectEditInput['operations']
@@ -21,12 +21,25 @@ function common<T>(items: T[]): T | undefined {
   return items.every(item => item === items[0]) ? items[0] : undefined
 }
 
+function SelectionEdges({ rect, draft }: { rect: ReturnType<typeof bounds>; draft?: FormData }) {
+  const value = (key: keyof typeof rect) => {
+    const text = String(draft?.get(key) ?? rect[key]).trim()
+    return decimal.test(text) ? Number(text) : NaN
+  }
+  const x = value('x'), y = value('y')
+  return <div className="glx-inspector__edges" role="group" aria-label="选区边界">
+    {[x, y, x + value('w'), y + value('h')].map((n, i) =>
+      <small key={i}>{'左上右下'[i]} {Number.isFinite(n) ? Number(n.toFixed(6)) : '—'}</small>)}
+  </div>
+}
+
 export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPages, readOnly, onDemonstrate }: Props) {
   const [reset, clear] = useState(0)
   const { drafts, bindForm, put, commit } = forms
   const items = chosen.filter(b => !b.locked && !b.hidden)
   const single = chosen.length === 1 ? chosen[0] : undefined
   const hasMany = chosen.length > 1
+  const rect = hasMany && items.length ? bounds(items) : undefined
   const selection = chosen.map(b => b.id).sort()
   const groupKey = JSON.stringify([pageId, selection])
   const style = 'appearance:' + groupKey
@@ -99,9 +112,10 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
       {single?.adjusted && onDemonstrate && <button type="button" className="glx-demonstrate" onClick={() => onDemonstrate(single.id)}>
         用这次调整作示范</button>}
       <form key={style + stamp} {...edit()}>
-        {hasMany && <>
+        {rect && <>
           {actions(style, '选区位置与尺寸')}
-          <RectFields label="选区" rect={bounds(items)} draft={styleData} />
+          <RectFields label="选区" rect={rect} draft={styleData} />
+          <SelectionEdges rect={rect} draft={styleData} />
         </>}
         {actions(style, '旋转与不透明度', !hasMany)}
         <div className="glx-inspector__actions">
@@ -122,13 +136,16 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
       {items.every(b => /\.html?$/i.test(b.path)) && <label className="glx-setting">网页缩放
         <select aria-label="网页缩放" value={fit ?? ''} onChange={event => {
           const mode = event.currentTarget.value === 'scale' ? 'scale' : 'reflow'
-          void commit(items.map(b => ({ op: 'block.update', blockId: b.id,
+          void commit(items.filter(b => (b.fit ?? 'reflow') !== mode).map(b => ({ op: 'block.update', blockId: b.id,
             patch: mode === 'scale' ? { fit: mode, sourceWidth: b.frame.w, sourceHeight: b.frame.h }
               : { fit: mode, sourceWidth: null, sourceHeight: null } })))
         }}>
           {fit === undefined && <option value="" disabled>混合</option>}
           <option value="reflow">适应宽度重排</option><option value="scale">整体缩放</option>
         </select></label>}
+      {single && /\.html?$/i.test(single.path) && <small>{fit === 'scale'
+        ? `布局视口 ${single.sourceWidth ?? single.frame.w} × ${single.sourceHeight ?? single.frame.h}。选择重排可按外框宽度重新排版。`
+        : '拖动缩放手柄可改变排版，按住 Shift 缩放可保留当前排版。'}</small>}
       {(anchors.length > 0 || items.some(b => b.anchorId)) && <label className="glx-setting">跟随框
         <select aria-label="跟随框" value={anchor === undefined ? '' : 'id:' + anchor} onChange={event => {
           const id = event.currentTarget.value.slice(3)

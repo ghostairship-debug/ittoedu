@@ -1,7 +1,7 @@
 import { nanoid } from 'nanoid'
 import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { externalTextField, listFieldsAt, programSourceAt, type EditorHit, type Field } from './glxSourceEditing'
+import { externalTextField, listFieldsAt, observedField, programSourceAt, type EditorHit, type Field } from './glxSourceEditing'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
@@ -33,8 +33,8 @@ export function bindingAtPoint(project: ProjectData, path: string, hit: EditorHi
   const target = direct ?? (related.length === 1 ? related[0] : undefined)
   if (target) return { targetPath: path, targetField: target.to.field }
   const html = project.files[path]
-  if (typeof html === 'string' && hit.text && (hit.list || hit.programWrite || hit.jsxSite)) {
-    const local = !hit.programWrite && !hit.jsxSite && listFieldsAt(html, hit)?.text
+  if (typeof html === 'string' && hit.text && (hit.observedText || hit.list || hit.programWrite || hit.jsxSite)) {
+    const local = hit.observedText ? observedField(html, hit) : !hit.programWrite && !hit.jsxSite && listFieldsAt(html, hit)?.text
     const actual = local ? undefined : externalTextField(path, html, project.files, hit)
     if (actual?.issue) return
     const point = actual?.field ? { path: actual.path, ...actual.field }
@@ -62,7 +62,7 @@ export function connectedReading(project: ProjectData, path: string, hit: Editor
     const leaf = hit.path.at(-1)
     // A cross-file seed can only come from the exact span match above.
     const own = leaf?.id === link.to.field || link.to.path !== path ||
-      !!(hit.list || hit.programWrite || hit.jsxSite) && link.to.field.startsWith('记录 · ')
+      !!(hit.observedText || hit.list || hit.programWrite || hit.jsxSite) && link.to.field.startsWith('记录 · ')
     return { seed, label: (link.from.sheet ?? link.from.path) + '!' + link.from.field,
       redirect: own && !!hit.text && String(actual.current).trim() === hit.text.trim() }
   } catch { return }

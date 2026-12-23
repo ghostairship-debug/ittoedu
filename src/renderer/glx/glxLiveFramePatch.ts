@@ -6,6 +6,7 @@ import { usesToc } from '../../core/v2/chapterOperations'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { pathKey } from '../../core/v2/projectPaths'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { observedTextPatch } from '../../shared/html/observedText'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { FramePatch, FrameProse, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
@@ -74,11 +75,11 @@ function imageValue(value: string | undefined, name: string, project: ProjectDat
   return valid ? result : undefined
 }
 
-function textParts(nodes: Tree.ChildNode[]) {
+function textParts(nodes: Tree.ChildNode[], span: 'span' | 'tspan') {
   const parts: FrameText[] = []
   for (const node of nodes) {
     if ('value' in node) parts.push({ text: node.value })
-    else if ('tagName' in node && node.tagName === 'span' && node.attrs.length === 1 &&
+    else if ('tagName' in node && node.tagName === span && node.attrs.length === 1 &&
         node.attrs[0].name === 'style' && node.childNodes.length === 1 && 'value' in node.childNodes[0] &&
         !/url\s*\(/i.test(node.attrs[0].value)) {
       parts.push({ text: node.childNodes[0].value, style: node.attrs[0].value })
@@ -152,7 +153,8 @@ export function framePatches(before: string, after: string, project: ProjectData
       while (child < Math.min(end, right) && raw(old[end - 1], before) === raw(next[right - 1], after)) { end--; right-- }
       const removed = old.slice(child, end), added = next.slice(child, right)
       if (structural) {
-        const from = textParts(removed), to = textParts(added)
+        const span = 'namespaceURI' in a && a.namespaceURI === 'http://www.w3.org/2000/svg' ? 'tspan' : 'span'
+        const from = textParts(removed, span), to = textParts(added, span)
         if (from && to && [from, to].some(parts => parts.length === 1 && parts[0].style === undefined) &&
             [...from, ...to].filter(n => n.style !== undefined).length === 1) {
           changes.push({ kind: 'format', path, child, from, to })
@@ -211,5 +213,9 @@ export function framePatches(before: string, after: string, project: ProjectData
     }
     return true
   }
-  return walk(parseHtmlSourceDocument(before), parseHtmlSourceDocument(after), []) ? changes : undefined
+  if (walk(parseHtmlSourceDocument(before), parseHtmlSourceDocument(after), [])) return changes
+  // Only a single proven literal change can be synchronized into a running
+  // record. The frame receives ordinals and text, never the program itself.
+  const patch = observedTextPatch(before, after)
+  if (patch) return [{ kind: 'record', ...patch }]
 }

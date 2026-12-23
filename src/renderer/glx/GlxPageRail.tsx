@@ -6,7 +6,7 @@ import {
 import { chapterMembers, chapterOperations, usesToc, type ChapterAction } from '../../core/v2/chapterOperations'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { duplicatePages, movePages, removalImpact, type Page, type RailEdit } from './glxPageOperations'
-import { DeletePages, PageDetails, type PageLocator } from './GlxRailActions'
+import { DeletePages, PageDetails, ProgramPages, type PageLocator } from './GlxRailActions'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
 import './GlxPageRail.css'
 
@@ -243,6 +243,7 @@ export function GlxPageRail(props: Props) {
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
   const commands = { ...props, page, ids, close, run }
+  const source = project.files[page.path]
   const states = project.canvas.states.filter(s => s.pageId === page.id)
   const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
     <span>缩略图</span><select aria-label="缩略图代表画面" disabled={readOnly}
@@ -259,7 +260,7 @@ export function GlxPageRail(props: Props) {
       {states.map(s => <option key={s.id} value={'state/' + s.id}>{s.name}</option>)}
     </select>
   </div>
-  const settings = <div className="glx-rail-line">
+  const settings = <><div className="glx-rail-line">
     <span>章节</span><select aria-label="所属章节" title="批量归章" disabled={readOnly} value={multiple ? 'batch' : selected?.[0] ?? ''}
       onChange={event => assignChapter(event.target.value)}>
       {multiple && <option value="batch" disabled>批量归章</option>}
@@ -278,11 +279,18 @@ export function GlxPageRail(props: Props) {
       {pages.map((p, i) => <option key={p.id} value={p.id} disabled={p.id === page.id}>{i + 1} · {p.title}</option>)}
     </select>
     {action(CornerDownRight, '跳至固定页', () => select(page.nextPageId!), !page.nextPageId)}
+  </div>
+  <div className="glx-rail-line glx-reader-options">
     <label title="读者目录"><input type="checkbox" aria-label="读者目录" disabled={readOnly} checked={usesToc(deck)} onChange={event => {
       const showToc = event.target.checked
       void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, showToc }]))
-    }} />目录</label>
-  </div>
+    }} />读者目录</label>
+    {pages.length > 1 && <label title="为读者显示上一页、下一页和已设的固定跳转">
+      <input type="checkbox" disabled={readOnly} checked={deck.navigation !== 'authored'} onChange={event => {
+        const navigation = event.target.checked ? 'linear' : 'authored'
+        void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, navigation }]))
+      }} />读者翻页</label>}
+  </div></>
   return <fieldset className="glx-page-rail" data-view={view} aria-label="页面管理" disabled={busy} aria-busy={busy}
     onKeyDown={e => {
       if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
@@ -326,6 +334,10 @@ export function GlxPageRail(props: Props) {
         </div>
         {expanded && settings}
       </div>
+      {!multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
+        <ProgramPages key={page.id} strip source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
+          copies={[...pages, ...project.canvas.blocks].filter(item => item.path === page.path).length}
+          onInnerPage={props.onInnerPage && (target => { switchView('strip'); props.onInnerPage?.(target) })} />}
     </>}
     {chapterMenu}
     {editing?.kind === 'page' && <div className="glx-rail-pop">

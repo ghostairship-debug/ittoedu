@@ -325,6 +325,8 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     open: path => invoke(IPC_CHANNELS.documents, { type: 'open', path }),
     read: documentId => invoke(IPC_CHANNELS.documents, { type: 'read', documentId }),
     readHead: documentId => invoke(IPC_CHANNELS.documents, { type: 'read-head', documentId }),
+    readOriginalHtml: (documentId, epoch, revision, path) => invoke(IPC_CHANNELS.documents,
+      { type: 'read-original-html', documentId, epoch, revision, path }),
     readAuthoringDrafts: documentId => invoke(IPC_CHANNELS.documents, { type: 'read-authoring-drafts', documentId }),
     writeAuthoringDrafts: (documentId, drafts, epoch) => invoke(IPC_CHANNELS.documents, { type: 'write-authoring-drafts', documentId, drafts, ...(epoch ? { epoch } : {}) }),
     claimAuthoringDrafts: (documentId, epoch, records) => invoke(IPC_CHANNELS.documents, { type: 'claim-authoring-drafts', documentId, epoch, records }),

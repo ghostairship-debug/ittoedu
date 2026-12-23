@@ -94,6 +94,8 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open'), path: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('read'), documentId: id }).strict(),
   z.object({ type: z.literal('read-head'), documentId: id }).strict(),
+  z.strictObject({ type: z.literal('read-original-html'), documentId: id, epoch: id, revision: z.number().int().nonnegative(),
+    path: z.string().min(1).optional() }),
   z.object({ type: z.literal('reveal'), documentId: id }).strict(),
   z.object({ type: z.literal('rename'), documentId: id, epoch: id, name: z.string().trim().min(1).max(200).refine(value => !/[\\/:*?"<>|]/.test(value) && value !== '.' && value !== '..') }).strict(),
   z.object({ type: z.literal('read-authoring-drafts'), documentId: id }).strict(),
@@ -128,6 +130,7 @@ export interface DocumentHostAPI {
   open(path: string): Promise<DocumentSnapshot>
   read(documentId: string): Promise<DocumentSnapshot>
   readHead?(documentId: string): Promise<DocumentSnapshotHead>
+  readOriginalHtml?(documentId: string, epoch: string, revision: number, path?: string): Promise<string | undefined>
   rename?(documentId: string, epoch: string, name: string): Promise<DocumentSnapshot>
   reveal?(documentId: string): Promise<void>
   readAuthoringDrafts(documentId: string): Promise<AuthoringDraftRecovery | null>

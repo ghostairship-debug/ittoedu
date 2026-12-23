@@ -3,6 +3,7 @@ import { documentWrites, type AuthorScenePart } from './v2/documentWrites'
 import { analyzeRouteSyntax } from './programRoutes'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 import { writeProgramValue } from './programDataRows'
+import { observedTextField, type ObservedText } from './observedText'
 import { scanHtmlSource } from './htmlSourceScanner'
 import { editProgramStructure } from './programStructure'
 import { applyDirectEdit, mapDirectEdit } from './v2/directEditFacade'
@@ -186,6 +187,7 @@ export function routeTextBindings(html: string, module?: string) {
 /** A rendered string alone cannot locate program data. Resolve the real DOM
  * destination and the indexed read first, then disambiguate its records. */
 type ProgramHit = {
+  observedText?: ObservedText
   domPath: readonly { name: string; index: number }[]
   rawText?: string
   scriptCreated?: boolean
@@ -261,6 +263,16 @@ export function programTextLookup(html: string, modules: readonly Script[], purp
 }
 
 export function programTextField(html: string, modules: readonly Script[], report: ProgramHit, choices?: ProgramTextChoice[]) {
+  if (report.observedText) {
+    // A live writer supersedes path-based guesses, including when it became
+    // ambiguous or was invalidated by the program after rendering.
+    if (report.rawText === undefined) return
+    const observed = observedTextField(html, report.observedText, report.rawText)
+    if (!observed) return
+    const range = { from: observed.from, to: observed.to }
+    return { file: { path: '', text: html }, id: String(report.observedText.writer), key: '本处文字',
+      value: observed.value, range, context: [range], identity: undefined, literal: undefined, observed }
+  }
   const field = programTextLookup(html, modules)(report, choices)
   // A direct writer with ambiguous ownership cannot fall through to an
   // unrelated template. Only the live preview supplies scriptCreated.
@@ -290,6 +302,7 @@ export type ProgramTextHit = NonNullable<ReturnType<typeof programTextField>>
 
 /** A double click and an ordinary reply edit the same scalar, including its type. */
 export function replaceProgramText(hit: ProgramTextHit, value: string) {
+  if ('observed' in hit && hit.observed) return hit.observed.replace(value)
   if ('template' in hit && hit.template) {
     const edit = applyDirectEdit(hit.file.text, hit.template, value)
     if (edit.status === 'applied' && edit.start === hit.range.from && edit.end === hit.range.to) return edit.source

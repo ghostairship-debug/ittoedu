@@ -65,6 +65,12 @@ function rowStyle(row:Row, left:number, previous?:Row) {
   const gap = previous ? Math.max(0,row.y-previous.y-previous.height) : 0
   return declarations({font:row.font,color:row.color,'text-align':row.textAlign, 'background-color':row.background,
     'line-height':row.lineHeight+'px','letter-spacing':row.letterSpacing,
+    ...(row.writingMode && { 'writing-mode':row.writingMode }),
+    ...(row.emphasis && { 'text-emphasis-style':row.emphasis }),
+    ...(row.emphasisPosition && { 'text-emphasis-position':row.emphasisPosition }),
+    ...(row.alignContent && { 'align-content':row.alignContent }),
+    ...(row.writingMode?.startsWith('vertical') || row.alignContent && row.alignContent !== 'normal'
+      ? { 'min-height':row.height+'px', ...(row.writingMode?.startsWith('vertical') && { height:row.height+'px' }) } : {}),
     'margin-left':(row.x-left)+'px','margin-top':gap+'px',width:row.width+'px'})
 }
 
@@ -80,7 +86,7 @@ function locate(doc:Tree.Document, path:EditorHit['path']) {
 
 export function passageAt(source:string,hit:EditorHit,context?:TextContext) {
   const observation = hit.passage
-  if (!observation || hit.programWrite || hit.jsxSite || hit.origin) return
+  if (!observation || hit.staticRun === false || hit.observedText || hit.programWrite || hit.jsxSite || hit.origin) return
   let {rows,active} = observation
   const {offset,ordinal} = observation
   const selected = rows[active]

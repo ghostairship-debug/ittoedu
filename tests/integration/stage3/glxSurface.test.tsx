@@ -80,6 +80,47 @@ async function openSurface(session: ProjectEditSession, browser: Awaited<ReturnT
   return { page, ready, button, drag, block, selected, current, errors, view }
 }
 
+it('嵌套组合后逐层选择，解散外层仍能单独移动第一组', async () => {
+  const pages = [{ id: 'one', path: 'index.html', title: '分层组合', width: 840, height: 400 }]
+  const session = new ProjectEditSession({
+    manifest: { schemaVersion: 2, projectId: 'groups', title: '分层组合', entry: 'index.html' },
+    deck: { pages, toc: buildToc(pages) }, bindings: { links: [] },
+    canvas: {
+      blocks: ['a', 'b', 'c'].map((id, i) => ({ id, path: 'card.html', pageId: 'one',
+        frame: { x: 40 + i * 180, y: 120, w: 120, h: 80, z: i } })),
+      cameras: [], states: [],
+    },
+    files: { 'index.html': '<p>底图</p>', 'card.html': '<p>卡片</p>' },
+  })
+  const browser = await launchTestChromium()
+  try {
+    const { page, ready, button, drag, selected } = await openSurface(session, browser)
+    await drag(40, 90, 340, 190)
+    expect(await selected()).toEqual(['a', 'b'])
+    await button('组合').click()
+    await ready(1)
+    await page.keyboard.down('Shift')
+    await page.mouse.click(484, 184)
+    await page.keyboard.up('Shift')
+    await button('组合').click()
+    await ready(2)
+    await page.mouse.click(124, 184)
+    expect(await selected()).toEqual(['a'])
+    await page.keyboard.press('Escape')
+    expect(await selected()).toEqual(['a', 'b'])
+    await page.keyboard.press('Escape')
+    expect(await selected()).toEqual(['a', 'b', 'c'])
+    await button('取消组合').click()
+    await ready(3)
+    await page.mouse.click(124, 184)
+    await page.keyboard.press('Escape')
+    expect(await selected()).toEqual(['a', 'b'])
+    await page.keyboard.press('ArrowRight')
+    await ready(4)
+    expect(session.snapshot().canvas.blocks.map(b => b.frame.x)).toEqual([41, 221, 400])
+  } finally { await browser.close() }
+})
+
 it('edits grouped geometry in one transaction and runs real iframe controls at the new position', async () => {
   const pages = [
     { id: 'one', path: 'index.html', title: '对齐与拖动', width: 840, height: 400 },

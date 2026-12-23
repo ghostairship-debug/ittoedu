@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { readGlxModel } from '../../core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import type { ProjectData } from '../../core/v2/guolingProject'
+import { groupPath } from '../../core/v2/placementGroups'
 import { sequenceSourceEditRanges } from '../../shared/document/sourceMerge'
 import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { designChanges } from '../../shared/workbench/workspaceDesignDiff'
@@ -105,7 +106,7 @@ function compareStructure(a: ProjectData, b: ProjectData, record: RecordChange) 
     record(label, '使用原件', old.path, block.path)
     record(label, '位置或尺寸', position(old), position(block))
     record(label, '共享方式', old.shared ? '共享' : '独立', block.shared ? '共享' : '独立')
-    record(label, '分组', old.groupId ?? '—', block.groupId ?? '—')
+    record(label, '分组', groupPath(old).join(' / ') || '—', groupPath(block).join(' / ') || '—')
     record(label, '字幕', old.captions ?? '—', block.captions ?? '—')
   })
   type From = ProjectData['bindings']['links'][number]['from']

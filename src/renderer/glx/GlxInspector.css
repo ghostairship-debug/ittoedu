@@ -107,6 +107,7 @@
 .glx-inspector__rect { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .glx-inspector__rect label { min-width: 0; color: var(--text-secondary); font-size: 11px; }
 .glx-inspector__rect input { margin-top: 3px; }
+.glx-inspector__edges { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 3px; overflow-wrap: anywhere; }
 .glx-inspector__actions button { background: var(--surface-muted); color: var(--text-primary); min-height: 28px; }
 .glx-inspector__actions button[type="submit"] { background: var(--accent-soft); color: var(--green-deep); }
 .glx-inspector__list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 146px; overflow: auto; scrollbar-width: thin; }
@@ -167,6 +168,10 @@
 .glx-inspector .glx-layer-search input[type=search] { flex: 1; padding-left: 24px; }
 .glx-inspector .glx-layer-search select { width: 76px; font-size: 11px; padding-inline: 4px; }
 .glx-layer-tree { max-height: clamp(140px, 24vh, 270px); min-width: 0; overflow: auto; scrollbar-width: thin; }
+.glx-page-objects summary { color: var(--green-deep); font-weight: 500; }
+.glx-page-objects .glx-layer-tree button { display: flex; width: 100%; justify-content: start; gap: 8px; }
+.glx-page-objects .glx-layer-tree small { flex: none; color: var(--text-secondary); }
+.glx-page-objects .glx-layer-tree span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .glx-layer-tree > div > small { display: block; margin: 3px 0; }
 .glx-layer { gap: 0; padding-block: 1px; }
 .glx-layer[draggable=true] { cursor: grab; }

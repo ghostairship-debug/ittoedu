@@ -1,0 +1,78 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
+import { domAuthoringFactorySource, type createDomAuthoring } from '../../../src/shared/html/preview/authoringDom'
+import { patchHtmlAuthoringRecords } from '../../../src/shared/html/htmlAuthoringRecords'
+import { LocalAuthorTransformGesture } from '../../../src/shared/html/authorTransform'
+import { glxEditorBridgeScript } from '../../../src/shared/html/v2/glxEditorBridge'
+import { editorHit, moveHits } from '../../../src/renderer/glx/glxSourceEditing'
+
+// Keep the two labels and button hit area of the floor plan together.
+const source = `<!doctype html><style>
+  .map { position: relative; width: 575px; height: 200px }
+  .desk { position:absolute; right:11%; top:20px }
+  @media(max-width:720px) { .desk { right:40% } }
+  .desk > * { position: static; display: block }
+  @keyframes pulse { to { opacity: .8 } }
+</style><div class="map" aria-label="Hall">
+  <button class="zone desk" data-slot="2" aria-label="Desk"
+    style="display:flex;transform:rotate(3deg);animation:pulse 2s infinite">
+    <b id="ta">Desk</b><small id="taW">42 cm</small><span></span>
+  </button>
+</div>`
+
+it('moves a percentage-anchored control proportionally in HTML and GLX while its pixel axis remains fixed', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(source)
+    const { key, record, geometry } = await page.evaluate(factory => {
+      const create = new Function('return ' + factory)() as typeof createDomAuthoring
+      const author = create(document.body, { records: () => ({}) })
+      try {
+        const item = author.describe(document.querySelector('#ta')!.firstChild!)!
+        return { key: item.authorKey, record: item.record, geometry: author.geometry(item.node)! }
+      } finally { author.dispose() }
+    }, domAuthoringFactorySource())
+    const basis = geometry.textBlock ?? geometry.control!
+    expect(basis.width).toBe(575)
+    expect(basis.height).toBeUndefined()
+    const gesture = new LocalAuthorTransformGesture({ kind: record.kind, mode: 'drag', geometry,
+      rootToSurface: [1, 0, 0, 1, 0, 0], surfaceToPointer: [1, 0, 0, 1, 0, 0], pointer: { x: 0, y: 0 } })
+    const moved = gesture.update({ x: -10, y: 5 }).geometry
+    const html = patchHtmlAuthoringRecords(source, { [key]: { ...record, overrides: { geometry: moved } } }, { drag: { key, basis } })
+    await page.addScriptTag({ content: glxEditorBridgeScript(source) })
+    const hit = editorHit.parse(await page.evaluate(() => new Promise(resolve => {
+      const rect = document.querySelector('#ta')!.getBoundingClientRect()
+      window.addEventListener('message', function receive({ data }) {
+        if (data?.request === 1 && data.type !== 'glx.edit.activate') {
+          window.removeEventListener('message', receive)
+          resolve(data)
+        }
+      })
+      window.postMessage({ type: 'glx.edit.activate', request: 1,
+        x: (rect.x + rect.width / 2) / innerWidth, y: (rect.y + rect.height / 2) / innerHeight }, '*')
+    })))
+    expect(hit.basis).toMatchObject({ width: 575, insets: { right: '11%' } })
+    const glx = moveHits(source, [hit], -10, 5)
+    const positions = async (markup: string) => {
+      await page.setContent(markup)
+      return page.evaluate(() => [575, 1150].map(width => {
+        document.querySelector<HTMLElement>('.map')!.style.width = width + 'px'
+        const target = document.querySelector('button')!
+        const { x, y } = target.getBoundingClientRect()
+        return { x, y, transform: target.style.transform, animation: target.getAnimations().length }
+      }))
+    }
+    const before = await positions(source)
+    for (const edited of [html, glx]) {
+      const after = await positions(edited)
+      after.forEach(({ x, y, transform, animation }, i) => {
+        expect(x - before[i]!.x).toBeCloseTo(i ? -20 : -10, 1)
+        expect(y - before[i]!.y).toBeCloseTo(5, 1)
+        expect(transform).toBe('rotate(3deg)')
+        expect(animation).toBe(1)
+      })
+    }
+  } finally { await browser.close() }
+})

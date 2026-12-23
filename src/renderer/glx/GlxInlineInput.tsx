@@ -1,18 +1,20 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, PanelsTopLeft, X } from 'lucide-react'
 import type { TextRun, TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { flowRichTextSegments } from '../../shared/flowRichTextSegments'
 import { applyTextRunEdits, applyTextRunStyle, captureTextRunInputEdit, planTextRunRemap, type TextRunInputCapture } from '../../shared/textRuns'
-import { QuickBarButton, QuickBarLabel, QuickBarSeparator } from '../editing/quickbar/SelectionQuickBar'
+import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../editing/quickbar/SelectionQuickBar'
 import { TextFormatControls, type TextFormatState } from '../editing/quickbar/TextFormatControls'
 import type { EditorHit, Field } from './glxSourceEditing'
 import { GlxInlineBar } from './GlxInlineBar'
-import { inlineCss, inlineFormatTarget } from './glxInlineFormat'
+import { inlineBoxPath, inlineCss, inlineFormatTarget } from './glxInlineFormat'
+import { GlxTextBoxPanel } from './GlxArticleLayout'
 import type { InlinePlacement } from './glxInlineTarget'
 
 export type InlineDraft = {
   placement: InlinePlacement; hit: EditorHit; field: Field; baseSource?: string
   program?: { path: string; record?: string; key?: string }
+  boxStyle?: Record<string, string>
   value: string; runs: TextRun[]; composing: boolean; blurred?: boolean; formatIssue?: string
 }
 
@@ -58,11 +60,14 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   const format = useMemo(() => draft.program ? undefined : inlineFormatTarget(placement.source, hit, field), [draft])
   const line = run?.lineHeight || rect.height || 20
   const height = Math.max(line, rect.height)
-  const style = detached ? undefined : {
+  const style: CSSProperties | undefined = detached ? undefined : {
     left: placement.left + rect.x, top: placement.top + rect.y - (height - rect.height) / 2,
     width: Math.max(rect.width + 3, 24), minHeight: height + 1,
     font: run?.font, color: run?.color, backgroundColor: run?.background === 'transparent' ? undefined : run?.background,
     letterSpacing: run?.letterSpacing, lineHeight: line + 'px',
+    writingMode: run?.writingMode as CSSProperties['writingMode'], textEmphasisStyle: run?.emphasis,
+    textEmphasisPosition: run?.emphasisPosition,
+    ...(run?.writingMode?.startsWith('vertical') && { height: height + 2, width: 'auto', minWidth: rect.width + 2 }),
   }
   const range = () => {
     const el = area.current!
@@ -98,7 +103,7 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
     draft.value = next
     select(range())
     show(false)
-    onDirty(draft.value !== field.value || draft.composing || !!draft.runs.length)
+    onDirty(draft.value !== field.value || draft.composing || !!draft.runs.length || !!draft.boxStyle)
   }
   function patch(value: TextRunStyle) {
     if (busy || draft.composing || draft.formatIssue || !format) return
@@ -150,11 +155,23 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
       {draft.formatIssue ? <QuickBarButton label="清除本次格式" text="清除本次格式" onClick={() => {
         draft.runs = []; draft.formatIssue = undefined; update(area.current!)
       }} /> : format ? <TextFormatControls value={formatState} onStyle={patch} onToggle={toggle}
+        highlight={format.kind !== 'text' || !format.svg}
         scope={format.kind === 'record' ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
         onStep={n => patch({ fontSize: Math.max(8, Math.min(400, (Number(formatState.fontSize) || 16) + n)) })} />
         : <QuickBarLabel>{draft.program
           ? [draft.program.path, draft.program.record, draft.program.key].join(' · ')
           : '仅改文字 · 样式由程序控制'}</QuickBarLabel>}
+      {format?.kind === 'text' && !format.svg && inlineBoxPath(hit) &&
+        <QuickBarPopoverButton label="文字框排版" text="排版" icon={<PanelsTopLeft size={14} />}>
+          {close => <div className="glx-article-layout"><fieldset>
+            <GlxTextBoxPanel single writingMode={run?.writingMode} onApply={patch => {
+              draft.boxStyle = patch
+              onDirty(true)
+              close()
+              onSubmit()
+            }} />
+          </fieldset></div>}
+        </QuickBarPopoverButton>}
       <QuickBarSeparator />
       <QuickBarButton label="完成文字编辑" icon={<Check size={15} />} text="完成" onClick={onSubmit} />
       <QuickBarButton label="取消文字编辑" icon={<X size={15} />} onClick={onCancel} />

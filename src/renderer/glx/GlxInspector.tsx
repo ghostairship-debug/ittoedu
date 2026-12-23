@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { blockOnPage, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
@@ -16,6 +16,7 @@ import { GlxMediaEditor, isGlxMedia } from './GlxMediaEditor'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
 import { inScene, pageScene } from './useGlxScene'
+import { copyScene, isolateInScene } from './glxSceneEdits'
 import './GlxInspector.css'
 
 export type { GlxInspectorHandle }
@@ -26,6 +27,7 @@ type Scene = ProjectData['canvas']['states'][number]
 type Operations = ProjectEditInput['operations']
 
 export interface GlxInspectorProps extends GlxRouteProps {
+  pageObjects?: ReactNode
   project: ProjectData
   scope?: GlxDocumentScope
   onMaterials?(): void
@@ -102,6 +104,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     }),
   ]
   const currentCamera = cameras.find(c => c.id === cameraId)
+  const copyRestriction = single && (!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用'
+    : single.global ? '先将全局图层恢复为本页对象' : single.groupId ? '请先取消组合' : '')
 
   function icon(Icon: LucideIcon, label: string, click: () => void) {
     return <button type="button" title={label} aria-label={label} disabled={readOnly} onClick={click}><Icon size={14} /></button>
@@ -140,6 +144,23 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     const included = (id: string) => blocks.some(b => b.id === id && inScene(next, b))
     if (currentCamera?.blockId && !included(currentCamera.blockId)) onCamera()
     onSelect(selected.filter(included))
+  }
+
+  function duplicateState(source: Scene) {
+    if (drafts.has('view')) return onError('请先保存或取消正在编辑的镜头或状态。')
+    const next = copyScene(states, source)
+    void commit([{ op: 'state.add', state: next }], () => { setView(undefined); showState(next) })
+  }
+
+  function isolate(block: Block, scene: Scene) {
+    if (drafts.size) return onError('请先应用或放弃已有输入，再为本步创建独立副本。')
+    const { id, operations } = isolateInScene(project, scene, block)
+    void commit(operations, () => {
+      setView(undefined)
+      setPicked(undefined)
+      if (currentCamera?.blockId === block.id) onCamera()
+      onSelect([id])
+    })
   }
 
   function editView(edit: Edit) {
@@ -245,7 +266,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? !!edit.item?.initial} />设为初始状态</label>
         {!!blocks.length && <div className="glx-inspector__list" role="group" aria-label="显示对象">
           {blocks.map(b => <label key={b.id} title={b.path}>
-            <input type="checkbox" name="visible" value={b.id} defaultChecked={!checked || checked.includes(b.id)} />
+            <input type="checkbox" name="visible" value={b.id} defaultChecked={checked ? checked.includes(b.id) : inScene(edit.item ?? state, b)} />
             <span>{label(b)}</span>
           </label>)}
         </div>}
@@ -277,10 +298,11 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         }}>{name}</button>)}
     </nav>
     <details open data-zone="图层">
-      <summary>图层 <small>{blocks.length}</small></summary>
+      <summary>图层 <small>{props.pageObjects ? blocks.length ? '网页 + ' + blocks.length : '网页' : blocks.length}</small></summary>
       <section>
-        <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible} readings={readings}
-          label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />
+        {props.pageObjects}
+        {(!props.pageObjects || !!blocks.length) && <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible} readings={readings}
+          label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />}
         {excluded.length > 0 && <details className="glx-uses">
           <summary>本页未启用的全局项 · {excluded.length}</summary>
           {excluded.map(b => <button type="button" key={b.id} disabled={readOnly} title={b.path}
@@ -327,10 +349,17 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <div className="glx-inspector__actions">
           <button type="button" disabled={readOnly || !single.shared} title="引用同一份原件，位置可独立调整"
             onClick={() => place(single.path, single)}><Link2 size={13} />共享引用</button>
-          <button type="button" disabled={readOnly || !!single.groupId || !!single.global || !Object.hasOwn(files, single.path)}
-            title={!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用' : single.global ? '先将全局图层恢复为本页对象' : single.groupId ? '请先取消组合' : '复制原件，后续编辑互不影响'}
+          <button type="button" disabled={readOnly || !!copyRestriction}
+            title={copyRestriction || '复制原件，后续编辑互不影响'}
             onClick={() => place(single.path, single, true)}><Copy size={13} />新增独立副本</button>
         </div>
+        {state && !props.showAllLayers && (!single.shared && single.initiallyHidden && !states.some(s => s !== state && inScene(s, single))
+          ? <p>仅“{state.name}”使用此独立副本，可直接编辑。外链脚本和资源仍共享。</p>
+          : <>
+            <button type="button" disabled={readOnly || !!copyRestriction} title={copyRestriction || undefined}
+              onClick={() => isolate(single, state)}><Copy size={13} />仅本步使用独立副本</button>
+            <p>{copyRestriction || <>在“{state.name}”原位替换所选对象，其他步骤保留原件。外链脚本和资源仍共享。</>}</p>
+          </>)}
       </>}
       {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
         selectedPages={pages} readOnly={readOnly} onDemonstrate={props.onDemonstrate} /> : <p>选中画面上的对象，或从图层中选择。</p>}
@@ -382,10 +411,12 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         </button>
         {icon(Plus, '新增状态', () => editView({ kind: 'state' }))}
       </h3>
+      <p>复制状态会沿用原有对象。要单独修改某一步，请选中对象，在属性中创建本步独立副本。</p>
       {states.map(s => <div key={s.id} className="glx-inspector__row">
         <button type="button" className="glx-inspector__name" aria-pressed={!props.showAllLayers && s.id === state?.id} title={s.name}
           onClick={() => showState(s)}><span>{s.name}</span>{s.initial && <small>初始</small>}</button>
         {icon(Pencil, '编辑状态 ' + s.name, () => editView({ kind: 'state', item: s }))}
+        {icon(Copy, '复制状态 ' + s.name, () => duplicateState(s))}
         {icon(Trash2, '删除状态 ' + s.name, () => commit([{ op: 'state.remove', stateId: s.id }],
           () => { if (stateId === s.id) onState() }))}
       </div>)}

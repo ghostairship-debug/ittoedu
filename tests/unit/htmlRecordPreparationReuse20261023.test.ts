@@ -75,6 +75,30 @@ it('does not let prepared tokens bypass duplicate or invalid existing metadata d
   expect(() => patchHtmlAuthoringRecords(invalid, { field: record }, { tokens: () => scanner.scanHtmlSource(invalid).tokens })).toThrow('作者数据区格式不完整')
 })
 
+it('retains unconvertible old edits and applies independent fields without replay or a new override', () => {
+  const raw = '<html><body><p>Original</p><h1>Heading</h1><div id="slot"></div></body></html>'
+  const address = (tag: string, index: number, baseline: string, text: string): ComponentAuthorRecord => ({
+    kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag, index }], baseline },
+    overrides: { text },
+  })
+  const prior = address('div', 2, 'Program output', 'Keep </script> & input')
+  const hosted = { 'old.html': { html: '<p>Original child</p>', base: 'old.html' } }
+  const original = legacyHtml(raw, { prior, paragraph: record }, hosted)
+  const title = address('h1', 1, 'Heading', 'New heading')
+  const changes: { from: number; to: number; inserted: number }[] = []
+  const saved = patchHtmlAuthoringRecords(original, { ...readHtmlAuthoringRecords(original), title }, {}, changes)
+  expect(sourceEditsFromChanges(original, saved, changes)).toBeDefined()
+  expect(extractHtmlAuthoringRecords(saved)).toEqual({
+    source: raw.replace('Original', 'Changed').replace('Heading', 'New heading'),
+    authoringRecords: { prior }, frameSources: hosted,
+  })
+  expect(saved).not.toContain('window.oldSoftware')
+  expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
+  expect(() => patchHtmlAuthoringRecords(saved, { prior: { ...prior, overrides: { text: 'New request' } } }))
+    .toThrow(/无法确定唯一可写/)
+  expect(readHtmlAuthoringRecords(saved)).toEqual({ prior })
+})
+
 it('keeps a merged caption editable without playing back an empty override', () => {
   const raw = '<html><head></head><body><p data-cw-author-key="field">Original</p></body></html>'
   const paragraph = { tag: 'p', index: 0, attributes: { 'data-cw-author-key': 'field' } }

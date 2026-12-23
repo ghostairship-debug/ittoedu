@@ -10,6 +10,7 @@ import { backgroundForPage, blockVisibleForReader, blocksForPage, cameraRoute, c
 import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
 import { duplicatePlacements, followAnchors } from '../../core/v2/placementCopies'
+import { groupSelection } from '../../core/v2/placementGroups'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { useImageHit, useProjectBackground } from './glxSurfaceImages'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
@@ -166,10 +167,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const { left, top, zoom, rotation } = projection
   const chosen = editable.filter(b => selected.includes(b.id))
   const behaviorTarget = chosen.length === 1 && selected.length === 1 && canClickPlacement(chosen[0].path) ? chosen[0] : undefined
-  const groups = [...new Set(chosen.flatMap(b => b.groupId ? [b.groupId] : []))]
-  const inOneGroup = groups.length === 1 && chosen.every(b => b.groupId)
-  const siblings = inOneGroup ? editable.filter(b => b.groupId === groups[0]) : []
-  const insideGroup = siblings.length > chosen.length
+  const { dissolve: groups, complete: inOneGroup, expand: siblings } = groupSelection(chosen, editable)
+  const insideGroup = siblings.length > 0
   const chosenFrames = chosen.map(b => draft?.get(b.id) ?? b)
   const selection = chosenFrames.length ? bounds(chosenFrames) : undefined
   const outline = chosenFrames.length ? visualBounds(chosenFrames) : undefined

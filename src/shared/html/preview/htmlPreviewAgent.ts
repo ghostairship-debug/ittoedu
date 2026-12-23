@@ -7,7 +7,7 @@ import { vueCallSite } from './vueCallSite'
 import {
   HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema, componentAuthorRecordSchema, componentAuthorRecordsSchema,
   type ComponentAuthorRecord, type ComponentAuthorGeometry, type PageTextOverrides, type HtmlPreviewTargetReport,
-  type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch,
+  type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch, type HtmlWriterRequest,
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
@@ -23,6 +23,9 @@ import { createAuthoringFrameGeometry } from './authoringFrame'
  * the caller within this frame; no local file or write instruction comes from the page. */
 function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsxCall'] {
   try {
+    const writer = Reflect.get(text, Symbol.for('guoling.dom.call'))
+    if (writer && element.childNodes.length === 1 && element.firstChild === text)
+      return { url: writer.url, line: writer.line, column: writer.column, domWrite: true, child: 0, count: 1 }
     const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
     if (!key) return vueCallSite(element, text)
     const fiber = Reflect.get(element, key)
@@ -83,7 +86,8 @@ type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPat
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
-type Command = Init | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
+type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -216,6 +220,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       if (!suppressed && self instanceof win.Element) markup.record(self)
       return self
     }, true)
+    if (win.ShadowRoot) setter(win.ShadowRoot.prototype, 'innerHTML', self => self, true)
     setter(win.Element.prototype, 'outerHTML', self => (self as Element).parentNode)
     setter(win.HTMLElement.prototype, 'innerText', self => self, true)
     setter(win.HTMLImageElement.prototype, 'src', self => self)
@@ -259,12 +264,21 @@ type SourceChildren = (parent: Element | Document) => Element[] | HTMLCollection
 
 function pathFor(element: Element, children: SourceChildren, classes: WeakMap<Node, string>): HtmlPreviewTargetReport['domPath'] {
   const path: HtmlPreviewTargetReport['domPath'] = []
-  for (let current: Element | null = element; current; current = current.parentElement) {
+  for (let current: Element | null = element; current;) {
+    const root = current.parentNode
+    if (root?.nodeType === 11 && 'host' in root) {
+      const shadow = root as ShadowRoot
+      path.unshift({ name: '#shadow-root', index: 0 },
+        { name: current.localName, index: Array.prototype.indexOf.call(shadow.children, current) })
+      current = shadow.host
+      continue
+    }
     const parent: Element | Document = current.parentElement ?? current.ownerDocument
     const original = Array.prototype.indexOf.call(children(parent), current) as number
     const index = original >= 0 ? original : Array.prototype.indexOf.call(parent.children, current) as number
     const originalClass = classes.get(current)
     path.unshift({ name: current.localName, index, ...(originalClass !== undefined && { originalClass }) })
+    current = current.parentElement
   }
   return path
 }
@@ -426,6 +440,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const paragraphFloat = (image: HTMLImageElement) => image.ownerDocument === doc && image.parentElement?.localName === 'p'
     && ['left', 'right'].includes(win.getComputedStyle(image).cssFloat)
+  const view = win as Window & { __guolingText?: {
+    lookup(node: Text, roots: () => Node[]): HtmlPreviewTargetReport['observedText']
+    patch(writer: number, record: number, field: number, before: string, after: string): (() => boolean) | undefined
+  } }
+  const observed = (node: PreviewNode) => {
+    if (!isText(node) || node.ownerDocument !== doc) return
+    const observedText = view.__guolingText?.lookup?.(node, () => authoring.roots())
+    if (observedText) return { observedText }
+  }
   const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
     const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
@@ -439,6 +462,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // or style when the image itself lives in the HTML.
       const observation = authoring.describe(first)
       return { handle: handleOf(first), kind: 'text', rawText: run.text, attributeName: null,
+        ...(selectedText && observation?.record.overrides.text === undefined && observed(first)),
         ...(observation && { bindingStatus: observation.bindingStatus,
           authoring: { authorKey: observation.authorKey, record: observation.record } }),
         domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
@@ -463,6 +487,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         jsxCall.reactKey = scope['react:key:' + depth]
     }
     return { handle: handleOf(node), kind: isText(node) ? 'text' : 'image',
+      ...(selectedText && observation?.record.overrides.text === undefined && observed(node)),
       ...(jsxCall && { jsxCall }),
       domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
@@ -1115,6 +1140,19 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.writer') {
+      if ('patch' in message) {
+        const { writer, record, field, before, after } = message.patch
+        const verify = view.__guolingText?.patch?.(writer, record, field, before, after)
+        if (verify) win.requestAnimationFrame(() => event.ports[0]?.postMessage(verify()))
+        else event.ports[0]?.postMessage(false)
+        return
+      }
+      const node = nodes.get(message.handle)
+      const hit = isText(node) && node.isConnected && report(node, true)
+      event.ports[0]?.postMessage(hit && hit.observedText ? { value: hit.rawText, writer: hit.observedText } : null)
+      return
+    }
     if (message.type === 'html-preview.animation') {
       const value = visible || message.action === 'resume' ? elementPreview.control(message) : undefined
       event.ports[0]?.postMessage(value)
@@ -1180,8 +1218,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       tracking.withoutTracking(() => {
         for (const [node, css] of updates) node.textContent = css
         for (const [node, style] of elements) {
+          const running = new Set(node.getAnimations?.())
           if (style === null) node.removeAttribute('style')
           else node.setAttribute('style', style)
+          // A committed move must replace the drag preview immediately.
+          // Keep existing motion, including hover and author-paused animations.
+          for (const item of node.getAnimations?.() ?? []) {
+            if (!running.has(item) && 'transitionProperty' in item
+              && /^(left|top|right|bottom|translate|scale|rotate|width|height)$/.test(String(item.transitionProperty))) item.cancel()
+          }
         }
       })
       event.ports[0]?.postMessage(true)

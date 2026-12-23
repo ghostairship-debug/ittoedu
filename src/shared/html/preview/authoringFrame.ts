@@ -4,12 +4,16 @@ type AuthoringFrameMatrix = [number, number, number, number, number, number]
  * Callers serializing a realm pass this factory explicitly with their adapter. */
 export function createAuthoringFrameGeometry() {
   type Matrix = AuthoringFrameMatrix
-  // Inline frames can move as scripts run. The preview stamp comes from the
+  // Local frames can move as scripts run. The preview stamp comes from the
   // source parser, so a runtime insertion cannot redirect an edit to a peer.
-  const frameIdentity = (frame: HTMLIFrameElement) => {
+  const frameIdentity = (frame: HTMLIFrameElement, localOnly = false) => {
     const doc = frame.ownerDocument
+    const src = frame.getAttribute('src')?.trim()
+    const local = !frame.hasAttribute('data-cw-frame-source') &&
+      (frame.hasAttribute('srcdoc') || src && !/^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(src))
+    if (localOnly && !local) return
     const siblings = [...doc.querySelectorAll('iframe')]
-    if (frame.hasAttribute('srcdoc') && !frame.hasAttribute('data-cw-frame-source') && doc.getElementById('cw-html-frame-bootstrap')) {
+    if (local && doc.getElementById('cw-html-frame-bootstrap')) {
       const key = frame.getAttribute('data-cw-frame-key')
       if (!key || frame.getRootNode() !== doc || siblings.filter(node => node.getAttribute('data-cw-frame-key') === key).length !== 1)
         return 'unresolved'

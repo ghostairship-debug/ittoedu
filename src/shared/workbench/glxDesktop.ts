@@ -33,7 +33,7 @@ export type GlxAction =
   | { type: 'transfer'; request: GlxTransferRequest }
   | { type: 'materials'; pageId: string; remove?: string[]; point?: { x: number; y: number }; libraryOnly?: boolean }
   | { type: 'insert'; replaceMedia?: boolean; pickCaptions?: boolean; pageId: string; blockId?: string; source?: GlxImportSource; background?: 'page' | 'deck' }
-  | { type: 'add-page'; pageId: string; importFile?: boolean }
+  | { type: 'add-page'; pageId: string; importFile?: boolean; keepTogether?: boolean }
   | { type: 'deliver'; request: GlxDeliveryRequest }
   | { type: 'embed-office-links'; selected: string[]; directory?: string }
   | { type: 'protection' }

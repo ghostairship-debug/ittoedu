@@ -14,6 +14,7 @@ export interface HtmlTextDraft {
   readonly to: number
   readonly original: string
   readonly value: string
+  readonly observedText?: HtmlSelectedTarget['report']['observedText']
   readonly issue?: string
   /** Different recovered alternatives are kept for a person to choose, never replayed together. */
   readonly alternative?: boolean
@@ -27,6 +28,7 @@ const alternativeIssue = '此处有多份未应用文字稿，均已保留；请
 function sameDraft(draft: HtmlTextDraft, other: Omit<HtmlTextDraft, 'id'>) {
   return draft.from === other.from && draft.to === other.to && draft.source === other.source
     && draft.original === other.original && draft.value === other.value
+    && equalComponentValue(draft.observedText, other.observedText)
     && equalComponentValue(draft.authoring ?? draft.sourceAuthoring ?? null, other.authoring ?? other.sourceAuthoring ?? null)
 }
 
@@ -42,7 +44,7 @@ function withAlternatives(drafts: readonly HtmlTextDraft[]) {
     const shared = drafts.some(other => other.id !== draft.id && (draft.authoring
       ? draft.authoring.authorKey === other.authoring?.authorKey
       : !other.authoring && draft.from === other.from && draft.to === other.to && draft.source === other.source)
-      && !sameDraft(draft, other))
+      && equalComponentValue(draft.observedText, other.observedText) && !sameDraft(draft, other))
     if (shared) return draft.alternative && draft.issue === alternativeIssue ? draft
       : { ...draft, alternative: true, issue: alternativeIssue }
     return draft.alternative ? { ...draft, alternative: false, issue: draft.issue === alternativeIssue ? undefined : draft.issue } : draft
@@ -183,10 +185,13 @@ export class HtmlTextDrafts {
 
   find(target: HtmlSelectedTarget, source: string): HtmlTextDraft | undefined {
     const authoring = target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined
-    if (authoring) return this.drafts.find(draft => draft.authoring?.authorKey === authoring.authorKey)
+    const matches = (draft: HtmlTextDraft) => equalComponentValue(draft.observedText, target.report.observedText)
+      && (!draft.observedText || draft.original === target.report.rawText && draft.source === source)
+    if (authoring) return this.drafts.find(draft => draft.authoring?.authorKey === authoring.authorKey && matches(draft))
     const range = textRange(target, source)
     if (!range) return undefined
     return this.drafts.find(draft => {
+      if (!matches(draft)) return false
       try { const next = this.mapped(draft, source); return next.from === range.from && next.to === range.to }
       catch { return false }
     })
@@ -199,6 +204,7 @@ export class HtmlTextDrafts {
     const previous = this.find(target, source)
     if (!submitting && value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
     const next: HtmlTextDraft = { id: previous?.id ?? ++this.sequence, source, ...(range ?? { from: 0, to: 0 }),
+      ...(target.report.observedText && { observedText: target.report.observedText }),
       ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
   }
@@ -230,6 +236,7 @@ export class HtmlTextDrafts {
       this.prepared.splice(0, acknowledged + 1)
     }
     const next = distinctDrafts(drafts.flatMap(draft => {
+      if (draft.observedText) return [draft]
       // Alternatives stay pending, but their addresses must follow disjoint
       // edits so they still compete with newer snapshots of the same field.
       if (draft.alternative && draft.source === source) return [draft]
@@ -261,6 +268,9 @@ export class HtmlTextDrafts {
 
   prepare(source: string, sourceChangeHints?: Array<{ from: number; to: number; inserted: number }>, retained = false): { ready: boolean; source: string } {
     const located = withAlternatives(this.drafts.map(draft => {
+      // Only the inline owner can recheck a live writer. A retained program
+      // draft must never turn into a DOM override or a matching static caption.
+      if (draft.observedText) return { ...draft, issue: '请在原处确认程序文字，输入已保留。' }
       try { return { ...this.draftForSave(draft, source), source, issue: undefined } }
       catch { return { ...draft, issue: sourceChanged } }
     }))

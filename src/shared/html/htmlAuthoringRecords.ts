@@ -1,6 +1,6 @@
-import { componentAuthorRecordsSchema, type ComponentAuthorRecord } from './preview/contracts'
+import { componentAuthorRecordsSchema, type ComponentAuthorRecord, type DragBasis } from './preview/contracts'
 import { equalComponentValue } from '../componentValue'
-import { patchCompositionInlineStyle } from '../composition/inlineStyle'
+import { runProperties, styleHtmlRun } from './htmlTextRunStyle'
 import { authorSpotIsSvgText } from './inlineGraphic'
 import type { HtmlFrameSources } from './htmlFrameAuthoring'
 import { applyHtmlSourceEdit } from './htmlSourceEdits'
@@ -8,7 +8,7 @@ import type { HtmlSourceEditLeafCommand } from './sourceEditCommands'
 import { escapeHtmlAttribute, escapeHtmlText } from './htmlSourceEscaping'
 import { overwrittenText } from './v2/documentWrites'
 import { legacyRuleScript } from './v2/legacyReplay'
-import { proveHitTransformChain, translatedCss, visualTranslation } from './v2/dragHitSync'
+import { proveHitTransformChain, dragStylePatch, visualTranslation, rotatedCss, scaledCss } from './v2/dragHitSync'
 import { htmlImageLayoutSource, htmlInlineImageStyle } from './htmlInlineImageStyle'
 import { writeTemplateStringSource } from './v2/templateStringSourceMap'
 import { constantParagraph, programTextLookup, replaceProgramText } from './programTextBindings'
@@ -101,7 +101,8 @@ export interface HtmlAuthoringAnalysis {
 
 /** A caller-owned pure analysis; no global cache or document/runtime state. */
 export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
-  HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[] } {
+  HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[]
+    legacyData(keep?: ReadonlySet<string>): { start: number; end: number; text: string } | undefined } {
   const regions = readableRegions(source, tokens)
   const omitted = [...regions.map(r => r.full), ...textOriginRegions(source)].sort((a, b) => a.start - b.start)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
@@ -121,6 +122,18 @@ export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => reado
     },
     get authoringRecords() { return records ??= currentRecords(recordsFromData(data()), () => this.source) },
     get frameSources() { return sources ??= sourcesFromData(data()) },
+    // Carry only existing v1 data, including any original child sources. Do
+    // not serialize normalized records or revive the old executable consumer.
+    legacyData(keep) {
+      const block = regions.find(region => region.id === HTML_AUTHORING_DATA_ID)
+      if (!block) return
+      const original = data()
+      if (!keep || keep.size === Object.keys(original.records).length)
+        return { ...block.full, text: source.slice(block.full.start, block.full.end) }
+      const records = Object.fromEntries(Object.entries(original.records).filter(([key]) => keep.has(key)))
+      const json = JSON.stringify({ ...original, records }).replaceAll('<', '\\u003c')
+      return { ...block.full, text: source.slice(block.full.start, block.content.start) + json + source.slice(block.content.end, block.full.end) }
+    },
   }
 }
 
@@ -142,8 +155,6 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
 }
 
 type Change = { from: number; to: number; inserted: number }
-const runProperties = new Set(['color', '-webkit-text-fill-color', 'fill', 'font-family', 'font-size',
-  'font-weight', 'font-style', 'text-decoration-line', 'background-color'])
 
 type Illustration = NonNullable<ComponentAuthorRecord['overrides']['inlineImage']>
 function inlineMarkup({ src, alt, width, side, free }: Illustration) {
@@ -181,7 +192,7 @@ function illustrateProgramParagraph(source: string, binding: ComponentAuthorReco
 
 /** Consume an old edit request at its proven source, or leave it to the
  * caller as an unresolved draft. Never seek the same caption elsewhere. */
-export function materializeHtmlAuthoringRecord(source: string, key: string, record: ComponentAuthorRecord, css = ''):
+export function materializeHtmlAuthoringRecord(source: string, key: string, record: ComponentAuthorRecord, css = '', basis?: DragBasis):
   { source: string; changes: Change[] } | undefined {
   const { binding, overrides, kind } = record
   const { text, style, geometry, src, inlineImage } = overrides
@@ -195,7 +206,8 @@ export function materializeHtmlAuthoringRecord(source: string, key: string, reco
     if (match.child) scope['html:frame'] = match.child
     else delete scope['html:frame']
     delete scope['html:sources']
-    const html = patchHtmlAuthoringRecords(decodedValue, { ...readHtmlAuthoringRecords(decodedValue), [key]: { ...record, scope } })
+    const html = patchHtmlAuthoringRecords(decodedValue, { ...readHtmlAuthoringRecords(decodedValue), [key]: { ...record, scope } },
+      { drag: basis && { key, basis } })
     const escaped = quote ? escapeHtmlAttribute(html, quote) : '"' + escapeHtmlAttribute(html, '"') + '"'
     const { start, end } = valueSpan
     return { source: source.slice(0, start) + escaped + source.slice(end),
@@ -259,34 +271,46 @@ export function materializeHtmlAuthoringRecord(source: string, key: string, reco
   }
   if (geometry) {
     const { translateX, translateY, width, height, scaleX, scaleY, rotation, control, fractionX, fractionY } = geometry
-    if (fractionX !== undefined || fractionY !== undefined) return
+    if (fractionX !== undefined && !basis?.width || fractionY !== undefined && !basis?.height) return
     const box = located.geometryBox?.span ?? located.elementSpan
     const path = located.geometryBox?.path ?? located.path
     const position: Record<string, string> = box.start === target.from ? patch : {}
     const tag = parseHtmlStartTag(source, box.start)
-    const inline = tag?.attributes.find(a => a.name === 'style')
     const interactive = control || /^(a|button|input|select|textarea|summary|canvas|g)$/.test(tag?.name ?? '')
       || tag?.attributes.some(a => a.name === 'onclick' || a.name === 'role' && a.decodedValue === 'button')
     const selector = path.map(step => step.tag + ':nth-child(' + (step.index + 1) + ')').join(' > ')
-    const proof = interactive ? proveHitTransformChain(source, selector) : visualTranslation(source, box.start)
+    const options = { computedTranslate: basis?.computedTranslate }
+    const proof = interactive ? proveHitTransformChain(source, selector, options) : visualTranslation(source, box.start, options)
     if (!proof?.provable || proof.start !== box.start) return
     if (proof.inlineBox) position.display = 'inline-block'
-    const styles = [css, inline?.decodedValue, ...scanHtmlSource(source).tokens.filter(t => t.rawKind === 'style')
-      .map(t => source.slice(t.span.start, t.span.end))].join('\n')
-    if (translateX !== undefined || translateY !== undefined) {
-      if (position.translate || /\btranslate\s*:/i.test(css)) return
-      position.translate = translatedCss(proof, translateX ?? 0, translateY ?? 0)
+    let dx = (translateX ?? 0) + (fractionX ?? 0) * (basis?.width ?? 0)
+    let dy = (translateY ?? 0) + (fractionY ?? 0) * (basis?.height ?? 0)
+    const linear = basis?.linear
+    if (linear && (rotation !== undefined || scaleX !== undefined || scaleY !== undefined)) {
+      // The selection frame expresses motion about its top left. CSS applies
+      // scale/rotate around the source origin, just as in the live preview.
+      const radians = (rotation ?? 0) * Math.PI / 180
+      const x = linear.originX * (scaleX ?? 1), y = linear.originY * (scaleY ?? scaleX ?? 1)
+      dx += Math.cos(radians) * x - Math.sin(radians) * y - linear.originX
+      dy += Math.sin(radians) * x + Math.cos(radians) * y - linear.originY
+      if (Math.abs(dx) < 1e-6) dx = 0
+      if (Math.abs(dy) < 1e-6) dy = 0
+    }
+    if (dx || dy) {
+      const moved = dragStylePatch(proof, dx, dy, basis)
+      if (moved.translate && (position.translate || /\btranslate\s*:/i.test(css))) return
+      Object.assign(position, moved)
     }
     if (scaleX !== undefined || scaleY !== undefined) {
-      if (position.scale || /\bscale\s*:/i.test(styles)) return
-      position.scale = (scaleX ?? 1) + ' ' + (scaleY ?? scaleX ?? 1)
+      if (position.scale || !linear && (proof.cssTransform.scale || /\bscale\s*:/i.test(css))) return
+      position.scale = scaledCss(proof, linear ?? { scaleX: 1, scaleY: 1 }, scaleX ?? 1, scaleY ?? scaleX ?? 1)
     }
     if (rotation !== undefined) {
-      if (position.rotate || /\brotate\s*:/i.test(styles)) return
-      position.rotate = rotation + 'deg'
+      if (position.rotate || !linear && (proof.cssTransform.rotate || /\brotate\s*:/i.test(css))) return
+      position.rotate = rotatedCss(proof, linear?.rotation ?? 0, rotation)
     }
-    if (width !== undefined) position.width = width + 'px'
-    if (height !== undefined) position.height = height + 'px'
+    if (width !== undefined) position.width = width + 'px' + (proof.cssTransform.width?.important ? ' !important' : '')
+    if (height !== undefined) position.height = height + 'px' + (proof.cssTransform.height?.important ? ' !important' : '')
     if (position !== patch) commands.push({ type: 'style', target: { kind: 'element', from: box.start, to: box.end }, patch: position })
   }
   if (Object.keys(patch).length) commands.push({ type: 'style', target, patch })
@@ -306,11 +330,9 @@ export function materializeHtmlAuthoringRecord(source: string, key: string, reco
       if (change.to <= start) start += delta
       if (change.to <= end) end += delta
     }
-    const tag = authorSpotIsSvgText({ binding }) ? 'tspan' : 'span'
-    const open = '<' + tag + ' style="' + escapeHtmlAttribute(patchCompositionInlineStyle('', run), '"') + '">'
-    const close = '</' + tag + '>'
-    edited.source = edited.source.slice(0, start) + open + edited.source.slice(start, end) + close + edited.source.slice(end)
-    edited.changes.push({ from: end, to: end, inserted: close.length }, { from: start, to: start, inserted: open.length })
+    const styled = styleHtmlRun(edited.source, { start, end }, run, authorSpotIsSvgText({ binding }))
+    edited.source = styled.source
+    edited.changes.push(...styled.changes)
   }
   if (!inlineImage) return edited
   const at = parseHtmlStartTag(edited.source, target.from)?.end
@@ -367,7 +389,7 @@ export const bilateralIssue = '居中双侧绕排依赖旧布局脚本。独立�
 
 export function hasBilateralImage(source: string) {
   return source.includes('--flow-bilateral') && scanHtmlSource(source).tokens.some(tag =>
-    tag.kind === 'start-tag' && tag.name === 'img' && tag.attributes?.some(attr =>
+    tag.kind === 'start-tag' && (tag.name === 'img' || tag.name === 'figure') && tag.attributes?.some(attr =>
       attr.name === 'style' && /--flow-bilateral\s*:\s*1\b/.test(attr.decodedValue ?? '')))
 }
 
@@ -376,8 +398,9 @@ export function hasBilateralImage(source: string) {
 function withParagraphLayout(source: string, changes: Change[]) {
   if (!hasBilateralImage(source)) return source
   const at = scanHtmlSource(source).tokens.find(t => t.kind === 'end-tag' && (t.name === 'body' || t.name === 'html'))?.span.start ?? source.length
-  const layout = '<script id="' + HTML_IMAGE_LAYOUT_ID + '">(()=>{const layout=' + htmlImageLayoutSource() +
-    ';for(const img of document.querySelectorAll("p>img"))layout.mount(img)})()</script>'
+  // Serialized functions can reference the source launcher's keepNames helper.
+  const layout = '<script id="' + HTML_IMAGE_LAYOUT_ID + '">(()=>{const __name=fn=>fn;const layout=' + htmlImageLayoutSource() +
+    ';for(const item of document.querySelectorAll("p>img,.reading-anchor>figure"))layout.mount(item)})()</script>'
   changes.push({ from: at, to: at, inserted: layout.length })
   return source.slice(0, at) + layout + source.slice(at)
 }
@@ -388,7 +411,7 @@ export function updateHtmlParagraphLayout(source: string) {
 
 /** A frame is identified by its enclosing session. Inside it DOM paths are
  * child-local, but the preview presents images relative to the entry file. */
-export function patchHtmlChildSource(frame: HtmlFrameSources[string], key: string, record: ComponentAuthorRecord) {
+export function patchHtmlChildSource(frame: HtmlFrameSources[string], key: string, record: ComponentAuthorRecord, basis?: DragBasis) {
   const scope = { ...record.scope }
   delete scope['html:frame']
   delete scope['html:sources']
@@ -407,17 +430,19 @@ export function patchHtmlChildSource(frame: HtmlFrameSources[string], key: strin
       } catch { /* The ordinary exact-value check below still applies. */ }
     }
   }
-  return patchHtmlAuthoringRecords(frame.html, { ...readHtmlAuthoringRecords(frame.html), [key]: child })
+  return patchHtmlAuthoringRecords(frame.html, { ...readHtmlAuthoringRecords(frame.html), [key]: child }, { drag: basis && { key, basis } })
 }
 
 /** Legacy callers still submit records. A successful write now means the
  * native source was changed. Fail before acknowledging a non-source edit,
  * so the caller retains the original and can recover the draft. */
-export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoringRecords, options: { sources?: HtmlFrameSources; tokens?: () => readonly HtmlSourceToken[] } = {},
+export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoringRecords, options: {
+  sources?: HtmlFrameSources; tokens?: () => readonly HtmlSourceToken[]; drag?: { key: string; basis: DragBasis }
+} = {},
   changes?: Change[]): string {
   const previous = analyzeHtmlAuthoringRecords(source, options.tokens)
   // Validate an occupied software region before removing it from the copy.
-  void previous.authoringRecords
+  const existing = previous.authoringRecords
   const edits = [...previous.omitted].reverse().map(({ start, end }) => ({ from: start, to: end, inserted: 0 }))
   let clean = cleanNestedFrames(previous.source, edits, false)
   const entries = Object.entries(componentAuthorRecordsSchema.parse(records))
@@ -429,11 +454,33 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
       [key, locator.locateAuthorRecord(record, key)?.valueSpan?.start ?? -1]))
     entries.sort(([a], [b]) => order.get(b)! - order.get(a)!)
   }
+  const retained = new Set<string>()
   for (const [key, record] of entries) {
-    const result = materializeHtmlAuthoringRecord(clean, key, record)
+    let result
+    try {
+      result = materializeHtmlAuthoringRecord(clean, key, record, '', options.drag?.key === key ? options.drag.basis : undefined)
+    } catch (error) {
+      if (!(error instanceof UnresolvedHtmlAuthoringEdit)) throw error
+    }
+    // An unrelated, unchanged legacy edit may be impossible to convert.
+    // New requests still require a real write; failed requests are not saved.
+    if (!result && equalComponentValue(existing[key], record)) {
+      retained.add(key)
+      continue
+    }
     if (!result) throw new UnresolvedHtmlAuthoringEdit('“' + key + '” 无法确定唯一可写的源码位置。请保留手改并定位源码，或整理源码后重试。')
     clean = result.source
     edits.push(...result.changes)
+  }
+  if (retained.size) {
+    const data = previous.legacyData(retained)!
+    let at = data.start
+    for (const { from, to, inserted } of edits) {
+      if (to <= at) at += inserted - (to - from)
+      else if (from < at) at = from + inserted
+    }
+    edits.push({ from: at, to: at, inserted: data.text.length })
+    clean = clean.slice(0, at) + data.text + clean.slice(at)
   }
   const result = withParagraphLayout(clean, edits)
   changes?.push(...edits)

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
-import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt,
+import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, observedField,
   type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
@@ -103,7 +103,7 @@ export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, si
     if (signal.aborted || !p.host.isConnected) return observer.disconnect()
     // Changed dependencies replace an unstarted frame. Only follow a frame in
     // this same original, then recheck the record and value with the caller.
-    if ((before.programWrite || before.jsxSite) && !p.frame.isConnected) {
+    if ((before.observedText || before.programWrite || before.jsxSite) && !p.frame.isConnected) {
       const frame = p.host.querySelector<HTMLIFrameElement>('iframe.glx-frame')
       if (!frame) return
       p.frame = frame
@@ -141,6 +141,7 @@ export function inlineField(source: string, hit: EditorHit) {
   if (!hit.text || hit.latex !== undefined) return
   const row = listFieldsAt(source, hit)
   if (row) return row.text
+  if (hit.observedText) return observedField(source, hit)
   const tree = inspectHtmlSource(source)
   // A rendered data row can change places without changing its text or DOM shape.
   // For static markup, also check the key instead of matching by sibling index.

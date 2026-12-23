@@ -36,12 +36,16 @@ function writeViteBuildFixture(root: string) {
   writeFileSync(join(root, 'vite.config.mjs'), `
     import { appendFileSync, existsSync } from 'node:fs'
     import { resolve } from 'node:path'
-    appendFileSync('.starts', process.env.npm_lifecycle_event + '\\n')
+    // Builds run from separate disposable copies. Observe all starts in the
+    // fixture directory so cancellation and the next run share one probe.
+    const probe = ${JSON.stringify(root)}
+    appendFileSync(resolve(probe, '.starts'), process.env.npm_lifecycle_event + '\\n')
     export default {
       cacheDir: '.vite-cache', server: { watch: null, hmr: false },
       plugins: [{ name: 'observe-output', apply: 'build', configResolved(config) {
-        const firstBuild = !existsSync('.builds')
-        appendFileSync('.builds', JSON.stringify({ pid: process.pid, outDir: resolve(config.root, config.build.outDir) }) + '\\n')
+        const log = resolve(probe, '.builds')
+        const firstBuild = !existsSync(log)
+        appendFileSync(log, JSON.stringify({ pid: process.pid, outDir: resolve(config.root, config.build.outDir) }) + '\\n')
         // Hold the first real invocation until the user aborts it. The next build runs normally.
         if (firstBuild) return new Promise(resolve => setTimeout(resolve, 45000))
       } }]
@@ -59,10 +63,11 @@ async function answerDialogs(app: ElectronApplication, output: string) {
       const prompt = [title, message, detail].join('\n')
       if (prompt.includes('npm run dev') && buttons.includes('启动开发服务'))
         return { response: buttons.indexOf('启动开发服务'), checkboxChecked: false }
-      if (title !== '构建并导出离线网页' || !buttons.includes('构建并导出') || !buttons.includes('使用已有构建')
+      const action = choices.length === 0 ? '构建并导出' : '构建当前稿'
+      if (title !== '构建并导出离线网页' || !buttons.includes(action) || !buttons.includes('使用已有构建')
         || cancelId === undefined || buttons[cancelId] !== '取消' || defaultId !== cancelId) throw new Error('意外的构建对话框 ' + prompt)
       choices.push(prompt)
-      return { response: choices.length === 1 ? cancelId : buttons.indexOf('构建并导出'), checkboxChecked: false }
+      return { response: choices.length === 1 ? cancelId : buttons.indexOf(action), checkboxChecked: false }
     }
   }, output)
 }
@@ -129,6 +134,7 @@ test('confirmed Vite build exports current code with an unsaved visual edit and 
     expect(outDir).not.toBe(join(workspace, 'dist'))
     const confirmation = (await prompts())[2]!
     expect(confirmation).toContain(workspace)
+    expect(confirmation).toMatch(/src[\\/]main\.ts/)
     expect(confirmation).toContain('vite build')
     expect(confirmation).toContain(`npm run build -- --outDir "${outDir}" --base ./`)
     expect(readdirSync(delivery)).toEqual(['offline.html'])

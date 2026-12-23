@@ -70,6 +70,37 @@ async function beginPick(page: Page) {
   await page.getByLabel('从预览拾取元素').waitFor()
 }
 
+it('commits the pointer delta immediately at the active breakpoint without replaying the page', async () => {
+  const source = `<html><head><style>
+    .scene { position:relative; width:560px; height:480px }
+    .note { position:absolute; left:14%; bottom:16%; width:166px; height:104px; transform:rotate(-8deg);
+      transition:all 30s; animation:pulse 3s infinite }
+    @keyframes pulse { to { opacity:.8 } }
+    @media(max-width:720px) { .note { left:8%; bottom:12% } }
+  </style></head><body><section class="scene">
+    <button class="note" id="note" onclick="this.dataset.hit=1"><b>一张洇了水的便签</b></button>
+  </section></body></html>`
+  await withInspector(source, async ({ page, read }) => {
+    const target = page.frameLocator('iframe[title="HTML 预览"]').locator('#note')
+    await beginPick(page)
+    const before = (await target.boundingBox())!
+    await target.evaluate(el => { el.dataset.live = 'yes' })
+    const x = before.x + before.width / 2, y = before.y + before.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 40, y + 32, { steps: 4 })
+    await page.mouse.up()
+    await expect.poll(async () => (await read()).undoDepth).toBe(1)
+    await expect.poll(() => target.evaluate(el => el.style.left)).not.toBe('')
+    await expect.poll(async () => Math.round((await target.boundingBox())!.x - before.x)).toBe(-40)
+    expect(Math.round((await target.boundingBox())!.y - before.y)).toBe(32)
+    expect(await target.getAttribute('data-live')).toBe('yes')
+    expect(await target.evaluate(el => el.getAnimations().filter(a => a instanceof CSSAnimation).length)).toBe(1)
+    await target.click()
+    expect(await target.getAttribute('data-hit')).toBe('1')
+  })
+}, 30000)
+
 it('controls only the live animation picked on the stage and leaves its replacement alone', async () => {
   const source = '<style>@keyframes glow{50%{opacity:.5}}div{width:140px;height:90px;background:teal;animation:glow 2s infinite}</style>' +
     '<div id="first"></div><div id="second" style="animation-play-state:paused"></div>'

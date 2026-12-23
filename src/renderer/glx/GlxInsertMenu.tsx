@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 import { AlignLeft, ArrowRight, Circle, Diamond, FolderOpen, MessageSquareText, Minus, Plus, RectangleHorizontal, Route, Sigma, Table2, Triangle, Type } from 'lucide-react'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 
 type Page = ProjectData['deck']['pages'][number]
 type Block = ProjectData['canvas']['blocks'][number]
@@ -10,10 +11,12 @@ const choices = [
 ] as const
 type Shape = typeof choices[number][0]
 
-export function artwork(kind: Shape) {
+const textStyle = 'margin:0;font:32px/1.4 system-ui;white-space:pre-wrap;overflow-wrap:anywhere'
+
+export function artwork(kind: Shape, text?: string) {
   const html = (style: string, content: string) => '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>' + kind +
     '</title><style>html,body{height:100%;margin:0}body{font:20px/1.4 system-ui;color:#193c40}' + style + '</style><body>' + content + '</body></html>'
-  if (kind === '文字') return html('p{margin:0;font-size:32px}', '<p>双击输入文字</p>')
+  if (kind === '文字') return html('p{' + textStyle + '}', '<p>' + escapeHtmlText(text ?? '双击输入文字') + '</p>')
   if (kind === '正文') return html('article{line-height:1.75}p{margin:0 0 .65em;min-height:1.5em}',
     '<article><p>先写下你想说明的观点。</p><p>再用一个具体的例子展开说明。</p></article>')
   if (kind === '公式') return html('body{display:grid;place-items:center;font-size:24px}', '<span role="math" aria-label="勾股定理">\\(a^2+b^2=c^2\\)</span>')
@@ -35,10 +38,60 @@ export function artwork(kind: Shape) {
 }
 
 type Point = { x: number; y: number }
-export function GlxInsertMenu({ project, page, disabled, onInsert, point, onMaterials }: {
+
+export function prepareArtwork(project: ProjectData, page: Page, kind: Shape, point?: Point, text?: string) {
+  const source = artwork(kind, text)
+  const ext = source.startsWith('<svg') ? 'svg' : 'html'
+  const names = new Set([...Object.keys(project.files), ...(project.manifest.media ?? [])].map(name => name.toLowerCase()))
+  let index = 1
+  while (names.has(`${kind}-${index}.${ext}`)) index++
+  const path = `${kind}-${index}.${ext}`
+  const blocks = blocksForPage(project, page.id)
+  let w = Math.min(page.width, kind === '圆形' ? 132 : kind === '表格' ? 420 : kind === '正文' ? 480
+    : kind === '三角形' || kind === '菱形' ? 160 : 260)
+  let h = Math.min(page.height, kind === '圆形' ? w : ['文字','标注','箭头','线段','公式'].includes(kind) ? 64 : 150)
+  if (text) {
+    // Use the same line wrapping as the original. Even a short question
+    // may need more than the single line of the blank text placeholder.
+    const measure = document.createElement('div')
+    measure.style.cssText = textStyle + ';position:fixed;visibility:hidden;width:max-content;max-width:' + page.width + 'px'
+    measure.textContent = text
+    document.body.appendChild(measure)
+    w = Math.min(page.width, Math.max(w, measure.offsetWidth + 2))
+    h = Math.min(page.height, Math.max(h, measure.offsetHeight + 2))
+    measure.remove()
+  }
+  const z = Math.max(0, ...blocks.map(block => block.frame.z)) + 1
+  let x = (page.width - w) / 2, y = (page.height - h) / 2
+  // Try the nearest open slot before cascading on a crowded canvas.
+  const neighbors = blocks.filter(b => !b.hidden && !b.global).map(b => b.frame)
+  const clear = (left: number, top: number) => !neighbors.some(b =>
+    left < b.x + b.w && left + w > b.x && top < b.y + b.h && top + h > b.y)
+  if (point) {
+    x = point.x - w / 2
+    y = point.y - h / 2
+  } else if (!clear(x, y)) {
+    const slots = neighbors.flatMap(b => [[x, b.y + b.h + 16], [x, b.y - h - 16], [b.x + b.w + 16, y], [b.x - w - 16, y]])
+    const free = slots.filter(([a, b]) => a >= 0 && b >= 0 && a + w <= page.width && b + h <= page.height)
+      .sort(([a,b], [c,d]) => Math.hypot(a-x, b-y) - Math.hypot(c-x, d-y)).find(([a,b]) => clear(a,b))
+    if (free) [x, y] = free
+    else while (x + w + 20 <= page.width && y + h + 20 <= page.height &&
+      neighbors.some(b => b.x === x && b.y === y)) { x += 20; y += 20 }
+  }
+  if (text) {
+    x = Math.max(0, Math.min(x, page.width - w))
+    y = Math.max(0, Math.min(y, page.height - h))
+  }
+  const block: Block = { id: crypto.randomUUID(), name: kind + ' ' + index, pageId: page.id,
+    path, shared: true, frame: { x, y, w, h, z } }
+  return { path, source, block }
+}
+
+export function GlxInsertMenu({ project, page, disabled, onInsert, point, onMaterials, onWholePage }: {
   project: ProjectData; page: Page; disabled: boolean
   point?: Point & { clientX: number; clientY: number }
   onMaterials?(point?: Point): void
+  onWholePage?(): void
   onInsert(path: string, source: string, block: Block): void
 }) {
   const menu = useRef<HTMLDivElement>(null)
@@ -61,36 +114,9 @@ export function GlxInsertMenu({ project, page, disabled, onInsert, point, onMate
     }
   }, [point, disabled])
   function insert(kind: Shape) {
-    const source = artwork(kind)
-    const ext = source.startsWith('<svg') ? 'svg' : 'html'
-    const names = new Set([...Object.keys(project.files), ...(project.manifest.media ?? [])].map(name => name.toLowerCase()))
-    let index = 1
-    while (names.has(`${kind}-${index}.${ext}`)) index++
-    const path = `${kind}-${index}.${ext}`
-    const blocks = blocksForPage(project, page.id)
-    const w = Math.min(page.width, kind === '圆形' ? 132 : kind === '表格' ? 420 : kind === '正文' ? 480
-      : kind === '三角形' || kind === '菱形' ? 160 : 260)
-    const h = Math.min(page.height, kind === '圆形' ? w : ['文字','标注','箭头','线段','公式'].includes(kind) ? 64 : 150)
-    const z = Math.max(0, ...blocks.map(block => block.frame.z)) + 1
-    let x = (page.width - w) / 2, y = (page.height - h) / 2
-    // Try the nearest open slot before cascading on a crowded canvas.
-    const neighbors = blocks.filter(b => !b.hidden && !b.global).map(b => b.frame)
-    const clear = (left: number, top: number) => !neighbors.some(b =>
-      left < b.x + b.w && left + w > b.x && top < b.y + b.h && top + h > b.y)
-    if (anchor.current) {
-      x = anchor.current.x - w / 2
-      y = anchor.current.y - h / 2
-    } else if (!clear(x, y)) {
-      const slots = neighbors.flatMap(b => [[x, b.y + b.h + 16], [x, b.y - h - 16], [b.x + b.w + 16, y], [b.x - w - 16, y]])
-      const free = slots.filter(([a, b]) => a >= 0 && b >= 0 && a + w <= page.width && b + h <= page.height)
-        .sort(([a,b], [c,d]) => Math.hypot(a-x, b-y) - Math.hypot(c-x, d-y)).find(([a,b]) => clear(a,b))
-      if (free) [x, y] = free
-      else while (x + w + 20 <= page.width && y + h + 20 <= page.height &&
-        neighbors.some(b => b.x === x && b.y === y)) { x += 20; y += 20 }
-    }
+    const { path, source, block } = prepareArtwork(project, page, kind, anchor.current)
     menu.current?.hidePopover()
-    onInsert(path, source, { id: crypto.randomUUID(), name: kind + ' ' + index, pageId: page.id,
-      path, shared: true, frame: { x, y, w, h, z } })
+    onInsert(path, source, block)
   }
   return <>
     <button type="button" disabled={disabled} title="插入文字、图形或表格" popoverTarget={id}
@@ -101,6 +127,10 @@ export function GlxInsertMenu({ project, page, disabled, onInsert, point, onMate
       }}><Plus />插入</button>
     <div id={id} ref={menu} popover="auto" className="glx-insert-menu" style={{ maxHeight: 'calc(100dvh - 16px)', overflowY: 'auto' }}>
       {choices.map(([label, Icon]) => <button type="button" key={label} onClick={() => insert(label)}><Icon />{label}</button>)}
+      {onWholePage && <button type="button" style={{ gridColumn: '1/-1' }} onClick={() => {
+        menu.current?.hidePopover()
+        onWholePage()
+      }}><FolderOpen />整份网页（不分页）</button>}
       {onMaterials && <button type="button" style={{ gridColumn: '1/-1' }} onClick={() => {
         menu.current?.hidePopover()
         onMaterials(anchor.current)

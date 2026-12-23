@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } fr
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { connectedReading } from './GlxBindingsHtml'
-import { CodeXml, Focus, ImagePlus, Layers, MousePointerClick, Play, Pencil, Sparkles } from 'lucide-react'
+import { CodeXml, Focus, ImagePlus, Layers, MousePointerClick, Play, Pencil, Sparkles, Table2 } from 'lucide-react'
 import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
 import { unionBoxes, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import type { EditorHit } from './glxSourceEditing'
@@ -41,7 +41,8 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
 }
 
 export function GlxInlineActions({ anchor, hit, placement, sharedCount, onText, onImage, onCandidate, onAsk, onBehavior,
-  onSelectWhole, onOpen, project, onBindings }: {
+  onSelectWhole, onOpen, project, onBindings, onTable }: {
+  onTable?(): void
   project?: ProjectData; onBindings?(seed: GlxBindingSeed): void
   anchor: RefObject<HTMLElement | null>; hit: EditorHit; placement: InlinePlacement; sharedCount: number
   onText(): void; onImage(all?: boolean): void; onCandidate(index: number): void; onOpen(): void
@@ -57,7 +58,7 @@ export function GlxInlineActions({ anchor, hit, placement, sharedCount, onText, 
           <span>{item.name}</span>{item.label}</button>)}</div>}
     </QuickBarPopoverButton> : hit.coverage === 'transparent' && <QuickBarLabel>透明区域</QuickBarLabel>}
     {sharedCount > 1 && <QuickBarLabel>共用 {sharedCount} 处</QuickBarLabel>}
-    {programArea(hit) && <QuickBarLabel>拖边框移动，内部拖动指给 AI</QuickBarLabel>}
+    {programArea(hit) && <QuickBarLabel>{hit.canvasRow ? '拖边框移动整体，拖图形预览移动' : '拖边框移动，内部拖动指给 AI'}</QuickBarLabel>}
     {image && hit.imageIndex !== undefined && (hit.rendition === undefined
       ? <QuickBarButton label="替换图片" icon={<ImagePlus size={14} />} text="换图" onClick={() => onImage()} />
       : <QuickBarPopoverButton label="替换图片" text="换图" icon={<ImagePlus size={14} />}>
@@ -72,6 +73,8 @@ export function GlxInlineActions({ anchor, hit, placement, sharedCount, onText, 
       icon={<Focus size={14} />} onClick={() => onBindings({ ...reading.seed, blockId: placement.blockId })} />}
     {hit.text && !image && !(reading?.redirect && onBindings) &&
       <QuickBarButton label="编辑文字" text="文字" icon={<Pencil size={13} />} onClick={onText} />}
+    {onTable && hit.path.some(step => step.name === 'table') &&
+      <QuickBarButton label="编辑表格" text="表格" icon={<Table2 size={14} />} onClick={onTable} />}
     {onBehavior && <QuickBarButton label="互动" text="互动" icon={<MousePointerClick size={14} />} onClick={() => onBehavior('action')} />}
     {onBehavior && <QuickBarButton label="动画" text="动画" icon={<Play size={14} />} onClick={() => onBehavior('animation')} />}
     {onAsk && <QuickBarButton label="引用到 AI" text="AI" icon={<Sparkles size={14} />} onClick={onAsk} />}

@@ -59,7 +59,7 @@
   padding-inline: 12px; border-color: transparent; color: var(--on-accent); background: var(--accent);
 }
 .image-edit-panel .image-edit-panel__heading > button:not(:disabled):hover { color: var(--on-accent); background: var(--accent-hover); }
-.image-edit-panel > label, .image-edit-panel > details > label {
+.image-edit-panel > label, .image-edit-panel > details > label, .glx-image-safe-areas > div > label {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 45%);
   align-items: center;
@@ -83,3 +83,13 @@
 .image-edit-panel > details > summary { padding: 8px 0 2px; cursor: pointer; font-weight: 600; }
 .image-edit-panel > p { margin: 8px 0; color: var(--text-secondary); }
 .image-edit-panel > p[role=alert] { color: var(--danger); user-select: text; }
+.glx-image-safe-areas > div { margin-block: 6px; padding-block: 4px; border-top: 1px solid var(--border); }
+.glx-image-safe-areas button {
+  display: block; margin-top: 6px; padding: 4px 8px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); color: var(--text-primary); background: var(--surface-muted); font: inherit;
+}
+.glx-image-safe-guide {
+  position: absolute; pointer-events: none; user-select: none; overflow: hidden;
+  outline: 2px dashed #ffdb56; box-shadow: 0 0 0 2px #13273299;
+}
+.glx-image-safe-guide > span { padding: 2px 4px; font-size: 12px; background: #132732c9; color: #fff; }

@@ -27,11 +27,14 @@ export function textFormatTogglePatch(view: TextFormatView, key: TextFormatShort
 }
 
 /** The same object-format controls serve professional text and a bound local text leaf. */
-export function TextFormatActions({ view, patch, editText, alignment = true, highlight = true }: { view: TextFormatView; patch(patch: TextFormatPatch): void; editText?: () => void; alignment?: boolean; highlight?: boolean }) {
+export function TextFormatActions({ view, patch, editText, alignment = true, highlight = true, scope = '全文', commitSizeOnBlur }: {
+  view: TextFormatView; patch(patch: TextFormatPatch): void; editText?: () => void
+  alignment?: boolean; highlight?: boolean; scope?: string; commitSizeOnBlur?: boolean
+}) {
   const value = textFormatState(view)
   return <>
     {editText && <QuickBarButton label="编辑文字" icon={<Pencil size={14} />} onClick={editText} />}
-    <TextFormatControls value={value} scope="全文" onStyle={style => patch({ style })}
+    <TextFormatControls value={value} scope={scope} commitSizeOnBlur={commitSizeOnBlur} onStyle={style => patch({ style })}
       onToggle={key => patch(textFormatTogglePatch(view, key))} onStep={fontSizeStep => patch({ fontSizeStep })}
       highlight={highlight} alignment={alignment ? { value: view.style.align, set: align => patch({ style: { align } }) } : undefined} />
   </>

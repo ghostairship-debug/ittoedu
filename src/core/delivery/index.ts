@@ -229,11 +229,12 @@ async function enhance(safe: string, options: DeliveryOptions) {
 export async function compileDelivery(source: ProjectInput | string, options: DeliveryOptions = {}): Promise<DeliveryResult> {
   const project = typeof source === 'string' ? undefined : parseProject(source)
   const sources = project && new ReaderSources(project, path => mediaSource(path, options.media).url)
+  const diagnostics = sources?.diagnostics ?? []
   const { safe, compact } = typeof source === 'string'
-    ? { safe: await compileHtml(source), compact: undefined } : await compose(project!, options, sources!)
-  const diagnostics = sources?.externalHosts.size
-    ? ['网页有外部依赖，未能确认完全离线可用。请断网检查来自 ' + [...sources.externalHosts].join('、') + ' 的资源。']
-    : []
+    ? { safe: await compileHtml(source, '', undefined, '', undefined, '', diagnostics), compact: undefined }
+    : await compose(project!, options, sources!)
+  if (sources?.externalHosts.size)
+    diagnostics.push('网页有外部依赖，未能确认完全离线可用。请断网检查来自 ' + [...sources.externalHosts].join('、') + ' 的资源。')
   const profile = options.profile ?? project?.manifest.exportPolicy ?? 'safe'
   if (profile === 'safe') return { html: safe, profile, diagnostics }
   try {

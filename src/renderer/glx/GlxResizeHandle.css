@@ -15,6 +15,17 @@
   outline: 2px dashed var(--source-accent);
   pointer-events: none;
 }
+.glx-source-editor .glx-source-pick .glx-resize-handle[data-turn],
+.glx-inline-resize .glx-resize-handle[data-turn] {
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--source-accent);
+  border-radius: 50%;
+}
+.glx-resize-handle[data-turn] svg { pointer-events: none; }
 .glx-resize-guide span {
   display: inline-block;
   padding: 2px 5px;

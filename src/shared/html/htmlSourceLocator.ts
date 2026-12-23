@@ -30,6 +30,7 @@ type RenderedElement = {
   attributes: Record<string, string>
   sourceIndex: number | null
   children: RenderedElement[]
+  shadow?: RenderedElement
   parent: RenderedElement | null
 }
 
@@ -40,18 +41,27 @@ function renderedSourceTree(
 ): RenderedElement | null {
   const document = parseHtmlSourceDocument(source)
   const byStart = new Map(elements.map((element, index) => [element.startTag.start, index]))
-  const build = (element: DefaultTreeAdapterTypes.Element, parent: RenderedElement | null): RenderedElement => {
+  const build = (element: DefaultTreeAdapterTypes.Element | DefaultTreeAdapterTypes.Template, parent: RenderedElement | null, shadow = false): RenderedElement => {
     const location = element.sourceCodeLocation
     const at = location?.startTag ? byStart.get(location.startTag.startOffset) : undefined
     const lexical = at === undefined ? undefined : elements[at]
     const proven = lexical && location && lexical.name.toLowerCase() === element.tagName.toLowerCase()
       && lexical.full.start === location.startOffset && lexical.full.end === location.endOffset
     const node: RenderedElement = {
-      name: element.tagName.toLowerCase(), sourceIndex: proven ? at! : null, children: [], parent,
-      attributes: Object.fromEntries(element.attrs.map(attribute => [attribute.prefix ? attribute.prefix + ':' + attribute.name : attribute.name, attribute.value])),
+      name: shadow ? '#shadow-root' : element.tagName.toLowerCase(), sourceIndex: proven && !shadow ? at! : null, children: [], parent,
+      attributes: shadow ? {} : Object.fromEntries(element.attrs.map(attribute => [attribute.prefix ? attribute.prefix + ':' + attribute.name : attribute.name, attribute.value])),
     }
-    // template.content is a separate DocumentFragment, not Element.children.
-    for (const child of element.childNodes) if ('tagName' in child) node.children.push(build(child, node))
+    // A declarative root consumes its template and has its own child indices.
+    // Keep it out of light-DOM id, frame and sibling searches.
+    const content = shadow && 'content' in element ? element.content.childNodes : element.childNodes
+    for (const child of content) if ('tagName' in child) {
+      const template = child.tagName === 'template' && child.attrs.find(a => a.name === 'shadowrootmode')
+      if (template && /^(open|closed)$/i.test(template.value) && !node.shadow && !shadow &&
+          child.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+          (/^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(node.name) || node.name.includes('-'))) {
+        node.shadow = build(child, node, true)
+      } else node.children.push(build(child, node))
+    }
     return node
   }
   const html = document.childNodes.find((node): node is DefaultTreeAdapterTypes.Element => 'tagName' in node && node.tagName === 'html')
@@ -62,7 +72,8 @@ function pathToSource(root: RenderedElement, path: readonly { name: string; inde
   if (path.length === 0 || path[0]!.name.toLowerCase() !== 'html' || path[0]!.index !== 0) return null
   let current = root
   for (const step of path.slice(1)) {
-    const next = current.children[step.index]
+    const next: RenderedElement | undefined = step.name === '#shadow-root' && step.index === 0
+      ? current.shadow : current.children[step.index]
     if (!next || next.name !== step.name.toLowerCase()) return null
     current = next
   }
@@ -75,7 +86,8 @@ function sourceElements(root: RenderedElement): RenderedElement[] {
 
 function renderedSectionOrder(node: RenderedElement): number | null {
   let section: RenderedElement | null = node
-  while (section && section.name !== 'section') section = section.parent
+  while (section && section.name !== 'section' && section.name !== '#shadow-root') section = section.parent
+  if (section?.name === '#shadow-root') return null
   if (!section?.parent) return null
   const parent = section.parent
   if (parent.name !== 'body' && !(parent.name === 'main' && parent.parent?.name === 'body')) return null
@@ -105,31 +117,39 @@ function prepareSource(source: string) {
   } }
 }
 
-/** Match an authored srcdoc using the same routes reported by the local
- * preview and its sandbox bridge. Never select a frame by its visible text. */
-export function locateInlineFrame(source: string, route: string) {
+/** Match a frame by the address reported by the local preview or its sandbox
+ * bridge. A source-only draft report is unambiguous only with a single frame. */
+export function locateHtmlFrame(source: string, route: string) {
   const parsed = prepareSource(source), root = parsed.tree()
   if (!root) return
   const frames = sourceElements(root).filter(node => node.name === 'iframe')
-  const ordinal = /^\/srcdoc:(\d+)(?:\/|$)/.exec(route)
-  const stamped = ordinal && parsed.scan.tokens.filter(token => token.kind === 'start-tag' && token.name === 'iframe')[Number(ordinal[1])]?.span.start
+  const ordinal = /^\/(srcdoc|frame):(\d+)(?=@|\/|$)/.exec(route)
+  const stamped = ordinal && parsed.scan.tokens.filter(token => token.kind === 'start-tag' && token.name === 'iframe')[Number(ordinal[2])]?.span.start
   for (const frame of frames) {
     if (frame.sourceIndex === null || frame.attributes['data-cw-frame-source']) continue
     const parts: string[] = []
     for (let node = frame; node.parent; node = node.parent) parts.unshift(node.name + ':' + node.parent.children.indexOf(node))
     const paths = ['/' + parts.join('/'), '/html:0/' + parts.join('/')]
     const start = parsed.index.elements[frame.sourceIndex]!.startTag.start
-    if (ordinal && stamped === start && !frame.attributes.id && !frame.attributes.name) paths.push('/srcdoc:' + ordinal[1])
+    if (ordinal && stamped === start && !frame.attributes.id && !frame.attributes.name) paths.push(ordinal[0])
     for (const attr of ['id', 'name']) {
       const value = frame.attributes[attr]
       if (value && frames.filter(item => item.attributes[attr] === value).length === 1)
         paths.push('/' + attr + ':' + encodeURIComponent(value))
     }
-    const path = paths.find(candidate => candidate === route || route.startsWith(candidate + '/'))
-    if (!path) continue
-    const attributes = parsed.scan.tokens.find(token => token.span.start === start)?.attributes?.filter(a => a.name === 'srcdoc')
-    if (attributes?.length === 1) return { attribute: attributes[0]!, child: route.slice(path.length) }
+    const path = !route && frames.length === 1 ? '' : paths.find(candidate =>
+      candidate === route || route.startsWith(candidate + '/') || route.startsWith(candidate + '@'))
+    if (path === undefined) continue
+    const token = parsed.scan.tokens.find(token => token.span.start === start)
+    if (token) return { token, tokens: parsed.scan.tokens, child: route.slice(path.length), single: frames.length === 1 }
   }
+}
+
+export function locateInlineFrame(source: string, route: string) {
+  const frame = route && locateHtmlFrame(source, route)
+  if (!frame || frame.child.startsWith('@')) return
+  const attributes = frame.token.attributes?.filter(a => a.name === 'srcdoc')
+  if (attributes?.length === 1) return { attribute: attributes[0]!, child: frame.child }
 }
 
 /** One immutable source, one lazily parsed tree for this request or source operation. */
@@ -214,6 +234,8 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
   const locator: HtmlPreviewSourceLocator = {
     ...identity, targetKind: report.kind,
     elementSpan: element.full, valueSpan, attributeName,
+    ...(report.kind === 'text' && valueSpan && (valueSpan.start !== element.content.start || valueSpan.end !== element.content.end)
+      && { hasTextSiblings: true }),
     expectedRaw: valueSpan ? source.slice(valueSpan.start, valueSpan.end) : '',
   }
   return { handle: report.handle, status: 'editable', locator }
@@ -341,7 +363,10 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   const nodes = sourceElements(root)
   let target: RenderedElement | null = null
   let positional = false
-  {
+  if (record.binding.path.some(step => step.tag === '#shadow-root')) {
+    target = pathToSource(root, [{ name: 'html', index: 0 }, ...record.binding.path.map(step => ({ name: step.tag, index: step.index }))])
+    if (!matchesBindingPath(target, record)) return null
+  } else {
     const last = record.binding.path.at(-1), id = last?.attributes?.id
     const anchor = last?.attributes?.['data-cw-author-key'] || authorKey
     const anchored = nodes.filter(node => node.attributes['data-cw-author-key'] === anchor)
@@ -412,7 +437,8 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
     if (graphic && node === target && !attributes.id) for (const name of svgShapeKeys(node.name) ?? []) {
       if (node.attributes[name]) attributes[name] = node.attributes[name]
     }
-    path.unshift({ tag: node.name, index: node.parent!.children.indexOf(node), ...(Object.keys(attributes).length ? { attributes } : {}) })
+    path.unshift({ tag: node.name, index: node.name === '#shadow-root' ? 0 : node.parent!.children.indexOf(node),
+      ...(Object.keys(attributes).length ? { attributes } : {}) })
   }
   const scope = Object.fromEntries(Object.entries(record.scope ?? {}).filter(([name]) => !name.startsWith('dom:')))
   let depth = 0

@@ -6,6 +6,7 @@ import {
   isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, route, sourcePath, state, visualFrame, type ProjectData,
 } from './guolingProject'
 import { followAnchors, redirectPlacement } from './placementCopies'
+import { commonGroups, copiedGroups, groupPath, moveGroups, setGroupPath } from './placementGroups'
 import { assertSourcePath, pathKey } from './projectPaths'
 import { copyHtmlSource, extractHtmlSource } from './htmlLocation'
 
@@ -31,7 +32,8 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('page.remove'), pageId: id }),
   object({ op: z.literal('page.update'), pageId: id, patch: pagePatch, showToc: z.boolean().optional(),
     showControls: z.boolean().optional(), entry: z.literal(true).optional(), navigation: deckSchema.shape.navigation,
-    projectTitle: id.optional(), projectBackground: pageBackground.nullable().optional(), scaleContent: z.boolean().optional() }),
+    projectTitle: id.optional(), projectBackground: pageBackground.nullable().optional(), scaleContent: z.boolean().optional(),
+    scaleGlobal: z.boolean().optional().describe('When scaling content include global placements owned by this page, once per placement.') }),
   object({ op: z.literal('outlet.set'), pageId: id, blockId: id.optional(), id, target: outletTarget.nullable() }),
   object({ op: z.literal('block.place'), block }),
   object({ op: z.literal('block.update'), blockId: id, patch: blockPatch }),
@@ -151,7 +153,13 @@ function setFrame(b: Block, patch: Partial<Rect>) {
   if (b.adjusted && !Object.keys(b.adjusted).length) delete b.adjusted
 }
 
-function fitPage({ canvas }: ProjectData, page: Page, width: number, height: number) {
+// Global placements have one frame even when shown on several pages. Only
+// their owning page supplies the source dimensions in a multi-page resize.
+function fittedBlocks(blocks: Block[], pageId: string, scaleGlobal = false) {
+  return blocks.filter(b => b.pageId === pageId && (!b.global || scaleGlobal))
+}
+
+function fitPage({ canvas }: ProjectData, page: Page, width: number, height: number, scaleGlobal: boolean | undefined, changes: LayoutChanges) {
   const ratio = Math.min(page.width / width, page.height / height)
   const dx = (page.width - width * ratio) / 2, dy = (page.height - height * ratio) / 2
   const scale = (f: Partial<Rect>) => {
@@ -160,10 +168,11 @@ function fitPage({ canvas }: ProjectData, page: Page, width: number, height: num
     if (f.w !== undefined) f.w *= ratio
     if (f.h !== undefined) f.h *= ratio
   }
-  for (const b of canvas.blocks) if (!b.global && b.pageId === page.id) {
+  for (const b of fittedBlocks(canvas.blocks, page.id, scaleGlobal)) {
     rememberSourceSize(b)
     scale(b.frame)
     if (b.adjusted) scale(b.adjusted)
+    if (b.global) changes.blockIds.add(b.id)
   }
   for (const c of canvas.cameras) if (c.pageId === page.id && c.viewport) scale(c.viewport)
 }
@@ -174,6 +183,7 @@ function updateBlock({ canvas }: ProjectData, b: Block, patch: z.output<typeof b
     throw new Error('仅可替换音视频来源，或将 SVG 改指另一份 SVG。')
   if (patch.captions && !isMediaPath(patch.path ?? b.path)) throw new Error('字幕只能添加到音视频。')
   if (patch.onClick && patch.onClick.disabled === undefined && b.onClick?.disabled) patch.onClick.disabled = true
+  if (patch.groupId !== undefined && patch.groupId !== b.groupId) delete b.subgroups
   for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
     if (patch[key] === null) delete b[key]
     else if (patch[key] !== undefined) Object.assign(b, { [key]: patch[key] })
@@ -314,7 +324,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       }
       Object.assign(target, fields)
       if (target.width !== width || target.height !== height) {
-        if (op.scaleContent) fitPage(data, target, width, height)
+        if (op.scaleContent) fitPage(data, target, width, height, op.scaleGlobal, changes)
         changes.pageIds.add(op.pageId)
       }
       break
@@ -363,6 +373,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         }
         if (b.pageId !== op.pageId) continue
         const copy = duplicateBlock(copyFile, b, localId(b.id))
+        setGroupPath(copy, groupPath(b).map(localId))
         redirectLocal(copy)
         redirectPlacement(copy, copiedId)
         blocks.push({ ...copy, pageId: op.newPageId })
@@ -431,15 +442,18 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'block.group': {
       if (new Set(op.blockIds).size !== op.blockIds.length) throw new Error('duplicate-group-member')
       const members = op.blockIds.map(key => find(blocks, key))
-      if (!pages.some(page => members.every(b => blockOnPage(b, page.id)))) throw new Error('cross-page-group')
-      for (const b of members) b.groupId = op.groupId
+      const host = pages.find(page => members.every(b => blockOnPage(b, page.id)))
+      if (!host) throw new Error('cross-page-group')
+      const destination = [...commonGroups(members).filter(id => id !== op.groupId), op.groupId]
+      const all = blocks.filter(b => blockOnPage(b, host.id))
+      for (const { block, path } of moveGroups(all, members, destination)) setGroupPath(block, path)
       break
     }
     case 'block.ungroup': {
       const page = find(pages, op.pageId)
-      const group = blocks.filter(b => blockOnPage(b, page.id) && b.groupId === op.groupId)
+      const group = blocks.filter(b => blockOnPage(b, page.id) && groupPath(b).includes(op.groupId))
       if (!group.length) throw new Error('group-not-found')
-      for (const b of group) delete b.groupId
+      for (const b of group) setGroupPath(b, groupPath(b).filter(id => id !== op.groupId))
       break
     }
     case 'block.duplicate':
@@ -451,8 +465,14 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       if (ids.size !== op.copies.length) throw new Error('duplicate-copy-member')
       const originals = blocks.filter(b => ids.has(b.id))
       if (originals.length !== ids.size) throw new Error('找不到待复制的对象。')
-      const groups = new Map<string, string>()
-      const usedNames = new Set(blocks.map(b => b.groupId))
+      const usedNames = new Set(blocks.flatMap(groupPath))
+      const copiedPath = copiedGroups(originals, (group, b) => {
+        const base = /^[0-9a-f]{8}-/i.test(group) ? ids.get(b.id)! : group + ' 副本'
+        let name = base
+        for (let i = 2; usedNames.has(name); i++) name = base + ' ' + i
+        usedNames.add(name)
+        return name
+      })
       for (const original of originals) {
         const copy = duplicateBlock(copyFile, original, ids.get(original.id)!)
         redirectPlacement(copy, id => ids.get(id) ?? id)
@@ -464,18 +484,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         copy.frame.y += op.dy
         if (copy.adjusted?.x !== undefined) copy.adjusted.x += op.dx
         if (copy.adjusted?.y !== undefined) copy.adjusted.y += op.dy
-        if (copy.groupId) {
-          const group = copy.groupId
-          if (!groups.has(group) && originals.some(b => b !== original && b.groupId === group)) {
-            const base = /^[0-9a-f]{8}-/i.test(group) ? copy.id : group + ' 副本'
-            let name = base
-            for (let i = 2; usedNames.has(name); i++) name = base + ' ' + i
-            groups.set(group, name)
-            usedNames.add(name)
-          }
-          if (groups.has(group)) copy.groupId = groups.get(group)
-          else delete copy.groupId
-        }
+        setGroupPath(copy, copiedPath(original))
         blocks.push(copy)
         changes.blockIds.add(copy.id)
       }
@@ -673,7 +682,7 @@ function targets(data: ProjectData, request: Request) {
           op.projectTitle !== undefined && data.manifest.title, op.navigation && data.deck.navigation, op.projectBackground !== undefined && data.deck.background,
           op.projectBackground?.image && file(op.projectBackground.image),
           op.patch.background?.image && file(op.patch.background.image),
-          op.scaleContent && [blocks.filter(b => !b.global && b.pageId === op.pageId), cameras.filter(c => c.pageId === op.pageId)],
+          op.scaleContent && [fittedBlocks(blocks, op.pageId, op.scaleGlobal), cameras.filter(c => c.pageId === op.pageId)],
           op.showControls !== undefined && data.deck.showControls, op.entry && [data.manifest.entry, data.deck.entryPageId]]
       }
       case 'outlet.set': {
@@ -715,7 +724,7 @@ function targets(data: ProjectData, request: Request) {
       case 'block.trim':
       case 'block.resize': return byId(blocks, op.blockId)
       case 'block.group': return op.blockIds.map(key => byId(blocks, key))
-      case 'block.ungroup': return blocks.filter(b => b.groupId === op.groupId && blockOnPage(b, op.pageId))
+      case 'block.ungroup': return blocks.filter(b => groupPath(b).includes(op.groupId) && blockOnPage(b, op.pageId))
       case 'block.duplicate': {
         const b = byId(blocks, op.blockId)
         return [b, byId(blocks, op.newBlockId), b && copied(b), op.copyPath && file(op.copyPath)]

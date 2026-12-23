@@ -23,9 +23,27 @@
     "options": {
       "type": "object",
       "properties": {
+        "scope": {
+          "type": "object",
+          "properties": {
+            "pageIds": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "entryPageId": {
+              "$ref": "#/$defs/__schema2"
+            },
+            "programPath": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "redirects": {
+              "$ref": "#/$defs/__schema4"
+            }
+          },
+          "additionalProperties": false
+        },
         "readerProfile": {
           "description": "GLX v2 或独立 HTML 的读者网页保护。增强档加载自检失败时自动回退安全档。",
-          "$ref": "#/$defs/__schema0"
+          "$ref": "#/$defs/__schema5"
         }
       },
       "additionalProperties": false
@@ -34,6 +52,40 @@
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema1"
+      }
+    },
+    "__schema1": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema2": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "__schema3": {
+      "type": "string",
+      "pattern": "\\.html?$"
+    },
+    "__schema4": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/__schema1"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema1"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "__schema5": {
       "type": "string",
       "enum": [
         "safe",

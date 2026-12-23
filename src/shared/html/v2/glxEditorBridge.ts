@@ -1,25 +1,30 @@
 import { inspectProgramRoutes } from '../programRoutes'
+import { componentPaintStack } from '../preview/paintHit'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { installGlxFrameControl } from './glxFrameControl'
 import { installGlxBehaviorPreview } from './glxBehaviorPreview'
 import { trialViewportScript } from './glxTrialViewport'
 import { observeGlxResize } from './glxResizeObservation'
+import { observeDragBasis } from '../preview/dragBasis'
 import { observeGlxPassage } from './glxPassageObservation'
+import { canvasRowObserver } from './glxCanvasRows'
+import { revealSlides } from './glxRevealSlides'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
  * the parsed author program, never from a message or a saved annotation. */
-export function glxEditorBridgeScript(html = '') {
+export function glxEditorBridgeScript(html = '', canvasRows = false) {
   const routes = html && inspectProgramRoutes(html)
   const navigate = routes && routes.previewFunction ? `
-      if (m?.type === 'glx.edit.page' && Number.isInteger(m.index) && m.index >= 0 && m.index < ${routes.pages.length}) {
+      if (m.index < ${routes.pages.length}) {
         const show = window[${JSON.stringify(routes.previewFunction)}];
-        if (typeof show === 'function') show(m.index);
-        return;
+        return typeof show === 'function' && show(m.index) !== false;
       }` : ''
   // The source launcher may leave esbuild's keepNames helper in serialized functions.
   // The sandbox has no access to the bundler's outer closure.
   return String.raw`(() => {
     const __name = fn => fn;
+    const canvasRows = ${canvasRows ? '(globalThis.__glxCanvas = (' + canvasRowObserver.toString() + ')())' : 'undefined'};
+    const componentPaintStack = ${componentPaintStack.toString()};
     const mapSrcsetUrls = ${mapSrcsetUrls.toString()};
     function rendition(img) {
       const picture = img.closest('picture');
@@ -49,6 +54,7 @@ export function glxEditorBridgeScript(html = '') {
       return matches.length === 1 ? matches[0] : null;
     }
     const observeResize = ${observeGlxResize.toString()};
+    const observeBasis = ${observeDragBasis.toString()};
     const observePassage = ${observeGlxPassage.toString()};
     const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')});
     ${trialViewportScript(html)}
@@ -91,12 +97,47 @@ export function glxEditorBridgeScript(html = '') {
       }
       reply(hits);
     }
+    function locatePage(m) {
+      if (!Number.isInteger(m.index) || m.index < 0) return false;
+      if (m.reveal && m.heading) {
+        const slides = (${revealSlides.toString()})(document);
+        const { id, title } = m.heading, deck = window.Reveal;
+        const matches = id ? slides.filter(item => item.page.id === id) : [slides[m.index]];
+        const target = matches[0];
+        if (matches.length !== 1 || !target || !id && (target.page.id || target.title !== title) ||
+          !deck?.isReady?.() || deck.getSlidesElement?.() !== target.page.closest('.slides')) return false;
+        const { h, v } = deck.getIndices(target.page);
+        if (!Number.isInteger(h) || (v !== undefined && !Number.isInteger(v)) || deck.getSlide(h, v) !== target.page) return false;
+        if (deck.getCurrentSlide() !== target.page) deck.slide(h, v);
+        return deck.getCurrentSlide() === target.page;
+      }
+      if (m.heading) {
+        const { id, name, title } = m.heading;
+        const node = id ? document.getElementById(id) : document.querySelectorAll('h1,h2,h3,h4,h5,h6')[m.index];
+        if (!node || node.localName !== name || node.textContent.trim().replace(/\s+/g,' ') !== title ||
+          node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
+        node.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'nearest' });
+        return true;
+      }
+      ${navigate}
+      return false;
+    }
     addEventListener('message', event => {
       const m = event.data;
       if (event.source !== parent || !document.body) return;
       if (photo && (m?.type === 'glx.edit.control' || m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.page'))
         photo.release();
-      ${navigate}
+      if (m?.type === 'glx.edit.page') {
+        const receipt = event.ports[0];
+        try {
+          const accepted = (!receipt || editable()) && locatePage(m);
+          receipt?.postMessage(accepted);
+        } catch (error) {
+          if (!receipt) throw error;
+          receipt.postMessage(false);
+        }
+        return;
+      }
       if (m?.type === 'glx.edit.scroll') {
         let moved = false;
         if (editable() && [m.x,m.y,m.deltaX,m.deltaY].every(Number.isFinite)) {
@@ -167,7 +208,7 @@ export function glxEditorBridgeScript(html = '') {
           const x = r.left + r.width * u, y = r.top + r.height * v;
           const visible = document.elementFromPoint(x,y);
           if (!visible || (visible.closest(control) || visible) !== el) continue;
-          activate({ request:m.request, x:x/innerWidth, y:y/innerHeight, hover:true }, hit => {
+          activate({ request:m.request, x:x/innerWidth, y:y/innerHeight, hover:true, enclosed:true }, hit => {
             if (hit.type === 'glx.edit.hit' && hit.coverage !== 'transparent')
               hits.push({ x:x/innerWidth, y:y/innerHeight, hit });
           });
@@ -195,6 +236,14 @@ export function glxEditorBridgeScript(html = '') {
         layers.push(item);
       } else {
         const elements = document.elementsFromPoint(x, y);
+        // A label can paint outside its button while passing all input to a
+        // photograph underneath. Only promote text at the front of the paint
+        // stack. Keep the original input targets for explicit layer selection.
+        if (!m.region && !m.enclosed) {
+          const [front] = componentPaintStack(document.body, x, y);
+          if (front && !elements.includes(front) && Array.from(front.childNodes).some(n =>
+            n.nodeType === 3 && n.data.trim() && textAt(n, x, y))) elements.unshift(front);
+        }
         if (m.region && elements.every(node => clearBox(node, x, y)) &&
             (elements.includes(document.body) || clearBox(document.body, x, y))) return send('clear');
         for (const item of elements) {
@@ -229,7 +278,7 @@ export function glxEditorBridgeScript(html = '') {
       }) : undefined;
       const math = el.closest('.katex,math')?.closest('.katex') || el.closest('math');
       if (math) el = math.parentElement;
-      let text, origin, run, inline;
+      let text, origin, run, inline, wrapping;
       if (!math) {
         const pos = !m.address && document.caretPositionFromPoint?.(x, y);
         const range = !m.address && !pos && document.caretRangeFromPoint?.(x, y);
@@ -243,16 +292,28 @@ export function glxEditorBridgeScript(html = '') {
           origin = caret.nextSibling?.nodeType === 8 && caret.nextSibling.data.startsWith('cw-text:') ? caret.nextSibling.data.slice(8) : undefined;
         } else {
           const runs = Array.from(el.childNodes).filter(n => n.nodeType === 3 && n.data.trim());
-          if (runs.length === 1 && (el !== document.body || textAt(runs[0], x, y))) {
-            run = runs[0];
-            text = runs[0].data;
-            const marker = runs[0].nextSibling;
+          const matching = runs.length === 1 && el !== document.body ? runs : runs.filter(n => textAt(n, x, y));
+          if (matching.length === 1) {
+            run = matching[0];
+            text = run.data;
+            const marker = run.nextSibling;
             if (marker?.nodeType === 8 && marker.data.startsWith('cw-text:')) origin = marker.data.slice(8);
           }
         }
         if (run) {
-          const line = document.createRange();
-          line.selectNodeContents(run);
+          // Line exclusions split a DOM Text for display only. Rejoin that
+          // exact run before reporting its source text, position and caret.
+          const key = Symbol.for('flow-bilateral-layout');
+          wrapping = el.closest('p')?.[key] ?? el.closest('.reading-anchor')?.[key];
+          const joined = wrapping?.textRun?.(run);
+          const line = joined?.range ?? document.createRange();
+          const offset = (caret === run ? (pos?.offset ?? range?.startOffset ?? 0) : 0) + (joined?.offset ?? 0);
+          if (joined) {
+            text = joined.text;
+            run = joined.fragments[0];
+            const marker = joined.fragments.at(-1).nextSibling;
+            if (marker?.nodeType === 8 && marker.data.startsWith('cw-text:')) origin = marker.data.slice(8);
+          } else line.selectNodeContents(run);
           const rect = line.getBoundingClientRect(), css = getComputedStyle(el);
           let background = 'transparent';
           for (let node = el; node; node = node.parentElement) {
@@ -260,9 +321,11 @@ export function glxEditorBridgeScript(html = '') {
             if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') { background = color; break; }
           }
           inline = { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-            offset: caret === run ? (pos?.offset ?? range?.startOffset ?? 0) : 0,
+            offset,
             font: css.fontStyle + ' ' + css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily,
-            color: css.color, background, lineHeight: parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2,
+            color: el instanceof SVGElement && CSS.supports('color', css.fill) ? css.fill : css.color,
+            background, lineHeight: parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2,
+            writingMode: css.writingMode, emphasis: css.textEmphasisStyle, emphasisPosition: css.textEmphasisPosition,
             letterSpacing: css.letterSpacing, underline: css.textDecorationLine.includes('underline') };
         }
       }
@@ -272,7 +335,9 @@ export function glxEditorBridgeScript(html = '') {
       const path = node => {
         const out = [];
         for (; node; node = node.parentElement) out.unshift({
-          name: node.localName, index: node.parentElement ? Array.prototype.indexOf.call(node.parentElement.children, node) : 0,
+          name: node.localName, index: !node.parentElement ? 0 : wrapping?.gap
+            ? Array.from(node.parentElement.children).filter(n => !wrapping.gap(n)).indexOf(node)
+            : Array.prototype.indexOf.call(node.parentElement.children, node),
           id: node.id || '', className: node.getAttribute('class') || ''
         });
         return out;
@@ -351,11 +416,14 @@ export function glxEditorBridgeScript(html = '') {
       const readingIds = relation && ['for','aria-describedby','aria-labelledby']
         .flatMap(attr => (relation.getAttribute(attr) || '').split(/\s+/)).filter(Boolean);
       send({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+        canvasRow: !m.hover && box.localName === 'canvas' ? canvasRows?.lookup(box, x, y) : undefined,
         readingIds: readingIds || undefined, nonVisual: nonVisual(el),
         rendition: imageIndex !== undefined && !m.hover ? rendition(el) : undefined,
         style: paint ? { color: el instanceof SVGElement && paint.fill !== 'none' ? paint.fill : paint.color,
           fontWeight: paint.fontWeight } : undefined,
         programWrite: run ? globalThis.__glxTextWriter?.lookup?.(run) : undefined,
+        observedText: run && (!m.hover || m.enclosed || m.region) ? globalThis.__guolingText?.lookup?.(run) : undefined,
+        staticRun: run && (!m.hover || m.enclosed || m.region) ? globalThis.__glxStaticText?.(run) : undefined,
         jsxSite: run && (() => {
           const row = el.closest('[data-guoling-jsx-site]');
           if (!row) return;
@@ -364,9 +432,10 @@ export function glxEditorBridgeScript(html = '') {
           const unique = key && Array.from(row.parentElement.children).filter(n => n.getAttribute(attr) === key).length === 1;
           return {token, depth:path(row).length, key:unique ? key : undefined};
         })(),
-        motion, passage: !m.hover && !origin && !list && !coverage ? observePassage(el, run, inline?.offset, layers[candidate]) : undefined,
+        motion, passage: !m.hover && !origin && !list && !coverage ? observePassage(el, run, inline?.offset, layers[candidate], wrapping?.textRun) : undefined,
         inline, coverage, candidates, candidate, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
+        basis: observeBasis(box, style),
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,
         pageIndex: section ? siblings.indexOf(section) : undefined,
         display: style.display, translate: style.translate, inverse: [inv.a, inv.b, inv.c, inv.d],

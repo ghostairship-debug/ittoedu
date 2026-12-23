@@ -1,9 +1,15 @@
 import { z } from 'zod'
 import { ownRecordSchema } from '../../ownRecordSchema'
+import { observedTextSchema } from '../observedTextSchema'
 
 /** DOM edit records travel between the preview and its host, independent of the document container. */
 const id = z.string().min(1)
 const finite = z.number().finite()
+const inset = z.string().min(1).optional()
+export const dragBasisSchema = z.object({
+  width: finite.positive().optional(), height: finite.positive().optional(),
+  insets: z.object({ left: inset, right: inset, top: inset, bottom: inset }).strict().optional(),
+}).strict()
 const authorBindingStepSchema = z.object({ tag: z.string().min(1), index: z.number().int().nonnegative(),
   attributes: ownRecordSchema(z.string(), z.string()).optional() }).strict()
 const workbookCellReference = z.strictObject({ assetId: id, sheet: id, cell: id,
@@ -37,15 +43,19 @@ export const componentFrameSchema = z.object({
   transform: z.tuple([finite, finite, finite, finite, finite, finite]),
 }).strict()
 export const componentAuthorGeometryObservationSchema = z.object({ frame: componentFrameSchema,
+  basis: dragBasisSchema.optional(),
+  computedTranslate: z.string().optional(),
   imageStep: z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict().optional(),
   resizeMode: z.literal('scale').optional(),
   svgPath: z.object({ d: z.string(), x: finite, y: finite, href: z.string().optional(), styled: z.boolean().optional() }).strict().optional(),
-  control: z.object({ width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
-  textBlock: z.object({ authorKey: id, binding: componentAuthorRecordSchema.shape.binding, scope: componentAuthorRecordSchema.shape.scope,
-    runIndex: finite.int().nonnegative().optional(), width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
+  control: dragBasisSchema.optional(),
+  textBlock: dragBasisSchema.extend({ authorKey: id, binding: componentAuthorRecordSchema.shape.binding, scope: componentAuthorRecordSchema.shape.scope,
+    runIndex: finite.int().nonnegative().optional() }).optional(),
   parentToInstance: componentFrameSchema.shape.transform,
   author: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap(),
   boxInsets: z.object({ width: finite.nonnegative(), height: finite.nonnegative() }).strict(),
+  linear: z.object({ originX: finite, originY: finite, scaleX: finite, scaleY: finite, rotation: finite,
+    fractionX: finite.optional(), fractionY: finite.optional() }).strict().optional(),
   sourceOffset: z.object({ current: z.object({ x: finite, y: finite }).strict(),
     widthDelta: z.object({ x: finite, y: finite }).strict(), heightDelta: z.object({ x: finite, y: finite }).strict() }).strict().optional(),
 }).strict()
@@ -56,6 +66,7 @@ export type ComponentAuthorBinding = ComponentAuthorRecord['binding']
 export type ComponentAuthorGeometry = NonNullable<ComponentAuthorRecord['overrides']['geometry']>
 export type HtmlFrame = z.infer<typeof componentFrameSchema>
 export type ComponentAuthorGeometryObservation = z.infer<typeof componentAuthorGeometryObservationSchema>
+export type DragBasis = z.infer<typeof dragBasisSchema> & Pick<ComponentAuthorGeometryObservation, 'linear' | 'computedTranslate'>
 
 /** Only the author address travels to HTML source resolvers. */
 export interface HtmlAuthorField {
@@ -141,6 +152,7 @@ export const htmlElementProbeSchema = z.object({
   drag: z.object({
     authorKey: id,
     parentToViewport: componentFrameSchema.shape.transform,
+    basis: dragBasisSchema.optional(),
   }).strict().optional(),
 }).strict()
 export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
@@ -161,6 +173,7 @@ export const jsxCallSite = generatedPoint.extend({
   reactKey: z.string().optional(),
   owner: generatedPoint.optional(),
   directReturn: z.literal(true).optional(),
+  domWrite: z.literal(true).optional(),
   vueKey: z.union([z.string(), z.number()]).optional(),
 }).strict()
 
@@ -173,6 +186,8 @@ export interface HtmlJsxText {
   from: number
   to: number
   expression: boolean
+  /** The selected invocation owns this value, without changing a shared default. */
+  directCall?: boolean
   callEdit?: {
     line: number
     property: string
@@ -208,6 +223,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   paragraphFloat: z.literal(true).optional(),
   /** True when the page created this node at runtime rather than parsing it. */
   scriptCreated: z.boolean(),
+  observedText: observedTextSchema.optional(),
   jsxCall: jsxCallSite.optional(),
   authoring: z.object({ authorKey: id, record: componentAuthorRecordSchema }).strict().optional(),
   bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
@@ -217,6 +233,8 @@ export const htmlPreviewTargetReportSchema = z.object({
 }).strict()
 
 export type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
+export type HtmlWriterPatch = NonNullable<ReturnType<typeof import('../observedText').observedTextPatch>>
+export type HtmlWriterRequest = { handle: string } | { patch: HtmlWriterPatch }
 export type HtmlEntryStylePatch = { expected: string; css: string }
 export type HtmlPreviewStylePatch = HtmlEntryStylePatch
   | { domPath: HtmlPreviewTargetReport['domPath']; framePaths?: HtmlPreviewTargetReport['domPath'][]

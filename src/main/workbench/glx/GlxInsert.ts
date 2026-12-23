@@ -25,13 +25,14 @@ import { inspectOfficeContentOffThread } from '../office/officeContentWorker'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readGlxWorkbook, savedWorkspaceProject } from '../workspaceEmbeddedReferences'
 import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { independentPages } from '../../../core/v2/independentPages'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
 type Placement = {
   epoch: string; baseRevision: number; pageId: string; blockId?: string
   replaceInitial?: boolean; replaceMedia?: boolean; background?: 'page' | 'deck'
-  libraryOnly?: boolean; point?: { x: number; y: number }
+  libraryOnly?: boolean; point?: { x: number; y: number }; keepTogether?: boolean
 }
 type Member = Uint8Array | { mediaFile: string }
 type Source = {
@@ -136,15 +137,30 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
       ...(base && { projectBackground: background }) })
   } else if (source.kind === 'page') {
     const { width, height, chapter, chapterPath } = page
-    const title = id.safeParse(path.parse(source.name).name)
-    if (input.replaceInitial) {
-      delete project.files[page.path]
-      page.path = project.manifest.entry = file
-      return parseProject(project)
+    const html = project.files[file]
+    const parts = !input.keepTogether && typeof html === 'string' && /\.html?$/i.test(file)
+      ? independentPages(file, html, [...Object.keys(project.files), ...project.manifest.media ?? []],
+        name => typeof project.files[name] === 'string' ? project.files[name] : undefined)
+      : undefined
+    const first = project.deck.pages.indexOf(page) + (input.replaceInitial ? 0 : 1)
+    const pages = parts ?? [{ path: file, title: path.parse(source.name).name }]
+    for (const [i, part] of pages.entries()) {
+      const title = id.safeParse(part.title).data ?? '新页面'
+      if (parts) project.files[part.path] = parts[i]!.html
+      if (!i && input.replaceInitial) {
+        if (page.path !== file) delete project.files[page.path]
+        page.path = project.manifest.entry = file
+        if (parts) page.title = title
+        continue
+      }
+      operations.push({ op: 'page.add', index: first + i, page: {
+        id: randomUUID(), title, path: part.path, width, height, chapter, chapterPath,
+      } })
     }
-    operations.push({ op: 'page.add', index: project.deck.pages.indexOf(page) + 1, page: {
-      id: randomUUID(), title: title.success ? title.data : '新页面', path: file, width, height, chapter, chapterPath,
-    } })
+    // A standalone presentation must be navigable in the offline reader.
+    // Do not replace the navigation policy of an existing authored course.
+    if (parts && input.replaceInitial) project.deck.navigation = 'linear'
+    if (!operations.length) return parseProject(project)
   } else {
     const blockId = randomUUID()
     const w = input.replaceInitial ? page.width : Math.min(page.width, 640)
@@ -328,7 +344,8 @@ export async function importGlxPptx(host: DocumentHostService, filename: string,
 }
 
 /** The selected file stays bound to its own editor. Only the new, untitled project is changed. */
-export async function importGlxOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>) {
+export async function importGlxOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>,
+  keepTogether = false) {
   const source = await readOriginal(host, input, authorize, true)
   const { name, content } = source
   if (/\.pptx$/i.test(name) && content instanceof Uint8Array) return importGlxPptx(host, name, content)
@@ -336,7 +353,7 @@ export async function importGlxOriginal(host: DocumentHostService, input: GlxImp
   const initial = await host.createGlx(createGlxModel({ title: title.success ? title.data : '未命名' }))
   try {
     return await insert(host.registry.get(initial.documentId), source, {
-      epoch: initial.epoch, baseRevision: initial.revision, pageId: 'start', replaceInitial: true,
+      epoch: initial.epoch, baseRevision: initial.revision, pageId: 'start', replaceInitial: true, keepTogether,
     })
   } catch (error) {
     await host.closeIdleDocument(initial.documentId, initial, true, () => false)

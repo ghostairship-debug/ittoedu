@@ -471,7 +471,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     const resize = new ResizeObserver(fit)
     resize.observe(box)
     return () => resize.disconnect()
-  }, [width, height, previewUrl, html, liveHost])
+  }, [width, height, previewUrl, html, liveHost, codeOpen])
 
   // Chromium's state-preserving move keeps the exact same browsing context and
   // the original React owner. Returning to the canvas must not re-run the app.
@@ -755,7 +755,8 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
                 try {
                   const box = event.currentTarget.getBoundingClientRect()
                   if (programInterior(hit, (start.x - box.left) / scale, (start.y - box.top) / scale, scale)) {
-                    setIssue('拖动边框可移动整个程序。请在画布里拖动内部图形，向 AI 指明目标位置。')
+                    setIssue(hit.canvasRow ? '请返回画布拖动图形，预览移动和可同步调整的点击范围。'
+                      : '拖动边框可移动整个程序。请在画布里拖动内部图形，向 AI 指明目标位置。')
                     return
                   }
                   const next = moveHit(base.source, tree, hit, x / scale, y / scale)

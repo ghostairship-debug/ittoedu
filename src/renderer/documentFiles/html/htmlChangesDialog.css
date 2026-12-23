@@ -1,0 +1,24 @@
+dialog.html-changes {
+  box-sizing: border-box; width: min(580px, 94vw); max-height: 80vh; padding: 18px;
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md);
+  background: var(--panel-bg); color: var(--text-primary); font-size: 13px; line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.html-changes::backdrop { background: rgb(0 0 0 / 25%); }
+.html-changes header { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
+.html-changes p, .html-changes small, .html-changes span { color: var(--text-secondary); }
+.html-changes [role=alert] { color: var(--danger, #b44130); }
+.html-changes input, .html-changes button {
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px;
+  color: inherit; background: var(--panel-bg-elevated); font-size: 13px;
+}
+.html-changes input { margin-bottom: 10px; width: 100%; }
+.html-changes button { white-space: nowrap; cursor: pointer; }
+.html-changes button:enabled:hover { border-color: var(--accent); color: var(--accent); }
+.html-changes button:disabled { opacity: .55; cursor: default; }
+.html-changes section {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px;
+  border-top: 1px solid var(--border); padding: 12px 0; align-items: center;
+}
+.html-changes section > div { grid-column: 1; white-space: pre-wrap; }
+.html-changes section > div span { margin-right: 10px; }

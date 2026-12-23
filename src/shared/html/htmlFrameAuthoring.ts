@@ -4,7 +4,8 @@ import { installAuthoringInputArbitration, authoringCaretOffset } from './previe
 import { createAuthoringFrameGeometry } from './preview/authoringFrame'
 import type { ComponentAuthorRecord, ComponentAuthorScope } from './preview/contracts'
 import type { HtmlPreviewRequest } from '../workbench/htmlPreview'
-import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from './htmlSourceScanner'
+import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
+import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { mapSrcsetUrls } from './responsiveImage'
 
 type HtmlPreviewTargetReport = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>['targets'][number]
@@ -179,10 +180,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     }
   }
   const framePath = (frame: HTMLIFrameElement) => {
-    if (frame.hasAttribute('srcdoc') && !frame.hasAttribute('data-cw-frame-source')) {
-      const identity = frameGeometry.frameIdentity(frame)
-      if (identity) return identity
-    }
+    const identity = frameGeometry.frameIdentity(frame, true)
+    if (identity) return identity
     const parts: string[] = []
     for (let node: Element | null = frame; node;) {
       const parent: Element | null = node.parentElement
@@ -665,6 +664,36 @@ export function htmlFrameAuthoringBootstrapSource(): string {
   return `(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}));`.replace(/<\/script/gi, '<\\/script')
 }
 
+export function htmlFrameBase(tokens: readonly HtmlSourceToken[]) {
+  return tokens.find(token => token.kind === 'start-tag' && token.name === 'base'
+    && token.attributes?.some(attribute => attribute.name === 'href'))?.attributes?.find(attribute => attribute.name === 'href')
+}
+
+export function relativeHtmlFrameReference(target: URL, parent: URL) {
+  const from = parent.pathname.split('/').slice(0, -1), to = target.pathname.split('/')
+  while (from.length && to.length > 1 && from[0] === to[0]) { from.shift(); to.shift() }
+  const relative = '../'.repeat(from.length) + to.join('/')
+  return (relative || './') + target.search + target.hash
+}
+
+/** A native srcdoc inherits the embedding page's base. Keep local CSS,
+ * scripts, images and nested pages relative to the original child instead. */
+export function inlineHtmlFrameSource(child: string, target: URL, parent: URL) {
+  const tokens = scanHtmlSource(child).tokens, base = htmlFrameBase(tokens)
+  const original = base?.decodedValue ?? ''
+  if (/^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(original.trim())) return child
+  const href = relativeHtmlFrameReference(new URL(original || target.href, target), parent)
+  if (base?.valueSpan) {
+    const { start, end } = base.valueSpan
+    const encoded = escapeHtmlAttribute(href, base.quote || '"')
+    return child.slice(0, start) + (base.quote ? encoded : '"' + encoded + '"') + child.slice(end)
+  }
+  const head = tokens.find(token => token.kind === 'start-tag' && token.name === 'head')
+  const document = tokens.find(token => token.kind === 'start-tag' && token.name === 'html')
+  const at = head?.span.end ?? document?.span.end ?? /^\s*<!doctype[^>]*>/i.exec(child)?.[0].length ?? 0
+  return child.slice(0, at) + '<base href="' + escapeHtmlAttribute(href, '"') + '">' + child.slice(at)
+}
+
 /** Inject the same ordinary DOM bridge before authored scripts, retaining source outside software additions. */
 export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrameAuthoringBootstrapSource(), options: { sources?: HtmlFrameSources; base?: string; resources?: Record<string, string> } = {},
   changes?: Array<{ from: number; to: number; inserted: number }>, preparedTokens?: readonly import('./htmlSourceScanner').HtmlSourceToken[]): string {
@@ -680,8 +709,7 @@ export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrame
   }
   const logicalRoot = 'https://cw-html-entry.invalid/'
   let logicalBase = new URL(options.base || '.', logicalRoot)
-  const originalBase = tokens.find(token => token.kind === 'start-tag' && token.name === 'base'
-    && token.attributes?.some(attribute => attribute.name === 'href'))?.attributes?.find(attribute => attribute.name === 'href')
+  const originalBase = htmlFrameBase(tokens)
   if (originalBase?.valueSpan) {
     const href = originalBase.decodedValue ?? decodeHtmlEntities(source.slice(originalBase.valueSpan.start, originalBase.valueSpan.end))
     try { logicalBase = new URL(href, logicalBase) } catch { /* Preserve an unusable authored base unchanged. */ }
@@ -726,34 +754,25 @@ export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrame
     frameIndex++
     const attribute = token.attributes?.find(attribute => attribute.name === 'srcdoc')
     const software = token.attributes?.find(attribute => attribute.name === 'data-cw-frame-source')
+    const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
+    const name = token.attributes?.find(a => a.name === 'name')?.decodedValue
+    const identity = id ? 'id:' + encodeURIComponent(id) : name ? 'name:' + encodeURIComponent(name) : undefined
+    const existing = token.attributes?.find(a => a.name === 'data-cw-frame-key')
     if (!attribute?.valueSpan || software) {
       const src = token.attributes?.find(attribute => attribute.name === 'src')
       const reference = src?.decodedValue ?? (src?.valueSpan ? decodeHtmlEntities(source.slice(src.valueSpan.start, src.valueSpan.end)) : '')
       const key = reference && entryPath(reference), material = key && options.sources?.[key]
-      if (!material) continue
-      const target = new URL(material.base, logicalRoot), directory = logicalBase.pathname.split('/'); directory.pop()
-      const destination = target.pathname.split('/')
-      while (directory.length && destination.length && directory[0] === destination[0]) { directory.shift(); destination.shift() }
-      const relativeBase = `${'../'.repeat(directory.length)}${destination.join('/')}${target.search}${target.hash}`
-      const child = decorateHtmlFrameAuthoring(material.html, bootstrap, { ...options, base: material.base, resources: material.resources })
-      const childTokens = scanHtmlSource(child).tokens, childHead = childTokens.find(token => token.kind === 'start-tag' && token.name === 'head')
-      const baseAt = childHead?.span.end ?? /^\s*<!doctype[^>]*>/i.exec(child)?.[0].length ?? 0
-      const authoredBase = childTokens.find(token => token.kind === 'start-tag' && token.name === 'base'
-        && token.attributes?.some(attribute => attribute.name === 'href'))?.attributes?.find(attribute => attribute.name === 'href')
-      let withBase = child
-      if (authoredBase?.valueSpan) {
-        const originalHref = authoredBase.decodedValue ?? decodeHtmlEntities(child.slice(authoredBase.valueSpan.start, authoredBase.valueSpan.end))
-        const effective = new URL(originalHref, target)
-        let href = effective.href
-        if (effective.origin === new URL(logicalRoot).origin) {
-          const from = logicalBase.pathname.split('/'); from.pop(); const to = effective.pathname.split('/')
-          while (from.length && to.length && from[0] === to[0]) { from.shift(); to.shift() }
-          href = `${'../'.repeat(from.length)}${to.join('/')}${effective.search}${effective.hash}`
+      if (!material) {
+        // Two frames can load the same file and trade places before a click.
+        // Stamp the original source position only in the instrumented preview.
+        if (src && reference && !software && !existing && !/^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(reference.trim())) {
+          patches.push({ start: src.span.start, end: src.span.start,
+            value: `data-cw-frame-key="${identity ?? 'frame:' + frameIndex}" ` })
         }
-        const quote = authoredBase.quote || '"', encoded = href.replace(/&/g, '&amp;').replace(quote === '"' ? /"/g : /'/g, quote === '"' ? '&quot;' : '&#39;')
-        const span = authoredBase.quote ? authoredBase.valueSpan : authoredBase.span
-        withBase = child.slice(0, span.start) + (authoredBase.quote ? encoded : `${authoredBase.rawName}="${encoded}"`) + child.slice(span.end)
-      } else withBase = child.slice(0, baseAt) + `<base href="${relativeBase.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">` + child.slice(baseAt)
+        continue
+      }
+      const child = decorateHtmlFrameAuthoring(material.html, bootstrap, { ...options, base: material.base, resources: material.resources })
+      const withBase = inlineHtmlFrameSource(child, new URL(material.base, logicalRoot), logicalBase)
       const encoded = withBase.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
       if (attribute?.valueSpan) patches.push({ start: attribute.span.start, end: attribute.valueSpan.end + (attribute.quote ? 1 : 0), value: `${attribute.rawName}="${encoded}"` })
       else patches.push({ start: token.span.end - (token.selfClosing ? 2 : 1), end: token.span.end - (token.selfClosing ? 2 : 1), value: ` srcdoc="${encoded}"` })
@@ -763,10 +782,7 @@ export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrame
     }
     const original = attribute.decodedValue ?? decodeHtmlEntities(source.slice(attribute.valueSpan.start, attribute.valueSpan.end))
     const decorated = decorateHtmlFrameAuthoring(original, bootstrap, options)
-    const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
-    const name = token.attributes?.find(a => a.name === 'name')?.decodedValue
-    const key = id ? 'id:' + encodeURIComponent(id) : name ? 'name:' + encodeURIComponent(name) : 'srcdoc:' + frameIndex
-    const existing = token.attributes?.find(a => a.name === 'data-cw-frame-key')
+    const key = identity ?? 'srcdoc:' + frameIndex
     if (existing && existing.decodedValue !== key) patches.push({ start: existing.span.start,
       end: existing.valueSpan ? existing.valueSpan.end + (existing.quote ? 1 : 0) : existing.span.end, value: `data-cw-frame-key="${key}"` })
     if (decorated === original && existing) continue

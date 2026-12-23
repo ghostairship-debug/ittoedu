@@ -17,6 +17,7 @@ import { createGlxModel, type GlxV2Driver } from '../../../core/drivers/GlxV2Dri
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { readWorkflowSource } from '../projectFiles/readWorkflowSource'
 import { captureProgramOriginal } from '../htmlImport/programOriginal'
+import { independentPages } from '../../../core/v2/independentPages'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import type { ImportDiagnostic } from '../../../core/htmlImport/types'
 import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
@@ -279,6 +280,25 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       }
     }
     const workbook = 'workbook' in manuscript && manuscript.workbook
+    if (!workbook && ('from' in manuscript || 'content' in manuscript)) {
+      const entry = pages[0]!.path
+      const read = (path: string) => {
+        const bytes = files.get(path)
+        if (bytes) {
+          try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+          catch { return undefined }
+        }
+      }
+      const html = read(entry)
+      const parts = html && independentPages(entry, html, [...files.keys()], read)
+      if (parts) {
+        pages.length = 0
+        for (const { path, title, html } of parts) {
+          files.set(path, Buffer.from(html))
+          pages.push({ path, title })
+        }
+      }
+    }
     let bindings: ProjectData['bindings'] | undefined
     let liveWorkbook: GlxWorkflowSources['liveWorkbook']
     if (workbook) {
@@ -323,7 +343,8 @@ export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?
     if (!/\.html?$/i.test(path)) fail('workflow-source-invalid', '页面入口需要 HTML 原件')
     const content = new TextDecoder('utf-8', { fatal: true }).decode(files[path])
     const title = projectName.safeParse(page.title ?? pageFromHtml(content, '', i, pages.length, [], 'inline').title).data ?? '第 ' + (i + 1) + ' 页'
-    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title } }
+    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title },
+      ...(pages.length > 1 && ('from' in manuscript || 'content' in manuscript) && { navigation: 'linear' as const }) }
       : { op: 'page.add', page: { id: glxPageId(i), title, path, width: 1280, height: 720 } }
   })
   const title = destination.split(/[\\/]/).pop()!.slice(0, -4)

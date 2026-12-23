@@ -11,12 +11,14 @@ import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
+import { observedTextField, observedTextSchema } from '../../shared/html/observedText'
 import { referencedSources } from '../../shared/html/pageSources'
 import { writeProgramValue } from '../../shared/html/programDataRows'
 import { textWriters } from '../../shared/html/v2/glxTextWriter'
 import { jsxRowField } from '../../shared/html/modules/glxJsxRows'
 import { applyDirectEdit, mapDirectEdit } from '../../shared/html/v2/directEditFacade'
-import { applyElementDragToSource, translatedCss, visualTranslation } from '../../shared/html/v2/dragHitSync'
+import { applyElementDragToSource, dragStylePatch, visualTranslation } from '../../shared/html/v2/dragHitSync'
+import { dragBasisSchema } from '../../shared/html/preview/contracts'
 import { overwrittenText, textReplacement } from '../../shared/html/v2/documentWrites'
 import { glxResizeObservation } from '../../shared/html/v2/glxResizeObservation'
 import { glxPassageObservation } from '../../shared/html/v2/glxPassageObservation'
@@ -33,9 +35,13 @@ export const editorHit = z.object({
     descriptors: z.string() }).nullable().optional(),
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
   jsxSite: z.object({ token: z.string(), depth: z.int().positive(), key: z.string().optional() }).optional(),
+  observedText: observedTextSchema.optional(), staticRun: z.boolean().optional(),
+  canvasRow: z.object({ file: z.int().nonnegative(), group: z.int().nonnegative(), row: z.int().nonnegative(),
+    x: n, y: n, w: n.positive(), h: n.positive(), matrix: z.tuple([n,n,n,n,n,n]) }).optional(),
   programWrite: z.object({ file: z.int().nonnegative(), writer: z.int().nonnegative(), row: z.int().nonnegative(),
     invalid: z.boolean().optional() }).optional(),
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),
+  basis: dragBasisSchema.optional(),
   rect: z.object({ x: n, y: n, width: n.nonnegative(), height: n.nonnegative() }),
   modal: z.boolean().optional(),
   motion: z.object({ animationName: z.string(), transitionProperty: z.string(), media: z.array(z.string()) }).optional(),
@@ -47,6 +53,7 @@ export const editorHit = z.object({
   inline: z.object({
     x: n, y: n, width: n.nonnegative(), height: n.nonnegative(), offset: n.int().nonnegative(),
     font: z.string(), color: z.string(), background: z.string(), lineHeight: n, letterSpacing: z.string(),
+    writingMode: z.string().optional(), emphasis: z.string().optional(), emphasisPosition: z.string().optional(),
     underline: z.boolean().optional(),
   }).optional(),
   passage: glxPassageObservation.optional(), resize: glxResizeObservation.optional(), imageIndex: z.number().int().nonnegative().optional(),
@@ -61,6 +68,15 @@ export type Field = {
 }
 
 export type EffectiveText = { path: string; field?: Field; record?: string; key?: string; issue?: string }
+
+export function observedField(source: string, hit: EditorHit): Field | undefined {
+  const observation = hit.observedText
+  if (!observation || !hit.text) return
+  const field = observedTextField(source, observation, hit.text)
+  if (!field) return
+  const record = observation.shared ? '仅此处' : observation.record ? '当前记录' : '脚本原文'
+  return { ...field, program: { record, key: field.key || '文字' } }
+}
 
 // A default JSON import exposes the parsed value. Let the existing JSX
 // resolver prove the import, row key and property, then undo the parse-only
@@ -81,6 +97,7 @@ function importedRowField(scripts: { path: string; text: string }[], hit: Editor
 export function externalTextField(path: string, html: string, files: Record<string, string | Uint8Array>,
   hit: EditorHit): EffectiveText | undefined {
   if (!hit.text || hit.latex !== undefined) return
+  if (hit.observedText || hit.staticRun !== undefined) return
   if (hit.jsxSite && !hit.programWrite) {
     const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
     const match = importedRowField(linked.files.filter(item => item.script), hit)
@@ -136,6 +153,7 @@ export function externalTextField(path: string, html: string, files: Record<stri
 // never a source offset. Only follow files imported by this HTML entry.
 export function programSourceAt(path: string, html: string, files: Record<string, string | Uint8Array>, hit: EditorHit) {
   if (!hit.text || !/<script\b/i.test(html)) return
+  if (hit.observedText || hit.staticRun !== undefined) return
   if (hit.programWrite || hit.jsxSite) {
     const result = externalTextField(path, html, files, hit)
     if (result?.field) return { path: result.path, from: result.field.from, to: result.field.to }
@@ -165,6 +183,7 @@ export function programSourceAt(path: string, html: string, files: Record<string
 }
 
 export function listFieldsAt(source: string, hit: EditorHit) {
+  if (hit.staticRun !== undefined) return
   const row = hit.list && pickListItem(source, hit.list)
   if (!row) return
   const styles = new Map<string, Field>()
@@ -178,6 +197,12 @@ export function listFieldsAt(source: string, hit: EditorHit) {
     } }
     if (styleProperty) styles.set(styleProperty, field)
     else if (slot === 'text' && value === hit.text) text = field
+  }
+  if (hit.observedText) {
+    const field = observedField(source, hit)
+    // A verified list field retains its per-record formatting. A different
+    // field (e.g. a local instance) must never write to the shared row.
+    if (!field || text?.from !== field.from || text.to !== field.to) text = field
   }
   return { text, styles, up: row.up, down: row.down }
 }
@@ -246,6 +271,8 @@ export function formulaFields(source: string): Field[] {
 /** Map one observed DOM run back to a draft. Never retain a sandbox node or
  * accept replacement HTML from a page message. */
 export function fieldAt(source: string, tree: Structure, hit: EditorHit, formulas: Field[]): Field | undefined {
+  if (hit.observedText && hit.latex === undefined) return observedField(source, hit)
+  if (hit.staticRun === false) return
   const node = elementAt(tree, hit.path, hit.imageIndex)
   if (hit.latex !== undefined && node?.address) {
     const found = formulas.filter(f => node.children.some(c => c.kind === 'text' && c.address &&
@@ -266,10 +293,11 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
     })
   })
   const address = candidates?.length === 1 ? candidates[0] : undefined
-  if (address && !hit.origin && !overwrittenText(source, address.from)) {
+  if (address && !hit.origin && (hit.staticRun || !overwrittenText(source, address.from))) {
     return { ...address, value: rawText,
       replace: value => source.slice(0, address.from) + escapeHtmlText(value) + source.slice(address.to) }
   }
+  if (hit.staticRun) return
   const program = programTextField(source, [], {
     domPath: hit.path, rawText, sectionOrder: hit.pageIndex, scriptCreated: true,
     ...(hit.origin && { authoring: { record: { kind: 'text', overrides: {}, binding: {
@@ -308,13 +336,13 @@ export function moveHit(source: string, tree: Structure, hit: EditorHit, x: numb
   if (interactive) {
     const selector = hit.box.slice(1).map(s => s.name + ':nth-child(' + (s.index + 1) + ')').join(' > ')
     const result = applyElementDragToSource(source, selector, { dx, dy },
-      { computedTranslate: hit.translate, computedDisplay: hit.display })
+      { computedTranslate: hit.translate, computedDisplay: hit.display, basis: hit.basis })
     if (!result.applied) throw new Error(result.reason)
     return result.source
   }
-  const proof = visualTranslation(source, box.address.from)
+  const proof = visualTranslation(source, box.address.from, { computedTranslate: hit.translate })
   if (!proof?.provable) throw new Error(proof?.reason ?? '无法确定当前元素的位置。')
-  const patch = { translate: translatedCss(proof, dx, dy),
+  const patch = { ...dragStylePatch(proof, dx, dy, hit.basis),
     ...(hit.display === 'inline' && box.name !== 'img' && { display: 'inline-block' }) }
   const next = applyHtmlSourceEdit(source, { type: 'style', target: box.address, patch })
   if (!next.ok) throw new Error(next.message)

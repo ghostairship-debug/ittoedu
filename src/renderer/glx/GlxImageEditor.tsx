@@ -1,11 +1,13 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { blockOnPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { imageAppearance, imageStyles, uncut, type GlxImageChange } from '../../shared/workbench/glxImageDisplay'
 import type { WorkspaceImageChoice } from '../../shared/workbench/imageResultsDesktop'
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
-import { ImageEditControls, ImageEditPanel } from '../editing/image/ImageEditPanel'
+import { ImageEditControls, ImageEditPanel, ImageNumber } from '../editing/image/ImageEditPanel'
 import { GlxImageCrop } from './GlxImageCrop'
 import { GlxSvgEditor, type SvgEditing } from './GlxSvgEditor'
 import { surfaceRotation } from './glxSurfaceGeometry'
@@ -23,8 +25,37 @@ type Props = SvgEditing & {
   onClose(): void
 }
 
+type SafeAreas = NonNullable<ReturnType<typeof imageAppearance>['safeAreas']>
+
+function SafeAreasEditor({ areas, change }: { areas: SafeAreas; change(next: SafeAreas): void }) {
+  return <details className="glx-image-safe-areas"><summary>图片安全区（{areas.length}）</summary>
+    <small>仅在编辑图片时显示，成品中不可见。</small>
+    {areas.map((area, i) => {
+      const title = '安全区 ' + (i + 1)
+      const update = (patch: Partial<SafeAreas[number]>) => change(areas.map((a, j) => i === j ? { ...a, ...patch } : a))
+      return <div key={i} role="group" aria-label={title}>
+        <label>名称<input aria-label={title + ' 名称'} key={area.label} defaultValue={area.label}
+          onBlur={event => {
+            if (event.target.value !== area.label) update({ label: event.target.value })
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur() }
+          }} /></label>
+        {([['x', '左侧', 'width'], ['y', '顶部', 'height'], ['width', '宽度', 'x'], ['height', '高度', 'y']] as const)
+          .map(([key, label, other]) => <ImageNumber key={key} label={label + '（%）'} value={area[key] * 100}
+            min={key === 'x' || key === 'y' ? 0 : 1} max={(1 - area[other]) * 100}
+            onCommit={v => update({ [key]: v / 100 })} />)}
+        <button type="button" aria-label={'删除' + title} onClick={() => change(areas.filter((_, j) => i !== j))}>删除安全区</button>
+      </div>
+    })}
+    <button type="button" disabled={areas.length >= 16} onClick={() => change([
+      ...areas, { label: '安全区 ' + (areas.length + 1), x: .1, y: .1, width: .8, height: .8 },
+    ])}>添加安全区</button>
+  </details>
+}
+
 export function GlxImageEditor({ root, block, file, project, directory, revision, onChange, onSource, onClose, ...svg }: Props) {
-  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: DOMRect; rotation: number }>()
+  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: DOMRect; rotation: number; element: HTMLElement }>()
   const [imageTools, setImageTools] = useState(false)
   const [cropping, setCropping] = useState<{ revision: number; src: string }>()
   const [choosing, setChoosing] = useState(false)
@@ -50,7 +81,7 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
     alive.current = true
     const place = () => {
       const anchor = element.getBoundingClientRect()
-      setPlacement(anchor.width && anchor.height ? { anchor, bounds: stage.getBoundingClientRect(), rotation: surfaceRotation(element) } : undefined)
+      setPlacement(anchor.width && anchor.height ? { anchor, bounds: stage.getBoundingClientRect(), rotation: surfaceRotation(element), element } : undefined)
     }
     place()
     const resize = new ResizeObserver(place)
@@ -70,6 +101,13 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
     }
     return () => URL.revokeObjectURL(cropping.src)
   }, [cropping, revision])
+  const imageElement = placement?.element
+  useLayoutEffect(() => {
+    if (!cropping || !imageElement) return
+    // A translucent source or feathered edge must not reveal a second copy underneath the preview.
+    imageElement.classList.add('glx-image-cropping')
+    return () => imageElement.classList.remove('glx-image-cropping')
+  }, [cropping, imageElement])
   async function submit(change?: GlxImageChange, choice?: WorkspaceImageChoice) {
     if (busy) return
     setBusy(true)
@@ -92,19 +130,33 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
   if (canDraw && !imageTools) return <GlxSvgEditor {...svg} block={block} source={file} project={project}
     revision={revision} onClose={onClose} onImage={() => setImageTools(true)} />
   if (!placement) return null
+  const guides = appearance.safeAreas?.map(({ label, x, y, width, height }, i) =>
+    <div key={i} aria-hidden className="glx-image-safe-guide"
+      style={{ left: x * 100 + '%', top: y * 100 + '%', width: width * 100 + '%', height: height * 100 + '%' }}>
+      <span>{label}</span>
+    </div>)
   if (cropping) return <GlxImageCrop anchor={placement.anchor} crop={appearance.crop}
-    frame={block.frame} rotation={placement.rotation}
+    frame={block.frame} rotation={placement.rotation} guides={guides}
     onCancel={() => setCropping(undefined)}
     onApply={crop => {
       setCropping(undefined)
       if (crop !== appearance.crop && (Object.keys(crop) as (keyof typeof crop)[]).some(key => crop[key] !== appearance.crop[key]))
         void submit({ kind: 'crop', crop })
     }}
+    renderPreview={(crop, w, h, zoom) => {
+      const scale = blockScale(block, { w, h })
+      const { clip, image } = imageStyles({ w, h }, { ...appearance, crop })
+      return <div style={{ width: w, height: h, transform: 'scale(' + zoom + ')', transformOrigin: '0 0' }}>
+        <div style={{ ...clip, ...scale }}><img alt="" draggable={false} src={cropping.src} style={image} /></div>
+      </div>
+    }}
     renderWhole={(width, height) => {
-      const { clip, image } = imageStyles({ w: width, h: height }, { ...appearance, crop: uncut })
+      const { clip, image } = imageStyles({ w: width, h: height }, { ...appearance, crop: uncut, cornerRadius: 0,
+        filters: { ...appearance.filters, feather: 0 } })
       return <div style={clip}><img alt="" draggable={false} src={cropping.src} style={image} /></div>
     }} />
   return <ImageEditPanel {...placement} close={onClose}>
+    {guides && createPortal(guides, placement.element)}
     <fieldset className="image-edit-panel" disabled={busy} style={{ display: 'contents' }}>
       <ImageEditControls image={{ ...appearance, width: block.frame.w, height: block.frame.h }}
         patch={patch => void submit({ kind: 'display', patch })}
@@ -130,15 +182,8 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
         </div>
         {choosing && canChoose && <HtmlImageResults directory={directory ?? null} busy={busy}
           dragChoice={dragImageChoice} choose={item => void submit(undefined, item)} />}
-        {appearance.fit === 'cover' && <label>填充焦点<select aria-label="填充焦点"
-          value={`${appearance.focusX ?? .5},${appearance.focusY ?? .5}`}
-          onChange={event => {
-            const [focusX, focusY] = event.target.value.split(',').map(Number)
-            void submit({ kind: 'display', patch: { focusX, focusY } })
-          }}>
-          {['左上', '上方', '右上', '左侧', '居中', '右侧', '左下', '下方', '右下'].map((label, i) =>
-            <option key={label} value={`${(i % 3) / 2},${Math.floor(i / 3) / 2}`}>{label}</option>)}
-        </select></label>}
+        <SafeAreasEditor areas={appearance.safeAreas ?? []}
+          change={safeAreas => void submit({ kind: 'display', patch: { safeAreas } })} />
         <label>替代文字<input type="text" aria-label="图片替代文字" key={appearance.alt ?? ''} defaultValue={appearance.alt ?? ''}
           onBlur={event => {
             const alt = event.currentTarget.value

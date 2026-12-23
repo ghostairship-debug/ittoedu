@@ -8,6 +8,22 @@ import { splitHtmlSections } from '../../src/main/workbench/htmlImport/splitHtml
 import { isSourceDocumentModel } from '../../src/shared/workbench/document'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
+import { independentHtmlPages } from '../../src/shared/html/independentHtmlSlides'
+
+it('keeps cross-section styles, navigation and coupled controls in one living document', () => {
+  const document = (left: string, right = '') =>
+    '<section><h1>A</h1>' + left + '</section><section id="b"><h1>B</h1>' + right + '</section>'
+  const radio = '<input type="radio" name="q">'
+  expect(independentHtmlPages(document('<style>h1{color:red}</style>'))).toBeUndefined()
+  expect(independentHtmlPages(document('<a href="./index.html#b">next</a>'))).toBeUndefined()
+  expect(independentHtmlPages(document('', '<a href="./index.html#b">up</a>'), undefined, false, 'site/index.html')).toBeUndefined()
+  expect(independentHtmlPages(document('<a href="other.html#b">up</a>'), undefined, false, 'site/index.html')).toHaveLength(2)
+  expect(independentHtmlPages(document(radio, radio))).toBeUndefined()
+  expect(independentHtmlPages('<style>body:has(#b){color:red}</style>' + document(''))).toBeUndefined()
+  expect(independentHtmlPages('<style>h1{filter:url(#blur)}</style>' + document('<svg><filter id="blur"/></svg>'))).toBeUndefined()
+  const local = '<form>' + radio + '</form>'
+  expect(independentHtmlPages(document(local, local))).toHaveLength(2)
+})
 
 it('honors a stop before creating a project', async () => {
   const f = await htmlGlxFixture('<p>已停止</p>')
@@ -71,6 +87,31 @@ it('uses unsaved JS, JSON and CSS dependencies in a saved original and independe
   expect(await fs.readFile(cssPath, 'utf8')).toBe('.source{color:red}')
 })
 
+it.each(['workflow', 'desktop', 'inline'])('turns a third-party vertical deck into editable pages with one local theme via %s', async route => {
+  const source = '<!doctype html><link rel="stylesheet" href="./theme.css"><main>' +
+    '<section><h2>云与<em>水</em></h2><p>先观察</p></section><section><h2>小实验</h2><details><summary>看答案</summary>蒸发</details></section></main>'
+  const theme = 'section{min-height:100vh} h2{color:rgb(4,5,6)}'
+  const f = await htmlGlxFixture(source, route === 'inline' ? new Map([['theme.css', Buffer.from(theme)]]) : undefined)
+  if (route !== 'inline') await fs.writeFile(f.file('theme.css'), theme)
+  await editOpenedSource(f.host, f.sourcePath, source.replace('小实验', '模拟实验'))
+  const opened = route === 'desktop' ? await f.desktop() : await f.workflow(route === 'inline'
+    ? { content: source.replace('小实验', '模拟实验') } : { from: 'entry.html' })
+  const project = await f.reopen(opened.documentId)
+  expect(project.deck.pages.map(p => p.title)).toEqual(['云与水', '模拟实验'])
+  const [a, b] = project.deck.pages
+  expect(project.files[a!.path]).not.toContain('模拟实验')
+  expect(project.files[b!.path]).not.toContain('先观察')
+  expect(Object.keys(project.files).filter(key => key.endsWith('theme.css'))).toHaveLength(1)
+  expect(await fs.readFile(f.sourcePath, 'utf8')).toBe(source)
+  const reader = await f.offline(project)
+  await reader.getByRole('button', { name: '下一页', exact: true }).click()
+  const next = reader.frameLocator('[data-page="' + b!.id + '"] iframe')
+  expect(await next.locator('h2').innerText()).toBe('模拟实验')
+  expect(await next.locator('h2').evaluate(el => getComputedStyle(el).color)).toBe('rgb(4, 5, 6)')
+  await next.locator('summary').click()
+  expect(await next.locator('details').innerText()).toContain('蒸发')
+})
+
 it.each(['workflow', 'file'] as const)('keeps a two-column layout together through %s creation, save and reopen', async route => {
   const html = '<!doctype html><html><head><style>main{display:grid;grid-template-columns:1fr 1fr}</style></head>' +
     '<body><main class="slides"><section><h1>左栏</h1></section><section><h1>右栏</h1></section></main></body></html>'
@@ -86,11 +127,23 @@ it.each(['workflow', 'file'] as const)('keeps a two-column layout together throu
   expect(headings[1]!.top).toBe(headings[0]!.top)
 })
 
+// Explicit slide arrays can have authored gates and start without reader buttons.
+// Exercise the same opt-in as the page rail before using the real offline control.
+async function slidesWithReaderTurns(f: Awaited<ReturnType<typeof htmlGlxFixture>>, slides: string[]) {
+  const opened = await f.workflow({ slides })
+  const session = f.host.registry.get(opened.documentId)
+  await applyProjectEditToSession(session, {
+    expectedRevision: opened.revision, operationId: 'enable-reader-turns',
+    operations: [{ op: 'page.update', pageId: 'start', navigation: 'linear', patch: {} }],
+  }, { actor: 'human' })
+  return f.reopen(opened.documentId)
+}
+
 it('keeps both cards visible, then plays the next page’s own reveal after saving and reopening', async () => {
   const html = '<!doctype html><body><main class="steps" style="display:flex"><article>A</article><article>B</article></main></body>'
   const scripted = '<!doctype html><body><button onclick="this.nextElementSibling.hidden=false">揭晓</button><p hidden>答案</p></body>'
   const f = await htmlGlxFixture(html)
-  const project = await f.reopen((await f.workflow({ slides: [html, scripted] })).documentId)
+  const project = await slidesWithReaderTurns(f, [html, scripted])
   const page = await f.offline(project)
   const cards = page.frameLocator('[data-page="start"] iframe').locator('article')
   const rects = await cards.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()))
@@ -144,7 +197,7 @@ it('retains a coupled program as a single responsive work entry', async () => {
 it('keeps a dynamic HTML fragment on the existing slide', async () => {
   const html = '<button onclick="this.textContent=\'changed\'">片段互动</button>'
   const f = await htmlGlxFixture(html)
-  const project = await f.reopen((await f.workflow({ slides: ['<h1>第一张</h1>', html] })).documentId)
+  const project = await slidesWithReaderTurns(f, ['<h1>第一张</h1>', html])
   expect(project.deck.pages).toHaveLength(2)
   const page = await f.offline(project)
   await page.getByRole('button', { name: '下一页', exact: true }).click()

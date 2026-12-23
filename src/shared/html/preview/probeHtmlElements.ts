@@ -1,5 +1,6 @@
 import { HTML_PREVIEW_TARGET_MAX, type HtmlAnimationCommand, type HtmlElementProbe, type HtmlPointProbeRequest, type ComponentAuthorGeometry } from './contracts'
 import { createAuthoringFrameGeometry } from './authoringFrame'
+import { observeDragBasis } from './dragBasis'
 import { elementAnimationOrigin, elementPaintOrigin } from './elementPaintOrigin'
 
 const styleNames = ['color', 'background-color', 'font-size', 'font-weight', 'line-height', 'text-align',
@@ -81,7 +82,7 @@ export function createElementPreview(resume: (animation: Animation) => void) {
       if (!matrix || Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]) < 1e-10) return
       const authorKey = `inspect-${++serial}`
       targets.set(authorKey, element)
-      return { authorKey, parentToViewport: [...matrix] }
+      return { authorKey, parentToViewport: [...matrix], basis: observeDragBasis(element, style) }
     },
     preview(key: string, geometry: ComponentAuthorGeometry | null) {
       const element = targets.get(key)

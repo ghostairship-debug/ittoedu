@@ -12,7 +12,7 @@
     "toc": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/__schema3"
+        "$ref": "#/$defs/__schema5"
       }
     },
     "navigation": {
@@ -24,6 +24,15 @@
     },
     "showToc": {
       "type": "boolean"
+    },
+    "showControls": {
+      "type": "boolean"
+    },
+    "entryPageId": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "background": {
+      "$ref": "#/$defs/__schema4"
     }
   },
   "required": [
@@ -52,16 +61,179 @@
           }
         },
         "path": {
-          "type": "string"
+          "$ref": "#/$defs/__schema2"
         },
         "width": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema3"
         },
         "height": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema3"
         },
         "nextPageId": {
           "$ref": "#/$defs/__schema1"
+        },
+        "outlets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pageId": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "cameraId": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "back": {
+                "type": "boolean"
+              },
+              "disabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "$ref": "#/$defs/__schema1"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "background": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "transition": {
+          "type": "object",
+          "properties": {
+            "seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "effect": {
+              "type": "string",
+              "enum": [
+                "fade",
+                "slide"
+              ]
+            }
+          },
+          "required": [
+            "seconds",
+            "effect"
+          ],
+          "additionalProperties": false
+        },
+        "flowPosition": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        "thumbnail": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "state"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "step"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "element"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "record"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "host": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "tag": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "attribute": {
+                  "type": "string",
+                  "enum": [
+                    "id",
+                    "key",
+                    "code",
+                    "slug",
+                    "uuid"
+                  ]
+                },
+                "textIndex": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "host",
+                "tag",
+                "attribute"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -78,10 +250,26 @@
       "minLength": 1
     },
     "__schema2": {
+      "type": "string"
+    },
+    "__schema3": {
       "type": "number",
       "exclusiveMinimum": 0
     },
-    "__schema3": {
+    "__schema4": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "string",
+          "pattern": "^#(?:[a-fA-F\\d]{3,4}|[a-fA-F\\d]{6}|[a-fA-F\\d]{8})$"
+        },
+        "image": {
+          "$ref": "#/$defs/__schema2"
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema5": {
       "type": "object",
       "properties": {
         "chapter": {
@@ -96,7 +284,7 @@
         "children": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema5"
           }
         }
       },

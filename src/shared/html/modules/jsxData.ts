@@ -15,6 +15,29 @@ const member = (input: Node) => input?.type === 'MemberExpression' && !input.com
   (input.object as Node).type === 'Identifier' && (input.property as Node).type === 'Identifier'
   ? { owner: input.object as Node, field: String((input.property as Node).name) } : undefined
 
+export function directTextWrite(node: Node) {
+  if (node.type !== 'AssignmentExpression' || node.operator !== '=') return
+  const target = member(node.left as Node)
+  if (target && (target.field === 'textContent' || target.field === 'innerText'))
+    return { receiver: target.owner, value: node.right as Node }
+}
+
+// An inline edit must not silently update another receiver of the same
+// constant. Keep the source editor available for explicitly shared fields.
+export function localTextWrite(tree: Node, input: Node) {
+  const field = member(input), identifier = field?.owner ?? input
+  if (identifier.type === 'Literal') return true
+  if (identifier.type !== 'Identifier') return false
+  const { parents } = bindings(tree)
+  for (const [ref, parent] of parents) {
+    if (ref === identifier || ref.type !== 'Identifier' || ref.name !== identifier.name) continue
+    if (parent.type === 'VariableDeclarator' && parent.id === ref && parents.get(parents.get(parent)!)?.type === 'Program') continue
+    if (field && member(parent)?.owner === ref && member(parent)?.field !== field.field) continue
+    return false
+  }
+  return true
+}
+
 export function ownField(input: Node, name: string) {
   const object = unwrap(input)
   if (object.type !== 'ObjectExpression') return
@@ -113,14 +136,14 @@ function bindings(root: Node) {
       || parent.type === 'ExportDefaultDeclaration') return true
     if ((parent.type === 'Property' && parent.key === ref && (!parent.shorthand || parents.get(parent)?.type === 'ObjectPattern')
       || parent.type === 'MemberExpression' && parent.property === ref) && !parent.computed) return true
-    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression') return true
+    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression' || directTextWrite(parent)?.value === ref) return true
     if (parent.type === 'SpreadElement' && parents.get(parent)?.type === 'ArrayExpression')
       return renderedCopy(parents.get(parent)!)
     if (member(parent)?.owner !== ref) return false
     const usage = parents.get(parent)!
     if (usage.type === 'MemberExpression' && usage.object === parent && !usage.computed)
       return parents.get(usage)?.type === 'JSXExpressionContainer'
-    return usage.type === 'JSXExpressionContainer' ||
+    return usage.type === 'JSXExpressionContainer' || directTextWrite(usage)?.value === parent ||
       (usage.type === 'CallExpression' && (usage.callee !== parent || member(parent)!.field === 'map' ||
         !!arrayOwner(usage) && renderedCopy(usage)))
   })
@@ -188,10 +211,24 @@ export function jsxCallText({ tree, source }: JsxModule, element: Node, invocati
   }
   const params = component.params as Node[]
   const param = params[0]?.type === 'AssignmentPattern' ? params[0].left as Node : params[0]
-  if (params.length > 1 || param && param.type !== 'ObjectPattern') return
-  const properties = param ? param.properties as Node[] : []
   const attrs = opening.attributes as Node[]
   if (attrs.some(a => a.type === 'JSXSpreadAttribute')) return
+  // <Note>...literal...</Note> passes children without a JSX attribute.
+  // Follow the actual invocation, even for two identical sibling labels.
+  const prop = member(part)
+  const childrenParam = param?.type === 'ObjectPattern' && part.type === 'Identifier'
+    ? (param.properties as Node[]).find(p => p.type === 'Property' && !p.computed && (p.key as Node).name === 'children'
+      && (p.value as Node).type === 'Identifier' && (p.value as Node).name === part.name) : undefined
+  if (childrenParam || param?.type === 'Identifier' && prop?.owner.name === param.name && prop?.field === 'children') {
+    const passed = invocation.children as Node[]
+    if (passed.length !== 1 || attrs.some(a => (a.name as Node).name === 'children')) return
+    const literal = passed[0]!.type === 'JSXExpressionContainer' ? passed[0]!.expression as Node : passed[0]!
+    if (!['Literal', 'JSXText'].includes(literal.type) || literal.value !== value) return
+    return { from: literal.start, to: literal.end, expression: literal.type === 'Literal', directCall: true,
+      declaration: '只修改本次调用中的文字。' }
+  }
+  if (params.length > 1 || param && param.type !== 'ObjectPattern') return
+  const properties = param ? param.properties as Node[] : []
   const line = source.slice(0, name.start).split(/\r\n?|\n/).length
   const prepare: { from: number; to: number; text: string }[] = []
   const call = (property: string, from = name.end, to = from) => ({ line, property, from, to, prepare })

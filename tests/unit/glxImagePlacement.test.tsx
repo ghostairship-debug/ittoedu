@@ -17,6 +17,19 @@ vi.mock('electron', () => ({ app: {}, dialog: {} }))
 const original = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="blue"/></svg>'
 const placement = { id: 'first', pageId: 'start', path: 'files/a.svg', shared: true, frame: { x: 30, y: 40, w: 200, h: 100, z: 2 } }
 
+it('uses the same off-centre cover position, filters and feather on the bitmap editing surface', () => {
+  const block = { ...placement, image: { fit: 'cover' as const, focusY: .26,
+    filters: { brightness: 1, contrast: 1.2, saturation: .8, blur: 3, grayscale: .2, feather: .5, featherShape: 'ellipse' as const } } }
+  const view = bitmapPlacement(block, { width: 200, height: 200 })
+  expect(view.toImage({ x: .5, y: .5 }).y).toBeCloseTo((50 + 26) / 200)
+  expect(view.frame.maskImage).toContain('radial-gradient')
+  expect(view.appearance.filter).toContain('contrast(1.2) saturate(0.8) grayscale(0.2) blur(3px)')
+  const html = renderGlxImage('photo.png', block)
+  expect(html).toContain('object-position:50% 26%')
+  expect(html).toContain(view.appearance.filter)
+  expect(html).toContain(view.frame.maskImage)
+})
+
 async function setup() {
   const second = { ...placement, id: 'second', rotation: 90, outlets: [{ id: 'return', pageId: 'start' }],
     image: { fit: 'cover', alt: '说明 "A" <B>', focusX: 0, focusY: 1 } }

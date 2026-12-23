@@ -921,6 +921,7 @@ export class DocumentHostService {
       case 'open': return this.open(input.path)
       case 'read': return this.registry.get(input.documentId).drain()
       case 'read-head': return this.registry.get(input.documentId).drainHead()
+      case 'read-original-html': return this.registry.get(input.documentId).readOriginalHtml(input.epoch, input.revision, input.path)
       case 'read-authoring-drafts': return this.readAuthoringDrafts(input.documentId)
       case 'write-authoring-drafts': return this.writeAuthoringDrafts(input.documentId, input.drafts, input.epoch)
       case 'claim-authoring-drafts': return this.claimAuthoringDrafts(input.documentId, input.epoch, input.records)

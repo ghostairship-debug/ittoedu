@@ -45,6 +45,10 @@ const span = z.object({
 
 const rect = z.object({ x: coordinate, y: coordinate, width: extent, height: extent }).strict()
 
+/** UTF-16 offsets within one resolved DOM text node. */
+const textStyleRange = z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive() }).strict()
+export type HtmlTextStyleRange = z.infer<typeof textStyleRange>
+
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('html-preview.jsx-text'), leaseId: id, loadId: id,
     call: jsxCallSite, tag: id, value: text }).strict(),
@@ -89,7 +93,8 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     target: targetHandle,
     change: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('text'), value: text }).strict(),
-      z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()) }).strict(),
+      z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()),
+        range: textStyleRange.optional() }).strict(),
       z.object({ kind: z.literal('geometry'), geometry: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap() }).strict(),
       componentAuthorRecordSchema.shape.overrides.shape.inlineImage.unwrap().extend({ kind: z.literal('inline-image') }),
       z.object({
@@ -114,6 +119,7 @@ export interface HtmlPreviewSourceLocator {
   targetKind: z.infer<typeof htmlPreviewTargetKindSchema>
   elementSpan: { start: number; end: number }
   valueSpan: { start: number; end: number } | null
+  hasTextSiblings?: boolean
   attributeName: string | null
   expectedRaw: string
   authoring?: { authorKey: string; record: ComponentAuthorRecord }

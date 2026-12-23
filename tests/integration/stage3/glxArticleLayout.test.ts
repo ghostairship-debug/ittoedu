@@ -1,11 +1,18 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { expect, it } from 'vitest'
+import { EditorState } from 'prosemirror-state'
+import { expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { compileHtml, ReaderSources } from '../../../src/core/delivery/html'
 import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { applyArticleMedia, articleColumns, articleLayout, articleRef, articleWidth, type ArticleMedia } from '../../../src/renderer/glx/glxArticleLayoutSource'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
+import { renderGlxSource } from '../../../src/main/workbench/glx/GlxPreview'
+import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { framePatches } from '../../../src/renderer/glx/glxLiveFramePatch'
+import { passageAt, passageSource } from '../../../src/renderer/glx/glxPassageSource'
+
+vi.mock('electron', () => ({ app: {} }))
 
 const owner = 'text/body.html'
 const article = '<!doctype html><html><head><title>阅读</title></head><body><article><h2>分组</h2>' +
@@ -15,7 +22,7 @@ const paragraphs = (source: string) => articleLayout(source, source.indexOf('<p>
 
 it('keeps original paragraphs and scripts on column changes, media edits and caption updates', () => {
   const columns = articleColumns(paragraphs(article), 2)
-  expect(columns).toContain('columns: 17em 2')
+  expect(columns).toContain('columns: 14em 2')
   expect(articleColumns(paragraphs(columns), 1)).toBe(article)
   const wide = articleWidth(paragraphs(article), '72rem')
   expect(wide).toContain('max-width: 72rem')
@@ -85,6 +92,15 @@ it('places a selected picture and interactive HTML, returns to the heading and r
     await page.getByLabel('替代文字').fill('圆形')
     await page.getByLabel('题注').fill('示意图')
     await click('插入图片')
+    for (const mode of ['both', 'paragraph', 'left']) {
+      await click('图文与排版')
+      await page.getByLabel('编辑对象').selectOption('0')
+      await page.getByLabel('摆放').selectOption(mode)
+      await click('应用调整')
+      const current: string = await page.evaluate(() => Reflect.get(window, 'source'))
+      const { figures } = articleLayout(current, current.indexOf('<p id="end"'), current.lastIndexOf('</p>') + 4)
+      expect(figures.map(item => item.data.placement)).toEqual([mode])
+    }
     await click('图文与排版')
     await page.getByLabel('原件', { exact: true }).selectOption('../demo.html')
     await page.getByLabel('媒体标题').fill('试一试')
@@ -116,3 +132,107 @@ it('places a selected picture and interactive HTML, returns to the heading and r
     await frame.getByText('42').waitFor()
   } finally { await browser.close() }
 }, 25_000)
+
+it('wraps real lines around the captioned media, edits from the right lane and moves the anchor with its paragraph', async () => {
+  const text = '沿河的小径通往远处的车站，到了车站再向右转，就能看到两排银杏。'.repeat(5)
+  const source = '<!doctype html><html><head><style>main{max-width:660px;margin:auto}section{max-width:516px}</style></head>' +
+    '<body><main><section><h2>出发</h2><p>' + text + '</p><p id="return">回程</p></section></main></body></html>'
+  const selection = (src: string, start = '<p>') => articleLayout(src, src.indexOf(start), src.indexOf('</p>', src.indexOf(start)) + 4)
+  const data: ArticleMedia = { kind: 'img', src: '../map.svg', caption: '路线', alt: '地图', track: '',
+    width: 35, placement: 'both', x: 25, y: 12, behind: false }
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } })
+    page.setDefaultTimeout(3500)
+    const show = async (src: string, editing = false) => {
+      const project = modelToProjectData(createGlxModel({ title: '路线', entry: owner, files: {
+        [owner]: Buffer.from(src), 'map.svg': Buffer.from('<svg width="180" height="80" xmlns="http://www.w3.org/2000/svg"/>'),
+      } }))
+      await page.setContent(editing ? await renderGlxSource(project, owner, {
+        editing, renderOffice: async () => '', mediaUrl: path => path,
+      }) : await compileHtml(src, owner, new ReaderSources(project)))
+      return project
+    }
+    const wrapped = applyArticleMedia(selection(source), data)
+    const project = await show(wrapped, true)
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
+    const lanes = await page.evaluate(() => {
+      const figure = document.querySelector('figure')!.getBoundingClientRect()
+      const text = document.querySelector('p')!
+      const range = document.createRange()
+      const rects = [...text.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).flatMap(n => {
+        range.selectNodeContents(n)
+        return [...range.getClientRects()].filter(rect => rect.top < figure.bottom)
+      })
+      const right = rects.find(rect => rect.left >= figure.right && rects.some(a => a.right <= figure.left && a.top === rect.top))!
+      return { hits: rects.filter(r => r.right > figure.left && r.left < figure.right).length,
+        x: (right.left + 3) / innerWidth, y: (right.y + right.height / 2) / innerHeight }
+    })
+    expect(lanes.hits).toBe(0)
+    const hit = editorHit.parse(await page.evaluate(({ x, y }) => new Promise(resolve => {
+      addEventListener('message', event => { if (event.data.type === 'glx.edit.hit' || event.data.type === 'glx.edit.miss') resolve(event.data) })
+      window.postMessage({ type: 'glx.edit.activate', request: 1, x, y }, '*')
+    }), lanes))
+    expect(hit.staticRun).toBe(true)
+    const passage = passageAt(wrapped, hit)!
+    expect(passage.model.textContent).toBe(text)
+    expect(passage.focus).toBeGreaterThan(5)
+    const edited = EditorState.create({ doc: passage.model }).tr.insertText('路标', passage.focus).doc
+    const changed = passageSource(edited, passage).source
+    expect(changed).toContain(text.slice(0, passage.focus - 1) + '路标' + text.slice(passage.focus - 1))
+    expect(changed).not.toContain('data-flow-bilateral-gap')
+    const sync = (before: string, after: string) => page.evaluate(patches => new Promise(resolve => {
+      function reply(event: MessageEvent) {
+        if (event.data.type !== 'glx.edit.result') return
+        removeEventListener('message', reply)
+        resolve(event.data.ok)
+      }
+      addEventListener('message', reply)
+      window.postMessage({ type: 'glx.edit.patch', request: 2, revision: 2, patches }, '*')
+    }), framePatches(before, after, project, owner))
+    expect(await sync(wrapped, changed)).toBe(true)
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
+    expect(await page.locator('p').first().textContent()).toBe(edited.textContent)
+    expect(await sync(changed, wrapped)).toBe(true)
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
+    const current = selection(wrapped)
+    const anchoredHere = applyArticleMedia(current, { ...data, placement: 'paragraph' }, current.figures[0])
+    expect(await sync(wrapped, anchoredHere)).toBe(false)
+    await page.evaluate(() => {
+      const fragment = document.querySelector('[data-flow-bilateral-gap]')!.nextSibling as Text
+      fragment.data = fragment.data
+    })
+    expect(await sync(wrapped, changed)).toBe(false)
+    const adjust = (src: string, patch: Partial<ArticleMedia>, move = false) => {
+      const layout = selection(src, move ? '<p id="return">' : '<p>')
+      const figure = layout.figures[0]
+      return applyArticleMedia(layout, { ...figure.data, ...patch }, figure, move)
+    }
+    await show(adjust(changed, { caption: '去程路线', width: 32 }))
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'detached' })
+    expect(await page.locator('p').first().textContent()).toBe(edited.textContent)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const anchored = adjust(changed, { placement: 'paragraph', x: 25, y: 12, behind: true }, true)
+    await show(anchored)
+    expect(await page.evaluate(() => {
+      const f = document.querySelector('figure')!, p = document.querySelector('#return')!
+      const before = f.getBoundingClientRect().top - p.getBoundingClientRect().top
+      document.querySelector('h2')!.style.height = '200px'
+      return [f.parentElement === p.parentElement, f.getBoundingClientRect().top - p.getBoundingClientRect().top - before,
+        f.style.left, f.style.top, f.style.zIndex]
+    })).toEqual([true, 0, '25%', '12%', '-1'])
+    const columns = articleColumns(selection(anchored), 2)
+    const wide = adjust(columns, { placement: 'wide' })
+    await show(wide)
+    expect(await page.evaluate(() => {
+      const p = document.querySelector('p')!, f = document.querySelector('figure')!.getBoundingClientRect()
+      return [p.getClientRects().length, p.parentElement!.clientWidth, f.width, f.left]
+    })).toEqual([2, 516, 1152, 64])
+    await show(adjust(wide, { placement: 'full' }))
+    expect(await page.locator('figure').evaluate(f => f.clientWidth)).toBe(1280)
+    await page.setViewportSize({ width: 390, height: 800 })
+    expect(await page.locator('p').first().evaluate(p => [p.getClientRects().length, document.documentElement.scrollWidth])).toEqual([1, 390])
+  } finally { await browser.close() }
+}, 20_000)

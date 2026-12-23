@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../src/shared/html/modules/sourceSyntax'
-import { locateJsxData, type JsxModule } from '../../src/shared/html/modules/jsxData'
+import { directTextWrite, localTextWrite, locateJsxData, type JsxModule } from '../../src/shared/html/modules/jsxData'
 
 function locate(source: string, jsx: string, value: string, key?: string, context?: Parameters<typeof locateJsxData>[4]) {
   const tree = parseSourceSyntax(source)!
@@ -19,6 +19,18 @@ function locate(source: string, jsx: string, value: string, key?: string, contex
   expect(target).toBeDefined()
   return locateJsxData(tree, target, value, key, context)
 }
+
+it('keeps a shared Vite field out of a single-node edit and rejects stale or mutated text', () => {
+  const hit = (next: string) => {
+    const tree = parseSourceSyntax("const info = { title: '开场', place: '礼堂' }; heading.textContent = info.title; " + next)!
+    const write = directTextWrite((tree.body as SourceSyntaxNode[])[1]!.expression as SourceSyntaxNode)!
+    return { single: localTextWrite(tree, write.value), mapped: locateJsxData(tree, write.value, '开场'),
+      stale: locateJsxData(tree, write.value, '已修改') }
+  }
+  expect(hit('place.textContent = info.place')).toMatchObject({ single: true, stale: null })
+  expect(hit('other.innerText = info.title')).toMatchObject({ single: false, mapped: expect.any(Object) })
+  expect(hit("info.title = '结束'").mapped).toBeNull()
+})
 
 it('targets a unique visible conditional label without guessing the runtime state', () => {
   const find = (expr: string) => locate('const a = <button>{' + expr + '}</button>', expr, '进校指引')

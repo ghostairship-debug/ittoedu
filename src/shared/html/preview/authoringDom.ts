@@ -1,6 +1,7 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from './contracts'
 import { captionFormat } from './workbookCaption'
 import { componentPaintStack } from './paintHit'
+import { observeDragBasis } from './dragBasis'
 import { htmlAuthorClasses } from '../htmlAuthorClasses'
 import { htmlImageLayout, htmlImageLayoutSource, htmlInlineImageStyle, type HtmlParagraphLayout } from '../htmlInlineImageStyle'
 import { svgShapeKeys } from '../inlineGraphic'
@@ -297,8 +298,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     const prose = /^(?:p|blockquote|h[1-6])$/.test(box.localName)
       || box.localName === 'div' && box.querySelector('br') !== null
     const flex = (prose || button) && css.display === 'flex'
-    if (css.position !== 'absolute' && !((prose || button) && /^(static|relative)$/.test(css.position))
-      || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
+    if (!/^(absolute|fixed)$/.test(css.position) && !((prose || button) && /^(static|relative)$/.test(css.position))
+      || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid')
+      || !box.offsetParent && css.position !== 'fixed' || shadowOf(box)) return
     for (const child of box.querySelectorAll('*')) {
       if (displayOnly(child)) continue
       // A decorative swatch inside a button can include its own SVG or IMG.
@@ -1010,7 +1012,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       state.control = undefined
     }
     const basis = control instanceof win.HTMLElement && (geometry?.fractionX !== undefined || geometry?.fractionY !== undefined)
-      ? (geometry.textBlock && flowSpace(control) ? control.parentElement : control.offsetParent) ?? undefined : undefined
+      ? (geometry.textBlock && flowSpace(control) ? control.parentElement : control.offsetParent) ?? doc.documentElement : undefined
     if (state.basis !== basis) {
       state.resize?.disconnect()
       state.basis = basis
@@ -1070,7 +1072,8 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
         const origin = win.getComputedStyle(element).transformOrigin.split(/\s+/).map(value => parseFloat(value) || 0)
         const angle = (geometry.rotation ?? 0) * Math.PI / 180, cosine = Math.cos(angle), sine = Math.sin(angle)
         const x = (origin[0] ?? 0) * (geometry.scaleX ?? 1), y = (origin[1] ?? 0) * (geometry.scaleY ?? geometry.scaleX ?? 1)
-        const basis = element instanceof win.HTMLElement && (geometry.control || geometry.textBlock) && (geometry.fractionX !== undefined || geometry.fractionY !== undefined) ? element.offsetParent : null
+        const basis = element instanceof win.HTMLElement && (geometry.control || geometry.textBlock) && (geometry.fractionX !== undefined || geometry.fractionY !== undefined)
+          ? element.offsetParent ?? doc.documentElement : null
         const gap = basis && geometry.textBlock && element instanceof win.HTMLElement ? flowSpace(element) : undefined
         const dx = (geometry.translateX ?? 0) + (geometry.fractionX ?? 0) * (gap?.width ?? basis?.clientWidth ?? 0) + cosine * x - sine * y - (origin[0] ?? 0)
         const dy = (geometry.translateY ?? 0) + (geometry.fractionY ?? 0) * (gap?.height ?? basis?.clientHeight ?? 0) + sine * x + cosine * y - (origin[1] ?? 0)
@@ -1280,7 +1283,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
 
 /** Only the editor needs paint reads, selection, gestures and input overlays. */
 export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
-  paintStack: typeof componentPaintStack = componentPaintStack, session = mountDomRecords(root, options)) {
+  paintStack: typeof componentPaintStack = componentPaintStack, session = mountDomRecords(root, options), readBasis = observeDragBasis) {
   const { playback, input,
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
@@ -1762,32 +1765,35 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const source = multiply(individual, [sourceTransform.a, sourceTransform.b, sourceTransform.c, sourceTransform.d, sourceTransform.e, sourceTransform.f])
       const ox = originX.offset + originX.fraction * measured.width, oy = originY.offset + originY.fraction * measured.height
       const sourceOffset = {
-        current: { x: tx.offset + tx.fraction * measured.width + source[4] + (1 - source[0]) * ox - source[2] * oy,
-          y: ty.offset + ty.fraction * measured.height + source[5] - source[1] * ox + (1 - source[3]) * oy },
+        // CSS translate is outside the rotate/scale product. Its percentage
+        // changes with size, but the existing offset never rotates with it.
+        current: { x: source[4] + (1 - source[0]) * ox - source[2] * oy,
+          y: source[5] - source[1] * ox + (1 - source[3]) * oy },
         widthDelta: { x: tx.fraction + individual[0] * transformWidth.x + individual[2] * transformWidth.y + (1 - source[0]) * originX.fraction,
           y: individual[1] * transformWidth.x + individual[3] * transformWidth.y - source[1] * originX.fraction },
         heightDelta: { x: individual[0] * transformHeight.x + individual[2] * transformHeight.y - source[2] * originY.fraction,
           y: ty.fraction + individual[1] * transformHeight.x + individual[3] * transformHeight.y + (1 - source[3]) * originY.fraction },
       }
       const zoom = parseFloat(style.zoom) || 1
-      const basis = (control || block) && style.position === 'absolute' && element instanceof win.HTMLElement ? element.offsetParent : null
       const author = observation?.record.overrides.geometry ?? {}
-      const follows = (a: string, b: string) => [a, b].some(name => String(typed.get(name)).includes('%'))
       const gap = block && element instanceof win.HTMLElement ? flowSpace(element) : undefined
+      const basis = readBasis(element, style, author)
       const axes = {
         ...(gap?.width ? { width: gap.width } : {}),
         ...(gap?.height ? { height: gap.height } : {}),
-        ...(basis?.clientWidth && (author.fractionX !== undefined || follows('left', 'right')) ? { width: basis.clientWidth } : {}),
-        ...(basis?.clientHeight && (author.fractionY !== undefined || follows('top', 'bottom')) ? { height: basis.clientHeight } : {}),
+        ...basis,
       }
       // CSS translations live before the element's own zoom. Factor that unit map
       // into the observation's parent coordinate map so gesture deltas stay CSS px.
       const imageStep = node instanceof win.HTMLImageElement && currentImageStep()
       return { frame: { width: measured.width, height: measured.height, transform: multiply([1 / zoom, 0, 0, 1 / zoom, 0, 0], multiply(inverseParent, measured.matrix)) },
         ...(imageStep ? { imageStep } : {}),
+        computedTranslate: sourceValue('translate'),
         parentToInstance: multiply(multiply(toInstance, parent.matrix), [zoom, 0, 0, zoom, 0, 0]), author,
+        linear: { originX: ox, originY: oy, scaleX: sx, scaleY: sy, rotation: radians * 180 / Math.PI,
+          fractionX: originX.fraction, fractionY: originY.fraction },
         ...(control ? { control: axes } : block ? { textBlock: { ...axes, authorKey: block.anchor.authorKey, runIndex: block.runs.indexOf(node),
-          binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : {}), boxInsets: measured.boxInsets, sourceOffset }
+          binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : basis ? { basis } : {}), boxInsets: measured.boxInsets, sourceOffset }
     } catch { return undefined }
   }
   const inputPaintName = `cw-author-input-${Math.random().toString(36).slice(2)}`
@@ -2020,5 +2026,5 @@ export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
   const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),(${atTextRevision.toString()}),${layout})`
   if (mode === 'playback') return `((root,options)=>${session}.playback)`
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session}))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session},(${observeDragBasis.toString()})))`
 }

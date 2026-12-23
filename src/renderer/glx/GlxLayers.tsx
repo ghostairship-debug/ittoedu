@@ -1,8 +1,9 @@
-import { useState, type DragEvent } from 'react'
+import { useState, type DragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eye, EyeOff,
   Folder, History, Link2, LockKeyhole, LockKeyholeOpen, Pencil, Search, Ungroup, X } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { groupPath, moveGroups, placementTree, type PlacementNode } from '../../core/v2/placementGroups'
 import { layerKey, moveLayers } from './glxSurfaceGeometry'
 import type { InspectorForms } from './useGlxInspectorDrafts'
 
@@ -24,7 +25,6 @@ interface Props {
 
 const layer = (b: Block) => b.global?.layer ?? 'local'
 const editable = (b: Block) => !b.hidden && !b.locked
-const groupKey = (b: Block) => JSON.stringify([layer(b), b.pageId, b.groupId])
 const levels = [['front', '全局前景'], ['local', '本页对象'], ['back', '全局底层']] as const
 const arrows = [['front', '置于最前', ArrowUpToLine], ['up', '上移一层', ArrowUp], ['down', '下移一层', ArrowDown], ['back', '置于最后', ArrowDownToLine]] as const
 
@@ -48,9 +48,9 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
   const { commit } = forms
   const selected = chosen.map(b => b.id)
   const movable = chosen.filter(editable)
-  const found = blocks.filter(b => [b.path, b.name, b.groupId, label(b), readings.get(b.path)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
+  const found = blocks.filter(b => [b.path, b.name, ...groupPath(b), label(b), readings.get(b.path)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
     && (!filter || (filter === 'hidden' ? b.hidden : filter === 'locked' ? b.locked : b.adjusted)))
-  const used = new Set<string>()
+  const treeNodes = placementTree(blocks)
 
   function pick(items: Block[], multi = false) {
     const ids = items.filter(b => visible(b.id)).map(b => b.id)
@@ -61,14 +61,20 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
   function dragItems(id: string) {
     return selected.includes(id) ? movable : blocks.filter(b => b.id === id && editable(b) && visible(b.id))
   }
-  function moveInto(event: DragEvent, target: Block) {
+  function membership(b: Block, path: string[]): Operations {
+    const current = groupPath(b)
+    if (current.length === path.length && path.every((id, i) => current[i] === id)) return []
+    return [{ op: 'block.update', blockId: b.id, patch: {
+      groupId: path[0] ?? null, subgroups: path.length > 1 ? path.slice(1) : null,
+    } }]
+  }
+  function moveInto(event: DragEvent, target: Block, path: string[]) {
     event.preventDefault()
     setGuide(undefined)
     const items = dragItems(event.dataTransfer.getData('application/x-glx-layer'))
     if (items.some(b => b.pageId !== target.pageId || layer(b) !== layer(target))) return
-    void commit(items.filter(b => b.groupId !== target.groupId).map(b => ({
-      op: 'block.update', blockId: b.id, patch: { groupId: target.groupId! },
-    })))
+    if (items.some(b => groupPath(b).includes(path.at(-1)!))) return
+    void commit(moveGroups(blocks, items, path).flatMap(({ block, path }) => membership(block, path)))
   }
   function startRename(b: Block) {
     if (!readOnly && !b.locked && visible(b.id)) {
@@ -139,25 +145,24 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         {b.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</button>
     </div>
   }
-  function tree(b: Block) {
-    if (!b.groupId) return row(b)
-    const key = groupKey(b)
-    if (used.has(key)) return null
-    used.add(key)
-    const all = blocks.filter(z => groupKey(z) === key)
-    const name = /^[0-9a-f]{8}-/i.test(b.groupId) ? '编组 ' + used.size : b.groupId
+  function tree(node: PlacementNode): ReactNode {
+    if ('id' in node) return found.includes(node) ? row(node) : null
+    const { key, members: all, path } = node
+    if (!all.some(b => found.includes(b))) return null
+    const groupId = path.at(-1)!
+    const name = /^[0-9a-f]{8}-/i.test(groupId) ? '编组 ' + node.index : groupId
     const closed = folded.has(key) && !search && !filter
-    return <div key={key}>
-      <div className="glx-layer glx-layer-folder" onDragOver={e => e.preventDefault()} onDrop={event => !readOnly && moveInto(event, b)}>
+    return <div key={key} style={path.length > 1 ? { marginLeft: 12 } : undefined}>
+      <div className="glx-layer glx-layer-folder" onDragOver={e => e.preventDefault()} onDrop={event => !readOnly && moveInto(event, all[0], path)}>
         <button type="button" title={(closed ? '展开' : '收起') + name} aria-expanded={!closed}
           onClick={() => { const next = new Set(folded); if (closed) next.delete(key); else next.add(key); setFolded(next) }}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button>
         <button type="button" aria-pressed={all.every(z => chosen.includes(z))} onClick={e => pick(all, e.shiftKey || e.metaKey || e.ctrlKey)}>
           <Folder size={13} /><span>{name} · {all.length}</span></button>
         <button type="button" title={'解散' + name} disabled={readOnly || all.some(z => z.locked)}
-          onClick={() => commit([{ op: 'block.ungroup', groupId: b.groupId!, pageId: b.pageId }])}><Ungroup size={13} /></button>
+          onClick={() => commit([{ op: 'block.ungroup', groupId, pageId }])}><Ungroup size={13} /></button>
       </div>
-      {!closed && all.filter(z => found.includes(z)).map(row)}
+      {!closed && node.children.map(tree)}
     </div>
   }
 
@@ -173,7 +178,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         const items = found.filter(b => layer(b) === scope)
         if (!items.length) return null
         return <div key={scope} role="group" aria-label={title}>
-          <small>{title}　{items.length}</small>{items.map(tree)}
+          <small>{title}　{items.length}</small>{treeNodes.filter(node => layer('id' in node ? node : node.members[0]) === scope).map(tree)}
         </div>
       })}
       {!found.length && <p>{search || filter ? '没有匹配项。' : '从工程原件选择内容放到本页。'}</p>}
@@ -190,7 +195,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         {chosen.length && chosen.every(z => z.hidden) ? '显示' : '隐藏'}</button>
     </div>}
     {movable.some(b => b.groupId) && <button type="button" disabled={readOnly}
-      onClick={() => commit(movable.filter(b => b.groupId).map(b => ({ op: 'block.update', blockId: b.id, patch: { groupId: null } })))}>
+      onClick={() => commit(movable.flatMap(b => membership(b, groupPath(b).slice(0, -1))))}>
       所选成员移出组</button>}
   </>
 }

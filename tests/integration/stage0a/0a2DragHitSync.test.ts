@@ -102,13 +102,16 @@ it.each(risks)('returns L3 and preserves the source for $category', ({ category,
 })
 
 it.each([
-  "const alias = target; alias.style.transform = 'rotate(3deg)'",
+  "const alias = target; alias.style.translate = '10px'",
   "const css = target.style; css['cssText'] = 'color:red'",
   "const { style } = target; style.translate = 'none'",
-  "const { style: css } = target; css.setProperty('transform', 'none')",
+  "const { style: css } = target; css.setProperty('translate', 'none')",
   "Object.assign(target.style, { translate: 'none' })",
   "document.querySelector('#target').setAttribute('style', 'margin:0')",
   "target.parentElement.innerHTML = '<button>重建</button>'",
+  "const find = key => document.getElementById(key); find('stage').replaceChildren()",
+  "function find(key) { return document.querySelector(key) } find('#target').outerHTML = '重建'",
+  "const find = key => document.getElementById(key); find('target').style.translate = 'none'",
   "stage.outerHTML = '<section></section>'",
 ])('detects the writer in a redraw callback: %s', write => {
   const source = scene('<button id="target">下潜</button>', `function redraw() { ${write} }`)
@@ -125,6 +128,28 @@ it('rejects a destructured style write when adding style activates the script se
   expect(proveHitTransformChain(source, 'target').provable).toBe(true)
   expect(applyElementDragToSource(source, 'target', delta)).toMatchObject({
     applied: false, category: 'script-overwrites-transform', source,
+  })
+})
+
+it('allows a native control beside external scripts but keeps identified conflicts and manual surfaces', () => {
+  const vendor = '<script src="vendor.js"></script>'
+  const source = scene('<button id="target">下潜</button>', 'target.onclick = hit') + vendor
+  expect(applyElementDragToSource(source, 'target', delta).applied).toBe(true)
+  const unsafe = source + '<script>reset.onclick = () => target.style.translate = "none"</script>'
+  expect(applyElementDragToSource(unsafe, 'target', delta)).toMatchObject({
+    applied: false, category: 'script-overwrites-transform', source: unsafe,
+  })
+  expect(proveHitTransformChain('<canvas id="target"></canvas>' + vendor, 'target').provable).toBe(false)
+})
+
+it('distinguishes decoration and clipped announcements from a sibling hit surface', () => {
+  const source = scene(`<button id="target">Read</button>
+    <p aria-live="polite" style="position:absolute;clip:rect(0, 0, 0, 0)"></p>
+    <div id="overlay" style="position:absolute"></div>`, 'target.onclick = hit')
+  expect(applyElementDragToSource(source, 'target', delta).applied).toBe(true)
+  const active = source + '<script>overlay.addEventListener("click", hit)</script>'
+  expect(applyElementDragToSource(active, 'target', delta)).toMatchObject({
+    applied: false, category: 'detached-hitbox', source: active,
   })
 })
 
@@ -298,6 +323,63 @@ describe('headless Chromium mouse hit testing', () => {
     browser = await launchTestChromium()
   }, 30_000)
   afterAll(async () => { await browser?.close() })
+
+  it.each(['', 'position:absolute;left:11%!important'])('moves a linked-stylesheet button and keeps its hit position (%s)', async inset => {
+    const css = encodeURIComponent('button{translate:16px 7px !important;width:90px;height:32px;transform:rotate(2deg);' + inset + '}')
+    const source = '<link rel="stylesheet" href="data:text/css,' + css + '">' +
+      '<button id="preset" onclick="this.dataset.hit=1">Open</button>'
+    const page = await browser.newPage({ offline: true })
+    try {
+      await page.setContent(source)
+      const before = await measure(page, 'preset')
+      expect(before.computedTranslate).toBe('16px 7px')
+      const basis = inset ? await page.locator('#preset').evaluate(el => ({ width: document.documentElement.clientWidth,
+        insets: { left: String(el.computedStyleMap().get('left')) } })) : undefined
+      const result = applyElementDragToSource(source, '#preset', delta, { ...before, basis })
+      expect(result.applied).toBe(true)
+      await page.setContent(result.source)
+      const after = await measure(page, 'preset')
+      expectMoved(before, after)
+      await page.mouse.click(after.x, after.y)
+      expect(await page.locator('#preset').getAttribute('data-hit')).toBe('1')
+    } finally { await page.close() }
+  })
+
+  it('keeps the moved hit after a sibling redraw and the control’s own transform animation', async () => {
+    const source = scene('<button id="target">Read</button><aside id="story"></aside>', `
+      const find = key => document.getElementById(key), panel = find('story')
+      const alias = find('target')
+      alias.onclick = () => {
+        panel.innerHTML = '<p>Next</p>'
+        alias.innerHTML = 'Read again'
+        alias.style.transform = 'rotate(3deg)'
+        hit()
+      }
+      reset.onclick = () => { const { style: css } = alias; css.setProperty('transform', 'none') }
+    `)
+    const result = applyElementDragToSource(source, 'target', delta)
+    expect(result.applied).toBe(true)
+    const page = await browser.newPage()
+    try {
+      await page.setContent(source)
+      const old = await measure(page, 'target')
+      // The two documents declare the same global const bindings.
+      await page.goto('about:blank')
+      await page.setContent(result.source)
+      const moved = await measure(page, 'target')
+      expectMoved(old, moved)
+      await page.mouse.click(old.x, old.y)
+      expect(await page.locator('output').textContent()).toBe('0')
+      await page.mouse.click(moved.x, moved.y)
+      expect(await page.locator('#story').textContent()).toBe('Next')
+      expect(await page.locator('#target').evaluate(el => el.style.transform)).toBe('rotate(3deg)')
+      expectMoved(old, await measure(page, 'target'))
+      await page.locator('#reset').click()
+      expectMoved(old, await measure(page, 'target'))
+      await page.mouse.click(moved.x, moved.y)
+      expect(await page.locator('output').textContent()).toBe('2')
+    } finally { await page.close() }
+  })
 
   it('moves from the measured CSS winner and transfers the clickable edge by 10px', async () => {
     const page = await browser.newPage()

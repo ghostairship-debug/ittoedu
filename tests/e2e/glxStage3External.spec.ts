@@ -4,6 +4,7 @@ import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { canvasFrame, editText, preview } from './helpers/glxLiveCanvas'
 
 const cwd = process.env.GLX_TEST_APP || resolve('.')
 async function launch(profile: string, selected: string, save: string) {
@@ -29,12 +30,13 @@ async function menu(page: Page, item: string) {
 
 // Chromium hit testing inside a CSS-scaled sandbox needs the local point
 // projected through the visible frame, including its scroll and scale.
-async function editorClick(page: Page, selector: string, offset?: { x: number; y: number }) {
+async function editorClick(page: Page, selector: string, offset?: { x: number; y: number }, canvas = false) {
   const editor = page.locator('.glx-source-editor')
-  const item = editor.frameLocator('iframe').locator(selector)
+  const owner = canvas ? canvasFrame(page) : editor.locator('iframe')
+  const item = owner.contentFrame().locator(selector)
   await expect(item).toBeVisible()
   if (!offset) await expect(editor.locator('.glx-source-pick')).toHaveCount(0)
-  await editor.locator('iframe').waitFor({ state: 'visible' })
+  await owner.waitFor({ state: 'visible' })
   await item.evaluate(() => new Promise<void>(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const pos = await item.evaluate((el, offset) => {
@@ -42,7 +44,7 @@ async function editorClick(page: Page, selector: string, offset?: { x: number; y
     return { x: (rect.x + (offset?.x ?? rect.width / 2)) / innerWidth,
       y: (rect.y + (offset?.y ?? rect.height / 2)) / innerHeight }
   }, offset)
-  const frame = (await editor.locator('iframe').boundingBox())!
+  const frame = (await owner.boundingBox())!
   if (offset) return editor.locator('.glx-source-pick').click({ position: { x: pos.x * frame.width, y: pos.y * frame.height } })
   const xy = { x: frame.x + pos.x * frame.width, y: frame.y + pos.y * frame.height }
   // Wait for Chromium's compositor to transfer real pointer hits from the
@@ -55,6 +57,99 @@ async function editorClick(page: Page, selector: string, offset?: { x: number; y
   await page.mouse.down()
   await page.mouse.up()
 }
+
+test('连续 HTML 分节拆页可撤销，单项恢复保留分页及同名内容', async () => {
+  test.setTimeout(90_000)
+  const root = await mkdtemp(join(tmpdir(), 'glx-sections-'))
+  const input = join(root, '风力.html'), output = join(root, '风力.glx')
+  const source = '<!doctype html><meta charset="utf-8"><main><section><h2>天气</h2><p>晴天</p></section>' +
+    '<section><h2>风力</h2><p>晴天</p></section></main>'
+  await writeFile(input, source)
+  const { app, page } = await launch(join(root, 'profile'), input, output)
+  try {
+    await menu(page, '用已有文件新建果铃工程')
+    const frame = canvasFrame(page), live = frame.contentFrame()
+    const project = page.locator('.glx-workspace')
+    const rail = project.locator('.glx-page-rail')
+    await expect(live.locator('p')).toHaveCount(2)
+    await rail.getByTitle('页面选项').click()
+    await rail.getByRole('button', { name: /按分节拆为 2 页/ }).click()
+    await expect(rail.locator('.glx-rail-page')).toHaveCount(2)
+    await expect(live.locator('p')).toHaveCount(1)
+    await project.getByTitle('撤销', { exact: true }).click()
+    await expect(live.locator('p')).toHaveCount(2)
+    await expect(rail.locator('.glx-rail-page')).toHaveCount(1)
+    await project.getByTitle('重做', { exact: true }).click()
+    await expect(live.locator('p')).toHaveCount(1)
+    await editText(frame, 'p', '晴天', '多云')
+    await project.getByRole('button', { name: '本次修改', exact: true }).click()
+    const changes = page.getByRole('dialog', { name: '本次修改' })
+    await changes.getByRole('button', { name: '恢复原文' }).click()
+    await expect(live.locator('p')).toHaveText('晴天')
+    await changes.getByRole('button', { name: '关闭', exact: true }).click()
+    await rail.getByTitle('风力', { exact: true }).click()
+    await expect(live.locator('h2')).toHaveText('风力')
+    await expect(live.locator('p')).toHaveText('晴天')
+    await project.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(project.getByRole('button', { name: '已保存', exact: true })).toBeVisible()
+    expect(await readFile(input, 'utf8')).toBe(source)
+  } catch (error) {
+    console.log((await page.locator('body').innerText()).slice(-700))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy()))
+    throw error
+  } finally { await app.close() }
+})
+
+test('从画布页带进入第三方内页，原位改字、调序，保存冷开后仍能试算', async () => {
+  test.setTimeout(90_000)
+  const root = await mkdtemp(join(tmpdir(), 'glx-live-film-'))
+  const input = join(root, '影展.html'), output = join(root, '影展.glx')
+  await copyFile(resolve('tests/fixtures/glx-v2/film/independent.html'), input)
+  const title = '下季亲子占多少？报个整数试试', updated = '下季亲子占比预测'
+  for (const cold of [false, true]) {
+    const { app, page } = await launch(join(root, cold ? 'cold' : 'author'), cold ? output : input, output)
+    try {
+      await menu(page, cold ? '打开文件' : '用已有文件新建果铃工程')
+      const frame = canvasFrame(page), live = frame.contentFrame()
+      const rail = page.locator('.glx-inner-strip')
+      await expect(rail.locator('button[title^="按原程序翻页"]')).toHaveCount(22)
+      await expect(live.locator('section.on')).toBeVisible()
+      await rail.getByTitle('按原程序翻页 · ' + (cold ? updated : title)).click()
+      await expect(live.locator('#lab.on')).toBeVisible()
+      if (cold) {
+        await expect(live.locator('#page')).toHaveText('16 / 22')
+        await expect(live.locator('#lab h2')).toHaveText(updated)
+        const list = page.locator('.glx-page-objects')
+        await list.locator('summary').click()
+        await list.getByRole('searchbox').fill('占比预测')
+        await list.getByTitle(updated, { exact: true }).click()
+        await page.getByRole('button', { name: '编辑文字', exact: true }).click()
+        const field = page.getByLabel('原位编辑文字', { exact: true })
+        await expect(field).toHaveValue(updated)
+        await field.press('Escape')
+        await preview(page)
+        await expect(live.locator('#lab.on')).toBeVisible()
+        await editorClick(page, '#plus', undefined, true)
+        await expect(live.locator('#pct')).toHaveText('51%')
+      } else {
+        const list = page.locator('.glx-page-objects')
+        await list.locator('summary').click()
+        await expect(list.getByTitle(title, { exact: true })).toBeVisible()
+        await editText(frame, '#lab h2', title, updated)
+        await expect(list.getByTitle(updated, { exact: true })).toBeVisible()
+        await rail.getByTitle('前移内页 · ' + updated).click()
+        await expect(rail.getByTitle('按原程序翻页 · ' + updated)).toHaveText('16 · ' + updated)
+        const project = page.locator('.glx-workspace')
+        await project.getByRole('button', { name: '保存', exact: true }).click()
+        await expect(project.getByRole('button', { name: '已保存', exact: true })).toBeVisible()
+      }
+    } catch (error) {
+      console.log((await page.locator('body').innerText()).slice(-700))
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy()))
+      throw error
+    } finally { await app.close() }
+  }
+})
 
 for (const prepared of [false, true]) test((prepared ? '一次整理后' : '原始') + '独立 22 页原件单页导入，改字、翻页、两次调序、撤销与冷开保留原交互', async () => {
   test.setTimeout(120_000)

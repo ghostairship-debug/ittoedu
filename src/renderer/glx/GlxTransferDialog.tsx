@@ -1,11 +1,12 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowRight, ArrowUp, Boxes, FileStack, GripVertical, RefreshCw, Search, X } from 'lucide-react'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { glxMaterialLocations, glxMaterialUses } from '../../core/v2/glxMaterialIndex'
 import { transferSummary, type GlxTransferRequest, type GlxTransferSource } from '../../core/v2/glxTransfer'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { placementTree, type PlacementNode } from '../../core/v2/placementGroups'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
@@ -178,7 +179,18 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
     <input type="checkbox" checked={visible.includes(b.id)} onChange={e => change([b.id], e.target.checked)}/>
     <span><b>{nameOf(b)}</b><small>{b.global ? '跨页 · ' : ''}{b.hidden ? '编辑隐藏 · ' : ''}{b.path}</small></span>
   </label>
-  const groups = new Set<string>()
+  function tree(node: PlacementNode): ReactNode {
+    if ('id' in node) return row(node)
+    const group = node.members
+    return <section key={node.key} style={node.path.length > 1 ? { marginLeft: 12 } : undefined}>
+      <label className="glx-transfer-group">
+        <input type="checkbox" checked={group.every(item => visible.includes(item.id))}
+          ref={el => { if (el) el.indeterminate = group.some(item => visible.includes(item.id)) && !el.checked }}
+          onChange={e => change(group.map(item => item.id), e.target.checked)}/>
+        组合 {node.index} · {group.length} 个对象
+      </label>{node.children.map(tree)}
+    </section>
+  }
   return <>
     <fieldset disabled={busy} onChange={() => setError('')}>
       <div className="glx-transfer-pick">
@@ -203,21 +215,7 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
             <input type="checkbox" checked={visible.includes(p.id)} onChange={e => change([p.id], e.target.checked)}/>
             <GlxPageThumbnail project={source} page={p}/>
             <span><b>{i + 1} · {p.title}</b><small>{p.chapterPath?.join(' / ') || p.chapter || p.path}</small></span>
-          </label>) : blocks.map(b => {
-            if (!results.includes(b.id)) return null
-            if (!b.groupId || term) return row(b)
-            if (groups.has(b.groupId)) return null
-            groups.add(b.groupId)
-            const group = blocks.filter(item => item.groupId === b.groupId)
-            return <section key={b.groupId}>
-              <label className="glx-transfer-group">
-                <input type="checkbox" checked={group.every(item => visible.includes(item.id))}
-                  ref={el => { if (el) el.indeterminate = group.some(item => visible.includes(item.id)) && !el.checked }}
-                  onChange={e => change(group.map(item => item.id), e.target.checked)}/>
-                组合 {groups.size} · {group.length} 个对象
-              </label>{group.map(row)}
-            </section>
-          })}
+          </label>) : term ? blocks.filter(b => results.includes(b.id)).map(row) : placementTree(blocks).map(tree)}
           {!results.length && <p>{term ? '没有匹配项。' : '本页没有独立放置的对象，可切换到整页。'}</p>}
         </div>
       </div>

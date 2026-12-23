@@ -145,6 +145,7 @@
 }
 .glx-page-rail:is([data-view=list],[data-view=grid]) .glx-rail-pop { bottom: 55px; max-height: calc(100% - 64px); }
 .glx-rail-pop>div { justify-content: space-between; min-width: 0; }
+.glx-page-rail .glx-reader-options { width: auto; justify-content: flex-start; gap: 14px; }
 .glx-rail-notice { display: flex; align-items: center; font-size: 12px; padding: 5px 7px 5px 10px; }
 .glx-rail-notice span { min-width: 0; flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .glx-rail-pop p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; line-height: 1.65; }
@@ -158,6 +159,22 @@
 .glx-rail-program>div[data-drop=after] { box-shadow: 0 2px var(--accent); }
 .glx-rail-program>div>span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
 .glx-rail-program label { width: 100%; }
+.glx-page-rail[data-view=strip]:has(> .glx-inner-strip) {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; grid-template-rows: 72px auto;
+  row-gap: 1px; flex-basis: auto;
+}
+.glx-inner-strip, .glx-inner-strip>div, .glx-inner-strip>div>div {
+  display: flex; align-items: center; gap: 4px;
+}
+.glx-inner-strip {
+  grid-column: 1/-1; min-width: 0; flex: none; padding-top: 3px; border-top: 1px solid var(--border);
+}
+.glx-inner-strip strong { flex: none; color: var(--text-muted); font-size: 11px; font-weight: 500; padding: 0 6px; }
+.glx-inner-strip>div { min-width: 0; overflow-x: auto; scrollbar-width: thin; overscroll-behavior: contain; padding-inline: 3px; }
+.glx-inner-strip>div>div { flex: none; gap: 0; border-radius: 6px; background: var(--surface-muted); }
+.glx-inner-strip button:has(.glx-rail-text) { flex: none; padding-inline: 8px; max-width: 190px; color: var(--text-primary); }
+.glx-inner-strip>div>div[data-drop=before] { box-shadow: -3px 0 var(--accent); }
+.glx-inner-strip>div>div[data-drop=after] { box-shadow: 3px 0 var(--accent); }
 @container (max-width: 750px) {
   .glx-page-rail[data-view=strip] .glx-rail-card { width: 132px; }
   .glx-page-rail[data-view=strip] .glx-rail-tree { gap: 6px; }

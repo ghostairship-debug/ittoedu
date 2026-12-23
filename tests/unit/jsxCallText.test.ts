@@ -48,6 +48,17 @@ it('reuses an authored optional prop with an alias and does not shadow another f
   expect(replaceJsxText(target(output, 1, '详情')!, '查阅')).toContain('label = "查阅"')
 })
 
+it('edits just one literal JSX child at its actual invocation and leaves the shared component alone', () => {
+  for (const [params, child] of [['{children: text}', 'text'], ['props', 'props.children']]) {
+    const page = 'function Note(' + params + '){return <button>{' + child + '}</button>}' +
+      ' const a=<Note>详情</Note>, b=<Note>详情</Note>'
+    const here = target(page, 1, '详情')!
+    expect(here.directCall).toBe(true)
+    expect(replaceJsxText(here, '更改')).toBe(page.replace('b=<Note>详情', 'b=<Note>更改'))
+    expect(target(page.replace('b=<Note>详情', 'b=<Note>{runtime}'), 1, '详情')).toBeUndefined()
+  }
+})
+
 it('keeps computed props, dynamic rows and opaque types in their existing editing paths', () => {
   for (const page of [
     source.replace('<Note open={b}', '<Note {...options} open={b}'),

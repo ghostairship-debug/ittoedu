@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import type { ProjectData } from '../../../src/core/v2/guolingProject'
-import { distributeBlocks, dragBlocks, moveLayers, visualFrame } from '../../../src/renderer/glx/glxSurfaceGeometry'
+import { changes, distributeBlocks, dragBlocks, moveLayers, visualFrame } from '../../../src/renderer/glx/glxSurfaceGeometry'
+import { blockScale } from '../../../src/shared/workbench/glxBlockDisplay'
 
 type Block = ProjectData['canvas']['blocks'][number]
 function card(id: string, x: number, z = 1): Block {
@@ -23,6 +24,24 @@ it('snaps to the nearest edge in screen tolerance, while Alt bypasses it and Shi
   const resized = dragBlocks([rotated], { x: 0, y: 16 }, 'e', [], 4, false).blocks[0]
   expect(visualFrame(resized).y).toBeCloseTo(visualFrame(rotated).y)
   expect(resized.frame.w).toBeCloseTo(76)
+})
+
+it('Shift-resizes a single embedded page without changing its layout viewport or the source of subsequent scales', () => {
+  const original = card('web', 0)
+  const resize = (item: Block, shift: boolean, x = 30) =>
+    dragBlocks([item], { x, y: 0 }, 'e', [], 0, shift).blocks[0]
+  const reflow = resize(original, false)
+  expect(reflow.frame).toMatchObject({ w: 90, h: 40 })
+  expect(blockScale(reflow)).toBeUndefined()
+  expect(changes([original], [resize(original, true, 0)])).toEqual([])
+  const scaled = resize(original, true)
+  expect(blockScale(scaled)).toMatchObject({ width: 60, height: 40, transform: 'scale(1.5,1.5)' })
+  expect(changes([original], [scaled])).toEqual([
+    { op: 'block.update', blockId: 'web', patch: { fit: 'scale', sourceWidth: 60, sourceHeight: 40 } },
+    { op: 'block.move', blockId: 'web', x: 0, y: 10 },
+    { op: 'block.resize', blockId: 'web', w: 90, h: 60 },
+  ])
+  expect(blockScale(resize(scaled, true))).toMatchObject({ width: 60, height: 40, transform: 'scale(2,2)' })
 })
 
 it('equalizes gaps between groups without redistributing their members', () => {

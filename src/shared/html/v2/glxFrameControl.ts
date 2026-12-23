@@ -7,6 +7,7 @@ export type FramePatch = {
   kind: 'text' | 'sheet' | 'style' | 'data-jump'
   path: FrameStep[]; child?: number; before: string; after: string
 } | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
+  | { kind: 'record'; writer: number; record: number; field: number; before: string; after: string }
   | { kind: 'prose'; path: FrameStep[]; child: number; size: number; from: FrameProse[]; to: FrameProse[] }
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
@@ -50,7 +51,7 @@ export function installGlxFrameControl(previewReveals = false) {
   window.addEventListener('glx.pagehide', leave)
   window.addEventListener('pagehide', leave)
   const animations = new Set<Animation>(), media = new Set<HTMLMediaElement>()
-  function playback(play: boolean) {
+  function playback(play: boolean, beforeWrite?: Set<Animation>) {
     if (!play) {
       if (running) {
         const now = performance.now()
@@ -60,7 +61,12 @@ export function installGlxFrameControl(previewReveals = false) {
         }
       }
       for (const item of document.getAnimations?.() ?? []) {
-        if (item.playState === 'running' && item.playbackRate) { item.pause(); animations.add(item) }
+        if (item.playState !== 'running' || !item.playbackRate) continue
+        // Freezing a transition started by the edit itself would show the old
+        // position indefinitely. Expose its new CSS value without advancing
+        // pre-existing transitions or firing the author's transitionend action.
+        if (beforeWrite && item instanceof CSSTransition && !beforeWrite.has(item)) item.cancel()
+        else { item.pause(); animations.add(item) }
       }
       for (const item of document.querySelectorAll<HTMLMediaElement>('audio,video')) {
         if (!item.paused && !item.ended) { item.pause(); media.add(item) }
@@ -76,11 +82,19 @@ export function installGlxFrameControl(previewReveals = false) {
     }
     running = play
   }
+  function paragraphLayout(node: Element) {
+    const root = node.closest('p'), anchor = node.closest('.reading-anchor')
+    const key = Symbol.for('flow-bilateral-layout')
+    return ((root && Reflect.get(root, key)) ?? (anchor && Reflect.get(anchor, key))) as
+      ReturnType<typeof import('../htmlInlineImageStyle').htmlImageLayout.mount>
+  }
   function locate(path: FrameStep[]) {
     let root: Element | Document = document
     for (const step of path) {
       // The compiler inserts its own script in head, never a style element.
       let hit: Element | undefined = root.children[step.index]
+      const layout: ReturnType<typeof paragraphLayout> = root instanceof Element ? paragraphLayout(root) : undefined
+      if (layout) hit = Array.from(root.children).filter(n => !layout.gap(n))[step.index]
       if (step.sheet !== undefined) hit = Array.from(root.children).filter(el => el.localName === 'style')[step.sheet]
       if (step.record) {
         const [attribute, key] = step.record
@@ -137,6 +151,13 @@ export function installGlxFrameControl(previewReveals = false) {
       }
     }
     for (const patch of patches) {
+      if (patch.kind === 'record') {
+        if (patches.length !== 1) throw Error()
+        const observer = (window as Window & { __guolingText?: {
+          patch(writer: number, record: number, field: number, before: string, after: string): (() => boolean) | undefined
+        } }).__guolingText
+        return observer?.patch(patch.writer, patch.record, patch.field, patch.before, patch.after)
+      }
       const el = locate(patch.path)
       if (!el) throw Error()
       checks.push(() => el.isConnected && locate(patch.path) === el)
@@ -176,12 +197,16 @@ export function installGlxFrameControl(previewReveals = false) {
         }
         checks.push(() => matches(to))
       } else if (patch.kind === 'format') {
+        const createSpan = () => el instanceof SVGElement
+          ? document.createElementNS('http://www.w3.org/2000/svg', 'tspan')
+          : document.createElement('span')
         const matches = (parts: FrameText[]) => parts.every(({ text, style }, index) => {
           const node = children()[patch.child + index]
           if (style === undefined) return node instanceof Text && node.data === text
-          const expected = document.createElement('span').style
-          expected.cssText = style
-          return node instanceof HTMLSpanElement && node.attributes.length === 1 && node.style.cssText === expected.cssText &&
+          const expected = createSpan()
+          expected.style.cssText = style
+          return (node instanceof HTMLSpanElement || node instanceof SVGElement) && node.namespaceURI === expected.namespaceURI &&
+            node.localName === expected.localName && node.attributes.length === 1 && node.style.cssText === expected.style.cssText &&
             node.childNodes.length === 1 && node.firstChild instanceof Text && node.firstChild.data === text
         })
         if (!matches(patch.to)) {
@@ -191,7 +216,7 @@ export function installGlxFrameControl(previewReveals = false) {
           for (const { text, style } of patch.to) {
             if (style === undefined) fragment.append(text)
             else {
-              const span = document.createElement('span')
+              const span = createSpan()
               span.setAttribute('style', style)
               span.textContent = text
               fragment.append(span)
@@ -215,9 +240,28 @@ export function installGlxFrameControl(previewReveals = false) {
         })
       } else if (patch.kind === 'text') {
         // Match the parsed source child index, excluding both authored comments and origin markers.
-        const node = children()[patch.child!]
+        const layout = paragraphLayout(el)
+        const runs = layout ? children().filter(n => !layout.gap(n) &&
+          (!(n instanceof Text) || (layout.textRun(n)?.fragments[0] ?? n) === n)) : children()
+        const node = runs[patch.child!]
         if (!(node instanceof Text)) throw Error()
-        change(() => node.data, patch.before, patch.after, () => { node.data = patch.after })
+        // The trial may have advanced to a program-generated copy of the
+        // original words. A static patch must not overwrite that live value.
+        const runtime = window as Window & {
+          __glxStaticText?: { (node: Text): boolean | undefined; edit(node: Text, value: string): void }
+          __guolingText?: { lookup(node: Text): unknown }
+          __glxTextWriter?: { lookup(node: Text): unknown }
+        }
+        const capture = runtime.__glxStaticText
+        if (capture?.(node) === false || runtime.__guolingText?.lookup(node) || runtime.__glxTextWriter?.lookup(node))
+          return
+        change(() => layout?.textRun(node)?.text ?? node.data, patch.before, patch.after, () => {
+          const resume = layout?.pauseForInput()
+          try {
+            if (capture) capture.edit(node, patch.after)
+            else node.data = patch.after
+          } finally { resume?.() }
+        })
         checks.push(() => node.parentNode === el)
       } else if (patch.kind === 'data-jump') {
         change(() => el.getAttribute('data-jump') ?? '', patch.before, patch.after, () => {
@@ -234,6 +278,9 @@ export function installGlxFrameControl(previewReveals = false) {
         const a = document.createElement('span').style, b = document.createElement('span').style
         a.cssText = patch.before
         b.cssText = patch.after
+        // Entering or leaving a two-sided wrap adds or removes its measured
+        // layout consumer. Let the normal structural refresh mount the new one.
+        if (a.getPropertyValue('--flow-bilateral') !== b.getPropertyValue('--flow-bilateral')) throw Error()
         declarations(a, b, el.style)
       } else if (patch.kind === 'sheet' && el instanceof HTMLStyleElement && el.sheet) {
         const a = new CSSStyleSheet(), b = new CSSStyleSheet(), sheet = el.sheet
@@ -244,6 +291,7 @@ export function installGlxFrameControl(previewReveals = false) {
       } else throw Error()
     }
     // Inspect the complete set before writing. Never replay a click or input.
+    const beforeWrite = !running && writes.length ? new Set(document.getAnimations?.()) : undefined
     for (const write of writes) write()
     for (const image of responsive) {
       if (!image.hasAttribute('src') || image.hasAttribute('srcset') || image.closest('picture')?.querySelector('source[srcset]')) continue
@@ -252,7 +300,7 @@ export function installGlxFrameControl(previewReveals = false) {
       image.srcset = image.src + ' 1x'
       image.removeAttribute('srcset')
     }
-    if (!running) playback(false)
+    if (!running) playback(false, beforeWrite)
     return () => checks.every(check => check())
   }
   addEventListener('message', event => {
@@ -267,9 +315,11 @@ export function installGlxFrameControl(previewReveals = false) {
       playback(m.playing)
     }
     if (m?.type !== 'glx.edit.patch') return
-    const done = (ok: boolean) => parent.postMessage({ type: 'glx.edit.result', request: m.request, revision: m.revision, ok }, '*')
+    const done = (ok: boolean, unchanged = false) =>
+      parent.postMessage({ type: 'glx.edit.result', request: m.request, revision: m.revision, ok, unchanged }, '*')
     try {
       const verify = sync(m.patches)
+      if (!verify) return done(false, true)
       // Allow mutation observers and the page's own reconciliation to run.
       setTimeout(() => done(verify()), 0)
     } catch { done(false) }

@@ -1,9 +1,10 @@
 import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
 import { authorInlineGraphic, authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
+import { isTextRunStyle } from '../../../shared/html/htmlTextRunStyle'
 import { CodeXml, MoreHorizontal, Pencil, Check, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { HtmlPreviewEditOutcome, HtmlPreviewLease, HtmlTextStyleRange } from '../../../shared/workbench/htmlPreview'
 import { SelectionQuickBar, QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../../editing/quickbar/SelectionQuickBar'
 import type { QuickBarRect, QuickBarBounds } from '../../editing/quickbar/placeQuickBar'
 import { TextFormatActions, textFormatTogglePatch } from '../../editing/quickbar/TextFormatActions'
@@ -15,7 +16,12 @@ import type { ProgramTextChoice } from '../../../shared/html/programTextBindings
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, programChoices, onChooseField, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
+export function canFormatHtmlText(target: HtmlSelectedTarget | null) {
+  return target?.report.kind === 'text' && target.resolved.status === 'editable'
+    && Boolean(target.report.geometry || target.resolved.locator.valueSpan)
+}
+
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, programChoices, onChooseField, style, range, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -29,10 +35,11 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   programChoices?: ProgramTextChoice[]
   onChooseField?(field: ProgramTextChoice): void
   style: Record<string, string | undefined>
+  range?: HtmlTextStyleRange
   onEdit(): void
   onInspect?(): void
   onOpenDocument?(path: string, appliedText?: string): Promise<void>
-  onStyle(patch: Record<string, string | null>): Promise<HtmlPreviewEditOutcome>
+  onStyle(patch: Record<string, string | null>, range?: HtmlTextStyleRange): Promise<HtmlPreviewEditOutcome>
   prepareTarget(): Promise<HtmlSelectedTarget>
   commands?: Ref<HtmlSelectionToolbarHandle>
 }) {
@@ -46,12 +53,16 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   const apply = async (patch: Record<string, string | null>) => {
     if (busy || !Object.keys(patch).length) return
     setBusy(true); setIssue(null)
-    try { if ((await onStyle(patch)).status === 'rejected') setIssue('属性未应用，源码已变化，请重新选择；输入已保留。') }
+    try {
+      const selected = range && isTextRunStyle(patch)
+      const result = await (selected ? onStyle(patch, range) : onStyle(patch))
+      if (result.status === 'rejected') setIssue('属性未应用，源码已变化，请重新选择；输入已保留。')
+    }
     catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
   useImperativeHandle(commands, () => ({ toggleFormat(format) {
-    if (target.report.kind !== 'text' || target.resolved.status !== 'editable' || !target.report.geometry || composing) return
+    if (!canFormatHtmlText(target) || composing) return
     void apply(domTextStylePatch(style, svg, view, textFormatTogglePatch(view, format)))
   } }))
   return <SelectionQuickBar anchor={anchor} bounds={bounds} label="HTML 对象快捷工具条"
@@ -79,8 +90,9 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
             localEditable={target.resolved.status === 'editable'} entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
         </QuickBarPopoverButton>}
       {target.report.kind === 'text' && target.resolved.status === 'editable' && <>
-        {target.report.geometry ? <TextFormatActions view={view} patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}
-          alignment={Boolean(target.report.geometry) && /^(?:p|div|h[1-6]|li|td|th|section|article|blockquote|pre|header|footer|main|aside)$/.test(authoring?.record.binding.path.at(-1)?.tag ?? '')}
+        {canFormatHtmlText(target) ? <TextFormatActions view={view} scope={range ? '选中文字' : '全文'} commitSizeOnBlur
+          patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}
+          alignment={/^(?:p|div|h[1-6]|li|td|th|section|article|blockquote|pre|header|footer|main|aside)$/.test(authoring?.record.binding.path.at(-1)?.tag ?? tag ?? '')}
           highlight={!svg} /> : <QuickBarLabel>纯文本</QuickBarLabel>}
         <QuickBarPopoverButton label="更多文字属性" icon={<MoreHorizontal size={14} />} popoverLabel="文字与尺寸属性">
           {() => <div className="html-preview-extra-style">

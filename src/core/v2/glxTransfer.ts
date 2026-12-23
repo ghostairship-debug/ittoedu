@@ -3,6 +3,7 @@ import { backgroundForPage, blockOnPage, buildToc, id, parseProject, type Projec
 import { deliveryFiles } from './glxDeliveryFiles'
 import { projectDeliveryRoutes } from './glxDeliveryRoutes'
 import { redirectPlacement } from './placementCopies'
+import { copiedGroups, groupPath, setGroupPath } from './placementGroups'
 import type { DeliveryScopeIssue } from './glxDeliveryScope'
 
 const transferSource = z.strictObject({ documentId: id, epoch: id, baseRevision: z.int().nonnegative(),
@@ -154,12 +155,13 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
   const dy = request.point ? request.point.y - Math.min(...blocks.map(b => b.frame.y)) : 0
   const z = Math.max(0, ...destination.canvas.blocks.filter(b => blockOnPage(b, current.id)).map(b => b.frame.z))
   let level = z
+  const copiedPath = copiedGroups(blocks, newId)
   for (const block of [...blocks].sort((a,b) => a.frame.z - b.frame.z)) {
     const old = source.canvas.blocks.find(b => b.id === block.id)!
     outlets(block, old)
     if (block.onClick) route(block.onClick, old.onClick?.pageId)
     redirectPlacement(block, newId)
-    if (block.groupId) block.groupId = newId(block.groupId)
+    setGroupPath(block, pages.length ? groupPath(block).map(newId) : copiedPath(block))
     const hosts = pages.filter(p => blockOnPage(old, p.id)).map(p => newId(p.id))
     block.pageId = hosts[0] ?? current.id
     if (block.global && hosts.length) block.global = { layer: block.global.layer, mode: 'only', pageIds: hosts }

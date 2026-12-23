@@ -69,6 +69,8 @@ const officeView = z.discriminatedUnion('format', [
 ])
 export const block = object({
   id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(), anchorId: id.optional(),
+  // A root group and its descending membership path. Coordinates remain in page space.
+  subgroups: z.array(id).optional(),
   name: id.optional(), locked: z.boolean().optional(), hidden: z.boolean().optional(),
   initiallyHidden: z.boolean().optional(), rotation: z.number().optional(), opacity: z.number().min(0).max(1).optional(),
   fit: z.enum(['scale', 'reflow']).optional(), sourceWidth: size.optional(), sourceHeight: size.optional(),
@@ -81,6 +83,7 @@ export const block = object({
 const adjusted = block.shape.frame.omit({ z: true }).partial()
 export const blockPatch = object({
   name: id.nullable(), groupId: id.nullable(), anchorId: id.nullable(), pageId: id,
+  subgroups: z.array(id).nullable(),
   locked: z.boolean().nullable(), hidden: z.boolean().nullable(), initiallyHidden: z.boolean().nullable(),
   rotation: z.number().nullable(), opacity: block.shape.opacity.nullable(), fit: block.shape.fit.nullable(),
   sourceWidth: size.nullable(), sourceHeight: size.nullable(), global: block.shape.global.nullable(), onClick: placementClick.nullable(),

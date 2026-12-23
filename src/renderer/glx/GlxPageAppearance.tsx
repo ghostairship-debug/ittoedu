@@ -37,6 +37,8 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
   const targets = deck.pages.filter(p => draft?.pages ? draft.pages.includes(p.id)
     : scope === 'current' ? p.id === page.id : scope === 'selection' ? selectedPages.includes(p.id) : true)
   const [fit, setFit] = useState(draft?.data.get('fit') === 'scale')
+  const [includeGlobal, setIncludeGlobal] = useState(draft?.data.has('scaleGlobal') ?? scope === 'all')
+  const hasGlobal = project.canvas.blocks.some(b => b.global && targets.some(p => p.id === b.pageId))
   const bgKey = (base ? 'deck-bg:' : 'page-bg:') + page.id
   const active = base ? deck.background : page.background
   const effective = base ? deck.background : backgroundForPage(project, page)
@@ -68,12 +70,16 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
       const width = dim('width'), height = dim('height')
       if (width <= 0 || height <= 0) throw new Error('画幅宽高必须大于零')
       if (width === p.width && height === p.height) return []
-      return [{ op: 'page.update' as const, pageId: p.id, patch: { width, height }, scaleContent: data.get('fit') === 'scale' }]
+      return [{ op: 'page.update' as const, pageId: p.id, patch: { width, height }, scaleContent: data.get('fit') === 'scale',
+        ...(data.has('scaleGlobal') && { scaleGlobal: true }) }]
     })
   }
 
   return <div inert={readOnly} className="glx-page-settings">
-    <label className="glx-setting">画幅范围<select aria-label="画幅范围" disabled={!!draft} value={scope} onChange={e => setScope(e.currentTarget.value)}>
+    <label className="glx-setting">画幅范围<select aria-label="画幅范围" disabled={!!draft} value={scope} onChange={e => {
+      setScope(e.currentTarget.value)
+      setIncludeGlobal(e.currentTarget.value === 'all')
+    }}>
       <option value="current">当前页</option>
       <option value="selection" disabled={!selectedPages.length}>所选 {selectedPages.length} 页</option>
       <option value="all">全作 {deck.pages.length} 页</option>
@@ -93,15 +99,23 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
       }}>
         <option value="keep">保留原坐标</option><option value="scale">内容等比适配</option>
       </select>
+      {hasGlobal && <label hidden={!fit}>
+        <input name="scaleGlobal" type="checkbox" checked={includeGlobal} onChange={e => {
+          setIncludeGlobal(e.currentTarget.checked)
+          if (!draft) e.stopPropagation()
+        }} />同时适配全局层
+      </label>}
       <div className="glx-inspector__actions">
         {draft ? <button type="button" onClick={() => { forms.discard(key); clear(n => n + 1) }}>放弃输入</button>
           : <button type="button" title="恢复 1280 × 720" disabled={!targets.length} onClick={() => forms.commit(targets.map(p => ({
             op: 'page.update', pageId: p.id, patch: { width: 1280, height: 720 }, scaleContent: fit,
+            ...(fit && includeGlobal && hasGlobal && { scaleGlobal: true }),
           })))}>恢复默认</button>}
         <button type="submit" disabled={!targets.length}>应用画幅</button>
       </div>
     </form>
-    {fit && <p>按比例居中适配本页内容和镜头，全局项不变。</p>}
+    {fit && <p>按比例居中适配页面内容和镜头。{hasGlobal && (includeGlobal
+      ? '全局对象按归属页的比例调整一次，所有引用页同步变化。' : '全局对象保持原位和尺寸。')}</p>}
     <label className="glx-setting">背景范围<select aria-label="背景范围" value={base ? 'all' : 'page'} disabled={!!background}
       onChange={e => setBase(e.currentTarget.value === 'all')}>
       <option value="page">当前页</option><option value="all">全作默认</option>

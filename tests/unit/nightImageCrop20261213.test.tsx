@@ -21,6 +21,18 @@ function openCrop() {
   return { onApply, onCancel, pointer, right, dialog, unmount, box: screen.getByTestId('image-crop-box') }
 }
 
+it('uses the current crop ratio for numeric edge changes and keyboard nudges', () => {
+  const { box, right, onApply } = openCrop()
+  fireEvent.click(screen.getByRole('button', { name: '锁定比例' }))
+  fireEvent.change(screen.getByLabelText('裁剪左边百分比'), { target: { value: '35' } })
+  expect(parseFloat(box.style.width)).toBeCloseTo(80)
+  expect(parseFloat(box.style.height)).toBeCloseTo(40)
+  fireEvent.keyDown(right, { key: 'ArrowLeft', shiftKey: true })
+  expect(parseFloat(box.style.width)).toBeCloseTo(70)
+  expect(parseFloat(box.style.height)).toBeCloseTo(35)
+  expect(onApply).not.toHaveBeenCalled()
+})
+
 it('honours Enter on the focused crop action instead of always accepting the crop', async () => {
   const user = userEvent.setup()
   const { onApply, onCancel, box, dialog } = openCrop()

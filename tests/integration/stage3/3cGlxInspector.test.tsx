@@ -101,6 +101,30 @@ it('places a stored source in the visible state and makes linked and private cop
   expect(screen.getByRole('button', { name: '共享引用' })).toBeDisabled()
 })
 
+it('复制步骤沿用原对象，选择本步独立副本后原位替换并继续用检查器编辑', async () => {
+  const { apply, current, open, edits } = fixture()
+  await apply('复制状态 原始')
+  expect(screen.getByRole('button', { name: '原始 副本' })).toHaveAttribute('aria-pressed', 'true')
+  expect(current().canvas.blocks).toHaveLength(1)
+  expect(current().canvas.states[1].visibleBlockIds).toEqual(['a'])
+  await apply('仅本步使用独立副本')
+  const [original, copy] = current().canvas.blocks
+  expect(copy).toMatchObject({ path: 'a-copy.html', shared: false, frame: original.frame })
+  expect(current().canvas.states).toMatchObject([
+    { initial: true, visibleBlockIds: ['a'] }, { visibleBlockIds: [copy.id] },
+  ])
+  expect(screen.getByText(/仅“原始 副本”使用此独立副本/)).toBeInTheDocument()
+  click('打开原件')
+  expect(open).toHaveBeenCalledWith(copy.path)
+  enter('对象X', '207')
+  await apply('应用位置和尺寸')
+  expect(current().canvas.blocks.map(b => b.frame.x)).toEqual([40, 207])
+  expect(edits).toHaveLength(3)
+  fireEvent.click(screen.getByRole('button', { name: /原始.*初始/ }))
+  expect(screen.getByRole('button', { name: /a-copy.html/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /a\.html/ })).toBeEnabled()
+})
+
 it('switches, retargets, orders and removes cameras and changes the initial state atomically', async () => {
   const { apply, current, edits } = fixture()
   expect(screen.getByRole('button', { name: /原始.*初始/ })).toHaveAttribute('aria-pressed', 'true')

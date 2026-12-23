@@ -9,7 +9,7 @@ import { htmlPreviewResponse } from './htmlPreviewResponse'
 import type { LocalDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
 import { randomUUID } from 'node:crypto'
-import { rememberJsxMap, type ViteJsxMaps } from './viteJsxText'
+import { instrumentDomTextPreview, rememberJsxMap, type ViteJsxMaps } from './viteJsxText'
 import { instrumentVuePreview } from './viteVueText'
 
 async function requestProject(session: LocalDevelopment, pathname: string, method: string, accept: string) {
@@ -56,6 +56,7 @@ export async function developmentResource(session: LocalDevelopment, pathname: s
     if (jsxMaps && body && response.status === 200) {
       rememberJsxMap(jsxMaps, request.url, response.url, session.basePath, body)
       body = instrumentVuePreview(jsxMaps, request.url, body)
+      body = instrumentDomTextPreview(jsxMaps, request.url, body)
     }
     if (models && method === 'GET' && response.status === 200 && body && isGlb(body)) {
       // Losing the file while the request is in flight must not break playback.

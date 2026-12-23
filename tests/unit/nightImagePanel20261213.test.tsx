@@ -12,6 +12,32 @@ const openAdjustments = () => fireEvent.click(screen.getByText('调整'))
 
 afterEach(cleanup)
 
+it('edits arbitrary fit positions and individual non-destructive adjustments, keeping the nine presets', () => {
+  const patch = vi.fn()
+  const { rerender } = render(<ImageEditControls image={image} patch={patch} close={vi.fn()} />)
+  const enter = (label: string, value: string) => {
+    const field = screen.getByLabelText(label)
+    field.focus()
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+  }
+  enter('框内位置 Y（%）', '63.5')
+  expect(patch).toHaveBeenLastCalledWith({ focusY: .635 })
+  rerender(<ImageEditControls image={{ ...image, fit: 'cover', focusY: .635 }} patch={patch} close={vi.fn()} />)
+  expect(screen.getByLabelText('填充焦点')).toHaveDisplayValue('自定义')
+  enter('填充焦点 X（%）', '37')
+  expect(patch).toHaveBeenLastCalledWith({ focusX: .37 })
+  fireEvent.change(screen.getByLabelText('填充焦点'), { target: { value: '1,1' } })
+  expect(patch).toHaveBeenLastCalledWith({ focusX: 1, focusY: 1 })
+  openAdjustments()
+  enter('灰度（%）', '60')
+  expect(patch).toHaveBeenLastCalledWith({ filters: { grayscale: .6 } })
+  enter('模糊（px）', '3.5')
+  expect(patch).toHaveBeenLastCalledWith({ filters: { blur: 3.5 } })
+  enter('羽化强度（%）', '26')
+  expect(patch).toHaveBeenLastCalledWith({ filters: { feather: .26 } })
+})
+
 it('does not round or clamp untouched picture properties when tabbing through fields and replacing a source', () => {
   const patch = vi.fn(), replace = vi.fn()
   render(<ImageEditControls image={image} patch={patch} replace={replace} close={vi.fn()} />)

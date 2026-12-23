@@ -1,8 +1,8 @@
 import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
 import { documentSourceEdits } from '../../shared/document/sourceMerge'
-import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { effectiveTextField, type InlinePlacement } from './glxInlineTarget'
-import { formatInlineSource } from './glxInlineFormat'
+import { formatInlineBox, formatInlineSource } from './glxInlineFormat'
 import type { EditorHit } from './glxSourceEditing'
 import type { InlineDraft } from './GlxInlineInput'
 
@@ -31,6 +31,13 @@ function unchangedSpan(base: string, source: string, from: number, to: number) {
     delta += edit.text.length - (edit.to - edit.from)
   }
   return { from: from + delta, to: to + delta }
+}
+
+// The ordinal of a live write is scoped to its author scripts. A background
+// edit may keep the same literal and change only the branch that selects it.
+function authorScripts(html: string) {
+  return scanHtmlSource(html).tokens.filter(t => t.name === 'script' || t.rawKind === 'script')
+    .map(t => html.slice(t.span.start, t.span.end))
 }
 
 // Present the actual overlapping source change, even when a record can no
@@ -67,7 +74,10 @@ export function prepareInlineEdit(edit: InlineDraft, current: Current, verified?
   const html = project?.files[p.path]
   const stale = '当前画面或文字来源已变化，请核对后再改。'
   if (!project || typeof html !== 'string' || revision === undefined) throw new Error(stale)
+  if ((hit.observedText || hit.staticRun) && html !== p.source &&
+      JSON.stringify(authorScripts(html)) !== JSON.stringify(authorScripts(p.source))) throw new Error(stale)
   if (verified && (verified.text !== field.value || verified.list?.key !== hit.list?.key ||
+      verified.staticRun !== hit.staticRun || JSON.stringify(verified.observedText) !== JSON.stringify(hit.observedText) ||
       verified.origin !== hit.origin || JSON.stringify(verified.path) !== JSON.stringify(hit.path))) throw new Error(stale)
   // A rerender may have replaced the frame while composing. Only re-resolve
   // the original field on a changed source, never replay a missed live hit.
@@ -84,6 +94,7 @@ export function prepareInlineEdit(edit: InlineDraft, current: Current, verified?
       resolved.path !== path || resolved.record !== program?.record || resolved.key !== program?.key) {
     throw textConflict(edit.baseSource ?? p.source, source, field.from, field.to)
   }
-  return { placement, revision, path, source: program ? next.replace(edit.value) :
-    formatInlineSource(html, active, next, edit.value, edit.runs) }
+  const updated = program ? next.replace(edit.value) : !edit.runs.length && edit.value === next.value ? html :
+    formatInlineSource(html, active, next, edit.value, edit.runs)
+  return { placement, revision, path, source: edit.boxStyle && !program ? formatInlineBox(updated, active, edit.boxStyle) : updated }
 }

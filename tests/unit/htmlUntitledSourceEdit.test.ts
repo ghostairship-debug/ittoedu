@@ -162,6 +162,23 @@ it('keeps one block transform across drags on different lines and still edits th
   expect(current()).toContain('起点<br>终点站</p>')
 })
 
+it('moves both edges of a fixed percentage box without changing its pixel offsets or native translation', async () => {
+  const { current, edit } = await draft('<p style="position:fixed;inset:10px 25% auto 20%;translate:-50% 0px">原文</p>')
+  const binding = { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' }
+  const target: Parameters<typeof edit>[0] = { ...paragraph, authoring: { authorKey: 'title', record: { kind: 'text', binding, overrides: {} } },
+    geometry: { frame: { width: 550, height: 30, transform: [1, 0, 0, 1, 0, 0] }, parentToInstance: [1, 0, 0, 1, 0, 0],
+      boxInsets: { width: 0, height: 0 }, author: {}, basis: { width: 1000 } } }
+  for (const [left, right] of [['22%', '23%'], ['24%', '21%']]) {
+    expect(await edit(target, { kind: 'geometry', geometry: { translateX: 20 } })).toMatchObject({ status: 'applied' })
+    const css = new JSDOM(current()).window.document.querySelector('p')!.style
+    expect(css.position).toBe('fixed')
+    expect(css.left).toBe(left)
+    expect(css.right).toBe(right)
+    expect(css.translate).toBe('-50% 0px')
+    expect(readHtmlAuthoringRecords(current())).toEqual({})
+  }
+})
+
 it('applies source commands only to the current draft version and epoch', async () => {
   const source = '<p>原文</p>'
   const { service, context, current } = await draft(source)

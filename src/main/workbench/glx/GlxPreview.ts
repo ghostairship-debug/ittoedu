@@ -8,7 +8,10 @@ import { blockOnPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { markPreviewTriggers } from '../../../core/v2/glxFlowHtml'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
+import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
+import { observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
+import { markGlxStaticText } from '../../../shared/html/v2/glxStaticText'
 import { observeTextWriters, textWriterSetup } from '../../../shared/html/v2/glxTextWriter'
 import { prepareGesturePreview } from '../../../shared/html/v2/glxGesturePreview'
 import { glxMediaControlScript } from '../../../shared/html/v2/glxMediaControl'
@@ -74,13 +77,24 @@ const officeIndex = `;(() => {
  * graph. No temp files, delivery sidecars or authoring package URLs. */
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
   const original = project.files[path]
-  const observed = options.editing && /\.html?$/i.test(path) && typeof original === 'string'
-    ? observeTextWriters(path, original, project.files) : undefined
-  const mark = observed ? (source: string) => observed.inline(markTextOrigins(source)) : options.editing ? markTextOrigins : undefined
-  const sources = new ReaderSources(observed ? { ...project, files: observed.files } : project, options.mediaUrl, mark)
+  const html = /\.html?$/i.test(path)
+  const painted = options.editing && html ? observeCanvasRows(path, project.files) : undefined
+  const observed = options.editing && html && typeof original === 'string'
+    ? observeTextWriters(path, original, painted ?? project.files) : undefined
+  // Only the outer document gets a bridge. Keep its author script ordinals
+  // intact until after both inline and linked writers have been instrumented.
+  let entry = html
+  const mark = options.editing ? (source: string) => {
+    const marked = markTextOrigins(source)
+    if (!entry) return marked
+    entry = false
+    const inline = observeInlineText(marked)
+    return markGlxStaticText(observed ? observed.inline(inline) : inline)
+  } : undefined
+  const files = observed?.files ?? painted
+  const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark)
   const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
   const clickable = !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger
-  const html = /\.html?$/i.test(path)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
     if (html) {
@@ -98,7 +112,8 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     }, path), path) : ''
     const nested = clickable && content.includes('srcdoc=')
-    const setup = await minify((observed ? textWriterSetup : '') + workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : '') +
+    const setup = await minify((options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
+      workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
       (clickable && !html ? previewPlacement(false, nested) : ''))
     return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,

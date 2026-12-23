@@ -99,6 +99,10 @@ export function prepareGlxImageDisplay(
   } else {
     const patch = change.patch
     const next = { ...before, ...patch, filters: { ...before.filters, ...patch.filters } }
+    for (const key of ['grayscale', 'blur', 'feather'] as const)
+      if (patch.filters?.[key] === 0) delete next.filters[key]
+    if (patch.filters?.featherShape === 'rectangle' || patch.filters?.feather === 0) delete next.filters.featherShape
+    if (patch.safeAreas?.length === 0) delete next.safeAreas
     const turns = (((next.rotation - before.rotation) / 90) % 4 + 4) % 4
     next.rotation = (next.rotation % 360 + 360) % 360
     let edges = { ...before.crop }

@@ -16,20 +16,10 @@
       "items": {
         "anyOf": [
           {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "document"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/__schema2"
           },
           {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema3"
           }
         ]
       }
@@ -38,7 +28,7 @@
       "minItems": 1,
       "type": "array",
       "items": {
-        "$ref": "#/$defs/__schema2"
+        "$ref": "#/$defs/__schema3"
       }
     },
     "referenceId": {
@@ -131,6 +121,19 @@
       "maximum": 9007199254740991
     },
     "__schema2": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "document"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "__schema3": {
       "oneOf": [
         {
           "type": "object",
@@ -194,7 +197,24 @@
           "type": "object",
           "properties": {
             "kind": {
-              "$ref": "#/$defs/__schema3"
+              "type": "string",
+              "const": "source-asset"
+            },
+            "path": {
+              "$ref": "#/$defs/__schema0"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/__schema4"
             },
             "from": {
               "$ref": "#/$defs/__schema1"
@@ -221,7 +241,7 @@
               "minItems": 1,
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema4"
+                "$ref": "#/$defs/__schema5"
               }
             }
           },
@@ -262,13 +282,13 @@
                   "type": "object",
                   "properties": {
                     "assetId": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema7"
                     },
                     "sheet": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema7"
                     },
                     "cell": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema7"
                     },
                     "text": {
                       "type": "object",
@@ -302,10 +322,10 @@
                   "type": "object",
                   "properties": {
                     "sheet": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema7"
                     },
                     "cell": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema7"
                     }
                   },
                   "required": [
@@ -333,7 +353,7 @@
                     "path": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/$defs/__schema7"
+                        "$ref": "#/$defs/__schema8"
                       }
                     },
                     "textIndex": {
@@ -411,7 +431,7 @@
                           "path": {
                             "type": "array",
                             "items": {
-                              "$ref": "#/$defs/__schema7"
+                              "$ref": "#/$defs/__schema8"
                             }
                           },
                           "value": {
@@ -477,10 +497,10 @@
                           "type": "object",
                           "properties": {
                             "x": {
-                              "$ref": "#/$defs/__schema8"
+                              "$ref": "#/$defs/__schema9"
                             },
                             "y": {
-                              "$ref": "#/$defs/__schema8"
+                              "$ref": "#/$defs/__schema9"
                             }
                           },
                           "required": [
@@ -516,10 +536,10 @@
                           "const": true
                         },
                         "fractionX": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "fractionY": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "scaleX": {
                           "type": "number",
@@ -564,7 +584,7 @@
                   "$ref": "#/$defs/__schema1"
                 },
                 "quote": {
-                  "$ref": "#/$defs/__schema9"
+                  "$ref": "#/$defs/__schema10"
                 }
               },
               "required": [
@@ -584,18 +604,18 @@
         }
       ]
     },
-    "__schema3": {
+    "__schema4": {
       "type": "string",
       "const": "markdown-range"
     },
-    "__schema4": {
+    "__schema5": {
       "type": "object",
       "properties": {
         "target": {
           "type": "object",
           "properties": {
             "kind": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema6"
             },
             "from": {
               "$ref": "#/$defs/__schema1"
@@ -620,15 +640,15 @@
       ],
       "additionalProperties": false
     },
-    "__schema5": {
+    "__schema6": {
       "type": "string",
       "const": "markdown-range"
     },
-    "__schema6": {
+    "__schema7": {
       "type": "string",
       "minLength": 1
     },
-    "__schema7": {
+    "__schema8": {
       "type": "object",
       "properties": {
         "tag": {
@@ -656,10 +676,10 @@
       ],
       "additionalProperties": false
     },
-    "__schema8": {
+    "__schema9": {
       "type": "number"
     },
-    "__schema9": {
+    "__schema10": {
       "type": "string",
       "enum": [
         "\"",

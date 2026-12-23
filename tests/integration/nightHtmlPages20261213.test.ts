@@ -2,10 +2,13 @@
 import { build } from 'esbuild'
 import type { Browser } from 'playwright'
 import { launchTestChromium } from '../helpers/launchTestChromium'
+import { legacyHtml } from '../helpers/legacyHtml'
+import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { afterAll, beforeAll, expect, it, onTestFinished } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
+import { injectEarlyPreviewAgent } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 
 const source = '<html><head><style>body{min-height:200vh}section{width:800px;height:450px}p{font:24px/40px sans-serif}</style></head><body>'
@@ -27,7 +30,11 @@ beforeAll(async () => {
         if (event.data?.event === 'page') window.lastView = event.data
         if (window.hold && event.data?.event === 'targets' && event.data.intent === 'select') delay = true
       })
-      window.desktopAPI = {workspaceFiles: async request => {
+      window.desktopAPI = {documents: {dispatch: async operation => {
+        const {result, snapshot} = await window.dispatchDocument(operation)
+        render(snapshot)
+        return result
+      }}, workspaceFiles: async request => {
         const refresh = request.type === 'html-preview.resolve-target' && request.targets.length === 1
           && request.targets[0].rawText === 'First draft'
         const pause = (delay && request.type === 'html-preview.resolve-target')
@@ -54,9 +61,9 @@ beforeAll(async () => {
 }, 300_000)
 afterAll(async () => browser?.close(), 120_000)
 
-async function openEditor(rejectFirst = false) {
+async function openEditor(rejectFirst = false, html = source) {
   const driver = new TextDriver()
-  const session = await DocumentSession.create({ documentId: 'html', epoch: 'epoch', model: driver.load(new TextEncoder().encode(source)),
+  const session = await DocumentSession.create({ documentId: 'html', epoch: 'epoch', model: driver.load(new TextEncoder().encode(html)),
     binding: { kind: 'file', path: 'fixture.html', version: null, bindingVersion: 1 } }, driver,
   { async append() {}, async save(input) { return input.binding as Extract<typeof input.binding, { kind: 'file' }> } })
   const lease = { leaseId: 'lease', loadId: 'load', documentId: session.documentId, epoch: 'epoch', revision: 0, bindingVersion: 1, url: 'http://localhost/frame' }
@@ -65,9 +72,13 @@ async function openEditor(rejectFirst = false) {
   onTestFinished(() => page.close())
   page.setDefaultTimeout(30_000)
   const edits: HtmlPreviewRequest[] = []
+  await page.exposeFunction('dispatchDocument', async (operation: Parameters<typeof session.execute>[0]) => {
+    const result = await session.execute(operation)
+    return { result, snapshot: session.read() }
+  })
   await page.exposeFunction('callHost', async (request: HtmlPreviewRequest) => {
     const context = { lease, tabId: 'tab', snapshot: session.read(), entryRealPath: 'fixture.html', rootRealPath: '.', bindingPath: 'fixture.html' }
-    if (request.type === 'html-preview.open') return lease
+    if (request.type === 'html-preview.open') return { ...lease, revision: session.read().revision }
     if (request.type === 'html-preview.resolve-target') return service.resolveTarget(request, context)
     if (request.type === 'html-preview.edit') {
       edits.push(request)
@@ -77,7 +88,12 @@ async function openEditor(rejectFirst = false) {
   })
   await page.route('http://localhost/test', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
     '<!doctype html><style>html,body,#root{margin:0;width:100%;height:100%}#root{display:flex}</style><div id="root"></div>' }))
-  await page.route(lease.url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: source + '<script>' + agent + '</script>' }))
+  await page.route(lease.url, route => {
+    const model = session.read().model
+    if (model.kind !== 'text') throw new Error('Expected a text snapshot')
+    return route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: injectEarlyPreviewAgent(model.source, '<script>' + agent + '</script>', true) })
+  })
   await page.goto('http://localhost/test')
   await page.addStyleTag({ content: css })
   await page.addScriptTag({ content: host })
@@ -88,8 +104,75 @@ async function openEditor(rejectFirst = false) {
   await button('编辑').click()
   await button('完成编辑').waitFor()
   const frame = page.frameLocator('iframe[title="HTML 预览"]')
-  return { page, button, edits, session, first: frame.getByText('First title'), second: frame.getByText('Second title'), selection: page.getByLabel('HTML 对象选框') }
+  return { page, frame, button, edits, session, first: frame.getByText('First title'), second: frame.getByText('Second title'), selection: page.getByLabel('HTML 对象选框') }
 }
+
+const generated = `<!doctype html><style>p{font:24px/40px sans-serif}</style>
+  <p id="first">小米</p><p id="second"></p><script>
+  const names = ["小米", "小米"]
+  function show(index) { document.querySelector("#second").textContent = names[index] }
+  show(1)
+  </script>`
+
+it('edits a rendered value at the actual array index and runs the saved HTML cold', async () => {
+  const { page, frame, session } = await openEditor(false, generated)
+  await frame.locator('#second').dblclick()
+  const input = page.getByRole('textbox', { name: '编辑此处文字' })
+  await input.fill('小满')
+  await input.blur()
+  await expect.poll(() => session.read().undoDepth).toBe(1)
+  const saved = await session.save()
+  if (saved.model.kind !== 'text') throw new Error('Expected HTML')
+  expect(saved.dirty).toBe(false)
+  expect(saved.model.source).toContain('["小米", "小满"]')
+  expect(saved.model.source).not.toMatch(/__guolingText|cw-html-authoring-records/)
+  const cold = await browser.newPage()
+  try {
+    await cold.setContent(saved.model.source)
+    expect(await cold.locator('p').allTextContents()).toEqual(['小米', '小满'])
+    await cold.evaluate('show(0)')
+    expect(await cold.locator('#second').textContent()).toBe('小米')
+  } finally { await cold.close() }
+})
+
+it('keeps the input if the program repaints the same caption from a different record', async () => {
+  const { page, frame, session } = await openEditor(false, generated)
+  const caption = frame.locator('#second')
+  await caption.dblclick()
+  const input = page.getByRole('textbox', { name: '编辑此处文字' })
+  await input.fill('保留输入')
+  await caption.evaluate(() => Reflect.get(window, 'show')(0))
+  await input.blur()
+  await page.getByText(/这处文字尚未应用/).first().waitFor()
+  expect(await input.textContent()).toBe('保留输入')
+  expect(await session.drain()).toMatchObject({ undoDepth: 0, model: { source: generated } })
+})
+
+it('keeps a running second scene after editing its direct property beside a disconnected old record', async () => {
+  const old = { orphan: { kind: 'text' as const, binding: { kind: 'dom' as const, baseline: 'Missing',
+    path: [{ tag: 'body', index: 1 }, { tag: 'aside', index: 4 }] }, overrides: { text: 'Old edit' } } }
+  const html = legacyHtml(`<p id="line"></p><script>
+    const rows = [{caption: "Opening"}, {caption: "Second scene"}]
+    function show(index) { document.querySelector("#line").textContent = rows[index].caption }
+    show(0)
+  </script>`, old)
+  const { page, frame, session } = await openEditor(false, html)
+  const caption = frame.locator('#line')
+  await caption.evaluate(() => Reflect.get(window, 'show')(1))
+  await caption.dblclick()
+  const input = page.getByRole('textbox', { name: '编辑此处文字' })
+  await input.fill('Edited scene')
+  await input.press('Escape')
+  await expect.poll(() => session.read().undoDepth).toBe(1)
+  await expect.poll(() => caption.textContent()).toBe('Edited scene')
+  await caption.evaluate(() => { const show = Reflect.get(window, 'show'); show(0); show(1) })
+  expect(await caption.textContent()).toBe('Edited scene')
+  const saved = session.read().model
+  if (saved.kind !== 'text') throw new Error('Expected HTML')
+  expect(readHtmlAuthoringRecords(saved.source)).toEqual(old)
+  expect(saved.source).not.toContain('window.oldSoftware')
+  expect(await page.getByText(/旧手改仍保留在文档中/).isVisible()).toBe(true)
+})
 
 it.each([false, true])('retires the previous HTML page selection before Delete, including a late hit (%s)', async held => {
   const { page, button, edits, session, first, selection } = await openEditor()
@@ -165,4 +248,42 @@ it.each([0, 2])('preserves the exact source selection (%i characters) when previ
   await page.locator('.cm-content:focus').waitFor()
   await page.keyboard.type('!')
   expect(await page.evaluate(() => Reflect.get(window, 'editor')().state.doc.toString())).toBe(source.slice(0, caret) + '!' + source.slice(caret + length))
+})
+
+it.each(['declarative', 'script'])('edits one %s shadow host and reopens the saved source without preview code', async mode => {
+  const template = '<template shadowrootmode="open"><button>Original</button></template>'
+  const content = mode === 'declarative' ? template : ''
+  const html = `<!doctype html><button id="normal">Original</button>
+    <div id="left">${content}</div><div id="right">${content}</div>` + (mode === 'script' ? `<script>
+    function paint(host) {
+      const root = host.shadowRoot || host.attachShadow({ mode: 'open' })
+      root.innerHTML = '<button>Original</button>'
+    }
+    document.querySelectorAll('div').forEach(paint)
+  </script>` : '')
+  const { page, frame, session } = await openEditor(false, html)
+  await frame.locator('#left button').dblclick()
+  const input = page.getByRole('textbox', { name: '编辑此处文字' })
+  await input.fill('Edited & <left>')
+  await input.blur()
+  await expect.poll(() => session.read().undoDepth).toBe(1)
+  const saved = await session.save()
+  if (saved.model.kind !== 'text') throw new Error('Expected HTML')
+  expect(saved.dirty).toBe(false)
+  expect(saved.model.source).not.toMatch(/__guolingText|cw-html-authoring-records|cw-text:/)
+  const cold = await browser.newPage()
+  try {
+    await cold.setContent(saved.model.source)
+    const captions = () => Promise.all(['#left button', '#right button', '#normal'].map(s => cold.locator(s).textContent()))
+    expect(await captions()).toEqual(['Edited & <left>', 'Original', 'Original'])
+    if (mode === 'script') {
+      await cold.evaluate(() => {
+        const next = document.createElement('div')
+        next.id = 'left'
+        document.querySelector('#left')!.replaceWith(next)
+        document.querySelectorAll('div').forEach(Reflect.get(window, 'paint'))
+      })
+      expect(await captions()).toEqual(['Edited & <left>', 'Original', 'Original'])
+    }
+  } finally { await cold.close() }
 })

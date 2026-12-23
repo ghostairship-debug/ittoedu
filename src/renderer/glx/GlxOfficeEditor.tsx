@@ -1,6 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbookSheetHtml, workbookViewHtml } from '../../core/office/linkage/workbook'
+import { independentTablePlacement } from './glxTablePlacement'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
@@ -48,7 +49,8 @@ interface Props {
   originPageId?: string
   stateId?: string
   onBindings?(seed: GlxBindingSeed): void
-  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number, targetPageId: string): Promise<void>
+  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number, targetPageId: string,
+    sources?: { path: string; after: string }[]): Promise<void>
   canUndo?: boolean
   canRedo?: boolean
   onUndo?(): Promise<void>
@@ -355,7 +357,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     setSelected(previous => JSON.stringify(previous) === JSON.stringify(value) ? previous : value)
     latest.current.onSelectionChange?.(value)
   }
-  async function place(mode: OfficeAction, views = ranges) {
+  async function place(mode: OfficeAction | 'table', views = ranges) {
     if (busy || !current) return
     setPlacing(true); setPlaceError('')
     try {
@@ -364,6 +366,13 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       if (!project || !pageId || !onPlace) return
       const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
       const { inspection } = source
+      if (mode === 'table') {
+        if (views.length !== 1 || views[0].format !== 'xlsx' || inspection.format !== 'xlsx')
+          throw new Error('请在工作表中选择一个连续区域。')
+        const result = independentTablePlacement(project, originPageId ?? pageId, stateId, inspection, views[0])
+        await onPlace(result.operations, result.ids, source.revision, result.pageId, result.sources)
+        return
+      }
       if (mode !== 'whole') for (const item of views) {
         if (item.format === 'xlsx' && inspection.format === 'xlsx') workbookViewHtml({ inspection }, item)
         if (item.format === 'docx' && inspection.format === 'docx' && item.lastParagraph >= inspection.paragraphs.length)
@@ -489,6 +498,9 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       </>}
       <button type="button" disabled={busy || !ranges.length} title={privateFile ? '每处独立修改' : '更改原件会同步更新所有引用'}
         onClick={() => void place('add')}>{privateFile ? '另放副本' : '另放引用'}{ranges.length > 1 ? ' × ' + ranges.length : ''}</button>
+      {current.inspection.format === 'xlsx' && <button type="button" disabled={busy || !area}
+        title="把选区的可见值复制到页面，之后独立编辑，不跟随原表更新"
+        onClick={() => void place('table')}>插入独立表格</button>}
       {deck && props.onBindings && props.project.bindings.links.some(link => link.to.path === path) &&
         <button type="button" disabled={busy} onClick={() => props.onBindings?.({
           pageId: props.pageId, blockId: props.placement?.id, targetPath: path,

@@ -13,7 +13,9 @@ import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2Pr
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
 import { glxOfficeSession } from '../../helpers/glxOfficeSession'
 import { editorHit, programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
-import { effectiveTextField } from '../../../src/renderer/glx/glxInlineTarget'
+import { effectiveTextField, type InlinePlacement } from '../../../src/renderer/glx/glxInlineTarget'
+import { prepareInlineEdit } from '../../../src/renderer/glx/glxInlineEdit'
+import { framePatches } from '../../../src/renderer/glx/glxLiveFramePatch'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -265,6 +267,119 @@ function editorPicker(page: Page) {
     }), { type: 'glx.edit.activate', ...point, request, verify })
   }
 }
+
+it('首屏和重置分支同文时，只提交当前文字的真实来源，保存重开后两条分支各自生效', async () => {
+  const path = 'index.html'
+  const html = `<!doctype html><body><p id="line">出发</p><button>重置</button>
+    <script>
+      const rows = [{ label: "出发" }, { label: "出发" }]
+      function say(value) { document.getElementById('line').textContent = value }
+      document.querySelector('button').onclick = () => say(rows[1].label)
+    </script>`
+  const app = await glxOfficeSession({ [path]: html })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    const frame = page.frameLocator('iframe')
+    const pick = editorPicker(page)
+    let body = ''
+    await page.route('https://editor.test/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: route.request().url().endsWith('/preview') ? body :
+        '<iframe sandbox="allow-scripts" src="/preview"></iframe>',
+    }))
+    const display = async (project = app.snapshot(), editing = true) => {
+      body = await renderGlxSource(project, path, { editing, renderOffice: async () => '', mediaUrl: () => '' })
+      if (!editing) expect(body).not.toMatch(/__glxStaticText|__guolingText/)
+      await page.goto('https://editor.test/')
+      await frame.locator('#line').waitFor()
+    }
+    async function edit(value: string, request: number) {
+      const project = app.snapshot(), pageId = project.deck.pages[0].id
+      const source = project.files[path] as string, revision = app.session.revision
+      const hit = editorHit.parse(await pick('#line', request))
+      const verified = editorHit.parse(await pick('#line', request + 1, request))
+      const { field } = effectiveTextField(path, source, project.files, hit)
+      expect(field).toBeDefined()
+      const program = field!.program && { path, ...field!.program }
+      const placement = { path, source, pageId, revision } as InlinePlacement
+      const draft = { placement, field: field!, hit, program, value, runs: [], composing: false }
+      const current = { active: true, project, pageId, revision }
+      if (hit.observedText) {
+        const invalid = { ...hit, observedText: { ...hit.observedText, invalid: true } }
+        expect(effectiveTextField(path, source, project.files, invalid).field).toBeUndefined()
+        expect(() => prepareInlineEdit(draft, current, invalid)).toThrow('当前画面')
+        const changed = { ...project, files: { [path]: source.replace('rows[1]', 'rows[0]') } }
+        expect(() => prepareInlineEdit(draft, { ...current, revision: revision + 1, project: changed })).toThrow('当前画面')
+      }
+      project.files[path] = prepareInlineEdit(draft, current, verified).source
+      await app.session.commit(project, revision)
+      return hit
+    }
+    await display()
+    expect(await edit('初次出发', 1)).toMatchObject({ staticRun: true })
+    expect(app.snapshot().files[path]).toBe(html.replace('>出发<', '>初次出发<'))
+    await display()
+    await frame.locator('button').click()
+    expect(await edit('再次出发', 3)).toMatchObject({ observedText: { record: 2 } })
+    const saved = await app.save()
+    expect(saved.files[path]).toContain('[{ label: "出发" }, { label: "再次出发" }]')
+    await display(saved, false)
+    expect(await frame.locator('#line').textContent()).toBe('初次出发')
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('再次出发')
+  } finally { await browser.close() }
+}, 20_000)
+
+it('试玩中同步记录和原文，后续重绘、撤销仍使用当前稿，不重放页面动作', async () => {
+  const path = 'index.html'
+  const html = `<!doctype html><body><p id="title">原文</p><p id="line"></p><button>0</button><script>
+    const station = { name: "东门" }
+    const next = document.querySelector("button")
+    function draw() { document.getElementById("line").textContent = station.name }
+    next.onclick = () => { next.textContent = String(Number(next.textContent) + 1); draw() }
+    draw()
+  </script>`
+  const app = await glxOfficeSession({ [path]: html })
+  const project = app.snapshot()
+  const preview = await renderGlxSource(project, path, { editing: true, renderOffice: async () => '', mediaUrl: () => '' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    await page.route('https://editor.test/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: route.request().url().endsWith('/preview') ? preview :
+        '<iframe sandbox="allow-scripts" src="/preview"></iframe>',
+    }))
+    await page.goto('https://editor.test/')
+    const pick = editorPicker(page), frame = page.frameLocator('iframe')
+    const patch = (before: string, after: string) => page.evaluate(patches => new Promise(resolve => {
+      const target = document.querySelector('iframe')!.contentWindow!
+      function receive(event: MessageEvent) {
+        if (event.source !== target || event.data?.type !== 'glx.edit.result') return
+        window.removeEventListener('message', receive)
+        resolve(event.data)
+      }
+      window.addEventListener('message', receive)
+      target.postMessage({ type: 'glx.edit.patch', request: 10, revision: 2, patches }, '*')
+    }), framePatches(before, after, project, path))
+    await frame.locator('button').click()
+    const title = html.replace('原文', '新标题')
+    expect(await patch(html, title)).toMatchObject({ ok: true })
+    expect(await pick('#title', 1)).toMatchObject({ staticRun: true, text: '新标题' })
+    const hit = editorHit.parse(await pick('#line', 2))
+    const updated = effectiveTextField(path, title, project.files, hit).field!.replace('北门')
+    expect(await patch(title, updated)).toMatchObject({ ok: true })
+    expect(await pick('#line', 3)).toMatchObject({ text: '北门', observedText: hit.observedText })
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('北门')
+    expect(await patch(updated, title)).toMatchObject({ ok: true })
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('东门')
+    expect(await frame.locator('button').textContent()).toBe('3')
+    await frame.locator('#title').evaluate(node => { (node.firstChild as Text).data = '新标题' })
+    expect(await patch(title, html)).toMatchObject({ ok: false, unchanged: true })
+    expect(await frame.locator('#title').textContent()).toBe('新标题')
+  } finally { await browser.close() }
+}, 20_000)
 
 it('edits only the observed external record despite matching placeholders, unused templates and runtime sorting', async () => {
   const html = '<!doctype html><body><h1 id="title">东门</h1><h2 id="empty"></h2><h3 id="derived">东门</h3>' +

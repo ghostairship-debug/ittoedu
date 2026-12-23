@@ -46,7 +46,11 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
   const profile = options.readerProfile
   const reader = offline && profile !== 'uncompressed'
   const finish = async (html: string) => {
-    if (!reader) return encodePortableHtml(html)
+    if (!reader) {
+      if (html.includes(HTML_AUTHORING_DATA_ID) && Object.keys(readHtmlAuthoringRecords(html)).length)
+        warnings.push('旧手改记录仍在文件中，未转写到正文的内容不会在独立网页中显示。')
+      return encodePortableHtml(html)
+    }
     const result = await compileDelivery(html, {
       profile,
       selfCheck: reader => checkGlxReader(reader, { signal: options.signal }),

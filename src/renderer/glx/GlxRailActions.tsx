@@ -1,13 +1,17 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Copy, GripVertical, Pencil, Trash2, X } from 'lucide-react'
-import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, GripVertical, Pencil, Trash2, X } from 'lucide-react'
+import { blocksForPage, id, type ProjectData } from '../../core/v2/guolingProject'
+import { independentPages } from '../../core/v2/independentPages'
+import { sourceUsages } from '../../core/v2/glxSourceUsage'
 import { applyProgramRouteEdit, applyProgramRouteEdits, inspectProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
 import { removalImpact, removePages, type Page, type RailEdit, type Redirect } from './glxPageOperations'
+import { readingHeadings, type InnerPageTarget } from './glxInnerPages'
 
 export interface PageLocator {
   onLocate?(pageId: string, blockId: string): void
   onCamera?(id: string): void
   onState?(id: string): void
+  onInnerPage?(target: InnerPageTarget): void
 }
 
 interface Actions extends PageLocator {
@@ -58,13 +62,28 @@ export function DeletePages({ project, impact, onEdit, close, run }: Actions & {
   </div>
 }
 
-function ProgramPages({ source, path, readOnly, onEdit, run, copies }: Pick<Actions, 'readOnly' | 'onEdit' | 'run'> &
-  { source: string; path: string; copies: number }) {
+function InnerStrip({ label, children }: { label: string; children: ReactNode }) {
+  return <nav className="glx-inner-strip" aria-label={label}>
+    <strong>{label}</strong>
+    <div onWheel={e => { if (!e.deltaX && !e.ctrlKey) e.currentTarget.scrollLeft += e.deltaY }}>{children}</div>
+  </nav>
+}
+
+export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onInnerPage, strip }:
+  Pick<Actions, 'readOnly' | 'onEdit' | 'run' | 'onInnerPage'> &
+  { source: string; path: string; copies: number; strip?: boolean }) {
   const program = useMemo(() => inspectProgramRoutes(source), [source])
+  const showHeadings = strip && !program && !!onInnerPage
+  const headings = useMemo(() => showHeadings ? readingHeadings(source) : [], [showHeadings, source])
   const [toRemove, setRemove] = useState('')
   const [redirect, setRedirect] = useState<Record<string, string>>({})
   const from = useRef<string | undefined>(undefined)
-  if (!program || program.pages.length < 2) return null
+  if (!program || program.pages.length < 2) return headings.length < 2 ? null :
+    <InnerStrip label={headings[0].reveal ? '演示内页' : '网页标题'}>{headings.map(target =>
+      <button key={target.index} type="button" disabled={readOnly} title={(target.reveal ? '按原程序翻页 · ' : '滚动至 · ') + target.heading.title}
+        onClick={() => onInnerPage?.(target)}><span className="glx-rail-text">
+          {target.reveal && (target.index + 1) + ' · '}{target.heading.title}
+        </span></button>)}</InnerStrip>
   const ids = program.pages.map(p => p.id)
   const incoming = program.fixed.filter(f => f.target === toRemove && f.pageId !== toRemove)
   function submit(edit: ProgramRouteEdit) {
@@ -81,23 +100,22 @@ function ProgramPages({ source, path, readOnly, onEdit, run, copies }: Pick<Acti
   }
   function move(id: string, to: number) {
     const i = ids.indexOf(id)
-    if (i < 0 || to === i) return
+    if (i < 0 || to === i || to < 0 || to >= ids.length) return
     const order = ids.slice()
     order.splice(i, 1)
     order.splice(to, 0, id)
     submit({ kind: 'order', ids: order })
   }
-  return <details className="glx-rail-program">
-    <summary>程序内页 · {ids.length} 页{copies > 1 ? ' · 原件共用 ' + copies + ' 处' : ''}</summary>
-    {(program.orderIssue || program.structureIssue) && <p>{program.orderIssue || program.structureIssue}</p>}
-    {program.pages.map((p, i) => <div key={p.id} draggable={!readOnly && !program.orderIssue}
+  const canLocate = !!program.previewFunction && !!onInnerPage
+  const rows = program.pages.map((p, i) => <div key={p.id} draggable={!readOnly && !program.orderIssue}
       onDragStart={e => { from.current = p.id; e.dataTransfer.setData('application/x-guoling-inner-page', p.id) }}
       onDragEnd={() => { from.current = undefined }}
       onDragOver={e => {
         if (!from.current) return
         e.preventDefault()
         const rect = e.currentTarget.getBoundingClientRect()
-        e.currentTarget.dataset.drop = e.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+        const after = strip ? e.clientX > rect.left + rect.width / 2 : e.clientY > rect.top + rect.height / 2
+        e.currentTarget.dataset.drop = after ? 'after' : 'before'
       }}
       onDragLeave={e => { delete e.currentTarget.dataset.drop }}
       onDrop={e => {
@@ -105,8 +123,19 @@ function ProgramPages({ source, path, readOnly, onEdit, run, copies }: Pick<Acti
         e.preventDefault(); e.stopPropagation()
         delete e.currentTarget.dataset.drop
         const rect = e.currentTarget.getBoundingClientRect()
-        move(from.current, i + Number(e.clientY > rect.top + rect.height / 2) - Number(ids.indexOf(from.current) < i))
+        const after = strip ? e.clientX > rect.left + rect.width / 2 : e.clientY > rect.top + rect.height / 2
+        move(from.current, i + Number(after) - Number(ids.indexOf(from.current) < i))
       }}>
+      {strip ? <>
+        <button type="button" title={canLocate ? '按原程序翻页 · ' + p.title : '原程序未提供可直接定位的翻页函数'}
+          disabled={readOnly || !canLocate} onClick={() => onInnerPage?.({ index: i })}>
+          <span className="glx-rail-text">{i + 1} · {p.title}</span>
+        </button>
+        <button type="button" title={program.orderIssue || '前移内页 · ' + p.title} aria-label={'将第 ' + (i + 1) + ' 页前移'}
+          disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowLeft size={13} /></button>
+        <button type="button" title={program.orderIssue || '后移内页 · ' + p.title} aria-label={'将第 ' + (i + 1) + ' 页后移'}
+          disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowRight size={13} /></button>
+      </> : <>
       <GripVertical size={13} /><span>{i + 1} · {p.title}</span>
       <button title="上移内页" disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowUp size={13} /></button>
       <button title="下移内页" disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowDown size={13} /></button>
@@ -123,7 +152,14 @@ function ProgramPages({ source, path, readOnly, onEdit, run, copies }: Pick<Acti
         </label>)}
         <button disabled={readOnly || incoming.some(f => !redirect[f.key])} onClick={() => submit({ kind: 'delete', id: p.id })}>确认删除内页</button>
       </>}
-    </div>)}
+      </>}
+    </div>)
+  const usage = copies > 1 ? ' · 原件共用 ' + copies + ' 处' : ''
+  if (strip) return <InnerStrip label={'内页 ' + ids.length + usage}>{rows}</InnerStrip>
+  return <details className="glx-rail-program">
+    <summary>程序内页 · {ids.length} 页{usage}</summary>
+    {(program.orderIssue || program.structureIssue) && <p>{program.orderIssue || program.structureIssue}</p>}
+    {rows}
   </details>
 }
 
@@ -136,7 +172,26 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
   const source = project.files[page.path]
   const blocks = blocksForPage(project, page.id)
   function locate(action: () => void) { reveal(); action() }
-  const uses = [...project.deck.pages, ...project.canvas.blocks].filter(item => item.path === page.path)
+  const uses = useMemo(() => sourceUsages(project, page.path), [project, page.path])
+  const parts = useMemo(() => ids.length === 1 && uses.length === 1 && typeof source === 'string' && /\.html?$/i.test(page.path)
+    ? independentPages(page.path, source, [...Object.keys(project.files), ...project.manifest.media ?? []],
+      name => typeof project.files[name] === 'string' ? project.files[name] : undefined, true)
+    : undefined, [source, project, page.path, ids.length, uses.length])
+  function separate() {
+    if (!parts || typeof source !== 'string') return
+    const { width, height, chapter, chapterPath } = page
+    const start = project.deck.pages.indexOf(page)
+    const operations: Parameters<RailEdit>[0] = parts.map((part, i) => {
+      const title = id.safeParse(part.title).data ?? '第 ' + (i + 1) + ' 页'
+      if (i === 0) return { op: 'page.update', pageId: page.id, patch: { title },
+        ...(project.deck.pages.length === 1 && { navigation: 'linear' as const }) }
+      return { op: 'page.add', index: start + i, page: {
+        id: crypto.randomUUID(), title, width, height, chapter, chapterPath, path: part.path,
+      } }
+    })
+    run(() => onEdit(operations, parts.map(({ path, html }, i) =>
+      i ? { path, after: html } : { path, before: source, after: html })), page.id)
+  }
   return <div className="glx-rail-pop glx-rail-details" role="dialog" aria-label="页面选项">
     <div><strong>{ids.length > 1 ? '已选 ' + ids.length + ' 页' : page.title}</strong><button onClick={close} aria-label="关闭页面选项"><X size={14} /></button></div>
     <div>
@@ -148,6 +203,9 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
     {settings}
     {ids.length === 1 && <>
     <p>{page.path}{uses.length > 1 && ' · 原件共用 ' + uses.length + ' 处'}</p>
+    {parts && <button className="glx-rail-anchor" disabled={readOnly} onClick={separate}
+      title="按原有分节拆出独立网页，沿用原资源。其他放置留在首页，可一次撤销。">
+      按分节拆为 {parts.length} 页{project.deck.pages.length === 1 ? '，启用读者翻页' : ''}</button>}
     {onLocate && blocks.map(b => <button className="glx-rail-anchor" key={b.id} onClick={() => locate(() => onLocate(page.id, b.id))}>
       定位 · {b.name || b.path}{b.shared ? ' · 共享' : ''}</button>)}
     {onCamera && project.canvas.cameras.filter(c => c.pageId === page.id).map(c =>

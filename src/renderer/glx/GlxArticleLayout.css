@@ -18,6 +18,8 @@
 }
 .glx-article-layout-tabs { padding: 6px; border-bottom: 1px solid var(--border); }
 .glx-article-layout fieldset { padding: 12px; display: grid; gap: 9px; min-width: 0; margin: 0; border: 0; }
+.glx-article-layout .glx-article-reattach { display: flex; align-items: center; }
+.glx-article-layout .glx-article-reattach input { width: 16px; height: 16px; }
 .glx-article-layout-tabs button, .glx-article-layout-row button, .glx-article-layout-heading {
   display: inline-flex;
   align-items: center;

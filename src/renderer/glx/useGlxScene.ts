@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 
 type Scene = ProjectData['canvas']['states'][number]
 type Block = ProjectData['canvas']['blocks'][number]
@@ -12,7 +12,7 @@ export function pageScene(project: ProjectData | undefined, pageId: string | und
 }
 
 export function inScene(state: Scene | undefined, block: Block) {
-  return !!block.global || !state?.visibleBlockIds || state.visibleBlockIds.includes(block.id)
+  return !!block.global || !state || blockVisibleForReader(block, state)
 }
 
 /** “显示全部”只是临时查看，不能把试玩停留的分支、放置目标或返回位置改成初始场景。 */

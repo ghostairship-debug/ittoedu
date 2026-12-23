@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { glxEditorBridgeScript } from '../../../src/shared/html/v2/glxEditorBridge'
 import { formatInlineSource } from '../../../src/renderer/glx/glxInlineFormat'
 import { inlineField } from '../../../src/renderer/glx/glxInlineTarget'
+import { artwork } from '../../../src/renderer/glx/GlxInsertMenu'
 import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
 import { passageAt,rebasePassage } from '../../../src/renderer/glx/glxPassageSource'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
@@ -94,6 +95,51 @@ async function inlineHost(html:string, links: object[] = []) {
   } catch (e) { await browser.close(); throw e }
 }
 
+it('自建文字框换竖排、着重号和内容增宽后，可再次改字、切横排并靠底', async () => {
+  const text = '还差一个人吗？'
+  const html = artwork('文字', text).replace('<p>', '<p id="title" style="width:570px;height:70px;font-size:49px">')
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const title = page.frameLocator('iframe').locator('#title')
+    const field = page.getByLabel('原位编辑文字')
+    const layout = page.getByRole('button', { name: '文字框排版' })
+    const apply = page.getByRole('button', { name: '应用到文字框' })
+    await click('#title', true)
+    await layout.click()
+    await page.getByLabel('文字方向').selectOption('vertical-rl')
+    await page.getByLabel('着重号').selectOption('filled circle')
+    await page.getByLabel('段落溢出').selectOption('widen')
+    await apply.click()
+    await expect.poll(() => title.evaluate(el => getComputedStyle(el).writingMode)).toBe('vertical-rl')
+    const before = await title.evaluate(el => el.clientWidth)
+    expect(await title.evaluate(el => getComputedStyle(el).textEmphasisStyle)).toContain('circle')
+    expect((await saved())[0]).toContain('>' + text + '</p>')
+    await click('#title', true)
+    expect(await field.inputValue()).toBe(text)
+    expect(await field.evaluate(el => getComputedStyle(el).writingMode)).toBe('vertical-rl')
+    await field.fill('今天' + text)
+    await field.press('Enter')
+    await expect.poll(() => title.evaluate(el => el.clientWidth)).toBeGreaterThan(before)
+    await click('#title', true)
+    await layout.click()
+    await page.getByLabel('文字方向').selectOption('horizontal-tb')
+    await page.getByLabel('垂直对齐').selectOption('end')
+    await page.getByLabel('段落行距').selectOption('1')
+    await page.getByLabel('着重号').selectOption('none')
+    await apply.click()
+    await expect.poll(() => title.evaluate(el => getComputedStyle(el).writingMode)).toBe('horizontal-tb')
+    const inset = await title.evaluate(el => {
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      return r.getBoundingClientRect().top - el.getBoundingClientRect().top
+    })
+    expect(inset).toBeGreaterThan(10)
+    expect(await title.textContent()).toBe('今天' + text)
+    expect(await page.locator('#error').textContent()).toBe('')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
+
 it('网页空白拖框不会吸附邻近文字，框选和 Ctrl 加选都能整组移动热区并只提交一次', async () => {
   const html = `<!doctype html><style>body{margin:0;height:100vh}button,.cover{position:absolute;top:460px;width:80px;height:44px}
     #hint{left:360px} #off{left:450px} #restart{left:540px} #behind,.cover{left:630px}
@@ -167,6 +213,53 @@ it('组中第二枚按钮有独立定位热区时说明对象，第一枚也不�
   } finally { await browser.close() }
 }, 30000)
 
+it('图钉外的穿透标签按可见文字双击，遮挡处只改前景，拖动仍移动整个按钮', async () => {
+  const html = `<!doctype html><style>
+    body{margin:0}.hotspot{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);width:48px;height:48px;transition:.2s}
+    .tip{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);white-space:nowrap;
+      font:18px sans-serif;pointer-events:none;padding:6px;background:white}
+    #cover{position:absolute;inset:0;background:white}
+    </style><img width="850" height="500" alt="海面" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=">
+    <button class="hotspot" data-key="moon" aria-label="观察月亮"><span aria-hidden="true">1</span><span class="tip">橙月</span></button>
+    <button class="hotspot" style="left:70%"><span class="tip">遮住<span id="cover" style="pointer-events:auto">前景</span></span></button>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe')
+    const tip = frame.locator('[data-key=moon] .tip')
+    const field = page.getByLabel('原位编辑文字')
+    await click('[data-key=moon] .tip', true)
+    expect(await field.inputValue()).toBe('橙月')
+    await field.fill('秋月')
+    await field.press('Enter')
+    await expect.poll(async () => (await saved())[0]).toBe(html.replace('橙月', '秋月'))
+    await expect.poll(() => tip.textContent()).toBe('秋月')
+    expect(await tip.evaluate(el => getComputedStyle(el).pointerEvents)).toBe('none')
+    await click('#cover', true)
+    expect(await field.inputValue()).toBe('前景')
+    await field.press('Escape')
+    const pin = frame.locator('[data-key=moon]')
+    await pin.evaluate(el => {
+      el.style.opacity = '.5'
+      const effect = el.getAnimations()[0]
+      effect.pause()
+      effect.currentTime = 50
+    })
+    const bounds = (await page.locator('iframe').boundingBox())!
+    const left = () => pin.evaluate(el => el.getBoundingClientRect().left)
+    const before = await left()
+    const x = bounds.x + bounds.width * .5, y = bounds.y + bounds.height * .3
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 50 * bounds.width / 900, y)
+    await page.mouse.up()
+    await expect.poll(async () => (await left()) - before).toBeCloseTo(50, 0)
+    expect(await pin.evaluate(el => el.getAnimations().map(a => [a.playState, a.currentTime]))).toEqual([['paused', 50]])
+    expect((await saved())[1]).toContain('<span aria-hidden="true">1</span><span class="tip">秋月</span>')
+    expect(await page.locator('#error').textContent()).toBe('')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15000)
+
 it('双击已联动的读数定位原格，等值普通文本仍可直接编辑', async () => {
   const html = '<!doctype html><body style="font:28px sans-serif;margin:80px">' +
     '<output id="actual">246</output><hr><span id="unrelated">246</span>'
@@ -187,6 +280,52 @@ it('双击已联动的读数定位原格，等值普通文本仍可直接编辑'
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 15000)
+
+it('内嵌 SVG 同名文字选词改颜色、字号、粗细，保留原坐标且能二次编辑', async () => {
+  const html = '<!doctype html><svg width="760" height="400" viewBox="0 0 760 400">' +
+    '<g transform="translate(30 40)" fill="#234567" font-size="24" text-anchor="middle">' +
+    '<text x="310" y="80">六月经营报告</text><text x="310" y="180">六月经营报告</text></g></svg>'
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe'), label = 'text:nth-of-type(2)'
+    const group = frame.locator('svg g')
+    await group.evaluate(el => el.setAttribute('data-live', 'yes'))
+    await click(label, true)
+    const field = page.getByLabel('原位编辑文字')
+    expect(await field.inputValue()).toBe('六月经营报告')
+    await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 4))
+    const bar = page.getByRole('toolbar', { name: '原位文字格式' })
+    await bar.getByRole('button', { name: '加粗' }).click()
+    await bar.getByLabel('字号', { exact: true }).fill('32')
+    await bar.getByRole('button', { name: '文字颜色' }).click()
+    const red = page.getByRole('radio', { name: '红色', exact: true })
+    const color = await red.evaluate(el => getComputedStyle(el).backgroundColor)
+    await red.click()
+    await bar.getByRole('button', { name: '完成文字编辑' }).click()
+    const word = frame.locator(label + ' tspan')
+    await word.waitFor()
+    expect(await word.evaluate(el => {
+      const css = getComputedStyle(el)
+      return [el.namespaceURI, el.textContent, css.fill, css.fontSize, css.fontWeight]
+    })).toEqual(['http://www.w3.org/2000/svg', '经营', color, '32px', '700'])
+    expect(await group.getAttribute('data-live')).toBe('yes')
+    await click(label + ' tspan', true)
+    expect(await field.inputValue()).toBe('经营')
+    await field.fill('支出')
+    await field.press('Enter')
+    await expect.poll(() => word.textContent()).toBe('支出')
+    const changes = await saved()
+    expect(changes).toHaveLength(2)
+    const reopened = await browser.newPage()
+    await reopened.setContent(changes[1])
+    expect(await reopened.locator('svg g').getAttribute('transform')).toBe('translate(30 40)')
+    expect(await reopened.locator('svg text').evaluateAll(labels => labels.map(el =>
+      [el.textContent, el.getAttribute('x'), el.getAttribute('y'), getComputedStyle(el).textAnchor, el.childElementCount])))
+      .toEqual([['六月经营报告','310','80','middle',0], ['六月支出报告','310','180','middle',1]])
+    expect(await reopened.locator('tspan').evaluate(el => getComputedStyle(el).fill)).toBe(color)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
 
 it('原位选词组合格式后一次提交，旁边的链接及混排不变，换图保留点击区与替代文字', async () => {
   const html = '<!doctype html><body style="font:24px sans-serif;margin:80px">' +

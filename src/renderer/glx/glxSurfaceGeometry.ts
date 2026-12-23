@@ -85,9 +85,11 @@ export function bounds(items: Block[]): Rect {
 export function changes(items: Block[], next: Block[]): Operations {
   const original = new Map(items.map(item => [item.id, item]))
   const result: Operations = []
-  for (const { id: blockId, frame: { x, y, w, h, z }, rotation } of next) {
+  for (const { id: blockId, frame: { x, y, w, h, z }, rotation, fit, sourceWidth, sourceHeight } of next) {
     const before = original.get(blockId)!
     const frame = before.frame
+    if (fit === 'scale' && before.fit !== fit)
+      result.push({ op: 'block.update', blockId, patch: { fit, sourceWidth, sourceHeight } })
     if (x !== frame.x || y !== frame.y || z !== frame.z)
       result.push({ op: 'block.move', blockId, x, y, ...(z !== frame.z && { z }) })
     if (w !== frame.w || h !== frame.h) result.push({ op: 'block.resize', blockId, w, h })
@@ -253,5 +255,16 @@ export function dragBlocks(items: Block[], delta: Point, edge: string | undefine
       guides.push(snap.guide)
     }
   }
-  return { guides, blocks: edge ? scaled(items, resize(rect, offset, edge, rotation, shift), rect) : translate(items, offset) }
+  const blocks = edge ? scaled(items, resize(rect, offset, edge, rotation, shift), rect) : translate(items, offset)
+  // Shift keeps one embedded page's layout viewport as well as its aspect
+  // ratio. Preview and commit both use the size from before the drag.
+  const original = items[0]
+  if (edge && shift && items.length === 1 && /\.html?$/i.test(original.path) &&
+      (blocks[0].frame.w !== rect.w || blocks[0].frame.h !== rect.h)) {
+    const block: Block = blocks[0]
+    block.fit = 'scale'
+    block.sourceWidth = original.fit === 'scale' ? original.sourceWidth ?? rect.w : rect.w
+    block.sourceHeight = original.fit === 'scale' ? original.sourceHeight ?? rect.h : rect.h
+  }
+  return { guides, blocks }
 }

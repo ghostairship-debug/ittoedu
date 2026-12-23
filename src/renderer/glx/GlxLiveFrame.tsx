@@ -91,15 +91,16 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     if (!pending) return
     const target = frame.current!.contentWindow!
     const { next, request, edits, attempted } = pending
-    const finish = (ok: boolean) => {
+    const finish = (ok: boolean, unchanged = false) => {
       if (ok) { setApplied(next); fail(undefined) }
+      else if (unchanged) fail({ revision: next.revision, url: next.url, reason: '当前文字来源已变化', uncertain: failure?.uncertain })
       else fail({ revision: next.revision, url: next.url, uncertain: attempted, reason: '局部修改未得到确认' })
       send(undefined)
     }
     function receive(event: MessageEvent) {
       const m = event.data
       if (event.source === target && m?.type === 'glx.edit.result' && m.request === request && m.revision === next.revision)
-        finish(m.ok === true)
+        finish(m.ok === true, m.unchanged === true)
     }
     window.addEventListener('message', receive)
     const timer = window.setTimeout(() => finish(false), 2500)
@@ -118,6 +119,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
 
   return <>
     <iframe ref={frame} className="glx-frame" title={path} sandbox="allow-scripts" src={src}
+      data-edit-revision={editable ? applied.revision : undefined}
       inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
       onLoad={() => setReady(true)} />
     {stale && <div className="glx-frame-refresh" role="status" title={failure.reason} onPointerDown={e => e.stopPropagation()}

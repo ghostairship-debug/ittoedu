@@ -4,6 +4,8 @@ import type {
   DocumentSourceChange, DocumentVersionEvent, DocumentAcceptedChange, DocumentSnapshotHead, MediaBlobRef, ProjectLayoutReport,
 } from '../../shared/workbench/document'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
+import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
+import { isSourcePath } from '../v2/projectPaths'
 import { documentDigest, documentOperationDigest } from './documentDigest'
 import { documentEqual } from './documentEqual'
 import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHasUnsavedChanges, documentHistorySourceRanges, isolateRecoveryHistory } from './documentStateEffects'
@@ -203,6 +205,39 @@ export class DocumentSession {
   readSavedSource(): string | undefined {
     const model = this.state.savedModel ?? (this.state.savedRevision !== null ? this.modelAtRevision(this.state.savedRevision) : undefined)
     return model && !model.resources.glx && isSourceDocumentModel(model) ? model.source : undefined
+  }
+
+  /** Read the source at the start of the undo branch or, for an original
+   * added later, when it first appeared. Saving does not move this point. */
+  async readOriginalHtml(epoch: string, revision: number, path?: string): Promise<string | undefined> {
+    await this.tail
+    const { model, past } = this.state
+    if (this.closed || this.state.epoch !== epoch || this.state.revision !== revision || !past.length) return
+    if (path === undefined ? model.resources.glx || !isHtmlDocument(this.state)
+      : !model.resources.glx || !isSourcePath(path) || !/\.html?$/i.test(path) || !Object.hasOwn(model.resources.assets, path)) return
+    const projectId = model.resources.glx && JSON.parse(model.source).projectId
+    let prior = model
+    history: for (let i = past.length - 1; i >= 0; i--) {
+      const entry = past[i]!
+      if (path === undefined) {
+        prior = applyDocumentHistoryEntry(prior, entry, 'inverse')
+        continue
+      }
+      // A delete and recreation may be grouped in a single undo step.
+      // Never attribute the previous file's content to the new one.
+      for (let j = (entry.effects?.length ?? 1) - 1; j >= 0; j--) {
+        const previous = entry.effects ? applyDocumentAcceptedChange(prior, entry.effects[j]!, 'inverse')
+          : applyDocumentHistoryEntry(prior, entry, 'inverse')
+        if (!previous.resources.glx || previous.source !== model.source && JSON.parse(previous.source).projectId !== projectId) return
+        if (!Object.hasOwn(previous.resources.assets, path)) break history
+        prior = previous
+      }
+    }
+    if (path === undefined) return prior.source
+    const bytes = prior.resources.assets[path]!
+    if (bytes.includes(0)) return
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) }
+    catch { return }
   }
 
   readUndoHead(): Pick<DocumentSnapshot, 'undoHead'> {

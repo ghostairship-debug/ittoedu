@@ -11,7 +11,7 @@ import { copyPath } from './glxCopyPath'
 export type Page = ProjectData['deck']['pages'][number]
 export type Operations = ProjectEditInput['operations']
 export type RailChange = { path: string; before: string; after: string }
-export type RailEdit = (operations: Operations, changes?: RailChange[]) => Promise<void>
+export type RailEdit = (operations: Operations, changes?: (RailChange | { path: string; after: string; before?: undefined })[]) => Promise<void>
 
 // The pointer indicates a gap in the original order. A stable surviving anchor
 // works even if the moved pages straddle it, unlike a fixed numerical offset.
