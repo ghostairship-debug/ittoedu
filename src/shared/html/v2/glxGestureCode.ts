@@ -35,14 +35,17 @@ function predicate(condition: GlxCondition) {
   return `matches(${input}, value => value ${operator} ${js(value)}, "${typeof value}")`
 }
 
-function actionCall(action: GlxAction): string {
-  if (action.reveal) return `reveal(${js(revealTarget(action))}, () => ${actionCall({ ...action, reveal: false })})`
-  if (action.kind === 'back') return 'window.reader.back(event)'
+function actionCall(action: GlxAction, site = ''): string {
+  if (action.reveal) return `reveal(${js(revealTarget(action))}, () => ${actionCall({ ...action, reveal: false }, site)})`
+  if (action.kind === 'back') return `window.reader.back(event${site})`
   const arg = js(required(action.target)), target = 'document.querySelector(' + arg + ')'
   switch (action.kind) {
-    case 'page': return `window.reader.go(${arg}, event)`
-    case 'camera': return `window.reader.camera(${arg}, event)`
-    case 'outlet': return `window.reader.outlet(${arg}, event)`
+    case 'pptStep':
+      if (!Number.isSafeInteger(action.step) || !action.step || action.step < 1) throw new Error('请点选有效的 PPT 放映步骤。')
+      return `window.reader.pptStep(${arg}, ${action.step}).then(confirmPptStep)`
+    case 'page': return `window.reader.go(${arg}, event${site})`
+    case 'camera': return `window.reader.camera(${arg}, event${site})`
+    case 'outlet': return `window.reader.outlet(${arg}, event${site})`
     case 'event': return `element.dispatchEvent(new CustomEvent(${arg}, { bubbles: true, detail }))`
     case 'hide': return target + '.hidden = true'
     case 'show': return target + '.hidden = false'
@@ -60,7 +63,7 @@ export function revealTarget(action: GlxAction) {
   throw new Error('首次显现需要指定显示或动画对象。')
 }
 
-function branchCode(branch: GlxBranch, index: number, name: string) {
+function branchCode(branch: GlxBranch, index: number, name: string, preview?: GlxTrigger) {
   const conditions = branch.when?.map(predicate) ?? []
   const test = conditions.length ? '[\n        ' + conditions.join(',\n        ') + '\n      ].' +
     (branch.match === 'any' ? 'some' : 'every') + '(Boolean)' : 'true'
@@ -69,13 +72,16 @@ function branchCode(branch: GlxBranch, index: number, name: string) {
     ? '第 ' + (index + 1) + ' 条分支命中，' + (branch.match === 'any' ? '至少一个条件满足' : '全部条件满足')
     : index ? '前 ' + index + ' 条分支未命中，执行“否则”' : '已触发动作'
   if (!branch.actions.length) throw new Error('请添加动作。')
-  for (const action of branch.actions) {
+  for (const [ordinal, action] of branch.actions.entries()) {
     if (action.nextClick || !steps.length) steps.push({ groups: [], enabled: false })
     const current = steps.at(-1)!
     if (!action.disabled) current.enabled = true
     const { groups } = current
     if (!action.parallel || !groups.length) groups.push([])
-    groups.at(-1)!.push(`          after(visit, ${seconds(action.delay ?? 0)}, ${!action.disabled}, () => ${actionCall(action)}),`)
+    // In a preview, carry the executed branch through delays and pointer capture.
+    const drop = preview?.kind === 'drop' && preview.target ? ', dropTarget:' + js(preview.target) : ''
+    const site = preview ? `, {element, trigger:${js(preview.kind === 'swipe' ? 'swipe-' + preview.direction : preview.kind)}, branch:${index}, action:${ordinal}${drop}}` : ''
+    groups.at(-1)!.push(`          after(visit, ${seconds(action.delay ?? 0)}, ${!action.disabled}, () => ${actionCall(action, site)}),`)
   }
   const sequence = name + 'Step' + index
   const code = steps.map(({ groups, enabled }, i) => {
@@ -93,7 +99,7 @@ ${code}
       }`
 }
 
-export function ruleCode(rule: GlxGesture, index: number) {
+export function ruleCode(rule: GlxGesture, index: number, preview = false) {
   const name = rule.trigger.kind + index, value = triggerValue(rule.trigger)
   if (!rule.branches.length || rule.branches.slice(0, -1).some(item => !item.when?.length))
     throw new Error('只有最后一条分支可作为“否则”。')
@@ -102,7 +108,7 @@ export function ruleCode(rule: GlxGesture, index: number) {
     async function ${name}(event, detail = event.detail) {
       if (!${name}Enabled || !active) return
       const visit = epoch
-${rule.branches.map((item, n) => branchCode(item, n, name)).join('\n')}
+${rule.branches.map((item, n) => branchCode(item, n, name, preview ? rule.trigger : undefined)).join('\n')}
       report("${name}", -1, "没有分支满足条件，请检查输入后重试。")
     }`
 }
@@ -194,7 +200,24 @@ ${[...targets].map(target => '    prepare(' + js(target) + ')').join('\n')}
 `
 }
 
-export function gestureCode(selector: string, rules: GlxGesture[], legacy = false, legacyTiming = false) {
+// The HTML owns the click cursor. Register each active placement once on
+// load, not on every page return. A failed step must leave the cursor intact.
+function pptSteps(rules: GlxGesture[]) {
+  const placements = new Set<string>()
+  let defined = false
+  for (const rule of rules) for (const branch of rule.branches) for (const action of branch.actions) {
+    if (action.kind !== 'pptStep') continue
+    defined = true
+    if (rule.enabled !== false && !action.disabled) placements.add(required(action.target))
+  }
+  if (!defined) return ''
+  return `    function confirmPptStep(ok) {
+      if (!ok) throw new Error("PPT 步骤未完成，请检查当前放置后重试。")
+    }
+` + [...placements].map(id => `    if (window.reader?.pptStep) window.reader.pptStep(${js(id)}, 0)\n`).join('')
+}
+
+export function gestureCode(selector: string, rules: GlxGesture[], legacy = false, legacyTiming = false, preview = false) {
   const hasConditions = rules.some(r => r.branches.some(b => b.when?.length))
   const hasAnimation = rules.some(r => r.branches.some(b => b.actions.some(a => a.kind === 'animate')))
   return `{
@@ -209,7 +232,7 @@ ${legacyTiming ? '' : '    const clock = window[Symbol.for("guoling.previewClock
       if (seconds${legacyTiming ? '' : ' || clock.paused === true'}) await new Promise(resolve => ${legacyTiming ? '' : 'clock.'}setTimeout(resolve, seconds * 1000))
       if (active && visit === epoch && element.isConnected) await action()
     }
-${hasConditions ? comparison : ''}${hasAnimation ? animation(legacy) : ''}${reveals(rules)}${rules.map(ruleCode).join('\n')}
+${hasConditions ? comparison : ''}${hasAnimation ? animation(legacy) : ''}${pptSteps(rules)}${reveals(rules)}${rules.map((rule, i) => ruleCode(rule, i, preview)).join('\n')}
 ${nativeListeners(rules, legacyTiming)}
   }
 }`

@@ -3,7 +3,7 @@ import type { ProjectData } from '../../../core/v2/guolingProject'
 import { referencedSources } from '../pageSources'
 import { textRecordDeclarations } from '../programDataRows'
 import { property, scripts, string, syntax } from '../programRouteSyntax'
-import { documentWrites } from './documentWrites'
+import { documentWrites, inlineTextWrites, textReplacement } from './documentWrites'
 
 type Files = ProjectData['files']
 
@@ -59,7 +59,7 @@ function observeMutations(source: string, kind: 'html' | 'module', keys: Set<str
 // or range to write. Rebuild both against the exact current document revision.
 export function textWriters(path: string, html: string, files: Files) {
   return linkedScripts(path, html, files).flatMap(({ path, text }) => {
-    if (!/textContent|innerText|innerHTML|outerHTML|replaceChildren/.test(text)) return []
+    if (!/textContent|innerText|innerHTML|outerHTML|outerText|replaceChildren|replaceWith/.test(text)) return []
     const ast = syntax(scripts(text, 'module').inputs)
     const assignments = documentWrites(html, ast, true)?.assignments ?? []
     if (!assignments.length) return []
@@ -76,6 +76,18 @@ export function textWriters(path: string, html: string, files: Files) {
       .filter(record => ast.bindingAt(record.node, 'globalThis') === undefined) : []
     return [{ path, text, assignments, writes, records }]
   })
+}
+
+export type TextContext = { path: string; files: Files }
+
+/** Compute destinations once per article or search, including writers
+ * that can exclude a placeholder but cannot prove a particular record. */
+export function textDestinations(html: string, context?: TextContext) {
+  const writes = inlineTextWrites(html)
+  if (context) for (const script of textWriters(context.path, html, context.files))
+    writes.push(...script.assignments)
+  const targets = writes.filter(textReplacement).map(write => write.target)
+  return (from: number, to: number) => targets.some(target => target.start < to && target.end > from)
 }
 
 // Only the editor's in-memory script is annotated. The reader, the original

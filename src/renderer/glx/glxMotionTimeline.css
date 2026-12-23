@@ -10,7 +10,7 @@
   flex-direction: column;
   flex: none;
   min-width: 0;
-  max-height: min(45%, 340px);
+  max-height: min(38%, 206px);
   overflow: auto;
   container-type: inline-size;
   border-top: 1px solid var(--track-line);
@@ -48,7 +48,7 @@
   flex: none;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
+  padding: 3px 10px;
   white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -60,8 +60,8 @@
 .glx-time-trigger { flex: 1; text-overflow: ellipsis; overflow: hidden; color: var(--text-secondary, #586f76) }
 .glx-time-close { margin-left: auto }
 .glx-time-scroll {
-  max-height: 175px;
-  min-height: 78px;
+  flex: 1 1 102px;
+  min-height: 74px;
   overflow: auto;
   scrollbar-width: thin;
   position: relative;
@@ -116,7 +116,7 @@
   background: var(--panel-bg, white);
 }
 .glx-time-row[data-selected=true] .glx-time-name { color: var(--track-active); font-weight: 600 }
-.glx-time-row { min-height: 32px }
+.glx-time-row { min-height: 28px }
 .glx-time-lane { position: relative; height: 24px; background: color-mix(in srgb, var(--track-active) 4%, transparent) }
 .glx-time-bar {
   position: absolute;
@@ -167,10 +167,19 @@
 }
 .glx-time-path polyline { stroke: #087e71; stroke-dasharray: 6 4; stroke-width: 2px; fill: none; vector-effect: non-scaling-stroke }
 .glx-timeline .glx-curve-panel { width: 200px; height: 96px; flex: none; touch-action: none; background: #087e7109; border-radius: 6px }
+.glx-timeline:has(.glx-curve-panel) { max-height: min(45%, 300px) }
 :is(.glx-time-path, .glx-curve-panel) path { fill: none; stroke: #087e71; stroke-width: 2px; vector-effect: non-scaling-stroke }
 :is(.glx-time-path, .glx-curve-panel) line { stroke: #946119; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke }
 :is(.glx-time-path, .glx-curve-panel) circle { fill: white; stroke: #087e71; stroke-width: 2px; cursor: move; vector-effect: non-scaling-stroke }
 :is(.glx-time-path, .glx-curve-panel) circle[data-current=true] { fill: #ffb668 }
+/* The visible handle scales with the work. Keep a grab margin in screen
+   pixels so the first drag still lands when the page is fitted to a laptop. */
+.glx-time-curve circle.glx-curve-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 14px;
+  pointer-events: all;
+}
 @container (max-width: 470px) {
   .glx-time-tools strong, .glx-time-trigger { display: none }
   .glx-time-tools { gap: 3px; padding-inline: 4px }

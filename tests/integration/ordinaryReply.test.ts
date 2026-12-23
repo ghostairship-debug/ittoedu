@@ -33,7 +33,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),

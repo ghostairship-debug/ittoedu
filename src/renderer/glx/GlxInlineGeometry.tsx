@@ -9,11 +9,11 @@ import type { EditorHit } from './glxSourceEditing'
 // gesture, just like pointer motion, and submit once when the key is released.
 export function GlxInlineGeometry({ placement, hit, anchor, onMove, onResize, onError, onCancel }: {
   placement: InlinePlacement; hit: EditorHit; anchor: RefObject<HTMLDivElement | null>
-  onMove(x:number, y:number): void; onResize(source:string): void
+  onMove(x:number, y:number): void; onResize?(source:string): void
   onError(message:string): void; onCancel(): void
 }) {
   const { frame, source, sx, sy } = placement
-  const canScale = hit.resize && !('issue' in hit.resize) && !surfaceRotation(frame) && Math.abs(sx - sy) < .01
+  const canScale = onResize && hit.resize && !('issue' in hit.resize) && !surfaceRotation(frame) && Math.abs(sx - sy) < .01
   const tree = useMemo(() => canScale && inspectHtmlSource(source), [canScale, source])
   useLayoutEffect(() => {
     const node = anchor.current, viewport = frame.closest<HTMLElement>('.glx-surface-viewport')
@@ -45,7 +45,7 @@ export function GlxInlineGeometry({ placement, hit, anchor, onMove, onResize, on
     }
   }, [frame, hit, anchor])
 
-  if (!tree) return null
+  if (!tree || !onResize) return null
   // GlxResizeHandle operates in client pixels. Place it in a local unscaled
   // layer so the handle remains the same size at every page zoom.
   return <div className="glx-inline-resize" style={{ left: placement.left, top: placement.top,

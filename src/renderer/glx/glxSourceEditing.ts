@@ -17,7 +17,7 @@ import { textWriters } from '../../shared/html/v2/glxTextWriter'
 import { jsxRowField } from '../../shared/html/modules/glxJsxRows'
 import { applyDirectEdit, mapDirectEdit } from '../../shared/html/v2/directEditFacade'
 import { applyElementDragToSource, translatedCss, visualTranslation } from '../../shared/html/v2/dragHitSync'
-import { overwrittenText } from '../../shared/html/v2/documentWrites'
+import { overwrittenText, textReplacement } from '../../shared/html/v2/documentWrites'
 import { glxResizeObservation } from '../../shared/html/v2/glxResizeObservation'
 import { glxPassageObservation } from '../../shared/html/v2/glxPassageObservation'
 import { pickListItem } from '../../shared/html/v2/listItemBinding'
@@ -41,7 +41,9 @@ export const editorHit = z.object({
   motion: z.object({ animationName: z.string(), transitionProperty: z.string(), media: z.array(z.string()) }).optional(),
   coverage: z.enum(['transparent', 'overlap']).optional(),
   candidate: n.int().nonnegative().optional(),
-  candidates: z.array(z.object({ index: n.int().nonnegative(), name: z.string(), label: z.string() })).optional(),
+  nonVisual: z.boolean().optional(),
+  candidates: z.array(z.object({ index: n.int().nonnegative(), name: z.string(), label: z.string(),
+    nonVisual: z.boolean().optional(), width: n.optional(), height: n.optional() })).optional(),
   inline: z.object({
     x: n, y: n, width: n.nonnegative(), height: n.nonnegative(), offset: n.int().nonnegative(),
     font: z.string(), color: z.string(), background: z.string(), lineHeight: n, letterSpacing: z.string(),
@@ -55,6 +57,7 @@ export type EditorHit = z.infer<typeof editorHit>
 type Structure = ReturnType<typeof inspectHtmlSource>
 export type Field = {
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
+  program?: { record: string; key: string }
 }
 
 export type EffectiveText = { path: string; field?: Field; record?: string; key?: string; issue?: string }
@@ -121,7 +124,7 @@ export function externalTextField(path: string, html: string, files: Record<stri
     return { path, issue: '当前画面与原稿中的数据不一致，请重新选择或引用给 AI。' }
   }
   const possible = scripts.flatMap(file => file.assignments.flatMap(({ target, prop, node }) => {
-    if (['append', 'prepend', 'insertAdjacentHTML'].includes(prop) || !matches(target)) return []
+    if (!textReplacement({ prop }) || !matches(target)) return []
     const value = node.type === 'AssignmentExpression' ? node.right : node
     const nearby = file.text.slice(value.start, value.end).replace(/\s+/g, ' ').slice(0, 52)
     return [file.path + ' · ' + nearby]
@@ -275,7 +278,7 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
     } } } }),
   })
   if (program?.range) return {
-    ...program.range, value: rawText, replace(value) {
+    ...program.range, value: rawText, program: { record: program.id, key: program.key }, replace(value) {
       const next = replaceProgramText(program, value)
       if (next === undefined) throw new Error('无法确定这段程序文字的来源，请在源码中修改。')
       return next
@@ -316,6 +319,22 @@ export function moveHit(source: string, tree: Structure, hit: EditorHit, x: numb
   const next = applyHtmlSourceEdit(source, { type: 'style', target: box.address, patch })
   if (!next.ok) throw new Error(next.message)
   return next.source
+}
+
+// Stage all changes locally. Each edit shifts source offsets, but the DOM
+// paths are unchanged. Only the complete result may enter document history.
+export function moveHits(source: string, hits: EditorHit[], dx: number, dy: number) {
+  for (const hit of hits) {
+    try {
+      source = moveHit(source, inspectHtmlSource(source), hit, dx, dy)
+    } catch (error) {
+      if (hits.length < 2) throw error
+      const step = hit.box.at(-1)!
+      const label = step.id ? '#' + step.id : hit.text?.trim().slice(0, 24) || step.name
+      throw new Error('未移动整组。「' + label + '」' + (error instanceof Error ? error.message : '无法同步移动。'))
+    }
+  }
+  return source
 }
 
 export function styleField(source: string, tree: Structure, hit: EditorHit): Field | undefined {

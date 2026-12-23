@@ -16,9 +16,10 @@ import type { EditorHit } from './glxSourceEditing'
 import type { InlinePlacement } from './glxInlineTarget'
 import './glxPassageEditor.css'
 
-export function passageDraft(placement:InlinePlacement,hit:EditorHit,end?:{clientX:number;clientY:number}) {
-  const article = passageAt(placement.source,hit)
+export function passageDraft(placement:InlinePlacement,hit:EditorHit,end?:{clientX:number;clientY:number},files?:ProjectData['files']) {
+  const article = passageAt(placement.source,hit,files && { path:placement.path, files })
   if (!article) return
+  if (article.restricted) hit={...hit,passage:{...hit.passage!,rows:article.rows,active:article.active}}
   const dispatch = {run:(_action:'undo'|'redo'|'finish'|'cancel') => {}}
   const session=startPassage(article,placement.source,action => dispatch.run(action))
   return {placement,hit,session,dispatch,end}
@@ -157,7 +158,7 @@ export function GlxPassageEditor(props:Props) {
     const path=hit.path.slice()
     while (path.length && path.at(-1)?.name!==original.rows[original.active].name) path.pop()
     path[path.length-1]={name:rows[0].name,id:rows[0].id,index,className:''}
-    const next=passageAt(source,{...hit,path,text:undefined,passage:{rows,active:0,ordinal:-1,offset:0}})
+    const next=passageAt(source,{...hit,path,text:undefined,passage:{rows,active:0,ordinal:-1,offset:0}},{path:p.path,files:project.files})
     if (!next || next.before!==s.article.before || next.after!==s.article.after) return false
     const tr=s.state.tr.replaceWith(0,s.state.doc.content.size,next.model.content).setMeta('paragraph',true).setMeta('passageTool',source)
     tr.setSelection(passageSelection(tr.doc,s.state.selection.from))
@@ -208,6 +209,7 @@ export function GlxPassageEditor(props:Props) {
     </div>
     {box && <SelectionQuickBar label="正文编辑" anchor={box.anchor} bounds={box.bounds} suspended={busy || s.composing || !!drag}
       selectionKey={String(hit.request)}>
+      {s.article.restricted && <small title="双击相邻的动态文字，单独修改对应数据。">只改框内正文 · 动态段落另选</small>}
       <TextFormatControls value={format} onStyle={patch} onToggle={k=>active.current?.dispatch(togglePassage(s.state,k))}
         onStep={n=>patch({fontSize:Math.min(400,Math.max(8,(format.fontSize||16)+n))})}/>
       <QuickBarSeparator/>

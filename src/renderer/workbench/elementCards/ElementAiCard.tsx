@@ -12,6 +12,7 @@ import { ExecutionReplyContent } from '../ExecutionReplyContent'
 import { RegionDraft, type RegionDraftHandle } from '../attachments/RegionDraft'
 import { regionNumber } from '../attachments/regionDraftModel'
 import { regionSummary } from '../../../shared/workbench/visualRegion'
+import { documentReferenceLocation, documentScopeOptions, isMediaReference, projectSaveStatus, referenceIdentity } from '../composerReferences'
 
 const STATE_LABEL: Record<ElementCardEntryState, string> = {
   sending: '发送中…', queued: '排队中', running: '进行中…', completed: '已完成', partial: '部分完成', failed: '未完成', stopped: '已停止', cancelled: '已取消',
@@ -32,6 +33,9 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   useEffect(() => { if (card?.target === null) input.current?.focus() }, [cardKey, card?.kind])
   if (!card) return null
   const glx = card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface'
+  const current = glx && elementCards.focusedDocuments.find(item => item.documentId === card.documentId)
+  const view = glx ? elementCards.referenceView(card.documentId) : undefined
+  const options = current ? documentScopeOptions(current, current, true) : []
   const send = async (directOutput?: 'text') => {
     const text = draft.trim()
     if (!text || sending) return
@@ -152,9 +156,36 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
           event.preventDefault(); if (!sendDisabled) void send()
         }} />
-      {!studio && <label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
+      {!!card.references.length && <div aria-label="本卡固定引用" className="element-ai-card__actions">
+        {card.references.map(reference => {
+          const id = referenceIdentity(reference)
+          const label = documentReferenceLocation(reference, view?.snapshot, view?.project) ?? reference.displayLabel ?? '全作'
+          const status = isMediaReference(reference) && view?.snapshot.epoch === reference.epoch ? projectSaveStatus(view.snapshot) : undefined
+          return <span key={id} style={{ maxWidth: '100%' }}>
+            <button type="button" aria-label={'移除补充引用 ' + label} title={label}
+              disabled={sending || card.closing || card.unconfirmed}
+              style={{ maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+              onClick={() => elementCards.removeReference(cardKey, id)}>× {label}</button>
+            {status && <small className="element-ai-card__hint">{status}</small>}
+          </span>
+        })}
+      </div>}
+      {!studio && <div><label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
         disabled={office && (!canRestrict || card.busy) || glx && (sending || card.unconfirmed)}
-        onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />{glx ? '本次仅修改此选区' : '仅修改此选区'}</label>}
+        onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />{glx ? '本次仅修改此选区' : '仅修改此选区'}</label>
+        {current && <select aria-label="为本卡追加引用" title="仅提供参考，不改变修改范围" value=""
+          style={{ maxWidth: '40%', float: 'right' }} disabled={sending || card.closing || card.unconfirmed}
+          onChange={event => {
+            const reference = options.find(item => item.id === event.currentTarget.value)?.target
+            if (reference) elementCards.pinReference(cardKey, reference)
+          }}>
+          <option value="">追加引用</option>
+          {options.map(option => <option key={option.id} value={option.id}
+            disabled={!option.target || card.references.some(item => referenceIdentity(item) === referenceIdentity(option.target!))}>
+            {option.label}
+          </option>)}
+        </select>}
+      </div>}
       {glx && card.restrictToSelection && <small className="element-ai-card__hint">
         {card.target?.kind === 'course-surface' ? '写入范围为所在页原件。' : card.group?.length
           ? `写入范围为选中的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。

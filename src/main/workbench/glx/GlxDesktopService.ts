@@ -29,6 +29,7 @@ import { removeGlxMaterials } from './GlxMaterialCleanup'
 import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxMaterials, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
+import { editPlacedSource } from './GlxPlacedSource'
 
 const id = z.string().min(1)
 const scope = { documentId: id, epoch: id, baseRevision: z.int().nonnegative() }
@@ -48,7 +49,8 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('open'), path: id, passphrase: id.optional() }),
   z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
   z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
-  z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string() }),
+  z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(),
+    edit: z.strictObject({ pageId: id, blockId: id.optional(), path: sourcePath, scope: z.enum(['one', 'all']) }).optional() }),
   z.strictObject({ type: z.literal('sources'), ...scope,
     changes: z.array(z.strictObject({ path: sourcePath, before: z.string().optional(), after: z.string() })).min(1),
     operations: projectEditInputSchema.shape.operations.optional() }),
@@ -201,7 +203,8 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     let data = project.snapshot()
     if (input.type === 'source') {
       if (typeof data.files[input.path] !== 'string') throw new Error('该原件不能以文本形式修改。')
-      data.files[input.path] = input.source
+      if (input.edit) editPlacedSource(data, input.path, input.source, input.edit)
+      else data.files[input.path] = input.source
     } else if (input.type === 'sources') {
       // Stage every file and placement on one detached snapshot. A missing before only creates a file.
       const changed = new Set<string>()

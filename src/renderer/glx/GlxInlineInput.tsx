@@ -11,7 +11,7 @@ import { inlineCss, inlineFormatTarget } from './glxInlineFormat'
 import type { InlinePlacement } from './glxInlineTarget'
 
 export type InlineDraft = {
-  placement: InlinePlacement; hit: EditorHit; field: Field
+  placement: InlinePlacement; hit: EditorHit; field: Field; baseSource?: string
   program?: { path: string; record?: string; key?: string }
   value: string; runs: TextRun[]; composing: boolean; blurred?: boolean; formatIssue?: string
 }

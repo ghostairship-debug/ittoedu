@@ -10,10 +10,12 @@ import type { UserAnswer } from '../../../shared/workbench/userQuestion'
 import { pendingApproval, pendingQuestion, type PendingApproval, type PendingQuestion } from '../executionTimelineModel'
 import { captureSelection, selectionReference, workbenchSelection, type SelectionCapture } from '../SelectionContextController'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { ProjectData } from '../../../core/v2/guolingProject'
 import { executionInputMessages, isExecutionInputError, type ExecutionInputErrorCode } from '../../../shared/workbench/executionInputMessages'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { attachmentDraftChange, sameAttachments } from '../attachments/attachmentDraftChange'
+import { pinReferences, referenceIdentity } from '../composerReferences'
 
 /**
  * Element AI cards (M15): every element has its own card with its requests and replies. A card is backed by an
@@ -40,6 +42,7 @@ interface ElementCardViewFields {
   regionOwner: string
   regionBusy: boolean
   attachments: InputAttachmentReference[]
+  references: readonly ExecutionDocumentReference[]
   canReceiveImage: boolean
   group?: readonly ExecutionSelectionTarget[]
   /** An element's card lives while its document is open; a text card while it is open on screen. */
@@ -83,7 +86,7 @@ export interface OfficeCardCapture { fileContext: ExecutionFileContext; selectio
 export interface ElementCardPorts {
   execution(): ExecutionDesktopAPI | undefined
   settings(): ExecutionSettingsAPI | undefined
-  documents?(): Pick<DocumentHostAPI, 'subscribe'> | undefined
+  documents?(): Pick<DocumentHostAPI, 'subscribe'> & Partial<Pick<DocumentHostAPI, 'read'>> | undefined
   /** The document as it is now, for a text card's next request. */
   snapshot?(documentId: string): Promise<DocumentSnapshot>
 }
@@ -104,6 +107,7 @@ interface CardRecord {
   regionOwner: string
   regionBusy?: boolean
   attachments: InputAttachmentReference[]
+  references?: ExecutionDocumentReference[]
   group?: readonly ExecutionSelectionTarget[]
   kind: 'element' | 'text' | 'office' | 'studio'
   anchor: { left: number; top: number } | null
@@ -199,6 +203,7 @@ export class ElementCardController {
   private readonly pendingPreservation = new Set<CardRecord>()
   private focus: { documentId: string | null; surfaceId: string | null } = { documentId: null, surfaceId: null }
   private regionDocuments: readonly ExecutionDocumentReference[] = []
+  private readonly referenceViews = new Map<string, { snapshot: DocumentSnapshot; project: ProjectData }>()
 
   constructor(private readonly ports: ElementCardPorts) {}
 
@@ -209,11 +214,19 @@ export class ElementCardController {
   /** The space the cards' conversations belong to and the permission level the assistant shows (the same for cards). */
   setWorkspace(workspaceId: string | null) { if (this.workspace?.workspaceId === workspaceId) return; this.workspace = workspaceId ? { workspaceId } : null; this.notify() }
   get focusedDocuments() { return this.regionDocuments }
+  /** Borrow the open editor's view for display only. Never prepare or flush a document to name a pin. */
+  referenceView(id: string) { return this.referenceViews.get(id) }
+  setReferenceView(id: string, view?: { snapshot: DocumentSnapshot; project: ProjectData }) {
+    if (view) this.referenceViews.set(id, view)
+    else this.referenceViews.delete(id)
+    if ([...this.cards.values()].some(card => card.documentId === id && card.references?.length)) this.notify()
+  }
   setFocus(documentId: string | null, surfaceId: string | null, documents: readonly ExecutionDocumentReference[] = []) {
     if (this.focus.documentId === documentId && this.focus.surfaceId === surfaceId && this.regionDocuments.length === documents.length &&
       documents.every((doc, i) => {
         const previous = this.regionDocuments[i]!
         return doc.documentId === previous.documentId && doc.epoch === previous.epoch && doc.revision === previous.revision
+          && referenceIdentity(doc) === referenceIdentity(previous) && doc.displayLabel === previous.displayLabel
       })) return
     this.regionDocuments = documents
     this.focus = { documentId, surfaceId }; this.notify()
@@ -251,7 +264,7 @@ export class ElementCardController {
     const cached = this.views.get(key)
     if (cached) return cached
     const view: AnyElementCardView = {
-      regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, canReceiveImage: this.canReceiveImage,
+      regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, references: card.references ?? [], canReceiveImage: this.canReceiveImage,
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
       entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
@@ -266,9 +279,22 @@ export class ElementCardController {
     return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.target !== null && Boolean(view.busy || view.question || view.approval))
   }
   texts(): ElementCardView[] { return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.kind === 'text') }
-  visible(): ElementCardView[] {
-    return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.target !== null
-      && Boolean(!view.dismissed || view.draft.trim() || view.regionBusy || view.attachments.length || this.cards.get(view.key)?.foldedTask) && this.inFocus(view))
+  visible(includePageTabs = false): ElementCardView[] {
+    const result: ElementCardView[] = []
+    for (const key of this.cards.keys()) {
+      const view = this.view(key)!
+      if (view.kind !== 'element' && view.kind !== 'text') continue
+      const keep = view.draft.trim() || view.regionBusy || view.attachments.length || view.references.length || this.cards.get(key)?.foldedTask
+      if (view.dismissed && !keep) continue
+      if (this.inFocus(view)) result.push(view)
+      // Only the canvas tab strip may advertise an unsent draft from another page.
+      // Do not change the actual fold state, draft, or write scope on page navigation.
+      else if (includePageTabs && keep && view.documentId === this.focus.documentId
+        && (!view.workspaceId || view.workspaceId === this.workspace?.workspaceId)
+        && (view.target.kind === 'course-instance' || view.target.kind === 'course-surface'))
+        result.push({ ...view, dismissed: true })
+    }
+    return result
   }
   reveal(key: string) { const card = this.cards.get(key); if (card) { card.dismissed = false; card.foldedTask = false; this.notify() } }
   registerCapture(key: string, capture?: () => Promise<SelectionCapture>) { if (capture) this.captures.set(key, capture); else this.captures.delete(key) }
@@ -389,6 +415,21 @@ export class ElementCardController {
     const card = this.cards.get(key)
     if (card) { card.draft = draft; this.notify() }
   }
+  /** The card's original object owns its write scope. Additional context is
+   * local to this card and strictly read-only even with the object locked. */
+  pinReference(key: string, reference: ExecutionDocumentReference) {
+    const card = this.cards.get(key)
+    if (!card || card.documentId !== reference.documentId ||
+      card.target?.kind !== 'course-instance' && card.target?.kind !== 'course-surface') return
+    card.references = pinReferences(card.references ?? [], [{ ...reference, writable: [], canvasPoint: undefined }])
+    this.notify()
+  }
+  removeReference(key: string, id: string) {
+    const card = this.cards.get(key)
+    if (!card?.references) return
+    card.references = card.references.filter(reference => referenceIdentity(reference) !== id)
+    this.notify()
+  }
   // A dismissed card can finish receiving its image. A new card for the same
   // canvas object has a different owner and must never inherit that result.
   setRegionBusy(key: string, owner: string, busy: boolean) {
@@ -418,7 +459,7 @@ export class ElementCardController {
     const preserve = async (card: CardRecord) => {
       await card.sending
       if (this.cards.get(card.key) !== card || card.closing ||
-        !card.draft && !card.attachments.length && !card.conversation?.inputDraft && !card.conversation?.inputAttachments.length) return
+        !card.draft && !card.attachments.length && !card.references?.length && !card.conversation?.inputDraft && !card.conversation?.inputAttachments.length) return
       const api = this.ports.execution(), workspaceId = card.workspaceId ?? this.workspace?.workspaceId
       if (!api || !workspaceId) throw new Error('AI 卡草稿尚未保存：执行服务或工作空间尚未就绪。')
       if (!card.conversation) {
@@ -427,25 +468,34 @@ export class ElementCardController {
         card.workspaceId = workspaceId
         card.projection = emptyExecutionProjection(card.conversation.conversationId); this.listen(api)
       }
-      const snapshot = card.target && (card.draft || card.attachments.length) && !card.capture ? await this.ports.snapshot?.(card.documentId) : undefined
+      // Folding a GLX card is not a send. The committed head already supplies
+      // the identity needed for a draft, without flushing a foreground editor.
+      const glx = card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface'
+      const snapshot = card.target && (card.draft || card.attachments.length || card.references?.length) && !card.capture
+        ? glx ? this.regionDocuments.find(item => item.documentId === card.documentId) ?? card.references?.[0]
+          ?? await this.ports.documents?.()?.read?.(card.documentId)
+          : await this.ports.snapshot?.(card.documentId)
+        : undefined
       const capture = card.capture ?? (snapshot && card.target ? { documentId: card.documentId, epoch: snapshot.epoch,
         revision: snapshot.revision, targets: structuredClone([...(card.group ?? [card.target])]), label: card.label } : undefined)
-      const documents = capture ? [selectionReference(capture, this.permission !== 'read-only', card.restrictToSelection === true)] : []
       for (let attempt = 0; ; attempt++) {
+        const references = card.references
+        const documents = capture ? [selectionReference(capture, this.permission !== 'read-only', card.restrictToSelection === true), ...(references ?? [])] : []
         const current = await api.conversation(workspaceId, card.conversation.conversationId) ?? card.conversation
         const sameContext = current.frozenContextRefs.length === documents.length && current.frozenContextRefs.every((ref, index) => {
           const document = documents[index]!
           return ref.documentId === document.documentId && ref.epoch === document.epoch && ref.revision === document.revision
+            && ref.referenceId === document.referenceId && ref.displayLabel === document.displayLabel
             && JSON.stringify(ref.selection) === JSON.stringify(document.selection) && JSON.stringify(ref.writeScope) === JSON.stringify(document.writable)
         })
-        if (current.inputDraft === card.draft && sameContext && sameAttachments(current.inputAttachments, card.attachments)) {
+        if (current.inputDraft === card.draft && references === card.references && sameContext && sameAttachments(current.inputAttachments, card.attachments)) {
           card.conversation = current; return
         }
         try {
           const { draft, attachments } = card
           card.conversation = await api.draft({ workspaceId, conversationId: current.conversationId,
             expectedRevision: current.revision, text: draft, documents, attachments })
-          if (draft === card.draft && attachments === card.attachments) return
+          if (draft === card.draft && attachments === card.attachments && references === card.references) return
         } catch (error) {
           if (!isExecutionInputError(error, 'conversation-draft-changed') || attempt >= 3) throw error
         }
@@ -544,7 +594,7 @@ export class ElementCardController {
     const done = new Promise<void>(resolve => { settle = resolve })
     const pending: PendingSend = { cancelled: false, invoked: false, done, settle }
     card.sends.set(submissionId, pending); card.sending = done
-    const attachments = card.attachments
+    const attachments = card.attachments, references = card.references ?? []
     card.entries = [...card.entries, { submissionId, text, attachments, state: 'sending' }]; card.error = ''; this.notify()
     const alive = () => {
       if (this.cards.get(key) !== card || card.closing || pending.cancelled) throw new Error('发送已取消；未发送的输入保留。')
@@ -589,7 +639,7 @@ export class ElementCardController {
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
           ? '选中位置（画面数据）' + JSON.stringify(document.visibleContext) : undefined].filter(Boolean).join('\n\n'),
-        documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection)]
+        documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection), ...references]
           : project ? [{ ...project, writable: permission === 'read-only' ? [] : [{ kind: 'document' as const }] }] : [],
         attachments: structuredClone(attachments), mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),
@@ -756,6 +806,7 @@ export class ElementCardController {
 
   /** The document closed: Main clears its cards' conversations; nothing of them stays here either. */
   forgetDocument(documentId: string) {
+    this.referenceViews.delete(documentId)
     let changed = false
     for (const [key, card] of this.cards) if (card.documentId === documentId) { this.cancelPreparing(card); this.cards.delete(key); changed = true }
     if (changed) this.notify()
@@ -902,7 +953,7 @@ export function useTextCards(): ElementCardView[] {
 }
 export function useVisibleCards(): ElementCardView[] {
   useSyncExternalStore(elementCards.subscribe, elementCards.readVersion)
-  return elementCards.visible()
+  return elementCards.visible(true)
 }
 
 export function useElementCard(key: string | null): AnyElementCardView | null {

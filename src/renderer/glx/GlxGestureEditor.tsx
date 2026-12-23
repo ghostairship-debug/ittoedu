@@ -5,7 +5,7 @@ import { useGlxAiFocus } from './useGlxAiFocus'
 import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 import { actionLabels, gestureCaption, gestureView, media, triggerLabels, writeGestureDraft, type GestureView } from './glxGestureDraft'
 import { ActionFields, ConditionFields, GestureContext, GestureTarget, nextCondition, ProgramFields, reorder, SequenceButtons, TriggerFields } from './GlxGestureFields'
-import { pickGesturePage } from './glxGesturePick'
+import { pickGesturePage, type PickRole, type PptPicker, type PptStep } from './glxGesturePick'
 import { GlxGestureBatch } from './GlxGestureBatch'
 import type { EditorHit } from './glxSourceEditing'
 import './glxGestureEditor.css'
@@ -16,7 +16,7 @@ export type GlxGestureOptions = {
   cameras?: readonly { id:string; pageId:string; name?:string; title?:string }[]
   cells?: readonly { target:string; sheet?:string; label:string; occurrence?:number }[]
   onTry?(): void
-  onPick?(accept:(hit:EditorHit) => void, frame?:HTMLIFrameElement | null): () => void
+  onPick?(accept:(hit:EditorHit) => void, frame?:HTMLIFrameElement | null, role?:PickRole, leave?:()=>void, ppt?:PptPicker): () => void
   onRelocate?(hit:EditorHit): void
 }
 type Props = GlxGestureOptions & {
@@ -51,7 +51,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const program = useRef<{ view: GestureView; site: EventSite; patch: EventEdit } | undefined>(undefined)
   const pending = useRef<Promise<boolean> | null>(null), composing = useRef(false)
   const picker = useRef<(() => void) | undefined>(undefined)
-  const [picking, mark] = useState<{id:string; page:boolean}>()
+  const [picking, mark] = useState<{id:string; page:boolean; role:PickRole; ppt?:boolean}>()
   const view = draft?.view ?? live
   const rank = (g:GlxGesture) => g.selector === view.key ? 0 : g.selector === 'body' ? 2 : 1
   const related = view.all.filter(g => view.related.has(g.selector)).sort((a,b) => rank(a) - rank(b))
@@ -92,7 +92,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     return () => window.removeEventListener('keydown',cancel,true)
   }, [picking])
 
-  function pick(id:string, change:(key:string)=>void, page:boolean) {
+  function pick(id:string, change:(key:string)=>void, page:boolean, role:PickRole='appearance', ppt?:PptPicker) {
     stopPick()
     if (id === picking?.id) return
     const accept = (key?:string) => {
@@ -102,8 +102,9 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     try {
       setError('')
       picker.current = page ? pickGesturePage(getFrame?.(), accept)
-        : onPick?.(item => accept(view.keyFor(item)),getFrame?.())
-      if (picker.current) mark({id,page})
+        : onPick?.(item => ppt ? setError('请点画面中的 PPT 放置。') : accept(view.keyFor(item)),getFrame?.(),role,
+          draft ? undefined : stopPick,ppt)
+      if (picker.current) mark({id,page,role,ppt:!!ppt})
     } catch (e) { setError(problem(e)) }
   }
   function remember(next?:Draft) {
@@ -187,15 +188,21 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   }
   const environment = { view, pages, pageId, cameras, cells, picking:picking?.id,
     selector:rule?.selector,canStep:rule?.trigger.kind==='click' && rule.selector!=='body',
-    pick:onPick ? (id:string, change:(key:string)=>void) => pick(id,change,false) : undefined,
+    pick:onPick ? (id:string, change:(key:string)=>void, role?:PickRole) => pick(id,change,false,role) : undefined,
+    pickPpt:onPick ? (id:string, change:(item:PptStep)=>void) => pick(id,()=>{},false,'appearance',{
+      multiple:false,accept:([item])=>{ if (item) { change(item); stopPick() } }
+    }) : undefined,
     pickPage:getFrame ? (id:string, change:(key:string)=>void) => pick(id,change,true) : undefined }
   return <section className="glx-gestures" aria-label="手势与条件" data-open={expanded}
     data-picking={picking && !picking.page || !!batch || undefined}
     onCompositionStart={() => { composing.current=true }} onCompositionEnd={() => { composing.current=false }}>
     {batch && onPick && <GlxGestureBatch view={view} frame={getFrame?.()} base={batch.base}
       disabled={!!locked} onPick={onPick} error={error} onCancel={()=>remember(batch.prior)}
+      priorDraft={!!batch.prior}
       onChange={item=>{
-        const next=item ? {view,rule:item,before:batch.before} : batch.prior
+        const before=item?.selector===batch.base.selector ? batch.before :
+          view.all.find(g=>g.selector===item?.selector && g.trigger.kind===item?.trigger.kind)
+        const next=item ? {view,rule:item,before} : batch.prior
         record.current=next
         setDraft(next)
         setError('')
@@ -239,13 +246,14 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
           {onCode && !draft && <button type="button" onClick={onCode}>查看源码</button>}
         </small>}
         {picking && <div className="glx-g-pick" role="status">
-          {error || (picking.page ? '在页带点选目标页' : '在原件里点选目标')}
+          {error || (picking.page ? '在页带点选目标页' : picking.ppt ? '点选 PPT 放置和放映步骤' :
+            picking.role==='trigger' ? '由谁触发 · 点选实际响应区域' : '让谁变化 · 点选可见对象')}
           <button type="button" onClick={stopPick}>取消</button>
         </div>}
         {rule && <>
           <div className="glx-g-row">
-            <span>来源</span>
-            <GestureTarget label="触发对象" value={rule.selector} allowPage change={selector => edit({...rule,selector})}/>
+            <span>由谁触发</span>
+            <GestureTarget label="触发对象" role="trigger" value={rule.selector} allowPage change={selector => edit({...rule,selector})}/>
           </div>
           <TriggerFields trigger={rule.trigger} conflict={conflict} change={trigger => edit({...rule, trigger})}/>
           {rule.selector==='body' && <small>整页范围会接收页面内的手势，建议优先使用具体对象。</small>}

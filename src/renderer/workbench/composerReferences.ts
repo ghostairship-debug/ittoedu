@@ -2,7 +2,7 @@ import { glxFocusLabel, type ExecutionDocumentReference, type ExecutionSelection
 import { candidateSummary, isRegionLocation, type VisualRegion } from '../../shared/workbench/visualRegion'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
-import { blocksForPage } from '../../core/v2/guolingProject'
+import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import { containsTarget } from '../../core/tools/ToolTargets'
 
 /** Stable logical identity. Versions are refreshed when submitting, not part of a pin. */
@@ -67,6 +67,16 @@ export function isGlxReference(reference: ExecutionDocumentReference) {
     target.kind === 'course-instance' || target.kind === 'course-surface' || target.kind === 'source-asset'))
 }
 
+/** A saved project and the quoted text at capture are independent facts. A
+ * clean document does not prove a particular earlier caption was applied. */
+export function projectSaveStatus(snapshot: Pick<DocumentSnapshot, 'saving' | 'dirty' | 'binding'>) {
+  return snapshot.saving ? '当前稿正在保存'
+    : snapshot.dirty || snapshot.binding.kind !== 'file' ? '当前稿尚未保存' : '当前稿已保存'
+}
+export function isMediaReference(reference: ExecutionDocumentReference) {
+  return reference.referenceId?.startsWith(reference.documentId + ':glx-focus:media:')
+}
+
 /** Text-only transport reuses the current GLX read context. A hit is not a write scope. */
 export function regionLocation(documents: readonly ExecutionDocumentReference[], region: VisualRegion): ExecutionDocumentReference {
   const base = documents.find(doc => isGlxReference(doc) && doc.documentId === region.documentId && doc.revision === region.revision)
@@ -101,8 +111,8 @@ export function wholeDocumentReference(reference: ExecutionDocumentReference) {
 /** Opening the source tab of a restricted selection also emits a document
  * focus. That automatic focus cannot expand the requested write range. */
 function respectPinnedScopes(references: ExecutionDocumentReference[]) {
-  const restricted = new Set(references.filter(item => item.pinned && item.selection?.length
-    && (item.writable.length || item.glxSelection) && item.writable.every(scope => scope.kind !== 'document')).map(item => item.documentId))
+  const restricted = new Set(references.filter(item => item.pinned && (isGlxReference(item) || item.selection?.length && item.writable.length)
+    && item.writable.every(scope => scope.kind !== 'document')).map(item => item.documentId))
   // A pinned HTML field already carries its file grant. Keep explicit file pins.
   const programs = new Set(references.filter(item => item.pinned && item.selection?.some(target => target.kind === 'html-author-field')
     && item.writable.some(scope => scope.kind === 'document')).map(item => item.documentId))
@@ -130,14 +140,25 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
   }
   return respectPinnedScopes([...merged.values()])
 }
+/** Changing the visible reference in a GLX draft cannot turn a restricted
+ * document into a document-wide grant just because the editor focus has one. */
+function retainGlxScope(next: ExecutionDocumentReference, current: readonly ExecutionDocumentReference[]) {
+  if (!isGlxReference(next) || !next.writable.some(scope => scope.kind === 'document')) return next
+  const previous = current.filter(value => value.documentId === next.documentId && value.epoch === next.epoch && isGlxReference(value))
+  if (!previous.length || previous.some(item => item.writable.some(scope => scope.kind === 'document'))) return next
+  const owner = previous.find(value => referenceIdentity(value) === referenceIdentity(next)) ?? previous[0]!
+  return { ...next, writable: owner.writable }
+}
+
 export function pinReferences(current: readonly ExecutionDocumentReference[], added: readonly ExecutionDocumentReference[]): ExecutionDocumentReference[] {
-  const replacements = new Map(added.map(reference => [referenceIdentity(reference), { ...structuredClone(reference), pinned: true }]))
+  const replacements = new Map(added.map(reference => [referenceIdentity(reference), { ...structuredClone(retainGlxScope(reference, current)), pinned: true }]))
   return respectPinnedScopes([...current.map(reference => replacements.get(referenceIdentity(reference)) ?? reference),
     ...[...replacements.values()].filter(reference => !current.some(value => referenceIdentity(value) === referenceIdentity(reference)))])
 }
 
 export function documentScopeOptions(reference: ExecutionDocumentReference, current: ExecutionDocumentReference | undefined, paged: boolean) {
-  const currentScope = current?.documentId === reference.documentId && current.epoch === reference.epoch ? current : undefined
+  const currentScope = current?.documentId === reference.documentId && current.epoch === reference.epoch
+    ? retainGlxScope(current, [reference]) : undefined
   const split = currentScope ? splitComposerReferences([currentScope]) : []
   const page = split.find(value => value.selection?.[0]?.kind === 'course-surface')
   const selected = split.filter(value => value.selection?.some(target => target.kind !== 'course-surface'))
@@ -159,19 +180,28 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
   return options
 }
 
-export function documentReferenceLocation(reference: ExecutionDocumentReference, snapshot?: DocumentSnapshot): string | undefined {
+export function documentReferenceLocation(reference: ExecutionDocumentReference, snapshot?: DocumentSnapshot, projected?: ProjectData): string | undefined {
   const focus = glxFocusLabel(reference)
   if (focus) return focus
-  const project = snapshot?.model.resources.glx && snapshot.epoch === reference.epoch && snapshot.revision === reference.revision
-    ? modelToProjectData(snapshot.model) : undefined
+  // A pinned placement can still be named by its page and block IDs after a
+  // revision. The captured text, range and write scope stay on the original.
+  const placement = reference.selection?.some(target => target.kind === 'course-instance' || target.kind === 'course-surface')
+  const project = snapshot?.model.resources.glx && snapshot.epoch === reference.epoch && (placement || snapshot.revision === reference.revision)
+    ? projected ?? modelToProjectData(snapshot.model) : undefined
   const title = (id: string) => project?.deck.pages.find(page => page.id === id)?.title ?? id
   const textSource = (snapshot?.model.kind === 'text' || snapshot?.model.kind === 'markdown') && snapshot.epoch === reference.epoch && snapshot.revision === reference.revision
     ? snapshot.model.source : undefined
   const locations = reference.selection?.map(target => {
     if (target.kind === 'course-surface') return `页面「${title(target.surfaceId)}」`
     if (target.kind === 'course-instance') {
-      const block = project && blocksForPage(project, target.surfaceId).find(block => block.id === target.instanceId)
-      return `内容块「${block?.name || block?.path || target.instanceId}」 · ${title(target.surfaceId)}`
+      const blocks = project ? blocksForPage(project, target.surfaceId) : []
+      const block = blocks.find(item => item.id === target.instanceId)
+      if (!block) return `内容块「${target.instanceId}」 · ${title(target.surfaceId)}`
+      const name = (item: typeof blocks[number]) => item.name?.trim() || item.path.split('/').at(-1) || item.id
+      const label = name(block)
+      const matches = blocks.filter(item => name(item) === label)
+      const number = matches.length > 1 ? `${matches.indexOf(block) + 1} · ` : ''
+      return `${title(target.surfaceId)} · ${number}${label}`
     }
     if (target.kind === 'markdown-range') {
       const excerpt = textSource?.slice(target.from, Math.min(target.to, target.from + 56)).trim()
@@ -186,6 +216,6 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     }
     return targetLabel(target)
   })
-  if (reference.canvasPoint?.rendered) return reference.canvasPoint.rendered
+  if (reference.canvasPoint?.rendered) return reference.canvasPoint.rendered.split('\n', 1)[0]
   return locations?.length ? locations.join('；') : undefined
 }

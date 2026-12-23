@@ -10,10 +10,16 @@ export type GlxTrailStep = {
   blockId?: string
   outlet?: string
   selector?: string
+  sourceSlot?: number
+  branch?: number
+  action?: number
+  dropTarget?: string
   trigger?: string
   placement?: boolean
+  back?: boolean
   label?: string
   cameraId?: string
+  stateId?: string
   issue?: string
 }
 
@@ -84,6 +90,28 @@ const sameGesture = (trigger: string, event?: string) => trigger === event ||
   event === 'pointermove' && trigger === 'drag' ||
   trigger === 'keyboard' && (event === 'keydown' || event === 'keyup' || event === 'keypress')
 
+// A destination can narrow down candidates, but cannot identify the caller.
+// The trial and the map share this lookup against the current manuscript.
+export function resolveTrailStep(step: GlxTrailStep, edges: readonly FlowEdge[]) {
+  const candidates = edges.filter(edge => {
+    if (edge.disabled || edge.from !== step.from || step.edgeId && step.edgeId !== edge.id) return false
+    if (!step.edgeId || step.blockId) {
+      if (edge.blockId !== step.blockId || edge.outlet !== step.outlet || (edge.kind === 'block') !== !!step.placement) return false
+    }
+    if (step.trigger && edge.trigger !== 'outlet' && !sameGesture(edge.trigger, step.trigger)) return false
+    if (step.sourceSlot !== undefined ? step.sourceSlot !== edge.sourceSlot :
+      step.selector && step.selector !== edge.selector && !step.placement && edge.trigger !== 'keyboard' && edge.trigger !== 'outlet') return false
+    if (step.branch !== undefined && step.branch !== edge.branch || step.action !== undefined && step.action !== edge.action ||
+      step.dropTarget !== undefined && step.dropTarget !== edge.target) return false
+    if (edge.back) return !!(step.back || step.outlet || step.placement || step.edgeId)
+    return !step.back && (!!step.issue || edge.to === step.to && edge.cameraId === step.cameraId && edge.stateId === step.stateId)
+  })
+  const only = candidates.length === 1 && candidates[0]
+  const matched = only && (step.edgeId || step.sourceSlot !== undefined || step.selector && step.selector === only.selector ||
+    step.outlet || step.placement || only.trigger === 'keyboard' && !only.selector) ? only : undefined
+  return { matched, candidates }
+}
+
 export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof pathEvidence>,
   start = entryPage(project).id, goal = '', trail: readonly GlxTrailStep[] = [], required?: string) {
   const { edges, outlets, computed } = evidence
@@ -103,14 +131,7 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
   const keyboardOnly = new Set<string>()
   const byId = new Map(edges.map(edge => [edge.id, edge]))
   for (const step of trail) {
-    const found = step.edgeId && byId.get(step.edgeId)
-    const candidates = found ? [found] : step.edgeId ? [] : edges.filter(e =>
-      e.blockId === step.blockId && (step.outlet ? e.outlet === step.outlet :
-        step.placement ? e.kind === 'block' : sameGesture(e.trigger, step.trigger) &&
-          (step.selector && e.selector === step.selector || e.trigger === 'keyboard' && !e.selector)))
-    const matches = candidates.filter(edge => !edge.disabled && edge.from === step.from && (step.issue || edge.back ||
-      (edge.to === step.to && edge.cameraId === step.cameraId)))
-    const matched = matches.length === 1 ? matches[0] : undefined
+    const { matched, candidates } = resolveTrailStep(step, edges)
     if (matched) {
       attempted.set(matched.id, step)
       if (!step.issue && pointer(step) && matched.trigger !== 'keyboard') successful.set(matched.id, step)
@@ -118,8 +139,10 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
     }
     const record = { pageId: step.from, edgeId: matched?.id, blockId: matched?.blockId ?? step.blockId,
       title: page(step.from) + (step.issue ? ' · 未完成' : ' → ' + page(step.to)),
-      detail: [inputLabel(step.input), matched?.triggerLabel, step.label || matched?.source || step.selector, step.issue,
-        !matched && '未对应到具体连线'].filter(Boolean).join(' · ') }
+      detail: [inputLabel(step.input), matched?.source || step.label || step.selector, matched?.triggerLabel, matched?.effect,
+        step.issue, !matched && '未对应到具体连线',
+        !matched && candidates.length > 0 && candidates.length + ' 个候选 · ' +
+          candidates.map(e => e.source + '（' + e.triggerLabel + '）').join('、')].filter(Boolean).join(' · ') }
     records.push(record)
     if (!matched && step.issue) issues.push(record)
   }
@@ -174,7 +197,7 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
     const { from, to, trigger, blockId, id } = edge
     const target = edge.back ? '实际来处' : edge.cameraId ? canvas.cameras.find(c => c.id === edge.cameraId)?.name
       : to && page(to)
-    const title = page(from) + ' / ' + edge.source + ' · ' + edge.triggerLabel + (target ? ' → ' + target : '')
+    const title = page(from) + ' / ' + edge.source + ' · ' + edge.triggerLabel + (edge.effect ? ' · ' + edge.effect : '') + (target ? ' → ' + target : '')
     const line = (detail: string) => ({ pageId: from, edgeId: id, blockId, title, detail })
     if (edge.disabled) { notes.push(line('作者已停用，此操作不计入路径。')); continue }
     if (edge.broken || to && !names.has(to)) { issues.push(line(edge.issue || '目标页面已移除。')); continue }
@@ -184,7 +207,7 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
     if (successful.has(id)) continue
     if (trigger === 'keyboard') {
       const alternatives = byPage.get(from)?.filter(other => other.trigger !== 'keyboard' && !other.broken &&
-        (edge.back ? other.back : to && !other.back && other.to === to && other.cameraId === edge.cameraId) &&
+        (edge.back ? other.back : to && !other.back && other.to === to && other.cameraId === edge.cameraId && other.stateId === edge.stateId) &&
         (!edge.outlet || other.outlet === edge.outlet && other.blockId === edge.blockId)) ?? []
       if (alternatives.some(other => successful.has(other.id))) continue
       const untried = alternatives.some(other => {

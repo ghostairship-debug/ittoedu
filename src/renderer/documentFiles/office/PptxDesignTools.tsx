@@ -7,7 +7,7 @@ import type { SlideEditor } from '@web-ppt/editor'
 import { ArrowDown, ArrowUp, Image, Link2, ListOrdered, PanelsTopLeft, Play, RotateCcw, Trash2 } from 'lucide-react'
 import { RibbonButton, RibbonGroup, RibbonRow } from './OfficeRibbon'
 import { QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
-import { pptxObjectSelection } from './pptxCanvasCommands'
+import { pptxObjectSelection, pptxTextShapeSelection } from './pptxCanvasCommands'
 import './pptxDesignTools.css'
 
 type Props = {
@@ -119,17 +119,29 @@ export function PptxDesignTools(props: Props) {
   </>
 }
 
-export function PptxMotionTools(props: Props) {
+function animationLabel(editor: Editor, step: EditAnimationStep, index: number) {
+  const source = editor.doc.elements[step.target]?.src
+  const shape = source?.kind === 'shape' && editor.effectiveElement(step.target)
+  const text = shape && shape.kind === 'shape' && shape.text?.paragraphs
+    .map(p => p.runs.map(run => run.text).join('')).join(' ').trim()
+  const name = source?.name || '对象'
+  return <span title={name}>{index + 1}. {text || name} · {kinds[step.kind]} {step.effect && effects[step.effect]}</span>
+}
+
+export function PptxMotionTools(props: Props & { timingPanel(node: HTMLDivElement | null): void }) {
   const { editor, page } = props
   const transition = querySlideTransition(editor.doc, [page])
   const source = transition.value, type = source?.type ?? 'none'
   const dirs = transitionDirections(type)
   const { value: steps, sourceReadonly, direct } = querySlideAnimations(editor.doc, [page])
-  const selected = pptxObjectSelection(editor, page)
+  const textShape = pptxTextShapeSelection(editor, page)
+  const selected = pptxObjectSelection(editor, page, textShape)
   const setTransition = (t: SlideTransitionInput | null) => run(props, (ed, id) => ed.exec({ type: 'SetTransition', id, t }))
-  const setSteps = (next: readonly EditAnimationStep[] | null) => run(props, (ed, slideId) => {
+  const setSteps = (next: readonly EditAnimationStep[] | null, selectAfter?: typeof textShape) => run(props, (ed, slideId) => {
     if (querySlideAnimations(ed.doc, [slideId]).sourceReadonly) throw new Error('此页包含复杂动画，仅支持预览。')
     ed.exec({ type: 'SetAnimations', slideId, steps: next })
+    // A rejected command must leave the editable text and caret intact.
+    if (selectAfter) ed.select(selectAfter)
   })
   const replace = (index: number, next: EditAnimationStep) => setSteps(steps.map((step, i) => i === index ? next : step))
   const move = (index: number, to: number) => {
@@ -148,7 +160,7 @@ export function PptxMotionTools(props: Props) {
         || effect === 'wipe' || effect === 'zoom' || effect === 'dissolve')) return { ...timing, kind, effect }
       throw new Error('动画类型无效。')
     })
-    setSteps([...steps, ...added])
+    setSteps([...steps, ...added], textShape)
   }
   return <>
     <RibbonGroup label="页面切换">
@@ -194,10 +206,10 @@ export function PptxMotionTools(props: Props) {
           <RibbonRow>
             <QuickBarPopoverButton label="动画顺序和计时" text={`动画顺序 (${steps.length})`} icon={<ListOrdered size={15} />}
               disabled={props.disabled || !steps.length}>
-              {() => <div className="pptx-design">
+              {() => <div className="pptx-design" ref={props.timingPanel}>
                 {steps.map((step, index) => <div className="pptx-design__step" key={index}>
                   <div className="pptx-design__row">
-                    <span>{index + 1}. {editor.doc.elements[step.target]?.src.name ?? '对象'} · {kinds[step.kind]} {step.effect && effects[step.effect]}</span>
+                    {animationLabel(editor, step, index)}
                     <button type="button" aria-label={'上移动画 ' + (index + 1)} disabled={!index} onClick={() => move(index, index - 1)}><ArrowUp size={13} /></button>
                     <button type="button" aria-label={'下移动画 ' + (index + 1)} disabled={index === steps.length - 1} onClick={() => move(index, index + 1)}><ArrowDown size={13} /></button>
                     <button type="button" aria-label={'删除动画 ' + (index + 1)} onClick={() => setSteps(steps.filter((_, i) => i !== index))}><Trash2 size={13} /></button>

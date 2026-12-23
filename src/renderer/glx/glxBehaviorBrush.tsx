@@ -5,7 +5,7 @@ import type { MotionFiles } from '../../shared/html/v2/glxMotionTypes'
 import type { glxBehaviorAt } from './glxBehavior'
 import type { EditorHit } from './glxSourceEditing'
 import { gestureView } from './glxGestureDraft'
-import { applyMotion, motionTargets, type MotionStart } from './glxMotionApply'
+import { applyBrush, motionTargets, type BrushReceipt, type MotionStart } from './glxMotionApply'
 import type { GlxGestureOptions } from './GlxGestureEditor'
 
 type Brush = { label: string; start?: MotionStart; copy(name: string): string }
@@ -22,7 +22,7 @@ type Props = {
   discover: boolean
   getFrame?():HTMLIFrameElement | null | undefined
   onPick?: GlxGestureOptions['onPick']
-  onApply(create: () => { source: string; hit?: EditorHit }): void
+  onApply(create: () => Promise<{ source: string; hit?: EditorHit }>): Promise<boolean>
 }
 
 export function GlxBehaviorBrush(props: Props) {
@@ -70,11 +70,15 @@ function BrushTargets({ source, hit, target, disabled, onApply, onPick, getFrame
   const [selected, setSelected] = useState<string[]>([])
   const [picking, mark] = useState(false)
   const [issue, report] = useState('')
+  const [receipt, show] = useState<{ source: string; rows: BrushReceipt[] }>()
+  const rows = receipt?.source === source ? receipt.rows : []
+  const applied = rows.filter(row => !row.issue).length
   const view = useMemo(() => expanded ? gestureView(source, hit) : undefined, [expanded, source, hit])
   const targets = useMemo(() => view ? motionTargets(view) : [], [view])
-  useLayoutEffect(() => { setStart(brush.start); expand(false) }, [brush])
+  useLayoutEffect(() => { setStart(brush.start); expand(false); show(undefined) }, [brush])
   useLayoutEffect(() => { setSelected([]); mark(false); report('') }, [source, hit, expanded])
   function toggle(key: string) {
+    show(undefined)
     setSelected(before => before.includes(key) ? before.filter(k => k !== key) : [...before, key])
   }
   useLayoutEffect(() => {
@@ -93,14 +97,20 @@ function BrushTargets({ source, hit, target, disabled, onApply, onPick, getFrame
       return () => { stop(); window.removeEventListener('keydown', cancel, true) }
     } catch (e) { report((e as Error).message); mark(false) }
   }, [picking, view, targets, disabled, getFrame, onPick])
-  const apply = (keys?: string[]) => {
+  const apply = async (keys?: string[]) => {
     if (!start) return
     mark(false)
-    onApply(() => applyMotion(source, hit, { start, copy: brush.copy }, keys))
+    show(undefined)
+    let result: Awaited<ReturnType<typeof applyBrush>> | undefined
+    const ok = await onApply(async () => {
+      result = await applyBrush(source, hit, { start, copy: brush.copy }, keys, getFrame)
+      return result
+    })
+    if (ok && result) show({ source: result.source, rows: result.receipt })
   }
   return <>
     <small title={brush.label}>动画刷 · {brush.label}</small>
-    <label>触发<select aria-label="动画刷触发" value={start ?? ''} disabled={disabled}
+    <label>新增时触发<select aria-label="动画刷触发" value={start ?? ''} disabled={disabled}
       onChange={e => setStart(e.currentTarget.value as MotionStart)}>
       <option disabled value="">选择触发方式</option><option value="enter">进入页面</option><option value="click">单击对象</option>
     </select></label>
@@ -110,6 +120,13 @@ function BrushTargets({ source, hit, target, disabled, onApply, onPick, getFrame
       <button type="button" disabled={disabled} aria-expanded={expanded} onClick={() => expand(!expanded)}>批量应用</button>
       <button type="button" aria-label="清空动画刷" title="清空动画刷" disabled={disabled} onClick={clear}><X /></button>
     </div>
+    {!!rows.length && <div className="glx-brush-receipt" role="status">
+      <strong>已写入 {applied} 项 · 跳过 {rows.length - applied} 项</strong>
+      {rows.map((row, i) => <div key={i}>{row.label} · {row.issue
+        ? '跳过，' + row.issue + (row.alternative ? ' 可改选 ' + row.alternative : '')
+        : row.inlineBlock ? '已写入，播放时使用行内块' : '已写入'}</div>)}
+      {!!applied && <div>请在时间轴预演，或试运行检查实际触发。</div>}
+    </div>}
     {expanded && <div className="glx-brush-batch" data-picking={picking || undefined}>
       <div className="glx-motion-row">
         {onPick && <button type="button" aria-pressed={picking} disabled={disabled} onClick={() => mark(!picking)}>

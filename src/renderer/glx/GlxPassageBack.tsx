@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Undo2 } from 'lucide-react'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import type { ProjectData } from '../../core/v2/guolingProject'
 import type { EditorHit } from './glxSourceEditing'
 import { canWriteFrame, requestInlineHit } from './glxInlineTarget'
 import { passageDraft, type PassageDraft } from './GlxPassageEditor'
@@ -41,7 +42,8 @@ export function passageMark(draft:PassageDraft,source:string,pageId?:string) {
 }
 export type PassageMark = NonNullable<ReturnType<typeof passageMark>>
 
-export function GlxPassageBack({mark,revision,onResume,onObject,onError,escape}:{
+export function GlxPassageBack({mark,revision,files,onResume,onObject,onError,escape}:{
+  files: ProjectData['files']
   mark:PassageMark;revision:number;onResume(draft:PassageDraft):void;onError(message:string):void;escape:boolean
   onObject(p:PassageDraft['placement'],hit:EditorHit):void
 }) {
@@ -58,7 +60,7 @@ export function GlxPassageBack({mark,revision,onResume,onObject,onError,escape}:
           y:(hit.rect.y+hit.rect.height/2)/frame.clientHeight},hit)
         return
       }
-      const next=hit && passageDraft(p,hit)
+      const next=hit && passageDraft(p,hit,undefined,files)
       if (!next) { onError('原段的排版或位置已变化，请直接点选正文。'); return }
       const s=next.session
       const start=passageRange(s.state,s.article).first.start

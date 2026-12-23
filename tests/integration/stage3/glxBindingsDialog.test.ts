@@ -6,6 +6,7 @@ import { build } from 'esbuild'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FormulaSources } from '../../../src/renderer/glx/GlxBindingsObservation'
+import { officePreviewPage, pptxReadingField } from '../../../src/renderer/glx/glxOfficeReading'
 import type { Worksheet } from '../../../src/shared/workbench/xlsxProductivity'
 import { expect, it } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
@@ -16,6 +17,7 @@ import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2Project
 import { applyOfficeContent, inspectOfficeContent } from '../../../src/main/workbench/office/OfficeContentService'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
+import { glxOfficeSession, roster } from '../../helpers/glxOfficeSession'
 
 const harness = `
   import { createRoot } from 'react-dom/client'
@@ -48,6 +50,29 @@ it('keeps a visible blank formula and its precedent available, without showing h
   expect(render()).toContain('报名!A1')
   sheet.hiddenRows = [2]
   expect(render()).toBe('')
+})
+
+it('requires the identified table cell and slide before opening a PPT reading', async () => {
+  const path = 'screen.pptx'
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'pptx',
+    slides: [{ title: '第一页', table: { rows: [['42', '待填']] } }, { title: '第二页' }] })
+  const scope = await glxOfficeSession({ [path]: bytes, 'book.xlsx': await roster() })
+  const bound = await scope.bind(path, '待填', { path: 'book.xlsx', sheet: '原表', cell: 'B2', mode: 'live' })
+  const { inspection } = await scope.read(path)
+  const links = await scope.links(path)
+  if (inspection?.format !== 'pptx') throw Error('简报原件未加载')
+  const slide = inspection.slides[0]
+  const hit = { x: 0, y: 0, part: slide.part, shapeId: slide.shapes.find(s => s.kind === 'table')!.shapeId }
+  expect(pptxReadingField(inspection, links, hit)).toBeUndefined()
+  expect(pptxReadingField(inspection, links, { ...hit, cell: 'A1' })).toBeUndefined()
+  expect(pptxReadingField(inspection, links, { ...hit, cell: 'B1', part: inspection.slides[1].part })).toBeUndefined()
+  expect(pptxReadingField(inspection, links, { ...hit, cell: 'B1' })).toBe(bound.id)
+  const reading = { ...hit, cell: 'B1', part: undefined }
+  for (const raw of [undefined, '', ' ']) {
+    expect(pptxReadingField(inspection, links, { ...reading, page: officePreviewPage(raw) })).toBeUndefined()
+  }
+  expect(pptxReadingField(inspection, links, { ...reading, page: officePreviewPage('0') })).toBe(bound.id)
+  expect(pptxReadingField({ ...inspection, slides: [slide] }, links, reading)).toBe(bound.id)
 })
 
 it('binds visible fields and previews an Excel range, open cells and a trial in the live project dialog', async () => {
@@ -142,6 +167,21 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await apply('建立联动')
     const slides = inspectOfficeContent(current().files['screen.pptx'] as Uint8Array, 'pptx')
     expect(slides.format === 'pptx' && slides.slides[0].shapes.some(s => s.text === '本场 41 人')).toBe(true)
+    if (slides.format !== 'pptx') throw Error('简报原件未加载')
+    const slide = slides.slides[0]
+    const shapeId = slide.shapes.find(s => s.text === '本场 41 人')!.shapeId
+    const showTarget = async (shapeId?: string) => page.evaluate(([data, seed]) => Reflect.get(window, 'show')(data, seed),
+      [project(), { targetPath: 'screen.pptx', officePoint: shapeId && { x: 0, y: 0, part: slide.part, shapeId } }])
+    await showTarget()
+    await button('显示全部联动').waitFor()
+    expect(await page.locator('aside button').allInnerTexts()).toEqual([
+      '新建联动', expect.stringContaining('screen.pptx'), '显示全部联动',
+    ])
+    await showTarget(shapeId)
+    await label('来源文字').locator('option').first().waitFor({ state: 'attached' })
+    expect(await label('来源原件').inputValue()).toBe('note.docx')
+    await button('新建联动').click()
+    expect(await label('目标原件').inputValue()).toBe('screen.pptx')
     await label('目标原件').selectOption('index.html')
     await address.fill('C1')
     await apply('建立联动')

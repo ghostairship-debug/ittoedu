@@ -3,7 +3,7 @@ import type { GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
 
 let sequence = 0
 type Sample = { host: Window; session: number }
-export type TimelineSample = Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
+export type TimelineSample = { name?: string } & Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
   'direction' | 'easing' | 'fill' | 'iterations' | 'previewDelay'>
 
 /** A single, author-only preview. Keep the visual tracks in the frame while
@@ -58,8 +58,8 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
       session.current = { host, session: ++sequence }
     }
     host.postMessage({ type: 'glx.edit.timeline', session: session.current!.session, time,
-      tracks: init ? tracks.map(({ path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) =>
-        ({ path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations })) : undefined }, '*')
+      tracks: init ? tracks.map(({ name, path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) =>
+        ({ name, path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations })) : undefined }, '*')
     return true
   }
   function play() {

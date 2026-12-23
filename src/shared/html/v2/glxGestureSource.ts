@@ -54,6 +54,12 @@ function action(node: Node): GlxAction {
   const { name, subject } = member(callee)
   switch (name) {
     case 'back': return { kind: 'back' }
+    case 'then': {
+      if (first?.type !== 'Identifier' || first.name !== 'confirmPptStep') throw unknown()
+      const step = call(subject)
+      if (member(step.callee).name !== 'pptStep') throw unknown()
+      return { kind: 'pptStep', target: text(step.arguments[0]), step: number(step.arguments[1]) }
+    }
     case 'go': case 'outlet': case 'camera': return { kind: name === 'go' ? 'page' : name, target: text(first) }
     case 'toggleAttribute': case 'play': case 'pause':
       return { kind: name === 'toggleAttribute' ? 'toggle' : name, target: text(call(subject).arguments[0]) }
@@ -239,6 +245,17 @@ function guardTarget(source: string, rule: GlxGesture) {
     branch.actions.some(action => action.kind === 'event' && action.target === trigger.name))))
     throw new Error('请勿让事件触发自己。')
   const actions = rule.branches.flatMap(b => b.actions)
+  // Seeking a second position cancels the first seek in this player. It
+  // cannot acknowledge both positions in the same concurrent group.
+  if (actions.some(a=>a.kind==='pptStep')) for (const branch of rule.branches) {
+    const players = new Set<string>()
+    for (const action of branch.actions) {
+      if (!action.parallel || action.nextClick) players.clear()
+      if (action.kind!=='pptStep' || action.disabled || !action.target) continue
+      if (players.has(action.target)) throw new Error('同一 PPT 不能同时播放多个步骤，请改为接续或逐次单击。')
+      players.add(action.target)
+    }
+  }
   if (actions.some(a => a.nextClick) && (selector === 'body' || trigger.kind !== 'click'))
     throw new Error('逐次单击需要指定一个具体的单击对象。')
   if (actions.some(a => a.reveal)) {
@@ -254,6 +271,9 @@ function guardTarget(source: string, rule: GlxGesture) {
     }
   }
   if (!['click', 'dblclick'].includes(trigger.kind)) return
+  // An effect-only listener does not intercept the click or repeat an
+  // existing onclick (e.g. a score update). Keep navigation exclusive.
+  if (trigger.kind === 'click' && actions.every(a => a.kind === 'animate' && !a.reveal)) return
   const start = glxGestureStart(source, selector)
   const tag = scanHtmlSource(source).tokens.find(token => token.span.start === start)
   if (tag?.attributes?.some(a => ['onclick', 'ondblclick', 'data-jump', 'data-state', 'data-camera'].includes(a.name)

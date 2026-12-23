@@ -158,6 +158,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const propertyProjection = useRef<PropertyTarget & { slide: InspectedSlide; object: InspectedSlide['shapes'][number] } | null>(null)
   const [propertyDirty, setPropertyDirty] = useState(false), propertyDraft = useRef(false)
   const [showObjects, setShowObjects] = useState(false), [clipboardBusy, setClipboardBusy] = useState(false)
+  const [timingOpen, setTimingOpen] = useState(false)
+  const timingPanel = useCallback((node: HTMLDivElement | null) => setTimingOpen(!!node), [])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const reportDirty = () => {
     const value = Boolean(session.current?.editor.isDirty()) || composing.current || propertyDraft.current
@@ -890,7 +892,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     <RibbonGroup label="放映">
       <RibbonButton icon={Presentation} label="从当前页播放" caption="从当前页" disabled={saving || !canEdit} onClick={() => void togglePlayback()} />
     </RibbonGroup>
-    {design && <PptxMotionTools key={design.page} {...design} />}
+    {design && <PptxMotionTools key={design.page} {...design} timingPanel={timingPanel} />}
     {props.onImportGlx && <RibbonGroup label="转换">
       <RibbonButton icon={PanelsTopLeft} label={converting ? '正在转换…' : '从原件创建工程'} caption={converting ? '正在转换…' : '从原件创建工程'}
         disabled={!canEdit || saving || converting} title="用当前演示文稿创建 GLX 工程，包含未保存的修改并保留 PPT 原件" onClick={() => void importGlx()} />
@@ -981,7 +983,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       </div>}
     <OfficeSelectionTools active={props.active !== false && !playing}
       viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current + '/' + zoom}
-      suspended={!canEdit || Boolean(contextMenu) || composing.current}
+      suspended={!canEdit || Boolean(contextMenu) || composing.current || timingOpen}
       selection={officeSelection}>
       {props.onEdit && selectedObject?.chart?.series.some(series => series.values.length) &&
         <QuickBarButton label="编辑图表数据" text="编辑数据" icon={<Table2 size={14} />}

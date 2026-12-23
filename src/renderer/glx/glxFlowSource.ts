@@ -7,12 +7,13 @@ import type { Operations, RailChange } from './glxPageOperations'
 export type FlowSource = {
   id: string; from: string; source: string; kind: 'element' | 'block' | 'outlet' | 'program'
   path: string; blockId?: string; shared: number; start?: number; selector?: string; outlet?: string
-  tag?: string; issue?: string; canBack?: boolean; canCamera?: boolean
+  tag?: string; sourceSlot?: number; issue?: string; canBack?: boolean; canCamera?: boolean
   computed?: string[]; parents?: string[]
 }
 type TriggerOptions = { target?: string; seconds?: number; name?: string; dropBlockId?: string; threshold?: number; waitMs?: number }
 export type FlowEdge = FlowSource & TriggerOptions & {
   sourceId: string; trigger: string; triggerLabel: string; to?: string; cameraId?: string; back?: boolean
+  stateId?: string; branch?: number; action?: number; effect?: string
   disabled?: boolean; relative?: number; readonly?: boolean; broken?: boolean
   canDisable?: boolean; canMove?: boolean; canTrigger?: boolean; canCopy?: boolean; canRemove?: boolean
   program?: 'go' | 'camera'; condition?: string; sharedThreshold?: boolean
@@ -42,6 +43,13 @@ export function flowTriggers(source: FlowSource | FlowEdge) {
 const label = (r: Route) => (names[r.trigger] ?? r.trigger) +
   (r.target ? ' ' + r.target : r.seconds !== undefined ? ' ' + r.seconds + ' 秒' : r.name ? ' ' + r.name : '')
 
+const effects: Record<string, string> = { show: '显示', hide: '隐藏', toggle: '切换', play: '播放', pause: '暂停', animate: '动画', event: '事件' }
+function branchEffect(site: Route['site']) {
+  if (!site) return
+  return site.gesture.branches[site.branch].actions.flatMap(action =>
+    !action.disabled && effects[action.kind] ? [effects[action.kind] + ' ' + action.target] : []).join('、') || undefined
+}
+
 export type FlowGraph = {
   sources: FlowSource[]; edges: FlowEdge[]; computed: FlowSource[]; routes: Map<string, Route>; slots: Map<string, number>
 }
@@ -63,14 +71,15 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
   for (const [index, page] of pages.entries()) {
     const from = page.id
     if (onlyPage && from !== onlyPage) continue
-    function edge(source: FlowSource, r: Route, n = 0) {
+    function edge(source: FlowSource, r: Route, n = 0, site = r.site, emphasis?: number) {
       const { trigger, back, relative, target, seconds, name, dropBlockId } = r
       const id = JSON.stringify([source.id, n])
       let to = relative ? pages[index + relative]?.id : r.jump ? page.nextPageId : r.restart ? entryPage(project).id : r.to
       const control = <T extends { id: string; pageId: string; sourceIds?: string[] }>(items: T[], key?: string) =>
         key && (items.find(c => c.pageId === (to ?? from) && c.sourceIds?.includes(key)) ?? items.find(c => c.id === key)) || undefined
       const camera = control(canvas.cameras, r.cameraId)
-      to ??= camera?.pageId ?? control(canvas.states, r.stateId)?.pageId
+      const state = control(canvas.states, r.stateId)
+      to ??= camera?.pageId ?? state?.pageId
       const broken = !!(r.site && !source.tag || r.cameraId && !camera || to && !pages.some(p => p.id === to)
         || !to && (relative || r.stateId || r.jump))
       const issue = r.issue || (r.cameraId && !camera ? '镜头已不存在' : to && !pages.some(p => p.id === to) ? '目标页不存在'
@@ -81,6 +90,8 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
       const canMove = simple && single && !r.site?.gesture.branches[0].when?.length
       const drop = !dropBlockId && target && html.get(source.path)?.find(item => item.selector === target)?.label
       edges.push({ ...source, id, sourceId: source.id, trigger, triggerLabel: label(drop ? { ...r, target: drop } : r),
+        stateId: state?.id, branch: site?.branch, action: site?.index,
+        effect: emphasis ? '强调 ' + emphasis + ' 秒' : branchEffect(site) ?? state?.name,
         to, cameraId: camera?.id ?? r.cameraId, back, disabled: r.inactive || r.disabled, relative, target, seconds, name, issue, readonly, broken,
         canMove, canDisable: simple && !r.inactive && (single || r.site?.gesture.enabled !== false),
         canTrigger: simple && single && (source.kind === 'element' || source.kind === 'block' && placementTriggers(source.path).length > 1),
@@ -104,7 +115,7 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
           const drop = placements[index].find(b => b.id === action.dropBlockId)
           edge(item, { trigger: action.trigger ?? 'click', to: action.pageId,
             dropBlockId: action.dropBlockId, target: drop?.name || drop?.path.split('/').at(-1),
-            cameraId: action.cameraId, back: action.back, disabled: action.disabled })
+            cameraId: action.cameraId, back: action.back, disabled: action.disabled }, 0, undefined, action.emphasis?.seconds)
         }
       }
       const raw = project.files[path]
@@ -114,7 +125,7 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
       const prefix = block ? (block.name || path.split('/').at(-1) + ' ' + (placements[index].indexOf(block) + 1)) + ' · ' : ''
       for (const element of html.get(path)!) {
         const { slot, start, selector, tag } = element
-        const item: FlowSource = { ...base, id: key('element', slot), start, selector, tag,
+        const item: FlowSource = { ...base, id: key('element', slot), start, selector, tag, sourceSlot: tag ? slot : undefined,
           shared: counts.get(path)!, source: prefix + element.label,
           kind: tag ? 'element' : 'program', computed: element.computed }
         // Report the authored location once, without promoting an observed
@@ -150,9 +161,10 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
         const destination = { to: link.pageId, cameraId: link.cameraId, back: link.back, disabled: link.disabled }
         if (!calls.length) edge(item, { ...destination, trigger: 'outlet', issue: '尚未确认程序如何触发此出口' })
         calls.forEach(({ element, action }, n) => edge({ ...item, start: element.start, selector: element.selector,
+          sourceSlot: element.tag ? element.slot : undefined,
           source: element.label + ' · ' + item.source }, { ...destination, trigger: action.trigger,
           target: action.target, name: action.name, seconds: action.seconds, inactive: action.disabled,
-          issue: action.disabled ? '原件中的触发已停用' : action.issue }, n))
+          issue: action.disabled ? '原件中的触发已停用' : action.issue }, n, action.site))
       }
     }
     if (!jump && page.nextPageId && project.deck.navigation !== 'authored') {

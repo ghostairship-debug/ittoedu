@@ -103,15 +103,17 @@
   background: var(--panel-bg,white);
   border-radius: 9px;
 }
-.glx-behavior:has(.glx-g-batch) { min-height: 305px; }
-.glx-g-batch .glx-g-row > strong, .glx-g-batch .glx-g-chips button {
+.glx-behavior:has(.glx-g-batch) { min-height: 365px; width: 276px; }
+.glx-g-batch .glx-g-row > strong, .glx-g-batch .glx-g-chips button span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 .glx-g-batch .glx-g-row button[aria-pressed] { flex: 1 1 auto; padding-inline: 3px; }
 .glx-g-batch .glx-g-chips { display: grid; gap: 3px; max-height: 102px; overflow: auto; }
-.glx-g-batch .glx-g-chips button { justify-content: flex-start; }
+.glx-g-batch .glx-g-chips button { flex: 1; justify-content: flex-start; }
+.glx-g-batch .glx-g-chips .glx-g-row > :is(span,select) { flex: 0 0 57px; text-align: center; }
+.glx-g-batch .glx-g-chips .glx-g-row > input { flex: 0 0 47px; padding-inline: 3px; }
 .glx-g-chips svg { margin-left: auto; }
 .glx-behavior .glx-g-batch .glx-g-apply { color:white; background:#087e71; }
 .glx-batch-box { position:absolute; z-index:2147483647; outline:2px solid #087e71; pointer-events:none; }
@@ -120,3 +122,34 @@
   position:absolute; top:-8px; left:-8px; min-width:21px; height:21px;
   border-radius: 999px; font:600 13px/1 sans-serif; color:white; background:#087e71;
 }
+.glx-batch-trigger { outline: 2px dashed #945600; }
+.glx-batch-trigger span { left: auto; right: -8px; background: #945600; padding-inline: 6px; }
+.glx-surface-block[data-gesture-placement] { outline: 2px solid #087e71; }
+.glx-gesture-layers {
+  position: fixed;
+  z-index: 2147483647;
+  display: grid;
+  gap: 5px;
+  width: min(285px, 90vw);
+  max-height: 50vh;
+  overflow: auto;
+  padding: 10px;
+  color: var(--text-primary,#203638);
+  background: var(--panel-bg,white);
+  border: 1px solid #087e71;
+  border-radius: 9px;
+  box-shadow: 0 5px 18px #12323817;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.glx-gesture-layers button {
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  border: 1px solid var(--border,#dae3e3);
+  padding: 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.glx-gesture-layers button:hover { border-color: #087e71; background: #087e7110; }

@@ -3,10 +3,12 @@ import { createPortal } from 'react-dom'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 import type { GlxSurfaceEmpty, GlxSurfaceProps, OpenPoint } from './GlxSurface'
-import { externalTextField, moveHit, replaceHitImage, type EditorHit } from './glxSourceEditing'
+import { moveHits, replaceHitImage, type EditorHit } from './glxSourceEditing'
+import { checkMembers, distinctMembers, enclosedMembers, sameBox, type InlineMember } from './glxInlineSelection'
 import { bytesToDataUrl } from '../export/base64'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
-import { formatInlineSource } from './glxInlineFormat'
+import { inlineCommitTarget, prepareInlineEdit, textConflict } from './glxInlineEdit'
+import { useGlxRecordPicker } from './useGlxRecordPicker'
 import { GlxInlineActions } from './GlxInlineBar'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { connectedReading } from './GlxBindingsHtml'
@@ -17,7 +19,7 @@ import { useGlxInlineHover } from './useGlxInlineHover'
 import { blankHit, canWriteFrame, effectiveTextField, inlinePlacement, requestInlineHit, restoreInlineSelection,
   type GlxInlineHit, type InlinePlacement } from './glxInlineTarget'
 import { GlxInlineInput, type InlineDraft } from './GlxInlineInput'
-import { pickGestureTarget } from './glxGesturePick'
+import { pickGestureTarget, type PptPicker } from './glxGesturePick'
 import { GlxPassageEditor, passageDraft, type PassageDraft } from './GlxPassageEditor'
 import { GlxPassageBack, passageMark, type PassageMark } from './GlxPassageBack'
 import { rebasePassage } from './glxPassageSource'
@@ -27,7 +29,8 @@ import './glxInline.css'
 export type { GlxInlineHit } from './glxInlineTarget'
 type Options = {
   active: boolean; readOnly?: boolean; pageId?: string; revision?: number; project?: ProjectData
-  onCommit(path: string, source: string, expectedRevision: number): Promise<void>
+  onCommit(path: string, source: string, expectedRevision: number, placement: { pageId: string; blockId?: string; path: string }): Promise<void>
+  onLocateSource?(path: string, range: { from: number; to: number }, blockId?: string): void
   onError(message: string): void; onDirtyChange(dirty: boolean): void
   onHit?(value?: GlxInlineHit): void; onOpen: GlxSurfaceProps['onOpen']
   onAsk?(target: GlxInlineHit): void
@@ -35,7 +38,7 @@ type Options = {
   onBehavior?(target: GlxInlineHit, mode: 'action' | 'animation'): void
   onSelectWhole?(target: GlxInlineHit): void
 }
-type Outline = { placement: InlinePlacement; hit: EditorHit; dx: number; dy: number; selected?: boolean; instruction?: boolean }
+type Outline = InlineMember & { dx: number; dy: number; selected?: boolean; instruction?: boolean; group?: InlineMember[] }
 const explain = (e: unknown) => e instanceof Error ? e.message : '原件修改未提交。'
 const outdated = '画面或原稿已经变化，请重新定位。'
 
@@ -47,20 +50,23 @@ function writable(p: InlinePlacement, options: Options) {
 export function useGlxInline(options: Options) {
   const latest = useRef(options), gesture = useRef<AbortController | null>(null)
   latest.current = options
+  const picker = useGlxRecordPicker(options)
   const current = useRef<InlineDraft | null>(null), pending = useRef<Promise<boolean> | null>(null)
   const article = useRef<PassageDraft | null>(null)
   const [body, showBody] = useState<PassageDraft>()
   const [bookmark,remember] = useState<PassageMark>()
   const [draft, setDraft] = useState<InlineDraft>(), [outline, setOutline] = useState<Outline>()
+  const [marquee, setMarquee] = useState<{ placement: InlinePlacement; rect: EditorHit['rect'] }>()
   const [busy, setBusy] = useState(false)
   const anchor = useRef<HTMLDivElement>(null)
-  const moved = useRef<{ placement: InlinePlacement; hit: EditorHit
+  const moved = useRef<{ placement: InlinePlacement; hit: EditorHit; group?: InlineMember[]
     program?: InlineDraft['program'] & { value: string } } | null>(null)
   const restoring = useRef<AbortController | null>(null)
-  const hover = useGlxInlineHover(options.active && !options.readOnly && !draft && !body && !busy, options.project, options.revision)
+  const hover = useGlxInlineHover(options.active && !options.readOnly && !draft && !body && !picker.editing && !busy, options.project, options.revision)
   const clearSelection = useCallback(() => {
     moved.current = null
     restoring.current?.abort()
+    setMarquee(undefined)
     setOutline(undefined)
     latest.current.onHit?.(undefined)
   }, [])
@@ -77,7 +83,7 @@ export function useGlxInline(options: Options) {
   const submit = useCallback((work: () => Promise<void>) => {
     if (pending.current) return pending.current
     setBusy(true)
-    const result = work().then(() => true, e => {
+    const result = Promise.resolve().then(work).then(() => true, e => {
       latest.current.onError(explain(e) + (current.current || article.current ? ' 输入已保留。' : ''))
       return false
     }).finally(() => { pending.current = null; setBusy(false) })
@@ -86,6 +92,8 @@ export function useGlxInline(options: Options) {
   }, [])
 
   const flush = useCallback((): Promise<boolean> => {
+    const picked = picker.flush()
+    if (picked) return picked
     if (pending.current) return pending.current
     if (article.current) {
       const { session, placement: p, hit } = article.current
@@ -96,10 +104,11 @@ export function useGlxInline(options: Options) {
       return submit(async () => {
         const {active,readOnly,revision,project,onCommit}=latest.current
         const source=project?.files[p.path]
-        if (!active || readOnly || revision===undefined || typeof source!=='string' || !canWriteFrame(p.frame)) throw new Error(outdated)
-        const updated=rebasePassage(p.source,source,next,session.article,hit)
-        if (updated===undefined) throw new Error('这段正文也在原稿中发生了变化。请复制本段再核对原稿。')
-        if (updated!==source) await onCommit(p.path,updated,revision)
+        if (!active || readOnly || revision===undefined || typeof source!=='string' || !project) throw new Error(outdated)
+        const placement=inlineCommitTarget(p,latest.current)
+        const updated=rebasePassage(p.source,source,next,session.article,hit,{ path:p.path, files:project.files })
+        if (updated===undefined) throw textConflict(p.source,source,session.article.before.length,p.source.length-session.article.after.length)
+        if (updated!==source) await onCommit(p.path,updated,revision,placement)
         remember(updated===next ? mark : undefined)
         close()
       })
@@ -113,23 +122,18 @@ export function useGlxInline(options: Options) {
     if (edit.value === edit.field.value && !edit.runs.length) { close(); return Promise.resolve(true) }
     if (edit.formatIssue) { latest.current.onError(edit.formatIssue); return Promise.resolve(false) }
     return submit(async () => {
-      const { placement: p, field, hit } = edit
-      if (!writable(p, latest.current)) throw new Error(outdated)
-      const verified = await requestInlineHit(p, new AbortController().signal, hit.request)
-      if (!verified || !writable(p, latest.current) || verified.text !== field.value ||
-          verified.list?.key !== hit.list?.key || verified.origin !== hit.origin) throw new Error(outdated)
-      const { path, field: next, record, key } = effectiveTextField(p.path, p.source, latest.current.project!.files, verified)
-      if (!next || path !== (edit.program?.path ?? p.path) || record !== edit.program?.record ||
-          key !== edit.program?.key || next.from !== field.from || next.to !== field.to) throw new Error(outdated)
-      const source = edit.program ? next.replace(edit.value) : formatInlineSource(p.source, verified, next, edit.value, edit.runs)
-      if (edit.program) moved.current = { placement: p, hit: verified, program: { ...edit.program, value: edit.value } }
-      try { await latest.current.onCommit(path, source, p.revision) }
+      const { placement: p, hit } = edit
+      const verified = canWriteFrame(p.frame) ? await requestInlineHit(p, new AbortController().signal, hit.request) : undefined
+      const { path, source, revision, placement } = prepareInlineEdit(edit, latest.current, verified)
+      if (verified && edit.program) moved.current = { placement: p, hit: verified, program: { ...edit.program, value: edit.value } }
+      try { await latest.current.onCommit(path, source, revision, placement) }
       catch (error) { moved.current = null; throw error }
       close()
     })
-  }, [close, submit])
+  }, [close, submit, picker.flush])
 
   useLayoutEffect(() => {
+    setMarquee(undefined)
     setOutline(undefined)
     const after = moved.current
     moved.current = null
@@ -145,7 +149,16 @@ export function useGlxInline(options: Options) {
           if (result.path !== after.program.path || result.record !== after.program.record ||
               result.key !== after.program.key || result.field?.value !== after.program.value) return
         }
-        selectHit(p, hit)
+        if (after.group) {
+          const others = after.group.slice(1).map(member => ({ ...member,
+            placement: { ...member.placement, revision: p.revision, source: p.source } }))
+          void Promise.all(others.map(m => requestInlineHit(m.placement, controller.signal))).then(hits => {
+            if (!controller.signal.aborted && writable(p, latest.current) &&
+                hits.every((next, i) => next && sameBox(next, others[i].hit))) {
+              selectMembers([{ placement: p, hit }, ...others.map((m, i) => ({ ...m, hit: hits[i]! }))])
+            }
+          }).catch(() => { /* A successful edit must never be retried while restoring its selection. */ })
+        } else selectHit(p, hit)
       })
     }
     return () => { gesture.current?.abort(); restoring.current?.abort() }
@@ -159,6 +172,14 @@ export function useGlxInline(options: Options) {
       ...programReference(p, hit, latest.current.project) })
   }
 
+  function selectMembers(items: InlineMember[]) {
+    const [first] = items
+    if (!first) return clearSelection()
+    if (items.length === 1) return selectHit(first.placement, first.hit)
+    setOutline({ ...first, group: items, dx: 0, dy: 0, selected: true })
+    latest.current.onHit?.(undefined)
+  }
+
   function editText(p: InlinePlacement, hit: EditorHit) {
     if (!writable(p, latest.current)) { latest.current.onError(outdated); return }
     try {
@@ -167,12 +188,15 @@ export function useGlxInline(options: Options) {
       if (reading?.redirect && onBindings) return onBindings({ ...reading.seed, blockId: p.blockId })
       const { field, path, record, key, issue } = effectiveTextField(p.path, p.source, latest.current.project!.files, hit)
       if (!field) {
-        latest.current.onError(issue ?? '无法唯一确定这处文字的来源，请从选区工具条查看原件。')
+        clearSelection()
+        picker.open(p, hit, issue)
         return
       }
       setOutline(undefined)
-      const program = path === p.path ? undefined : { path, record, key }
-      current.current = { placement: p, field, hit, program, value: field.value, runs: [], composing: false }
+      const program = path === p.path && !field.program ? undefined : { path, record, key }
+      const baseSource = latest.current.project!.files[path]
+      current.current = { placement: p, field, hit, program, value: field.value, runs: [], composing: false,
+        baseSource: typeof baseSource === 'string' ? baseSource : undefined }
       setDraft(current.current)
     } catch (error) { latest.current.onError(explain(error)) }
   }
@@ -188,40 +212,42 @@ export function useGlxInline(options: Options) {
           verified.list?.key !== hit.list?.key) throw new Error(outdated)
       const url = bytesToDataUrl(Uint8Array.from(asset.bytes), asset.mimeType)
       const next = replaceHitImage(p.source, inspectHtmlSource(p.source), verified, url, all)
-      await latest.current.onCommit(p.path, next, p.revision)
+      await latest.current.onCommit(p.path, next, p.revision, inlineCommitTarget(p, latest.current))
     })
   }
 
-  function changeGeometry(placement: InlinePlacement, original: EditorHit, change: (checked: EditorHit) => string, dx = 0, dy = 0) {
+  function changeGeometry(placement: InlinePlacement, original: EditorHit, change: (checked: EditorHit[]) => string,
+    dx = 0, dy = 0, group?: InlineMember[]) {
     void submit(async () => {
       if (!writable(placement, latest.current)) throw new Error(outdated)
-      const check = await requestInlineHit(placement, new AbortController().signal)
-      if (!check || !writable(placement, latest.current) ||
-          JSON.stringify(check.box) !== JSON.stringify(original.box) || check.list?.key !== original.list?.key ||
-          check.translate !== original.translate) throw new Error(outdated)
-      const source = change(check)
+      const items = group ?? [{ placement, hit: original }]
+      const checked = await checkMembers(items, new AbortController().signal)
+      if (!writable(placement, latest.current)) throw new Error(outdated)
+      const source = change(checked)
       if (source === placement.source) return
-      moved.current = { hit: check, placement: { ...placement, source,
-        x: placement.x + dx / placement.frame.clientWidth, y: placement.y + dy / placement.frame.clientHeight } }
-      try { await latest.current.onCommit(placement.path, source, placement.revision) }
+      const shifted = items.map(({ placement: p }, i) => ({ hit: checked[i], placement: { ...p, source,
+        x: p.x + dx / p.frame.clientWidth, y: p.y + dy / p.frame.clientHeight } }))
+      moved.current = { ...shifted[0], group: group && shifted }
+      try { await latest.current.onCommit(placement.path, source, placement.revision, inlineCommitTarget(placement, latest.current)) }
       catch (error) { moved.current = null; throw error }
     }).finally(() => setOutline(o => o?.hit.request === original.request ? undefined : o))
   }
-  function move(p: InlinePlacement, hit: EditorHit, dx: number, dy: number) {
-    changeGeometry(p, hit, check => moveHit(p.source, inspectHtmlSource(p.source), check, dx, dy), dx, dy)
+  function move(p: InlinePlacement, hit: EditorHit, dx: number, dy: number, group?: InlineMember[]) {
+    changeGeometry(p, hit, checked => moveHits(p.source, checked, dx, dy), dx, dy, group)
   }
 
   function start(event: MouseEvent<HTMLDivElement>, path: string, point: OpenPoint, empty?: GlxSurfaceEmpty) {
     const { project, revision, active, readOnly } = options
     const source = project?.files[path]
     if (!active || readOnly || revision === undefined || typeof source !== 'string' || !/\.html?$/i.test(path)) return false
-    if (current.current || article.current || pending.current) { void flush(); return true }
+    if (current.current || article.current || pending.current || picker.editing) { void flush(); return true }
     hover.onOriginalLeave()
     restoring.current?.abort()
     const viewport: HTMLDivElement = event.currentTarget
     const owner = inlinePlacement(viewport, point.blockId, event, path, source, revision)
     if (!owner) return true
     const p = owner
+    p.pageId = options.pageId
     if (outline?.selected && p.frame === outline.placement.frame && outline.placement.candidate !== undefined &&
       Math.abs(p.x - outline.placement.x) * p.frame.clientWidth < 4 &&
       Math.abs(p.y - outline.placement.y) * p.frame.clientHeight < 4) p.candidate = outline.placement.candidate
@@ -231,20 +257,52 @@ export function useGlxInline(options: Options) {
     const action = new AbortController(), { signal } = action
     gesture.current = action
     const startX = event.clientX, startY = event.clientY
+    const additive = event.ctrlKey || event.metaKey
+    const selected = outline?.selected && !outline.instruction && outline.placement.frame === p.frame
+      ? outline.group ?? [{ placement: outline.placement, hit: outline.hit }] : []
     let last = { clientX: startX, clientY: startY }, finished = false, hit: EditorHit | undefined
+    let boxing = false, group: InlineMember[] | undefined
+    setMarquee(undefined)
 
     function cancel() {
       action.abort()
+      setMarquee(undefined)
       setOutline(undefined)
       latest.current.onHit?.(undefined)
     }
+    function fail(e: unknown) {
+      if (!signal.aborted) { cancel(); latest.current.onError(explain(e)) }
+    }
     function draw() {
-      if (!hit || signal.aborted) return
+      if (signal.aborted || (!hit && !boxing)) return
       const x = last.clientX - startX, y = last.clientY - startY
       const moved = Math.hypot(x, y) >= 3
-      if (hit.passage && !externalTextField(path, p.source, project!.files, hit)) {
+      const local = surfaceLocalPoint(p.frame, last)
+      const dx = moved ? (local.x - p.x) * p.frame.clientWidth : 0
+      const dy = moved ? (local.y - p.y) * p.frame.clientHeight : 0
+      if (boxing) {
+        if (!moved) {
+          if (finished) { cancel(); empty?.(last, true) }
+          return
+        }
+        const rect = { x: p.x * p.frame.clientWidth + Math.min(0, dx), y: p.y * p.frame.clientHeight + Math.min(0, dy),
+          width: Math.abs(dx), height: Math.abs(dy) }
+        setMarquee({ placement: p, rect })
         if (!finished) return
-        const next = passageDraft(p,hit,moved ? last : undefined)
+        void enclosedMembers(p, rect, signal).then(items => {
+          if (signal.aborted) return
+          if (!writable(p, latest.current)) return cancel()
+          action.abort()
+          setMarquee(undefined)
+          if (items.length) selectMembers(additive ? distinctMembers([...selected, ...items]) : items)
+          else { clearSelection(); empty?.(last, true) }
+        }).catch(fail)
+        return
+      }
+      if (!hit) return
+      if (hit.passage && !group && !additive) {
+        if (!finished) return
+        const next = passageDraft(p,hit,moved ? last : undefined, project!.files)
         if (next) {
           action.abort()
           clearSelection()
@@ -253,9 +311,6 @@ export function useGlxInline(options: Options) {
           return
         }
       }
-      const local = surfaceLocalPoint(p.frame, last)
-      const dx = moved ? (local.x - p.x) * p.frame.clientWidth : 0
-      const dy = moved ? (local.y - p.y) * p.frame.clientHeight : 0
       if (moved && programInterior(hit, p.x * p.frame.clientWidth, p.y * p.frame.clientHeight, p.sx, p.sy)) {
         setOutline({ placement: p, hit, dx, dy, selected: finished, instruction: true })
         if (finished) {
@@ -265,11 +320,15 @@ export function useGlxInline(options: Options) {
         }
         return
       }
-      setOutline({ placement: p, hit, dx, dy })
+      setOutline({ placement: p, hit, dx, dy, group })
       if (!finished) return
       action.abort()
-      if (!moved) { selectHit(p, hit); return }
-      move(p, hit, dx, dy)
+      if (!moved && additive) {
+        const item = hit
+        const rest = selected.filter(member => !sameBox(member.hit, item))
+        selectMembers(rest.length === selected.length ? distinctMembers([...rest, { placement: p, hit }]) : rest)
+      } else if (!moved) selectMembers(group ?? [{ placement: p, hit }])
+      else move(p, hit, dx, dy, group)
     }
     if (empty) {
       const { pointerId } = event as ReactPointerEvent<HTMLDivElement>
@@ -291,19 +350,26 @@ export function useGlxInline(options: Options) {
     void requestInlineHit(p, signal).then(result => {
       if (signal.aborted || !writable(p, latest.current)) return
       if (!result || blankHit(p.frame, result)) {
-        cancel()
-        if (empty) empty(last, finished)
-        else latest.current.onOpen(path, point)
+        if (empty) {
+          boxing = true
+          clearSelection()
+          draw()
+        } else { cancel(); latest.current.onOpen(path, point) }
         return
       }
-      if (empty) { hit = result; draw(); return }
+      if (empty) {
+        hit = result
+        if (selected.length > 1 && selected.some(member => sameBox(member.hit, result))) {
+          group = [{ placement: p, hit: result }, ...selected.filter(member => !sameBox(member.hit, result))]
+        }
+        draw()
+        return
+      }
       selectHit(p, result)
       action.abort()
       if (result.text) editText(p, result)
       else latest.current.onOpen(path, point)
-    }).catch(e => {
-      if (!signal.aborted) { cancel(); latest.current.onError(explain(e)) }
-    })
+    }).catch(fail)
     return true
   }
 
@@ -332,10 +398,28 @@ export function useGlxInline(options: Options) {
         onDirty={options.onDirtyChange} onSubmit={() => void flush()} onCancel={close}
         onError={options.onError} />, detached ? document.body : host)
     }
+    if (marquee) {
+      const { placement, rect } = marquee
+      return createPortal(<div className="glx-inline-outline" data-moving="true" style={{
+        left: placement.left + rect.x, top: placement.top + rect.y, width: rect.width, height: rect.height,
+      }}/>, placement.host)
+    }
     if (!outline) return hover.hover
     const { hit, placement, dx, dy } = outline, { rect } = hit
     const { path, blockId, revision } = placement, target = { path, blockId, hit, revision }
     const project = options.project
+    if (outline.group) {
+      const group = outline.group
+      return createPortal(<>
+        <div ref={anchor} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+          {group.map(({ hit: item }, i) => <div key={i} className="glx-inline-outline" data-selected={!!outline.selected}
+            data-moving={!!(dx || dy)} style={{ left: placement.left + item.rect.x + dx,
+              top: placement.top + item.rect.y + dy, width: item.rect.width, height: item.rect.height }}/>)}
+        </div>
+        {outline.selected && !busy && <GlxInlineGeometry placement={placement} hit={hit} anchor={anchor}
+          onMove={(x,y) => move(placement, hit, x, y, group)} onCancel={clearSelection} onError={options.onError} />}
+      </>, placement.host)
+    }
     if (outline.instruction) return createPortal(<GlxProgramInstruction placement={placement} hit={hit}
       dx={dx} dy={dy} ready={outline.selected} onCancel={clearSelection} onAsk={() => {
         if (!writable(placement, latest.current)) { options.onError(outdated); return }
@@ -346,7 +430,7 @@ export function useGlxInline(options: Options) {
     const open = () => options.onOpen(path, { blockId, x: placement.x, y: placement.y,
       width: placement.frame.clientWidth, height: placement.frame.clientHeight })
     return createPortal(<>
-      <div ref={anchor} className="glx-inline-outline" data-moving={!!(dx || dy)}
+      <div ref={anchor} className="glx-inline-outline" data-moving={!!(dx || dy)} data-selected={!!outline.selected}
         style={{ left: placement.left + rect.x + dx, top: placement.top + rect.y + dy,
           width: rect.width, height: rect.height }} />
       {outline.selected && !busy && <GlxInlineGeometry placement={placement} hit={hit} anchor={anchor}
@@ -366,13 +450,17 @@ export function useGlxInline(options: Options) {
         onBehavior={options.onBehavior && (mode => options.onBehavior?.(target, mode))} />}
     </>, placement.host)
   }
-  function pickTarget(accept: (hit: EditorHit) => void, frame?: HTMLIFrameElement | null) {
+  function pickTarget(accept: (hit: EditorHit) => void, frame?: HTMLIFrameElement | null, role?: 'trigger' | 'appearance',
+    leave?: () => void, pptPicker?:PptPicker) {
     const owner = frame ?? outline?.placement.frame
-    return pickGestureTarget(owner, options.revision, accept, options.onError)
+    return pickGestureTarget(owner, options.revision, accept, options.onError, role, leave && ((path, point) => {
+      leave()
+      latest.current.onOpen(path, point)
+    }), pptPicker)
   }
-  const back = bookmark && !draft && !body && !busy && options.active && !options.readOnly && options.revision!==undefined &&
+  const back = bookmark && !draft && !body && !picker.editing && !busy && options.active && !options.readOnly && options.revision!==undefined &&
     options.pageId===bookmark.pageId && options.project?.files[bookmark.placement.path]===bookmark.placement.source &&
-    <GlxPassageBack mark={bookmark} revision={options.revision} onError={options.onError} escape={!outline}
+    <GlxPassageBack mark={bookmark} revision={options.revision} files={options.project.files} onError={options.onError} escape={!outline}
       onObject={(placement,hit)=>{if (writable(placement,latest.current)) selectHit(placement,hit)}}
       onResume={next => {
         if (current.current || article.current || pending.current || !writable(next.placement,latest.current)) return
@@ -380,5 +468,5 @@ export function useGlxInline(options: Options) {
         article.current=next
         showBody(next)
       }}/>
-  return { surface, overlay: <>{overlay()}{back}</>, editing: !!draft || !!body, flush, clearSelection, pickTarget }
+  return { surface, overlay: <>{overlay()}{back}{picker.overlay}</>, editing: !!draft || !!body || picker.editing, flush, clearSelection, pickTarget }
 }

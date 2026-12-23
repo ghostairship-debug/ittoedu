@@ -211,7 +211,7 @@ async function duplicateBooks(page: Page, { book }: TicketLayout) {
   const panel = page.getByLabel('画布检查器')
   await panel.getByTitle(book, { exact: true }).click()
   const selected = page.locator('.glx-surface-block[data-selected=true]')
-  for (const [label, x] of [['共享引用', '36'], ['独立副本', '310']]) {
+  for (const [label, x] of [['共享引用', '36'], ['新增独立副本', '310']]) {
     await panel.getByRole('button', { name: label, exact: true }).click()
     await expect(page.locator('.glx-surface-block')).toHaveCount(x === '36' ? 5 : 6)
     await expect(panel.getByLabel('对象Y')).toHaveValue(x === '36' ? '170' : '42')

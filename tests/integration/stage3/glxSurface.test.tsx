@@ -2,6 +2,7 @@
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { buildToc } from '../../../src/core/v2/guolingProject'
+import { glxEditorBridgeScript } from '../../../src/shared/html/v2/glxEditorBridge'
 import { ProjectEditSession, type ProjectEditInput } from '../../../src/core/v2/projectEdit'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -71,7 +72,7 @@ async function openSurface(session: ProjectEditSession, browser: Awaited<ReturnT
   }
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const view = (preview: boolean, cameraId?: string, stateId?: string, direct = false) => page.evaluate(
-    args => (window as any).view(args), { preview, cameraId, stateId, direct })
+    args => (window as any).view(args), { preview, cameraId, stateId, direct, showAllLayers: !preview && !stateId })
   const block = (id: string) => page.locator('[data-block-id="' + id + '"]')
   const selected = () => page.locator('.glx-surface-block[data-selected=true]').evaluateAll(
     nodes => nodes.map(node => node.getAttribute('data-block-id')))
@@ -102,7 +103,12 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
   try {
     const { page, ready, button, drag, block, selected, current, errors, view } = await openSurface(session, browser)
     expect(await block('a').boundingBox()).toMatchObject({ x: 64, y: 84, width: 120, height: 80 })
+    expect(await block('b').isVisible()).toBe(false)
+    await page.mouse.click(284, 164)
+    expect(await selected()).toEqual([])
+    // Switch to “显示全部” explicitly before working with both placements.
     await view(false, undefined, undefined, true)
+    await block('b').waitFor({ state: 'visible' })
     await page.locator('[data-inner-edit=true]').first().waitFor()
     await page.evaluate(() => {
       const input = document.createElement('input')
@@ -379,7 +385,7 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await expect.poll(() => world.getAttribute('data-camera-id')).toBe(second().id)
     await view(true, '')
     await expect.poll(() => world.getAttribute('data-camera-id')).toBeNull()
-    await page.evaluate(id => (window as any).view({ preview: false, frameCamera: { id } }), first.id)
+    await page.evaluate(id => (window as any).view({ preview: false, showAllLayers: true, frameCamera: { id } }), first.id)
     await active.waitFor()
     expect(await active.getAttribute('data-camera-id')).toBe(first.id)
     await page.keyboard.press('Escape')
@@ -414,6 +420,73 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 25_000)
+
+it('pans and zooms trial space independently of editing, leaving authored gestures and scrolling alone', async () => {
+  const pages = [{ id: 'one', path: 'index.html', title: '讲解', width: 840, height: 400 }]
+  const source = '<style>html,body{height:100%;margin:0}aside{height:60px;width:150px;overflow:auto}</style>' +
+    '<button>0</button><aside><p style="height:400px">说明</p></aside><div style="height:240px" data-opens="0"></div>' +
+    '<script>document.querySelector("div").addEventListener("click", function() { this.dataset.opens++ })</script>' +
+    '<script>document.querySelector("button").addEventListener("click", function() { this.textContent=Number(this.textContent)+1 })</script>'
+  const playable = (html: string) => html + '<script>' + glxEditorBridgeScript(html) + '</script>'
+  const session = new ProjectEditSession({
+    manifest: { schemaVersion: 2, projectId: 'talk', title: '讲解', entry: 'index.html' },
+    deck: { pages, toc: buildToc(pages) }, bindings: { links: [] }, canvas: { blocks: [], cameras: [], states: [] },
+    files: { 'index.html': playable(source) },
+  })
+  const browser = await launchTestChromium()
+  try {
+    const { page, button, drag, errors, view } = await openSurface(session, browser)
+    const surface = page.locator('.glx-surface-page')
+    const frame = page.locator('iframe[title=page]')
+    const play = () => frame.evaluate(element => (element as HTMLIFrameElement).contentWindow!.postMessage(
+      { type: 'glx.edit.control', playing: true, editable: false }, '*'))
+    const saved = await surface.boundingBox()
+    await view(true)
+    await page.locator('.glx-surface[data-preview=true]').waitFor()
+    await play()
+    const counter = frame.contentFrame().locator('button')
+    await counter.click()
+    expect(await counter.innerText()).toBe('1')
+    const article = frame.contentFrame().locator('aside')
+    await article.hover()
+    await page.mouse.wheel(0, 100)
+    await expect.poll(() => article.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect(await surface.boundingBox()).toEqual(saved)
+    await page.mouse.move(234, 224)
+    await page.mouse.wheel(0, -100)
+    await expect.poll(async () => (await surface.boundingBox())!.width).toBeGreaterThan(900)
+    const zoomed = (await surface.boundingBox())!
+    expect(zoomed.x + zoomed.width / 4).toBeCloseTo(234, 1)
+    const tile = frame.contentFrame().locator('[data-opens]')
+    await page.mouse.click(320, 210)
+    expect(await tile.getAttribute('data-opens')).toBe('1')
+    await drag(320, 210, 60, 40)
+    await expect.poll(async () => (await surface.boundingBox())!.x - zoomed.x).toBeCloseTo(60, 1)
+    expect((await surface.boundingBox())!.y - zoomed.y).toBeCloseTo(40, 1)
+    expect(await tile.getAttribute('data-opens')).toBe('1')
+    await page.mouse.click(380, 250)
+    expect(await tile.getAttribute('data-opens')).toBe('2')
+    expect(await counter.innerText()).toBe('1')
+    await view(false)
+    await page.locator('.glx-surface[data-preview=false]').waitFor()
+    expect(await surface.boundingBox()).toEqual(saved)
+    await view(true)
+    await button('适应窗口').click()
+    expect(await surface.boundingBox()).toEqual(saved)
+    const custom = source + '<script>document.body.addEventListener("pointerdown", () => document.body.dataset.drag = "1")</script>'
+    await frame.evaluate((el, html) => { (el as HTMLIFrameElement).srcdoc = html }, playable(custom))
+    await frame.contentFrame().locator('button').getByText('0').waitFor()
+    await play()
+    await drag(340, 180, 50, 40)
+    expect(await frame.contentFrame().locator('body').getAttribute('data-drag')).toBe('1')
+    expect(await surface.boundingBox()).toEqual(saved)
+    const grip = (await button('平移画布').boundingBox())!
+    await drag(grip.x + 16, grip.y + 12, 50, -60)
+    expect((await surface.boundingBox())!.x).toBeCloseTo(saved!.x + 50, 1)
+    expect(session.revision).toBe(0)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15_000)
 
 it('edits and revisits a rotated off-page shot with the same pointer geometry at different zooms', async () => {
   const pages = [{ id: 'one', path: 'index.html', title: '扩展画布', width: 840, height: 400 }]

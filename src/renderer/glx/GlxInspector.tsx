@@ -15,6 +15,7 @@ import { GlxLayers } from './GlxLayers'
 import { GlxMediaEditor, isGlxMedia } from './GlxMediaEditor'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
+import { inScene, pageScene } from './useGlxScene'
 import './GlxInspector.css'
 
 export type { GlxInspectorHandle }
@@ -43,6 +44,8 @@ export interface GlxInspectorProps extends GlxRouteProps {
   onOpen(path: string, point?: undefined, blockId?: string): void
   cameraId?: string
   stateId?: string
+  showAllLayers?: boolean
+  onAllLayers?(show: boolean): void
   onCamera(id?: string): void
   onState(id?: string): void
   onError(message: string): void
@@ -59,8 +62,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const pages = props.selectedPages?.length ? props.selectedPages : [pageId]
   const cameras = canvas.cameras.filter(c => c.pageId === pageId)
   const states = canvas.states.filter(s => s.pageId === pageId)
-  const state = states.find(s => s.id === stateId)
-  const visible = (id: string) => !state?.visibleBlockIds || state.visibleBlockIds.includes(id) || blocks.some(b => b.id === id && b.global)
+  const state = pageScene(project, pageId, stateId)
+  const visible = (id: string) => !!props.showAllLayers || blocks.some(b => b.id === id && inScene(state, b))
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
   const sources = [...Object.keys(files), ...manifest.media ?? []]
@@ -122,7 +125,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth,
         sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets, onClick: original.onClick,
       }) } }]
-    const shown = state ?? states.find(s => s.initial)
+    const shown = state
     if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id,
       patch: { visibleBlockIds: [...shown.visibleBlockIds, id] } })
     void commit(operations, () => { setPicked(undefined); onCamera(); onSelect([id]) })
@@ -134,10 +137,9 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
 
   function showState(next?: Scene) {
     onState(next?.id)
-    if (next?.visibleBlockIds) {
-      if (currentCamera?.blockId && !next.visibleBlockIds.includes(currentCamera.blockId)) onCamera()
-      onSelect(selected.filter(id => next.visibleBlockIds!.includes(id)))
-    }
+    const included = (id: string) => blocks.some(b => b.id === id && inScene(next, b))
+    if (currentCamera?.blockId && !included(currentCamera.blockId)) onCamera()
+    onSelect(selected.filter(included))
   }
 
   function editView(edit: Edit) {
@@ -327,7 +329,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
             onClick={() => place(single.path, single)}><Link2 size={13} />共享引用</button>
           <button type="button" disabled={readOnly || !!single.groupId || !!single.global || !Object.hasOwn(files, single.path)}
             title={!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用' : single.global ? '先将全局图层恢复为本页对象' : single.groupId ? '请先取消组合' : '复制原件，后续编辑互不影响'}
-            onClick={() => place(single.path, single, true)}><Copy size={13} />独立副本</button>
+            onClick={() => place(single.path, single, true)}><Copy size={13} />新增独立副本</button>
         </div>
       </>}
       {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
@@ -374,11 +376,14 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     <section><GlxRouteManager {...props} forms={forms} /></section>
     {(states.length > 0) && <section>
       <h3><Layers size={14} />命名状态
-        <button type="button" aria-pressed={!state} onClick={() => onState()}>显示全部</button>
+        <button type="button" aria-pressed={!!props.showAllLayers || !state}
+          onClick={() => props.showAllLayers ? showState(state) : props.onAllLayers?.(true)}>
+          {props.showAllLayers && state ? '返回当前场景' : '显示全部'}
+        </button>
         {icon(Plus, '新增状态', () => editView({ kind: 'state' }))}
       </h3>
       {states.map(s => <div key={s.id} className="glx-inspector__row">
-        <button type="button" className="glx-inspector__name" aria-pressed={s.id === state?.id} title={s.name}
+        <button type="button" className="glx-inspector__name" aria-pressed={!props.showAllLayers && s.id === state?.id} title={s.name}
           onClick={() => showState(s)}><span>{s.name}</span>{s.initial && <small>初始</small>}</button>
         {icon(Pencil, '编辑状态 ' + s.name, () => editView({ kind: 'state', item: s }))}
         {icon(Trash2, '删除状态 ' + s.name, () => commit([{ op: 'state.remove', stateId: s.id }],

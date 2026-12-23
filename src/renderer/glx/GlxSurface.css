@@ -260,6 +260,20 @@
 :is(.glx-surface-tools, .glx-surface-floating) > button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent) }
 :is(.glx-surface-tools, .glx-surface-floating) > button[aria-label="移出画布"]:hover { background: var(--danger-soft); color: var(--danger) }
 .glx-surface-size { margin-left: auto; padding-left: 6px }
+.glx-surface-tools > button.glx-trial-pan { cursor: grab; touch-action: none; }
+.glx-surface-tools > button.glx-trial-pan:active { cursor: grabbing; }
+.glx-surface-tools > select {
+  font: inherit;
+  color: inherit;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  max-width: 145px;
+  height: 26px;
+}
+@container (max-width: 820px) {
+  .glx-workspace[data-preview=true] .glx-stage > .glx-inspector { display: none }
+}
 @container (max-width: 675px) {
   .glx-surface-tools { gap: 0; padding: 0 4px }
   :is(.glx-surface-tools, .glx-surface-floating) > i { margin: 0 3px }

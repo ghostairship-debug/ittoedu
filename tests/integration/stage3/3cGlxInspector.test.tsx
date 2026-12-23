@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { parseProject } from '../../../src/core/v2/guolingProject'
 import { prepareProjectEdit, type ProjectEditInput } from '../../../src/core/v2/projectEdit'
 import { GlxInspector } from '../../../src/renderer/glx/GlxInspector'
+import { useGlxScene } from '../../../src/renderer/glx/useGlxScene'
 
 afterEach(cleanup)
 
@@ -26,7 +27,7 @@ function fixture() {
     const [project, update] = useState(model)
     const [selection, select] = useState(['a'])
     const [cameraId, camera] = useState<string>()
-    const [stateId, state] = useState<string | undefined>('before')
+    const { stateId, scene, showAllLayers, onAllLayers } = useGlxScene(project, 'page', false)
     return <GlxInspector project={project} pageId="page" selected={selection} onSelect={select} onOpen={open}
       onEdit={async operations => {
         const revision = edits.length
@@ -34,7 +35,8 @@ function fixture() {
         edits.push(operations)
         update(model)
       }}
-      cameraId={cameraId} onCamera={camera} stateId={stateId} onState={state} onError={error} />
+      cameraId={cameraId} onCamera={camera} stateId={stateId} onState={scene}
+      showAllLayers={showAllLayers} onAllLayers={onAllLayers} onError={error} />
   }
   render(<Page />)
   async function apply(name: string) {
@@ -91,7 +93,7 @@ it('places a stored source in the visible state and makes linked and private cop
   expect(edits[1].map(op => op.op)).toEqual(['block.move', 'block.resize'])
   await apply('共享引用')
   expect(current().canvas.blocks[2]).toMatchObject({ shared: true, path: 'b.html' })
-  await apply('独立副本')
+  await apply('新增独立副本')
   const copy = current().canvas.blocks[3]
   expect(copy).toMatchObject({ shared: false, path: 'b-copy.html' })
   expect(current().files[copy.path]).toBe('<p>乙</p>')
@@ -101,6 +103,7 @@ it('places a stored source in the visible state and makes linked and private cop
 
 it('switches, retargets, orders and removes cameras and changes the initial state atomically', async () => {
   const { apply, current, edits } = fixture()
+  expect(screen.getByRole('button', { name: /原始.*初始/ })).toHaveAttribute('aria-pressed', 'true')
   click('新增镜头')
   enter('镜头名称', '细节')
   await apply('保存镜头')
@@ -130,6 +133,11 @@ it('switches, retargets, orders and removes cameras and changes the initial stat
   await apply('保存状态')
   click('显示全部')
   expect(screen.getByRole('button', { name: /a.html/ })).toBeEnabled()
+  const count = edits.length
+  click('返回当前场景')
+  expect(screen.getByRole('button', { name: /a.html/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /开场.*初始/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(edits).toHaveLength(count)
   await apply('删除状态 开场')
   expect(current().canvas.states).toMatchObject([{ id: 'before', initial: true }])
 })

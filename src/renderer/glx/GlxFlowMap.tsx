@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { flowGraph, flowWrite, type FlowEdge, type FlowEdit } from './glxFlowSource'
+import { resolveTrailStep, type GlxTrailStep } from './glxPathCheck'
 import { useGlxFlowFocus } from './useGlxFlowFocus'
 import { card, centerFlow, fitFlow, flowCurve, flowPositions, initialSpace, zoomFlow, type FlowPoint, type FlowPose } from './glxFlowLayout'
 import { GlxFlowConnection, type FlowDraft } from './GlxFlowConnection'
@@ -17,7 +18,8 @@ import type { Operations, RailEdit } from './glxPageOperations'
 import './GlxPageRail.css'
 import './glxFlowMap.css'
 
-export type FlowTrailStep = { from: string; to: string; edgeId?: string; label?: string }
+export type FlowTrailStep = GlxTrailStep
+const gesture = (e: FlowEdge) => [e.triggerLabel, e.source, e.effect].filter(Boolean).join(' · ')
 type Props = GlxRouteProps & {
   project: ProjectData
   pageId: string
@@ -51,12 +53,16 @@ type RouteLine = { from: string; to: string; label: string; edge?: FlowEdge; ste
 
 export function GlxFlowMap(props: Props) {
   const { project, pageId, onPage, onEdit, onError, onClose, onPlay, onOpenPage, onOpenSource, readOnly,
-    onSelectPages, onEdge, selectedPages = [], trail = [] } = props
+    onSelectPages, onEdge, selectedPages = [] } = props
   const pages = project.deck.pages
   const pageById = new Map(pages.map(p => [p.id, p]))
   const number = (id: string) => pages.findIndex(p => p.id === id) + 1
   const entry = entryPage(project)
   const { edges, sources } = useMemo(() => flowGraph(project), [project])
+  const trail = useMemo(() => (props.trail ?? []).map(step => {
+    const { matched } = resolveTrailStep(step, edges)
+    return matched ? { ...step, edgeId: matched.id, label: gesture(matched) } : step
+  }), [props.trail, edges])
   const [localEdge, setLocalEdge] = useState<string>()
   const selected = edges.find(edge => edge.id === (onEdge ? props.edgeId : localEdge))
   useGlxFlowFocus(selected, selectedPages)
@@ -105,7 +111,6 @@ export function GlxFlowMap(props: Props) {
   const matches = (s: string) => s.toLocaleLowerCase().includes(term)
   const results = pages.filter(p => matches([p.title, p.path, p.chapter, ...p.chapterPath ?? []].join(' ')))
   const resultsEdges = edges.filter(e => matches(e.source + ' ' + e.triggerLabel))
-  const gesture = (e: FlowEdge) => e.triggerLabel + ' · ' + e.source
   const destination = (e: FlowEdge) => e.back ? '返回实际来处' : (e.to && pageById.get(e.to)?.title || '未连接')
     + (e.cameraId ? ' · ' + (project.canvas.cameras.find(c => c.id === e.cameraId)?.name ?? '镜头已移除') : '')
   const pagePoint = (id: string) => base.get(id) ?? { x: 0, y: 0 }

@@ -131,7 +131,7 @@ it('edits the current source behind two canvas references and undoes the revisio
 it('keeps an independent same-page copy separate from the selected shared owner', async () => {
   const { session, choose, button, edit } = setup()
   choose(first)
-  fireEvent.click(button('独立副本'))
+  fireEvent.click(button('新增独立副本'))
   await waitFor(() => expect(session.snapshot().canvas.blocks).toHaveLength(3))
   const copy = session.snapshot().canvas.blocks[2]
   expect(copy.shared).toBe(false)

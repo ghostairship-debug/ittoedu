@@ -9,6 +9,7 @@ import { GlxDrawPath, GlxMotionCurve, GlxMotionPath, motionGeometry } from './Gl
 import { pathEffect } from '../../shared/html/v2/glxMotionCurve'
 import { applyMotion, commitMotion, type MotionStart, type MotionWorkspace } from './glxMotionApply'
 import { useTimelinePreview } from './glxTimelinePreview'
+import { canWriteFrame, requestInlineHit } from './glxInlineTarget'
 import './glxMotionTimeline.css'
 
 export type GlxMotionTimelineHandle = { flush(): Promise<boolean> }
@@ -43,9 +44,52 @@ const numeric = (text: string) => {
   return Number(text)
 }
 
+// Resolve tracks chosen from the list against the same placement, without
+// changing the author's selection or using a different object's rectangle.
+function useCurveAnchor(view: HTMLIFrameElement | undefined, track: GlxMotionTrack | undefined, hit: EditorHit) {
+  const local = track && motionGeometry(hit, track)
+  const [measured, setMeasured] = useState<{ frame: HTMLIFrameElement; track: GlxMotionTrack; hit: EditorHit }>()
+  const remote = !local && track?.curve?.canvas && track.curve.d ? track : undefined
+  useLayoutEffect(() => {
+    if (!view || !remote) return
+    const frame = view, target = remote
+    let pending: AbortController | undefined
+    const observer = new MutationObserver(measure)
+    function stop() {
+      pending?.abort()
+      observer.disconnect()
+      frame.removeEventListener('load', measure)
+    }
+    // A frame can become addressable before the target has been restored.
+    // Retry only on a new readiness signal, cancelling any older measurement.
+    function measure() {
+      pending?.abort()
+      if (!canWriteFrame(frame)) return
+      pending = new AbortController()
+      const { signal } = pending
+      void requestInlineHit({ frame, x: 0, y: 0 }, signal, undefined, true, target.path)
+        .then(next => {
+          if (!next || signal.aborted || !match(target, next.path) || !match(target, next.box) ||
+            !motionGeometry(next, target)) return
+          stop()
+          setMeasured({ frame, track: target, hit: next })
+        }, () => {})
+    }
+    observer.observe(frame, { attributes: true, attributeFilter: ['data-stale', 'data-syncing'] })
+    const host = frame.closest('.glx-live-host')
+    if (host) observer.observe(host, { attributes: true, attributeFilter: ['data-awaiting'] })
+    frame.addEventListener('load', measure)
+    measure()
+    return stop
+  }, [view, remote])
+  return local ?? (remote && measured?.track === remote && measured.frame === view
+    ? motionGeometry(measured.hit, remote) : undefined)
+}
+
 export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, onSource, onRelocate, onError, onDirtyChange, ref, disabled }: Props) {
   const revision = motionFiles?.revision
   const toggle = useRef<HTMLButtonElement>(null)
+  const lanes = useRef<HTMLDivElement>(null)
   const [open, show] = useState(false)
   const [chosen, select] = useState<string>()
   const [solo, isolate] = useState(false)
@@ -106,9 +150,27 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   const keys = Object.keys(frame?.values ?? {})
   const literal = selected?.kind === 'waapi'
   const current = (literal && !keys.includes(property) ? '' : property) || keys[0] || 'translate'
-  const geometry = selected && motionGeometry(hit, selected)
   const curve = selected?.curve
-  const view = draw && getFrame?.()
+  const [view, setView] = useState<HTMLIFrameElement>()
+  // The page or its host ref can be temporarily detached during a render.
+  // Bind the overlay after commit, never move it into the drawer mid-drag.
+  useLayoutEffect(() => {
+    const current = draw ? getFrame?.() ?? undefined : undefined
+    if (current !== view) setView(current)
+  })
+  const geometry = useCurveAnchor(view, selected, hit)
+  useLayoutEffect(() => {
+    if (open && matched === selected && curve?.canvas && curve.d) setDraw(true)
+  }, [open])
+  useLayoutEffect(() => {
+    const list = lanes.current
+    const row = list?.querySelector<HTMLElement>('.glx-time-row[data-selected=true]')
+    if (!list || !row) return
+    const rect = row.getBoundingClientRect(), viewport = list.getBoundingClientRect()
+    const top = viewport.top + (list.querySelector('.glx-time-ruler')?.clientHeight ?? 0)
+    if (rect.top < top) list.scrollTop += rect.top - top
+    else if (rect.bottom > viewport.bottom) list.scrollTop += rect.bottom - viewport.bottom
+  }, [selected?.id, open])
   const creating = !matched && !result.error && !chosen && !!getFrame
   const root = toggle.current?.closest('.glx-canvas-stack')
 
@@ -200,7 +262,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
     choose('')
     report('')
     if (track !== selected) {
-      setDraw(false)
+      setDraw(at === undefined && !!track.curve?.canvas && !!track.curve.d)
       applyTo('one')
       player.stop()
       if (at !== undefined) pendingSeek.current = (track.delay ?? 0) + at * (track.duration ?? 0) / 100
@@ -430,7 +492,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       {creating && view && <GlxDrawPath frame={view} hit={hit} disabled={blocked} finish={createPath}/>}
     </div>}
     {!selected ? !creating && <p>{result.error || '当前原件没有能定位到来源的动画，可选对象添加效果或打开源码。'}</p> : <>
-      <div className="glx-time-scroll">
+      <div className="glx-time-scroll" ref={lanes}>
         <div style={{ width: zoom * 100 + '%' }}>
           <div className="glx-time-ruler">
             <span>对象 · 动效</span>
@@ -452,10 +514,11 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       {timing}
       {frameControls}
       {!player.available && <small>预演需可定位的关键帧和时长。可切到单轨或试运行查看真实效果。</small>}
-      {draw && !creating && curve?.d && <GlxMotionCurve frame={view || undefined} d={curve.d}
+      {draw && !creating && curve?.d && (!curve.canvas || !getFrame || view && geometry) &&
+        <GlxMotionCurve key={selected.id} frame={view} d={curve.d}
         matrix={curve.canvas ? geometry?.curveMatrix : undefined} disabled={blocked}
         edit={value => void commit(() => curve.write(value, scope))}/>}
-      {view && geometry && !curve?.d && <GlxMotionPath frame={view} geometry={geometry} percent={percent}
+      {draw && view && geometry && !curve?.d && <GlxMotionPath frame={view} geometry={geometry} percent={percent}
         disabled={blocked} edit={change => updateFrame({ ...change, at: change.at ?? selected.frames.find(f => f.percent === change.percent)?.percent })} />}
     </>}
   </section>

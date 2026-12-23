@@ -183,3 +183,17 @@ export function inspectFlowHtml(source: string, nodes = flowElements(source), fi
       node.children.some(n => n.kind === 'text' && n.value?.trim())
   })
 }
+
+// Stamp the graph's parsed trigger on its own opening tag, before any script
+// can reorder the document. Never infer a source from live DOM order or text.
+export function markPreviewTriggers(source: string, files: FileLinks) {
+  if (!/data-(?:jump|camera|state)|reader\b|href\s*=/i.test(source)) return source
+  const items = inspectFlowHtml(source, undefined, files)
+    .filter(item => item.tag && item.start !== undefined && item.routes.length)
+    .sort((a, b) => b.start! - a.start!)
+  for (const item of items) {
+    const at = item.start! + 1 + item.tag!.length
+    source = source.slice(0, at) + ' data-glx-trigger="' + item.slot + '"' + source.slice(at)
+  }
+  return source
+}

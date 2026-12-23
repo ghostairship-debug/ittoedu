@@ -39,23 +39,53 @@ export function slideStepControls(animations: AnimStep[], svg: string): string {
       #ppt-steps button:enabled:hover,#ppt-steps button:focus-visible{background:#ffffff30}
       #ppt-steps button:disabled{opacity:.5;cursor:default}
       #ppt-steps output{padding:0 4px;font-variant-numeric:tabular-nums}
+      #ppt-steps{white-space:nowrap;max-width:calc(100% - 18px);overflow:auto}
+    }
+    @media screen and (max-width:350px) {
+      #ppt-steps:not([hidden]){font-size:12px}
+      #ppt-steps button{padding:5px 4px}
     }
     @media print{#ppt-steps{display:none}[data-ppt-shown]{opacity:1!important;clip-path:none!important}}
   </style>
   <nav id="ppt-steps" aria-label="本页动画" hidden>
-    <button type="button">播放步骤</button>
+    <button type="button" title="从头预演，点击下一步触发首组动画">播放步骤</button>
     <button type="button" hidden>上一步</button><output hidden></output>
     <button type="button" hidden>下一步</button><button type="button" hidden>结束</button>
+    <button type="button" title="移动播放条" aria-label="移动播放条">↕</button>
   </nav>
   <script>
   (function(){
     const {initial,steps}=${plan};
     const bar=document.getElementById('ppt-steps');
-    const [play,back,count,next,stop]=bar.children;
+    const [play,back,count,next,stop,move]=bar.children;
     const targets=new Map();
     for(const group of steps) for(const {id} of group)
       targets.set(id,document.querySelector('svg [data-el="'+id+'"]'));
     if([...targets.values()].some(node=>!node||!node.animate))return;
+    // Avoid the authored text, including objects that will appear later.
+    const corners=['right bottom','right top','left bottom','left top'];
+    let corner=0,manual=false;
+    function place(){
+      if(bar.hidden)return;
+      if(!manual){
+        const {width:w,height:h}=bar.getBoundingClientRect();
+        const text=[...document.querySelectorAll('svg text')].map(node=>node.getBoundingClientRect());
+        let best=Infinity;
+        for(const [i,side] of corners.entries()){
+          const x=side.includes('left')?6:innerWidth-w-6;
+          const y=side.includes('top')?6:innerHeight-h-6;
+          let area=0;
+          for(const r of text)area+=Math.max(0,Math.min(r.right,x+w)-Math.max(r.left,x))*
+            Math.max(0,Math.min(r.bottom,y+h)-Math.max(r.top,y));
+          if(area<best){best=area;corner=i}
+          if(!area)break;
+        }
+      }
+      bar.style.inset='auto';
+      for(const side of corners[corner].split(' '))bar.style[side]='6px';
+    }
+    move.onclick=()=>{manual=true;corner=(corner+1)%4;place()};
+    addEventListener('resize',place);
     let position=0, running=[];
     function seek(to,animate){
       for(const effect of running)effect.cancel();
@@ -65,6 +95,7 @@ export function slideStepControls(animations: AnimStep[], svg: string): string {
       back.hidden=count.hidden=next.hidden=stop.hidden=to<0;
       if(to<0){
         for(const node of targets.values())node.removeAttribute('data-ppt-shown');
+        place();
         return;
       }
       const hidden=new Set(initial);
@@ -73,6 +104,7 @@ export function slideStepControls(animations: AnimStep[], svg: string): string {
       count.textContent=to+' / '+steps.length;
       back.disabled=to===0;
       next.disabled=to===steps.length;
+      place();
       if(!animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
       for(const step of steps[to-1]){
         const node=targets.get(step.id);
@@ -86,11 +118,24 @@ export function slideStepControls(animations: AnimStep[], svg: string): string {
         running.push(effect);
       }
     }
-    play.onclick=()=>seek(1,true);
+    play.onclick=()=>seek(0,false);
     back.onclick=()=>seek(position-1,false);
     next.onclick=()=>seek(position+1,true);
     stop.onclick=()=>seek(-1,false);
+    // A placement and its standalone controls use exactly the same click groups.
+    bar.groups=steps;
+    bar.pptStep=async(to,restore)=>{
+      if(!Number.isSafeInteger(to)||to<0||to>steps.length)return false;
+      bar.hidden=true;
+      seek(to,to>0&&!restore);
+      const current=running;
+      try{await Promise.all(current.map(effect=>effect.finished))}
+      catch{return false}
+      return current===running;
+    };
+    bar.release=()=>{if(bar.hidden){bar.hidden=false;seek(-1,false)}};
     bar.hidden=false;
+    place();
   })();
   </script>`
 }

@@ -5,6 +5,26 @@ import { freezeRegionTargets, resolveRegionTargets } from '../../src/renderer/wo
 import { visualRegionSchema } from '../../src/shared/workbench/visualRegion'
 
 describe('visual citations', () => {
+  it('retains an out-of-sync GLX screenshot as history only when the mask touches that preview', async () => {
+    const root = document.createElement('div')
+    root.className = 'glx-surface-world'
+    const viewport = { x: 0, y: 0, width: 100, height: 40 }
+    for (const [index, id] of ['older', 'ready'].entries()) {
+      const block = document.createElement('div')
+      block.className = 'glx-surface-block'
+      block.dataset.blockId = id
+      if (!index) block.innerHTML = '<div class="glx-surface-original"><div class="glx-live-host" data-awaiting="true"><iframe class="glx-frame"></iframe></div></div>'
+      block.getBoundingClientRect = () => new DOMRect(index * 50, 0, 50, 40)
+      root.append(block)
+    }
+    const anchors = freezeRegionTargets(root, viewport)
+    root.querySelector('[data-awaiting]')!.removeAttribute('data-awaiting')
+    const read = async (x: number) => ({ revision: 5, ...await resolveRegionTargets(anchors, viewport,
+      { crop: { x, y: 5, width: 1, height: 1 }, rgba: new Uint8ClampedArray([0, 0, 0, 255]) }) })
+    expect(await read(7)).toMatchObject({ revision: undefined, candidates: [{ id: 'older', role: 'candidate' }] })
+    expect(await read(70)).toMatchObject({ revision: 5, candidates: [{ id: 'ready', role: 'hit' }] })
+  })
+
   it('clips the pen radius and reverse rectangles to the frozen viewport', () => {
     expect(selectionBounds([{ mode: 'rectangle', start: { x: 8, y: 9.3 }, end: { x: 3, y: 4 } },
       { mode: 'brush', size: 6, points: [{ x: 1, y: 1 }] }], { width: 20, height: 20 })).toEqual({ x: 0, y: 0, width: 8, height: 10 })

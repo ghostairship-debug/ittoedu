@@ -74,8 +74,30 @@ function onlyCellFields(node: Element): boolean {
   })
 }
 
+// SetAnimations rebuilds a slide's whole main sequence, including timing IDs.
+// Keep all other timelines opaque (media, interactive sequences, builds,
+// extension payloads and event conditions are not canvas animation steps).
+const effectNodes = new Set(['timing', 'tnLst', 'par', 'cTn', 'childTnLst', 'seq', 'stCondLst', 'cond',
+  'set', 'cBhvr', 'tgtEl', 'spTgt', 'attrNameLst', 'attrName', 'to', 'strVal',
+  'animEffect', 'animRot', 'animScale', 'by', 'animMotion'])
+const effectAttributes = new Set(['id', 'dur', 'restart', 'nodeType', 'fill', 'concurrent', 'nextAc', 'delay',
+  'presetID', 'presetClass', 'presetSubtype', 'spid', 'val', 'transition', 'filter', 'by', 'x', 'y', 'origin', 'path', 'pathEditMode'])
+const effectTypes = new Set(['tmRoot', 'mainSeq', 'clickEffect', 'withEffect', 'afterEffect'])
+
+function canvasTimeline(node: Element): boolean {
+  const times = descendants(node, NS.slide, 'cTn')
+  if (times[0]?.getAttribute('nodeType') !== 'tmRoot' || times[1]?.getAttribute('nodeType') !== 'mainSeq'
+    || !times.some(time => time.hasAttribute('presetClass')) || !descendants(node, NS.slide, 'spTgt').length) return false
+  return [node, ...descendants(node, '*', '*')].every(item =>
+    item.namespaceURI === NS.slide && effectNodes.has(item.localName)
+    && (!item.hasAttribute('nodeType') || effectTypes.has(item.getAttribute('nodeType')!))
+    && Array.from(item.attributes).every(attr => attr.namespaceURI === 'http://www.w3.org/2000/xmlns/'
+      || !attr.namespaceURI && effectAttributes.has(attr.name)))
+}
+
 function opaqueSlideNodes(pkg: OfficePackage, part: string, retainedIds?: ReadonlySet<string | null>): Map<string, number> {
   const result = new Map<string, number>()
+  const slide = pkg.xml(part).documentElement
   const visit = (node: Element, objectId: string | undefined, ancestry: string): void => {
     if (node.namespaceURI === NS.slide && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(node.localName)) {
       objectId = descendants(node, NS.slide, 'cNvPr')[0]?.getAttribute('id') || undefined
@@ -88,6 +110,7 @@ function opaqueSlideNodes(pkg: OfficePackage, part: string, retainedIds?: Readon
       || node.namespaceURI === NS.drawing && node.localName === 'graphicData' && node.getAttribute('uri') !== 'http://schemas.openxmlformats.org/drawingml/2006/table'
       || Boolean(node.namespaceURI && ![NS.slide, NS.drawing, MC].includes(node.namespaceURI))
     if (protectedNode) {
+      if (node.namespaceURI === NS.slide && node.localName === 'timing' && node.parentNode === slide && canvasTimeline(node)) return
       if (objectId && retainedIds && !retainedIds.has(objectId) && onlyCellFields(node)) return
       const key = JSON.stringify([objectId, location, canonical(node)])
       result.set(key, (result.get(key) ?? 0) + 1)
@@ -95,7 +118,7 @@ function opaqueSlideNodes(pkg: OfficePackage, part: string, retainedIds?: Readon
     }
     for (const child of Array.from(node.childNodes)) if (child.nodeType === 1) visit(child as Element, objectId, location)
   }
-  visit(pkg.xml(part).documentElement, undefined, '')
+  visit(slide, undefined, '')
   return result
 }
 

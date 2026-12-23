@@ -10,6 +10,7 @@ import { inspectProgramRoutes } from '../../shared/html/programRoutes'
 import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
 import { scanPageText } from '../../shared/runtimeText/scanPageText'
+import { textDestinations, type TextContext } from '../../shared/html/v2/glxTextWriter'
 import type { DefaultTreeAdapterTypes as Html } from 'parse5'
 
 export type StyleKind = 'color' | 'font' | 'size'
@@ -17,6 +18,7 @@ export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'progra
 export type SearchField = {
   kind: SearchKind; label: string; value: string; from?: number; to?: number
   edit?: 'text' | 'html' | StyleKind
+  placeholder?: boolean
   quote?: '' | '"' | "'"; hidden?: boolean; theme?: boolean; cell?: string; sheet?: string
   issue?: 'error' | 'unverified'
 }
@@ -106,7 +108,7 @@ function inlineFields(raw: string, decoded: string, offset: number, quote: Searc
   }, { label, quote })
 }
 
-export function searchSource(path: string, source: string, links: Set<string>, refsOnly = false) {
+export function searchSource(path: string, source: string, links: Set<string>, refsOnly = false, files?: TextContext['files']) {
   const fields: SearchField[] = [], refs: { ref: string; hidden: boolean; from?: number; to?: number; module?: boolean }[] = []
   const actions: { target: string; from: number; to: number }[] = []
   const add = (field: SearchField) => fields.push(field)
@@ -132,6 +134,7 @@ export function searchSource(path: string, source: string, links: Set<string>, r
     if (!refsOnly) styleFields(css, offset, add)
   }
   let outlets: string[] = []
+  let overwritten: ReturnType<typeof textDestinations> | undefined
   function visit(node: Html.ChildNode, parent: string, hidden: boolean, bound: boolean) {
     const loc = node.sourceCodeLocation
     if (node.nodeName === '#text' && loc) {
@@ -139,9 +142,10 @@ export function searchSource(path: string, source: string, links: Set<string>, r
       const value = (node as Html.TextNode).value
       if (!value.trim()) return
       const raw = source.slice(loc.startOffset, loc.endOffset)
-      const editable = !bound && decodeHtmlEntities(raw.replace(/\r\n?/g, '\n')) === value
+      const placeholder = overwritten?.(loc.startOffset, loc.endOffset)
+      const editable = !bound && !placeholder && decodeHtmlEntities(raw.replace(/\r\n?/g, '\n')) === value
       add({ kind: bound ? 'data' : 'text', label: parent, value, from: loc.startOffset, to: loc.endOffset,
-        hidden, edit: editable ? 'html' : undefined })
+        hidden, placeholder, edit: editable ? 'html' : undefined })
       return
     }
     if (!('tagName' in node)) return
@@ -185,6 +189,7 @@ export function searchSource(path: string, source: string, links: Set<string>, r
   try {
     const html = /\.html?$/i.test(path)
     if (html || /\.vue$/i.test(path)) {
+      if (html && !refsOnly) overwritten = textDestinations(source, files && { path, files })
       if (!refsOnly || /(?:\bsrc|\bhref)\s*=|@import\b/i.test(source))
         for (const node of parseHtmlSourceDocument(source).childNodes) visit(node, '', false, false)
       if (refsOnly || !html) return { fields, refs, outlets, actions }

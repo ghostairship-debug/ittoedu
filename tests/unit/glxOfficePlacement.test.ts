@@ -6,6 +6,35 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { officePlacement, selectedSlides, type OfficeRange } from '../../src/renderer/glx/glxOfficePlacement'
 import { glxOfficeSession, roster } from '../helpers/glxOfficeSession'
 
+it.each([true, false])('adds the range on the invoking page, leaving the existing placement intact (shared=%s)', async shared => {
+  const path = '名单.xlsx'
+  const h = await glxOfficeSession({ [path]: await roster(), 'other.html': '<p>参会名单</p>' })
+  const pageId = h.snapshot().deck.pages[0].id
+  const apply = async (operations: ProjectEditInput['operations']) => {
+    const expectedRevision = h.session.revision
+    const { next } = prepareProjectEdit(h.snapshot(), expectedRevision, { operations, expectedRevision, operationId: crypto.randomUUID() })
+    await h.session.commit(next, expectedRevision)
+  }
+  await apply([
+    { op: 'page.add', page: { id: 'other', title: '简报', path: 'other.html', width: 1280, height: 720 } },
+    { op: 'block.place', block: { id: 'full', path, pageId, shared, frame: { x: 10, y: 20, w: 400, h: 300, z: 1 } } },
+  ])
+  const [original] = h.snapshot().canvas.blocks
+  const view: OfficeRange = { format: 'xlsx', sheet: '原表', range: 'B2:B3' }
+  const add = officePlacement(h.snapshot(), path, 'other', undefined, original, [view], 'add')
+  expect(add.pageId).toBe('other')
+  await apply(add.operations)
+  const [whole, placed] = h.snapshot().canvas.blocks
+  expect(whole).toEqual(original)
+  expect(placed).toMatchObject({ id: add.ids[0], pageId: 'other', shared, officeView: view })
+  expect(placed.path === path).toBe(shared)
+  expect((await h.history('undo')).canvas.blocks).toEqual([original])
+  const replace = officePlacement(h.snapshot(), path, 'other', undefined, original, [view], 'replace')
+  expect(replace.pageId).toBe(pageId)
+  await apply(replace.operations)
+  expect(h.snapshot().canvas.blocks).toEqual([{ ...original, officeView: view }])
+})
+
 it('places two cropped views of one workbook and restores the full view in place without changing its frame', async () => {
   const path = '名单.xlsx', bytes = await roster()
   const h = await glxOfficeSession({ [path]: bytes })

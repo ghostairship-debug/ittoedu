@@ -83,26 +83,43 @@ export function editSequence(steps: Sequence, operation: AccentEdit, accent: Acc
 }
 
 let sequence = 0
-export function previewMotion(frame: HTMLIFrameElement | null | undefined, path: EditorHit['path'],
-  imageIndex: number | undefined, steps: Sequence, seconds: number) {
+export type MotionReceiver = { issue?: string; inlineBlock?: boolean }
+type MotionReply = { ok?: boolean; rows?: MotionReceiver[] }
+function motionRequest(frame: HTMLIFrameElement | null | undefined, payload: object, reply: string) {
   const win = frame?.contentWindow, request = ++sequence
   const missing = '当前画面已变化，请重新选择对象再试。'
   if (!win || !frame?.isConnected || frame.closest('[hidden], [data-awaiting=true]') ||
       frame.dataset.stale === 'true' || frame.dataset.syncing === 'true') return Promise.reject(new Error(missing))
-  return new Promise<void>((resolve, reject) => {
-    function finish(ok: boolean) {
+  return new Promise<MotionReply>((resolve, reject) => {
+    function finish(result?: MotionReply) {
       clearTimeout(timer)
       window.removeEventListener('message', receive)
-      if (ok) resolve()
+      if (result && frame?.isConnected && frame.contentWindow === win) resolve(result)
       else reject(new Error(missing))
     }
     function receive(event: MessageEvent) {
-      if (event.source === win && event.data?.type === 'glx.edit.motionResult' && event.data.request === request)
-        finish(event.data.ok === true)
+      if (event.source === win && event.data?.type === reply && event.data.request === request)
+        finish(event.data)
     }
-    const timer = window.setTimeout(() => finish(false), 1500)
+    const timer = window.setTimeout(finish, 1500)
     window.addEventListener('message', receive)
-    win.postMessage({ type: 'glx.edit.previewMotion', request, path, seconds, frames: motionFrames(steps),
-      imageIndex: path.at(-1)?.name === 'img' ? imageIndex : undefined }, '*')
+    win.postMessage({ ...payload, request }, '*')
   })
+}
+
+export async function previewMotion(frame: HTMLIFrameElement | null | undefined, path: EditorHit['path'],
+  imageIndex: number | undefined, steps: Sequence, seconds: number) {
+  const { ok } = await motionRequest(frame, { type: 'glx.edit.previewMotion', path, seconds, frames: motionFrames(steps),
+    imageIndex: path.at(-1)?.name === 'img' ? imageIndex : undefined }, 'glx.edit.motionResult')
+  if (!ok) throw new Error('当前画面已变化，请重新选择对象再试。')
+}
+
+export async function motionReceivers(frame: HTMLIFrameElement | null | undefined,
+  targets: Pick<EditorHit, 'path' | 'imageIndex'>[], css?: string) {
+  const properties = [...new Set(Array.from((css ?? '').matchAll(/(?:^|[;{])\s*(offset-path|transform|translate|scale|rotate)\s*:/gi),
+    match => match[1].toLowerCase()))]
+  const { rows } = await motionRequest(frame, { type: 'glx.edit.motionTargets', targets, properties,
+    visibleOnly: css === undefined }, 'glx.edit.motionTargetsResult')
+  if (!Array.isArray(rows) || rows.length !== targets.length) throw new Error('当前画面已变化，请重新选择动画对象。')
+  return rows
 }

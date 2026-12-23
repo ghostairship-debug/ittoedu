@@ -103,6 +103,20 @@ it('只取同一现场的前景文字和样式，滚动、旋转、输入及换�
   expect(legend).toMatchObject({ text: '渠道图例', style: { color: 'rgb(128, 96, 82)', fontWeight: '400' } })
   expect(source.slice(legend.from, legend.to)).toBe('渠道图例')
   expect(candidates.find(c => c.id === 'front')?.role).toBe('container')
+  // A screenshot can be historical even while its HTML renderer still responds to hit tests.
+  const owner = page.locator('.glx-live-host').first()
+  await owner.evaluate(node => node.setAttribute('data-stale', 'true'))
+  await freeze()
+  await owner.evaluate(node => node.removeAttribute('data-stale'))
+  const previous = await probe(points)
+  expect({ revision: 2, ...previous }).toHaveProperty('revision', undefined)
+  expect(previous.candidates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: '#legend', blockId: 'front', text: '渠道图例', role: 'candidate' }),
+  ]))
+  for (const item of previous.candidates) {
+    expect(item.role).toBe('candidate')
+    for (const key of ['record', 'key', 'from', 'to']) expect(item).not.toHaveProperty(key)
+  }
   await show(false, '<!doctype html><body style="margin:0"><section style="height:100vh">' +
     '<div id="bar" style="height:90px;background:white">遮住标题</div></section></body>')
   await page.locator('iframe[title="glass.html"]:not([data-syncing])').waitFor()

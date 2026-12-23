@@ -35,8 +35,11 @@ function area(view: OfficeRange) {
 }
 
 /** Existing placements retain their own geometry and links. New views refer back to the same Office file. */
-export function officePlacement(project: ProjectData, path: string, pageId: string, stateId: string | undefined,
+export function officePlacement(project: ProjectData, path: string, originPageId: string, stateId: string | undefined,
   original: OfficePlacement | undefined, views: OfficeRange[], mode: OfficeAction) {
+  // Opening a file from another page can resolve its only existing placement.
+  // That placement owns an in-place change, never the destination of a new view.
+  const pageId = mode === 'add' || original?.global ? originPageId : original?.pageId ?? originPageId
   const page = project.deck.pages.find(p => p.id === pageId)
   if (!page || !project.files[path]) throw new Error('原件或目标页已移除，请重新打开。')
   const operations: ProjectEditInput['operations'] = []
@@ -44,11 +47,10 @@ export function officePlacement(project: ProjectData, path: string, pageId: stri
     if (!original || original.path !== path || original.locked) throw new Error('请选择未锁定的原件放置。')
     if (mode === 'replace' && views.length !== 1) throw new Error('请选择单一区域，或另放多份引用。')
     operations.push({ op: 'block.update', blockId: original.id, patch: { officeView: mode === 'whole' ? null : views[0] } })
-    return { operations, ids: [original.id] }
+    return { operations, ids: [original.id], pageId }
   }
   if (!views.length) throw new Error('请先选择要放置的内容。')
   const owner = project.canvas.blocks.find(b => b.path === path && !b.shared)
-  if (owner && !owner.global && owner.pageId !== pageId) throw new Error('请回到独立原件所在页放置副本。')
   const z = blocksForPage(project, pageId).reduce((max, block) => Math.max(max, block.frame.z), 0)
   const columns = Math.ceil(Math.sqrt(views.length)), rows = Math.ceil(views.length / columns)
   const cellW = page.width / columns, cellH = page.height / rows
@@ -64,7 +66,7 @@ export function officePlacement(project: ProjectData, path: string, pageId: stri
       operations.push({ op: 'block.duplicate', blockId: owner.id, newBlockId: id },
         { op: 'block.update', blockId: id, patch: { officeView: view, groupId: null, locked: null, hidden: null,
           initiallyHidden: null, onClick: null, ...(owner.global && { global: null, pageId }) } },
-        { op: 'block.resize', blockId: id, w, h }, { op: 'block.move', blockId: id, x, y, z: z + i + 1 })
+        { op: 'block.resize', blockId: id, w, h }, { op: 'block.move', blockId: id, pageId, x, y, z: z + i + 1 })
     } else operations.push({ op: 'block.place', block: { id, pageId, path, shared: true, officeView: view,
       frame: { x, y, w, h, z: z + i + 1 } } })
     return id
@@ -72,5 +74,5 @@ export function officePlacement(project: ProjectData, path: string, pageId: stri
   const state = project.canvas.states.find(item => item.pageId === pageId && (stateId ? stateId === item.id : item.initial))
   if (state?.visibleBlockIds) operations.push({ op: 'state.update', stateId: state.id,
     patch: { visibleBlockIds: [...state.visibleBlockIds, ...ids] } })
-  return { operations, ids }
+  return { operations, ids, pageId }
 }

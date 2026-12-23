@@ -15,15 +15,24 @@ const host = `
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { GlxMotionTimeline } from './src/renderer/glx/GlxMotionTimeline'
+import { GlxInlineBar } from './src/renderer/glx/GlxInlineBar'
 import './src/renderer/glx/glxWorkspace.css'
 import './src/renderer/glx/glxBehavior.css'
 function Editor() {
   const [text, write] = useState(window.source)
-  const ref = useRef(null), frame = useRef(null)
+  window.receiveSnapshot = next => { window.source = next; write(next) }
+  const ref = useRef(null), frame = useRef(null), anchor = useRef(null)
   window.flush = () => ref.current.flush()
   return <div className="glx-canvas-stack">
-    <div className="glx-sheet">
-      <div className="glx-live-host"><iframe ref={frame} sandbox="allow-scripts" src={'data:text/html;charset=utf-8,' + encodeURIComponent(window.preview)} /></div>
+    <div className="glx-sheet glx-surface-viewport">
+      <div className="glx-live-host"><iframe ref={frame} sandbox="allow-scripts" src={'data:text/html;charset=utf-8,' + encodeURIComponent(window.preview)} />
+        {window.quick && <>
+          <div ref={anchor} style={{position:'absolute',top:100,left:100,width:80,height:36,pointerEvents:'none'}} />
+          <GlxInlineBar anchor={anchor} hit={window.hit} label="网页对象工具">
+            <button style={{width:140}} onClick={()=>window.quickClicked=true}>动画</button>
+          </GlxInlineBar>
+        </>}
+      </div>
       <div className="glx-behavior-host">
         <section className="glx-behavior">
           <GlxMotionTimeline ref={ref} source={text} hit={window.hit} getFrame={() => frame.current}
@@ -60,6 +69,55 @@ it('finishes a retimed click once under reduced motion and replays once after ca
     await image.click()
     await expect.poll(() => output.textContent()).toBe('BB')
     expect(await image.evaluate(el => el.getAnimations().length)).toBe(0)
+  } finally { await browser.close() }
+}, 12_000)
+
+it('remeasures another track on the next ready frame after a miss or a different box, then stops', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
+    page.setDefaultTimeout(3000)
+    const path = glxMotionTracks(source)[0].path
+    const hit = { path, box: path, display: 'block', translate: 'none', inverse: [1, 0, 0, 1],
+      rect: { x: 100, y: 100, width: 80, height: 36 } }
+    const preview = `<body data-count="0"><script>
+      addEventListener('message', ({data}) => {
+        if (data.type !== 'glx.edit.activate') return
+        const n = ++document.body.dataset.count
+        const hit = ${JSON.stringify(hit)}
+        parent.postMessage(n === 1 ? { type:'glx.edit.miss', request:data.request } : {
+          ...hit, type:'glx.edit.hit', request:data.request, path:data.address,
+          box:n === 2 ? hit.box : data.address, rect:{...hit.rect,x:300}
+        }, '*')
+      })
+    </script>`
+    await page.setContent('<style>main{height:100vh;display:flex}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    const frame = page.frameLocator('iframe').locator('body')
+    await frame.waitFor({ state: 'attached' })
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    await page.locator('.glx-time-name').filter({ hasText: 'blink' }).click()
+    await page.getByRole('button', { name: '添加曲线' }).click()
+    const control = page.locator('.glx-time-path circle[data-point="1"]')
+    const readyAgain = () => page.locator('iframe').evaluate(el => {
+      el.dataset.syncing = 'true'
+      delete el.dataset.syncing
+    })
+    for (const n of ['1', '2']) {
+      await expect.poll(() => frame.getAttribute('data-count')).toBe(n)
+      expect(await control.count()).toBe(0)
+      await readyAgain()
+    }
+    await control.waitFor()
+    expect(await control.getAttribute('cx')).toBe('40')
+    expect(await control.locator('xpath=../..').getAttribute('transform')).toContain('340 118')
+    await readyAgain()
+    expect(await frame.getAttribute('data-count')).toBe('3')
+    expect(await page.evaluate(() => Reflect.get(window, 'writes'))).toBe(1)
   } finally { await browser.close() }
 }, 12_000)
 
@@ -209,5 +267,45 @@ it('draws directly from a selected object without any existing tracks and retime
     await expect.poll(async () => (await read()).duration).toBe(1.5)
     expect((await read()).brushStart).toBe('enter')
     expect(await page.evaluate(() => Reflect.get(window, 'source'))).toContain('data-jump="other"')
+    // Revisit the curve after the workspace projects a history result. Grab
+    // slightly off centre on the fitted canvas, not in a separate path view.
+    await page.getByRole('button', { name: '关闭时间轴' }).click()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    await page.locator('.glx-live-host').evaluate(el => { el.style.transform = 'scale(.5)' })
+    const control = page.locator('.glx-live-host .glx-time-path circle[data-point="1"]')
+    await control.waitFor()
+    const previous = await page.evaluate(() => Reflect.get(window, 'source'))
+    await duration.fill('8')
+    await duration.press('Enter')
+    await expect.poll(async () => (await read()).duration).toBe(8)
+    await page.evaluate(value => Reflect.get(window, 'receiveSnapshot')(value), previous)
+    await expect.poll(() => duration.inputValue()).toBe('1.5')
+    const box = (await control.boundingBox())!
+    const x = box.x + box.width / 2 + 5, y = box.y + box.height / 2
+    const writes = await page.evaluate(() => Reflect.get(window, 'writes'))
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y - 15)
+    expect(await page.evaluate(() => Reflect.get(window, 'writes'))).toBe(writes)
+    await page.mouse.up()
+    await expect.poll(async () => (await read()).curve?.d).toBe('M0 0 Q60 -10 120 40')
+    expect(await page.evaluate(() => Reflect.get(window, 'writes'))).toBe(writes + 1)
+    // A saved upward bend reopens under the normal position of the toolbar.
+    // The handle and toolbar must both remain directly operable.
+    await page.getByRole('button', { name: '关闭时间轴' }).click()
+    await page.evaluate(value => {
+      Reflect.set(window, 'quick', true)
+      Reflect.get(window, 'receiveSnapshot')(value.replaceAll('Q60 20', 'Q60 -70'))
+    }, previous)
+    const quick = page.getByRole('button', { name: '动画', exact: true })
+    await quick.waitFor()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    await control.waitFor()
+    await expect.poll(() => control.evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === node
+    })).toBe(true)
+    await quick.click()
+    expect(await page.evaluate(() => Reflect.get(window, 'quickClicked'))).toBe(true)
   } finally { await browser.close() }
 }, 12_000)

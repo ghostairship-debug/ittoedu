@@ -8,6 +8,7 @@ import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { renderDocumentMath } from '../../shared/document/render'
 import { readerMathFields } from '../../shared/document/readerMath'
 import type { PassageObservation } from '../../shared/html/v2/glxPassageObservation'
+import { textDestinations, type TextContext } from '../../shared/html/v2/glxTextWriter'
 import { inlineCss } from './glxInlineFormat'
 import type { EditorHit } from './glxSourceEditing'
 
@@ -77,10 +78,11 @@ function locate(doc:Tree.Document, path:EditorHit['path']) {
   return current
 }
 
-export function passageAt(source:string,hit:EditorHit) {
+export function passageAt(source:string,hit:EditorHit,context?:TextContext) {
   const observation = hit.passage
-  if (!observation) return
-  const {rows,active,offset,ordinal} = observation
+  if (!observation || hit.programWrite || hit.jsxSite || hit.origin) return
+  let {rows,active} = observation
+  const {offset,ordinal} = observation
   const selected = rows[active]
   if (!selected) return
   const path = hit.path.slice()
@@ -93,8 +95,22 @@ export function passageAt(source:string,hit:EditorHit) {
   const target = locate(doc,hit.path)
   const caret = target?.childNodes.filter(n => 'value' in n)[ordinal] as Tree.TextNode|undefined
   if (hit.text !== undefined && (!caret || caret.value !== hit.text)) return
-  const blocks = rows.map(row => children[row.index])
+  let blocks = rows.map(row => children[row.index])
   if (blocks.some((n,i) => !n?.sourceCodeLocation?.startTag || n.tagName!==rows[i].name || attr(n,'id')!==rows[i].id)) return
+  // Keep the contiguous editable paragraphs under the caret. A selection
+  // from their neighbour must never serialize a runtime field as prose.
+  const overwritten = textDestinations(source, context)
+  const dynamic = blocks.map(node => overwritten(node.sourceCodeLocation!.startOffset,node.sourceCodeLocation!.endOffset))
+  if (dynamic[active]) return
+  const restricted = dynamic.some(Boolean)
+  if (restricted) {
+    let from=active, to=active+1
+    while (from>0 && !dynamic[from-1]) from--
+    while (to<rows.length && !dynamic[to]) to++
+    blocks=blocks.slice(from,to)
+    rows=rows.slice(from,to)
+    active-=from
+  }
   const start = blocks[0].sourceCodeLocation!.startOffset, end = blocks.at(-1)!.sourceCodeLocation!.endOffset
   const left = Math.min(...rows.map(r => r.x)), width = Math.max(...rows.map(r => r.x+r.width))-left
   const geometry = {left,width,top:rows[0].y, bottom:rows.at(-1)!.y+rows.at(-1)!.height, background:rows[active].background}
@@ -145,7 +161,7 @@ export function passageAt(source:string,hit:EditorHit) {
     return nodes.paragraph.create(data,spans)
   })
   const model = passageSchema.node('doc',null,content)
-  const result = {before:source.slice(0,start),after:source.slice(end),model,focus,atomic,geometry,rows}
+  const result = {before:source.slice(0,start),after:source.slice(end),model,focus,atomic,geometry,rows,active,restricted}
   // Parser repairs (e.g. malformed overlapping tags) can produce overlapping
   // source ranges. Fall back to the single-run editor instead of normalizing.
   return passageSource(model,result).source===source ? result : undefined
@@ -154,11 +170,13 @@ export type Passage = NonNullable<ReturnType<typeof passageAt>>
 
 // A different file, stylesheet or untouched paragraph may have changed while
 // composing. Verify the actual sibling slots, never search by repeated words.
-export function rebasePassage(base:string,current:string,next:string,article:Passage,hit:EditorHit) {
-  if (current===base || current===next) return next
+export function rebasePassage(base:string,current:string,next:string,article:Passage,hit:EditorHit,context?:TextContext) {
+  if (current===next) return next
   const {before,after,rows}=article
+  const overwritten=textDestinations(current,context)
+  if (current===base) return overwritten(before.length,current.length-after.length) ? undefined : next
   if (!next.startsWith(before) || !next.endsWith(after)) return
-  const path=hit.path.slice(), selected=rows[hit.passage!.active]
+  const path=hit.path.slice(), selected=rows[article.active]
   while (path.length && path.at(-1)?.name!==selected.name) path.pop()
   path.pop()
   function spans(source:string) {
@@ -175,6 +193,7 @@ export function rebasePassage(base:string,current:string,next:string,article:Pas
   if (!a || !b || a.count!==b.count) return
   const active=a.ranges,original=b.ranges
   const from=active[0].from,to=active.at(-1)!.to
+  if (overwritten(from,to)) return
   if (current.slice(from,to)===base.slice(before.length,base.length-after.length))
     return current.slice(0,from)+next.slice(before.length,next.length-after.length)+current.slice(to)
   const changed=spans(next)?.ranges

@@ -2,6 +2,7 @@ import { inspectProgramRoutes } from '../programRoutes'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { installGlxFrameControl } from './glxFrameControl'
 import { installGlxBehaviorPreview } from './glxBehaviorPreview'
+import { trialViewportScript } from './glxTrialViewport'
 import { observeGlxResize } from './glxResizeObservation'
 import { observeGlxPassage } from './glxPassageObservation'
 
@@ -50,6 +51,7 @@ export function glxEditorBridgeScript(html = '') {
     const observeResize = ${observeGlxResize.toString()};
     const observePassage = ${observeGlxPassage.toString()};
     const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')});
+    ${trialViewportScript(html)}
     (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
     addEventListener('keydown', event => {
@@ -115,8 +117,15 @@ export function glxEditorBridgeScript(html = '') {
         return;
       }
       if (m?.type === 'glx.edit.region') return region(m);
+      if (m?.type === 'glx.edit.box') return enclosed(m);
       if (m?.type === 'glx.edit.activate') activate(m, hit => parent.postMessage(hit, '*'));
     });
+    function textAt(run, x, y) {
+      const range = document.createRange();
+      range.selectNodeContents(run);
+      for (const r of range.getClientRects()) if (x >= r.left && y >= r.top && x < r.right && y < r.bottom) return true;
+      return false;
+    }
     // A miss (including a form field) is not evidence of transparency.
     // Pass only bare document space and ordinary, unpainted layout boxes.
     function clearBox(node, x, y) {
@@ -128,11 +137,44 @@ export function glxEditorBridgeScript(html = '') {
           [css.borderLeftWidth, css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth].some(w => w !== '0px') ||
           ['::before','::after'].some(p => getComputedStyle(node,p).content !== 'none')) return false;
       for (const child of node.childNodes) if (child.nodeType === 3 && child.data.trim()) {
-        const range = document.createRange();
-        range.selectNodeContents(child);
-        for (const r of range.getClientRects()) if (x >= r.left && y >= r.top && x < r.right && y < r.bottom) return false;
+        if (textAt(child, x, y)) return false;
       }
       return true;
+    }
+    const control = 'a,button,[role=button],svg g[onclick],svg g[data-jump]';
+    function nonVisual(node) {
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height || node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return true;
+      if (node.localName !== 'input' || (node.type !== 'checkbox' && node.type !== 'radio')) return false;
+      const css = getComputedStyle(node);
+      return css.appearance === 'none' && css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none' &&
+        css.boxShadow === 'none' && [css.borderLeftWidth,css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth].every(w => w === '0px');
+    }
+    // Rectangle selection is a separate action, evaluated once on release.
+    // Retain a real exposed point per object so a later move can use exactly
+    // the same hit and hot-area checks as a direct drag.
+    function enclosed(m) {
+      const hits = [];
+      if (editable()) for (const el of document.body.querySelectorAll('*')) {
+        const owner = el.closest(control);
+        if ((owner && owner !== el) || el.matches(':disabled,[aria-disabled=true]')) continue;
+        if (!owner && !el.matches('img,canvas,video,svg,input,textarea,select,iframe,object,embed') &&
+            !Array.from(el.childNodes).some(n => n.nodeType === 3 && n.data.trim())) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || r.left < m.left || r.right > m.right || r.top < m.top || r.bottom > m.bottom ||
+            nonVisual(el)) continue;
+        for (const [u,v] of [[.5,.5],[.15,.15],[.85,.85],[.85,.15],[.15,.85]]) {
+          const x = r.left + r.width * u, y = r.top + r.height * v;
+          const visible = document.elementFromPoint(x,y);
+          if (!visible || (visible.closest(control) || visible) !== el) continue;
+          activate({ request:m.request, x:x/innerWidth, y:y/innerHeight, hover:true }, hit => {
+            if (hit.type === 'glx.edit.hit' && hit.coverage !== 'transparent')
+              hits.push({ x:x/innerWidth, y:y/innerHeight, hit });
+          });
+          break;
+        }
+      }
+      parent.postMessage({ type:'glx.edit.box.result', request:m.request, hits }, '*');
     }
     function activate(m, send) {
       const miss = () => send({ type: 'glx.edit.miss', request: m.request });
@@ -179,9 +221,12 @@ export function glxEditorBridgeScript(html = '') {
       const candidate = m.verify !== undefined ? previous?.candidate : m.candidate ?? (decoration ? 1 : 0);
       let el = layers[candidate];
       if (!el) return miss();
-      const candidates = !m.region && layers.length > 1 ? layers.map((node, index) => ({ index, name: node.localName,
-        label: (node.getAttribute('aria-label') || node.getAttribute('alt') || node.textContent.trim() || node.id || node.localName)
-          .replace(/\s+/g, ' ').slice(0, 32) })) : undefined;
+      const candidates = !m.region && layers.length > 1 ? layers.map((node, index) => {
+        const { width, height } = node.getBoundingClientRect();
+        return { index, name: node.localName, width, height, nonVisual: nonVisual(node),
+          label: (node.getAttribute('aria-label') || node.getAttribute('alt') || node.textContent.trim() || node.id || node.localName)
+            .replace(/\s+/g, ' ').slice(0, 32) };
+      }) : undefined;
       const math = el.closest('.katex,math')?.closest('.katex') || el.closest('math');
       if (math) el = math.parentElement;
       let text, origin, run, inline;
@@ -189,14 +234,16 @@ export function glxEditorBridgeScript(html = '') {
         const pos = !m.address && document.caretPositionFromPoint?.(x, y);
         const range = !m.address && !pos && document.caretRangeFromPoint?.(x, y);
         const caret = pos?.offsetNode || range?.startContainer;
-        if (caret?.nodeType === 3 && el.contains(caret) && caret.data.trim()) {
+        // Caret APIs return the nearest insertion point even from empty BODY
+        // space. Never promote that neighbouring text to the drag target.
+        if (caret?.nodeType === 3 && el.contains(caret) && caret.data.trim() && textAt(caret, x, y)) {
           el = caret.parentElement;
           run = caret;
           text = caret.data;
           origin = caret.nextSibling?.nodeType === 8 && caret.nextSibling.data.startsWith('cw-text:') ? caret.nextSibling.data.slice(8) : undefined;
         } else {
           const runs = Array.from(el.childNodes).filter(n => n.nodeType === 3 && n.data.trim());
-          if (runs.length === 1) {
+          if (runs.length === 1 && (el !== document.body || textAt(runs[0], x, y))) {
             run = runs[0];
             text = runs[0].data;
             const marker = runs[0].nextSibling;
@@ -252,7 +299,7 @@ export function glxEditorBridgeScript(html = '') {
       const image = el.localName === 'img' && el.getAttribute('data-guoling-source-image');
       const imageIndex = image && /^\d+$/.test(image) &&
         document.querySelectorAll('img[data-guoling-source-image="' + image + '"]').length === 1 ? Number(image) : undefined;
-      const box = el.closest('a,button,[role=button],svg g[onclick],svg g[data-jump]') || el;
+      const box = el.closest(control) || el;
       const rect = box.getBoundingClientRect(), style = getComputedStyle(box);
       let matrix = new DOMMatrix();
       for (let p = box.parentElement; p; p = p.parentElement) {
@@ -304,7 +351,7 @@ export function glxEditorBridgeScript(html = '') {
       const readingIds = relation && ['for','aria-describedby','aria-labelledby']
         .flatMap(attr => (relation.getAttribute(attr) || '').split(/\s+/)).filter(Boolean);
       send({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
-        readingIds: readingIds || undefined,
+        readingIds: readingIds || undefined, nonVisual: nonVisual(el),
         rendition: imageIndex !== undefined && !m.hover ? rendition(el) : undefined,
         style: paint ? { color: el instanceof SVGElement && paint.fill !== 'none' ? paint.fill : paint.color,
           fontWeight: paint.fontWeight } : undefined,

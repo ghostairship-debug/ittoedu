@@ -23,9 +23,48 @@ export function installGlxBehaviorPreview(editable: () => boolean) {
     if (root instanceof Element && root !== document.body && document.body.contains(root) &&
         (imageIndex === undefined || root.getAttribute('data-guoling-source-image') === String(imageIndex))) return root
   }
+  // A non-replaced inline can have a running animation and still ignore every
+  // transform. Try the exact specificity of the effect class without touching
+  // the author's attributes, adding wrappers or dispatching any click.
+  function receiver(item: Parameters<typeof element>[0], properties: string[], visibleOnly: boolean) {
+    const node = element(item)
+    if (!node) return { issue: '画面中没有找到这个原件，请重新点选。' }
+    const style = getComputedStyle(node)
+    if (!node.getClientRects().length || style.display === 'contents') return { issue: '当前没有可显示的布局框，请切到可见状态。' }
+    if (visibleOnly && node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false)
+      return { issue: '对象在当前画面不可见。' }
+    for (const key of properties) {
+      if (style.getPropertyValue(key) && style.getPropertyValue(key) !== 'none')
+        return { issue: '已有 ' + key + '，请在时间轴调整原效果。' }
+    }
+    if (!properties.length || style.display !== 'inline' || !(node instanceof HTMLElement) ||
+        node.matches('img, video, audio, iframe, canvas, input, object, embed')) return {}
+    const issue = '转为可移动的行内块会改变排版，请改选外层。'
+    if (node.getClientRects().length > 1) return { issue }
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const outline = () => [range.getBoundingClientRect(), node.parentElement!.getBoundingClientRect(),
+      node.nextElementSibling?.getBoundingClientRect()].flatMap(rect => rect ? [rect.x, rect.y, rect.width, rect.height] : [])
+    const before = outline()
+    const trial = new CSSStyleSheet()
+    const address = item.path.map(step => ':nth-child(' + (step.index + 1) + ')').join(' > ')
+    trial.replaceSync(':where(' + address + '):nth-child(n) { display: inline-block }')
+    const sheets = [...document.adoptedStyleSheets]
+    document.adoptedStyleSheets = [...sheets, trial]
+    try {
+      if (getComputedStyle(node).display !== 'inline-block' || outline().some((n, i) => Math.abs(n - before[i]) > .25)) return { issue }
+      return { inlineBlock: true }
+    } finally { document.adoptedStyleSheets = sheets }
+  }
   addEventListener('message', event => {
     if (event.source !== parent) return
     const m = event.data
+    if (m?.type === 'glx.edit.motionTargets') {
+      const rows = editable() && Array.isArray(m.targets) && m.targets.map((item: Parameters<typeof element>[0]) =>
+        receiver(item, m.properties, m.visibleOnly))
+      parent.postMessage({ type: 'glx.edit.motionTargetsResult', request: m.request, rows }, '*')
+      return
+    }
     if (m?.type === 'glx.edit.readPosition') {
       const current = editable() && element(m)
       parent.postMessage({ type: 'glx.edit.mediaPosition', request: m.request,
@@ -60,6 +99,12 @@ export function installGlxBehaviorPreview(editable: () => boolean) {
             if (!frames.length) throw Error()
             if (frames[0].offset !== 0) frames.unshift({ offset: 0, easing: track.kind === 'waapi' ? 'linear' : track.easing || 'linear' })
             if (frames.at(-1)?.offset !== 1) frames.push({ offset: 1 })
+            // Timeline sampling bypasses the class normally added by the click.
+            if (track.name && getComputedStyle(node).display === 'inline' &&
+                Array.from(document.querySelectorAll('style')).some(tag => tag.sheet &&
+                  Array.from(tag.sheet.cssRules).some(rule => rule instanceof CSSStyleRule &&
+                    rule.selectorText === '.' + track.name && rule.style.display === 'inline-block')))
+              for (const frame of frames) frame.display = 'inline-block'
             const effect = new KeyframeEffect(node, frames, { duration: track.duration * 1000, delay: track.delay * 1000,
               iterations: track.iterations, direction: track.direction, fill: track.fill,
               easing: track.kind === 'waapi' ? track.easing : 'linear' })

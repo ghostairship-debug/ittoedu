@@ -130,6 +130,8 @@
   /* The unscaled inner box must never add scroll range when text gains focus. */
   overflow: clip;
 }
+/* SDK zoom transforms the stage only. Its clipping parent must cover enlarged slides. */
+.pptx-editor__surface > [data-web-ppt-editor] { min-height: 100%; }
 .pptx-editor__surface [contenteditable] { user-select: text; }
 .pptx-editor__surface :is([data-edit-selection-frame], [data-edit-handle], [data-edit-rotation-stem], [data-edit-marquee-candidate]) { stroke: var(--accent); }
 .pptx-editor__inspector { display: flex; flex-direction: column; flex: 0 0 clamp(214px, 26%, 270px); min-width: 0; background: var(--panel-bg); }

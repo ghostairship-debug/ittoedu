@@ -120,10 +120,11 @@ export function GlxBehaviorEditor({
       if (ok) choose({ hit, beat: operation === '追加' ? steps.length : beat })
     })
   }
-  function applyGesture(create: () => { source: string; hit?: EditorHit }) {
-    void update(async () => {
-      const next = create()
-      await onSource(next.source)
+  type GestureEdit = { source: string; hit?: EditorHit }
+  function applyGesture(create: () => GestureEdit | Promise<GestureEdit>) {
+    return update(async () => {
+      const next = await create()
+      if (next.source !== source) await onSource(next.source)
       if (next.hit) gestures?.onRelocate?.(next.hit)
       choose(undefined)
     })

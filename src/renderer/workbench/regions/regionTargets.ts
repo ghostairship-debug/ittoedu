@@ -8,7 +8,7 @@ import { flowTargets, glxTargets, surfaceTarget, type GlxTarget } from './glxReg
 export { prepareRegionTargets, releaseRegionTargets } from './glxRegionTargets'
 
 type Candidate = VisualRegion['candidates'][number]
-interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget; glx?: GlxTarget }
+interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget; glx?: GlxTarget; historical?: boolean }
 
 function describe(element: Element): Candidate | undefined {
   const attribute = (name: string) => element.getAttribute(name)
@@ -74,8 +74,12 @@ export function freezeRegionTargets(root: HTMLElement, viewport: Box): Anchor[] 
     const media = candidate.kind === 'media' ? mediaRegionTarget(node) : undefined
     if (node instanceof HTMLElement && node.closest('.glx-surface-world') && ['page', 'block'].includes(candidate.kind)) {
       const pageId = node.closest<HTMLElement>('.glx-surface-page')?.dataset.pageId
+      // Snapshot synchronization once, alongside the screenshot. A stale
+      // preview may finish refreshing while the user draws the second stroke.
+      const frame = node.querySelector(':scope > .glx-surface-original .glx-live-host iframe.glx-frame')
+      const historical = !!frame?.closest('[data-stale=true],[data-syncing=true],[data-awaiting=true]')
       anchors.push({ candidate: { ...candidate, pageId, blockId: node.dataset.blockId, sourcePath: node.dataset.sourcePath },
-        bounds: local(rect), visible: local(visible), glx: surfaceTarget(node, viewport) })
+        bounds: local(rect), visible: local(visible), historical, glx: surfaceTarget(node, viewport) })
       continue
     }
     anchors.push({ candidate, bounds: local(rect), visible: local(visible), ...(node instanceof HTMLIFrameElement ? { frame: node } : {}),
@@ -102,7 +106,8 @@ export async function resolveRegionTargets(anchors: readonly Anchor[], viewport:
     if (known.has(key)) return
     known.add(key); candidates.push(candidate)
   }
-  for (const item of await glxTargets(anchors, mask)) add(item)
+  const { historical, candidates: glxCandidates } = await glxTargets(anchors, mask)
+  for (const item of glxCandidates) add(item)
   for (const { candidate, frame, bounds, visible, glx } of anchors) {
     if (glx) continue
     if (candidates.length > 32) break
@@ -124,5 +129,8 @@ export async function resolveRegionTargets(anchors: readonly Anchor[], viewport:
     add({ ...candidate, ...(['html', 'media', 'canvas', 'block', 'shape', 'page'].includes(candidate.kind)
       ? { cropPermille: withinObject(selected, bounds) } : {}) })
   }
-  return { candidates: candidates.slice(0, 32), ...(candidates.length > 32 ? { truncated: true } : {}) }
+  // Preserve the screenshot and its labels but do not attach the current
+  // document revision to an older preview or turn it into a text locator.
+  return { candidates: candidates.slice(0, 32), ...(candidates.length > 32 ? { truncated: true } : {}),
+    ...(historical && { revision: undefined }) }
 }

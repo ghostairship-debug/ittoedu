@@ -5,6 +5,7 @@ import { officeChildClick, previewPlacement } from '../../../core/delivery/place
 import { precomputeWorkbook, workbookScript } from '../../../core/delivery/workbook'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { blockOnPage, type ProjectData } from '../../../core/v2/guolingProject'
+import { markPreviewTriggers } from '../../../core/v2/glxFlowHtml'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
@@ -45,6 +46,27 @@ const officeIndex = `;(() => {
   })
   addEventListener('message', event => {
     if (Number.isInteger(event.data?.glxSlide)) requestAnimationFrame(notify)
+    if (event.source !== parent) return
+    const bar = document.getElementById('ppt-steps')
+    const {type, step, restore} = event.data ?? {}
+    if (type === 'glx.ppt.release') bar?.release?.()
+    const port = event.ports[0]
+    if (!port) return
+    if (type === 'glx.ppt.describe') {
+      const steps = (bar?.groups ?? []).map((group, i) => {
+        const {id, show} = group[0]
+        const text = document.querySelector('svg [data-el="' + id + '"]')?.textContent?.trim().slice(0,24)
+        return {step:i+1, label:(text || '对象 ' + id) + (show ? ' · 进入' : ' · 退出') +
+          (group.length > 1 ? ' 等 ' + group.length + ' 项' : '')}
+      })
+      port.postMessage({steps})
+    }
+    if (type === 'glx.ppt.step') {
+      if (!bar?.pptStep) return port.postMessage(false)
+      const group = !restore && bar.groups[step-1]
+      if (group) port.postMessage({duration:Math.max(...group.map(({timing:t}) => t.delay + t.duration))})
+      bar.pptStep(step,restore).then(ok=>port.postMessage(ok),()=>port.postMessage(false))
+    }
   })
 })();`
 
@@ -62,7 +84,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
     if (html) {
-      content = sources.text(path)
+      content = markPreviewTriggers(sources.text(path), { path, pages: project.deck.pages })
       if (options.editing) content = prepareGesturePreview(content)
     }
     else if (/\.(?:txt|md|markdown)$/i.test(path)) content = await renderTextOriginal(sources.text(path), path)

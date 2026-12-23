@@ -1,10 +1,15 @@
 import { bindImageGesture, placementPlayer } from '../../shared/workbench/glxPlacementAction'
 
-export const gestureEvidence = `function gestureEvidence(event) {
+export const gestureEvidence = `function gestureEvidence(event, site) {
   if (!event || !(event instanceof Event) || !event.isTrusted) return
   const input = event.pointerType || (event.type.startsWith('key') || event.type === 'click' && !event.detail ? 'keyboard'
     : event.type.startsWith('touch') ? 'touch' : event instanceof MouseEvent ? 'mouse' : '')
-  if (input) return { input, trigger: event.type, selector: event.target?.id ? '#' + CSS.escape(event.target.id) : undefined }
+  if (!input) return
+  const owner = site?.element ?? event.target?.closest?.('[data-glx-trigger]') ?? event.currentTarget
+  const origin = owner?.getAttribute?.('data-glx-trigger')
+  const id = owner?.id || event.target?.id
+  return { input, trigger: site?.trigger ?? event.type, branch: site?.branch, action: site?.action, dropTarget: site?.dropTarget,
+    sourceSlot: origin != null ? Number(origin) : undefined, selector: id ? '#' + CSS.escape(id) : undefined }
 }`
 
 // Office preserves internal links, slide controls, selection and editing.

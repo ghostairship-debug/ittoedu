@@ -18,11 +18,13 @@ export type GlxImportSource = { path: string; embedded?: EmbeddedWorkbookOrigin 
   | { mediaDraft: MediaFileDraftInput }
 
 export type GlxDocumentScope = { documentId: string; epoch: string; baseRevision: number }
+export type GlxSourcePlacement = { pageId: string; blockId?: string; path: string }
+export type GlxSourceEdit = GlxSourcePlacement & { scope: 'one' | 'all' }
 export type GlxAction =
   | { type: 'preview'; pageId: string; path?: string; blockId?: string; editing?: boolean }
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
   | { type: 'project'; operations: ProjectEditInput['operations'] }
-  | { type: 'source'; path: string; source: string }
+  | { type: 'source'; path: string; source: string; edit?: GlxSourceEdit }
   | { type: 'sources'; changes: Array<{ path: string; before?: string; after: string }>; operations?: ProjectEditInput['operations'] }
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }

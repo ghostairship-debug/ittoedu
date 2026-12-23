@@ -9,8 +9,10 @@ export type GlxTrigger = {
   name?: string
 }
 export type GlxAction = {
-  kind: 'page' | 'camera' | 'back' | 'outlet' | 'show' | 'hide' | 'toggle' | 'play' | 'pause' | 'event' | 'animate'
+  kind: 'page' | 'camera' | 'back' | 'outlet' | 'show' | 'hide' | 'toggle' | 'play' | 'pause' | 'event' | 'animate' | 'pptStep'
   target?: string
+  /** For pptStep only, target is a placement ID and step is a 1-based click group. */
+  step?: number
   element?: string
   disabled?: boolean
   parallel?: boolean

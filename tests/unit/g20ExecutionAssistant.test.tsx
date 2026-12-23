@@ -20,7 +20,7 @@ import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionS
 import { GlxAiDocument, useGlxAiFocus, useGlxPassageReference } from '../../src/renderer/glx/useGlxAiFocus'
 import { useGlxFlowFocus } from '../../src/renderer/glx/useGlxFlowFocus'
 import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
-import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { createNamedSelectionFixture } from '../helpers/g20NamedSelectionFixture'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
@@ -2110,6 +2110,99 @@ it('uses GLX whole-work reference, independently appends pages and resumes follo
   await waitFor(() => expect(screen.getAllByRole('button', { name: /移除引用.*当前页面/ })).toHaveLength(1))
   expect(screen.queryByRole('button', { name: /移除引用.*全作/ })).toBeNull()
   expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('看这两页')
+})
+
+it('unpinning a second GLX reference keeps the unsent original and its neighboring references', async () => {
+  const { api } = executionFixture([conversation('glx-unpin', '起草')])
+  let pageId = 'A'
+  const capture = async () => [{ documentId: 'book', epoch: 'e', revision: 4, writable: [],
+    glxSelection: { pageId, blockIds: [pageId + '1'] } }]
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={capture} prepareSend={async () => true} />)
+  await screen.findByRole('button', { name: /移除引用.*所选内容块/ })
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '只读比较两页' } })
+  pageId = 'B'
+  await act(async () => workbenchSelection.glxFocusChanged())
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '引用当前页' }))
+  const toggle = await screen.findByRole('button', { name: /取消固定.*当前页面/ })
+  pageId = 'C'
+  await act(async () => workbenchSelection.glxFocusChanged())
+  fireEvent.click(toggle)
+  await waitFor(() => expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toMatchObject([
+    { selection: [{ surfaceId: 'A', instanceId: 'A1' }], writable: [], pinned: false },
+    { selection: [{ surfaceId: 'B' }], writable: [], pinned: false },
+  ]))
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it('distinguishes pinned GLX pictures from two pages after a revision without rewriting the captures', async () => {
+  const { api } = executionFixture([conversation('bridge', '纸桥')])
+  const original = createNamedSelectionFixture()
+  const project = modelToProjectData(original)
+  project.deck.pages[0]!.title = '先猜猜'
+  project.deck.pages.push({ ...project.deck.pages[0]!, id: 'trial', title: '看记录', path: 'trial.html' })
+  project.deck.toc[0]!.pageIds.push('trial')
+  project.files['trial.html'] = '<h1>看记录</h1>'
+  project.canvas.states = []
+  for (const [index, file] of ['flat.png', 'wave.png'].entries()) {
+    const block = project.canvas.blocks[index]!
+    block.pageId = project.deck.pages[index]!.id
+    block.path = 'images/' + file
+    project.files[block.path] = new Uint8Array([1])
+  }
+  const model = projectDataToGlxModel(project, original)
+  const base = { documentId: 'book', epoch: 'e', revision: 5, writable: [] }
+  const snapshot = { ...base, revision: 6, model, binding: { kind: 'file', path: 'C:/workspace/纸桥.glx' } }
+  vi.stubGlobal('desktopAPI', { documents: { read: async () => snapshot } })
+  const capture = async () => ['first', 'second'].map((id, index) => ({
+    ...base, glxSelection: { pageId: project.deck.pages[index]!.id, blockIds: [id] },
+  }))
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={capture} prepareSend={async () => true} />)
+  for (const label of ['先猜猜 · flat.png', '看记录 · wave.png']) {
+    fireEvent.click(await screen.findByRole('button', { name: '固定 纸桥.glx ' + label + ' 所选内容块' }))
+    await screen.findByRole('button', { name: '取消固定 纸桥.glx ' + label + ' 所选内容块' })
+  }
+  for (const label of ['先猜猜 · flat.png', '看记录 · wave.png']) {
+    expect(screen.getByLabelText('切换引用范围：纸桥.glx，' + label)).toHaveTextContent(label)
+    expect(screen.getByRole('button', { name: '移除引用 纸桥.glx ' + label + ' 所选内容块' })).toBeVisible()
+  }
+  await waitFor(() => expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toMatchObject([
+    { ...base, pinned: true, selection: [{ instanceId: 'first', surfaceId: 'start' }] },
+    { ...base, pinned: true, selection: [{ instanceId: 'second', surfaceId: 'trial' }] },
+  ]))
+})
+
+it('shows live project save status beside the original pinned media quote without changing that quote', async () => {
+  const { api } = executionFixture([conversation('clip', '片段')])
+  const model = createNamedSelectionFixture()
+  const project = modelToProjectData(model)
+  const base = { documentId: 'book', epoch: 'e', revision: 5, writable: [] }
+  const head = { ...base, binding: { kind: 'file', path: 'C:/workspace/演示.glx' }, saving: false, dirty: true }
+  let publish!: (event: { type: 'state'; head: typeof head }) => void
+  vi.stubGlobal('desktopAPI', { documents: {
+    read: async () => ({ ...head, model }), subscribe: (listen: typeof publish) => { publish = listen; return () => {} },
+  } })
+  const focus = { kind: 'media' as const, sourcePath: project.canvas.blocks[0]!.path, draft: true,
+    pageId: 'start', blockId: 'first', range: '原片 0:00.900–0:01.400 · 海浪 · 第二段' }
+  const capture = async () => glxFocusReferences(project, base, focus)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={capture} prepareSend={async () => true} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^固定 .*原片.*截取时未应用/ }))
+  await screen.findByRole('button', { name: /^取消固定 .*海浪/ })
+  fireEvent.click(screen.getByLabelText(/切换引用范围.*原片/))
+  await screen.findByText('当前稿尚未保存')
+  // Neither initial capture nor switching back gets a subscription event.
+  fireEvent.click(screen.getByRole('button', { name: '全作' }))
+  fireEvent.click(await screen.findByLabelText(/切换引用范围.*全作/))
+  fireEvent.click(screen.getByRole('button', { name: /^片段.*海浪/ }))
+  fireEvent.click(await screen.findByLabelText(/切换引用范围.*原片/))
+  expect(await screen.findByText('当前稿尚未保存')).toBeVisible()
+  act(() => publish({ type: 'state', head: { ...head, revision: 6, dirty: false } }))
+  await screen.findByText('当前稿已保存')
+  expect(screen.getByText(/已引用.*0:00.900–0:01.400.*海浪.*截取时未应用/)).toBeVisible()
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('pins an exact passage next to a source line without losing the draft or taking write permission', async () => {

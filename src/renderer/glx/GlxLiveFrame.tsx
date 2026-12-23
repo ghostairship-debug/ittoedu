@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { FramePatch } from '../../shared/html/v2/glxFrameControl'
+import { mayKeepRunning } from '../../shared/html/v2/glxGesturePreview'
 import { framePatches, sameFrameInputs } from './glxLiveFramePatch'
 import './glxLiveFrame.css'
 
@@ -42,8 +43,12 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   const entered = useRef(false)
   const stale = failure?.revision === revision && failure.url === url
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
-  const play = active && playing && !failure && !syncing
+  // Continuing a trial uses the existing program and its local state. The
+  // stale marker still excludes it from authoring and current-project routes.
+  const play = active && playing && !syncing
   const editable = active && !playing && !stale && !syncing
+  // The revised source may already have removed the old program's timer.
+  const oldClock = useMemo(() => stale && mayKeepRunning(applied.source), [stale, applied.source])
   useLayoutEffect(() => {
     const current = frame.current
     if (!current || !editable) return
@@ -115,9 +120,11 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     <iframe ref={frame} className="glx-frame" title={path} sandbox="allow-scripts" src={src}
       inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
       onLoad={() => setReady(true)} />
-    {stale && <div className="glx-frame-refresh" role="status" onPointerDown={e => e.stopPropagation()}
+    {stale && <div className="glx-frame-refresh" role="status" title={failure.reason} onPointerDown={e => e.stopPropagation()}
       onDoubleClick={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-      <span>原稿已改，当前画面待刷新。{failure.reason}，重载将清空本页临时进度。</span>
+      <span>原稿已改，交付使用新稿。{failure.uncertain !== undefined ? '画面更新尚未确认，可能只更新了部分内容' :
+        failure.reason + '，' + (play ? '正在试玩旧画面' : '继续运行会保留旧画面')}。重载会清空此处进度。
+        {!play && oldClock && '旧程序仍可能运行。'}</span>
       <button type="button" onClick={reload}>重载此处</button>
     </div>}
   </>

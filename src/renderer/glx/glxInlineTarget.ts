@@ -1,13 +1,15 @@
+import { z } from 'zod'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt,
   type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
 export type GlxInlineHit = { path: string; blockId?: string; revision: number; hit: EditorHit
+  confirmedField?: { path: string; from: number; to: number; record?: string; key?: string }
   hint?: string; spot?: { x: number; y: number } }
 export type InlinePlacement = {
   frame: HTMLIFrameElement; host: HTMLElement; source: string; revision: number
-  path: string; blockId?: string; x: number; y: number
+  path: string; pageId?: string; blockId?: string; x: number; y: number
   left: number; top: number; sx: number; sy: number; candidate?: number
 }
 
@@ -50,8 +52,20 @@ export function scrollOriginal({ frame, x, y }: InlinePlacement, event: WheelEve
 
 export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacement, 'frame' | 'x' | 'y' | 'candidate'>,
   signal: AbortSignal, verify?: number, hover?: boolean, address?: EditorHit['path'], reveal?:boolean) {
+  return observeFrame(frame, signal, { type: 'glx.edit.activate', x, y, verify, hover, candidate, address, reveal }, editorHit)
+}
+
+const inlineBox = z.object({ type: z.literal('glx.edit.box.result'),
+  hits: z.array(z.object({ x: z.number(), y: z.number(), hit: editorHit })) })
+
+export function requestInlineBox(p: InlinePlacement, rect: EditorHit['rect'], signal: AbortSignal) {
+  return observeFrame(p.frame, signal, { type: 'glx.edit.box', left: rect.x, top: rect.y,
+    right: rect.x + rect.width, bottom: rect.y + rect.height }, inlineBox)
+}
+
+function observeFrame<T>(frame: HTMLIFrameElement, signal: AbortSignal, message: object, schema: z.ZodType<T>) {
   const target = frame.contentWindow, request = --serial
-  return new Promise<EditorHit | undefined>((resolve, reject) => {
+  return new Promise<T | undefined>((resolve, reject) => {
     const stop = () => {
       window.clearTimeout(timer)
       window.removeEventListener('message', receive)
@@ -66,7 +80,7 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
       if (event.source !== target || event.data?.request !== request) return
       if (target !== frame.contentWindow || !canWriteFrame(frame)) return cancel()
       if (event.data.type === 'glx.edit.miss') { stop(); resolve(undefined); return }
-      const result = editorHit.safeParse(event.data)
+      const result = schema.safeParse(event.data)
       if (result.success) { stop(); resolve(result.data) }
     }
     const timer = window.setTimeout(() => {
@@ -77,7 +91,7 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
     frame.addEventListener('load', cancel)
     signal.addEventListener('abort', cancel)
     window.addEventListener('message', receive)
-    target.postMessage({ type: 'glx.edit.activate', request, x, y, verify, hover, candidate, address, reveal }, '*')
+    target.postMessage({ ...message, request }, '*')
   })
 }
 
@@ -117,7 +131,10 @@ export function blankHit(frame: HTMLIFrameElement, hit: EditorHit) {
 
 export function effectiveTextField(path: string, source: string, files: Record<string, string | Uint8Array>,
   hit: EditorHit): EffectiveText {
-  return externalTextField(path, source, files, hit) ?? { path, field: inlineField(source, hit) }
+  const external = externalTextField(path, source, files, hit)
+  if (external) return external
+  const field = inlineField(source, hit)
+  return { path, field, ...field?.program }
 }
 
 export function inlineField(source: string, hit: EditorHit) {

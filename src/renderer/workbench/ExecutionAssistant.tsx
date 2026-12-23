@@ -63,7 +63,7 @@ import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { savedFilePath } from '../../core/tools/modelToolResult'
-import { automaticComposerReferences, isGlxReference, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
+import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
@@ -357,7 +357,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [documentNames, setDocumentNames] = useState<Record<string, string>>({})
-  const [documentReferenceDetails, setDocumentReferenceDetails] = useState<Record<string, { path?: string; location?: string }>>({})
+  const [documentReferenceDetails, setDocumentReferenceDetails] = useState<Record<string, { path?: string; location?: string; status?: string }>>({})
   const [currentDocuments, setCurrentDocuments] = useState<ExecutionDocumentReference[]>([])
   const [documentReferenceIssues, setDocumentReferenceIssues] = useState<Record<string, string>>({})
   const [pendingRestore, setPendingRestore] = useState<ExecutionSubmissionRecord | null>(null)
@@ -543,7 +543,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   // A GLX draft retains the view it was started from. The foreground view
   // still drives cards and the explicit "use current selection" action.
-  const drafting = Boolean(draft.trim())
+  const drafting = Boolean(draft.trim() || attachments.some(item => item.region))
   useEffect(() => {
     const selected = activeRef.current
     if (!selected) return
@@ -557,7 +557,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const focus = splitComposerReferences(captured).filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface').map(referenceIdentity).join('|')
       if (focus !== automaticFocus.current) { automaticFocus.current = focus; removedAutomatic.current.clear() }
       elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null, captured)
-      if (draftRef.current.trim() && documentsRef.current.some(isGlxReference)) return documentsRef.current
+      if ((draftRef.current.trim() || attachmentsRef.current.some(item => item.region)) &&
+        documentsRef.current.some(isGlxReference)) return documentsRef.current
       const refs = mergeAutomaticReferences(documentsRef.current, automatic, removedAutomatic.current)
       if (!sameDocuments(refs, documentsRef.current)) { setDocuments(refs); documentsRef.current = refs; documentsByConversation.current.set(selected.conversationId, refs) }
       return refs
@@ -731,13 +732,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const documentsAPI = window.desktopAPI?.documents
     let disposed = false
     if (!documentsAPI || documents.length === 0) { setDocumentNames({}); setDocumentReferenceDetails({}); setDocumentReferenceIssues({}); return }
-    const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string }>()
+    const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string; status?: string }>()
     void Promise.all(documents.map(async reference => {
       try {
         const snapshot = await documentsAPI.read(reference.documentId)
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).at(-1) || '已绑定文档' : snapshot.binding.suggestedName
         const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined
-        return { id: reference.documentId, name, path, identity: referenceIdentity(reference), details: { path, location: documentReferenceLocation(reference, snapshot) },
+        return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference), details: { path, location: documentReferenceLocation(reference, snapshot) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
       } catch { return { id: reference.documentId, name: documentNames[reference.documentId] ?? '原文档', identity: referenceIdentity(reference), issue: '原文档尚未打开' } }
     })).then(entries => { if (!disposed) {
@@ -746,8 +747,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       setDocumentNames(Object.fromEntries(current.map(value => [value.id, value.name])))
       setDocumentReferenceDetails(previous => Object.fromEntries(entries.map(value => {
         const details = value.details ?? previous[value.identity]
-        const path = latestMetadata.get(value.id)?.path ?? details?.path
-        return [value.identity, { ...details, path }]
+        const latest = latestMetadata.get(value.id)
+        return [value.identity, { ...details, path: latest?.path ?? details?.path, status: latest?.issue ? undefined : latest?.status }]
       })))
       setDocumentReferenceIssues(Object.fromEntries(current.filter(value => value.issue).map(value => [value.id, value.issue])))
     } })
@@ -761,12 +762,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         : latestMetadata.get(id)?.name ?? documentNames[id] ?? '原文档'
       const issue = snapshot ? snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' : '原文档尚未打开'
       const path = snapshot?.binding.kind === 'file' ? snapshot.binding.path : latestMetadata.get(id)?.path
-      latestMetadata.set(id, { id, name, issue, path })
-      if (path) setDocumentReferenceDetails(previous => {
+      const status = snapshot && !issue ? projectSaveStatus(snapshot) : undefined
+      latestMetadata.set(id, { id, name, issue, path, status })
+      setDocumentReferenceDetails(previous => {
         const next = { ...previous }
         for (const value of documents) if (value.documentId === id) {
           const identity = referenceIdentity(value)
-          next[identity] = { ...previous[identity], path }
+          next[identity] = { ...previous[identity], path, status }
         }
         return next
       })
@@ -1801,7 +1803,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     // distinct. A whole-work pin can still describe the current page.
     const context = !target.selection && reference.glxSelection ? { ...target, glxSelection: reference.glxSelection } : target
     const next = pinReferences(documentsRef.current.filter(value => referenceIdentity(value) !== referenceIdentity(reference)
-      && (value.pinned || value.documentId !== reference.documentId)), [context])
+      && (value.pinned || value.documentId !== reference.documentId || drafting && isGlxReference(reference))), [context])
     documentsRef.current = next; setDocuments(next)
     contextFrozenRef.current = true; setContextFrozen(true)
     documentsByConversation.current.set(owner.conversationId, next)
@@ -2137,23 +2139,29 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const file = openFiles.find(file => file.documentId === value.documentId)
         const details = documentReferenceDetails[identity]
         const path = file?.path ?? details?.path
+        const location = details?.location ?? documentReferenceLocation(value)
+        const placement = value.selection?.length === 1 && value.selection[0]?.kind === 'course-instance' && !glxFocusLabel(value)
+          ? location : undefined
+        const controlName = placement ? `${name} ${placement}` : name
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
           file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
         return <div className="execution-assistant__chip" key={identity}>
           {panelControls && <small>{value.pinned ? '已固定' : glxDraft ? '起草时' : '跟随当前选区'}</small>}
           <ReferenceFilename name={name} path={path} />
-          <ReferenceScopePicker name={name} path={path} label={glxFocusLabel(value) ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
-            location={details?.location ?? documentReferenceLocation(value)}
+          <ReferenceScopePicker name={name} path={path} label={glxFocusLabel(value) ?? placement ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
+            location={location}
+            liveStatus={isMediaReference(value) ? details?.status : undefined}
             options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}
             onSelect={choice => { const target = choices.find(option => option.id === choice)?.target; if (target) switchDocumentScope(value, target) }} />
-          <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name} ${value.displayLabel ?? ''}`} disabled={busy} onClick={() => {
+          <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${controlName} ${value.displayLabel ?? ''}`} disabled={busy} onClick={() => {
             const toggled = documentsRef.current.map(reference => referenceIdentity(reference) === referenceIdentity(value) ? { ...reference, pinned: !reference.pinned } : reference)
             if (value.pinned && isGlxReference(value)) removedAutomatic.current.clear()
-            const refs = glxDraft && !value.pinned ? toggled : mergeAutomaticReferences(toggled, currentContext, removedAutomatic.current)
+            // Changing one pin cannot replace another chip's drafting context.
+            const refs = glxDraft ? toggled : mergeAutomaticReferences(toggled, currentContext, removedAutomatic.current)
             documentsRef.current = refs; setDocuments(refs); const frozen = refs.some(reference => reference.pinned); contextFrozenRef.current = frozen; setContextFrozen(frozen)
             void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
           }} title={value.pinned ? '取消固定' : '固定引用'}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
-          <button type="button" aria-label={`移除引用 ${name}${value.displayLabel ? ` ${value.displayLabel}` : ''}`} title="移除引用" disabled={busy} onClick={() => void removeDocumentReferences(referenceIdentity(value))}><X size={13} /></button>
+          <button type="button" aria-label={`移除引用 ${controlName}${value.displayLabel ? ` ${value.displayLabel}` : ''}`} title="移除引用" disabled={busy} onClick={() => void removeDocumentReferences(referenceIdentity(value))}><X size={13} /></button>
         </div>
       })}
       {contextFrozen && documents.length === 0 && <span className="execution-assistant__chip is-muted">本条消息不引用文档</span>}

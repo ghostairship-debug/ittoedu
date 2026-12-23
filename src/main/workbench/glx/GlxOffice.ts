@@ -7,8 +7,8 @@ import { officeContentSchemas, officeEditOperation } from '../../../core/tools/O
 import { applyGuolingLinkage, commitGuolingOffice, type GuolingLinkageAdapters } from '../../../core/v2/guolingLinkage'
 import { guolingFields } from '../../../core/v2/guolingLinkageFields'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
-import { pathKey, sourceIndex } from '../../../core/v2/projectPaths'
-import { sourceEditor } from '../../../core/v2/projectEdit'
+import { sourceIndex } from '../../../core/v2/projectPaths'
+import { separatePlacement } from './GlxPlacedSource'
 import { resourceContentSha256 } from '../../../shared/resourceContent'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
@@ -57,23 +57,6 @@ const nativeOfficeEdit = z.strictObject({
   content: z.union([officeEditContentSchema, z.strictObject({ format: z.literal('pptx'), replacement: z.instanceof(Uint8Array) })]),
 })
 
-/** Copy inside the pending edit. A rejected edit must not leave a second file or a changed placement. */
-function separatePlacement(source: ProjectData, path: string, blockId: string) {
-  const placed = source.canvas.blocks.find(block => block.id === blockId)
-  if (!placed || placed.path !== path || placed.locked) throw new Error('放置位置已改变或已锁定，请重新选择。')
-  const names = new Set(Object.keys(source.files).map(pathKey))
-  let copy = path, number = 0
-  while (names.has(pathKey(copy))) {
-    number++
-    copy = path.replace(/\.[^.]+$/, extension => ' 副本' + (number === 1 ? '' : number) + extension)
-  }
-  const project = { ...source, files: { ...source.files }, bindings: structuredClone(source.bindings),
-    canvas: { ...source.canvas, blocks: source.canvas.blocks.map(block =>
-      block === placed ? { ...block, path: copy, shared: false } : block) } }
-  sourceEditor(project).copy(path, copy)
-  return { project, copy }
-}
-
 /** Authorized document session only. No workspace lookup, standalone Office
  * draft, or secondary save. All dependent originals join the same CAS. */
 export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, input: unknown,
@@ -98,7 +81,7 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
       bindOfficeCardEdit(card, { name: officeEditOperation(write), input: write })
     }
   }
-  let base = session.snapshot()
+  const base = session.snapshot()
   let path = sourceIndex(Object.keys(base.files))(read?.path ?? write!.path)
   const bytes = base.files[path], format = formatOf(path)
   if (!(bytes instanceof Uint8Array)) throw new Error('工程内缺少 Office 原件。')
@@ -110,11 +93,7 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
   if ([expectedVersion, write?.expectedVersion].some(version => version !== undefined && version !== fileVersion))
     throw new Error('Office 原件已改变，请重新读取。')
   const separate = write && (nativeEdit?.separateBlockId ?? options.card?.separateBlockId)
-  if (separate) {
-    const detached = separatePlacement(base, path, separate)
-    base = detached.project
-    path = detached.copy
-  }
+  if (separate) path = separatePlacement(base, path, separate)
   const source = original(path, bytes)
   const adapters: GuolingLinkageAdapters = {
     workbook: request => projectEmbeddedWorkbookOffThread(request, signal),

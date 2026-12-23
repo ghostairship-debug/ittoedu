@@ -16,8 +16,8 @@ function writable(editor: Editor, id: ElementId): boolean {
   return true
 }
 
-export function pptxObjectSelection(editor: Editor, slideId: SlideId): ElementId[] {
-  return editor.selection.kind === 'elements' ? pptxSelectionIds(editor, slideId).filter(id => writable(editor, id)) : []
+export function pptxObjectSelection(editor: Editor, slideId: SlideId, selection: Selection = editor.selection): ElementId[] {
+  return selection.kind === 'elements' ? pptxSelectionIds(editor, slideId, selection).filter(id => writable(editor, id)) : []
 }
 
 function objectTextTargets(editor: Editor, slideId: SlideId): { id: ElementId; range: TextRange }[] {
@@ -70,6 +70,14 @@ function elementSelection(editor: Editor, ids: ElementId[]): Selection {
   const enteredGroup = editor.doc.elements[parent]?.src.kind === 'group' && ids.every(id => editor.doc.elements[id].parent === parent)
     ? parent : null
   return { kind: 'elements', ids, enteredGroup }
+}
+
+/** The SDK keeps typed text in its document. Promote the caret to its own
+ * shape only for object animation, never a table cell to its entire table. */
+export function pptxTextShapeSelection(editor: Editor, slideId: SlideId): Selection | undefined {
+  const selection = editor.selection
+  if (selection.kind === 'text' && !selection.cell && editor.doc.elements[selection.id]?.src.kind === 'shape')
+    return elementSelection(editor, pptxSelectionIds(editor, slideId))
 }
 
 /** Resolve against this canvas before changing slides or disturbing the current selection. */

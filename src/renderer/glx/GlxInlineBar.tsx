@@ -4,6 +4,7 @@ import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { connectedReading } from './GlxBindingsHtml'
 import { CodeXml, Focus, ImagePlus, Layers, MousePointerClick, Play, Pencil, Sparkles } from 'lucide-react'
 import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
+import { unionBoxes, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import type { EditorHit } from './glxSourceEditing'
 import type { InlinePlacement } from './glxInlineTarget'
 import { programArea } from './glxProgramPoint'
@@ -11,15 +12,25 @@ import { programArea } from './glxProgramPoint'
 export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
   anchor: RefObject<HTMLElement | null>; label: string; hit: EditorHit; children: ReactNode; suspended?: boolean
 }) {
-  const [box, setBox] = useState<{ anchor: DOMRect; bounds: DOMRect }>()
+  const [box, setBox] = useState<{ anchor: DOMRect; bounds: DOMRect; avoid?: QuickBarRect }>()
   useLayoutEffect(() => {
     const node = anchor.current, viewport = node?.closest<HTMLElement>('.glx-surface-viewport')
     if (!node || !viewport) return
-    const measure = () => setBox({ anchor: node.getBoundingClientRect(), bounds: viewport.getBoundingClientRect() })
+    const host = node.closest('.glx-live-host')
+    const measure = () => {
+      const anchor = node.getBoundingClientRect()
+      // The toolbar lives in a body portal. Give it the same on-screen
+      // clearance as the handles of the path under this selection.
+      const points = host?.querySelectorAll(':scope > .glx-time-path circle:is([data-point], [data-percent])')
+      const avoid = points?.length ? unionBoxes([anchor, ...Array.from(points, p => p.getBoundingClientRect())]) : undefined
+      setBox({ anchor, bounds: viewport.getBoundingClientRect(), avoid: avoid ? { ...avoid, left: anchor.left } : undefined })
+    }
     const resize = new ResizeObserver(measure), move = new MutationObserver(measure)
     resize.observe(node); resize.observe(viewport)
     for (let element = node.parentElement; element && element !== viewport; element = element.parentElement)
-      move.observe(element, { attributes: true, attributeFilter: ['style'] })
+      move.observe(element, element === host
+        ? { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'cx', 'cy', 'transform'] }
+        : { attributes: true, attributeFilter: ['style'] })
     measure()
     return () => { resize.disconnect(); move.disconnect() }
   }, [anchor, hit])

@@ -23,9 +23,11 @@ import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from 
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 import { createRef } from 'react'
 import { glxInlinePoint, useGlxAiCard } from '../../src/renderer/glx/useGlxAiCard'
+import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
 import type { GlxInlineHit, InlinePlacement } from '../../src/renderer/glx/glxInlineTarget'
 import { programReference } from '../../src/renderer/glx/glxProgramPoint'
 import { createNamedSelectionFixture, sceneTarget } from '../helpers/g20NamedSelectionFixture'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 
 // M15: every object has its own AI card. A card's AI may change only its object; requests to one object queue.
 beforeEach(() => { vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () { return new DOMRect(100, 200, 120, 40) }) })
@@ -232,6 +234,93 @@ it('shows a failed save only on the folded card whose draft failed', async () =>
   expect(f.api.send).not.toHaveBeenCalled()
 })
 
+it('folds a GLX card with the observed document head without draining unrelated editor input', async () => {
+  const f = executionFixture(), prepare = vi.fn()
+  const cards = new ElementCardController({ execution: () => f.execution, settings, snapshot: prepare })
+  cards.setWorkspace('workspace')
+  const target = sceneTarget('first'), documentId = 'glx-fold'
+  cards.setFocus(documentId, target.surfaceId, [{ documentId, epoch: 'e', revision: 2, writable: [] }])
+  const key = cards.ensure({ documentId, target, label: '标题' })
+  cards.setDraft(key, '保留这条')
+  cards.dismiss(key)
+  await cards.flushDrafts()
+  expect(prepare).not.toHaveBeenCalled()
+  expect(f.api.draft).toHaveBeenCalledWith(expect.objectContaining({ text: '保留这条',
+    documents: [expect.objectContaining({ documentId, revision: 2, selection: [target] })] }))
+})
+
+it('keeps added GLX references on their own card while switching pages and never broadens its locked target', async () => {
+  const f = executionFixture(), previous = window.desktopAPI, documentId = 'glx-readonly-pin'
+  window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof previous
+  elementCards.setWorkspace('glx-local')
+  elementCards.setPermission('workspace')
+  const first = sceneTarget('first'), second = sceneTarget('second')
+  const key = elementCards.ensure({ documentId, target: first, label: '标题' })
+  const other = elementCards.ensure({ documentId, target: second, label: '图例' })
+  const focus = (id: string) => elementCards.setFocus(documentId, first.surfaceId, [{
+    documentId, epoch: 'e', revision: 1, writable: [{ kind: 'document' }], glxSelection: { pageId: first.surfaceId, blockIds: [id] },
+  }])
+  focus('first')
+  elementCards.reveal(key)
+  try {
+    render(<ElementAiCard cardKey={key} onClose={vi.fn()}
+      capture={async () => ({ documentId, epoch: 'e', revision: 1, targets: [first], label: '标题' })} />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '按图例配色' } })
+    fireEvent.click(screen.getByLabelText('本次仅修改此选区'))
+    act(() => { elementCards.setDraft(other, '独立草稿'); elementCards.setFocus(documentId, 'other'); focus('second') })
+    fireEvent.change(screen.getByLabelText('为本卡追加引用'), { target: { value: 'selection' } })
+    expect(elementCards.view(other)).toMatchObject({ draft: '独立草稿', references: [] })
+    expect(elementCards.view(key)).toMatchObject({ draft: '按图例配色', references: [{ writable: [], pinned: true, selection: [second] }] })
+    fireEvent.change(screen.getByLabelText('为本卡追加引用'), { target: { value: 'file' } })
+    fireEvent.click(screen.getByRole('button', { name: '移除补充引用 全作' }))
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(1))
+    expect(f.api.send.mock.calls[0]![0].documents).toMatchObject([
+      { selection: [first], writable: [first] }, { selection: [second], writable: [], pinned: true },
+    ])
+  } finally {
+    cleanup(); elementCards.forgetDocument(documentId); elementCards.setWorkspace(null)
+    elementCards.setFocus(null, null); window.desktopAPI = previous
+  }
+})
+
+it('shows pinned GLX page, placement and media save status from the existing editor view without a second read', () => {
+  const documentId = 'glx-card-view', previous = window.desktopAPI
+  const read = vi.fn()
+  window.desktopAPI = { documents: { read, subscribe: () => () => {} } } as unknown as typeof previous
+  const base = { documentId, epoch: 'e', revision: 1, writable: [] }
+  const model = createNamedSelectionFixture(), project = modelToProjectData(model)
+  const snapshot: DocumentSnapshot = { ...base, model, dirty: true, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0,
+    binding: { kind: 'file', path: 'C:/workspace/纸桥.glx', version: null, bindingVersion: 1 } }
+  const key = elementCards.ensure({ documentId, target: sceneTarget('first'), label: '标题' })
+  const root = createRef<HTMLDivElement>()
+  function View({ current }: { current: DocumentSnapshot }) {
+    useGlxAiCard({ documentId, project, snapshot: current, root, active: true, onPage: vi.fn(), select: vi.fn() })
+    return <ElementAiCard cardKey={key} onClose={vi.fn()} />
+  }
+  const [media] = glxFocusReferences(project, base, { kind: 'media', sourcePath: 'first.html', pageId: 'start',
+    blockId: 'first', draft: true, range: '海浪' })
+  elementCards.reveal(key)
+  elementCards.pinReference(key, { ...base, selection: [sceneTarget('second')] })
+  elementCards.pinReference(key, { ...base, selection: [{ kind: 'course-surface', surfaceId: 'start' }] })
+  elementCards.pinReference(key, media!)
+  try {
+    const result = render(<View current={snapshot}/>)
+    expect(screen.getByText('当前稿尚未保存')).toBeVisible()
+    result.rerender(<View current={{ ...snapshot, revision: 2, dirty: false }}/>)
+    expect(screen.getByRole('button', { name: '移除补充引用 命名态选区 · second.html' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '移除补充引用 页面「命名态选区」' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /移除补充引用 .*海浪.*截取时未应用/ })).toBeVisible()
+    expect(screen.getByText('当前稿已保存')).toBeVisible()
+    expect(elementCards.view(key)?.references.at(-1)).toMatchObject({ ...media, writable: [], pinned: true })
+    expect(read).not.toHaveBeenCalled()
+    result.unmount()
+    expect(elementCards.referenceView(documentId)).toBeUndefined()
+  } finally {
+    cleanup(); elementCards.forgetDocument(documentId); window.desktopAPI = previous
+  }
+})
+
 it('preserves image-only GLX card drafts, including changes with the same text, without transferring a grant', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
   cards.setWorkspace('workspace')
@@ -369,6 +458,122 @@ it('keeps the indicated simulation move in the GLX card and sends its coordinate
     unregister()
     act(() => { elementCards.forgetDocument(documentId); elementCards.setWorkspace(null); elementCards.setPermission('full') })
     window.desktopAPI = previous
+  }
+})
+
+it('fits GLX drafts inside the live canvas and restores the correct object, input and lock from a compact tab', async () => {
+  const documentId = 'bridge-drafts', root = createRef<HTMLDivElement>()
+  const project = modelToProjectData(createNamedSelectionFixture())
+  project.canvas.blocks[0]!.name = '波纹桥'
+  const onPage = vi.fn(), select = vi.fn()
+  let narrow = false
+  vi.stubGlobal('innerWidth', 1612)
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.element-text-card')) return new DOMRect(0, 0, 320, 246)
+    if (this.dataset.blockId) return new DOMRect(this.dataset.blockId === 'first' ? (narrow ? 535 : 801) : 235, 268, 202, 118)
+    return new DOMRect(175, 128, narrow ? 645 : 1145, narrow ? 410 : 572)
+  })
+  function Canvas() {
+    const ask = useGlxAiCard({ documentId, project, root, active: true, onPage, select })
+    return <div ref={root} className="workspace">
+      <div className="glx-surface-viewport">
+        <div className="glx-surface-page" data-page-id="start">
+          <div className="glx-surface-block" data-block-id="first" />
+          <div className="glx-surface-block" data-block-id="common" />
+        </div>
+      </div>
+      <button onClick={() => ask(['first'])}>画面一</button>
+      <button onClick={() => ask(['common'])}>画面二</button>
+      <ElementTextCardLayer />
+    </div>
+  }
+  try {
+    render(<Canvas />)
+    const panel = (name: string) => screen.getByRole('dialog', { name: 'AI 修改：' + name })
+    fireEvent.click(screen.getByText('画面一'))
+    const first = within(panel('波纹桥'))
+    fireEvent.change(first.getByRole('textbox'), { target: { value: '改成浅橙' } })
+    fireEvent.click(first.getByRole('checkbox'))
+    fireEvent.pointerDown(screen.getByText('画面二'))
+    fireEvent.click(screen.getByText('画面二'))
+    const second = within(panel('common.html'))
+    fireEvent.change(second.getByRole('textbox'), { target: { value: '换成淡青' } })
+    expect(screen.getAllByRole('dialog')).toHaveLength(2)
+    second.getByRole('textbox').focus()
+    narrow = true
+    vi.stubGlobal('innerWidth', 1112)
+    fireEvent.resize(window)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    const visible = panel('common.html')
+    expect(parseFloat(visible.style.left)).toBeGreaterThanOrEqual(175)
+    expect(parseFloat(visible.style.left) + 320).toBeLessThanOrEqual(820)
+    expect(parseFloat(visible.style.top)).toBeGreaterThanOrEqual(128)
+    expect(parseFloat(visible.style.top) + 246).toBeLessThanOrEqual(538)
+    const tab = screen.getByRole('button', { name: '恢复 AI 草稿：波纹桥' })
+    tab.focus()
+    fireEvent.click(tab)
+    await waitFor(() => expect(first.getByRole('textbox')).toHaveFocus())
+    expect(first.getByRole('textbox')).toHaveValue('改成浅橙')
+    expect(first.getByRole('checkbox')).toBeChecked()
+    expect(select).toHaveBeenCalledWith(['first'])
+    narrow = false
+    vi.stubGlobal('innerWidth', 1612)
+    fireEvent.resize(window)
+    expect(screen.getAllByRole('dialog')).toHaveLength(2)
+    expect(second.getByRole('textbox')).toHaveValue('换成淡青')
+    expect(second.getByRole('checkbox')).not.toBeChecked()
+  } finally {
+    vi.unstubAllGlobals()
+    act(() => { elementCards.forgetDocument(documentId) })
+  }
+})
+
+it('navigates a GLX draft tab back across pages before measuring or focusing its original card', async () => {
+  const documentId = 'bridge-return', root = createRef<HTMLDivElement>(), onPage = vi.fn(), select = vi.fn()
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.element-text-card')) return new DOMRect(0, 0, 320, 246)
+    if (this.dataset.blockId) return new DOMRect(535, 268, 202, 118)
+    return new DOMRect(175, 128, 645, 410)
+  })
+  function Canvas({ page }: { page: string }) {
+    const ask = useGlxAiCard({ documentId, root, active: true, onPage, select })
+    return <div ref={root} className="workspace">
+      <div className="glx-surface-viewport" key={page}>
+        <div className="glx-surface-page" data-page-id={page}>
+          <div className="glx-surface-block" data-block-id={page === 'start' ? 'first' : 'other'} />
+        </div>
+      </div>
+      <button onClick={() => ask(['first'], '波纹桥')}>问桥图</button>
+      <ElementTextCardLayer />
+    </div>
+  }
+  try {
+    elementCards.setFocus(documentId, 'start')
+    const app = render(<Canvas page="start" />)
+    fireEvent.click(screen.getByText('问桥图'))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '改成浅橙' } })
+    fireEvent.click(screen.getByLabelText('本次仅修改此选区'))
+    app.rerender(<Canvas page="other" />)
+    act(() => { workbenchSelection.glxFocusChanged(); elementCards.setFocus(documentId, 'other') })
+    expect(workbenchSelection.targetView(documentId)?.rect(sceneTarget('first'))).toBeNull()
+    expect(elementCards.visible()).toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '恢复 AI 草稿：波纹桥' }))
+    expect(onPage).toHaveBeenCalledWith('start')
+    expect(select).toHaveBeenCalledWith(['first'])
+    // The destination may not be rendered on the first animation frame.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    app.rerender(<Canvas page="start" />)
+    act(() => { workbenchSelection.glxFocusChanged(); elementCards.setFocus(documentId, 'start') })
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus())
+    expect(screen.getByRole('textbox')).toHaveValue('改成浅橙')
+    expect(screen.getByLabelText('本次仅修改此选区')).toBeChecked()
+    act(() => elementCards.setFocus('different-document', 'other'))
+    expect(screen.queryByRole('button', { name: '恢复 AI 草稿：波纹桥' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally {
+    act(() => { elementCards.forgetDocument(documentId); elementCards.setFocus(null, null) })
   }
 })
 

@@ -1,7 +1,9 @@
 import type { HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
 import { glxBehaviorAt } from './glxBehavior'
+import { motionReceivers, type MotionReceiver } from './glxBehaviorMotion'
 import { gestureView, writeGestureDraft, type GestureView } from './glxGestureDraft'
 import type { EditorHit } from './glxSourceEditing'
+import type { GlxGesture } from '../../shared/html/v2/glxGesture'
 import type { MotionChange, MotionFiles, MotionWrite } from '../../shared/html/v2/glxMotionTypes'
 
 export type MotionWorkspace = MotionFiles & {
@@ -20,6 +22,7 @@ export function commitMotion(next: MotionWrite, source: string, onSource: (sourc
 
 export type MotionStart = 'click' | 'enter'
 export type MotionCopy = { start: MotionStart; copy(name: string): string }
+export type BrushReceipt = { label: string; issue?: string; alternative?: string; inlineBlock?: boolean }
 
 export function motionTargets(view: GestureView) {
   const paths = new Map<HtmlSourceNode, EditorHit['path']>()
@@ -40,9 +43,7 @@ export function motionTargets(view: GestureView) {
   })
 }
 
-function applyTrigger(view: GestureView, key: string, effect: MotionCopy) {
-  const existing = view.all.filter(g => g.trigger.kind === effect.start && (g.selector === key ||
-    effect.start === 'enter' && g.branches.some(b => b.actions.some(a => a.kind === 'animate' && a.element === key))))
+function applyTrigger(view: GestureView, key: string, effect: MotionCopy, existing: GlxGesture[]) {
   const prior = existing[0]
   const first = prior?.branches[0]
   const owner = first?.actions.filter(a => a.kind === 'animate' && (a.element ?? prior.selector) === key)
@@ -63,34 +64,85 @@ function applyTrigger(view: GestureView, key: string, effect: MotionCopy) {
     branches: [{ actions: [{ kind: 'animate', target }] }] }, undefined, [style])
 }
 
+type Receiver = { key: string; label: string; hit: EditorHit; box?: MotionReceiver; alternative?: string }
+
+// A receiver already animated by another button, media cue, etc. stays in
+// that sequence. Never turn the button that starts it into a second target.
+function existingActions(view: GestureView, key: string, start: MotionStart, preserve: boolean) {
+  const owners = view.all.filter(g => (preserve || g.trigger.kind === start) &&
+    g.branches.some(b => b.actions.some(a => a.kind === 'animate' && (a.element ?? g.selector) === key)))
+  return owners.length ? owners : view.all.filter(g => g.selector === key && g.trigger.kind === start)
+}
+
+export async function applyBrush(source: string, hit: EditorHit, effect: MotionCopy, keys: string[] | undefined,
+  getFrame?: () => HTMLIFrameElement | null | undefined) {
+  const view = gestureView(source, hit)
+  const objects = motionTargets(view)
+  const rows: Receiver[] = keys ? objects.filter(row => keys.includes(row.key)) :
+    [{ key: view.key ?? '', label: view.available.get(view.key ?? '')?.label ?? '当前对象', hit }]
+  if (!rows.length || keys && rows.length !== keys.length) throw new Error('请重新选择动画对象。')
+  const requests = rows.map(row => {
+    const own = effect.start === 'click' && !existingActions(view, row.key, effect.start, true).length
+      ? glxBehaviorAt(source, row.hit)?.path : undefined
+    const path = own ?? row.hit.box
+    const parent = objects.find(other => other.hit.path.length === path.length - 1 &&
+      other.hit.path.every((part, i) => part.name === path[i].name && part.index === path[i].index))
+    row.alternative = parent?.label
+    if (keys && path.length < row.hit.path.length) {
+      row.box = { issue: '单击由外层对象接收，请改选外层。' }
+      row.alternative = objects.find(o => o.hit.path.length === path.length &&
+        o.hit.path.every((part, i) => part.name === path[i].name && part.index === path[i].index))?.label
+    }
+    return { path, imageIndex: path.at(-1)?.name === 'img' ? row.hit.imageIndex : undefined }
+  })
+  if (getFrame) {
+    const frame = getFrame()
+    const boxes = await motionReceivers(frame, requests, effect.copy('motionProbe'))
+    if (frame !== getFrame()) throw new Error('画面已变化，请重新选择动画对象。')
+    rows.forEach((row, i) => { row.box ??= boxes[i] })
+  }
+  return writeMotionTargets(view, hit, effect, rows, true)
+}
+
 // Build one source revision, even for a batch. Resolve against the current
 // text after each local edit, because adding a CSS rule shifts HTML offsets.
 export function applyMotion(source: string, hit: EditorHit, effect: MotionCopy, keys?: string[]) {
-  let view = gestureView(source, hit), selected = hit
-  const targets = keys ? motionTargets(view).filter(row => keys.includes(row.key)).sort((a, b) => b.hit.path.length - a.hit.path.length)
-    : [{ hit, label: '当前对象' }]
+  const view = gestureView(source, hit)
+  const targets = keys ? motionTargets(view).filter(row => keys.includes(row.key)) : [{ key: view.key ?? '', hit, label: '当前对象' }]
   if (!targets.length || keys && targets.length !== keys.length) throw new Error('请重新选择动画对象。')
+  return writeMotionTargets(view, hit, effect, targets, !!keys)
+}
+
+function writeMotionTargets(view: GestureView, hit: EditorHit, effect: MotionCopy, targets: Receiver[], brush: boolean) {
+  let source = view.source, selected = hit
+  const receipt: BrushReceipt[] = []
   const owners = new Set<string>()
-  for (const row of targets) {
+  for (const row of targets.sort((a, b) => b.hit.path.length - a.hit.path.length)) {
     try {
+      if (row.box?.issue) throw new Error(row.box.issue)
+      if (source !== view.source) view = gestureView(source, selected)
       const key = view.keyFor(row.hit)
-      if (effect.start === 'click' && !view.all.some(g => g.selector === key && g.trigger.kind === 'click')) {
-        const target = glxBehaviorAt(source, row.hit)
-        if (!target?.brush) throw new Error(target?.issue || '此对象的单击动作无法直接修改。')
+      if (!key) throw new Error('无法唯一定位此对象。')
+      const existing = existingActions(view, key, effect.start, brush)
+      const target = !existing.length && effect.start === 'click' ? glxBehaviorAt(source, row.hit) : undefined
+      const copy = row.box?.inlineBlock ? (name: string) => effect.copy(name).replace('.' + name + ' {',
+        '.' + name + ' { display: inline-block;') : effect.copy
+      if (target?.brush) {
         const owner = JSON.stringify(target.path)
         if (owners.has(owner)) throw new Error('与其他选中内容共用单击动作，请只选一个。')
+        source = target.brush(copy)
         owners.add(owner)
-        source = target.brush(effect.copy)
       } else {
-        if (!key) throw new Error('无法唯一定位此对象。')
-        const next = applyTrigger(view, key, effect)
+        if (target && !brush) throw new Error(target.issue || '此对象的单击动作无法直接修改。')
+        const next = applyTrigger(view, key, { ...effect, copy }, existing)
         source = next.source
         selected = next.hit ?? selected
       }
-      if (row !== targets.at(-1)) view = gestureView(source, selected)
+      receipt.push({ label: row.label, inlineBlock: row.box?.inlineBlock })
     } catch (e) {
-      throw new Error(row.label + ' · ' + (e as Error).message)
+      if (!brush) throw new Error(row.label + ' · ' + (e as Error).message)
+      receipt.push({ label: row.label, issue: (e as Error).message, alternative: row.alternative })
     }
   }
-  return { source, hit: selected === hit ? undefined : selected }
+  return { source, hit: selected === hit ? undefined : selected, receipt }
 }

@@ -48,6 +48,12 @@ describe('current automatic context and independent pins', () => {
     const options = documentScopeOptions(a!, focus, true)
     expect(options.map(option => option.target?.glxSelection)).toEqual([undefined, page!.glxSelection, focus.glxSelection])
     expect(options.every(option => option.target?.writable.length === 0)).toBe(true)
+    const next = { ...focus, writable: [{ kind: 'document' as const }], glxSelection: { pageId: 'B', blockIds: ['next'] } }
+    const fixed = { ...a!, pinned: true }
+    expect(documentScopeOptions(fixed, next, true).every(option => option.target?.writable.length === 0)).toBe(true)
+    expect(pinReferences([fixed], splitComposerReferences([next])).every(item => !item.writable.length)).toBe(true)
+    const whole = documentScopeOptions(fixed, next, true)[0]!.target!
+    expect(mergeAutomaticReferences([{ ...whole, pinned: true }], splitComposerReferences([next]))).toEqual([{ ...whole, pinned: true }])
   })
   it('pins one GLX block once across a canvas click and a source-editor request', () => {
     const automatic = splitComposerReferences([{ ...reference('A'), selection: undefined,

@@ -1,19 +1,13 @@
 // @vitest-environment node
 import { build } from 'esbuild'
+import type { Page } from 'playwright'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import PptxGenJS from 'pptxgenjs'
 import { openEditor } from '@web-ppt/editor'
 import { queryElementLink, querySlideAnimations, querySlideNotes, querySlideTransition } from '@web-ppt/edit-core'
 
-it('edits a real PPTX canvas in Chromium and flushes all pending changes before GLX import', async () => {
-  const deck = new PptxGenJS()
-  deck.layout = 'LAYOUT_WIDE'
-  const intro = deck.addSlide()
-  intro.background = { color: 'F7F2E8' }
-  intro.addText('四季与节气', { x: 1, y: 1, w: 6, h: 1, fontSize: 36, color: '18443E', bold: true, objectName: '标题' })
-  intro.addShape('ellipse', { x: 8, y: 1, w: 4, h: 4, fill: { color: 'E7B854' }, line: { transparency: 100 }, objectName: '太阳' })
-  deck.addSlide().addText('节气', { x: 2, y: 2, w: 6, h: 1, fontSize: 32 })
+async function mountPptx(page: Page, deck: PptxGenJS) {
   const bytes = await deck.write({ outputType: 'base64' }) as string
   const bundle = await build({ stdin: { contents: `
     import { createRoot } from 'react-dom/client'
@@ -31,19 +25,48 @@ it('edits a real PPTX canvas in Chromium and flushes all pending changes before 
       onImportGlx={() => { window.converted = Array.from(draft) }} />)
   `, resolveDir: process.cwd(), loader: 'tsx' }, jsx: 'automatic', bundle: true, format: 'iife', platform: 'browser',
     target: 'es2022', write: false, outfile: 'deck.js', loader: { '.css': 'css' }, logLevel: 'silent' })
+  const errors: string[] = []
+  page.setDefaultTimeout(14000)
+  page.on('pageerror', e => errors.push(e.message))
+  await page.route('http://localhost/deck', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><style>body{font:14px sans-serif}body,html,#app{margin:0;height:100%}*{box-sizing:border-box}</style><div id="app"></div>' }))
+  await page.goto('http://localhost/deck')
+  for (const asset of bundle.outputFiles.filter(f => f.path.endsWith('.css'))) await page.addStyleTag({ content: asset.text })
+  await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+  await page.locator('.pptx-editor__surface [data-edit-id]').first().waitFor()
+  await page.locator('.pptx-page-label img').first().waitFor()
+  return errors
+}
+
+it('keeps lower text editable when fit to window enlarges a small PPTX slide', async () => {
+  const deck = new PptxGenJS()
+  deck.defineLayout({ name: 'CARD', width: 4, height: 1.6 })
+  deck.layout = 'CARD'
+  deck.addSlide().addText('18', { x: 0.7, y: 1.2, w: 1, h: 0.4, fontSize: 12, align: 'center' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1410, height: 655 } })
+    const errors = await mountPptx(page, deck)
+    const box = (await page.locator('.pptx-editor__surface').boundingBox())!
+    expect(box.height).toBeGreaterThan(1.6 * 96 * 2)
+    await page.mouse.dblclick(box.x + box.width * .3, box.y + box.height * .875)
+    await expect.poll(() => page.locator('[data-ppt-text-editor]').allTextContents()).toEqual(['18'])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 30000)
+
+it('edits a real PPTX canvas in Chromium and flushes all pending changes before GLX import', async () => {
+  const deck = new PptxGenJS()
+  deck.layout = 'LAYOUT_WIDE'
+  const intro = deck.addSlide()
+  intro.background = { color: 'F7F2E8' }
+  intro.addText('四季与节气', { x: 1, y: 1, w: 6, h: 1, fontSize: 36, color: '18443E', bold: true, objectName: '标题' })
+  intro.addShape('ellipse', { x: 8, y: 1, w: 4, h: 4, fill: { color: 'E7B854' }, line: { transparency: 100 }, objectName: '太阳' })
+  deck.addSlide().addText('节气', { x: 2, y: 2, w: 6, h: 1, fontSize: 32 })
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 1160, height: 740 } })
-    const errors: string[] = []
-    page.setDefaultTimeout(14000)
-    page.on('pageerror', e => errors.push(e.message))
-    await page.route('http://localhost/deck', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><style>body{font:14px sans-serif}body,html,#app{margin:0;height:100%}*{box-sizing:border-box}</style><div id="app"></div>' }))
-    await page.goto('http://localhost/deck')
-    for (const asset of bundle.outputFiles.filter(f => f.path.endsWith('.css'))) await page.addStyleTag({ content: asset.text })
-    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
-    await page.locator('.pptx-editor__surface [data-edit-id]').first().waitFor()
-    await page.locator('.pptx-page-label img').first().waitFor()
+    const errors = await mountPptx(page, deck)
     await page.getByLabel('幻灯片缩放').selectOption('0.5')
     await expect.poll(async () => (await page.locator('.pptx-editor__surface').boundingBox())?.width).toBeCloseTo(640, 0)
     await page.getByLabel('幻灯片缩放').selectOption('0')
@@ -69,12 +92,22 @@ it('edits a real PPTX canvas in Chromium and flushes all pending changes before 
     await checkTab('设计')
     await page.getByLabel('点击对象跳转到幻灯片').selectOption({ label: '第 2 页' })
     await page.getByLabel('演讲者备注', { exact: true }).fill('留给学生的第一个问题')
+    await page.mouse.dblclick(canvas!.x + canvas!.width * .18, canvas!.y + canvas!.height * .2)
+    const field = page.locator('[data-ppt-text-editor]')
+    await field.waitFor()
+    await field.press('Control+a')
+    await page.keyboard.insertText('春分')
     await checkTab('放映')
+    const animate = page.getByLabel('为选中对象添加动画')
+    expect(await animate.isEnabled()).toBe(true)
+    await animate.selectOption('entrance:fade')
+    expect(await field.count()).toBe(0)
     await page.getByLabel('幻灯片切换效果').selectOption('fade')
-    await page.getByLabel('为选中对象添加动画').selectOption('entrance:fade')
     await page.getByLabel('为选中对象添加动画').selectOption('exit:appear')
     await page.getByLabel('为选中对象添加动画').selectOption('entrance:appear')
     await page.getByRole('button', { name: '动画顺序和计时' }).click()
+    expect(await page.locator('.pptx-design__step span').first().innerText()).toContain('春分')
+    expect(await page.locator('[data-selection-quick-bar]:visible').count()).toBe(0)
     await page.getByLabel('动画时长 1').selectOption('1000')
     const popup = (await page.getByRole('dialog', { name: '动画顺序和计时' }).boundingBox())!
     expect(popup.x + popup.width).toBeLessThanOrEqual(570)
@@ -90,22 +123,24 @@ it('edits a real PPTX canvas in Chromium and flushes all pending changes before 
       expect(querySlideNotes(doc, [first]).value).toBe('留给学生的第一个问题')
       expect(querySlideTransition(doc, [first]).value?.type).toBe('fade')
       expect(querySlideAnimations(doc, [first]).value).toMatchObject([
-        { effect: 'fade', durationMs: 1000 }, { kind: 'exit', effect: 'appear' }, { kind: 'entrance', effect: 'appear' },
+        { target: doc.slides[first].children[0], effect: 'fade', durationMs: 1000 },
+        { kind: 'exit', effect: 'appear' }, { kind: 'entrance', effect: 'appear' },
       ])
+      expect(doc.elements[doc.slides[first].children[0]].src.name).toBe('标题')
       expect(queryElementLink(doc, [doc.slides[first].children[1]]).value).toEqual({ kind: 'slide', slideId: second })
     } finally { reopened.dispose() }
     await page.setViewportSize({ width: 1160, height: 740 })
     await page.getByRole('button', { name: '从当前页播放' }).click()
     const stage = page.locator('.pptx-file-preview__surface')
-    const sun = stage.locator('[data-el]').last()
+    const title = stage.locator('[data-el]').filter({ hasText: '春分' })
     await page.getByText('本页动画 0 / 3').waitFor()
-    await sun.waitFor({ state: 'attached' })
-    expect(await sun.isVisible()).toBe(false)
+    await title.waitFor({ state: 'attached' })
+    expect(await title.isVisible()).toBe(false)
     for (const [i, visible] of [true, false, true].entries()) {
       await page.getByRole('button', { name: '下一步', exact: true }).click()
       await page.getByText('本页动画 ' + (i + 1) + ' / 3').waitFor()
       await stage.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(effect => effect.finished)).then(() => {}))
-      await expect.poll(() => sun.isVisible()).toBe(visible)
+      await expect.poll(() => title.isVisible()).toBe(visible)
       if (screenshot) await page.screenshot({ path: screenshot.replace(/\.png$/, '-step-' + (i + 1) + '.png') })
     }
     await page.getByRole('button', { name: '返回编辑' }).click()

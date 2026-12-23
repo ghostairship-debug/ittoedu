@@ -13,6 +13,7 @@ import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { FormulaSources, GlxBindingsObservation } from './GlxBindingsObservation'
 import { htmlReadingFields, stageReading, type GlxTargetField } from './GlxBindingsHtml'
+import { officePreviewPage, pptxReadingField, type OfficePoint } from './glxOfficeReading'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import './GlxBindingsDialog.css'
@@ -32,7 +33,31 @@ export interface GlxBindingSeed {
   targetField?: string
   pageId?: string
   blockId?: string
+  officePoint?: OfficePoint
   staged?: { before: string; after: string }
+}
+
+/** A canvas point belongs to this selection in this scene. Selecting the same
+ * placement from the layers panel deliberately drops the more specific hit. */
+export function useOfficeReadingPoint(selected: string[], pageId?: string, stateId?: string, cameraId?: string, revision?: number) {
+  const scene = useMemo(() => ({}), [pageId, stateId, cameraId, revision])
+  const last = useRef<{ ids: string[]; point: OfficePoint; scene: object } | undefined>(undefined)
+  return {
+    record(ids: string[], point?: OfficePoint) {
+      last.current = point?.blockId && ids.length === 1 ? { ids, point, scene } : undefined
+    },
+    seed(project: ProjectData, blockId: string | undefined, holder?: HTMLElement | null): GlxBindingSeed | undefined {
+      const block = blockId && project.canvas.blocks.find(b => b.id === blockId)
+      if (!block || !office(block.path) || !project.bindings.links.some(link => link.to.path === block.path)) return
+      const detail = last.current
+      const seed = { pageId, blockId, targetPath: block.path }
+      if (detail?.ids !== selected || detail.scene !== scene || detail.point.blockId !== blockId || !/\.pptx$/i.test(block.path)) return seed
+      const view = block.officeView
+      const shown = holder?.querySelector<HTMLIFrameElement>('iframe.glx-frame[data-office-page]')?.dataset.officePage
+      return { ...seed, officePoint: { ...detail.point, page: officePreviewPage(shown),
+        ...(view?.format === 'pptx' && { part: view.slidePart, singlePage: true }) } }
+    },
+  }
 }
 interface Props {
   project: ProjectData
@@ -515,6 +540,10 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
 
 export function GlxBindingsDialog(props: Props) {
   const { project, onClose } = props
+  const targetPath = props.seed?.targetPath
+  const linkedOffice = targetPath && office(targetPath) && project.bindings.links.some(link => link.to.path === targetPath)
+    ? targetPath : undefined
+  const [all, showAll] = useState(false)
   const [mode, setMode] = useState<Mode>(props.seed?.mode ?? 'links')
   const [index, setIndex] = useState(() => {
     const seed = props.seed
@@ -526,10 +555,27 @@ export function GlxBindingsDialog(props: Props) {
   })
   const [sequence, setSequence] = useState(0)
   const [error, setError] = useState(''), [status, setStatus] = useState('')
+  const point = props.seed?.officePoint
+  const inspect = useRef(props.inspect)
+  inspect.current = props.inspect
+  const [resolving, setResolving] = useState(!!(linkedOffice && point))
+  useEffect(() => {
+    if (sequence || !linkedOffice || !point) return
+    let active = true
+    const path = linkedOffice
+    void Promise.all([inspect.current({ path }), inspect.current({ path, links: true })]).then(([doc, links]) => {
+      if (!active || doc.revision !== links.revision || doc.inspection?.format !== 'pptx' || !links.links) return
+      const field = pptxReadingField(doc.inspection, links.links, point)
+      if (field) setIndex(project.bindings.links.findIndex(link => link.to.path === path && link.to.field === field))
+    }).catch(reason => { if (active) setError(message(reason)) })
+      .finally(() => { if (active) setResolving(false) })
+    return () => { active = false }
+  }, [sequence, linkedOffice, point, project])
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
   function choose(next: Mode, i = -1) {
-    setMode(next); setIndex(i); setError(''); setStatus(''); setSequence(v => v + 1)
+    if (next === 'links' && i >= 0 && project.bindings.links[i]?.to.path !== linkedOffice) showAll(true)
+    setResolving(false); setMode(next); setIndex(i); setError(''); setStatus(''); setSequence(v => v + 1)
   }
   async function run(task: () => Promise<string | void>, reset = false) {
     if (inFlight.current) return
@@ -550,6 +596,8 @@ export function GlxBindingsDialog(props: Props) {
   }
   const records = project.bindings[mode] ?? []
   const add = tabs.find(t => t.key === mode)!.add
+  const scoped = mode === 'links' && !all && linkedOffice
+  const picking = scoped && index < 0 && sequence === 0
   return createPortal(<div className="modal-backdrop" role="presentation">
     <section className="modal glx-bind" role="dialog" aria-modal="true" aria-label="原件联动" aria-busy={pending} onKeyDown={keyboard}>
       <header><h2 className="modal__title">原件联动</h2>
@@ -558,16 +606,24 @@ export function GlxBindingsDialog(props: Props) {
       <nav>{tabs.map(({ key, title, icon: Icon }) => <button key={key} autoFocus={key === 'links'} disabled={pending}
         aria-pressed={key === mode} onClick={() => choose(key)}><Icon size={15} />{title}</button>)}</nav>
       <div className="glx-bind-body">
-        <aside><button aria-pressed={index < 0} disabled={pending} onClick={() => choose(mode)}><Plus size={15} />{add}</button>
+        <aside><button aria-pressed={index < 0 && !picking} disabled={pending} onClick={() => choose(mode)}><Plus size={15} />{add}</button>
+          {scoped && <small>当前原件 · {name(scoped)}</small>}
           {records.map((record, i) => {
+            if (scoped && 'to' in record && record.to.path !== scoped) return null
             const [a, b] = describe(record)
             return <button key={i} disabled={pending} aria-pressed={i === index} onClick={() => choose(mode, i)}>
               <span>{a}</span><small>{b}</small></button>
           })}
+          {scoped && <button type="button" disabled={pending} onClick={() => {
+            showAll(true)
+            if (picking) choose(mode)
+          }}>显示全部联动</button>}
           {!records.length && <small>暂无已保存的配置</small>}
         </aside>
-        <Editor key={sequence} {...props} seed={sequence === 0 ? props.seed : undefined}
-          mode={mode} index={index} pending={pending} run={run} choose={choose} />
+        {picking ? <fieldset><p role="status">{resolving ? '正在核对所选读数…' : '请选择左侧联动，查看原格和使用处。'}</p></fieldset>
+          : <Editor key={sequence} {...props} seed={sequence === 0 ? props.seed : scoped
+            ? { targetPath: scoped, pageId: props.seed?.pageId, blockId: props.seed?.blockId } : undefined}
+            mode={mode} index={index} pending={pending} run={run} choose={choose} />}
       </div>
       {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
     </section>

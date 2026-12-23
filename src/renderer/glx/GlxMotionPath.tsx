@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { svgPathPoints } from '../../shared/html/svgPathPoints'
 import type { FrameEdit, ProjectMotionTrack as GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
@@ -91,38 +91,51 @@ export function GlxMotionCurve({ frame, matrix, d, edit, disabled }: {
   edit(d: string): void
   disabled: boolean
 }) {
-  const [drag, move] = useState<{ index: number; path: string }>()
-  const base = svgPathPoints(d), points = drag ? svgPathPoints(drag.path) : base
+  const drag = useRef<{ pointer: number; index: number; start: DOMPoint; inverse: DOMMatrix; original: string } | undefined>(undefined)
+  const [draft, move] = useState<string>()
+  const base = svgPathPoints(d), points = draft ? svgPathPoints(draft) : base
   const xs = base.map(p => p.x), ys = base.map(p => p.y)
   const x = Math.min(...xs), y = Math.min(...ys)
   const width = Math.max(1, Math.max(...xs) - x), height = Math.max(1, Math.max(...ys) - y)
   const host = matrix && frame?.parentElement
   const r = host ? 6 : Math.max(width, height) * .034
+  // Keep the grab offset and projection from pointerdown. A scaled canvas
+  // and a capture that ends before the next paint must both use that origin.
   function pathAt(event: PointerEvent<SVGGElement>) {
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(event.currentTarget.getScreenCTM()!.inverse())
-    return base[drag!.index].move(+p.x.toFixed(2), +p.y.toFixed(2))
+    const held = drag.current
+    if (!held || held.pointer !== event.pointerId || held.original !== d) return
+    const point = base[held.index]
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(held.inverse)
+    if (p.x === held.start.x && p.y === held.start.y) return d
+    return point.move(+(point.x + p.x - held.start.x).toFixed(2), +(point.y + p.y - held.start.y).toFixed(2))
   }
-  const view = <svg className={host ? 'glx-time-path' : 'glx-curve-panel'} aria-label="编辑运动曲线"
+  function release() { drag.current = undefined; move(undefined) }
+  const view = <svg className={host ? 'glx-time-path glx-time-curve' : 'glx-curve-panel'} aria-label="编辑运动曲线"
     viewBox={host ? undefined : [x - r * 2, y - r * 2, width + r * 4, height + r * 4].join(' ')}>
     <g transform={host ? 'matrix(' + matrix.join(' ') + ')' : undefined}
       onPointerDown={event => {
-        const index = (event.target as Element).getAttribute('data-point')
-        if (disabled || event.button !== 0 || index === null) return
+        const index = (event.target as Element).closest('[data-handle]')?.getAttribute('data-handle')
+        const inverse = event.currentTarget.getScreenCTM()?.inverse()
+        if (disabled || drag.current || event.button !== 0 || index == null || !inverse) return
         event.preventDefault()
         event.stopPropagation()
         event.currentTarget.setPointerCapture(event.pointerId)
-        move({ index: Number(index), path: d })
-      }} onPointerCancel={() => move(undefined)}
+        drag.current = { pointer: event.pointerId, index: Number(index), original: d, inverse,
+          start: new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse) }
+      }} onPointerCancel={release} onLostPointerCapture={release}
       onPointerMove={event => {
-        if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) move({ ...drag, path: pathAt(event) })
+        if (drag.current?.pointer === event.pointerId) move(pathAt(event))
       }} onPointerUp={event => {
-        if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return
-        move(undefined)
-        if (!disabled && drag.path !== d) edit(pathAt(event))
+        if (drag.current?.pointer !== event.pointerId) return
+        const next = pathAt(event)
+        release()
+        if (!disabled && next && next !== d) edit(next)
       }}>
-      <path d={drag?.path ?? d} />
-      {points.map((p, i) => <g key={i}>
-        {p.anchors.map((a, j) => <line key={j} x1={a.x} y1={a.y} x2={p.x} y2={p.y} />)}
+      <path d={draft ?? d} />
+      {points.map((p, i) => p.anchors.map((a, j) =>
+        <line key={i + '-' + j} x1={a.x} y1={a.y} x2={p.x} y2={p.y} />))}
+      {points.map((p, i) => <g key={i} data-handle={i}>
+        {host && <circle className="glx-curve-hit" cx={p.x} cy={p.y} r={r} />}
         <circle cx={p.x} cy={p.y} data-point={i} data-current={p.kind === 'control'} r={r}>
           <title>{p.kind === 'control' ? '曲线控制点' : '路径节点'} · {p.x}，{p.y}</title>
         </circle>

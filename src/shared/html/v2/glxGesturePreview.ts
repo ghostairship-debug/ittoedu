@@ -2,13 +2,13 @@ import { gestureCode } from './glxGestureCode'
 import { gestureScripts } from './glxGestureSource'
 import { scanHtmlSource } from '../htmlSourceScanner'
 
-/** Upgrade only a fully recognized pre-clock handler in the transient preview.
+/** Only instrument fully recognized handlers in the transient preview.
  * The original keeps its source, comments, and previous animation semantics. */
 export function prepareGesturePreview(source: string) {
   if (!source.includes('setTimeout')) return source
   for (const script of gestureScripts(source).reverse()) {
-    if (!script.rules || script.legacyTiming !== true) continue
-    const preview = gestureCode(script.selector, script.rules, script.legacyAnimation)
+    if (!script.rules || script.legacyTiming === undefined) continue
+    const preview = gestureCode(script.selector, script.rules, script.legacyAnimation, false, true)
     source = source.slice(0, script.from) + '<script>' + preview + '</script>' + source.slice(script.to)
   }
   return source

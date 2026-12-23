@@ -165,7 +165,7 @@ function authoredActions({ deck, canvas }: ProjectData, preview = false) {
     `resolveId(${kind}s,${owner},${id})` : id
   // A jump resolves the camera in its destination. The preview's public
   // reader.camera() would resolve the same ID again relative to the caller.
-  const jumpCamera = preview ? `send({cameraId${states ? ',when' : ''}})` : 'reader.camera(cameraId)'
+  const jumpCamera = preview ? `send({cameraId${states ? ',when' : ''}},event,{element:target})` : 'reader.camera(cameraId)'
   const selectors = [jump && '[data-jump]', cameras && '[data-camera]', states && '[data-state]'].filter(Boolean).join(',')
   const code = `
       ${scoped ? `function resolveId(items, page, id) {
@@ -188,23 +188,64 @@ function authoredActions({ deck, canvas }: ProjectData, preview = false) {
           }` : "if (target.hasAttribute('data-jump-when')) return"}
           ${states ? `const stateId = ${controlId('state', 'target.dataset.state', 'jump')}
           if (states.some(s => s.pageId === jump && s.id === stateId))
-            return ${preview ? 'send({stateId,when})' : 'reader.state(stateId)'}` : ''}
+            return ${preview ? 'send({stateId,when},event,{element:target})' : 'reader.state(stateId)'}` : ''}
           ${cameras ? `const cameraId = ${controlId('camera', 'target.dataset.camera', 'jump')}
           if (cameras.some(c => c.pageId === jump && c.id === cameraId && !c.block?.hidden))
             return ${jumpCamera}` : ''}
-          return ${preview && states ? 'send({pageId:jump,when})' : 'go(jump)'}
+          return ${preview ? `send({pageId:jump${states ? ',when' : ''}},event,{element:target})` : 'go(jump)'}
         }` : ''}
         ${cameras ? `const camera = ${controlId('camera', 'target.dataset.camera')}
         if (cameras.some(c => c.id === camera && !c.block?.hidden)) {
-          event.preventDefault(); return reader.camera(camera)
+          event.preventDefault(); return ${preview ? 'send({cameraId:camera},event,{element:target})' : 'reader.camera(camera)'}
         }` : ''}
         ${states ? `const state = ${controlId('state', 'target.dataset.state')}
         if (states.some(s => s.id === state)) {
-          event.preventDefault(); return reader.state(state)
+          event.preventDefault(); return ${preview ? 'send({stateId:state},event,{element:target})' : 'reader.state(state)'}
         }` : ''}
       }` : ''}`
   return { code, selectors, scoped, controlId }
 }
+
+// The HTML lives across edits and trial pauses. Keep the last *completed*
+// step with its click cursor, even when the Office projection loads later.
+const previewPpt = `
+    const positions = new Map()
+    let playing = false
+    function playPpt(blockId, step, restore) {
+      return new Promise(resolve => {
+        const {port1,port2} = new MessageChannel()
+        const finish = ok => { clearTimeout(timeout); port1.close(); resolve(ok) }
+        const wait = duration => setTimeout(() => finish(false), 2000 + duration)
+        let timeout = wait(0)
+        port1.onmessage = ({data}) => {
+          if (!Number.isFinite(data?.duration)) return finish(data === true)
+          clearTimeout(timeout)
+          timeout = wait(data.duration)
+        }
+        parent.postMessage({type:'glx.ppt.step',blockId,step,restore},'*',[port2])
+      })
+    }
+    reader.pptStep = async (id, step) => {
+      if (step === 0) {
+        if (positions.has(id)) return true
+        positions.set(id,0)
+        if (!playing) return true
+      }
+      if (!playing || !await playPpt(id,step,false)) return false
+      positions.set(id,step)
+      return true
+    }
+    window.addEventListener('message', event => {
+      if (event.source !== parent) return
+      const {type,blockId} = event.data ?? {}
+      if (type === 'glx.edit.control') {
+        if (event.data.playing === playing) return
+        playing = event.data.playing
+        if (playing) for (const [id,step] of positions) playPpt(id,step,true)
+      }
+      if (type === 'glx.ppt.ready' && playing && positions.has(blockId))
+        playPpt(blockId,positions.get(blockId),true)
+    })`
 
 export function previewNavigation(project: ProjectData, pageId?: string) {
   const { deck, canvas } = project
@@ -217,9 +258,9 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     ${gestureEvidence}
     for (const type of ['click','dblclick','pointerdown','pointerup','keydown','keyup'])
       document.addEventListener(type, event => { inputEvent = event }, true)
-    const send = (target, event) => {
+    const send = (target, event, site) => {
       if (!event && inputEvent?.eventPhase) event = inputEvent
-      parent.postMessage({type:'glx.navigate', ...target, ...gestureEvidence(event)}, '*')
+      parent.postMessage({type:'glx.navigate', ...target, ...gestureEvidence(event, site)}, '*')
     }
     const visibility = visible => {
       if (visible === showing) return
@@ -241,13 +282,14 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     const claim = trackLinkClick(document)
     const page = ${JSON.stringify(pageId)}, pages = ${JSON.stringify(deck.pages.map(p => p.id))}
     const pageFor = id => pages.includes(id)
-    const go = (pageId, event) => { if (pageFor(pageId)) send({pageId},event) }
+    const go = (pageId, event, site) => { if (pageFor(pageId)) send({pageId},event,site) }
     const reader = window.reader = {go, previous: () => send({step:-1}), next: () => send({step:1}),
-      restart: () => send({restart:true}), back: event => { claim(); send({back:true},event) },
-      outlet: (id, event) => { claim(); send({outlet:id},event) }}
+      restart: () => send({restart:true}), back: (event, site) => { claim(); send({back:true},event,site) },
+      outlet: (id, event, site) => { claim(); send({outlet:id},event,site) }}
+    ${canvas.blocks.some(b => /\.pptx$/i.test(b.path)) ? previewPpt : ''}
     ${next ? `reader.jump = () => go(${JSON.stringify(next)})` : ''}
     ${canvas.cameras.length ? `const cameras = ${targets(canvas.cameras)}
-    reader.camera = (id, event) => send({cameraId:${controlId('camera', 'id')}},event)` : ''}
+    reader.camera = (id, event, site) => send({cameraId:${controlId('camera', 'id')}},event,site)` : ''}
     ${canvas.states.length ? `const states = ${targets(canvas.states)}
     reader.state = id => send({stateId:${controlId('state', 'id')}})` : ''}
     ${code}
@@ -268,6 +310,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const states = canvas.states.length > 0
   const outlets = pages.some(p => p.outlets?.length) || canvas.blocks.some(b => b.outlets?.length)
   const placements = canvas.blocks.some(b => b.onClick && !b.onClick.disabled)
+  const slides = canvas.blocks.filter(b => /\.pptx$/i.test(b.path)).map(b => b.id)
   const transitions = pages.some(p => p.transition?.seconds) || canvas.cameras.some(c => c.seconds)
   // An omitted preference preserves the reader of older projects.
   const showControls = deck.showControls !== false
@@ -306,10 +349,20 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       let moving` : ''}
       ${sharedMedia ? globalMediaScript : ''}
       const loaded = new WeakMap()
+      ${slides.length ? `const slides = ${JSON.stringify(slides)}
+      const pendingSlides = new Map()
+      function startSlides() {
+        for (const [target,source] of pendingSlides) {
+          if (!loaded.get(source) || !loaded.get(target)) continue
+          pendingSlides.delete(target)
+          target.contentDocument?.getElementById('ppt-steps')?.pptStep?.(0)
+        }
+      }` : ''}
       function notifyFrame(frame) {
         const visible = !frame.closest('[hidden]')
         if (loaded.get(frame) === visible) return
         loaded.set(frame, visible)
+        ${slides.length ? 'if (visible && pendingSlides.size) startSlides()' : ''}
         frame.contentDocument?.defaultView?.dispatchEvent(new Event(visible ? 'glx.pageshow' : 'glx.pagehide'))
       }
       function visibility(page) {
@@ -422,6 +475,19 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         for (const [key, run] of Object.entries(frame.reader)) frame.reader[key] = (...args) => {
           if (!frame.closest('[hidden]')) return run(...args)
         }
+        ${slides.length ? `frame.reader.pptStep = async (id,step) => {
+          if (!slides.includes(id)) return false
+          const page = frame.closest('[data-page]')
+          const target = [...page.children].find(n => n.dataset.block === id)?.querySelector('iframe[data-view]')
+          if (!target) return false
+          if (step === 0) {
+            pendingSlides.set(target,frame)
+            startSlides()
+            return true
+          }
+          if (page !== active || frame.closest('[hidden]') || target.closest('[hidden]')) return false
+          return target.contentDocument?.getElementById('ppt-steps')?.pptStep?.(step) ?? false
+        }` : ''}
         frame.onload = () => {
           const doc = frame.contentDocument
           if (!doc) return

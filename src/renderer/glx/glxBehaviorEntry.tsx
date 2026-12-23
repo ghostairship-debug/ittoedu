@@ -4,7 +4,7 @@ import { flattenHtmlSourceNodes, type HtmlSourceNode } from '../../shared/html/h
 import { writeGlxGesture } from '../../shared/html/v2/glxGesture'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { glxBehaviorAt } from './glxBehavior'
-import { gestureMotionCss, motionFrames, type Accent } from './glxBehaviorMotion'
+import { gestureMotionCss, motionFrames, motionReceivers, type Accent } from './glxBehaviorMotion'
 import { gestureView, media, writeGestureDraft, type AnimationDraft, type GestureView } from './glxGestureDraft'
 import type { GlxGestureOptions } from './GlxGestureEditor'
 import { motionTargets } from './glxMotionApply'
@@ -72,7 +72,8 @@ function targets(view: GestureView) {
     seriesNames(node) && eligible(node) ? [node] : node.children.flatMap(series)
   const groups = chart?.children.flatMap(series) ?? []
   const mediaRows = view.entries.filter(e => media(e.node.name) && eligible(e.node)).map(e => ({ ...row(e.node), label: e.label }))
-  return { object: row(current), hits, containers, paragraphs, affected, mediaRows, series: groups.map(row), names: groups.map(seriesNames) }
+  return { object: row(current), hits, containers, paragraphs, affected, allAffected:affected, skipped:0,
+    mediaRows, series: groups.map(row), names: groups.map(seriesNames) }
 }
 
 // Use the ordinary "enter page" gesture so a hidden, preloaded offline frame
@@ -206,10 +207,11 @@ function ParagraphReveal({ view, available, onPick, getFrame, disabled, onError,
   }, [picking])
   const current = view.all.find(g => {
     if (g.selector === 'body' || g.trigger.kind !== 'click' || g.branches.length !== 1 || g.branches[0].when?.length) return false
-    const rows = available.affected(g.selector), actions = g.branches[0].actions
-    return actions.length === rows.length && actions.every((a, i) =>
-      a.kind === 'animate' && a.reveal && a.element === rows[i].key && !!a.nextClick === (i > 0))
+    const actions = g.branches[0].actions
+    return [available.affected(g.selector), available.allAffected(g.selector)].some(rows=>actions.length === rows.length && actions.every((a, i) =>
+      a.kind === 'animate' && a.reveal && a.element === rows[i].key && !!a.nextClick === (i > 0)))
   })
+  const stale = !!current && current.branches[0].actions.length !== available.affected(current.selector).length
   // Rebinding writes a new revision. Use the verified source relationship
   // while the canvas outline from the previous revision is no longer valid.
   useGlxAiFocus(current && view.key ? {
@@ -217,6 +219,9 @@ function ParagraphReveal({ view, available, onPick, getFrame, disabled, onError,
     triggerLabel: '单击 ' + (view.available.get(current.selector)?.label ?? current.selector),
     action: '逐次揭示 ' + current.branches[0].actions.length + ' 段', disabled: current.enabled === false,
   } : undefined)
+  // The saved trigger still belongs to these paragraphs even if none of
+  // them can receive a new animation in the displayed frame.
+  if (!current && !available.paragraphs.length) return null
   const choices = view.entries.filter(({ key, node: { name, attributes: attrs } }) => {
     if (key === current?.selector) return true
     if (!available.hits.has(key) || available.containers.has(key) || name === 'script' || name === 'style' || view.custom.has(key)) return false
@@ -226,7 +231,8 @@ function ParagraphReveal({ view, available, onPick, getFrame, disabled, onError,
   })
   function bind(selector?: string) {
     stop()
-    if (!selector || !choices.some(entry => entry.key === selector)) {
+    if (stale) return
+    if (!selector || !choices.some(entry => entry.key === selector) || !available.affected(selector).length) {
       onError('请选择同一原件中尚未绑定单击的图片、文字或控件。')
       return
     }
@@ -247,26 +253,28 @@ function ParagraphReveal({ view, available, onPick, getFrame, disabled, onError,
     if (picking) return stop()
     onError('')
     try {
-      cancel.current = onPick?.(hit => bind(view.keyFor(hit)), getFrame?.())
+      cancel.current = onPick?.(hit => bind(view.keyFor(hit)), getFrame?.(), 'trigger')
       if (cancel.current) mark(true)
     } catch (e) { onError((e as Error).message) }
   }
   return <section className="glx-reveal" aria-label="段落逐次揭示" data-picking={picking || undefined}>
     <div className="glx-motion-row">
       <strong>{picking ? '请点图片、文字或控件' : '逐次揭示 · ' + (current?.branches[0].actions.length ?? available.paragraphs.length) + ' 段'}</strong>
-      {onPick && <button type="button" disabled={disabled} aria-pressed={picking} onClick={pick}>
+      {onPick && <button type="button" disabled={disabled || stale} aria-pressed={picking} onClick={pick}>
         <MousePointerClick/>{picking ? '取消点选' : current ? '改触发物' : '点触发物'}
       </button>}
     </div>
     <div className="glx-motion-row">
-      <select aria-label="逐次揭示触发物" value={current?.selector ?? ''} disabled={disabled} onChange={e => bind(e.currentTarget.value)}>
+      <select aria-label="逐次揭示触发物" value={current?.selector ?? ''} disabled={disabled || stale} onChange={e => bind(e.currentTarget.value)}>
         <option value="" disabled>选图、文字或控件</option>
         {choices.map(entry => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
       </select>
       {current && <button type="button" disabled={disabled} aria-label="解除逐次揭示" title="解除逐次揭示"
         onClick={() => { stop(); onApply(() => ({ source: writeGlxGesture(view.source, null, current) })) }}><X/></button>}
     </div>
-    <small>{current?.enabled === false ? '已停用，可在手势与条件中启用。' :
+    <small>{stale ? '原有顺序包含当前未显示的段落。可解除后重新点选画面中的对象。' :
+      available.skipped ? '仅选当前显示的段落，已略过 '+available.skipped+' 段。' :
+      current?.enabled === false ? '已停用，可在手势与条件中启用。' :
       '每次单击显示一段。触发物所在段保留。'}</small>
   </section>
 }
@@ -275,9 +283,32 @@ export function GlxBehaviorEntry(props: Props) {
   const [open, expand] = useState(false)
   const inspect = open || /<(?:p|li)\b/i.test(props.source)
   const view = useMemo(() => inspect ? gestureView(props.source, props.hit) : undefined, [inspect, props.source, props.hit])
-  const available = useMemo(() => view && targets(view), [view])
+  const source = useMemo(() => view && targets(view), [view])
+  const frame = props.getFrame?.()
+  const [seen, observe] = useState<{source:NonNullable<typeof source>; frame:HTMLIFrameElement; visible:Set<string>}>()
+  // Sibling paragraphs in the source may be fallback content hidden by a
+  // placed document. Ask the active frame once before offering a sequence.
+  useLayoutEffect(() => {
+    if (!source?.paragraphs.length || !frame) return
+    let current = true
+    void motionReceivers(frame,source.paragraphs).then(rows=>{
+      if (!current) return
+      const visible = new Set(source.paragraphs.filter((_,i)=>!rows[i].issue).map(row=>row.key))
+      observe({source,frame,visible})
+    },()=>{ /* A changing frame cannot provide paragraph targets yet. */ })
+    return ()=>{current=false}
+  },[source,frame])
+  const visible = seen && seen.source===source && seen.frame===frame ? seen.visible : undefined
+  const available = useMemo(()=>{
+    if (!frame || !source?.paragraphs.length) return source
+    const shown = (row:Row)=>visible?.has(row.key)
+    const paragraphs = source.paragraphs.filter(shown)
+    return {...source, paragraphs, skipped:source.paragraphs.length-paragraphs.length,
+      affected:(selector:string)=>source.affected(selector).filter(shown)}
+  },[source,frame,visible])
   return <>
-    {view && available && available.paragraphs.length > 0 && <ParagraphReveal {...props} view={view} available={available}/>}
+    {view && available && source && source.paragraphs.length > 0 && (!frame || visible) &&
+      <ParagraphReveal {...props} view={view} available={available}/>}
     <details className="glx-behavior-entry" open={open} onToggle={e => expand(e.currentTarget.open)}>
     <summary>{/<(?:video|audio)\b/i.test(props.source) ? '入场与媒体同步'
       : /data-series|<svg\b/i.test(props.source) ? '入场 · 对象与系列' : '进入页面 · 对象与段落'}</summary>

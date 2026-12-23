@@ -13,14 +13,14 @@ import { XlsxFileEditor } from '../documentFiles/office/XlsxFileEditor'
 import type { OfficeEditorHandle } from '../documentFiles/office/officeEditorHandle'
 import type { OfficeLeafEditorProps } from '../documentFiles/office/officeLeafEditorProps'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
+import { pagePoint, shapeAt, type OfficePoint as Hit } from './glxOfficeReading'
 import { officePlacement, selectedSlides, type OfficeAction, type OfficePlacement, type OfficeRange } from './glxOfficePlacement'
 import { GlxAiDocument, useGlxAiFocus } from './useGlxAiFocus'
-import { useGlxSharedEdit } from './GlxSharedEdit'
+import { GlxWorkbookUsage, useGlxSharedEdit } from './GlxSharedEdit'
 import { OfficeSelectionHost } from '../documentFiles/office/OfficeSelectionTools'
 import { workbenchSelection } from '../workbench/SelectionContextController'
 import './glxOfficeEditor.css'
 
-type Hit = { x: number; y: number; width?: number; height?: number; page?: number; cell?: string; sheet?: string; paragraph?: number; shapeId?: string; shapeKind?: 'shape' | 'table'; singlePage?: boolean }
 type Focus = Parameters<NonNullable<OfficeLeafEditorProps['onFocusChange']>>[0] & {
   shapeId?: string; shapeKind?: Hit['shapeKind']; shapeIds?: string[]; slide?: number; tableCells?: { row: number; column: number }[]
 }
@@ -44,9 +44,10 @@ interface Props {
   project?: ProjectData
   placement?: OfficePlacement
   pageId?: string
+  originPageId?: string
   stateId?: string
   onBindings?(seed: GlxBindingSeed): void
-  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number): Promise<void>
+  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number, targetPageId: string): Promise<void>
   canUndo?: boolean
   canRedo?: boolean
   onUndo?(): Promise<void>
@@ -55,13 +56,6 @@ interface Props {
 type Inspection<F extends OfficeContentInspection['format']> = Extract<OfficeContentInspection, { format: F }>
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const empty = new Uint8Array()
-
-// renderOffice puts a 36px page strip above multi-sheet and multi-slide previews.
-function pagePoint(hit: Hit, count: number) {
-  const top = !hit.singlePage && count > 1 && hit.height && hit.height > 36 ? 36 : 0
-  const height = hit.height && hit.height - top
-  return { ...hit, height, y: height && hit.height ? (hit.y * hit.height - top) / height : hit.y }
-}
 
 // The canvas cannot expose its isolated DOM. Measure the same static projection
 // at its original viewport size. A long table can extend far below this viewport.
@@ -103,27 +97,6 @@ function TextTarget({ doc, hit, view, ready }: {
       }
       select(nearest)
     }} />
-}
-
-function shapeAt(deck: Inspection<'pptx'>, shapes: PptxObjectInspection[], hit?: Hit) {
-  if (!hit) return
-  if (hit.shapeId) {
-    const kind = hit.cell ? 'table' : hit.shapeKind
-    const matches = shapes.filter(shape => shape.shapeId === hit.shapeId && (!kind || shape.kind === kind))
-    return matches.length === 1 ? matches[0] : undefined
-  }
-  const p = pagePoint(hit, deck.slides.length)
-  const width = p.width || deck.width, height = p.height || deck.height
-  const scale = Math.min(width / deck.width, height / deck.height)
-  const x = (p.x - .5) * width / scale + deck.width / 2
-  const y = (p.y - .5) * height / scale + deck.height / 2
-  return [...shapes].reverse().find(({ frame, groupPath }) => {
-    if (!frame || groupPath.length) return false
-    const angle = frame.rotation * Math.PI / 180
-    const dx = x - frame.x - frame.width / 2, dy = y - frame.y - frame.height / 2
-    return Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle)) <= frame.width / 2 &&
-      Math.abs(dy * Math.cos(angle) - dx * Math.sin(angle)) <= frame.height / 2
-  })
 }
 
 function editableText(shape: PptxObjectInspection) {
@@ -385,7 +358,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     setPlacing(true); setPlaceError('')
     try {
       if (!await flush()) return
-      const { project, pageId, stateId, placement, onPlace } = latest.current
+      const { project, pageId, originPageId, stateId, placement, onPlace } = latest.current
       if (!project || !pageId || !onPlace) return
       const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
       const { inspection } = source
@@ -396,8 +369,8 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
         if (item.format === 'pptx' && inspection.format === 'pptx' && !inspection.slides.some(s => s.part === item.slidePart))
           throw new Error('请在更新后的原件中重新选择幻灯片。')
       }
-      const { operations, ids } = officePlacement(project, source.binding.path, pageId, stateId, placement, views, mode)
-      await onPlace(operations, ids, source.revision)
+      const result = officePlacement(project, source.binding.path, originPageId ?? pageId, stateId, placement, views, mode)
+      await onPlace(result.operations, result.ids, source.revision, result.pageId)
     } catch (reason) { setPlaceError(message(reason)) }
     finally { setPlacing(false) }
   }
@@ -502,6 +475,9 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       <button type="button" disabled={!dirty || writing} onClick={() => void flush()}>应用到工程</button>
       <button type="button" disabled={writing || placing} title="返回原画面" onClick={async () => { if (await flush()) onClose() }}>完成</button>
     </div>
+    {props.project && /\.xlsx$/i.test(path) && <GlxWorkbookUsage project={props.project} path={path}
+      sheets={current?.inspection.format === 'xlsx' ? current.inspection.sheets : undefined}
+      sheet={selected?.sheet} cell={selected?.cell} />}
     {current && props.project && props.onPlace && <div className="glx-office-range" role="group" aria-label="原件选区">
       <strong title={address}>{address || '请在原件中选择内容'}</strong>
       {props.placement && !props.placement.locked && <>
@@ -511,6 +487,14 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       </>}
       <button type="button" disabled={busy || !ranges.length} title={privateFile ? '每处独立修改' : '更改原件会同步更新所有引用'}
         onClick={() => void place('add')}>{privateFile ? '另放副本' : '另放引用'}{ranges.length > 1 ? ' × ' + ranges.length : ''}</button>
+      {deck && props.onBindings && props.project.bindings.links.some(link => link.to.path === path) &&
+        <button type="button" disabled={busy} onClick={() => props.onBindings?.({
+          pageId: props.pageId, blockId: props.placement?.id, targetPath: path,
+          officePoint: selected?.shapeId && selected.part ? {
+            x: 0, y: 0, part: selected.part, shapeId: selected.shapeId, shapeKind: selected.shapeKind,
+            cell: selected.tableCells && selected.tableCells.length > 1 ? undefined : selected.cell,
+          } : undefined,
+        })}>查看原格与联动</button>}
       {current.inspection.format === 'xlsx' && props.onBindings && <>
         <button type="button" disabled={busy || !area} onClick={() => area && fromSheet('links', area.sheet, [area.range])}>联动与使用处</button>
         <button type="button" disabled={busy || !area || area.range.includes(':')} title="选择一个输入格试算"

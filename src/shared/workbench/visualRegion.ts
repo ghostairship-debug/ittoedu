@@ -26,6 +26,7 @@ export const visualRegionSchema = z.object({
     text: z.string().max(256).optional(),
     style: z.object({ color: identifier.optional(), fontWeight: identifier.optional() }).strict().optional(),
     sourcePath: z.string().min(1).max(4096).optional(), blockId: identifier.optional(),
+    record: identifier.optional(), key: identifier.optional(),
     pageId: identifier.optional(), observed: z.boolean().optional(),
     fromPage: identifier.optional(), toPage: identifier.optional(),
     // Relative to this specific object, in thousandths of its rendered width and height.

@@ -76,7 +76,8 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   const [draft, setDraft] = useState<Draft>()
   const edit = draft ?? initial(block, scope.baseRevision)
   const { start, end, rate, volume, muted, offset, edits, captions } = edit
-  const [source, setSource] = useState<string>()
+  const [source, setSource] = useState<{ url: string; path: string; resume?: number }>()
+  const playhead = useRef<number | undefined>(undefined)
   const [meter, setMeter] = useState<Meter>()
   const [selected, setSelected] = useState<number>()
   const [writing, setWriting] = useState(false), [error, setError] = useState('')
@@ -107,13 +108,14 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   const nearby = track?.cues.slice(Math.max(0, index - 1), index + 2).map((c, i) =>
     clock(c.start + offset) + ' ' + activeText(Math.max(0, index - 1) + i).slice(0, 80))
   const label = ['原片 ' + clock(summaryStart) + '–' + (summaryEnd == null ? '结尾' : clock(summaryEnd)),
-    rate + ' 倍速', captions, ...(nearby ?? []), draft && '未应用修改', '此引用仅含时间和文本'].filter(Boolean).join(' · ')
+    cue && '片段 ' + clock(start) + '–' + (stop == null ? '结尾' : clock(stop)),
+    rate + ' 倍速', captions, ...(nearby ?? []), '此引用仅含时间和文本'].filter(Boolean).join(' · ')
   const reference = useGlxAiFocus(active && !moved ? { kind: 'media', sourcePath: block.path,
-    range: label, blockId: block.id, pageId } : undefined)
+    range: label, blockId: block.id, pageId, draft: !!draft } : undefined)
 
   const send = (data: object) => player.current?.contentWindow?.postMessage({ type: 'glx.media.audition', ...data }, '*')
   const settings = { clip: { start, end }, settings: { muted, volume, playbackRate: rate } }
-  const seek = (time: number) => send({ playing: false, seek: time })
+  const seek = (time: number) => { playhead.current = time; send({ playing: false, seek: time }) }
   const fail = (err: unknown) => setError(explain(err))
   useLayoutEffect(() => { root.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
@@ -121,13 +123,22 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     // Request the original with no placement crop. A paused playhead can
     // inspect footage before or after the selection, even after a bad trim.
     void window.desktopAPI.glx!({ type: 'preview', ...scope, path: block.path, pageId, editing: true })
-      .then(url => { if (live) setSource(url) }, reason => { if (live) fail(reason) })
+      .then(url => {
+        if (!live) return
+        // Read before changing iframe src. Its first metadata event may report 0.
+        const resume = playhead.current
+        setSource(previous => previous?.url === url ? previous
+          : { url, path: block.path, resume: previous?.path === block.path ? resume : undefined })
+      }, reason => { if (live) fail(reason) })
     return () => { live = false }
   }, [scope.documentId, scope.epoch, scope.baseRevision, pageId, block.path])
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (!player.current || event.source !== player.current.contentWindow) return
-      if (event.data?.type === 'glx.media.metadata') setMeter(event.data)
+      if (event.data?.type === 'glx.media.metadata') {
+        if (Number.isFinite(event.data.currentTime)) playhead.current = event.data.currentTime
+        setMeter(event.data)
+      }
       if (event.data?.type === 'glx.edit.mediaBlocked') setError('请再次点击播放。')
     }
     const pause = () => { if (!active || document.hidden) send({ playing: false }) }
@@ -140,10 +151,10 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     }
   }, [active])
   useEffect(() => { send(settings) }, [volume, muted, rate, start, end])
-  useEffect(() => { setSelected(undefined) }, [captions])
 
   function change(patch?: Partial<Draft>) {
     const next = patch && { ...edit, ...patch }
+    if (next && next.captions !== edit.captions) setSelected(undefined)
     if (next && (!draft || next.captions !== edit.captions)) {
       const value = next.captions && project.files[next.captions]
       next.captionBase = typeof value === 'string' ? value : undefined
@@ -236,8 +247,8 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     <div className="glx-clip-body">
       <div className="glx-clip-main">
         <div className="glx-clip-screen" data-audio={audio}>
-          {source && <iframe ref={player} src={source} title="片段原片" sandbox="allow-scripts" allow="autoplay"
-            onLoad={() => send({ ...settings, playing: false, seek: start })} />}
+          {source && <iframe ref={player} src={source.url} title="片段原片" sandbox="allow-scripts" allow="autoplay"
+            onLoad={() => send({ ...settings, playing: false, seek: source.resume ?? start })} />}
           {audio && <div><AudioLines size={42} /><strong>{block.name ?? block.path.split('/').at(-1)}</strong>
             <time>{clock(now)}</time></div>}
           <output>{track?.cues.flatMap((c, i) => c.start + offset <= now && now < c.end + offset ? [activeText(i)] : []).join('\n')}</output>

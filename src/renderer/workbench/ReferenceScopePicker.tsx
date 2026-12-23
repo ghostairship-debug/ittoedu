@@ -20,11 +20,12 @@ export function ReferenceFilename({ name, path }: { name: string; path?: string 
   </span>
 }
 
-export function ReferenceScopePicker<Id extends string>({ name, path, label, location, options, disabled, onSelect }: {
+export function ReferenceScopePicker<Id extends string>({ name, path, label, location, liveStatus, options, disabled, onSelect }: {
   name: string
   path?: string
   label: string
   location?: string
+  liveStatus?: string
   options: readonly ReferenceScopeOption<Id>[]
   disabled: boolean
   onSelect(id: Id): void
@@ -46,6 +47,7 @@ export function ReferenceScopePicker<Id extends string>({ name, path, label, loc
         <strong>{name}</strong>
         {path && path !== name && <small>{path}</small>}
         <span>已引用：{location ?? label}</span>
+        {liveStatus && <small>{liveStatus}</small>}
       </header>
       {options.map(option => <button key={option.id} type="button" disabled={disabled || !option.available} onClick={() => {
         if (details.current) details.current.open = false

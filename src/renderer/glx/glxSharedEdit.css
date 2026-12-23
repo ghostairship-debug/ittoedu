@@ -1,0 +1,35 @@
+.glx-shared-edit ul, .glx-source-usage ul, .glx-workbook-usage ul {
+  margin: 8px 0;
+  padding-inline-start: 20px;
+  overflow: auto;
+  max-height: 28vh;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.glx-source-usage, .glx-workbook-usage {
+  flex: none;
+  color: #11665c;
+  background: #e4f3ee;
+  font-size: 12px;
+  border-radius: 5px;
+}
+.glx-source-usage summary, .glx-workbook-usage summary {
+  cursor: pointer;
+  padding: 3px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.glx-source-usage ul {
+  position: absolute;
+  z-index: 21;
+  margin: 2px 0 0;
+  padding: 8px 16px 8px 24px;
+  background: var(--panel-bg, white);
+  color: var(--text-primary);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px #18293221;
+  max-width: min(360px, 45vw);
+}
+.glx-workbook-usage { padding: 1px 6px; border-radius: 0; }

@@ -1,0 +1,42 @@
+.selection-quick-bar__row[aria-label="动态文字"] {
+  height: auto;
+  padding: 0;
+  border-color: var(--border);
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  white-space: normal;
+}
+.glx-record-picker {
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 20px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.glx-record-picker :is(header, footer) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.glx-record-picker header { justify-content: space-between }
+.glx-record-picker strong { font-size: 13px }
+.glx-record-picker small { color: var(--text-secondary); font-size: 11px }
+.glx-record-picker :is(button, textarea) {
+  font: inherit;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+}
+.glx-record-picker button:disabled { opacity: .5; cursor: default }
+.glx-record-picker button:hover:enabled { background: var(--panel-bg-hover) }
+.glx-record-picker button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft) }
+.glx-record-picker .glx-record-list { max-height: min(32vh, 216px); overflow: auto; display: grid; gap: 6px }
+.glx-record-picker .glx-record-list button { display: grid; text-align: left; gap: 2px; padding: 7px }
+.glx-record-picker :is(.glx-record-list span, .glx-record-quote) { white-space: pre-wrap; user-select: text }
+.glx-record-picker textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; resize: vertical; font-size: 13px }
+.glx-record-picker footer .glx-record-apply { margin-left: auto; color: white; background: #087b70; border-color: transparent }
+.glx-record-picker footer .glx-record-apply:hover:enabled { background: #046458 }
+.glx-record-picker [role=alert] { color: var(--danger); user-select: text }

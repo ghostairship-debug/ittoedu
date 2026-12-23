@@ -117,12 +117,18 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
   return { resolve, assignments }
 }
 
+export function inlineTextWrites(html: string) {
+  const { inputs } = scripts(html)
+  return inputs.length ? documentWrites(html, syntax(inputs), true)?.assignments ?? [] : []
+}
+
+export function textReplacement({ prop }: { prop: string }) {
+  return !['append', 'prepend', 'insertAdjacentHTML'].includes(prop)
+}
+
 /** A matching static Text node can already have been replaced by the
  * program. A known writer to it or an ancestor invalidates the source hit. */
 export function overwrittenText(html: string, offset: number) {
-  const { inputs } = scripts(html)
-  if (!inputs.length) return false
-  const writes = documentWrites(html, syntax(inputs), true)
-  return writes?.assignments.some(({ target, prop }) =>
-    !['append', 'prepend', 'insertAdjacentHTML'].includes(prop) && target.start <= offset && offset < target.end)
+  return inlineTextWrites(html).some(write =>
+    textReplacement(write) && write.target.start <= offset && offset < write.target.end)
 }

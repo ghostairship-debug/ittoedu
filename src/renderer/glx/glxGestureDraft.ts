@@ -14,6 +14,7 @@ export const triggerLabels: Record<GlxTrigger['kind'], string> = {
 export const actionLabels: Record<GlxAction['kind'], string> = {
   page: '前往页面', camera: '切换镜头', back: '返回来处', show: '显示', hide: '隐藏', toggle: '切换显隐',
   animate: '播放动画', play: '播放媒体', pause: '暂停媒体', outlet: '触发出口', event: '发送事件',
+  pptStep: 'PPT 放映步骤',
 }
 export const directions = { left: '向左', right: '向右', up: '向上', down: '向下' }
 export const nodeActions = new Set(['show', 'hide', 'toggle', 'play', 'pause'])

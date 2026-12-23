@@ -26,6 +26,8 @@ import { GlxMediaClip } from './GlxMediaClip'
 import { GlxPageRail } from './GlxPageRail'
 import { GlxSurface, type GlxSurfaceProps } from './GlxSurface'
 import { useGlxTrial } from './useGlxTrial'
+import { useGlxScene, pageScene, inScene } from './useGlxScene'
+import { useGlxSharedSource, GlxSharedUsage, type GlxSourcePlacement } from './GlxSharedEdit'
 import { GlxMediaShelf, GlxMediaSlot, isGlxMedia } from './GlxMediaShelf'
 import { GlxFlowMap } from './GlxFlowMap'
 import { canResumeBehavior, locateFlowTarget } from './glxFlowTarget'
@@ -34,7 +36,8 @@ import { GlxReachability } from './GlxReachability'
 import { GlxAiDocument } from './useGlxAiFocus'
 import { publicReadings } from './GlxBindingsObservation'
 import { bindingAtPoint } from './GlxBindingsHtml'
-import { GlxBindingsDialog, type GlxBindingSeed } from './GlxBindingsDialog'
+import { officePreviewPage } from './glxOfficeReading'
+import { GlxBindingsDialog, useOfficeReadingPoint, type GlxBindingSeed } from './GlxBindingsDialog'
 import { GlxSourceEditor } from './GlxSourceEditor'
 import { GlxLiveFrame } from './GlxLiveFrame'
 import { GlxBehaviorEditor, type GlxBehaviorHandle } from './GlxBehaviorEditor'
@@ -59,7 +62,7 @@ type Hit = Parameters<GlxSurfaceProps['onOpen']>[1]
 type FindCommand = { label: string; run(query?: string): void }
 type SourceChange = { path: string; before?: string; after: string }
 type SourceRange = { from: number; to: number }
-type Focus = { path: string; textSource?: boolean; sourceRange?: SourceRange; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
+type Focus = { path: string; originPageId?: string; textSource?: boolean; sourceRange?: SourceRange; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
 type Paused = { pageId: string; cameraId?: string; stateId?: string }
 type View = { snapshot: DocumentSnapshot; project: ProjectData }
 type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string }
@@ -151,7 +154,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const viewportStore = useMemo(() => new Map(), [documentId, view?.snapshot.epoch])
   const [selected, select] = useState<string[]>([])
   const [cameraId, camera] = useState<string>()
-  const [stateId, scene] = useState<string>()
+  const snapshot = view?.snapshot, project = view?.project
+  const pages = project?.deck.pages
+  const page = pages?.find(p => p.id === current) ?? (project && entryPage(project))
+  const pageId = page?.id
+  const { stateId, scene, showAllLayers, onAllLayers, visibleInScene } = useGlxScene(project, pageId, preview)
   const [focus, setFocus] = useState<Focus>()
   const [imageId, setImageId] = useState<string>()
   const [editing, showEditing] = useState(false)
@@ -177,12 +184,29 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const dirtyCallback = useRef(onDirtyChange)
   dirtyCallback.current = onDirtyChange
   const report = useCallback((error: unknown) => setError(explain(error)), [])
-  const receive = useCallback((snapshot: DocumentSnapshot) => {
+  const pendingHistory = useRef(new Set<string>())
+  const pendingMotion = useRef<{ hit: GlxInlineHit; changes: SourceChange[] } | undefined>(undefined)
+  const receive = useCallback((snapshot: DocumentSnapshot, operationId?: string) => {
     const old = latest.current
     if (snapshot.documentId !== documentId || old && (old.snapshot.epoch !== snapshot.epoch ||
       (old.snapshot.sequence ?? old.snapshot.revision) > (snapshot.sequence ?? snapshot.revision))) return
     const project = old && snapshot.revision === old.snapshot.revision ? old.project : modelToProjectData(snapshot.model)
     latest.current = { snapshot, project }
+    // A change event can arrive before the command reply. Move the selection
+    // with the exact submitted edit so its timeline never briefly unmounts.
+    const motion = pendingMotion.current
+    if (motion && old && old.project !== project && motion.hit.revision === old.snapshot.revision &&
+        motion.changes.every(change => project.files[change.path] === change.after)) {
+      setPicked(value => value === motion.hit ? { ...value, revision: snapshot.revision } : value)
+    } else if (operationId && pendingHistory.current.has(operationId) && old && old.project !== project) {
+      setPicked(value => {
+        if (!value || value.revision !== old.snapshot.revision) return value
+        const before = old.project.files[value.path], after = project.files[value.path]
+        if (typeof before !== 'string' || typeof after !== 'string' ||
+          !canResumeBehavior(before, after, value.hit)) return undefined
+        return { ...value, revision: snapshot.revision }
+      })
+    }
     // Editing a shared original for just this placement and undoing it both
     // rebind the placement. Never keep the inspector pointed at the other copy.
     if (old && old.project !== project) setFocus(current => {
@@ -240,19 +264,18 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     // Native Office already flushed before requesting history. A second
     // drain would wait on the same history operation.
     if (!fromEditor && !await drain()) return
-    const { snapshot, project: prior } = latest.current!
-    const result = await track(api.dispatch({ ...scopeOf(snapshot), actor: 'human', operationId: crypto.randomUUID(), mutation: {type} }))
-    if ('code' in result) throw new Error(result.message)
-    await refresh()
-    const next = latest.current!
-    setPicked(value => {
-      if (!value || value.revision !== snapshot.revision) return value
-      const before = prior.files[value.path], after = next.project.files[value.path]
-      if (typeof before !== 'string' || typeof after !== 'string' ||
-        !canResumeBehavior(before, after, value.hit)) return undefined
-      return { ...value, revision: next.snapshot.revision }
-    })
-  }, [api, track, drain, refresh])
+    const { snapshot } = latest.current!
+    const operationId = crypto.randomUUID()
+    pendingHistory.current.add(operationId)
+    try {
+      const result = await track(api.dispatch({ ...scopeOf(snapshot), actor: 'human', operationId, mutation: {type} }))
+      if ('code' in result) throw new Error(result.message)
+      const updated = await api.read(documentId)
+      receive(updated, updated.revision === result.revision ? operationId : undefined)
+    } finally {
+      pendingHistory.current.delete(operationId)
+    }
+  }, [api, documentId, track, drain, receive])
   const session = useMemo(() => ({
     documentId,
     get committedDocument() { return latest.current?.snapshot },
@@ -302,7 +325,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     glxOriginal: () => focus && !focus.ownerPageId && typeof latest.current?.project.files[focus.path] === 'string'
       ? focus.path : undefined,
     glxPoint: () => !focus && picked && picked.revision === latest.current?.snapshot.revision
-      ? glxInlinePoint(root.current, picked) : undefined,
+      ? glxInlinePoint(root.current, picked, latest.current.project) : undefined,
     glxSelection() {
       const data = latest.current?.project
       if (!data) return
@@ -321,10 +344,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     },
     preserveDraft: () => drain(), preserveAndClose: () => drain(),
   }), [openGlxSearch, insertGlx, session, save, api, drain, documentId, report, current, selected, selectedPages, focus, picked])
+  // The paused page keeps its live iframe while the author visits another page.
+  // Restore the matching overlay, without replaying any authored interaction.
+  const heldScene = useCallback((id: string) => !preview && paused?.pageId === id ? paused.stateId : undefined,
+    [preview, paused])
   const onPage = useCallback((id: string) => {
     setOpenTrigger(undefined); setFrameCamera(undefined); setMap(undefined)
-    setBehaviorMode(undefined); setPicked(undefined); setPage(id); setSelectedPages([]); select([]); scene(undefined); camera(undefined)
-  }, [])
+    setBehaviorMode(undefined); setPicked(undefined); setPage(id); setSelectedPages([]); select([]); scene(heldScene(id)); camera(undefined)
+  }, [scene, heldScene])
   useEffect(() => {
     if (!active || !reveal || suspended) return
     let live = true
@@ -369,7 +396,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       if (event.type === 'closed') return
       const header = event.type === 'changed' ? event.snapshot : event.head
       if (header.documentId !== documentId) return
-      if (event.type === 'changed') receive(event.snapshot)
+      if (event.type === 'changed') receive(event.snapshot, event.operationId)
       else void refresh().catch(e => { if (attached) report(e) })
     })
     const flush = async () => {
@@ -385,7 +412,6 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       void api.setInputOwner?.(documentId, owner, false).catch(() => {})
     }
   }, [api, documentId, receive, refresh, report, drain])
-  const snapshot = view?.snapshot, project = view?.project
   const dirty = !!snapshot?.dirty || editing
   useEffect(() => { dirtyCallback.current(dirty) }, [dirty])
   useEffect(() => {
@@ -394,21 +420,17 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const timer = setTimeout(() => { if (!dirtyInput.current) void save() }, 900)
     return () => clearTimeout(timer)
   }, [autosave, suspended, snapshot, error, editing, save])
-  const pages = project?.deck.pages
-  const page = pages?.find(p => p.id === current) ?? (project && entryPage(project))
-  const pageId = page?.id
   const pausedPage = paused && pages?.find(p => p.id === paused.pageId)
   const recentId = useGlxRecentPage(pageId, preview, snapshot?.epoch)
   const keepPage = pausedPage && pausedPage.id !== pageId ? pausedPage : pages?.find(p => p.id === recentId && p.id !== pageId)
-  const ask = useGlxAiCard({ documentId, root, active: active && !suspended && !map && !preview && !focus, onPage, select })
+  const ask = useGlxAiCard({ documentId, project, snapshot, root, active: active && !suspended && !map && !preview && !focus && !dialog, onPage, select })
   const pauseRun = useCallback(() => {
     if (pageId) setPaused({ pageId, stateId, cameraId })
     setPreview(false)
   }, [pageId, stateId, cameraId])
-  const visibleBlocks = project?.canvas.states.find(s => s.pageId === pageId && s.id === stateId)?.visibleBlockIds
   const imageBlock = active && !suspended && !map && !preview && !dialog && !focus && !snapshot?.humanEditingBlocked
-    && imageId && selected.length === 1 && selected[0] === imageId && (!visibleBlocks || visibleBlocks.includes(imageId))
-    ? project?.canvas.blocks.find(b => b.id === imageId && !!pageId && blockOnPage(b, pageId) && !b.locked && !b.hidden && isGlxImage(b.path)) : undefined
+    && imageId && selected.length === 1 && selected[0] === imageId
+    ? project?.canvas.blocks.find(b => visibleInScene(b) && b.id === imageId && !!pageId && blockOnPage(b, pageId) && !b.locked && !b.hidden && isGlxImage(b.path)) : undefined
   useEffect(() => {
     if (imageId && !imageBlock) setImageId(undefined)
   }, [imageId, imageBlock])
@@ -453,25 +475,35 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       run()
     }) })
 
-  const commitSource = useCallback(async (path: string, source: string, expectedRevision: number) => {
+  const officePoint = useOfficeReadingPoint(selected, pageId, stateId, cameraId, snapshot?.revision)
+  const sharedSource = useGlxSharedSource(project)
+  const commitSource = async (path: string, source: string, expectedRevision: number, placement: GlxSourcePlacement) => {
+    const edit = await sharedSource.choose(placement, path)
     const before = latest.current?.snapshot
     if (!before || before.humanEditingBlocked || before.revision !== expectedRevision) throw new Error('原稿已更新，请重新定位这一处。')
-    const result = await track(glx({ type: 'source', ...scopeOf(before), path, source }))
+    const result = await track(glx({ type: 'source', ...scopeOf(before), path, source, edit }))
     receive(result)
-    return result
-  }, [glx, receive, track])
+    setError('')
+    const current = latest.current!.project
+    const target = placement.blockId
+      ? current.canvas.blocks.find(b => b.id === placement.blockId)
+      : current.deck.pages.find(p => p.id === placement.pageId)
+    return { revision: result.revision, entry: target?.path }
+  }
   const inline = useGlxInline({
     active: active && !preview && !map && !focus && !suspended && !search && !dialog && !imageBlock, project, pageId,
     revision: snapshot?.revision, readOnly: snapshot?.humanEditingBlocked, onDirtyChange: inlineDirty,
     onBindings: seed => openBindings({ ...seed, pageId }),
-    onCommit: async (path, source, revision) => {
+    onLocateSource: (path, range, blockId) => onOpen(path, undefined, blockId ?? null, range),
+    onCommit: async (path, source, revision, placement) => {
       const before = project?.files[path]
-      await commitSource(path, source, revision)
-      if (typeof before === 'string' && pageId && before !== source && /style\s*=|<style\b/i.test(source))
-        setLastStyle({ path, before, after: source, pageId, blockId: picked?.blockId })
+      const { entry } = await commitSource(path, source, revision, placement)
+      if (entry !== placement.path) { setLastStyle(undefined); setPicked(undefined) }
+      else if (typeof before === 'string' && pageId && before !== source && /style\s*=|<style\b/i.test(source))
+        setLastStyle({ path, before, after: source, pageId, blockId: placement.blockId })
     },
     onAsk: item => ask(item.blockId ? [item.blockId] : [], item.hint || item.hit.text?.trim().slice(0, 90) || (item.hit.imageIndex !== undefined ? `${item.path} · 图片 ${item.hit.imageIndex + 1}` : item.path),
-      root.current?.querySelector<HTMLElement>('.glx-inline-outline')?.getBoundingClientRect()),
+      root.current?.querySelector<HTMLElement>('.glx-inline-outline')?.getBoundingClientRect(), { picked: item, stateId }),
     onBehavior: (item, mode) => { setBehaviorMode(mode); setPicked({ ...item, hit: { ...item.hit } }); select(item.blockId ? [item.blockId] : []) },
     onSelectWhole: item => { setPicked(undefined); select(item.blockId ? [item.blockId] : []) },
     onError: setError, onHit: value => {
@@ -515,7 +547,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const scope = scopeOf(snapshot)
   const index = pages.indexOf(page)
   const localBlocks = blocksForPage(project, pageId)
-  const ids = selected.filter(id => localBlocks.some(b => b.id === id))
+  const ids = selected.filter(id => localBlocks.some(b => b.id === id && visibleInScene(b)))
   const writeSources = async (changes: SourceChange[], baseRevision: number, operations?: ProjectEditInput['operations']) => {
     if (!changes.length && operations?.length) return receive(await track(glx({ type: 'project', ...scope, baseRevision, operations })))
     receive(await track(glx({ type: 'sources', ...scope, baseRevision, changes, operations: operations?.length ? operations : undefined })))
@@ -596,9 +628,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       const shown = Array.from(root.current?.querySelectorAll<HTMLIFrameElement>('iframe.glx-frame[data-office-page]') ?? [])
         .find(frame => frame.title === path && frame.closest<HTMLElement>('[data-block-id]')?.dataset.blockId === placement?.id &&
           frame.closest<HTMLElement>('[data-page-id]')?.dataset.pageId === ownerPageId)?.dataset.officePage
-      if (shown !== undefined) point = { ...point, page: Number(shown) }
+      const page = officePreviewPage(shown)
+      if (page !== undefined) point = { ...point, page }
     }
-    setFocus({path, textSource: typeof project.files[path] === 'string', point, size, sourceRange, blockId: placement?.id, ownerPageId, liveHost})
+    setFocus({path, originPageId: from.id, textSource: typeof project.files[path] === 'string', point, size, sourceRange, blockId: placement?.id, ownerPageId, liveHost})
   })
   const inspect = (input: unknown) => glx({ type: 'office', ...scope, action: 'office.inspect', input })
   const edit = async (input: unknown, expectedRevision: number) => {
@@ -616,7 +649,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     if (focus) closeEditor()
     setPreview(false)
     onPage(pid)
-    select(batch ?? (id ? [id] : []))
+    const targets = batch ?? (id ? [id] : [])
+    const initial = pageScene(project, pid, heldScene(pid))
+    if (initial && blocksForPage(project, pid).some(b => targets.includes(b.id) && !inScene(initial, b))) onAllLayers(true)
+    select(targets)
   }
   const routeProps = {
     routeId, onRoute: (id?: string) => { setRouteId(id); setStopIndex(0) }, stopIndex, onStop: setStopIndex,
@@ -630,15 +666,23 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }),
   }
   const viewProps = { project, pageId, readOnly: blocked || preview, selected: ids,
-    onSelect: (value: string[]) => {
-      const choose = () => { setBehaviorMode(undefined); inline.clearSelection(); setPicked(undefined); setSelectedPages([]); select(value) }
+    onSelect: (value: string[], point?: Hit) => {
+      const choose = () => {
+        setBehaviorMode(undefined); inline.clearSelection(); setPicked(undefined); setSelectedPages([])
+        officePoint.record(value, point)
+        select(value)
+      }
       if (inputOwners.current.has('behavior')) afterInputs(choose)
       else choose()
-    }, onEdit, onOpen, cameraId, stateId, onError: setError }
+    }, onEdit, onOpen, cameraId, stateId, showAllLayers, onError: setError }
   const startRun = (fresh = false) => afterInputs(() => {
     setFrameCamera(undefined)
     if (!pausedPage || fresh) trial.reset()
-    if (fresh) setPreviewRun(run => run + 1)
+    if (fresh) {
+      scene(undefined)
+      camera(undefined)
+      setPreviewRun(run => run + 1)
+    }
     else if (pausedPage && paused) {
       if (pausedPage.id !== page.id) onPage(pausedPage.id)
       scene(paused.stateId); camera(paused.cameraId)
@@ -689,15 +733,29 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }
   const showBehavior = !preview && !focus && !inline.editing && !dialog && typeof original === 'string' &&
     /\.html?$/i.test(host.path) && (!hit || hit.path === host.path)
+  async function withMotionSelection<T>(changes: SourceChange[], write: () => Promise<T>) {
+    if (!hit) return write()
+    const motion = { hit, changes }
+    pendingMotion.current = motion
+    try { return await write() } finally {
+      if (pendingMotion.current === motion) pendingMotion.current = undefined
+    }
+  }
   const editBehavior = async (source: string) => {
-    const result = await commitSource(host.path, source, snapshot.revision)
-    if (hit) setPicked({ ...hit, revision: result.revision })
+    const result = await withMotionSelection([{ path: host.path, after: source }], () =>
+      commitSource(host.path, source, snapshot.revision, { pageId, blockId: placementId, path: host.path }))
+    if (hit && result.entry !== hit.path) setPicked(value => value === hit
+      ? result.entry ? { ...hit, path: result.entry, revision: result.revision } : undefined
+      : value)
   }
   const connect = async (id: string, target: string, options?: { back?: boolean; disabled?: boolean; cameraId?: string }) => {
     await onEdit([{ op: 'outlet.set', pageId, blockId: placementId, id,
       target: target || options?.back ? { pageId: target || undefined, ...options } : null }])
     if (hit && latest.current) setPicked({ ...hit, revision: latest.current.snapshot.revision })
   }
+  const held = pageScene(project, pageId, heldScene(pageId))
+  const layerPreview = !showAllLayers && stateId && stateId !== held?.id
+    ? project.canvas.states.find(item => item.pageId === pageId && item.id === stateId) : undefined
   const saveLabel = editing ? '正在编辑' : documentSaveLabel(snapshot)
   const find = workbench?.openSearch ?? (() => openGlxSearch())
   const next = pages[index + 1], previous = pages[index - 1]
@@ -709,11 +767,13 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   return <GlxAiDocument.Provider value={active && !suspended ? documentId : undefined}>
   <div className="glx-workspace" data-flow={!!map} ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
     data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
-    data-state-id={stateId ?? (preview ? project.canvas.states.find(s => s.pageId === pageId && s.initial)?.id : undefined)}>
+    data-state-id={stateId}>
+    {sharedSource.prompt}
     <header className="glx-actions">
       {focus ? <>
         <button onClick={() => afterInputs(closeEditor)}><ArrowLeft />画布</button>
         <span className="glx-crumb">{project.manifest.title}　/　<strong title={focus.path}>{focus.path}</strong></span>
+        {focus.textSource && <GlxSharedUsage project={project} path={focus.path} expanded />}
         <span className="glx-spacer" />
         <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>
         <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save()}><Save />{editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存'}</button>
@@ -737,8 +797,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button className="glx-condense" disabled={blocked} title="导入网页为新页" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
         <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
         <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => {
-          const seed = hit && bindingAtPoint(project, hit.path, hit.hit)
-          openBindings(seed && { ...seed, pageId, blockId: hit?.blockId })
+          if (!hit) return openBindings(officePoint.seed(project, placementId, activeHolder()))
+          const seed = bindingAtPoint(project, hit.path, hit.hit)
+          openBindings(seed && { ...seed, pageId, blockId: hit.blockId })
         }}><Link2 />数据联动</button>
         <button disabled={blocked} title="取出工程、对照修改和合回" onClick={() => openExternal(host.path)}>来源与外改</button>
         {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
@@ -779,6 +840,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button disabled={blocked} title="修改工程显示标题" onClick={() => afterInputs(() => setRename(true))}>{project.manifest.title}</button>
         <span aria-hidden>›</span>
         <strong>{index + 1}　{page.title}</strong>
+        {(inline.editing || !!hit || ids.length === 1) && <GlxSharedUsage project={project} path={hit?.path ?? host.path} />}
+        {layerPreview && <button type="button" title="这里只切换放置图层，原网页保留现场。点击返回原来的图层"
+          onClick={() => afterInputs(() => {
+            const target = project.canvas.cameras.find(c => c.id === cameraId)?.blockId
+            if (target && !localBlocks.some(b => b.id === target && inScene(held, b))) camera(undefined)
+            scene(held?.id); select([]); setPicked(undefined); inline.clearSelection()
+          })}>
+          仅查看「{layerPreview.name}」图层 · 返回{held?.name ?? '原画面'}
+        </button>}
         {pausedPage?.id === page.id && trial.unmanaged && <span className="glx-trial-feedback" role="status"
           title="自定义程序可能仍在运行，使用 AI 选区可引用这一帧">部分程序仍可能运行</span>}
         <span className="glx-spacer" />
@@ -812,10 +882,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         })}
         </GlxMediaShelf>
         {showBehavior && <div className="glx-behavior-host"><GlxBehaviorEditor ref={behaviorEditor} onDirtyChange={behaviorDirty} key={JSON.stringify([pageId, placementId, host.path])}
-          motionFiles={{ path: host.path, files: project.files, revision: snapshot.revision, onWrite: async (changes, revision) => {
-            await writeSources(changes, revision)
-            if (hit && latest.current) setPicked({ ...hit, revision: latest.current.snapshot.revision })
-          } }}
+          motionFiles={{ path: host.path, files: project.files, revision: snapshot.revision, onWrite: (changes, revision) =>
+            withMotionSelection(changes, () => writeSources(changes, revision)) }}
           getFrame={() => activeHolder()?.querySelector<HTMLIFrameElement>(':scope > .glx-surface-original iframe.glx-frame')}
           gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
             onRelocate: next => {
@@ -858,7 +926,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
             resizePanel(Math.min(440, Math.max(232, panelWidth + (event.key === 'ArrowLeft' ? 12 : -12))))
         }} />
-      <GlxInspector {...viewProps} {...routeProps} ref={inspectorEditor} scope={active && !suspended && !preview && !map && !dialog && !focus && inspector ? scope : undefined} onMaterials={openMaterials}
+      <GlxInspector {...viewProps} {...routeProps} onAllLayers={onAllLayers} ref={inspectorEditor} scope={active && !suspended && !preview && !map && !dialog && !focus && inspector ? scope : undefined} onMaterials={openMaterials}
         onMediaPick={async (blockId, kind) => {
           if (!await drain()) return
           const result = await track(glx({ type: 'insert', ...scopeOf(latest.current!.snapshot), pageId, blockId,
@@ -988,10 +1056,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         : <GlxOfficeEditor ref={editor} key={JSON.stringify([focus.path, focus.point?.sheet, focus.point?.page, focus.point?.cell, focus.point?.shapeId, focus.point?.paragraph, focus.blockId])} bytes={file} path={focus.path} point={focus.point}
           revision={snapshot.revision} inspect={inspect} edit={edit} {...originalControls}
           placement={deepBlock}
-          project={project} pageId={focus.ownerPageId ?? pageId} stateId={stateId} onBindings={openBindings}
-          onPlace={async (operations, ids, expectedRevision) => {
+          project={project} pageId={focus.ownerPageId ?? pageId} originPageId={focus.originPageId ?? pageId} stateId={stateId} onBindings={openBindings}
+          onPlace={async (operations, ids, expectedRevision, targetPageId) => {
             receive(await track(glx({ type: 'project', ...scope, baseRevision: expectedRevision, operations })))
-            if (focus.ownerPageId && focus.ownerPageId !== pageId) onPage(focus.ownerPageId)
+            if (targetPageId !== pageId) onPage(targetPageId)
             select(ids)
             closeEditor()
           }}

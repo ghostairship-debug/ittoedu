@@ -55,6 +55,34 @@ it('delivers a region locator and masked PNG through the same frozen attachment 
     }
     const old = await compiler.compile({ input: { ...input, attachments: [first, second].map(ref => ({ ...ref, delivery: 'source' as const })) }, selection, tools: [] })
     expect(old.manifest.explicitAttachments.map(item => item.contentIndex)).toEqual([1, 2])
+    expect(JSON.parse(old.serialized).messages[0].content[1].text).toMatch(/①.*未附截图像素/)
+    const red = await sharp({ create: { width: 10, height: 12, channels: 4, background: '#cc4400' } }).png().toBuffer()
+    const other = await service.receiveBytes({ name: '选区.png', bytes: red, source: { kind: 'paste' } })
+    const distinct = inputAttachmentReferenceSchema.parse({ ...second, attachmentId: other.id,
+      region: { ...second.region, mode: 'brush', stateId: 'ebb',
+        candidates: [{ kind: 'html', id: '#intro', sourcePath: 'creatures.js', record: 'barnacle', key: 'intro', from: 82, to: 95 }] } })
+    const indexOnly = await compiler.compile({ input: { ...input, attachments: [{ ...distinct, delivery: 'source' }] },
+      documents, selection, tools: [] })
+    const indexLabel = JSON.parse(indexOnly.serialized).messages[0].content[1].text as string
+    expect(indexLabel).toMatch(/②.*未附截图像素/)
+    expect(JSON.parse(indexLabel.slice(indexLabel.indexOf('{')))).toMatchObject({ attachmentId: other.id,
+      readStatus: 'index-only', visualRegion: distinct.region })
+    expect(indexLabel.split(JSON.stringify(distinct.region))).toHaveLength(2)
+    expect(indexOnly.manifest.totals.imageBytes).toBe(0)
+    for (const refs of [[distinct, first], [first, distinct]]) {
+      const instruction = refs[0] === first ? '只改②，参考①' : '只改①，参考②'
+      const paired = await compiler.compile({ input: { ...input, instruction, attachments: refs }, documents, selection, tools: [] })
+      const parts = JSON.parse(paired.serialized).messages[0].content
+      expect(parts[0].text).toBe(instruction)
+      expect(parts[1].text).toContain(JSON.stringify(first.region))
+      expect(parts[2].image_url.url).toBe(content[2].image_url.url)
+      expect(parts[3].text).toContain(JSON.stringify(distinct.region))
+      expect(parts[4].image_url.url).toBe('data:image/png;base64,' + red.toString('base64'))
+    }
+    const unresolved = { ...distinct, delivery: 'source' as const, region: { ...distinct.region!,
+      candidates: [{ kind: 'canvas' as const, id: 'plot', role: 'candidate' as const }] } }
+    const clues = await compiler.compile({ input: { ...input, attachments: [unresolved] }, documents, selection, tools: [] })
+    expect(JSON.parse(clues.serialized).messages[0].content[1].text).toMatch(/②.*未附截图像素.*尚未确认.*内部图形没有独立地址/)
     const third = { ...second, region: { ...second.region, number: 3, originMessage: 'previous' } }
     const withGap = await compiler.compile({ input: { ...input, instruction: '照①改③', attachments: [third, first] }, selection, tools: [] })
     expect(JSON.parse(withGap.serialized).messages[0].content[3].text).toContain('③（历史截图')

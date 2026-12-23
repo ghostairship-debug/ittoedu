@@ -8,6 +8,7 @@ import { ElementAiCard } from './ElementAiCard'
 import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView, type TextCardStart } from './elementCardController'
 import './elementCards.css'
 import { selectElementCardField } from './elementCardSelection'
+import { canvasCardLayout } from './canvasCardLayout'
 
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
 export type { TextCardStart }
@@ -134,7 +135,9 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
   </span>
 }
 
-function TextCardPanel({ card }: { card: ElementCardView }) {
+type CanvasPlacement = ReturnType<typeof canvasCardLayout>['panels'][string]
+
+function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: CanvasPlacement | null }) {
   const holder = useRef<HTMLDivElement>(null)
   const pendingRebind = useSyncExternalStore(subscribeRebind, requestedRebind, () => null) === card.key
   const [position, setPosition] = useState<ReturnType<typeof cardPosition>>(null)
@@ -143,15 +146,16 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
   const [selectionError, setSelectionError] = useState('')
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
-      if (pendingRebind || event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.selection-quick-bar,.region-draft__bar,.region-draft__trigger,.region-draft__preview,.visual-region-dialog,.visual-region-menu')) return
+      if (pendingRebind || event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.element-text-card-drafts,.selection-quick-bar,.region-draft__bar,.region-draft__trigger,.region-draft__preview,.visual-region-dialog,.visual-region-menu')) return
       // Only cancelling a selection in the original editor ends idle interaction; navigation merely hides it.
       const owner = locateTarget(card).node?.closest('.workspace,.document-editor,.ProseMirror,.cm-editor')
-      if (owner?.contains(event.target as Node)) elementCards.dismiss(card.key)
+      if (owner?.contains(event.target as Node) && !(canvas !== undefined && (card.draft.trim() || card.attachments.length || card.regionBusy))) elementCards.dismiss(card.key)
     }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
-  }, [card.key, card.target, pendingRebind])
+  }, [card.key, card.target, pendingRebind, canvas !== undefined, Boolean(card.draft.trim() || card.attachments.length || card.regionBusy)])
   useEffect(() => {
+    if (canvas !== undefined) return
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     let observed: HTMLElement | null = null
     function update() {
@@ -169,7 +173,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
     document.addEventListener('scroll', update, true); window.addEventListener('resize', update); window.addEventListener(anchorChanged, update)
     update()
     return () => { observer.disconnect(); resize?.disconnect(); document.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener(anchorChanged, update) }
-  }, [card.key, card.epoch, card.revision, JSON.stringify(card.target), card.textLost, pendingRebind, targetView])
+  }, [card.key, card.epoch, card.revision, JSON.stringify(card.target), card.textLost, pendingRebind, targetView, canvas !== undefined])
   const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
   const selectResult = () => {
     setSelectionError('')
@@ -187,13 +191,15 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
     fallback.left = Math.max(8, Math.min(fallback.left, window.innerWidth - width - 8))
     fallback.top = Math.max(8, Math.min(fallback.top, window.innerHeight - height - 8))
   }
-  const placement = position ?? fallback
+  const placement = canvas === undefined ? position ?? fallback : canvas
+  const highlight = canvas === undefined ? position : canvas
   return <>
-    {completed && position && <>
-      <span className="element-card-result-highlight" aria-hidden="true" style={position.target} />
-      <button type="button" className="element-card-result-select" aria-label={`选中 AI 修改结果：${card.label}`} style={{ left: position.target.left, top: position.target.top }} onClick={selectResult}>AI</button>
+    {completed && highlight && <>
+      <span className="element-card-result-highlight" aria-hidden="true" style={highlight.target} />
+      <button type="button" className="element-card-result-select" aria-label={`选中 AI 修改结果：${card.label}`} style={{ left: highlight.target.left, top: highlight.target.top }} onClick={selectResult}>AI</button>
     </>}
-    <div ref={holder} className="element-text-card" data-element-card-key={card.key} style={placement ? { left: placement.left, top: placement.top }
+    <div ref={holder} className="element-text-card" data-element-card-key={card.key} data-canvas={canvas !== undefined || undefined}
+      style={canvas === null ? { visibility: 'hidden', left: 0, top: 0 } : placement ? { left: placement.left, top: placement.top, width: canvas?.width, maxHeight: canvas?.maxHeight }
       : card.question?.question.compareText ? { right: 12, bottom: 12 } : { display: 'none' }}
       role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
       {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
@@ -206,9 +212,92 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
   </>
 }
 
+function cardDraftButton(card: ElementCardView, restore: () => void) {
+  return <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`}
+    title={[card.label, card.draft].filter(Boolean).join(' · ')} onClick={restore}>
+    <span>{card.label}</span><small>{card.draft ||
+      (card.question || card.approval ? '等待你的确认' : card.regionBusy ? '正在准备选区' : card.attachments.length
+        ? `${card.attachments.length} 个选区` : card.busy ? 'AI 任务进行中' : '查看任务结果')}</small>
+  </button>
+}
+
+function courseCard(card: ElementCardView) {
+  return card.target.kind === 'course-instance' || card.target.kind === 'course-surface'
+}
+
+// All open panels share the same canvas. Fitting a draft to the available space
+// must not dismiss the underlying conversation or reset selection permissions.
+function CanvasCards({ cards, viewport }: { cards: ElementCardView[]; viewport: HTMLElement }) {
+  const [layout, setLayout] = useState<ReturnType<typeof canvasCardLayout>>({ panels: {} })
+  const preferred = useRef('')
+  const restoring = useRef('')
+  const signature = JSON.stringify(cards.map(card => [card.key, card.dismissed]))
+  useLayoutEffect(() => {
+    const nodes = new Map([...document.querySelectorAll<HTMLElement>('.element-text-card[data-canvas]')]
+      .map(node => [node.dataset.elementCardKey, node]))
+    function update(event?: Event | ResizeObserverEntry[] | MutationRecord[]) {
+      const requested = event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : undefined
+      const active = document.activeElement?.closest<HTMLElement>('[data-element-card-key]')?.dataset.elementCardKey
+      if (requested && requested !== restoring.current) restoring.current = ''
+      preferred.current = requested ?? (restoring.current || active || preferred.current)
+      const items = cards.map(card => ({
+        key: card.key, dismissed: card.dismissed,
+        rect: workbenchSelection.targetView(card.documentId)?.rect(card.target, card.group) ?? null,
+        height: nodes.get(card.key)?.getBoundingClientRect().height || 250,
+      })).sort((a, b) => Number(b.key === preferred.current) - Number(a.key === preferred.current))
+      const selection = viewport.querySelector('.glx-inline-outline, .glx-surface-selection')
+      const tools = viewport.parentElement?.querySelector('.glx-surface-floating')
+      const next = canvasCardLayout(viewport.getBoundingClientRect(), items, selection?.getBoundingClientRect(), tools?.getBoundingClientRect())
+      setLayout(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    resize?.observe(viewport)
+    for (const node of nodes.values()) resize?.observe(node)
+    const mutations = new MutationObserver(update)
+    mutations.observe(viewport.parentElement ?? viewport, { subtree: true, attributes: true,
+      attributeFilter: ['style', 'hidden', 'data-selected'], childList: true })
+    window.addEventListener(anchorChanged, update)
+    window.addEventListener('resize', update)
+    document.addEventListener('scroll', update, true)
+    update()
+    return () => {
+      resize?.disconnect(); mutations.disconnect()
+      window.removeEventListener(anchorChanged, update)
+      window.removeEventListener('resize', update)
+      document.removeEventListener('scroll', update, true)
+    }
+  }, [viewport, signature])
+  useLayoutEffect(() => {
+    const key = restoring.current
+    if (!key || !layout.panels[key]) return
+    const panel = [...document.querySelectorAll<HTMLElement>('[data-element-card-key]')].find(node => node.dataset.elementCardKey === key)
+    if (!panel) return
+    restoring.current = ''
+    panel.querySelector('textarea')?.focus({ preventScroll: true })
+  }, [layout])
+  const restore = (card: ElementCardView) => {
+    // A different page has no local rectangle until select has navigated back to it.
+    const view = workbenchSelection.targetView(card.documentId)
+    if (!view?.select(card.target, card.group)) return
+    restoring.current = card.key
+    elementCards.reveal(card.key)
+    window.dispatchEvent(new CustomEvent(anchorChanged, { detail: card.key }))
+  }
+  return <>
+    {cards.filter(card => !card.dismissed).map(card =>
+      <TextCardPanel key={card.key} card={card} canvas={layout.panels[card.key] ?? null} />)}
+    {layout.strip && <div className="element-text-card-drafts" data-canvas aria-label="已收起的修改要求" style={layout.strip}>
+      {cards.filter(card => !layout.panels[card.key]).map(card => cardDraftButton(card, () => restore(card)))}
+    </div>}
+  </>
+}
+
 /** Floats visible text cards; folded unsent cards remain in their original lifetime. */
 export function ElementTextCardLayer() {
   const cards = useVisibleCards()
+  const surfaceId = cards.find(courseCard)?.documentId
+  const viewport = useSyncExternalStore(workbenchSelection.subscribe,
+    () => surfaceId ? workbenchSelection.targetView(surfaceId)?.root() : undefined)
   useEffect(() => {
     const prune = () => {
       let changed = false
@@ -225,13 +314,14 @@ export function ElementTextCardLayer() {
     const stop = elementCards.subscribe(prune)
     return () => { stop(); close() }
   }, [])
-  const drafts = cards.filter(card => card.dismissed)
-  return createPortal(<>{cards.filter(card => !card.dismissed).map(card => <TextCardPanel key={card.key} card={card} />)}
+  const canvas = viewport?.matches('.glx-surface-viewport') ? viewport : null
+  const ordinary = cards.filter(card => !courseCard(card) || viewport && !canvas)
+  const drafts = ordinary.filter(card => card.dismissed)
+  return createPortal(<>
+    {canvas && <CanvasCards cards={cards.filter(courseCard)} viewport={canvas} />}
+    {ordinary.filter(card => !card.dismissed).map(card => <TextCardPanel key={card.key} card={card} />)}
     {drafts.length > 0 && <div className="element-text-card-drafts" aria-label="已收起的修改要求">
-      {drafts.map(card => <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`} title={card.draft}
-        onClick={() => elementCards.reveal(card.key)}><span>{card.label}</span><small>{card.draft ||
-          (card.question || card.approval ? '等待你的确认' : card.regionBusy ? '正在准备选区' : card.attachments.length
-            ? `${card.attachments.length} 个选区` : card.busy ? 'AI 任务进行中' : '查看任务结果')}</small></button>)}
+      {drafts.map(card => cardDraftButton(card, () => elementCards.reveal(card.key)))}
     </div>}
   </>, document.body)
 }

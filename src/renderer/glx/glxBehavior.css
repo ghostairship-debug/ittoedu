@@ -84,6 +84,8 @@
 .glx-behavior-brush { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr) }
 .glx-behavior-brush:empty { display: none }
 .glx-behavior-brush small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.glx-brush-receipt { max-height: 150px; overflow: auto; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55 }
+.glx-brush-receipt strong { color: #087e71 }
 .glx-behavior-brush .glx-motion-row > button[aria-label="清空动画刷"] { flex: 0 0 auto }
 .glx-behavior-brush .glx-motion-row { flex-wrap: wrap }
 .glx-behavior-brush .glx-motion-row > button { white-space: nowrap }

@@ -92,7 +92,8 @@ export function GlxReachability({ project, pageId, delivery, trail, onLocate, on
             <optgroup label="指定终点">{options('page:')}</optgroup>
             {!!evidence?.edges.length && <optgroup label="必经操作">{evidence.edges.map(edge =>
               <option value={'edge:' + edge.id} key={edge.id}>{report.page(edge.from)} / {edge.source} · {edge.triggerLabel}
-                {edge.back ? ' → 返回' : edge.to && ' → ' + report.page(edge.to)}</option>)}</optgroup>}
+                {edge.effect && ' · ' + edge.effect}{edge.back ? ' → 返回' : edge.to && ' → ' + report.page(edge.to)}
+                {edge.cameraId && ' / ' + (project.canvas.cameras.find(c => c.id === edge.cameraId)?.name ?? edge.cameraId)}</option>)}</optgroup>}
           </select></label>
           {onTry && <button type="button" className="glx-route-run" onClick={() => { dismiss(); onTry(start) }}>
             <Play size={14} />从起点试走

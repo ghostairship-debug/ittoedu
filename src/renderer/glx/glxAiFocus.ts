@@ -10,7 +10,7 @@ type BehaviorFocus = {
 }
 type DataFocus = {
   kind: 'cell' | 'office' | 'media' | 'binding'; sourcePath: string; sheet?: string; range?: string
-  targetPath?: string; targetField?: string; pageId?: string; blockId?: string
+  targetPath?: string; targetField?: string; pageId?: string; blockId?: string; draft?: boolean
 }
 type PassageFocus = { kind: 'source' | 'passage'; path: string; text: string; from: number; to: number
   draft?: boolean; line?: number; endLine?: number }
@@ -77,9 +77,12 @@ export function glxFocusReferences(project: ProjectData, base: ExecutionDocument
       focus.back ? '→ 返回' : destinations.length ? '→ ' + destinations.map(id => page(id)?.title ?? id).join(' / ') : undefined,
       camera?.name ?? focus.cameraId, focus.disabled ? '已停用' : undefined, focus.issue, focus.path ?? block?.path])
   const name = { edge: '连线', trigger: '触发', gesture: '手势', motion: '动画', timeline: '时间轴', cell: '表格', office: 'Office', media: '片段', binding: '数据来源' }[focus.kind]
-  const displayLabel = label([name, detail])
+  // Capture facts stay with the quote. The composer displays live document
+  // save state separately and never rewrites this label after an apply/save.
+  const displayLabel = label([name, detail, focus.kind === 'media' && focus.draft ? '截取时未应用' : undefined])
   const key = [focus.kind, source?.id, block?.id, (!data && focus.id) || detail, destinations]
-  return [{ ...base, displayLabel, referenceId: base.documentId + ':glx-focus:' + JSON.stringify(key),
+  const prefix = focus.kind === 'media' ? ':glx-focus:media:' : ':glx-focus:'
+  return [{ ...base, displayLabel, referenceId: base.documentId + prefix + JSON.stringify(key),
     ...(targets.length && { selection: targets }),
     ...(source && { glxSelection: { pageId: source.id, blockIds: block ? [block.id] : [] } }) }]
 }

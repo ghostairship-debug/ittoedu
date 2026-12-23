@@ -15,6 +15,7 @@ import { useImageHit, useProjectBackground } from './glxSurfaceImages'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { fitLens, GlxCameraFrames, lensRect } from './GlxCameraFrames'
+import { inScene, pageScene } from './useGlxScene'
 import {
   alignBlocks, bounds, changes, distributeBlocks, dragBlocks, fromScreen, localPoint, moveLayers, projectedBlock,
   rotate, screenRect, toScreen, translate, turn,
@@ -38,7 +39,7 @@ export interface GlxSurfaceProps {
   project: ProjectData
   pageId: string
   selected: string[]
-  onSelect: (ids: string[]) => void
+  onSelect: (ids: string[], point?: OpenPoint) => void
   onEdit: (operations: Operations) => Promise<void>
   onOpen: (path: string, point?: OpenPoint) => void
   onOriginalPointer?: (event: PointerEvent<HTMLDivElement>, path: string, point: OpenPoint, empty: GlxSurfaceEmpty) => boolean
@@ -59,6 +60,7 @@ export interface GlxSurfaceProps {
   cameraId?: string
   frameCamera?: { id?: string }
   stateId?: string | null
+  showAllLayers?: boolean
   preview: boolean
   readOnly?: boolean
   onError: (message: string) => void
@@ -97,7 +99,7 @@ export function GlxSurface(props: GlxSurfaceProps) {
   return page ? <SurfacePage key={page.id} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
 }
 
-function SurfacePage({ page, project, selected, preview, readOnly, cameraId, frameCamera, stateId, onEdit, onSelect, onOpen,
+function SurfacePage({ page, project, selected, preview, readOnly, cameraId, frameCamera, stateId, showAllLayers, onEdit, onSelect, onOpen,
   onOriginalPointer, onOriginalDoubleClick, onOriginalHover, onOriginalLeave, onOriginalWheel,
   onAsk, onBehavior, onContextInsert, onCamera, routeId, hiddenBlockIds, shownBlockIds, onError, renderFile, store, backgroundUrl }:
   GlxSurfaceProps & { page: Page; store: Map<string, GlxViewport> }) {
@@ -109,7 +111,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const waiting = useRef<GlxSurfaceEmpty | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const { canvas } = project
-  const state = canvas.states.find(s => s.pageId === page.id && (stateId !== undefined ? s.id === stateId : preview && s.initial))
+  const state = !preview && showAllLayers ? undefined : pageScene(project, page.id, stateId)
   const camera = preview && cameraId === undefined ? initialCamera(project, page.id, state ?? null)
     : canvas.cameras.find(c => c.id === cameraId && c.pageId === page.id)
   const cameras = useMemo(() => canvas.cameras.filter(c => c.pageId === page.id), [canvas.cameras, page.id])
@@ -117,10 +119,11 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const [lens, setLens] = useState<{ key: number; id?: string; view: GlxViewport; base: Rect; rotation: number }>()
   const [expanded, setExpanded] = useState<{ id: string; previous?: string; prior?: GlxViewport }>()
   const framing = !preview && !readOnly ? lens : undefined
-  const viewKey = preview && (camera || cameraId === '') ? JSON.stringify([page.id, 'run', camera?.id ?? ''])
+  const viewKey = preview ? JSON.stringify([page.id, 'run', camera?.id ?? ''])
     : camera ? JSON.stringify([page.id, camera.id]) : page.id
   const [view, setLocalView] = useState<GlxViewport & { key: string }>()
-  const saved = view?.key === viewKey ? view : store.get(viewKey) ?? { pan: origin }
+  const saved = view?.key === viewKey ? view : store.get(viewKey) ??
+    (preview && !camera && cameraId === undefined ? store.get(page.id) : undefined) ?? { pan: origin }
   const { pan, zoom: manualZoom } = framing?.view ?? saved
   function setView(next: GlxViewport) {
     if (framing) {
@@ -151,7 +154,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const image = backgroundUrl ?? url
   const visible = useMemo(() => blocks.filter(b => preview
     ? !hiddenBlockIds?.includes(b.id) && (shownBlockIds?.includes(b.id) || blockVisibleForReader(b, state))
-    : !b.hidden && (!state?.visibleBlockIds || b.global || state.visibleBlockIds.includes(b.id))),
+    : !b.hidden && inScene(state, b)),
   [blocks, state, preview, hiddenBlockIds, shownBlockIds])
   const editable = visible.filter(b => !b.locked)
   const cameraTarget = camera?.blockId && visible.find(b => b.id === camera.blockId)
@@ -264,7 +267,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     setLens(undefined)
     setHand(false)
     setSpace(false)
-  }, [cameraId, stateId, preview, readOnly])
+  }, [cameraId, stateId, showAllLayers, preview, readOnly])
   const measured = size.w > 0 && size.h > 0
   useLayoutEffect(() => {
     if (frameCamera && measured) beginFraming(frameCamera.id)
@@ -292,11 +295,13 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   }, [preview])
 
   function scaleBy(factor: number, pointer: Point = origin) {
-    const next = Math.max(Math.min(.05, fit), Math.min(Math.max(8, fit), zoom * factor))
-    const ratio = next / zoom
+    const current = framing?.view ?? store.get(viewKey) ?? saved
+    const before = current.zoom ?? fit
+    const next = Math.max(Math.min(.05, fit), Math.min(Math.max(8, fit), before * factor))
+    const ratio = next / before
     setView({ zoom: next, pan: {
-      x: pan.x * ratio + (1 - ratio) * pointer.x,
-      y: pan.y * ratio + (1 - ratio) * pointer.y,
+      x: current.pan.x * ratio + (1 - ratio) * pointer.x,
+      y: current.pan.y * ratio + (1 - ratio) * pointer.y,
     } })
   }
 
@@ -361,12 +366,12 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   }
 
   useLayoutEffect(() => {
-    if (preview) return
     const node = viewport.current!
     function wheel(event: WheelEvent) {
       if (gesture.current || event.defaultPrevented) return
+      if (preview && (!event.deltaY || (event.target as Element).closest('.glx-surface-original, .glx-surface-block'))) return
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size.h : 1
-      if (event.ctrlKey || event.metaKey) {
+      if (preview || event.ctrlKey || event.metaKey) {
         const rect = node.getBoundingClientRect()
         scaleBy(Math.exp(-event.deltaY * unit * .002), {
           x: event.clientX - rect.left - size.w / 2,
@@ -388,6 +393,29 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     }
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
+  })
+
+  // Only the active page frame can hand unused space back to the trial.
+  // Nested placements, documents and simulation controls keep their own input.
+  useLayoutEffect(() => {
+    if (!preview) return
+    const node = viewport.current!
+    function receive(event: MessageEvent) {
+      const m = event.data
+      if (gesture.current || (m?.type !== 'glx.trial.pan' && m?.type !== 'glx.trial.zoom')) return
+      const frame = node.querySelector<HTMLIFrameElement>('.glx-surface-page > .glx-surface-original iframe')
+      if (!frame || frame.contentWindow !== event.source || frame.closest('[hidden],[inert]')) return
+      if (m.type === 'glx.trial.pan') {
+        if (!Number.isFinite(m.dx) || !Number.isFinite(m.dy)) return
+        const current = store.get(viewKey) ?? saved
+        setView({ zoom: current.zoom, pan: { x: current.pan.x + m.dx, y: current.pan.y + m.dy } })
+      } else if ([m.x, m.y, m.delta].every(Number.isFinite) && m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1) {
+        const at = toScreen(projection, { x: page.width * m.x, y: page.height * m.y })
+        scaleBy(Math.exp(-m.delta * .002), { x: at.x - size.w / 2, y: at.y - size.h / 2 })
+      }
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
   })
 
   function unavailable({ blockId }: OpenPoint) {
@@ -412,7 +440,11 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   }
 
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (preview || pending || gesture.current || isControl(event) || (event.button !== 0 && event.button !== 1)) return
+    if (pending || gesture.current || isControl(event) || (event.button !== 0 && event.button !== 1)) return
+    if (preview) {
+      if (!(event.target as Element).closest('.glx-surface-original, .glx-surface-block')) beginPan(event)
+      return
+    }
     waiting.current = null
     setOverlap(undefined)
     onOriginalLeave?.()
@@ -430,7 +462,11 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     const boxStart = () => {
       gesture.current = { ...start, kind: 'box', anchor: toScreen(projection, anchor), keep: additive ? selected : [] }
     }
-    if (!panning && !additive && !event.altKey && !edge && !moveSelection && !readOnly && onOriginalPointer) {
+    // Shift selects placements. Ctrl/Meta can extend an inner selection in the
+    // page or in the HTML placement whose content is already selected.
+    const innerAdd = additive && !event.shiftKey && (!blockId || !!view.querySelector(
+      '[data-block-id="' + CSS.escape(blockId) + '"] .glx-inline-outline[data-selected=true]'))
+    if (!panning && (!additive || innerAdd) && !event.altKey && !edge && !moveSelection && !readOnly && onOriginalPointer) {
       const hit = locate(anchor)
       if (hit?.inside) {
         if (unavailable(hit.info)) return
@@ -466,9 +502,19 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     const toggle = block && additive && chosen.includes(block) ? block.id : undefined
     if (block && !toggle && (!chosen.includes(block) || (block.groupId && chosen.length > 1))) {
       items = additive ? [...chosen, block] : [block]
-      onSelect(ids(items))
+      onSelect(ids(items), !additive ? locate(anchor)?.info : undefined)
+    } else if (!additive && !edge && items.length === 1 && /\.pptx$/i.test(items[0].path)) {
+      const point = locate(anchor)?.info
+      if (point?.blockId === items[0].id) onSelect(ids(items), point)
     }
     if (!readOnly && items.length) gesture.current = { ...start, kind: 'transform', items, edge, toggle, edit: onEdit }
+  }
+
+  function beginPan(event: PointerEvent<HTMLElement>) {
+    if (gesture.current || event.button > 1) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    gesture.current = { id: event.pointerId, kind: 'pan', pan, moved: false,
+      start: { x: event.clientX, y: event.clientY } }
   }
 
   function track(event: ScreenPoint & { pointerId: number; altKey?: boolean; shiftKey?: boolean }, finish: boolean) {
@@ -727,6 +773,24 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
         }}>{b.name || b.path}</button>)}
       </div>}
       <div className="glx-surface-tools">
+        {preview && <>
+          <button type="button" className="glx-trial-pan" aria-label="平移画布" title="拖动这里或按方向键平移画面"
+            onPointerDown={beginPan} onPointerMove={event => track(event, false)} onPointerUp={event => track(event, true)}
+            onPointerCancel={cancel} onLostPointerCapture={event => { if (gesture.current?.id === event.pointerId) cancel() }}
+            onKeyDown={event => {
+              const dx = event.key === 'ArrowRight' ? 40 : event.key === 'ArrowLeft' ? -40 : 0
+              const dy = event.key === 'ArrowDown' ? 40 : event.key === 'ArrowUp' ? -40 : 0
+              if (!dx && !dy) return
+              event.preventDefault()
+              setView({ zoom: manualZoom, pan: { x: pan.x + dx, y: pan.y + dy } })
+            }}><Hand />拖动平移</button>
+          {!!cameras.length && onCamera && <select aria-label="切换讲解镜头" value={camera?.id ?? ''}
+            onChange={event => onCamera(event.target.value)}>
+            <option value="">全景</option>
+            {cameras.map(item => <option key={item.id} value={item.id}
+              disabled={!!item.blockId && !visible.some(b => b.id === item.blockId)}>{item.name}</option>)}
+          </select>}
+        </>}
         {!preview && <>
           {!framing && button('选择', <MousePointer2 />, () => setHand(false), false, !hand)}
           {button('平移画布', <Hand />, () => setHand(!hand), false, hand)}

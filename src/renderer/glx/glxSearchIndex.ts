@@ -4,6 +4,7 @@ import { pathKey } from '../../core/v2/projectPaths'
 import { moduleFileExtensions } from '../../shared/html/modules/modulePath'
 import { documentSourceEdits, documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
+import { textDestinations } from '../../shared/html/v2/glxTextWriter'
 import { resolveGlxNavigation } from './glxNavigation'
 import { encodeValue, searchSource, type SearchField, type SearchKind } from './glxSearchSource'
 
@@ -115,7 +116,7 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
     const refsOnly = !large && source.length > 300_000
     if (refsOnly) deferred.push(path)
     const links = new Set(project.bindings.links.filter(link => link.to.path === path).map(link => link.to.field))
-    const result = searchSource(path, source, links, refsOnly)
+    const result = searchSource(path, source, links, refsOnly, project.files)
     parsed.set(path, result)
     dependencies.set(path, result.refs.flatMap(({ ref, hidden, module, from, to }) => {
       const key = localPath(path, ref)
@@ -215,7 +216,8 @@ export function searchMatches(entries: Entry[], filter: SearchFilter) {
     const places = filter.pages ? uses.filter(use => filter.pages!.includes(use.pageId)) : uses
     if (filter.pages && !places.length) continue
     const shared = uses.length > 1 || uses.some(p => p.global)
-    const reason = !entry.edit ? undefined : uses.some(p => p.locked) ? '包含锁定放置'
+    const reason = entry.placeholder ? '程序会更新这处初值，请在画面双击当前文字，确认对应字段'
+      : !entry.edit ? undefined : uses.some(p => p.locked) ? '包含锁定放置'
       : shared && !filter.shared ? '启用共用原件后可改'
       : kind === 'text' && !filter.query ? '输入要替换的文字' : undefined
     const push = (at: number, length: number, labelOnly = false, preview?: Partial<SearchMatch>) => {
@@ -271,10 +273,16 @@ export function searchChanges(project: ProjectData, matches: SearchMatch[], repl
   for (const [path, fields] of groups) {
     const before = project.files[path]
     if (typeof before !== 'string') throw new Error('原件已变化，请重新查找。')
+    let overwritten: ReturnType<typeof textDestinations> | undefined
     let after = '', cursor = 0
     for (const [from, rows] of [...fields].sort(([a], [b]) => a - b)) {
       const first = rows[0]
       if (from < cursor) throw new Error('选中的范围重叠，请重新选择。')
+      if (first.edit === 'html') {
+        overwritten ??= textDestinations(before, { path, files: project.files })
+        if (overwritten(from,first.to!) || decodeHtmlEntities(before.slice(from,first.to).replace(/\r\n?/g,'\n')) !== first.value)
+          throw new Error('「' + first.value.slice(0, 60) + '」的文字或来源已变化，请重新查找。')
+      }
       let value = '', start = 0
       for (const { at, length } of rows.sort((a, b) => a.at - b.at)) {
         if (at < start) throw new Error('同一位置只需选择一次。')

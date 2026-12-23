@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { GlxGestureEditor, type GlxGestureHandle } from '../../src/renderer/glx/GlxGestureEditor'
 import { pickGestureTarget } from '../../src/renderer/glx/glxGesturePick'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
-import { readGlxGestures } from '../../src/shared/html/v2/glxGesture'
+import { readGlxGestures, writeGlxGesture } from '../../src/shared/html/v2/glxGesture'
 import { glxGestureAnimations } from '../../src/shared/html/v2/glxGestureMotion'
 import { glxMotionTracks } from '../../src/shared/html/v2/glxMotion'
 
@@ -161,4 +161,162 @@ it.each(['同时','接续','逐次单击'])('点选多对象后设置%s，保持
   const selected=hit('p',2)
   selected.path[2].id=second.element!.slice(1)
   expect(glxMotionTracks(next,selected).map(t=>t.name)).toContain(second.target)
+})
+
+it('switches to the real hit area without moving its existing navigation and mixes simultaneous and successive targets', async()=>{
+  const save=vi.fn()
+  let take!:(hit:EditorHit)=>void
+  const pick=vi.fn((cb:typeof take,_frame?:HTMLIFrameElement|null,_role?:string)=>{take=cb;return ()=>{}})
+  const html=writeGlxGesture('<body><button id="go">说明</button><input type="radio" aria-label="月面漫游"><p>月面标题</p><p>行星标题</p><p>深空标题</p></body>',
+    {selector:'#go',trigger:{kind:'click'},branches:[{actions:[{kind:'page',target:'b'}]}]})
+  const selected=hit('button',0)
+  selected.path[2].id='go'
+  const ui=render(<GlxGestureEditor pageId="a" pages={pages} source={html} hit={selected}
+    onSource={save} onPick={pick}/>)
+  fireEvent.click(ui.getByLabelText('点选多对象'))
+  expect(pick.mock.calls.at(-1)?.[2]).toBe('appearance')
+  act(()=>take(hit('p',2)))
+  fireEvent.click(ui.getByRole('button',{name:'由谁触发'}))
+  expect(pick.mock.calls.at(-1)?.[2]).toBe('trigger')
+  act(()=>take({...hit('input',1),nonVisual:true}))
+  expect(pick.mock.calls.at(-1)?.[2]).toBe('appearance')
+  expect(ui.getByRole('status')).toHaveTextContent('单击 月面漫游 → 月面标题 强调')
+  act(()=>{take(hit('p',3));take(hit('p',4))})
+  change(ui.getByLabelText('第 3 项开始方式'),'after')
+  change(ui.getByLabelText('第 3 项延迟（秒）'),'.3')
+  await act(async()=>{fireEvent.click(ui.getByRole('button',{name:'应用动画 · 3 个对象'}))})
+  const next=save.mock.calls[0][0] as string
+  const gestures=readGlxGestures(next), dom=new DOMParser().parseFromString(next,'text/html')
+  expect(gestures.find(g=>g.selector==='#go')).toEqual(readGlxGestures(html)[0])
+  const rule=gestures.find(g=>g.selector!=='#go')!
+  expect(dom.querySelector(rule.selector)?.tagName).toBe('INPUT')
+  const actions=rule.branches[0].actions
+  expect(actions.map(a=>dom.querySelector(a.element!)?.textContent)).toEqual(['月面标题','行星标题','深空标题'])
+  expect(actions.map(a=>[!!a.parallel,!!a.nextClick,a.delay??0])).toEqual([[false,false,0],[true,false,0],[false,false,.3]])
+})
+
+it('looks through a transparent radio only for appearance and offers real named overlapping layers',async()=>{
+  const ui=render(<div className="glx-surface-viewport"><div className="glx-surface-page">
+    <div className="glx-surface-original"><iframe className="glx-frame"/></div>
+  </div></div>)
+  const frame=ui.container.querySelector('iframe')!
+  Object.defineProperties(frame,{clientWidth:{value:400},clientHeight:{value:300}})
+  frame.getBoundingClientRect=()=>new DOMRect(0,0,400,300)
+  const send=vi.spyOn(frame.contentWindow!,'postMessage'), accept=vi.fn(), error=vi.fn()
+  const press=()=>fireEvent(frame,new MouseEvent('pointerdown',{bubbles:true,button:0,clientX:100,clientY:150}))
+  const reply=(item:EditorHit)=>act(async()=>{
+    const data={...item,request:send.mock.calls.at(-1)![0].request}
+    window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,data}))
+  })
+  const radio={...hit('input',0),nonVisual:true,candidate:0,candidates:[
+    {index:0,name:'input',label:'月面漫游',width:330,height:64,nonVisual:true},
+    {index:1,name:'span',label:'月面漫游',width:236,height:23,nonVisual:false}]}
+  let cancel=pickGestureTarget(frame,2,accept,error,'trigger')
+  press()
+  await reply(radio)
+  expect(accept).toHaveBeenCalledWith(expect.objectContaining({candidate:0,nonVisual:true}))
+  cancel()
+  cancel=pickGestureTarget(frame,2,accept,error,'appearance')
+  press()
+  await reply(radio)
+  expect(send.mock.calls.at(-1)![0].candidate).toBe(1)
+  await reply({...hit('span',1),candidate:1})
+  expect(accept).toHaveBeenLastCalledWith(expect.objectContaining({candidate:1}))
+  press()
+  await reply({...radio,candidates:[...radio.candidates,{index:2,name:'img',label:'地图',width:400,height:300}]})
+  expect(ui.getByRole('button',{name:'月面漫游 · span · 236 × 23'})).toBeVisible()
+  fireEvent.click(ui.getByRole('button',{name:'地图 · img · 400 × 300'}))
+  expect(send.mock.calls.at(-1)![0].candidate).toBe(2)
+  await reply({...hit('img',2),candidate:2})
+  expect(accept).toHaveBeenCalledTimes(3)
+  expect(error).not.toHaveBeenCalled()
+  cancel()
+})
+
+it('opens the covering PPT at its own coordinates and discards uncommitted HTML picks explicitly',async()=>{
+  const open=vi.fn(), save=vi.fn(), error=vi.fn(), ref=createRef<GlxGestureHandle>()
+  let frame!:HTMLIFrameElement, take!:(item:EditorHit)=>void
+  const ui=render(<>
+    <div className="glx-surface-viewport"><div className="glx-surface-page">
+      <div className="glx-surface-original"><iframe className="glx-frame"/></div>
+      <div className="glx-surface-block" data-block-id="readout" data-source-path="readouts/lunar.pptx"/>
+    </div></div>
+    <GlxGestureEditor ref={ref} pageId="a" pages={pages} source="<button>查看</button><p>说明</p>"
+      hit={hit('button',0)} onSource={save} onPick={(cb,_,role,leave)=>{
+        take=cb
+        return pickGestureTarget(frame,1,cb,error,role,(path,point)=>{leave?.();open(path,point)})
+      }}/>
+  </>)
+  frame=ui.container.querySelector('iframe')!
+  const block=ui.container.querySelector('.glx-surface-block') as HTMLElement
+  block.getBoundingClientRect=()=>new DOMRect(50,100,300,120)
+  Object.defineProperties(block,{offsetWidth:{value:300},offsetHeight:{value:120}})
+  const send=vi.spyOn(frame.contentWindow!,'postMessage')
+  fireEvent.click(ui.getByLabelText('点选多对象'))
+  act(()=>take(hit('p',1)))
+  const press=()=>fireEvent(block,new MouseEvent('pointerdown',{bubbles:true,button:0,clientX:125,clientY:160}))
+  press()
+  expect(ui.getByRole('group',{name:'PPT 原件动画'})).toHaveTextContent('readouts/lunar.pptx')
+  fireEvent.click(ui.getByRole('button',{name:'继续点选'}))
+  expect(open).not.toHaveBeenCalled()
+  expect(ui.getByRole('button',{name:'应用动画 · 1 个对象'})).toBeEnabled()
+  press()
+  fireEvent.click(ui.getByRole('button',{name:'编辑 PPT 对象动画'}))
+  expect(open).toHaveBeenCalledWith('readouts/lunar.pptx',{x:.25,y:.5,blockId:'readout',width:300,height:120})
+  await act(async()=>{expect(await ref.current!.flush()).toBe(true)})
+  expect(send).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+  expect(error).not.toHaveBeenCalled()
+})
+
+it('adds the selected placement’s two native steps and a visible HTML hint, reopens and retimes the same action',async()=>{
+  const save=vi.fn(), error=vi.fn()
+  const source='<body><h2 id="moon">月面漫游</h2><p hidden>已隐藏读数</p><p id="hint">月面说明</p></body>'
+  const title=hit('h2',0), hint=hit('p',2)
+  title.path[2].id='moon'
+  hint.path[2].id='hint'
+  let frame!:HTMLIFrameElement, take!:(item:EditorHit)=>void
+  const ui=render(<>
+    <div className="glx-surface-viewport"><div className="glx-surface-page">
+      <div className="glx-surface-original"><iframe className="glx-frame"/></div>
+      <div className="glx-surface-block" data-block-id="lunar-readout" data-source-path="readouts/lunar.pptx">
+        <iframe className="glx-frame"/>
+      </div>
+    </div></div>
+    <GlxGestureEditor pageId="a" pages={pages} source={source} hit={title} onSource={save} onPick={(cb,_,role,__,ppt)=>{
+      take=cb
+      return pickGestureTarget(frame,1,cb,error,role,undefined,ppt)
+    }}/>
+  </>)
+  frame=ui.container.querySelector('iframe')!
+  const block=ui.container.querySelector('.glx-surface-block') as HTMLElement
+  const request=vi.spyOn(block.querySelector('iframe')!.contentWindow!,'postMessage')
+  request.mockImplementation((...args:unknown[])=>{
+    const [reply]=args[2] as MessagePort[]
+    reply.postMessage({steps:[{step:1,label:'余位'},{step:2,label:'已报名'}]})
+    reply.close()
+  })
+  fireEvent.click(ui.getByLabelText('点选多对象'))
+  fireEvent(block,new MouseEvent('pointerdown',{bubbles:true,button:0,clientX:90,clientY:20}))
+  fireEvent.click(await ui.findByRole('button',{name:'按顺序加入 2 步'}))
+  expect(request.mock.calls[0][0]).toEqual({type:'glx.ppt.describe'})
+  act(()=>take(hint))
+  expect(ui.getByRole('status')).toHaveTextContent('单击 月面漫游 → PPT 1 → PPT 2 → 月面说明 显现')
+  await act(async()=>{fireEvent.click(ui.getByRole('button',{name:'应用动画 · 3 个对象'}))})
+  expect(error).not.toHaveBeenCalled()
+  const updated=save.mock.calls[0][0] as string
+  expect(updated).toContain('<p hidden>已隐藏读数</p>')
+  const [gesture]=readGlxGestures(updated)
+  expect(gesture.selector).toBe('#moon')
+  expect(gesture.branches[0].actions).toMatchObject([
+    {kind:'pptStep',target:'lunar-readout',step:1},
+    {kind:'pptStep',target:'lunar-readout',step:2,nextClick:true},
+    {kind:'animate',element:'#hint',nextClick:true,reveal:true},
+  ])
+  ui.rerender(<GlxGestureEditor pageId="a" pages={pages} source={updated} hit={title} onSource={save} fromFlow/>)
+  expect(ui.getByText('lunar-readout · 第 2 步')).toBeVisible()
+  change(ui.getAllByLabelText('延迟（秒）')[1],'.2')
+  await act(async()=>{fireEvent.click(ui.getByRole('button',{name:'应用手势'}))})
+  const after=readGlxGestures(save.mock.calls[1][0])[0]
+  expect(after.branches[0].actions).toEqual(gesture.branches[0].actions.map((a,i)=>i===1?{...a,delay:.2}:a))
 })

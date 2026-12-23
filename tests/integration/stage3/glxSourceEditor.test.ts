@@ -493,8 +493,14 @@ it('retains open source inputs across tabs and external updates, then applies fi
     await display()
     const code = page.getByLabel('原件源码', { exact: true })
     const item = page.frameLocator('iframe').locator('li[data-id=a]')
-    const box = (await item.boundingBox())!
-    await page.mouse.click(box.x + 4, box.y + box.height / 2)
+    // The original is scaled to fit. Project the actual text point onto
+    // the pick surface instead of clicking blank space below the list.
+    const point = await item.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return { x: (box.left + 4) / innerWidth, y: (box.top + box.height / 2) / innerHeight }
+    })
+    const pick = (await page.getByTestId('glx-source-pick').boundingBox())!
+    await page.mouse.click(pick.x + point.x * pick.width, pick.y + point.y * pick.height)
     await page.getByRole('tab', { name: 'list.js', selected: true }).waitFor()
     expect(await code.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(list.lastIndexOf('"同名"'))
     await code.pressSequentially('"改第二项"')

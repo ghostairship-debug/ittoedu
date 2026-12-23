@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Crosshair, Minus, Plus } from 'lucide-react'
 import type { GlxAction, GlxBranch, GlxCondition, GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { actionLabels, directions, media, nodeActions, triggerLabels, type AnimationDraft, type GestureView } from './glxGestureDraft'
 import type { GlxGestureOptions } from './GlxGestureEditor'
+import type { PickRole, PptStep } from './glxGesturePick'
 import { motionSequence } from './glxBehaviorMotion'
 import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 
@@ -10,7 +11,8 @@ type Choice = { key: string; label: string }
 type Environment = Pick<GlxGestureOptions, 'cameras' | 'cells'> & {
   view: GestureView; pages: readonly {id:string; title:string}[]; pageId:string
   selector?:string; canStep:boolean
-  pick?(id:string, change:(key:string) => void): void
+  pick?(id:string, change:(key:string) => void, role?:PickRole): void
+  pickPpt?(id:string, change:(item:PptStep) => void): void
   pickPage?(id:string, change:(key:string) => void): void
   picking?: string
 }
@@ -28,8 +30,9 @@ function Select<T extends string = string>({ label, value = '', choices, change,
   </select>
 }
 
-export function GestureTarget({ label, value, change, allowPage = false, page = false, empty, filter }: {
+export function GestureTarget({ label, value, change, allowPage = false, page = false, empty, filter, role }: {
   label: string; value?: string; change(key:string):void
+  role?: PickRole
   allowPage?: boolean; page?: boolean; empty?: string; filter?(tag:string, attributes:Record<string,string>):boolean
 }) {
   const id = useId(), env = useContext(GestureContext)!
@@ -42,7 +45,7 @@ export function GestureTarget({ label, value, change, allowPage = false, page = 
       title={page ? '在页带点目标页' : '在画面上点选' + label} onClick={() => pick(id, key => {
         if (!choices.some(item => item.key === key)) throw new Error('请点选可用的' + label + '。')
         change(key)
-      })}><Crosshair /></button>}
+      },role)}><Crosshair /></button>}
   </div>
 }
 
@@ -120,7 +123,7 @@ export function TriggerFields({ trigger: t, change, conflict }: {
         value={t.seconds ?? ''} onChange={e => change({ ...t, seconds:e.currentTarget.valueAsNumber })} />秒</>}
     </div>
     {t.kind === 'drop' && <>
-      {t.target !== undefined && <GestureTarget label="拖放目标" value={t.target}
+      {t.target !== undefined && <GestureTarget label="拖放目标" role="trigger" value={t.target}
         change={target => change({ ...t, target })} />}
       <label className="glx-g-check"><input type="checkbox" checked={t.target === undefined}
         onChange={e => change(e.currentTarget.checked ? {kind:'drop'} : {kind:'drop', target:''})} />拖错时反馈</label>
@@ -152,8 +155,14 @@ export function reorder<T>(values:T[], index:number, to:number) {
 }
 
 function ActionField({ item:a, change }: { item:AnimationDraft; change(next:AnimationDraft):void }) {
-  const { cameras, pageId, selector, view } = useContext(GestureContext)!
+  const { cameras, pageId, selector, view, pickPpt, picking } = useContext(GestureContext)!
+  const id = useId()
   const target = (value:string) => change({ ...a, target:value })
+  if (a.kind==='pptStep') return <div className="glx-g-row">
+    <strong title={a.target}>{a.target ? a.target+' · 第 '+a.step+' 步' : '点选单页 PPT 步骤'}</strong>
+    {pickPpt && <button type="button" className="glx-g-icon" aria-label="点选 PPT 放映步骤" aria-pressed={picking===id}
+      onClick={()=>pickPpt(id,item=>change({...a,target:item.blockId,step:item.step}))}><Crosshair/></button>}
+  </div>
   if (a.kind === 'page') return <GestureTarget label="目标页" page value={a.target} change={target} />
   if (a.kind === 'camera') {
     const choices = (cameras || []).filter(c => c.pageId === pageId).map(c => ({key:c.id,label:c.name || c.title || c.id}))
@@ -242,7 +251,7 @@ export function ConditionFields({ branch, update, trigger }: {branch:GlxBranch;u
           ? <Select label="拖动参数" value={c.target} choices={options({ progress:'横向进度（0–1）',x:'横坐标',y:'纵坐标',dx:'横向位移',dy:'纵向位移' })}
             change={target => change({ ...c,target })}/> : <Name label="事件参数名" value={c.target} change={target => change({ ...c,target })}/>
           : c.source === 'cell' ? <CellField item={c} cells={env.cells} change={change} />
-          : <GestureTarget label="条件对象" value={c.target} change={target => change({ ...c,target })}
+          : <GestureTarget label="条件对象" role="trigger" value={c.target} change={target => change({ ...c,target })}
             filter={(tag,a) => checked ? tag==='input' && ['checkbox','radio'].includes(a.type) :
               c.source==='value' ? ['input','select','textarea','output','progress','meter'].includes(tag) : true} />}
         <div className="glx-g-row">

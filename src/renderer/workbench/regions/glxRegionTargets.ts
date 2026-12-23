@@ -1,5 +1,7 @@
 import type { VisualRegion } from '../../../shared/workbench/visualRegion'
-import { canWriteFrame, effectiveTextField } from '../../glx/glxInlineTarget'
+import type { ProjectData } from '../../../core/v2/guolingProject'
+import { canWriteFrame, effectiveTextField, type GlxInlineHit } from '../../glx/glxInlineTarget'
+import { programArea } from '../../glx/glxProgramPoint'
 import { liveFrameSource } from '../../glx/GlxLiveFrame'
 import { editorHit, type EditorHit } from '../../glx/glxSourceEditing'
 import { surfacePointProjection } from '../../glx/glxSurfaceGeometry'
@@ -21,7 +23,7 @@ export type GlxTarget = {
   photo?: Photo
   stroke?: (mask: Mask, clip: Box, visible: (p: Point) => boolean) => boolean
 }
-type Anchor = { bounds: Box; visible: Box; candidate: Candidate; glx?: GlxTarget }
+type Anchor = { bounds: Box; visible: Box; candidate: Candidate; glx?: GlxTarget; historical?: boolean }
 let serial = 0
 
 /** The screen is sampled in one batch per frame. An acknowledged patch,
@@ -146,7 +148,27 @@ export function flowTargets(editor: Element, viewport: Box): Anchor[] {
   return result
 }
 
-function htmlTarget(photo: Photo, base: Candidate, hit: EditorHit, style: Candidate['style']): Candidate | undefined {
+/** A visual address is a read hint. Use the same field proof as direct editing,
+ * never infer a row from a matching string or a program's painted pixels. */
+export function glxFieldReference(files: ProjectData['files'], path: string, hit: EditorHit,
+  confirmed?: GlxInlineHit['confirmedField']) {
+  const html = files[path]
+  if (typeof html !== 'string' || programArea(hit)) return
+  try {
+    let selected = confirmed
+    if (!selected && hit.text) {
+      const resolved = effectiveTextField(path, html, files, hit)
+      if (resolved.field) selected = { ...resolved.field, path: resolved.path, record: resolved.record, key: resolved.key }
+    }
+    if (!selected) return
+    const { path: sourcePath, from, to, record, key } = selected
+    const source = files[sourcePath]
+    if (typeof source !== 'string' || from < 0 || from >= to || to > source.length) return
+    return { sourcePath, from, to, ...(record && record.length <= 256 && { record }), ...(key && key.length <= 256 && { key }) }
+  } catch { /* An unresolvable source does not prevent a visual reference. */ }
+}
+
+function htmlTarget(photo: Photo, { candidate: base, historical }: Anchor, hit: EditorHit, style: Candidate['style']): Candidate | undefined {
   const tag = hit.path.at(-1)
   if (!tag || tag.name === 'html' || tag.name === 'body') return
   const id = tag.id ? '#' + tag.id : hit.path.slice(2).map(s => s.name + ':nth-child(' + (s.index + 1) + ')').join('>')
@@ -155,15 +177,12 @@ function htmlTarget(photo: Photo, base: Candidate, hit: EditorHit, style: Candid
     tag.name === 'audio' || tag.name === 'video' ? 'media' : hit.path.some(s => s.name === 'svg') ? 'shape' : 'html'
   const candidate: Candidate = { kind, id: id.slice(-256), sourcePath: base.sourcePath, role: 'hit',
     blockId: base.blockId, pageId: base.pageId, text, style }
-  if (!text || !base.sourcePath) return candidate
-  try {
-    const { path, field } = effectiveTextField(base.sourcePath, photo.source.source, photo.source.project.files, hit)
-    if (field && field.from < field.to) return { ...candidate, sourcePath: path, from: field.from, to: field.to }
-  } catch { /* A visible element can still be cited without a writable source range. */ }
-  return candidate
+  // The placement owns the photograph. A nested DOM selector cannot establish freshness.
+  if (historical || hit.coverage || programArea(hit) && kind !== 'canvas') return { ...candidate, role: 'candidate' }
+  return text && base.sourcePath ? { ...candidate, ...glxFieldReference(photo.source.project.files, base.sourcePath, hit) } : candidate
 }
 
-async function sampleFrame(photo: Photo, base: Candidate, points: Point[], clear: (i: number) => void) {
+async function sampleFrame(photo: Photo, owner: Anchor, points: Point[], clear: (i: number) => void) {
   if (!photo.ready || !photo.current()) return []
   const batch = await ask(photo, 'probe', points)
   if (!batch || batch.length !== points.length || !photo.current()) return []
@@ -177,7 +196,7 @@ async function sampleFrame(photo: Photo, base: Candidate, points: Point[], clear
     if (seen.has(key)) continue
     seen.add(key)
     const style = (value as { style?: Candidate['style'] }).style
-    const item = htmlTarget(photo, base, hit, typeof style?.color === 'string' && style.color && typeof style.fontWeight === 'string' && style.fontWeight
+    const item = htmlTarget(photo, owner, hit, typeof style?.color === 'string' && style.color && typeof style.fontWeight === 'string' && style.fontWeight
       ? { color: style.color.slice(0, 256), fontWeight: style.fontWeight.slice(0, 256) } : undefined)
     if (item) result.push(item)
     if (result.length > 32) break
@@ -211,6 +230,7 @@ export async function glxTargets(anchors: readonly Anchor[], mask: Mask) {
     .reverse().sort((a, b) => b.glx.z - a.glx.z)
   const passed = stack.map(() => [] as Point[])
   const result: Candidate[] = []
+  let historical = false
   // Visit top to bottom. Only a proven empty pixel can be probed in a lower
   // frame. Combine those pixels with its ordinary samples in the same request.
   for (const [i, item] of stack.entries()) {
@@ -232,7 +252,7 @@ export async function glxTargets(anchors: readonly Anchor[], mask: Mask) {
     }
     if (!glx.local) { result.push(candidate); continue }
     let clear = 0
-    const hits = glx.photo ? await sampleFrame(glx.photo, candidate, points.map(glx.local), index => {
+    const hits = glx.photo ? await sampleFrame(glx.photo, item, points.map(glx.local), index => {
       ++clear
       const p = points[index]
       for (let j = i + 1; j < stack.length; ++j) {
@@ -240,8 +260,9 @@ export async function glxTargets(anchors: readonly Anchor[], mask: Mask) {
       }
     }) : []
     if (clear === points.length && candidate.kind === 'block') continue
-    const role = hits.length ? 'container' : glx.photo ? 'candidate' : 'hit'
+    if (item.historical) historical = true
+    const role = item.historical ? 'candidate' : hits.length ? 'container' : glx.photo ? 'candidate' : 'hit'
     result.push(...hits, { ...candidate, role, cropPermille: localCrop(clip, glx.local) })
   }
-  return result.sort((a, b) => Number(b.role === 'hit') - Number(a.role === 'hit'))
+  return { historical, candidates: result.sort((a, b) => Number(b.role === 'hit') - Number(a.role === 'hit')) }
 }

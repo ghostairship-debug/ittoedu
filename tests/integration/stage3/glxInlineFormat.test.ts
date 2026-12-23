@@ -94,6 +94,79 @@ async function inlineHost(html:string, links: object[] = []) {
   } catch (e) { await browser.close(); throw e }
 }
 
+it('网页空白拖框不会吸附邻近文字，框选和 Ctrl 加选都能整组移动热区并只提交一次', async () => {
+  const html = `<!doctype html><style>body{margin:0;height:100vh}button,.cover{position:absolute;top:460px;width:80px;height:44px}
+    #hint{left:360px} #off{left:450px} #restart{left:540px} #behind,.cover{left:630px}
+    .cover{background:white} #ghost{left:720px;opacity:0;pointer-events:none}</style>
+    <button id="hint"><span>提示</span></button><button id="off" disabled>退回</button>
+    <button id="restart"><span>重来</span></button><button id="behind">遮挡</button><div class="cover"></div>
+    <button id="ghost">隐藏</button>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    await frame.contentFrame().locator('#hint').waitFor()
+    const b = (await frame.boundingBox())!
+    const point = (x: number, y: number) => page.mouse.move(b.x + x * b.width / 900, b.y + y * b.height / 580)
+    const drag = async (x: number, y: number, u: number, v: number) => {
+      await point(x, y)
+      await page.mouse.down()
+      await point(u, v)
+      await page.mouse.up()
+    }
+    const selected = page.locator('.glx-inline-outline[data-selected=true]')
+    const positions = () => frame.contentFrame().locator('button').evaluateAll(nodes =>
+      nodes.map(node => Math.round(node.getBoundingClientRect().top)))
+    await drag(860, 530, 350, 450)
+    await expect.poll(() => selected.count()).toBe(2)
+    expect(await saved()).toHaveLength(0)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => selected.count()).toBe(0)
+    await click('#hint')
+    await expect.poll(() => selected.count()).toBe(1)
+    await page.keyboard.down('Control')
+    await click('#restart')
+    await page.keyboard.up('Control')
+    await expect.poll(() => selected.count()).toBe(2)
+    await drag(400, 482, 400, 450)
+    await expect.poll(async () => [await positions(), await page.locator('#error').textContent(), errors])
+      .toEqual([[428, 460, 428, 460, 460], '', []])
+    expect(await saved()).toHaveLength(1)
+    expect((await saved())[0]).toContain('<span>提示</span>')
+    await drag(860, 530, 350, 410)
+    await expect.poll(() => selected.count()).toBe(2)
+    await drag(580, 450, 580, 430)
+    await expect.poll(positions).toEqual([408, 460, 408, 460, 460])
+    expect(await saved()).toHaveLength(2)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 30000)
+
+it('组中第二枚按钮有独立定位热区时说明对象，第一枚也不落稿', async () => {
+  const html = `<!doctype html><style>body{margin:0;height:100vh}button{position:absolute;top:200px;width:80px;height:44px}
+    #hint{left:300px} #restart{left:500px}</style>
+    <button id="hint">提示</button><button id="restart">重来</button>
+    <div data-hit-for="restart" style="position:absolute;left:700px;top:200px;width:50px;height:44px"></div>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    const selected = page.locator('.glx-inline-outline[data-selected=true]')
+    await click('#hint')
+    await expect.poll(() => selected.count()).toBe(1)
+    await page.keyboard.down('Control')
+    await click('#restart')
+    await page.keyboard.up('Control')
+    await expect.poll(() => selected.count()).toBe(2)
+    const b = (await frame.boundingBox())!
+    await page.mouse.move(b.x + 340 * b.width / 900, b.y + 222 * b.height / 580)
+    await page.mouse.down()
+    await page.mouse.move(b.x + 340 * b.width / 900, b.y + 190 * b.height / 580)
+    await page.mouse.up()
+    await expect.poll(() => page.locator('#error').textContent()).toMatch(/未移动整组.*#restart.*热区/)
+    expect(await saved()).toEqual([])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 30000)
+
 it('双击已联动的读数定位原格，等值普通文本仍可直接编辑', async () => {
   const html = '<!doctype html><body style="font:28px sans-serif;margin:80px">' +
     '<output id="actual">246</output><hr><span id="unrelated">246</span>'

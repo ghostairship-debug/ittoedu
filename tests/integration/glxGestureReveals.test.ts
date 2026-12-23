@@ -52,6 +52,55 @@ it('binds actual scoped effects, rejects hidden sources and restores authored cl
   expect(readGlxGestures(earlier)).toEqual([replay])
 })
 
+it('loads an authored PPT sequence once and waits for successful steps before revealing its HTML hint',async()=>{
+  const rule:GlxGesture={selector:'#title',trigger:{kind:'click'},branches:[{actions:[
+    {kind:'pptStep',target:'lunar-readout',step:1},
+    {kind:'pptStep',target:'lunar-readout',step:2,nextClick:true},
+    {kind:'show',target:'#hint',reveal:true,nextClick:true},
+  ]}]}
+  const source=`<body><h2 id="title">月面漫游</h2><p id="hint">说明</p><output></output>
+    <script>
+      const log=document.querySelector('output')
+      let retry=true
+      window.reader={pptStep:async (id,n)=>{
+        if(id!=='lunar-readout')throw Error('wrong placement')
+        log.textContent+=n
+        if(n===1&&retry){retry=false;return false}
+        if(n===2)await new Promise(resolve=>window.addEventListener("release",resolve,{once:true}))
+        return true
+      }}
+    </script></body>`
+  const updated=writeGlxGesture(source,rule)
+  expect(readGlxGestures(updated)).toEqual([rule])
+  expect(writeGlxGesture(updated,{...rule,enabled:false},rule)).not.toContain('window.reader.pptStep("lunar-readout", 0)')
+  expect(()=>writeGlxGesture(source,{...rule,branches:[{actions:[{kind:'pptStep',target:'lunar-readout',step:0}]}]}))
+    .toThrow('PPT 放映步骤')
+  const simultaneous=structuredClone(rule)
+  simultaneous.branches[0].actions[1]={kind:'pptStep',target:'lunar-readout',step:2,parallel:true}
+  expect(()=>writeGlxGesture(source,simultaneous)).toThrow('同一 PPT')
+  simultaneous.branches[0].actions[1].target='second-placement'
+  expect(readGlxGestures(writeGlxGesture(source,simultaneous))).toEqual([simultaneous])
+  const browser=await launchTestChromium()
+  onTestFinished(async()=>{await browser.close()})
+  const page=await browser.newPage({offline:true})
+  await page.setContent(updated)
+  const click=()=>page.locator('#title').click()
+  const log=()=>page.locator('output').textContent()
+  const hint=()=>page.locator('#hint').isVisible()
+  expect(await log()).toBe('0')
+  expect(await hint()).toBe(false)
+  await click()
+  await click()
+  expect(await log()).toBe('011')
+  await page.evaluate(()=>{dispatchEvent(new Event('glx.pagehide'));dispatchEvent(new Event('glx.pageshow'))})
+  await click()
+  await click()
+  expect(await log()).toBe('0112')
+  expect(await hint()).toBe(false)
+  await page.evaluate(()=>dispatchEvent(new Event('release')))
+  await expect.poll(hint).toBe(true)
+})
+
 it('keeps targets selectable before trial, freezes in place, queues actual taps, waits for both effects and replays completed CSS offline', async () => {
   const browser = await launchTestChromium()
   onTestFinished(async () => { await browser.close() })
