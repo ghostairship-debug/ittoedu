@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { waitForHostWork } from '../../../shared/workbench/jobWait'
+import { pageSource } from '../../../shared/html/htmlReplyCandidates'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { CodexDelegationRunner, type DelegationEvent, type DelegationExecutionResult } from './CodexDelegationRunner'
 import { AcpDelegationRunner } from './AcpDelegationRunner'
@@ -1305,10 +1306,11 @@ export class DelegationJobService {
         throw new DelegationJobError('text-delivery-missing', '原生文字子任务没有可封存的最终正文；未采用进度消息或摘要代替成果')
       result.candidateComplete = result.textDelivery.complete
       const entry = artifactName(expectedArtifacts[0]!)
-      artifacts.push(await this.snapshotArtifactBytes(jobId, entry, new TextEncoder().encode(result.textDelivery.text)))
+      const text = result.candidateComplete && /\.html?$/i.test(entry) ? pageSource(result.textDelivery.text) : result.textDelivery.text
+      artifacts.push(await this.snapshotArtifactBytes(jobId, entry, new TextEncoder().encode(text)))
       if (!this.active.get(jobId)?.frozenReview && /\.(?:html?|md|markdown)$/i.test(entry)) {
         try {
-          const closure = await delegationTextImages(await this.scopedCopy(copyRoot), entry, result.textDelivery.text, signal)
+          const closure = await delegationTextImages(await this.scopedCopy(copyRoot), entry, text, signal)
           for (const diagnostic of closure.diagnostics) diagnostics.push(`${entry}：${diagnostic.message}`)
           for (const [name, bytes] of closure.images) {
             signal.throwIfAborted()

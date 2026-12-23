@@ -80,6 +80,7 @@ export interface DesktopAPI {
   imageResults?: import('./workbench/imageResultsDesktop').ImageResultsDesktopAPI
   attachments?: import('./workbench/attachmentsDesktop').AttachmentsDesktopAPI
   execution?: import('./workbench/executionDesktop').ExecutionDesktopAPI
+  workflowLibrary?: import('./workbench/workflowLibrary').WorkflowLibraryAPI
   externalMcp?: import('./workbench/external').ExternalMcpAPI
   executionSettings?: import('./workbench/executionSettingsDesktop').ExecutionSettingsAPI
   pixabaySettings?: import('./workbench/pixabaySettingsDesktop').PixabaySettingsAPI

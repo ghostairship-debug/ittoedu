@@ -22,6 +22,7 @@ interface TaskRequirements extends TaskCapabilitySelection {
   /** Only an Engine-owned worker handoff selects isolated task requirements. */
   mode?: 'isolated'
   textProduct?: string
+  singlePass?: true
   sharedBrief?: string
   instruction: string
   userAdjustments: {
@@ -40,7 +41,7 @@ function workerRequirements(workflow: unknown): TaskRequirements | undefined {
   if (!handoff.context || typeof handoff.context !== 'object' || Array.isArray(handoff.context)) return undefined
   const context = handoff.context as { mode?: unknown; capabilityProfile?: TaskCapabilitySelection['capabilityProfile']; skills?: string[]; shared?: string }
   if (context.mode !== 'isolated') return undefined
-  const current = handoff.current as { id?: unknown; task?: unknown; inputs?: unknown; textProduct?: unknown } | undefined
+  const current = handoff.current as { id?: unknown; task?: unknown; inputs?: unknown; textProduct?: unknown; singlePass?: unknown } | undefined
   if (!current || typeof current.id !== 'string' || !current.id || typeof current.task !== 'string' || !current.task.trim())
     throw new Error('隔离工作节点缺少已确认的节点身份或目标')
   const selection: TaskCapabilitySelection = { capabilityProfile: context.capabilityProfile ?? 'general', skills: context.skills ?? [] }
@@ -50,6 +51,7 @@ function workerRequirements(workflow: unknown): TaskRequirements | undefined {
     context: { mode: 'isolated' as const, ...structuredClone(selection), ...(context.shared === undefined ? {} : { shared: context.shared }) } }
   return { mode: 'isolated', instruction: current.task, userAdjustments: [], ...structuredClone(selection),
     ...(typeof current.textProduct === 'string' ? { textProduct: current.textProduct } : {}),
+    ...(current.singlePass === true ? { singlePass: true } : {}),
     ...(context.shared === undefined ? {} : { sharedBrief: context.shared }),
     advisory: { authority: 'parent-model-decisions', experienceFlows: [], workflow: frozen } }
 }
@@ -125,6 +127,7 @@ export function nativeTaskRequirementsContext(source: PreparedTaskSource, docume
   return { source: source.source, path: source.name, version: source.version,
     ...(isolated ? { mode: 'isolated' as const, capabilityProfile: captured.capabilityProfile ?? 'general', skills: captured.skills ?? [],
       ...(captured.textProduct ? { textProduct: captured.textProduct } : {}),
+      ...(captured.singlePass ? { singlePass: true as const } : {}),
       ...(captured.sharedBrief === undefined ? {} : { sharedBrief: captured.sharedBrief }) } : {}),
     byteLength: source.bytes.byteLength, scope: isolated
       ? '本文件只含宿主按原调用身份冻结的工作节点目标、共享约定及显式输入；不含父运行完整要求或历史。来源引用只作出处，不扩展当前授权；较长输入按本文件路径完整读取。'

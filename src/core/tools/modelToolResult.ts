@@ -6,7 +6,7 @@ import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
-import type { ViewCheckReceipt } from './ViewActionTools'
+import { viewCheckTargets, type ViewCheckReceipt } from './ViewActionTools'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -137,10 +137,7 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
       const unmatched = last?.result.kind === 'error' && last.result.code.startsWith('view-check-target-')
         || last?.expectation && last.expectation.status !== 'matched'
       const elements = record(_full) && Array.isArray(_full.elements) ? _full.elements : data.elements
-      const availableTargets = unmatched && Array.isArray(elements) ? elements.filter(e => e.label)
-        .sort((a, b) => Number(!!(b.editable || b.role || b.tag === 'button' || b.tag === 'a'))
-          - Number(!!(a.editable || a.role || a.tag === 'button' || a.tag === 'a')))
-        .slice(0, 24).map(({ label, role, tag }) => ({ label: label.slice(0, 300), role: role || tag })) : undefined
+      const availableTargets = unmatched && Array.isArray(elements) ? viewCheckTargets(elements) : undefined
       return { ...result, data: { ...data, ...(availableTargets && { availableTargets }), check: {
         ...facts,
         ...(initialIssues && { initial: initialIssues }),
@@ -265,7 +262,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
       status: batch.status, observationStep: batch.observationStep, stepCount: batch.stepCount,
       steps: batch.steps.map(({ index, tool, code, expectation, diagnostics, errors, observationIssues, quickFacts }) => ({
-        index, tool, code, ...(expectation && { expectation: { status: expectation.status } }),
+        index, tool, code, ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
         ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
       })),
     } : batch

@@ -1,4 +1,5 @@
 import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
+import { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
 import { AcpHtmlEntry } from '../external/acp/AcpHtmlEntry'
 import { receiveAcpImage } from '../external/acp/AcpImageResult'
@@ -125,6 +126,7 @@ function mappedContentOutput(input: ExecutionSendInput, documents: ExecutionDocu
 /** Main owns spaces, task freezes and runs. Mounting a view only reads/subscribes. */
 export class ExecutionDesktopService {
   readonly conversations: ConversationStore
+  readonly workflowLibrary: WorkflowLibraryStore
   readonly engine: ExecutionEngine
   readonly runs: ExecutionRunStore
   readonly events: ExecutionEventStore
@@ -156,6 +158,7 @@ export class ExecutionDesktopService {
   private readonly recoveryIssues = new Map<string, string>()
   constructor(private readonly options: ExecutionDesktopServiceOptions) {
     this.conversations = new ConversationStore({ directory: path.join(options.directory, 'conversations') })
+    this.workflowLibrary = new WorkflowLibraryStore(options.directory)
     this.runs = new ExecutionRunStore(path.join(options.directory, 'runs'))
     this.events = new ExecutionEventStore({ directory: path.join(options.directory, 'events') })
     this.delegationProjection = new ExecutionDelegationProjection({ readRun: runId => this.engine.read(runId),
@@ -205,6 +208,7 @@ export class ExecutionDesktopService {
       provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      workflowLibrary: this.workflowLibrary,
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
       viewingConversation: id => [...this.timelineViews.values()].some(views => [...views.values()].some(view => view.conversationId === id)),
       receiveWrittenHtml: async (root, paths, runId, active) => {
@@ -962,7 +966,8 @@ export class ExecutionDesktopService {
         ...(input.fileContext ? { fileContext: structuredClone(input.fileContext) } : {}),
         ...(input.webAuthorization ? { webAuthorization: structuredClone(input.webAuthorization) } : {}),
         ...(visionSelection ? { visionSelection } : {}), ...(visionUnavailableReason ? { visionUnavailableReason } : {}),
-        permission, ...(studioProposal ? { studioProposal: true as const } : { workspaceRoot: space.rootPath, boundReadPaths: [...new Set(boundReadPaths)] }),
+        permission, ...(studioProposal ? { studioProposal: true as const } : { workspaceRoot: space.rootPath, workspaceId: space.workspaceId,
+          boundReadPaths: [...new Set(boundReadPaths)] }),
         ...(input.disclosedSettings ? { disclosedSettings: input.disclosedSettings } : {}),
         selectionSource: { role: selection.role as 'conversation' | 'vision', reason: selectionReason, profileRevision: selection.profileRevision },
         inputContext: { id: `${input.submissionId}:input`, capturedAt: now, instruction, attachments,
@@ -1547,6 +1552,13 @@ export class ExecutionDesktopService {
           catch (error) { throw refused(error instanceof Error ? error.message : '原生 Agent 消息未发送') }
         }
         case 'workspace': return await this.serial('workspace', () => this.workspace(input.root))
+        case 'workflow-library': {
+          const { workspaceId, request } = input
+          if (!await this.conversations.readWorkspace(workspaceId)) throw refused('工作空间不存在')
+          if (request.action === 'list') return await this.workflowLibrary.list(workspaceId)
+          if (request.action === 'remove') return await this.workflowLibrary.remove(workspaceId, request.previous)
+          return await this.workflowLibrary.save(workspaceId, request.draft, request.previous)
+        }
         case 'conversations': return listed(await this.conversations.listConversations(input.workspaceId))
         case 'create-conversation': return await this.conversations.createConversation({ ...input,
           ...(input.home ? { home: await this.validateHome(input.workspaceId, input.home) } : {}),

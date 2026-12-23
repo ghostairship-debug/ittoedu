@@ -13,6 +13,7 @@ import './GlxDeliveryDialog.css'
 type Receipt = GlxDeliveryReceipt & { copy?: IndependentCopyReceipt }
 interface Props {
   open?: boolean
+  offlineOnly?: boolean
   project?: ProjectData
   dirty?: boolean
   onLocate?(pageId: string, blockId?: string): void
@@ -40,7 +41,7 @@ const choices = [
   { type: 'original', title: '单个原件', icon: FileDown, action: '导出原件' },
 ] as const
 
-export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver, onEmbedOffice,
+export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver, onEmbedOffice,
   pageId, selectedPages, sourcePath: activePath, trail, onRoute, onTry, documentId, epoch, revision, workspaceDirectory: directory }: Props) {
   const sources = open ? files.filter(isSourcePath) : []
   const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy' | 'embed'>('reader')
@@ -82,7 +83,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
       return
     }
     const previous = document.activeElement
-    form.current?.querySelector<HTMLInputElement>('input[name=deliveryType]:checked')?.focus()
+    form.current?.querySelector<HTMLInputElement>('input[type=radio]:checked')?.focus()
     return () => {
       if (previous instanceof HTMLElement && previous.isConnected && document.activeElement === document.body)
         previous.focus({ preventScroll: true })
@@ -213,7 +214,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
     <form ref={form} className="modal glx-delivery" role="dialog" aria-modal="true" aria-labelledby="glx-delivery-title"
       aria-busy={pending} onSubmit={submit} onKeyDown={handleKeys} onChange={() => setError('')}>
       <header>
-        <h2 className="modal__title" id="glx-delivery-title">交付中心</h2>
+        <h2 className="modal__title" id="glx-delivery-title">{offlineOnly ? '导出离线网页 · ' + draft?.manifest.title : '交付中心'}</h2>
         <button className="icon-button" type="button" aria-label="关闭交付中心" disabled={pending} onClick={onClose}><X size={17} /></button>
       </header>
       {result && 'embedded' in result ? <div className="glx-delivery__receipt" role="status">
@@ -227,14 +228,14 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
         {result.warnings?.map((message, i) => <p key={i}>{message}</p>)}
       </div> : <fieldset disabled={pending} aria-label="交付设置">
         {pdfPreview ? <GlxPrintPreview preview={pdfPreview} onBack={() => setPdfPreview(undefined)} /> : <>
-        <div className="glx-delivery__types" role="radiogroup" aria-label="交付内容">
+        {!offlineOnly && <div className="glx-delivery__types" role="radiogroup" aria-label="交付内容">
           {choices.map(({ type, title, icon: Icon }) => <label key={type}>
             <input type="radio" name="deliveryType" checked={type === 'project' ? project : mode === type}
               onChange={() => { clearPasswords(); setMode(type) }} />
             <Icon size={17} aria-hidden />{title}
             {draft && type === 'reader' && <span aria-hidden="true">/ PDF</span>}
           </label>)}
-        </div>
+        </div>}
         {draft && <div className="glx-delivery__scope">
           <strong>当前稿{dirty ? ' · 含未保存修改' : ''}</strong>
           <span>{mode === 'original' ? '仅取出所选原件'
@@ -244,7 +245,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
             : '全作 ' + draft.deck.pages.length + ' 页 · 入口「' + entryPage(draft).title + '」'}</span>
         </div>}
         {mode === 'reader' && <>
-          {draft && <>
+          {draft && !offlineOnly && <>
             <div className="glx-delivery__options" role="radiogroup" aria-label="交付格式">
               <label><input type="radio" name="format" checked={!print} onChange={() => setPaperMode(false)} />离线网页</label>
               <label><input type="radio" name="format" checked={print} onChange={() => setPaperMode(true)} />打印 / PDF</label>

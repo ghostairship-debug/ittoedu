@@ -125,7 +125,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [rail, setRail] = useState(true)
   const [inspector, setInspector] = useState(() => window.innerWidth >= 1080)
   const [panelWidth, resizePanel] = useState(268)
-  const [dialog, setDialog] = useState<'deliver' | 'bindings' | 'materials' | 'external' | 'transfer'>()
+  const [dialog, setDialog] = useState<'deliver' | 'offline' | 'bindings' | 'materials' | 'external' | 'transfer'>()
   const [initialTransfer, setInitialTransfer] = useState<GlxClipboardSource>()
   const flowEditor = useRef<{flush(): Promise<boolean>}>(null)
   const svgEditor = useRef<{flush(): Promise<boolean>}>(null)
@@ -275,6 +275,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }, [drain])
   useImperativeHandle(ref, () => ({
     openGlxSearch,
+    openGlxOffline: () => setDialog('offline'),
     insertGlx,
     applyGlxLayout: (preset: 'standard' | 'content' | 'developer') => {
       setRail(preset === 'standard')
@@ -905,6 +906,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         if (latest.current?.snapshot.revision !== scope.baseRevision) throw new Error('工程已更新，请从历史中核对要撤销的修改。')
         await history('undo', true)
       }} />}
+    {dialog === 'offline' && <GlxDeliveryDialog offlineOnly project={project} files={[]} protectedByPassword={false}
+      dirty={snapshot.dirty} onClose={() => setDialog(undefined)}
+      deliver={request => glx({ type: 'deliver', ...scope, request })} />}
     <GlxDeliveryDialog selectedPages={map?.pages ?? selectedPages} sourcePath={focus?.path ?? host.path} key={'delivery:' + documentId + ':' + snapshot.epoch} open={dialog === 'deliver'} project={project}
       pageId={pageId} trail={trial.trail} onRoute={locateRoute} onTry={tryFrom}
       onEmbedOffice={async input => { receive(await track(glx({ type: 'embed-office-links', ...scope, ...input }))) }}

@@ -2,12 +2,14 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { createPortal } from 'react-dom'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioToolbar } from './StudioToolbar'
-import { PanelRight, Copy, Download, FilePlus2, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { PanelRight, Copy, Download, FilePlus2, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X, Library, Scan, BookmarkPlus } from 'lucide-react'
 import { acceptsStudioInput, compileStudioPlan, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
-  studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+  studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, studioSinglePass,
+  type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
-import { arrange, collectionSchema, connect, makeNode, readBoard, removeNode, researchPlan, template, type Board, type StudioCollection } from './board'
+import { arrange, collectionSchema, connect, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeNode, researchPlan, template, type Board, type StudioCollection } from './board'
+import { WorkflowShelf } from './WorkflowShelf'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
 import { StudioObjectAi } from './StudioObjectAi'
 import { sections, type StudioSection } from './studioSections'
@@ -33,6 +35,7 @@ interface Props {
   onSectionChange?(section: StudioSection): void
   readOnly?: boolean
   runningPlan?: StudioPlan
+  usage?: ReactNode
 }
 function restore(key: string) {
   try {
@@ -62,6 +65,13 @@ export default function WorkflowStudio(props: Props) {
   const board = data.items.find(entry => entry.id === data.active)!.board
   const { plan } = board
   const [id, setId] = useState(plan.nodes[0].id)
+  const [selected, setSelected] = useState<string[]>([])
+  const selection = selected.filter(value => plan.nodes.some(n => n.id === value))
+  const [lasso, setLasso] = useState(false)
+  const pick = (ids: string[]) => {
+    setSelected(ids); setLasso(false); setMenu(false)
+    if (ids.length) setId(ids[0])
+  }
   const node = plan.nodes.find(n => n.id === id) ?? plan.nodes[0]
   const taskLabel = node.kind === 'webpage' ? '公开网址' : isStudioSource(node.kind) ? '检索词' : '任务内容'
   const history = useRef<{ past: Board[]; future: Board[]; field?: string }>({ past: [], future: [] })
@@ -71,7 +81,7 @@ export default function WorkflowStudio(props: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
   const [batch, setBatch] = useState('')
-  const [confirmation, setConfirmation] = useState<'delete' | 'batch' | 'review' | null>(null)
+  const [confirmation, setConfirmation] = useState<'delete' | 'batch' | 'review' | 'library' | 'save' | null>(null)
   const deleting = confirmation === 'delete', review = confirmation === 'review'
   const cancel = () => { if (confirmation === 'batch') setBatch(''); setConfirmation(null) }
   const [menu, setMenu] = useState(false)
@@ -123,13 +133,14 @@ export default function WorkflowStudio(props: Props) {
     const stack = history.current
     if (!field || field !== stack.field) stack.past = [...stack.past.slice(-59), board]
     stack.field = field; stack.future = []
-    put(next)
+    put(forgetEditedOrigins(board, next))
   }
   const undo = (redo: boolean) => {
     const stack = history.current, value = (redo ? stack.future : stack.past).pop()
     if (value) { (redo ? stack.past : stack.future).push(board); stack.field = undefined; put(value) }
   }
   const resetEditor = (next: Board) => {
+    pick([])
     setId(next.plan.nodes[0].id)
     history.current = { past: [], future: [] }
     setError(''); cancel(); setMenu(false); setIncludeDraft(false)
@@ -162,7 +173,7 @@ export default function WorkflowStudio(props: Props) {
     }
     positions[next.id] = { x, y }
     change({ ...board, plan: { ...plan, nodes }, positions })
-    setId(next.id); setMenu(false); resetView(v => v + 1)
+    pick([]); setId(next.id); resetView(v => v + 1)
   }
   const exportFile = async () => {
     try {
@@ -203,6 +214,7 @@ export default function WorkflowStudio(props: Props) {
     <label>流程名称<input maxLength={120} value={plan.name} onChange={e => change({ ...board, plan: { ...plan, name: e.target.value } }, 'name')}/></label>
     <label>共同要求<textarea rows={3} value={plan.brief} maxLength={16000} placeholder="给所有创作节点的背景和目标"
       onChange={e => change({ ...board, plan: { ...plan, brief: e.target.value } }, 'brief')}/></label>
+    {state && props.usage && <small role="status">{props.usage}</small>}
     <hr/>
     <div className="studio-row"><strong>节点 {plan.nodes.indexOf(node) + 1}</strong>
       <StudioObjectAi tool="board" scope={`workflow:${props.workspaceId}:${data.active}`} label="工作流节点" disabled={modal}
@@ -220,11 +232,28 @@ export default function WorkflowStudio(props: Props) {
           updateNode({ label, task })
         }}/>
       <button title="删除节点" disabled={plan.nodes.length === 1} onClick={() => change(removeNode(board, node.id))}><Trash2 size={15}/></button></div>
-    <label>节点类型<select value={node.kind} onChange={e => updateNode({ kind: e.target.value as StudioNode['kind'] })}>
+    <label>节点类型<select value={node.kind} onChange={e => {
+      const kind = e.target.value as StudioNode['kind']
+      updateNode({ kind, singlePass: kind === 'html' || kind === 'worker' ? true : undefined,
+        deliver: undefined, ...(isStudioSource(kind) && { context: undefined }) })
+    }}>
       {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
+    {(node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
+      disabled={!studioSinglePass({ ...node, singlePass: true }, plan.nodes)}
+      value={studioSinglePass(node, plan.nodes) ? 'direct' : 'agent'}
+      onChange={e => updateNode({ singlePass: e.target.value === 'direct' ? true : undefined })}>
+      <option value="direct">直接生成</option><option value="agent">自主使用工具</option>
+    </select>{node.singlePass && !studioSinglePass(node, plan.nodes) && <small>需要工具读取上游文件或图片。</small>}</label>}
+    {isStudioFile(node.kind) && <label>默认交付<select value={node.deliver === undefined ? '' : String(node.deliver)}
+      onChange={e => updateNode({ deliver: e.target.value ? e.target.value === 'true' : undefined })}>
+      <option value="">无下游时交付</option><option value="true">交付文件</option><option value="false">仅作候选</option>
+    </select></label>}
     <label>节点名称<input value={node.label} maxLength={100} onChange={e => updateNode({ label: e.target.value }, 'label')}/></label>
     <label>{taskLabel}
       <textarea rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
+    {node.context !== undefined && <label>片段要求<textarea rows={3} maxLength={16000} value={node.context}
+      onChange={e => updateNode({ context: e.target.value }, 'context')}/></label>}
+    {node.origin && <small>引用自流程库 · 第 {node.origin.revision} 版</small>}
     {node.kind === 'webpage' && <small>输入完整的 HTTP 或 HTTPS 公开网址，不使用浏览器登录状态。</small>}
     {node.kind === 'files' && <small>下游接收文件路径等检索信息，不会自动取得文件内容。</small>}
     {node.kind === 'image' && <small>每张上游图片的首个结果会作为参考图。无上游时生成新图。</small>}
@@ -248,6 +277,7 @@ export default function WorkflowStudio(props: Props) {
         event.preventDefault()
         if (modal) cancel()
         else if (menu) setMenu(false)
+        else if (lasso || selection.length) pick([])
         else if (!props.openSections) props.onClose()
         return
       }
@@ -281,6 +311,14 @@ export default function WorkflowStudio(props: Props) {
           <option value="app">轻应用开发与复核</option><option value="report">调研、报告与演示</option>
           <option value="visual">多图变体</option><option value="data">数据分析</option>
         </select> },
+          ...(surface?.offlineDelivery ? [{ id: 'offline', priority: 2, content: <button type="button"
+            aria-label="导出离线网页" onClick={surface.offlineDelivery.open}><Download size={16}/>
+            <span title={'将「' + surface.offlineDelivery.name + '」当前稿导出为离线网页，无需模型'}>导出离线网页</span></button> }] : []),
+          { id: 'workflow-shelf', priority: 3, content: <>
+            <button type="button" onClick={() => { setMenu(false); setConfirmation('library') }}><Library size={15}/>流程库</button>
+            <button title={selection.length ? '将选中节点存入流程库' : '将整张画布存入流程库'}
+              onClick={() => { setMenu(false); setConfirmation('save') }}><BookmarkPlus size={16}/></button>
+          </> },
           { id: 'files', priority: 1, content: <>
             <button title="复制流程" onClick={() => create({ ...board, plan: { ...plan, name: (plan.name.slice(0, 115) + ' 副本') } })}><Copy size={16}/></button>
             <button title="导入工作流" onClick={() => file.current?.click()}><Upload size={16}/></button>
@@ -302,19 +340,36 @@ export default function WorkflowStudio(props: Props) {
         <div className="studio-tools">
           <button aria-expanded={menu} onClick={() => setMenu(!menu)}><Plus size={16}/>添加节点</button>
           <button onClick={() => { setConfirmation('batch'); setMenu(false) }}><ListPlus size={16}/>批量调研</button>
+          <button aria-label="框选" aria-pressed={lasso} title="框选节点 · 按住 Shift 拖动空白处或点选多个节点"
+            onClick={() => { setMenu(false); setLasso(!lasso) }}><Scan size={16}/></button>
+          {selection.length > 0 && <button onClick={() => setConfirmation('save')}>存为片段 · {selection.length}</button>}
           {menu && <div className="studio-palette">{studioKinds.map(kind => {
             const Icon = kindIcon[kind]
             return <button key={kind} onClick={() => add(kind)}><Icon size={15}/>{studioLabels[kind]}</button>
           })}</div>}
         </div>
-        <StudioCanvas key={data.active + viewportKey} board={board} selected={node.id} onSelect={value => { setId(value); setMenu(false) }}
+        <StudioCanvas key={data.active + viewportKey} board={board} selected={node.id}
+          lasso={lasso} selection={selection} onSelection={pick} onSelect={value => { pick([]); setId(value) }}
           onChange={change} onError={setError} workflow={state}/>
         {surface?.boardInspectorHost ? createPortal(inspector, surface.boardInspectorHost) : inspector}
       </div>
       {(storageError || initial.blocked) && <div role="alert" className="studio-error">{storageError || '无法读取本地画布，请导出备份'}</div>}
       {modal && <div className="studio-overlay">
-        <section ref={reviewPanel} role="dialog" aria-label={deleting ? '删除流程' : review ? '运行流程' : '批量调研'} tabIndex={-1} className="studio-review">
-          {deleting ? <><h3>删除“{plan.name}”？</h3><p>删除本地流程后无法恢复。已执行的任务和交付文件会保留。</p>
+        <section ref={reviewPanel} role="dialog" aria-label={deleting ? '删除流程' : review ? '运行流程' : confirmation === 'batch' ? '批量调研' : '流程库'} tabIndex={-1} className="studio-review">
+          {confirmation === 'library' || confirmation === 'save' ? <WorkflowShelf key={confirmation} workspaceId={props.workspaceId}
+            save={confirmation === 'save'} plan={plan} selection={selection} close={cancel} onNew={plan => create(makeBoard(plan))}
+            onInsert={merged => {
+              const added = merged.nodes.filter(n => !plan.nodes.some(old => old.id === n.id))
+              const replacement = !merged.nodes.some(n => n === plan.nodes[0] || n.id === plan.nodes[0].id)
+              const positions = arrange(added.map(n => ({ ...n, needs: n.needs.filter(id => added.some(a => a.id === id)) })))
+              if (!replacement) {
+                const offset = Math.max(...Object.values(board.positions).map(p => p.x)) + 260
+                for (const p of Object.values(positions)) p.x += offset
+              }
+              change(readBoard({ ...board, plan: merged, positions: replacement ? positions : { ...board.positions, ...positions } }))
+              pick(added.map(n => n.id)); resetView(v => v + 1); cancel()
+            }}/> :
+          deleting ? <><h3>删除“{plan.name}”？</h3><p>删除本地流程后无法恢复。已执行的任务和交付文件会保留。</p>
             <div><button onClick={cancel}>取消</button><button onClick={() => {
               const items = data.items.filter(item => item.id !== data.active)
               switchTo(items[0].id, items)

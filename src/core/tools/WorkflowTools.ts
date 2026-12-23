@@ -31,7 +31,7 @@ export const workflowDefinitionSchema = z.object({
   name: nonempty,
   nodes: z.array(z.discriminatedUnion('kind', [
     z.object({ ...nodeFields, kind: z.literal('agent'), task: nonempty }).strict(),
-    z.object({ ...nodeFields, kind: z.literal('worker'), ...workerFields }).strict(),
+    z.object({ ...nodeFields, kind: z.literal('worker'), ...workerFields, singlePass: z.literal(true).optional() }).strict(),
     z.object({ ...nodeFields, kind: z.literal('tool'), call: z.object({
       name: nonempty,
       input: jsonValue.describe('正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:"阶段id",path:["字段"]}}，软件解析并传递。'),

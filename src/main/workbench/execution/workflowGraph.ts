@@ -88,10 +88,13 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass'])
     identity(node.id, 'node.id')
     if (own(node, 'label')) string(node.label, 'node.label')
     if (own(node, 'product') && node.kind !== 'worker') fail('Only a worker can declare a product contract')
+    if (own(node, 'singlePass') && (node.kind !== 'worker' || node.singlePass !== true || node.executor
+      || !isObject(node.delegation) || node.delegation.delivery !== 'text'))
+      fail('singlePass requires a native text worker')
     if (byId.has(node.id)) fail(`duplicate node ${node.id}`)
     if (own(node, 'needs') && (!Array.isArray(node.needs) || node.needs.some(id => typeof id !== 'string' || !id.trim()))) fail(`${node.id}.needs must be node IDs`)
     const needs = (node.needs ?? []) as string[]

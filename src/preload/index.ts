@@ -227,6 +227,13 @@ const desktopAPI = Object.freeze<DesktopAPI>({
       return () => ipcRenderer.removeListener(IPC_CHANNELS.imageResultsChanged, receive)
     },
   },
+  workflowLibrary: {
+    list: workspaceId => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId, request: { action: 'list' } }),
+    save: (workspaceId, draft, previous) => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId,
+      request: { action: 'save', draft, previous: previous && { id: previous.id, revision: previous.revision, updatedAt: previous.updatedAt } } }),
+    remove: (workspaceId, { id, revision, updatedAt }) => invoke(IPC_CHANNELS.execution, { type: 'workflow-library', workspaceId,
+      request: { action: 'remove', previous: { id, revision, updatedAt } } }),
+  },
   execution: {
     acp: request => invoke(IPC_CHANNELS.execution, { type: 'acp', request }),
     sendAcp: input => invoke(IPC_CHANNELS.execution, { type: 'acp-send', ...input }),

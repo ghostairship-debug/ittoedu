@@ -52,6 +52,7 @@ import { isExecutionInputError } from '../../shared/workbench/executionInputMess
 import './executionAssistant.css'
 import { bodyStreamingLabel, bodyStreamingRecord, configuredBodyStreamingAlternatives } from '../../shared/workbench/bodyStreaming'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import { StudioRunUsage } from './StudioRunUsage'
 import type { StudioSection } from './studio/WorkflowStudio'
 import { useWorkbenchSessionDock } from './WorkbenchSessionPortal'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -2008,6 +2009,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
           : busy || pendingAcp || attachmentBusy || api.acp && !acpState ? '正在同步会话，请稍后再运行。' : undefined}
         readOnly={permission === 'read-only'} runningPlan={run ? submissions.find(item => item.runId === run.runId)?.studioPlan : undefined}
+        usage={run?.workflow && run.input.conversationId === active?.conversationId && !['queued', 'running', 'stopping'].includes(run.status)
+          ? <StudioRunUsage key={run.runId} run={run} api={api} /> : undefined}
         draft={draft} workflow={run?.workflow} onClose={closeStudio} onSectionChange={openStudio} conversationId={active?.conversationId}
         onRun={plan => {
           if (!active || activeRef.current?.conversationId !== active.conversationId || draft !== draftRef.current || submittingRef.current) return

@@ -33,7 +33,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
@@ -298,7 +298,7 @@ it.each(['inline', 'module', 'review', 'concurrent', 'conflict'])('keeps a GLX f
   const { documentId, epoch, revision } = await glxDraft(documents, '小队', html, files)
   const run = await send('按每人九元计费，其他不动。', {
     permission: mode === 'review' ? 'read-only' : 'workspace',
-    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+    documents: [{ documentId, epoch, revision, glxSelection: { pageId: 'start', blockIds: [] }, writable: [{ kind: 'document' }] }],
   })
   expect(requests).toHaveLength(edits ? 2 : 1)
   expect(JSON.stringify(requests[0].messages)).toContain(base)
@@ -1409,6 +1409,10 @@ function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'e
 }
 
 const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
+function pageEvidence(request: RequestBody) {
+  expect(request.messages.some(m => m.role === 'assistant' || m.role === 'tool')).toBe(false)
+  return JSON.parse(String(request.messages.find(m => m.role === 'user' && String(m.content).includes('"savedPage"'))?.content))
+}
 
 it('retains completed html.create fields but never adopts partial interaction steps', () => {
   const page = { illustration: '海岸灯塔', content: '<body>\n<img src="cw-result:artwork">', path: '灯塔.html' }
@@ -1469,7 +1473,7 @@ it('executes authored steps and returns native mapping and both viewports before
   expect(requests[0].tools?.map(t => t.function.name)).toEqual(['html.create', 'tools.load'].map(modelToolWireName))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
-  const review = JSON.parse(String(requests[1].messages.find(m => m.role === 'tool')?.content))
+  const review = pageEvidence(requests[1])
   expect(review.data).toMatchObject({ desktop: { viewport: { width: 1280 } }, mobile: { viewport: { width: 390 } },
     editing: { scope: 'source-sample', directEdit: 'untested' }, interaction: { status: 'passed' } })
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
@@ -1489,9 +1493,46 @@ it('offers observed labels when an authored step cannot find its target without 
     steps: [{ action: 'click', target: { label: '计数一' }, expect: { text: '1' } }] } }, '检查目标未找到。'])
   previewPage(documents)
   await send('创建计数网页 index.html。')
-  const review = JSON.parse(String(requests[1].messages.find(m => m.role === 'tool')?.content))
+  const review = pageEvidence(requests[1])
   expect(review.data).toMatchObject({ interaction: { steps: [{ code: 'view-check-target-missing' }] },
     availableTargets: [{ label: '计数', role: 'button' }] })
+})
+
+it('expands general tools without replaying the draft or losing the current save and review', async () => {
+  const marker = 'draft-only-'.repeat(1200)
+  const { send, documents, workspace, requests } = await fixture([
+    { ...submitPage, input: { ...submitPage.input, content: finishPage.input.content.replace('<body>', '<body><!--' + marker + '-->') } },
+    { name: 'tools.load', input: {} },
+    { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } }, '已修正。'])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('制作计数器，实测后修正颜色。')
+  expect(pageEvidence(requests[1]).data.interaction.status).toBe('passed')
+  expect(JSON.stringify(requests.slice(1))).not.toContain('draft-only-')
+  expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+  expect(run.tools.filter(t => t.call.name === 'view.check')).toHaveLength(2)
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toContain('color:navy')
+})
+
+it('keeps a draft unsaved when a new instruction arrives after the author expanded tools', async () => {
+  const { send, documents, service, workspace } = await fixture([submitPage, { name: 'tools.load', input: {} }, '继续',
+    { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:red">' } }, '仅留在当前稿。'],
+    'supported', async turn => {
+      if (turn === 3) await service.engine.steer(wait.mock.calls[0][0], randomUUID(), '只留草稿，先别保存。')
+    })
+  const wait = vi.spyOn(service.engine, 'wait')
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('编写并调整颜色。')
+  expect(run.tools.some(t => t.call.name === 'file.save')).toBe(false)
+  expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: expect.stringContaining('color:red') } }])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
+it('preserves the observed target handle without adding a conflicting page path', async () => {
+  const { send, documents } = await fixture([submitPage,
+    { name: 'view.check', input: { steps: [{ action: 'click', target: { handle: 'counter' } }] } }, '完成'])
+  previewPage(documents)
+  const run = await send('制作计数器并复测按钮。')
+  expect(run.tools.findLast(t => t.call.name === 'view.check')?.call.input).not.toHaveProperty('path')
 })
 
 it('checks an author repair without regenerating the original page', async () => {

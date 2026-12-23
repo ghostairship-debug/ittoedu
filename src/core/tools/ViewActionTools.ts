@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ActionReceiptFacts, ObservationResult, ObservationViewport } from '../../shared/workbench/toolPorts'
 import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema } from '../../shared/workbench/viewObservation'
@@ -6,24 +7,32 @@ import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow
 
 const handle = z.string().min(1).max(256)
 const label = z.string().trim().min(1).max(300)
-const namedElement = z.object({ label, role: z.string().trim().min(1).max(80).optional() })
-const stepTarget = z.union([z.object({ handle }).strict(), namedElement.strict()])
-const expectation = z.union([
-  z.object({ text: label }).strict(),
-  namedElement.extend({ value: z.string().max(8192).optional() }).strict(),
-  z.object({ locationId: label, stateId: label.nullable().optional() }).strict(),
-])
-const stepFields = { target: stepTarget, expect: expectation.optional() }
+const namedElement = z.strictObject({ label, role: z.string().trim().min(1).max(80).optional() })
+const value = z.string().max(8192)
+const pageExpectations = [z.strictObject({ text: label }), namedElement.extend({ value: value.optional() })] as const
+function steps<T extends z.ZodType, E extends z.ZodType>(target: T, expectation: E) {
+  const fields = { target, expect: expectation.optional() }
+  return z.array(z.union([
+    z.strictObject({ action: z.literal('click'), ...fields }),
+    z.strictObject({ action: z.literal('input'), ...fields, value }),
+  ])).min(1).max(MAX_VIEW_CHECK_STEPS)
+}
+// These are nested properties, so each schema must be self-contained.
+function wireSteps(schema: z.ZodType) {
+  const { $schema, ...items } = z.toJSONSchema(schema, { io: 'input' })
+  return items as ModelJsonObject
+}
+// A newly authored page has no previous handle or GLX navigation identity.
+export const pageCheckSteps = wireSteps(steps(namedElement, z.union(pageExpectations)))
 const detail = z.literal('state').optional()
 const checkFields = {
   detail,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
-  steps: z.array(z.discriminatedUnion('action', [
-    z.object({ action: z.literal('click'), ...stepFields }).strict(),
-    z.object({ action: z.literal('input'), ...stepFields, value: z.string().max(8192) }).strict(),
-  ])).min(1).max(MAX_VIEW_CHECK_STEPS),
+  steps: steps(z.union([z.strictObject({ handle }), namedElement]),
+    z.union([...pageExpectations, z.strictObject({ locationId: label, stateId: label.nullable().optional() })])),
 }
+export const viewCheckSteps = wireSteps(checkFields.steps)
 export const viewCheckInputSchema = z.union([
   z.object({ ...checkFields, target: handle }).strict(),
   z.object({ ...checkFields, project: z.string().min(1).max(1000).optional(), path: z.string().min(1).max(500) }).strict(),
@@ -68,7 +77,7 @@ export interface ViewCheckStepResult {
   before?: CheckIdentity
   viewport?: ObservationViewport
   target?: { label: string; role?: string }
-  expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null; reason?: 'already-matched' | 'missing-before' }
+  expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null; reason?: 'already-matched' | 'missing-before' | 'text-not-observed' }
 }
 export interface ViewCheckReceipt {
   status: 'passed' | 'failed' | 'unverified'
@@ -86,6 +95,23 @@ const observationData = (result?: ToolResult): CheckObservation | undefined =>
 const visibleElements = (observation?: CheckObservation) => observation?.fullObservation?.elements ?? observation?.elements ?? []
 const sameLabel = (element: ObservedElement, target: { label: string; role?: string }) =>
   normalized(element.label) === normalized(target.label) && (!target.role || (element.role || element.tag) === target.role)
+
+/** Suggest only names the next step can actually resolve. Repeated labels
+ * need a handle, and cutting a label to fit would describe another target. */
+export function viewCheckTargets(elements: readonly ObservedElement[]) {
+  const unique = new Map<string, ObservedElement | null>()
+  for (const element of elements) {
+    if (!element.label) continue
+    const key = JSON.stringify([normalized(element.label), element.role || element.tag])
+    unique.set(key, unique.has(key) ? null : element)
+  }
+  const rank = (e: ObservedElement) => Number(!!(e.editable || e.role || e.tag === 'button' || e.tag === 'a'))
+  return [...unique.values()].filter(e => e !== null).sort((a, b) => rank(b) - rank(a)).slice(0, 24)
+    .flatMap(e => {
+      const target = namedElement.safeParse({ label: e.label, role: e.role || e.tag })
+      return target.success ? [target.data] : []
+    })
+}
 const incompleteFrameCoverage = (observation: CheckObservation) =>
   observation.observationScope?.frames?.some(frame => frame.status === 'unavailable' || frame.truncatedElements > 0) ?? false
 
@@ -100,7 +126,7 @@ function checkExpected(expect: Expectation, observation: CheckObservation): NonN
   if ('text' in expect) {
     if (elements.some(element => normalized(element.text) === normalized(expect.text))) return { status: 'matched' }
     // Canvas, images and text without an indexed owner can still present the word.
-    return { status: 'unverified' }
+    return { status: 'unverified', reason: 'text-not-observed' }
   }
   const matches = elements.filter(element => sameLabel(element, expect))
   if (matches.length > 1 || !matches.length && incompleteFrameCoverage(observation)) return { status: 'unverified' }

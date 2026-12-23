@@ -22,6 +22,7 @@ type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTar
 // Only tab lifecycle and the last committed view are shared between text and GLX.
 export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
   openGlxSearch?(commands?: Array<{ label: string; run(query?: string): void }>): void
+  openGlxOffline?(): void
   applyGlxLayout?(preset: 'standard' | 'content' | 'developer'): void
   insertGlx?(source: () => Promise<GlxImportSource | undefined>): Promise<void>
   glxOriginal?(): string | undefined

@@ -1,6 +1,7 @@
 import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../shared/workbench/tools'
 import { MAX_VIEW_CHECK_STEPS } from '../../shared/workbench/viewObservation'
+import { viewCheckSteps } from './ViewActionTools'
 
 // Connection contract. Keep permissions, documents, history and capability data out of wire schemas.
 const text = { type: 'string' }, number = { type: 'integer' }, bool = { type: 'boolean' }
@@ -17,7 +18,6 @@ const read = { ...location, ...origin, ...page, view: choice('author', 'raw'), v
 const edit = { oldText: text, newText: text, range: fields({ from: number, to: number }, 'from', 'to') }
 const dimensions = { width: number, height: number }
 const preview = { ...location, viewport: fields(dimensions, 'width', 'height'), purpose: choice('required', 'diagnostic') }
-const label = { label: text, role: text }
 const job = { job: text, cancel: bool }
 export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
 export const textFileKinds = ['html', 'markdown', 'text'] as const
@@ -45,10 +45,8 @@ const definitions = [
   { name: 'view.observe', description: '观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。', inputSchema:
     fields({ ...preview, ...page, query: text, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
-  { name: 'view.check', description: `预览点击、输入，每次 1 至 ${MAX_VIEW_CHECK_STEPS} 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。`, inputSchema:
-    fields({ ...preview, detail: choice('state'), steps: { type: 'array', minItems: 1, maxItems: MAX_VIEW_CHECK_STEPS,
-      items: fields({ action: choice('click', 'input'), target: fields({ handle: text, ...label }),
-        value: text, expect: fields({ text, ...label, value: text, locationId: text, stateId: { type: ['string', 'null'] } }) }, 'action', 'target') } }, 'steps') },
+  { name: 'view.check', description: `预览点击、输入，每次 1 至 ${MAX_VIEW_CHECK_STEPS} 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。expect.text 只匹配完整文字。`, inputSchema:
+    fields({ ...preview, detail: choice('state'), steps: viewCheckSteps }, 'steps') },
   { name: 'compute.run', description: '在受管环境运行 Python 代码或脚本。sources 填工作区文件路径，不接受 target 句柄。工程内文件路径填 projectSources。用 job 和 cancel 停止原作业。', inputSchema:
     fields({ ...job, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,
       inputArgs: bool, outputNames: strings }) },

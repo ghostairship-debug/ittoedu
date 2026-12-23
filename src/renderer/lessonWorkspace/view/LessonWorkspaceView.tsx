@@ -99,7 +99,15 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     setStudioVisible(false)
     setExpanded(false)
   }, [state.workspace])
+  const canvas = tabs.tabs.find(tab => tab.id === tabs.activeTab && tab.glx)
   const surface: WorkbenchSurface = {
+    offlineDelivery: canvas?.documentId && window.desktopAPI?.glx ? { name: canvas.path || canvas.name, open: () => void actions.run(async () => {
+      const editor = tabs.activeDocumentTarget()?.getEditor()
+      if (!editor?.openGlxOffline || editor.session.documentId !== canvas.documentId) throw new Error('当前工程尚未就绪。')
+      const navigation = tabs.captureNavigationIdentity()
+      if (!await editor.session.drain()) throw new Error('请先处理当前工程中正在编辑的内容。')
+      if (navigation === tabs.captureNavigationIdentity()) editor.openGlxOffline()
+    }) } : undefined,
     composerRef, addMaterialsRef, fileSearch, openSearch: () => search.current?.(),
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
@@ -115,7 +123,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
   }
   const htmlTables = useTableLinks<ExcelTableSource>(tabs.tabs, state.workspace)
   const files = props.workspaceFiles
-  const glxActive = mode === 'document' && tabs.tabs.some(tab => tab.id === tabs.activeTab && tab.glx)
+  const glxActive = mode === 'document' && !!canvas
   const placeOriginal: WorkspaceMediaSource['placeOriginal'] = glxActive && files
     ? (workspaceId, entryId, embedded) => void actions.run(async () => {
       const editor = tabs.activeDocumentTarget()?.getEditor()

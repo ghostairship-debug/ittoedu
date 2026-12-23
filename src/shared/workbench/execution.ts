@@ -83,6 +83,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   permission?: ExecutionPermissionMode
   /** Canonical root of this space, including an app-managed space. */
   workspaceRoot?: string | null
+  /** The space that owns the conversation and its reusable workflows, frozen by Main. */
+  workspaceId?: string
   /** Exact files registered by Main from explicit current references/material selections; never a directory grant. */
   boundReadPaths?: readonly string[]
   /** Advisory location frozen from the conversation when Main accepted this task. */

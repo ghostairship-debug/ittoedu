@@ -1,4 +1,5 @@
 import { studioPlanSchema, type StudioPlan } from './studioPlan'
+import { workflowLibraryRequestSchema } from './workflowLibrary'
 import { executionFileContextSchema, type ExecutionFileContext } from './fileContext'
 import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult, type AcpSendInput, type AcpSnapshotEvent } from './acpDesktop'
 import { z } from 'zod'
@@ -119,6 +120,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('acp'), request: acpDesktopRequestSchema }).strict(),
   z.object({ type: z.literal('acp-send'), ...identity, ...taskCapabilitySelectionSchema.shape, submissionId: z.uuid(), expectedRevision: index, text: z.string().refine(value => value.trim().length > 0), documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema, fileContext: executionFileContextSchema.optional() }).strict(),
   z.object({ type: z.literal('workspace'), root: z.string().min(1).max(32767).nullable() }).strict(),
+  z.object({ type: z.literal('workflow-library'), workspaceId: id, request: workflowLibraryRequestSchema }).strict(),
   z.object({ type: z.literal('conversations'), workspaceId: id }).strict(),
   z.object({ type: z.literal('create-conversation'), workspaceId: id, title: z.string().optional(), home: conversationHomeSchema.optional(),
     element: z.object({ kind: z.literal('element'), documentId: id, label: z.string().min(1) }).strict().optional() }).strict(),

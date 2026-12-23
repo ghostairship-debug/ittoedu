@@ -21,6 +21,8 @@ export type WorkflowNode = WorkflowNodeBase & (
   | { kind: 'agent'; task: string }
   | { kind: 'tool'; call: ModelToolCall }
   | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
+      /** A native text candidate can be generated directly when all inputs fit the handoff. */
+      singlePass?: true;
       /** An explicit external executor retains its own session; omission uses the native child runner. */
       executor?: AcpWorkerExecutor;
       product?: WorkflowProductContract;

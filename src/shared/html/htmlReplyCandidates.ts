@@ -2,6 +2,29 @@ import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceT
 
 type Candidate = { source: string; title: string }
 
+function isHtml(source: string) {
+  let markup = false
+  for (const token of scanHtmlSource(source).tokens) {
+    if (token.kind === 'text' && source.slice(token.span.start, token.span.end).trim()) return markup
+    if (token.kind !== 'start-tag') continue
+    markup = true
+    if (!['html', 'head', 'body', 'title', 'meta'].includes(token.name!)
+      || token.attributes?.some(item => item.name === 'style' || item.name === 'onload')) return true
+  }
+  return false
+}
+
+/** Only for an explicit HTML output slot, never infer a write from a chat message. */
+export function pageSource(reply: string): string {
+  if (isHtml(reply)) return reply
+  const pages: string[] = []
+  for (const [, , language, body] of reply.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?\n([\s\S]*?)^ {0,3}\1[ \t]*\r?$/gm)) {
+    if (/^(?:html?)?$/i.test(language.trim()) && isHtml(body)) pages.push(body.replace(/\r?\n$/, ''))
+  }
+  if (pages.length !== 1) throw new Error(pages.length ? '回复包含多个网页，请指定要采用的网页。' : '回复中没有可采用的 HTML 网页。')
+  return pages[0]!
+}
+
 /** Cheap hint for a truncated chat bubble. A prefix cannot establish that the page is complete. */
 export function mayContainHtmlReply(text: string): boolean {
   return /<!doctype\s+html\b|<(?:html|head|title|meta|body|style|script|main|div|article|section|header|h[1-6]|p|form|button|canvas|iframe|table|svg)\b|^ {0,3}(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)

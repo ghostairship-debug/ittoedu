@@ -92,6 +92,10 @@ import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
+import { compileStudioPlan, isStudioInstruction } from '../../../shared/workbench/studioPlan'
+import { composeWorkflows } from '../../../shared/workbench/workflowComposition'
+import { runAgentGraph } from './agentGraph'
+import { libraryTool, studioDeliveryReport } from './studioExecution'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck } from '../../../core/tools/creationSceneLinks'
 import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTaskIdentity, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
@@ -110,7 +114,7 @@ import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedW
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
-import { createAndReviewPage, generalEntry, pageCreation, pageEntry, pageSubmission, type PageReview } from './htmlCreation'
+import { createAndReviewPage, generalEntry, pageCreation, pageEntry, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
@@ -133,6 +137,7 @@ interface EditProjectionPort {
   subscribe?(listener: (event: EditEvent) => void): () => void
 }
 export interface ExecutionEngineOptions {
+  workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
   checkProgramLayout?: ProgramLayoutCheck
   registry: DocumentRegistry
   gateway: DocumentToolGateway
@@ -262,6 +267,7 @@ interface ActiveRun {
   workspaceTools?: ModelToolDefinition[]
   pageMenu?: ModelToolDefinition[]
   pageReview?: PageReview
+  pageWindow?: PageReviewWindow
   professional?: Awaited<ReturnType<typeof createRunToolContext>>
   /** A continuation must read each current document before it may cause another side effect. */
   /** Unknown old side effects may be queried, never recreated under a fresh call ID. */
@@ -592,6 +598,11 @@ function bindToolDefaults(active: ActiveRun, call: ModelToolCall) {
     return
   }
   const defaultTarget = active.contentOutput?.targetHandle ?? (active.htmlBinding === 'draft' ? active.htmlTarget : undefined)
+  if (active.pageMenu && active.pageReview && ['file.grep', 'file.patch', 'view.check'].includes(call.name)) {
+    if (call.name === 'view.check' && 'steps' in call.input && Array.isArray(call.input.steps) && call.input.steps[0]?.target?.handle) return
+    call.input = { ...call.input, path: active.pageReview.path }
+    return
+  }
   if ((call.name === 'file.patch' || call.name === 'file.read') && defaultTarget)
     call.input = { ...call.input, target: defaultTarget }
   else if (call.name === 'file.read' && workspaceInput?.source && !record.steering?.length)
@@ -1530,7 +1541,26 @@ export class ExecutionEngine {
 
   private async executeWorkflow(active: ActiveRun, tool: ExecutionToolRecord): Promise<ToolResult> {
     if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
-    const input = workflowInputSchema.parse(tool.call.input), record = active.record
+    const record = active.record
+    if (active.ordinary) {
+      const { workspaceId, instruction } = record.input
+      if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
+        throw new Error('当前没有可启动的工作流。')
+      const items = await this.options.workflowLibrary.enabled(workspaceId)
+      const match = composeWorkflows(items, tool.call.input as Parameters<typeof composeWorkflows>[1], instruction)
+      if (match.status !== 'ready') return { kind: 'read', data: match }
+      const definition = compileStudioPlan(match.plan)
+      // Only expand registrations in the host. No catalog or graph goes on the wire.
+      active.professional ??= await createRunToolContext(this.options, record.runId, active.permission,
+        record.input, 'general', false, active.controller.signal)
+      await this.validateWorkflowCapabilities(active, definition)
+      if (active.stopped || record.workflow) throw new Error('任务已改变，未启动工作流。')
+      record.workflow = createWorkflow(definition)
+      record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
+      record.workflow.reviewedInput = { runId: record.runId, steeringCount: userSteeringCount(record, true) }
+      return { kind: 'read', data: { status: 'running', name: definition.name } }
+    }
+    const input = workflowInputSchema.parse(tool.call.input)
     if (input.action === 'describe') return { kind: 'read', data: {
       inputSchema: workflowAdvancedInputSchema, ...(record.workflow ? { definition: record.workflow.definition } : {}),
       notice: '这是按需展开的低层图合同；普通任务使用 plan 或 creation。图编辑不增加权限。',
@@ -2504,7 +2534,7 @@ export class ExecutionEngine {
     }
     return ids
   }
-  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean; frozenReview?: FrozenReviewGrant }): Promise<ExecutionRunRecord> {
+  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; singlePass?: string; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean; frozenReview?: FrozenReviewGrant }): Promise<ExecutionRunRecord> {
     options?.signal?.throwIfAborted()
     if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
     const frozen = structuredClone(input)
@@ -2576,7 +2606,8 @@ export class ExecutionEngine {
     if (desktop) await this.fitReferenceTexts(frozen, priorMessages, manuscript?.material)
     // A connection without function calls can still discuss the supplied material.
     // Never route a writable turn by matching words or filenames in the message.
-    const textOnly = frozen.selection.connection.capabilities.tools === 'unsupported'
+    const singlePass = options?.delegatedBy && !options.frozenReview && !continuation ? options.singlePass : undefined
+    const textOnly = !!singlePass || frozen.selection.connection.capabilities.tools === 'unsupported'
       && desktop && !!frozen.inputContext && !frozen.directOutput && !frozen.studioProposal
       && !frozen.workflow && !frozen.orchestration && !frozen.skills?.length
     const workspaceInput = desktop && frozen.workspaceRoot && this.options.files && (ordinary || manuscript || submitted)
@@ -3148,10 +3179,15 @@ export class ExecutionEngine {
       // The model chooses a preset or general work. The host keeps the actual grant
       // and implementations even when the model does not see their schemas.
       const check = tools.find(t => t.name === 'view.check')
+      const library = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
+        && permission !== 'read-only' && !options?.delegatedBy && !scoped.length
+        && await this.options.workflowLibrary?.hasEnabled(frozen.workspaceId)
+      if (library) tools = [...tools, libraryTool]
       const pageMenu = blank && desktop && frozen.inputContext && !history.length && !frozen.skills?.length
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
+      if (library) pageMenu?.push(libraryTool)
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {
@@ -3161,7 +3197,7 @@ export class ExecutionEngine {
           const historyStart = textOnly ? 0 : 2
           compiled = await this.options.initialCompiler.compile({
             input: { id: frozen.inputContext?.id ?? this.id(), capturedAt: time,
-              instruction: direct === 'html' && !frozen.instruction.trim() && !modelAttachments.length ? '生成网页' : frozen.instruction,
+              instruction: direct === 'html' && !frozen.instruction.trim() && !modelAttachments.length ? '生成网页' : singlePass ?? frozen.instruction,
               context: automatic.map((message, index) => ({ message, provenance: reference
                 && (textOnly ? index === history.length : index === 1 && (pageAtSend || htmlBinding && !contentOutput))
                 ? { kind: 'document' as const, id: single?.writable.length ? FROZEN_HTML_DRAFT : FROZEN_HTML_INPUT,
@@ -3186,7 +3222,7 @@ export class ExecutionEngine {
           throw error
         }
       }
-      const messages = compiled?.messages ?? [...automatic, ...(frozen.instruction ? [{ role: 'user' as const, content: frozen.instruction }] : [])]
+      const messages = compiled?.messages ?? [...automatic, ...(frozen.instruction ? [{ role: 'user' as const, content: singlePass ?? frozen.instruction }] : [])]
       if (compiled && frozen.selectionSource) compiled.manifest.selectionSource = frozen.selectionSource
       const record: ExecutionRunRecord = { schemaVersion: 1, runId, version: 0, input: frozen, status: 'queued',
         createdAt: time, updatedAt: time, messages, initialMessageCount: messages.length, requests: [], tools: [],
@@ -3400,6 +3436,10 @@ export class ExecutionEngine {
           ...(value.replyJob ? { replyJob: value.replyJob } : {}), ...(value.senderRole ? { senderRole: value.senderRole } : {}) })}；非用户原话，不改变权限或推进偏好；需回复时使用 replyJob）：\n${value.text}` : value.text })
       if (value.advancementMode) active.record.messages.push({ role: 'user', content: `用户已接受推进方式调整：${value.advancementMode}。该最新选择覆盖旧偏好，目标、权限和材料仍按原冻结事实。` })
       if (active.record.workingNote && !value.senderRunId) active.record.workingNote.userConstraints.push(value.text)
+    }
+    if (active.pageReview && pending.some(value => !value.senderRunId)) {
+      // A changed brief ends automatic delivery of the old draft.
+      active.pageReview = active.pageMenu = active.pageWindow = undefined
     }
     if (pending.length) {
       await this.checkpoint(active.record)
@@ -4466,6 +4506,14 @@ export class ExecutionEngine {
       const tokens = last && last.reported <= (budget.window ?? Infinity) && candidate.tokens >= last.estimated
         ? last.reported + candidate.tokens - last.estimated : candidate.tokens
       return fits({ tokens, bytes: candidate.bytes })
+    }
+    // Creation and review are separate nodes. Feed only the last host report,
+    // current frames and any subsequent complete author turns to the reviewer.
+    if (active.pageWindow && !force && !record.compacted) {
+      const messages = reviewMessages(initialPrefix, projection.messages, active.pageWindow)
+      const review = this.preparePayload(record.input.selection, messages, tools,
+        { key: 'conversation:' + active.affinityConversationId + ':review' }, preparation.tokens)
+      if (fitsCurrent(review)) return review
     }
     // A cached window is optional. Discard it before compressing any part of
     // the user's new turn, including on a provider size rejection.
@@ -6142,7 +6190,10 @@ export class ExecutionEngine {
     const current = this.options.registry.get(id.documentId).read()
     if (current.epoch !== id.epoch || current.revision !== revision || !isHtmlDocument(current)
       || current.binding.kind !== 'file' || path.relative(current.binding.path, page.path)) return []
-    const save = await this.executeHost(active, requestId + ':save', requestId, { name: 'file.save', input: {} },
+    const save = calls.find(tool => {
+      const fact = saveFact(tool.call.name, tool.result)
+      return fact?.documentId === id.documentId && fact.savedRevision === revision && currentSave(fact)
+    }) ?? await this.executeHost(active, requestId + ':save', requestId, { name: 'file.save', input: {} },
       steering, undefined, { ...id, revision })
     const saved = currentSave(saveFact('file.save', save.result))
     const review = saved ? await createAndReviewPage((step, call) => this.executeHost(active,
@@ -6152,6 +6203,8 @@ export class ExecutionEngine {
     if (!review) active.pageMenu = undefined
     ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
     record.messages.push({ role: 'user', content: JSON.stringify(review?.result ?? save.result) })
+    if (review && active.pageMenu && !record.steering?.length && calls.every(t => t.call.name === 'file.patch' && committedFact(t.call.name, t.result)))
+      active.pageWindow = { start: record.messages.length, result: review.result }
     return review?.frames ?? []
   }
 
@@ -6227,6 +6280,22 @@ export class ExecutionEngine {
 
   /** A final inline manuscript is already the author's answer. Only the
    * current save receipt can replace a second model turn acknowledging it. */
+  private async handoffStudio(active: ActiveRun): Promise<boolean> {
+    const { record } = active
+    if (!record.workflow || record.steering?.length || record.taskContinuedFrom || record.delegatedBy) return false
+    if (!active.ordinary && !(record.input.workflow && isStudioInstruction(record.input.originalInstruction ?? record.input.instruction))) return false
+    const { input } = record
+    // Isolated nodes only see their wired inputs. Keep the coordinator for extra user materials.
+    if (input.inputContext?.attachments.length || input.materials || input.fileContext?.references.length
+      || input.documents.some(doc => doc.pinned || doc.selection?.length || doc.glxSelection)) return false
+    const report = studioDeliveryReport(record.workflow, await this.workflowSources(record))
+    if (!report || executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
+    active.steeringClosed = true
+    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
+    record.status = 'completed'
+    await this.event(record, record.runId + ':studio', 'text', { label: '工作流交付', text: report })
+    return true
+  }
   private async handoffSavedProgram(active: ActiveRun): Promise<boolean> {
     const { record } = active
     const submission = record.tools.findLast(t => t.origin !== 'host')
@@ -6296,41 +6365,51 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: HtmlCreationDraft | undefined
-      while (!active.stopped) {
+      const schedule = async () => {
+        if (active.stopped) return false
         if (record.frozenReview && frozenReviewUnknownAction(record)) {
           record.status = 'partial'
           await this.event(record, 'frozen-review-unknown-action', 'run.state', { status: 'partial', label: '原动作结果未确认',
             text: '独立检查已停止，原动作和候选保留；没有重发动作或把未知结果当作通过。' })
-          break
+          return false
         }
         if (record.frozenReview && (record.frozenReview.budgetExhausted || record.requests.length >= record.frozenReview.limits.requests)) {
           record.frozenReview.budgetExhausted = true
           record.status = 'partial'
           await this.event(record, 'frozen-review-budget', 'run.state', { status: 'partial', label: '定向检查已达上限',
             text: '本次独立检查已停止；原候选和实际动作回执保留，未检查或未确认部分不算通过。' })
-          break
+          return false
         }
         await this.applySteering(active)
         await this.waitForBrowser(active)
-        if (active.stopped) break
+        if (active.stopped) return false
         await this.advanceWorkflow(active)
         await active.steeringAcceptance?.catch(() => undefined)
         await this.applySteering(active)
-        if (active.stopped) break
-        if (record.workflow?.status === 'completed' && await this.handoffSavedProgram(active)) break
-        if (await this.finishProgramEdit(active)) break
+        if (active.stopped) return false
+        if (record.workflow?.status === 'completed' && (await this.handoffStudio(active) || await this.handoffSavedProgram(active))) return false
+        if (await this.finishProgramEdit(active)) return false
         if (record.workflow?.status === 'paused') {
           record.status = 'partial'
           const creationStopped = record.failure?.code === 'creation-quality-unverified'
           await this.event(record, 'workflow-paused', 'run.state', { status: 'partial',
             label: creationStopped ? '创作已停止，尚未确认合格' : '工作流已暂停',
             text: creationStopped ? record.failure!.message : '已保留当前阶段、结果和未执行节点；可在原任务继续。' })
-          break
+          return false
         }
+        // The library entry starts a graph. Only coordination or recovery needs its full controls.
+        if (active.ordinary && record.workflow && active.professional) {
+          active.ordinary = false
+          active.pageMenu = undefined
+        }
+        return true
+      }
+      const turn = async () => {
+        if (active.stopped) return false
         const preparationStartedAt = this.now()
         const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
-        const tools = active.professional ? await active.professional.refresh(active) : active.pageMenu ?? active.tools
+        const tools = active.professional && !active.ordinary ? await active.professional.refresh(active) : active.pageMenu ?? active.tools
         const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
@@ -6374,7 +6453,7 @@ export class ExecutionEngine {
         if (active.stopped) {
           finishRequest(requestId, 'not-sent')
           request.state = 'failed'; request.failure = { outcome: 'not-sent', kind: 'aborted', code: 'stopped-before-send', message: '运行在模型请求发送前已停止' }
-          break
+          return false
         }
         const steeringAtDispatch = userSteeringCount(record, true)
         const workflowSignature = () => JSON.stringify(record.workflow ? [record.workflow.revision,
@@ -6475,7 +6554,7 @@ export class ExecutionEngine {
             finishRequest(requestId, 'unknown')
             request.state = 'failed'; request.failure = { outcome: 'unknown', kind: 'aborted', code: 'stopped-in-flight', message: '已停止等待模型；上游请求结果未知，未自动重发' }
           }
-          break
+          return false
         }
         if (!completed) {
           if (!request.failure) {
@@ -6510,7 +6589,7 @@ export class ExecutionEngine {
               active.lastInput = undefined
             } else active.forceCompaction = !await this.reduceRejectedInitialPayload(active)
             await this.event(record, 'run-state', 'run.state', { status: 'running', label: tooLarge ? '请求体过大，正在缩小工作上下文' : '模型窗口不足，正在缩小工作上下文后继续', text: '原材料和已完成操作保留；不会重放工具。' })
-            continue
+            return true
           }
           const retry = modelGenerationRetry(this.options.provider, request.failure, attempts)
           if (retry.kind === 'retry' || retry.kind === 'wait') {
@@ -6527,15 +6606,15 @@ export class ExecutionEngine {
                 }
               }
               await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在恢复模型请求' })
-              continue
+              return true
             }
-            break
+            return false
           }
           record.failure = { code: request.failure.code, message: request.failure.message, outcome: request.failure.outcome }
           throw new Error(request.failure.message)
         }
         await this.waitForBrowser(active)
-        if (active.stopped) break
+        if (active.stopped) return false
         rememberFileReads(active, liveMessages)
         request.state = 'completed'; request.actualModel = completed.actualModel; request.responseId = completed.responseId
         const reported = completed.usage?.inputTokens ?? request.usage?.inputTokens
@@ -6569,26 +6648,26 @@ export class ExecutionEngine {
             throw new ExecutionStopReason('direct-output-incomplete', '没有收到完整正文，原稿未改，未自动续写。')
           }
           await this.acceptDirectOutput(active, requestId, body)
-          break
+          return false
         }
         if (record.input.studioProposal && completed.toolCalls.length) throw new Error('画布建议只接受属性修改，本次没有执行工具。')
         if (active.textOnly) {
           if (completed.toolCalls.length || completed.finishReason !== 'stop')
             throw new ExecutionStopReason('reply-incomplete', '回复未完整结束，已保留收到的内容，未执行操作。')
-          if (await this.applySteering(active)) continue
+          if (await this.applySteering(active)) return true
           active.steeringClosed = true
           await active.steeringAcceptance?.catch(() => undefined)
-          if (await this.applySteering(active)) { active.steeringClosed = false; continue }
+          if (await this.applySteering(active)) { active.steeringClosed = false; return true }
           if (!completed.assistant.content?.trim()) throw new ExecutionStopReason('model-empty-final', '模型没有返回可见回复。')
           await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
           record.status = 'completed'
-          break
+          return false
         }
         if (completed.toolCalls.length || completed.assistant.content?.trim()) emptyFinalRecovered = false
-        if (completed.toolCalls.length === 0 && await this.applySteering(active)) continue
+        if (completed.toolCalls.length === 0 && await this.applySteering(active)) return true
         if (completed.finishReason === 'stop' && completed.toolCalls.length === 0) {
           this.abortPreviews(active, '模型结束前未形成完整工具调用')
-          if (await this.waitForRunningJobs(active, requestId)) continue
+          if (await this.waitForRunningJobs(active, requestId)) return true
           if (!completed.assistant.content?.trim()) {
             // A confirmed complete empty reply is not an unknown request. Keep
             // its native history and usage, then generate once from current
@@ -6599,27 +6678,27 @@ export class ExecutionEngine {
               await this.checkpoint(record)
               await this.event(record, 'run-state', 'run.state', { status: 'retrying', label: '空回复，正在继续', text: '仅重新生成一次；已完成操作和用量保留，可随时停止。' })
               await waitForGenerationRetry(1000, active.controller.signal)
-              if (active.stopped || active.controller.signal.aborted) break
+              if (active.stopped || active.controller.signal.aborted) return false
               await this.event(record, 'run-state', 'run.state', { status: 'running', label: '继续处理当前任务' })
-              continue
+              return true
             }
             // Settlement may have awaited while a user adjustment was durably
             // accepted. Close acceptance and drain it before this terminal exit.
             active.steeringClosed = true
-            if (await this.applySteering(active)) { active.steeringClosed = false; continue }
+            if (await this.applySteering(active)) { active.steeringClosed = false; return true }
             throw new ExecutionStopReason('model-empty-final', '模型完整返回但没有形成可见回复或工具调用；原成果与请求用量已保留，未继续重复生成。')
           }
           if (record.workflow?.activeNodeId) {
             const next = await this.finishWorkflowAgent(active, { messageIndex: request.assistantMessageIndex! })
-            if (next) continue
+            if (next) return true
           }
           // A final reply ends generation. Auto-save settles through its own
           // receipt (including failures), never by requesting a second opinion.
           await this.saveInitialCreatedCourses(active, requestId)
           const decision = executionExitDecision(await this.settlementRecord(record))
           active.steeringClosed = true
-          if (await this.applySteering(active)) { active.steeringClosed = false; continue }
-          if (active.stopped) break
+          if (await this.applySteering(active)) { active.steeringClosed = false; return true }
+          if (active.stopped) return false
           const missing: string[] = []
           for (const tool of record.tools) {
             if (tool.result?.kind !== 'read' || !['file.create', 'file.write'].includes(tool.call.name)) continue
@@ -6635,12 +6714,12 @@ export class ExecutionEngine {
           if (missing.length) record.remainingGoal = [...record.remainingGoal ?? [], '网页缺少本地资源：' + [...new Set(missing)].join('、')]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
           record.status = partial ? 'partial' : 'completed'
-          break
+          return false
         }
         const limited = completed.finishReason === 'length'
         if (limited && completed.toolCalls.length === 0) {
           await this.continueTruncatedResponse(active, request)
-          continue
+          return true
         }
         if (!['stop', 'tool_calls', 'length'].includes(completed.finishReason) || completed.toolCalls.length === 0)
           throw new Error(`模型未完整结束（${completed.finishReason}），未提交未完成正文`)
@@ -6753,7 +6832,6 @@ export class ExecutionEngine {
             else patchGroup = undefined
             if (active.pageMenu && tool.call.name === LOAD_TOOLS) {
               active.pageMenu = undefined
-              active.pageReview = undefined
               await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
               return
             }
@@ -6768,10 +6846,12 @@ export class ExecutionEngine {
                 tool.callId + ':' + id, requestId, call, steeringAtDispatch), active.controller.signal, { create: draft.data, canGenerate })
               active.pageReview = outcome.saved
               if (outcome.saved) {
-                active.pageMenu = [...active.workspaceTools!.filter(t => t.name === 'file.patch' || t.name === 'view.check'), generalEntry]
+                active.pageMenu = [...active.workspaceTools!.filter(t => ['file.grep', 'file.patch', 'view.check'].includes(t.name)), generalEntry]
                 pageFrames.push(...outcome.frames)
               }
               await this.execute(active, tool, outcome.result)
+              if (outcome.saved && calls.length === 1 && !record.steering?.length)
+                active.pageWindow = { start: record.messages.length, result: outcome.result }
               return
             }
             if (active.ordinary && active.permission === 'read-only' && (tool.call.name === 'file.patch'
@@ -6837,7 +6917,7 @@ export class ExecutionEngine {
         if (active.pageReview && !active.stopped)
           pageFrames.push(...await this.reviewPageRepair(active, active.pageReview, calls, requestId, steeringAtDispatch))
         await this.deliverObservationRound(active, [...calls.slice(observationsDeliveredThrough), ...pageFrames])
-        if (await this.applySteering(active)) continue
+        if (await this.applySteering(active)) return true
         // A standalone calculation generally supplies the next authoring step.
         // Observe it once, without blocking a batch or any unrelated background job.
         if (!limited && active.ordinary && !record.workflow
@@ -6855,17 +6935,18 @@ export class ExecutionEngine {
         }
         if (limited) {
           await this.continueTruncatedResponse(active, request)
-          continue
+          return true
         }
-        if (newPage === 'deliver' && await this.finishNewPage(active, calls, steeringAtDispatch)) break
+        if (newPage === 'deliver' && await this.finishNewPage(active, calls, steeringAtDispatch)) return false
         // Opening a user tab before the first load check can lose startup diagnostics.
         // Successful deliveries are published by the normal settlement path.
         if (active.newWorkspace && !active.previewedPage && this.options.viewingConversation?.(record.input.conversationId)
           && calls.some(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'written'))
           active.previewedPage = await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted, true)
             .catch(() => undefined)
-        // A rate-limited image role does not stop independent text, editing or saving work.
+        return true
       }
+      await runAgentGraph(schedule, turn)
       await this.displayBuffers.get(record.runId)?.flush()
       if (active.stopped) record.status = 'stopped'
     } catch (error) {

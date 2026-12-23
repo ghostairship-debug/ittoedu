@@ -6,6 +6,7 @@ import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 export interface WorkbenchSurface {
   mode: 'home' | 'document' | 'studio'
   hasDocument: boolean
+  offlineDelivery?: { name: string; open(): void }
   section: StudioSection | null
   studioTabs: readonly StudioSection[]
   studioReference: RefObject<(() => string) | null>

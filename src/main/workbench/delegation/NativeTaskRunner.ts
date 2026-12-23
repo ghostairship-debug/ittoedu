@@ -35,6 +35,8 @@ export interface NativeExecutionEnginePort {
 }
 export interface NativeExecutionStartOptions {
   signal?: AbortSignal
+  /** The original wrapper remains in the child journal for recovery, separate from model input. */
+  singlePass?: string
   /** Host-owned directed relationship; never accepted from model task arguments. */
   delegatedBy?: ExecutionRunRecord['delegatedBy']
   documentGrant?: NativeDocumentGrant
@@ -134,6 +136,31 @@ function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequiremen
   if (sharedBrief !== undefined && projected.context?.shared === sharedBrief) delete projected.context.shared
   return { ...reference, textSource: 'goal' as const,
     advisory: { ...reference.advisory!, workflow: projected } }
+}
+
+/** Use the tool-free path only when the frozen handoff contains the complete material.
+ * Paged reads and opaque files keep the ordinary worker's ability to fetch more. */
+function singlePassInstruction(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>) {
+  if (!task.singlePass || request.intent.delivery !== 'text' || task.skills?.length || request.resumeRunId) return
+  const workflow = task.advisory?.workflow as { modelDelivery?: unknown; current?: { inputs?: {
+    dependencies: Record<string, { output?: { kind?: string; data?: { source?: string; text?: string; nextOffset?: number } } }>
+    provided?: unknown
+  } } } | undefined
+  const inputs = workflow?.current?.inputs
+  if (!inputs || workflow?.modelDelivery) return
+  const included = new Set([task.source])
+  const materials: unknown[] = Object.values(inputs.dependencies).map(({ output }) => {
+    const data = output?.data
+    if (output?.kind !== 'read' || !data?.source || typeof data.text !== 'string' || data.nextOffset !== undefined) return output
+    included.add(data.source)
+    return data.text
+  })
+  if (request.sources.some(source => !included.has(source.source))) return
+  if (inputs.provided !== undefined) materials.push(inputs.provided)
+  return [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
+    task.textProduct && /\.html?$/i.test(task.textProduct)
+      ? '直接返回完整单文件 HTML 源码，内联样式和脚本，常改的内容尽量保留为可编辑文字。不要附说明或代码围栏。'
+      : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n')
 }
 
 /** Project only a complete host-owned target group; all frozen source files remain intact. */
@@ -317,7 +344,7 @@ export class NativeTaskRunner {
     throw new Error('原生子任务关系存在循环')
   }
 
-  private input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord): ExecutionStart {
+  private input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord): { input: ExecutionStart; singlePass?: string } {
     const original = parent.input
     const accepted = request.requirements && nativeTaskRequirementsContext(request.requirements, request.documentGrant?.documentId)
     const isolated = accepted?.mode === 'isolated' ? accepted : undefined
@@ -334,7 +361,7 @@ export class NativeTaskRunner {
     })
     const manuscripts = creationManuscripts(capabilities, request.sources)
     const workflow = isolated?.advisory?.workflow
-    const inlineRequirements = (request.intent.delivery === 'files' || isolated?.textProduct)
+    const inlineRequirements = !isolated?.singlePass && (request.intent.delivery === 'files' || isolated?.textProduct)
       && !(workflow && typeof workflow === 'object' && 'modelDelivery' in workflow) ? isolated : undefined
     const sources = request.sources.filter(source => !targetBrief?.covered.has(source.name)
       && !(inlineRequirements && source.source === inlineRequirements.source && source.name === inlineRequirements.path
@@ -385,7 +412,7 @@ export class NativeTaskRunner {
           scopes: request.frozenReview.scopes.map(({ path, version, locationId, stateId }) => ({ path, version, locationId, ...(stateId ? { stateId } : {}) })),
           ...(projected.sourceGroups.length ? { sourceGroups: projected.sourceGroups } : {}), sources: projected.sources })
     }
-    return {
+    const input: ExecutionStart = {
       conversationId: previous?.input.conversationId ?? conversationId(request.runId, request.jobId),
       taskId: previous?.input.taskId ?? request.taskId,
       instruction,
@@ -414,6 +441,7 @@ export class NativeTaskRunner {
       // Only an explicit host-derived page crosses into formal authoring. File
       // bindings, external submit authority and unrelated parent documents do not.
     }
+    return { input, singlePass: isolated && singlePassInstruction(request, isolated) }
   }
 
   private settled(result: DelegationExecutionResult, record: ExecutionRunRecord, stopped: boolean,
@@ -548,7 +576,7 @@ export class NativeTaskRunner {
       options.signal?.throwIfAborted()
       if (request.resumeRunId && (!previous || !terminal(previous))) throw new Error('只能续接已结束的原生子运行')
       if (previous?.frozenReview) throw new Error('旧冻结检查的运行时权限不可续接；保留原回执，须显式启动新的检查子任务')
-      const input = this.input(parent, request, previous ?? undefined)
+      const { input, singlePass } = this.input(parent, request, previous ?? undefined)
       const inherited = previous?.input.selection ?? parent.input.selection
       if (request.intent.model && !this.options.resolveSelection) throw new Error('指定子模型的配置解析尚未接入，未改用父模型')
       input.selection = this.options.resolveSelection
@@ -578,7 +606,7 @@ export class NativeTaskRunner {
           ...(request.documentGrant ? { documentGrant: request.documentGrant } : {}),
           ...(request.userInitiatedResume && request.intent.delivery !== 'document' ? { userInitiatedCandidate: true } : {}),
           delegatedBy: { runId: request.runId, jobId: request.jobId } })
-        : await engine.start(input, undefined, onPrepared, { signal: options.signal,
+        : await engine.start(input, undefined, onPrepared, { signal: options.signal, singlePass,
           ...(request.documentGrant ? { documentGrant: request.documentGrant } : {}),
           ...(request.frozenReview ? { frozenReview: request.frozenReview } : {}),
           ...(request.userInitiatedResume && request.intent.delivery !== 'document' ? { userInitiatedCandidate: true } : {}),

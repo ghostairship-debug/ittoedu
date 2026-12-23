@@ -3,9 +3,13 @@ import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './
 
 export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
 const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
+export const studioOriginSchema = z.object({ id: z.string().min(1), revision: z.number().int().positive(), node: nodeId }).strict()
 export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
   kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
+  deliver: z.boolean().optional(),
+  singlePass: z.literal(true).optional(),
+  context: z.string().max(16000).optional(), origin: studioOriginSchema.optional(),
 }).strict()
 export const studioBoardPlanSchema = z.object({
   name: z.string().max(120), brief: z.string().max(16000),
@@ -26,18 +30,28 @@ export const studioLabels: Record<StudioKind, string> = {
 export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
 export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx'].includes(kind)
 
+/** File and image inputs need the worker's tools to read the actual upstream artifact. */
+export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
+  return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
+    && !nodes.some(n => node.needs.includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
+}
+
 export function acceptsStudioInput(kind: StudioKind, upstream: StudioKind): boolean {
   if (isStudioSource(kind)) return false
   if (upstream === 'image') return kind === 'image' || kind === 'html'
   return kind !== 'image'
 }
 
-export function studioDeliverySelection(plan: StudioPlan): StudioPlan['delivery'] {
+export function studioDeliveryIds(plan: StudioPlan): string[] | undefined {
   const files = plan.nodes.filter(node => isStudioFile(node.kind))
   if (!files.length) return undefined
   const upstream = new Set(plan.nodes.flatMap(node => node.needs))
-  return { key: crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-    nodes: files.filter(node => !upstream.has(node.id)).map(node => node.id) }
+  return files.filter(node => node.deliver ?? !upstream.has(node.id)).map(node => node.id)
+}
+
+export function studioDeliverySelection(plan: StudioPlan): StudioPlan['delivery'] {
+  const nodes = studioDeliveryIds(plan)
+  return nodes && { key: crypto.randomUUID().replaceAll('-', '').slice(0, 12), nodes }
 }
 
 /** A label is never a path. The position disambiguates identical labels within this run. */
@@ -96,21 +110,25 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     // Only direct image edges select the first result. The canvas carries no resource handles.
     const references = node.needs.filter(id => images.has(id))
       .map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
+    const shared = [plan.brief.trim(), node.context?.trim()].filter(Boolean).join('\n')
     if (node.kind === 'image') {
-      const prompt = [plan.brief.trim(), task].filter(Boolean).join('\n')
+      const prompt = [shared, task].filter(Boolean).join('\n')
       return { ...common, kind: 'tool', call: references.length
         ? { name: 'image.edit', input: { prompt, references } }
         : { name: 'image.generate', input: { prompt } } }
     }
     const published = delivery?.nodes.includes(node.id) ? studioDeliveryName(node, index, delivery.key) : undefined
     const output = published ?? (node.kind === 'worker' ? undefined : node.id + '.' + node.kind)
-    const product = delivery && output ? { file: output, ...(published && node.kind === 'html' ? { portableHtml: true as const } : {}) } : undefined
+    const singlePass = studioSinglePass(node, plan.nodes)
+    const product = (delivery || singlePass) && output ? { file: output, ...(singlePass ? { format: 'text' as const } : {}),
+      ...(published && node.kind === 'html' ? { portableHtml: true as const } : {}) } : undefined
     if (published && product) saves.push(workflowSaveNode(node.id, label, product))
     // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
-    return { ...common, kind: 'worker', task: !delivery && output ? task + '\n请生成并验证候选文件 ' + output : task,
-      ...(plan.brief.trim() ? { shared: plan.brief.trim() } : {}),
+    return { ...common, kind: 'worker', task: !delivery && !singlePass && output ? task + '\n请生成并验证候选文件 ' + output : task,
+      ...(shared ? { shared } : {}),
+      ...(singlePass ? { singlePass: true } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
-      delegation: output ? { outputs: [output], ...(references.length ? { sources: references } : {}) } : { delivery: 'text' },
+      delegation: output && !singlePass ? { outputs: [output], ...(references.length ? { sources: references } : {}) } : { delivery: 'text' },
       ...(product ? { product } : {}) }
   })
   return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves] }
@@ -124,9 +142,11 @@ export function studioInstruction(plan: StudioPlan): string {
   const order = new Map(plan.nodes.map((node, i) => [node.id, i + 1]))
   return ['/workflow ' + plan.name.trim(), plan.brief.trim(), ...plan.nodes.map((node, i) =>
     (i + 1) + '. ' + node.label.trim() + '（' + studioLabels[node.kind] +
+      (studioSinglePass(node, plan.nodes) ? '，直接生成' : '') +
       (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') +
       (plan.delivery && isStudioFile(node.kind) ? plan.delivery.nodes.includes(node.id)
-        ? '，交付文件 ' + studioDeliveryName(node, i, plan.delivery.key) : '，仅作候选' : '') + '）\n' + node.task.trim()),
+        ? '，交付文件 ' + studioDeliveryName(node, i, plan.delivery.key) : '，仅作候选' : '') + '）\n' +
+      (node.context?.trim() ? node.context.trim() + '\n' : '') + node.task.trim()),
   summaryEnd].filter(Boolean).join('\n\n')
 }
 

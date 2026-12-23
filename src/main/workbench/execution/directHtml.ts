@@ -16,7 +16,7 @@ import type { DocumentResources } from '../../../shared/workbench/document'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
-import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
+import { pageSource, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 
 /** Only a separate disk copy can also be completed by files already at its
  * destination or written there later. Never consult the source directory. */
@@ -154,28 +154,6 @@ export async function linkedWebPages(attachments: InputContext['attachments'], m
     isDirectHtmlPageReference(reference)
       ? '可用的本地成品 <iframe src="' + name + '"></iframe>。直接引用即可离线运行并保留原件关联，无需先读源码。'
       : 'GLX 内联网页可用 <img src="assets/' + name + '">，交稿时自动收录原图。'])) : undefined
-}
-
-function isHtml(source: string) {
-  let markup = false
-  for (const token of scanHtmlSource(source).tokens) {
-    if (token.kind === 'text' && source.slice(token.span.start, token.span.end).trim()) return markup
-    if (token.kind !== 'start-tag') continue
-    markup = true
-    if (!['html', 'head', 'body', 'title', 'meta'].includes(token.name!)
-      || token.attributes?.some(item => item.name === 'style' || item.name === 'onload')) return true
-  }
-  return false
-}
-
-function pageSource(reply: string): string {
-  if (isHtml(reply)) return reply
-  const pages: string[] = []
-  for (const [, , language, body] of reply.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?\n([\s\S]*?)^ {0,3}\1[ \t]*\r?$/gm)) {
-    if (/^(?:html?)?$/i.test(language.trim()) && isHtml(body)) pages.push(body.replace(/\r?\n$/, ''))
-  }
-  if (pages.length !== 1) throw new Error(pages.length ? '回复包含多个网页，请指定要采用的网页。' : '回复中没有可采用的 HTML 网页。')
-  return pages[0]!
 }
 
 /** Opening an old reply must use its frozen workspace, never the current tab or

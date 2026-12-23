@@ -26,8 +26,26 @@ export function arrange(nodes: StudioNode[]) {
 export function makeBoard(plan: StudioPlan): Board {
   return { version: 1, plan, positions: arrange(plan.nodes) }
 }
+
+/** A changed fragment can no longer stand for the published version upstream. */
+export function forgetEditedOrigins(before: Board, after: Board): Board {
+  if (before.plan === after.plan || !after.plan.nodes.some(n => n.origin)) return after
+  const old = new Map(before.plan.nodes.map(n => [n.id, n]))
+  const changed = new Set<string>()
+  for (const n of after.plan.nodes) {
+    const prev = old.get(n.id)
+    if (prev && (before.plan.brief !== after.plan.brief || n.task !== prev.task || n.kind !== prev.kind ||
+      n.context !== prev.context || n.singlePass !== prev.singlePass || n.needs.join() !== prev.needs.join())) changed.add(n.id)
+  }
+  if (!changed.size) return after
+  const levels = studioLevels(after.plan.nodes)
+  for (const n of [...after.plan.nodes].sort((a, b) => levels.get(a.id)! - levels.get(b.id)!))
+    if (n.needs.some(source => changed.has(source))) changed.add(n.id)
+  return { ...after, plan: { ...after.plan, nodes: after.plan.nodes.map(n => changed.has(n.id) ? { ...n, origin: undefined } : n) } }
+}
 export function makeNode(kind: StudioKind, task = '', needs: string[] = [], label = studioLabels[kind]): StudioNode {
-  return { id: 'n' + crypto.randomUUID().slice(0, 12), kind, label, task, needs }
+  return { id: 'n' + crypto.randomUUID().slice(0, 12), kind, label, task, needs,
+    ...(kind === 'html' || kind === 'worker' ? { singlePass: true } : {}) }
 }
 export function researchPlan(entries: string[], brief = ''): Board {
   const terms = Array.from(new Set(entries.map(value => value.trim()).filter(Boolean)))
@@ -37,7 +55,7 @@ export function researchPlan(entries: string[], brief = ''): Board {
     ? makeNode('webpage', text, [], '阅读 ' + (i + 1))
     : makeNode('search', text, [], '检索 ' + (i + 1)))
   return makeBoard({ name: '并行调研', brief, nodes: [...inputs,
-    makeNode('worker', '完整阅读上游结果，若交接摘要被截断，用 file.read 读取所附任务文件并按 nextCursor 续读。用 web.open 核实关键来源，按主题比较证据和分歧。列出可追溯的原始链接、发布日期及尚未核实的判断。', inputs.map(node => node.id), '核对与汇总')] })
+    { ...makeNode('worker', '完整阅读上游结果，若交接摘要被截断，用 file.read 读取所附任务文件并按 nextCursor 续读。用 web.open 核实关键来源，按主题比较证据和分歧。列出可追溯的原始链接、发布日期及尚未核实的判断。', inputs.map(node => node.id), '核对与汇总'), singlePass: undefined }] })
 }
 export function template(kind: 'blank' | 'research' | 'visual' | 'story' | 'data' | 'app' | 'report'): Board {
   if (kind === 'research') return researchPlan(['城市屋顶花园 降温效果 实地研究', '屋顶花园 维护成本 城市案例'])
@@ -50,7 +68,7 @@ export function template(kind: 'blank' | 'research' | 'visual' | 'story' | 'data
   }
   if (kind === 'app') {
     const spec = makeNode('worker', '定义核心操作、状态转换、空状态与数据保存方式。给出三条可执行的验收步骤。', [], '交互设计')
-    const app = makeNode('html', '按上游规格制作响应式单文件 Web 应用，包含键盘操作，离线可用。', [spec.id], '开发应用')
+    const app = { ...makeNode('html', '按上游规格制作响应式单文件 Web 应用，包含键盘操作，离线可用。', [spec.id], '开发应用'), deliver: true }
     const check = makeNode('worker', '核对规格与上游 HTML 候选，逐条检查验收步骤。区分实测与仅阅读代码的判断，给出问题所在和改法。', [spec.id, app.id], '独立复核')
     return makeBoard({ name: '轻应用开发与复核', brief: '做一个专注计时器，可以暂停、重置、修改时长并查看本机历史记录。', nodes: [spec, app, check] })
   }

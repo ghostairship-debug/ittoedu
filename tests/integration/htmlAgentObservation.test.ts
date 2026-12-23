@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
+import Ajv2020 from 'ajv/dist/2020.js'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
-import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
+import { executeViewCheck, viewCheckInputSchema } from '../../src/core/tools/ViewActionTools'
 import { projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
+import { pageEntry } from '../../src/main/workbench/execution/htmlCreation'
 import { retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
 import { managedHtmlOverview, managedObservationResult } from '../../src/main/workbench/external/managedToolDelivery'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
@@ -98,6 +101,48 @@ it('bounds both current views and keeps raw addresses, reading order and feedbac
   expect(retired[3]).toEqual(messages[3])
 })
 
+it('offers only executable action and assertion shapes on the page and check menus', () => {
+  const ajv = new Ajv2020({ strict: false })
+  const tool = ordinaryTools.find(t => t.name === 'view.check')!
+  const check = ajv.compile(tool.inputSchema)
+  const create = ajv.compile(pageEntry(tool, false)[0]!.inputSchema)
+  const click = { action: 'click', target: { label: '点灯', role: 'button' } }
+  const input = { action: 'input', target: { label: '名字' } }
+  for (const [step, valid] of [
+    [{ ...click, expect: { text: '灯亮了' } }, true],
+    [{ ...input, value: '小羽', expect: { label: '名字', role: 'textbox', value: '小羽' } }, true],
+    [{ ...click, expect: { text: '灯亮了', role: 'button' } }, false],
+    [{ ...click, target: { handle: 'old', label: '点灯' } }, false],
+    [{ ...click, value: '小羽' }, false],
+    [input, false],
+  ] as const) {
+    const args = { steps: [step] }
+    expect(check(args)).toBe(valid)
+    expect(create({ ...args, content: '<button>点灯</button>' })).toBe(valid)
+    expect(viewCheckInputSchema.safeParse(args).success).toBe(valid)
+  }
+  const previous = { steps: [{ action: 'click', target: { handle: 'old' } }] }
+  expect(check(previous)).toBe(true)
+  expect(create({ ...previous, content: '<button>点灯</button>' })).toBe(false)
+})
+
+it('keeps a confirmed hit separate from unobserved full text and stops before another action', async () => {
+  const click = { action: 'click' as const, target: { label: '作者' }, expect: { text: '编辑' } }
+  const input = { detail: 'state' as const, steps: [click, click] }
+  const calls: string[] = []
+  const raw = await executeViewCheck(input, async () => ({ kind: 'read', data: state(0) }), async (_, _tool, { handle }) => {
+    calls.push(handle)
+    return { kind: 'read', data: { ...state(), errors: ['x'.repeat(5000)],
+      actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'unverified' } } }
+  }, () => null)
+  expect(calls).toEqual(['e-0-119'])
+  const projected = projectCurrentToolResult({ callId: 'check', call: { name: 'view.check', input }, result: raw }, [], sourceId)
+  for (const result of [raw, projected]) expect(result).toMatchObject({ data: {
+    actionReceipt: { application: 'applied' },
+    check: { status: 'unverified', steps: [{ expectation: { status: 'unverified', reason: 'text-not-observed' } }] },
+  } })
+})
+
 it('delivers only the current HTML controls after a check, retaining intermediate issues and the failed expectation', async () => {
   const name = 'view.check', target = { label: '作者' }
   const input = { detail: 'state' as const, steps: ['编辑1', '预期值'].map(value => ({
@@ -118,6 +163,7 @@ it('delivers only the current HTML controls after a check, retaining intermediat
       { expectation: { status: 'matched' }, observationIssues: [issue] },
       { expectation: { status: 'mismatch', actual: '编辑2' }, actionReceipt: { application: 'applied' } },
     ] })
+    expect(data.availableTargets).toEqual([{ label: '作者', role: 'textbox' }])
     expect(JSON.stringify(data.check)).not.toContain('elements')
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(3072)
     expect(data.elements.at(-1)).toMatchObject({ handle: 'e-2-119', value: '编辑2' })

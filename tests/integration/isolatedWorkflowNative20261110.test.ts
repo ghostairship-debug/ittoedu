@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { workflowNeedsReview } from '../../src/main/workbench/execution/workflowExecution'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -15,7 +16,12 @@ import type { ImageGenerationService } from '../../src/main/workbench/images/Ima
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { WorkflowDefinition } from '../../src/shared/workbench/workflow'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
-import { compileStudioPlan, studioInstruction } from '../../src/shared/workbench/studioPlan'
+import { compileStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
+import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
+import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { makeNode, researchPlan } from '../../src/renderer/workbench/studio/board'
 
 const selection: ModelSelection = { model: 'isolated-native-fixture', connection: { id: 'fixture', revision: 1,
@@ -33,6 +39,127 @@ function complete(request: ModelRequest, calls: ModelToolCall[] = [], content = 
       type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 const ref = (node: string, ...segments: string[]) => ({ $ref: { node, path: segments } })
+
+it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per worker, returning control to the planner only on steering (%s)', async entry => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'studio-single-'))
+  const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  const runs = new ExecutionRunStore(path.join(directory, 'runs'))
+  const goal = '艺博会展台'
+  const plan: StudioPlan = { name: goal, brief: goal, nodes: [
+    { id: 'n1', label: '摘要', task: 'SUMMARIZE', needs: [], kind: 'worker', singlePass: true },
+    { id: 'n2', label: '页面', task: 'MAKE_PAGE', needs: ['n1'], kind: 'html', singlePass: true },
+  ] }
+  plan.delivery = studioDeliverySelection(plan)
+  const byChat = entry !== 'studio', steer = entry === 'chat-steer'
+  const adjustment = '保持原方案继续，不需要增加其他作品。'
+  let needsReview = false
+  const enabled = vi.fn(async (_space: string) => Array.from({ length: 500 }, (_, i) => ({
+    ...libraryDraft(i === 410 ? plan : { name: 'DECOY_' + i, brief: '',
+      nodes: [{ id: 'n0', label: 'OTHER_' + i, kind: 'html', needs: [], task: 'UNRELATED_' + i }] }),
+    id: 'def_' + i, enabled: true, revision: 1, updatedAt: 1,
+  })))
+  const html = '<!doctype html><html><body><button>PAYLOAD_RESULT</button></body></html>'
+  const requests: ModelRequest[] = []
+  const provider: ModelProvider = { async *stream(request) {
+    requests.push(structuredClone(request))
+    if (byChat && requests.length === 1) {
+      yield complete(request, [{ name: 'workflow', input: { goals: [{ goal, kind: 'html' }] } }], '')
+      return
+    }
+    if (steer && requests.length === 3) {
+      yield complete(request, [{ name: 'workflow', input: { action: 'resume' } }], '')
+      return
+    }
+    if (steer && request.tools?.length) { yield complete(request, [], '已按原方案交付。'); return }
+    yield complete(request, [], requests.length === (byChat ? 2 : 1) ? 'PAYLOAD_RESULT' : '```html\n' + html + '\n```')
+  } }
+  let engine!: ExecutionEngine
+  const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  host.tools.configureHostServices({ jobs, artifacts: {
+    lookup: (runId, operationId) => host.artifactDeliveries.lookup(operationId, runId),
+    portableHtml: group => preparePortableHtml(group),
+    preflight: ({ grant, destination, prepareParent }) => host.artifactDeliveries.preflight({
+      workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission, destination, prepareParent }),
+    save: ({ grant, operationId, source, bytes, assertActive, prepareParent }) => host.artifactDeliveries.deliver({
+      runId: grant.runId, operationId, workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission,
+      destination: source.destination, ...artifactDeliverySource(source), bytes, assertActive, prepareParent }),
+  }, delegation: {
+    availability: () => ({ ready: false, reason: 'fixture' }), nativeAvailable: () => true,
+    startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
+    async readArtifact(...args) {
+      const result = await delegation.readArtifact(...args)
+      // The first worker has sealed its report but the graph has not dispatched the HTML worker yet.
+      if (steer && !needsReview && args[2] === 'report.md')
+        needsReview = workflowNeedsReview(await engine.steer(args[0], 'keep-plan', adjustment))
+      return result
+    }, cancel: (...args) => delegation.cancel(...args),
+    cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: runId => delegation.cancelRun(runId),
+  } })
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider, runs,
+    workflowLibrary: { hasEnabled: async space => space === 'local', enabled },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  try {
+    const instruction = byChat ? '请帮我制作一份' + goal : studioInstruction(plan)
+    const started = await engine.start({ conversationId: 'studio', taskId: 'single', instruction,
+      documents: [], workspaceRoot, workspaceId: 'local', selection, permission: 'workspace',
+      ...(byChat ? { selectionSource: { role: 'conversation' as const, reason: 'fixture' },
+        inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] } }
+        : { orchestration: 'workflow' as const, workflow: compileStudioPlan(plan),
+          context: [{ role: 'assistant' as const, content: 'PRIVATE_HISTORY' }] }) })
+    const ended = await engine.wait(started.runId)
+    expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools.map(t => t.result) })).toBe('completed')
+    expect(enabled).toHaveBeenCalledTimes(byChat ? 1 : 0)
+    if (byChat) {
+      expect(enabled).toHaveBeenCalledWith('local')
+      expect(requests[0].tools?.filter(t => t.name === 'workflow')).toHaveLength(1)
+      expect(JSON.stringify(requests[0])).not.toMatch(/SUMMARIZE|MAKE_PAGE/)
+    }
+    expect(JSON.stringify(requests)).not.toMatch(/DECOY_|UNRELATED_|OTHER_|def_410/)
+    if (steer) {
+      expect(needsReview).toBe(true)
+      expect(JSON.stringify(requests[2].messages)).toContain(adjustment)
+      const controls = requests[2].tools?.filter(t => t.name === 'workflow')
+      expect(controls).toHaveLength(1)
+      expect(JSON.stringify(controls![0].inputSchema)).toContain('"resume"')
+      expect(JSON.stringify(controls![0].inputSchema)).toContain('"revise"')
+      expect(requests[2].tools?.some(t => t.name === 'html.create')).toBe(false)
+      expect(ended.workflow?.reviewedInput).toEqual({ runId: started.runId, steeringCount: 1 })
+      expect(workflowNeedsReview(ended)).toBe(false)
+      expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['workflow', 'workflow'])
+    } else {
+      expect(ended.requests).toHaveLength(byChat ? 1 : 0)
+      expect(requests).toHaveLength(byChat ? 3 : 2)
+    }
+    const workers = ended.workflow!.definition.nodes.filter(n => n.kind === 'worker')
+    expect(workers).toHaveLength(2)
+    for (const node of workers) {
+      const child = (await runs.read(ended.workflow!.nodes[node.id].childRunId!))!
+      expect(child.requests).toHaveLength(1)
+      expect(child.tools).toHaveLength(0)
+      const request = requests.find(r => r.requestId === child.requests[0].requestId)!
+      expect(request.tools ?? []).toHaveLength(0)
+      const payload = JSON.stringify(request.messages)
+      expect(payload).toContain(goal)
+      expect(payload).toContain(node.task)
+      expect(payload).not.toMatch(/PRIVATE_HISTORY|task-requirements|delegate\.agent/)
+      if (node.task === 'SUMMARIZE') expect(payload).not.toContain('MAKE_PAGE')
+      else { expect(payload).toContain('PAYLOAD_RESULT'); expect(payload).not.toContain('SUMMARIZE') }
+    }
+    const [file] = await fs.readdir(workspaceRoot)
+    expect(file).toMatch(/\.html$/)
+    const saved = await fs.readFile(path.join(workspaceRoot, file), 'utf8')
+    expect(saved).toContain('<button>PAYLOAD_RESULT</button>')
+    expect(saved).not.toContain('```')
+  } finally {
+    await engine.shutdown()
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  }
+}, 25000)
 
 it.each(['inline', 'paged', 'failed'])('passes only search evidence through the Studio research join (%s)', async mode => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'studio-research-'))

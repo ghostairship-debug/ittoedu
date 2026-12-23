@@ -337,6 +337,7 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
   }]))
   return { name: state.definition.name, revision: state.revision,
     current: { id: definition.id, kind: 'worker' as const, task: definition.task, ...(textProduct ? { textProduct } : {}),
+      ...(definition.singlePass ? { singlePass: true as const } : {}),
       inputs: { dependencies, ...(definition.inputs === undefined ? {} : {
         provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources, true)),
       }) } },

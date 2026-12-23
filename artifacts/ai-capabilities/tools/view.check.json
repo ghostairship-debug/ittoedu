@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "预览点击、输入，每次 1 至 12 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。",
+  "description": "预览点击、输入，每次 1 至 12 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。expect.text 只匹配完整文字。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -25,66 +25,249 @@
       },
       "steps": {
         "items": {
-          "additionalProperties": false,
-          "properties": {
-            "action": {
-              "enum": [
-                "click",
-                "input"
-              ],
-              "type": "string"
-            },
-            "expect": {
+          "anyOf": [
+            {
               "additionalProperties": false,
               "properties": {
-                "label": {
+                "action": {
+                  "const": "click",
                   "type": "string"
                 },
-                "locationId": {
-                  "type": "string"
-                },
-                "role": {
-                  "type": "string"
-                },
-                "stateId": {
-                  "type": [
-                    "string",
-                    "null"
+                "expect": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "text": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "role": {
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "value": {
+                          "maxLength": 8192,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "locationId": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "stateId": {
+                          "anyOf": [
+                            {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "locationId"
+                      ],
+                      "type": "object"
+                    }
                   ]
                 },
-                "text": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "string"
+                "target": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "handle": {
+                          "maxLength": 256,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "handle"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "role": {
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               },
+              "required": [
+                "action",
+                "target"
+              ],
               "type": "object"
             },
-            "target": {
+            {
               "additionalProperties": false,
               "properties": {
-                "handle": {
+                "action": {
+                  "const": "input",
                   "type": "string"
                 },
-                "label": {
-                  "type": "string"
+                "expect": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "text": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "role": {
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "value": {
+                          "maxLength": 8192,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "locationId": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "stateId": {
+                          "anyOf": [
+                            {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "locationId"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 },
-                "role": {
+                "target": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "handle": {
+                          "maxLength": 256,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "handle"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "role": {
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "value": {
+                  "maxLength": 8192,
                   "type": "string"
                 }
               },
+              "required": [
+                "action",
+                "target",
+                "value"
+              ],
               "type": "object"
-            },
-            "value": {
-              "type": "string"
             }
-          },
-          "required": [
-            "action",
-            "target"
-          ],
-          "type": "object"
+          ]
         },
         "maxItems": 12,
         "minItems": 1,

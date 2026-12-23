@@ -7,15 +7,18 @@ import { arrange, connect, type Board, type Point } from './board'
 export const kindIcon = { worker: Bot, files: FolderSearch, webpage: BookOpen, search: Globe2, image: Image, html: Code2, docx: FileText, pptx: Presentation, xlsx: Table2 }
 const stateName = { pending: '等待中', running: '运行中', succeeded: '已返回', failed: '失败', skipped: '已跳过' }
 const width = 222, height = 126
-type Drag = { id?: string; start: Point; at: Point; pointerId: number; ratio: number }
-export function StudioCanvas({ board, selected, onSelect, onChange, onError, workflow }: {
+type Drag = { id?: string; start: Point; at: Point; pointerId: number; ratio: number; box?: boolean }
+export function StudioCanvas({ board, selected, selection, lasso, onSelect, onSelection, onChange, onError, workflow }: {
   board: Board; selected: string; onSelect(id: string): void; onChange(board: Board): void; onError(message: string): void; workflow?: WorkflowState
+  selection: string[]; lasso: boolean; onSelection(ids: string[]): void
 }) {
   const [link, setLink] = useState('')
   const [camera, setCamera] = useState({ scale: 1, left: 0, top: 0 })
   const { scale } = camera
   const [moving, setMoving] = useState<{ id: string; point: Point }>()
   const viewport = useRef<HTMLDivElement>(null)
+  const graph = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number }>()
   const drag = useRef<Drag | undefined>(undefined)
   const nodes = board.plan.nodes
   const positions = moving ? { ...board.positions, [moving.id]: moving.point } : board.positions
@@ -82,17 +85,25 @@ export function StudioCanvas({ board, selected, onSelect, onChange, onError, wor
   function begin(e: PointerEvent, id?: string) {
     if (e.button !== 0 || !viewport.current || link) return
     e.stopPropagation()
+    if (id && (lasso || e.shiftKey || e.ctrlKey || e.metaKey)) return
     if (id) onSelect(id)
     const view = viewport.current
+    const area = !id && (lasso || e.shiftKey)
+    const ratio = view.clientWidth / view.getBoundingClientRect().width
+    const bounds = graph.current!.getBoundingClientRect()
     drag.current = { id, start: { x: e.clientX, y: e.clientY }, pointerId: e.pointerId,
-      ratio: view.clientWidth / view.getBoundingClientRect().width, at: id ? positions[id] : { x: view.scrollLeft, y: view.scrollTop } }
+      ratio, box: area, at: id ? positions[id] : area ? { x: (e.clientX - bounds.left) * ratio / scale,
+        y: (e.clientY - bounds.top) * ratio / scale } : { x: view.scrollLeft, y: view.scrollTop } }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
   function move(e: PointerEvent) {
     const gesture = drag.current
     if (!gesture || gesture.pointerId !== e.pointerId || !viewport.current) return
     const { at, id, start, ratio } = gesture, dx = (e.clientX - start.x) * ratio, dy = (e.clientY - start.y) * ratio
-    if (!id) {
+    if (gesture.box) {
+      setBox({ left: at.x + Math.min(0, dx / scale), top: at.y + Math.min(0, dy / scale),
+        width: Math.abs(dx / scale), height: Math.abs(dy / scale) })
+    } else if (!id) {
       viewport.current.scrollLeft = at.x - dx
       viewport.current.scrollTop = at.y - dy
     } else {
@@ -108,6 +119,11 @@ export function StudioCanvas({ board, selected, onSelect, onChange, onError, wor
   function finish(e: PointerEvent) {
     if (e.pointerId !== drag.current?.pointerId) return
     if (moving && e.type === 'pointerup') commitPositions(positions)
+    if (drag.current?.box && e.type === 'pointerup') onSelection(box ? nodes.filter(({ id }) => {
+      const p = positions[id]
+      return p.x < box.left + box.width && p.x + width > box.left && p.y < box.top + box.height && p.y + height > box.top
+    }).map(n => n.id) : [])
+    setBox(undefined)
     setMoving(undefined)
     drag.current = undefined
   }
@@ -121,12 +137,12 @@ export function StudioCanvas({ board, selected, onSelect, onChange, onError, wor
   return <div className="studio-stage" onKeyDown={e => {
     if (link && e.key === 'Escape') { e.preventDefault(); setLink('') }
   }}>
-    <div className="studio-viewport" ref={viewport} onPointerDown={e => {
+    <div className="studio-viewport" ref={viewport} data-lasso={lasso} onPointerDown={e => {
       if ((e.target as HTMLElement).closest('.studio-node')) return
       setLink(''); begin(e)
     }} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
       <div className="studio-plane" style={{ width: `calc(200% + ${w * scale}px)`, height: `calc(200% + ${h * scale}px)` }}>
-        <div className="studio-graph" style={{ width: w, height: h, left: `calc(50% - ${w * scale / 2}px)`,
+        <div className="studio-graph" ref={graph} style={{ width: w, height: h, left: `calc(50% - ${w * scale / 2}px)`,
           top: `calc(50% - ${h * scale / 2}px)`, transform: 'scale(' + scale + ')' }}>
           <svg width={w} height={h} aria-hidden="true" className="studio-wires">
             {nodes.flatMap(n => n.needs.map(source => {
@@ -135,15 +151,21 @@ export function StudioCanvas({ board, selected, onSelect, onChange, onError, wor
                 d={`M${a.x + width} ${a.y + height / 2} C${a.x + width + bend} ${a.y + height / 2},${b.x - bend} ${b.y + height / 2},${b.x} ${b.y + height / 2}`} />
             }))}
           </svg>
+          {box && <span className="studio-selection" style={box}/>}
           {nodes.map((node, index) => {
             const Icon = kindIcon[node.kind as StudioKind], point = positions[node.id], status = workflow?.nodes[node.id]?.status
             const save = workflow?.nodes[node.id + ':save']
             const badge = save && status === 'succeeded'
               ? ({ pending: '待保存', running: '保存中', succeeded: '已保存', failed: '保存失败', skipped: '未保存' })[save.status]
               : status ? stateName[status] : String(index + 1).padStart(2, '0')
+            const active = selection.length ? selection.includes(node.id) : selected === node.id
             return <div key={node.id} className="studio-node" style={{ left: point.x, top: point.y, width, height }}
-              data-selected={selected === node.id} data-link={link === node.id} data-kind={node.kind} onPointerDown={e => begin(e, node.id)}>
-              <button type="button" className="studio-node-body" onClick={() => select(node.id)} aria-pressed={selected === node.id}>
+              data-selected={active} data-link={link === node.id} data-kind={node.kind} onPointerDown={e => begin(e, node.id)}>
+              <button type="button" className="studio-node-body" onClick={e => {
+                if (!link && (lasso || e.shiftKey || e.ctrlKey || e.metaKey)) {
+                  onSelection(selection.includes(node.id) ? selection.filter(id => id !== node.id) : [...selection, node.id])
+                } else select(node.id)
+              }} aria-pressed={active}>
                 <span><Icon size={15}/>{studioLabels[node.kind]}<small>{badge}</small><GripVertical size={14}/></span>
                 <strong>{node.label || '未命名节点'}</strong><em>{node.task || '填写任务内容'}</em>
               </button>

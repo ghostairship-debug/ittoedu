@@ -1,12 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { WorkflowLibraryAPI, WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { compileStudioPlan, freezeStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
 import { connect, readBoard, removeNode, researchPlan, template } from '../../src/renderer/workbench/studio/board'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
 
-afterEach(() => { cleanup(); localStorage.clear() })
+const original = window.desktopAPI
+afterEach(() => { cleanup(); localStorage.clear(); window.desktopAPI = original })
 
 it('keeps old Studio submissions replayable and binds publication only to this reviewed run', () => {
   const plan: StudioPlan = { name: 'Demo', brief: '', nodes: [
@@ -21,11 +23,78 @@ it('keeps old Studio submissions replayable and binds publication only to this r
   expect(() => freezeStudioPlan(reviewed, original)).toThrow('不一致')
   expect(() => readBoard({ ...template('blank'), plan: reviewed })).toThrow()
   expect(() => compileStudioPlan({ ...reviewed, delivery: { ...reviewed.delivery, nodes: ['n2'] } })).toThrow('交付选择')
-  for (const [kind, count] of [['story', 3], ['report', 2], ['data', 1], ['app', 0]] as const) {
+  for (const [kind, count] of [['story', 3], ['report', 2], ['data', 1], ['app', 1]] as const) {
     const board = template(kind).plan, run = { ...board, delivery: studioDeliverySelection(board) }
     const graph = validateWorkflowDefinition(freezeStudioPlan(run, studioInstruction(run)))
     expect(graph.nodes.filter(node => plannedWorkflowProduct(graph, node))).toHaveLength(count)
   }
+})
+
+it('keeps the app deliverable ahead of its review and respects an explicit candidate-only run', () => {
+  const onRun = vi.fn<(plan: StudioPlan) => void>()
+  render(<WorkflowStudio workspaceId="app-review" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
+  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'app' } })
+  fireEvent.click(screen.getByText('运行流程'))
+  const html = screen.getByRole('checkbox', { name: /\.html$/ })
+  expect(html).toBeChecked()
+  fireEvent.click(html)
+  fireEvent.click(screen.getByText('确认运行'))
+  const [plan] = onRun.mock.calls[0]!
+  const graph = compileStudioPlan(plan)
+  expect(graph.nodes).toHaveLength(3)
+  expect(graph.nodes[1]).toMatchObject({ singlePass: true, delegation: { delivery: 'text' }, product: { format: 'text' } })
+  expect(graph.nodes[2]).not.toHaveProperty('singlePass')
+  expect(graph.nodes[2].needs).toContain(graph.nodes[1].id)
+  expect(graph.nodes.some(n => n.kind === 'tool' && n.call.name === 'file.save')).toBe(false)
+})
+
+it('saves and reconnects a selected fragment without sending its example or library to the model', async () => {
+  const entries: WorkflowLibraryItem[] = []
+  const api: WorkflowLibraryAPI = {
+    list: vi.fn(async () => [...entries]),
+    save: async (workspace, draft, previous) => {
+      expect(workspace).toBe('fragments')
+      const result = { ...draft, id: previous?.id ?? 'reusable', revision: (previous?.revision ?? 0) + 1, updatedAt: 1 }
+      entries[0] = result
+      return result
+    }, remove: vi.fn(),
+  }
+  window.desktopAPI = { ...original, workflowLibrary: api }
+  const onRun = vi.fn<(plan: StudioPlan) => void>()
+  render(<WorkflowStudio workspaceId="fragments" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
+  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'app' } })
+  expect(api.list).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('开发应用', { selector: '.studio-node-body strong' }), { shiftKey: true })
+  fireEvent.click(screen.getByText('存为片段 · 1'))
+  fireEvent.change(screen.getByLabelText('别名或用途'), { target: { value: '私有别名' } })
+  fireEvent.click(screen.getByLabelText('允许内置 AI 在此工作空间使用'))
+  await waitFor(() => expect(screen.getByText('存入流程库')).toBeEnabled())
+  fireEvent.click(screen.getByText('存入流程库'))
+  await screen.findByText('开发应用 · 第 1 版')
+  expect(entries[0]).toMatchObject({ enabled: true, aliases: ['私有别名'], inputs: [{ label: '交互设计' }] })
+  fireEvent.click(screen.getByLabelText('关闭流程库'))
+  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'blank' } })
+  fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '确定用途' } })
+  fireEvent.click(screen.getByRole('button', { name: '流程库' }))
+  fireEvent.change(screen.getByLabelText('查找流程'), { target: { value: '私有别名' } })
+  fireEvent.click(await screen.findByText('开发应用'))
+  const upstream = screen.getByLabelText(/接收上游 · 交互设计/) as HTMLSelectElement
+  expect(screen.getByText('插入画布')).toBeDisabled()
+  fireEvent.change(upstream, { target: { value: upstream.options[1].value } })
+  fireEvent.change(screen.getByLabelText('本次要求'), { target: { value: '课堂投票' } })
+  fireEvent.click(screen.getByText('插入画布'))
+  expect(onRun).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('运行流程'))
+  fireEvent.click(screen.getByText('确认运行'))
+  const [plan] = onRun.mock.calls[0]!
+  const [input, output] = compileStudioPlan(plan).nodes
+  expect(output).toMatchObject({ needs: [input.id], shared: '课堂投票', singlePass: true })
+  expect(input).not.toHaveProperty('shared')
+  expect(studioInstruction(plan)).not.toMatch(/专注计时器|私有别名/)
+  expect(plan.nodes[1].origin).toMatchObject({ id: entries[0].id, revision: 1 })
+  fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '调整原来的投票方式' } })
+  expect(screen.queryByText(/引用自流程库/)).toBeNull()
+  expect(entries[0].plan.nodes[0].task).toContain('响应式')
 })
 
 it('offers leaf files at review, shows the saved receipt and chooses a fresh name on another run', () => {
