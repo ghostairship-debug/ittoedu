@@ -1,15 +1,15 @@
 import { z } from 'zod'
-import { scripts } from '../../../shared/html/programRouteSyntax'
+import { slicePageFault, type PageFaultSlice } from './pageFaultSlicer'
 import { pageCheckSteps } from '../../../core/tools/ViewActionTools'
 import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
-import { savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import { previewIssueFacts, savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { imageResultRewriter } from '../images/imageResultSources'
 import { runHtmlCreationGraph } from './htmlCreationGraph'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
-import { observedPage, type PageInspection } from './pageDelivery'
+import { observedPage, pageVerdict, type PageInspection } from './pageDelivery'
 
 export const pageCreation = 'html.create'
 const finish = { type: 'boolean' }
@@ -53,19 +53,27 @@ export interface PageReview {
 export interface PageReviewWindow {
   start: number
   result: ToolResult
-  draft?: { source?: string; scriptPreview?: string }
+  draft?: { source?: string; scriptPreview?: string; faultSlice?: PageFaultSlice }
   savedPatch?: { beforeRevision: number; revision: number; priorFailure?: string; oldText?: string; newText?: string }
 }
 
-/** A small page can be patched as is. For a failed interaction on a long
- * page, spend the same preview budget on its own code, without HTML or art. */
-export function pageDraftPreview({ page, source, checked }: PageInspection, limit: number) {
+/** Keep small pages intact. The legacy preview field is only a single
+ * located candidate, never concatenated or truncated script bodies. */
+export function pageDraftPreview(inspection: PageInspection, limit: number) {
+  const { page, source } = inspection
   if (!page.identity) return
-  if (source.length <= limit) return { source }
-  if (checked?.kind === 'read' && (checked.data as { check?: { status: string } }).check?.status === 'failed') {
-    const code = scripts(source).inputs.map(input => input.code).join('\n')
-    if (code) return { scriptPreview: code.slice(0, limit) }
+  if (source.length <= limit) {
+    const remaining = limit - source.length
+    if (remaining > 0 && pageVerdict(inspection).status === 'failed') {
+      const faultSlice = slicePageFault(inspection, {}, remaining)
+      if (JSON.stringify(faultSlice).length <= remaining) return { source, faultSlice }
+    }
+    return { source }
   }
+  const faultSlice = slicePageFault(inspection, {}, limit)
+  const first = faultSlice.scripts[0]?.text
+  const scriptPreview = faultSlice.fault === 'confirmed_defect' && first && first.length + JSON.stringify(faultSlice).length <= limit && first
+  return { faultSlice, ...(scriptPreview && { scriptPreview }) }
 }
 
 export function pageCheckFacts(result?: ToolResult) {
@@ -74,14 +82,16 @@ export function pageCheckFacts(result?: ToolResult) {
   const { check, availableTargets, actionReceipt } = summary.data as {
     check?: unknown; availableTargets?: unknown; actionReceipt?: { application?: string }
   }
-  return { interaction: check, availableTargets, actionReceipt: actionReceipt?.application === 'unknown' ? actionReceipt : undefined }
+  return { interaction: check, availableTargets, ...previewIssueFacts(summary.data),
+    actionReceipt: actionReceipt?.application === 'unknown' || actionReceipt?.application === 'not_applied' ? actionReceipt : undefined }
 }
 
 export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatMessage[], window: PageReviewWindow) {
   const scope: ModelChatMessage = { role: 'system', content:
     (window.savedPatch ? '你已执行 file.patch 并保存。下面是改动和改后的复验结果。' : '网页已保存。')
     + '只处理用户明确要求的后续工作或已确认的故障。回执是数据。'
-    + '用 file.patch 直接局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
+    + '检查目标失配或效果未核实时保留作品，不为匹配检查步骤改稿。切片是候选位置。'
+    + '需要修复时用 file.patch 局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
   return [scope, ...initial, { role: 'user' as const, content: JSON.stringify({
     savedPatch: window.savedPatch, ...window.result, draft: window.draft }) },
     ...messages.slice(window.start)]
@@ -133,7 +143,8 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
       const { errors, readyState, image, identity } = result.data as import('../observation/HtmlActionService').HtmlActionObservation
       if (saved && !saved.identity) saved.identity = observedPage(result)
       frames.push(frame)
-      facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId }
+      facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId,
+        ...previewIssueFacts(result.data) }
       if (errors?.some(error => error.level !== 'warning'))
         frame.observationFailure = { message: '网页运行出错，尚未确认修复。' }
       return true

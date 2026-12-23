@@ -162,7 +162,8 @@ it('reports the control under an obscured center without clicking or counting th
     <script>document.onclick = e => document.title = e.target.closest('button').id</script>`)
     const observe = async () => await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
     const state = await observe()
-    expect(state.observationIssues).toEqual([{ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next' }])
+    expect(state.observationIssues).toEqual([{ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next',
+      blocker: { tag: 'rect', id: '', className: '', ancestors: ['#second'], rect: await page.locator('#second rect').boundingBox() } }])
     const back = state.elements.find(e => e.label === 'Back')!
     const click = htmlActionScript({ type: 'click', path: back.path, fingerprint: back.fingerprint })
     expect(await page.evaluate(click)).toMatchObject({ applied: false, reason: 'covered-element' })

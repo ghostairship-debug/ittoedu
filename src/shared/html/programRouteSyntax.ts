@@ -1,7 +1,9 @@
 import { parse, type AnyNode } from 'acorn'
+import type { DefaultTreeAdapterTypes } from 'parse5'
+import { parseHtmlSourceDocument } from './htmlSourceParser'
 import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
 
-type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
+type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; elementOffset?: number; label?: string }
 export type Script = Input & { root: AnyNode; module: boolean; documentSource?: string; dataId?: string }
 export const string = (node?: AnyNode | null) =>
   node?.type === 'Literal' && typeof node.value === 'string' ? node.value
@@ -16,13 +18,68 @@ export const property = (node: AnyNode, computed: boolean) =>
 export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression'
   || node?.type === 'ArrowFunctionExpression'
 
+type Element = DefaultTreeAdapterTypes.Element
+const attr = (element: Element, name: string) => element.attrs.find(a => a.name === name)?.value
+const normalized = (value = '') => value.replace(/\s+/gu, ' ').trim()
+
+// Parse text and ID references in the element's own root. Keep the start tag
+// offset as the join key: decoded text has no reliable offset in the source.
+function elementNames(document: DefaultTreeAdapterTypes.Document) {
+  const names = new Map<number, string>()
+  function collect(root: DefaultTreeAdapterTypes.Document | DefaultTreeAdapterTypes.DocumentFragment) {
+    const ids = new Map<string, Element>()
+    const content = new Map<Element, string>()
+    function visit(element: Element): string {
+      const tag = element.tagName
+      if (tag === 'template') {
+        if (attr(element, 'shadowrootmode') === 'open') collect((element as DefaultTreeAdapterTypes.Template).content)
+        return ''
+      }
+      if (['script', 'style', 'noscript', 'head'].includes(tag)) return ''
+      const id = attr(element, 'id')
+      if (id && !ids.has(id)) ids.set(id, element)
+      const hidden = attr(element, 'aria-hidden')?.toLowerCase() === 'true' || attr(element, 'hidden') !== undefined
+        || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr(element, 'style') ?? '')
+      let text = ''
+      for (const child of element.childNodes) {
+        if ('value' in child) text += child.value
+        else if ('tagName' in child) text += visit(child)
+      }
+      // A later action can reveal this subtree. Preserve each element's own
+      // name while excluding hidden descendants from their parent's text.
+      content.set(element, normalized(text))
+      if (hidden) return ''
+      if (tag === 'br') return ' '
+      if (['button', 'a', 'input', 'textarea', 'select', 'summary', 'output'].includes(tag)) return ''
+      return /^(div|p|li|section|article|h[1-6])$/.test(tag) ? ' ' + text + ' ' : text
+    }
+    for (const child of root.childNodes) if ('tagName' in child) visit(child)
+    for (const [element, text] of content) {
+      const start = element.sourceCodeLocation?.startTag?.startOffset
+      if (start === undefined) continue
+      const referenced = normalized(attr(element, 'aria-labelledby')).split(' ').map(id => {
+        const target = ids.get(id)
+        return target && (normalized(attr(target, 'aria-label')) || content.get(target))
+      }).filter(Boolean).join(' ')
+      const label = normalized(attr(element, 'aria-label')) || referenced || normalized(attr(element, 'title'))
+        || normalized(attr(element, 'placeholder')) || text || attr(element, 'id')
+      if (label) names.set(start, label)
+    }
+  }
+  collect(document)
+  return names
+}
+
 // Read the author script and event attributes without mounting the program or
 // performing a click. Keep attribute offsets in decoded JS until final encoding.
-export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
+export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string,
+  document?: DefaultTreeAdapterTypes.Document) {
   const inputs: Script[] = []
   const data: { code: string; offset: number; dataId: string }[] = []
   const opaque: { from: number; to: number }[] = []
   const labels = new Map<string, string>()
+  const names = kind === 'html' ? elementNames(document ?? parseHtmlSourceDocument(html)) : new Map<number, string>()
+  const tokens = kind === 'html' ? scanHtmlSource(html).tokens : []
   const read = (input: Input, module = false) => {
     try {
       inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root: parse(input.code, {
@@ -34,9 +91,8 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
   }
   if (kind === 'module') {
     read({ code: html, offset: 0 }, true)
-    return { inputs, labels, data, opaque }
+    return { inputs, labels, data, opaque, names, tokens }
   }
-  const { tokens } = scanHtmlSource(html)
   for (const [i, token] of tokens.entries()) {
     if (token.rawKind === 'script') {
       const attrs = tokens[i - 1].attributes ?? []
@@ -49,15 +105,15 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
     }
     if (token.kind !== 'start-tag') continue
     const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
-    const label = token.attributes?.find(a => a.name === 'aria-label')?.decodedValue
-      || (tokens[i + 1]?.kind === 'text' && html.slice(token.span.end, tokens[i + 1].span.end).trim()) || id
+    const elementOffset = token.span.start
+    const label = names.get(elementOffset)
     if (id && label) labels.set(id, labels.has(id) ? '' : label)
     for (const attribute of token.attributes ?? []) {
       if (!/^on[a-z]+$/.test(attribute.name) || !attribute.valueSpan || !attribute.decodedValue) continue
-      read({ code: attribute.decodedValue, offset: attribute.valueSpan.start, attribute, label })
+      read({ code: attribute.decodedValue, offset: attribute.valueSpan.start, attribute, elementOffset, label })
     }
   }
-  return { inputs, labels, data, opaque }
+  return { inputs, labels, data, opaque, names, tokens }
 }
 
 /** Track a variable by its lexical declaration. A loop counter, a click

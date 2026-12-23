@@ -81,6 +81,7 @@ export interface HostToolServices {
   deliveries?: DocumentDeliveryServicePort
   observations?: ObservationServicePort
   viewActionElements?(runId: string, handle: string): ObservationResult['elements']
+  sameViewControl?(runId: string, before: string, after: string): boolean | undefined
   /** Thin routes to the existing durable owners; this is not a second job store. */
   jobs?: {
     list?(runIds: readonly string[]): Promise<readonly (HostJobRef & { status: string })[]>
@@ -468,6 +469,10 @@ export class HostToolCoordinator {
   viewActionElements(runId: string, handle: string) {
     this.serviceRun(runId)
     return this.services.viewActionElements?.(runId, handle)
+  }
+  sameViewControl(runId: string, before: string, after: string) {
+    this.serviceRun(runId)
+    return this.services.sameViewControl?.(runId, before, after)
   }
   runViewCheck(runId: string, operationId: string, work: () => Promise<ToolResult>): Promise<ToolResult> {
     this.serviceRun(runId)

@@ -214,6 +214,15 @@ export interface ObservationServicePort {
   readResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }>
 }
 
+/** The actual hit in the sampled frame, including SVG children and their layer selectors. */
+export interface PreviewHitBlocker {
+  tag: string
+  id: string
+  className: string
+  rect: ObservationClip
+  ancestors?: string[]
+}
+
 export interface ActionReceiptFacts {
   operationId?: string
   /** Whether Main requested an action from the frame. */
@@ -226,6 +235,7 @@ export interface ActionReceiptFacts {
   /** The frame's reason for a definite rejection. */
   reason?: string
   blockedBy?: string
+  blocker?: PreviewHitBlocker
   /** CSS coordinates in the frame that evaluated this hit. */
   hitPoint?: { x: number; y: number }
   targetRect?: { x: number; y: number; width: number; height: number }
@@ -233,8 +243,9 @@ export interface ActionReceiptFacts {
 
 export type PreviewObservationIssue =
   | { kind: 'font-fallback' | 'image-load-failed' | 'clipped-text'; target: string }
-  | { kind: 'control-center-hit-other'; target: string; hitTarget: string }
-  | { kind: 'clipped-control'; target: string; visibleFraction: number }
+  | { kind: 'control-center-hit-other'; target: string; targetRole?: string; hitTarget: string; blocker?: PreviewHitBlocker; modalBackground?: true }
+  | { kind: 'control-center-covered'; target: string; targetRole?: string; blockedBy: string; blocker?: PreviewHitBlocker; modalBackground?: true }
+  | { kind: 'clipped-control'; target: string; visibleFraction: number; scrollable?: boolean }
   | { kind: 'component-runtime'; target: string; status: 'failed' | 'partial'; message?: string }
   | { kind: 'runtime-error'; message: string }
 
@@ -264,7 +275,7 @@ export type ObservationResult = {
   originalImage?: ObservationImageResource
   /** Only a persistent interactive observation supplies handles. */
   generation?: number
-  elements?: readonly { handle: string; tag: string; role: string; label: string; text: string; editable: boolean; value?: string;
+  elements?: readonly { handle: string; tag: string; role: string; label: string; text: string; textRuns?: string[]; editable: boolean; interactive?: boolean; value?: string;
     rect: { x: number; y: number; width: number; height: number } }[]
   reason?: string
 }

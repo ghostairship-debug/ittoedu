@@ -77,10 +77,14 @@ export interface ViewCheckStepResult {
   before?: CheckIdentity
   viewport?: ObservationViewport
   target?: { label: string; role?: string }
-  expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null; reason?: 'already-matched' | 'missing-before' | 'text-not-observed' }
+  candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'rect'>[]
+  expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
+    reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
 }
+export type PageFault = 'not_dispatched' | 'dispatched_unverified' | 'confirmed_defect'
 export interface ViewCheckReceipt {
   status: 'passed' | 'failed' | 'unverified'
+  fault?: PageFault
   initial?: ToolResult
   steps: ViewCheckStepResult[]
   observationStep?: number
@@ -95,6 +99,17 @@ const observationData = (result?: ToolResult): CheckObservation | undefined =>
 const visibleElements = (observation?: CheckObservation) => observation?.fullObservation?.elements ?? observation?.elements ?? []
 const sameLabel = (element: ObservedElement, target: { label: string; role?: string }) =>
   normalized(element.label) === normalized(target.label) && (!target.role || (element.role || element.tag) === target.role)
+const interactive = (e: ObservedElement) => e.interactive ?? (e.editable ||
+  /^(button|a|input|select|textarea|summary)$/.test(e.tag) ||
+  /^(button|link|checkbox|combobox|menuitem|option|radio|slider|switch|tab|textbox)$/.test(e.role))
+
+function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedElement>, action: Step['action']) {
+  const named = elements.filter(e => sameLabel(e, target))
+  const controls = named.filter(e => interactive(e) && (action === 'click' || e.editable))
+  // Custom delegated click targets can be ordinary elements. Only fall back
+  // to these when there is no actionable exact match.
+  return controls.length ? controls : named
+}
 
 /** Suggest only names the next step can actually resolve. Repeated labels
  * need a handle, and cutting a label to fit would describe another target. */
@@ -105,7 +120,7 @@ export function viewCheckTargets(elements: readonly ObservedElement[]) {
     const key = JSON.stringify([normalized(element.label), element.role || element.tag])
     unique.set(key, unique.has(key) ? null : element)
   }
-  const rank = (e: ObservedElement) => Number(!!(e.editable || e.role || e.tag === 'button' || e.tag === 'a'))
+  const rank = (e: ObservedElement) => Number(interactive(e))
   return [...unique.values()].filter(e => e !== null).sort((a, b) => rank(b) - rank(a)).slice(0, 24)
     .flatMap(e => {
       const target = namedElement.safeParse({ label: e.label, role: e.role || e.tag })
@@ -115,23 +130,59 @@ export function viewCheckTargets(elements: readonly ObservedElement[]) {
 const incompleteFrameCoverage = (observation: CheckObservation) =>
   observation.observationScope?.frames?.some(frame => frame.status === 'unavailable' || frame.truncatedElements > 0) ?? false
 
-function checkExpected(expect: Expectation, observation: CheckObservation): NonNullable<ViewCheckStepResult['expectation']> {
+// An elapsed time or a final tally describes a frame. Neither identifies
+// the action that caused it or establishes what happened between frames.
+function incidentalReading(element: ObservedElement, content: string) {
+  if (element.role === 'timer') return 'timer-only'
+  // A field caption may be long. A separate result clause (including one
+  // followed by a comma and a tally) is more than a field and its value.
+  const text = normalized(content)
+  const reading = /(?<!\d)(?:([1-9]\d*) *\/ *\1(?: *分)?|\d{1,2}:\d{2}(?::\d{2})?)$/u.exec(text)
+  if (!reading || /\p{L}.*[,，。;；!?！？]/u.test(text)) return
+  return reading[1] ? 'score-only' : 'timer-only'
+}
+
+type ElementExpectation = Exclude<Expectation, { locationId: string }>
+function assertionMatches(expect: ElementExpectation, observation: CheckObservation) {
+  const elements = visibleElements(observation)
+  if ('label' in expect) return elements.filter(element => sameLabel(element, expect))
+  const text = normalized(expect.text)
+  const matches: ObservedElement[] = []
+  for (const element of elements) {
+    for (const run of element.textRuns ?? [element.text]) if (normalized(run) === text) matches.push(element)
+  }
+  return matches
+}
+
+function checkExpected(expect: Expectation, observation: CheckObservation, before?: CheckObservation,
+  writtenControl?: (element: ObservedElement) => boolean): NonNullable<ViewCheckStepResult['expectation']> {
   if ('locationId' in expect) {
     const identity = observation.identity
     if (!identity?.locationId || expect.stateId !== undefined && identity.stateId === undefined) return { status: 'unverified' }
     const matches = identity.locationId === expect.locationId && (expect.stateId === undefined || identity.stateId === expect.stateId)
     return { status: matches ? 'matched' : 'mismatch', actual: expect.stateId === undefined ? identity.locationId : identity.stateId }
   }
-  const elements = visibleElements(observation)
+  const matches = assertionMatches(expect, observation)
+  // Count full matches, but keep all label candidates for ambiguity and value mismatches below.
+  if (before && matches.length) {
+    const count = (items: ObservedElement[]) => 'label' in expect && expect.value !== undefined
+      ? items.filter(e => e.value === expect.value).length : items.length
+    const current = count(matches)
+    if (current && count(assertionMatches(expect, before)) >= current
+      && !(matches.length === 1 && writtenControl?.(matches[0]!)))
+      return { status: 'unverified', reason: 'already-matched' }
+  }
   if ('text' in expect) {
-    if (elements.some(element => normalized(element.text) === normalized(expect.text))) return { status: 'matched' }
+    if (matches.some(e => !incidentalReading(e, expect.text))) return { status: 'matched' }
+    if (matches.length) return { status: 'unverified', reason: incidentalReading(matches[0]!, expect.text), actual: expect.text }
     // Canvas, images and text without an indexed owner can still present the word.
     return { status: 'unverified', reason: 'text-not-observed' }
   }
-  const matches = elements.filter(element => sameLabel(element, expect))
   if (matches.length > 1 || !matches.length && incompleteFrameCoverage(observation)) return { status: 'unverified' }
   const element = matches[0]
-  if (!element) return { status: 'mismatch' }
+  if (!element) return { status: 'unverified', reason: 'label-not-observed' }
+  const incidental = incidentalReading(element, element.label)
+  if (incidental && expect.value === undefined) return { status: 'unverified', reason: incidental, actual: element.label }
   if (expect.value === undefined) return { status: 'matched' }
   return element.value === undefined ? { status: 'unverified' }
     : { status: element.value === expect.value ? 'matched' : 'mismatch', actual: element.value }
@@ -141,13 +192,19 @@ function checkExpected(expect: Expectation, observation: CheckObservation): NonN
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
   act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state' }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null,
-  handleElements?: (handle: string) => ObservationResult['elements']): Promise<ToolResult> {
+  handleElements?: (handle: string) => ObservationResult['elements'],
+  sameControl?: (before: string, after: string) => boolean | undefined): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
   let receipt: ActionReceiptFacts | undefined
   const finish = (): ToolResult => {
     const { actionReceipt: _prior, ...data } = observationData(current) ?? {}
+    if (check.status === 'failed') check.fault = 'confirmed_defect'
+    else if (check.status === 'unverified') {
+      const sent = receipt?.trustedInputDispatched ?? (receipt?.dispatch === 'dispatched' && receipt.application !== 'not_applied')
+      check.fault = sent ? 'dispatched_unverified' : 'not_dispatched'
+    }
     return { kind: 'read', data: { ...data, ...(receipt ? { actionReceipt: receipt } : {}), check }, ...(current?.images ? { images: current.images } : {}) }
   }
   if (!('handle' in steps[0]!.target)) {
@@ -160,22 +217,23 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     const tool = step.action === 'input' ? 'view.input' : 'view.click'
     const wanted = step.target
     // Resolve before dispatch consumes the handle, using its complete capture even for paged observations.
-    const elements = 'handle' in wanted && step.action === 'click' && step.expect && !('locationId' in step.expect)
-      ? handleElements?.(wanted.handle) : undefined
-    const observed: CheckObservation | undefined = elements ? { elements } : observationData(current)
-    const matching = 'handle' in wanted ? [] : visibleElements(observed).filter(element => sameLabel(element, wanted))
+    const elements = 'handle' in wanted ? handleElements?.(wanted.handle) : undefined
+    const observed: CheckObservation | undefined = elements ? { elements, identity: currentIdentity() ?? undefined } : observationData(current)
+    const matching = 'handle' in wanted ? [] : actionMatches(visibleElements(observed), wanted, step.action)
     const targetAmbiguous = matching.length > 1 || matching.length === 1 && !!observed && incompleteFrameCoverage(observed)
     const handle = 'handle' in wanted ? wanted.handle : !targetAmbiguous ? matching[0]?.handle : undefined
     const identity = observed?.identity ?? currentIdentity()
     const before = identity ? { documentId: identity.documentId, epoch: identity.epoch,
       revision: identity.revision, locationId: identity.locationId, stateId: identity.stateId } : undefined
-    const selected = matching.length === 1 ? matching[0] : undefined
-    const target = 'label' in wanted ? selected ? { label: selected.label, role: selected.role || selected.tag } : wanted : undefined
+    const selected = 'handle' in wanted ? elements?.find(e => e.handle === wanted.handle) : matching.length === 1 ? matching[0] : undefined
+    const target = selected ? { label: selected.label, role: selected.role || selected.tag } : 'label' in wanted ? wanted : undefined
     const viewport = observed?.observationScope?.viewport ?? observed?.viewport ?? observed?.coverage?.viewport
     const stepIdentity = { ...(before ? { before } : {}), ...(target ? { target } : {}), ...(viewport ? { viewport } : {}) }
     if (!handle) {
       receipt = undefined
-      check.steps.push({ index, tool, ...stepIdentity, result: { kind: 'error', code: targetAmbiguous ? 'view-check-target-ambiguous' : 'view-check-target-missing',
+      const candidates = matching.slice(0, 12).map(e => ({ handle: e.handle, role: e.role || e.tag, label: e.label, rect: e.rect }))
+      check.steps.push({ index, tool, ...stepIdentity, ...(targetAmbiguous && { candidates }),
+        result: { kind: 'error', code: targetAmbiguous ? 'view-check-target-ambiguous' : 'view-check-target-missing',
         message: targetAmbiguous ? '当前观察不能唯一确定目标；请使用定向观察或已确认的句柄。' : '当前观察没有对应目标；本步动作未发出。' } })
       return finish()
     }
@@ -195,12 +253,30 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     current = result
     check.observationStep = index
-    let checked = step.expect ? checkExpected(step.expect, outcome)
-      : receipt.goal === 'achieved' ? { status: 'matched' as const } : undefined
-    if (step.action === 'click' && step.expect && checked?.status === 'matched') {
+    if (before && outcome.identity && (before.documentId !== outcome.identity.documentId ||
+      before.epoch !== outcome.identity.epoch || before.revision !== outcome.identity.revision)) {
+      facts.expectation = { status: 'unverified', reason: 'version-changed' }
+      return finish()
+    }
+    const sameTarget = (e: ObservedElement) => sameControl?.(handle, e.handle) ?? e.handle === handle
+    const writtenControl = step.action === 'input' && step.expect && 'value' in step.expect && step.expect.value === step.value
+      && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
+    let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl)
+      : step.action === 'input' && receipt.goal === 'achieved' ? { status: 'matched' as const } : undefined
+    // Only a changed numeric readout on the clicked control can contradict a missing count.
+    if (checked?.reason === 'label-not-observed' && step.action === 'click' && selected && interactive(selected)
+      && step.expect && 'label' in step.expect && step.expect.value === undefined) {
+      const after = visibleElements(outcome).find(sameTarget)
+      const numeric = /^\d+(?:\.\d+)?$/u
+      if (after && !after.editable && interactive(after) && (!step.expect.role || step.expect.role === (after.role || after.tag))
+        && normalized(selected.label) !== normalized(after.label)
+        && numeric.test(normalized(after.label)) && numeric.test(normalized(step.expect.label)))
+        checked = { status: 'mismatch', actual: after.label }
+    }
+    if (step.expect && checked?.status === 'matched') {
       const beforeObservation = observed ?? ('locationId' in step.expect && before ? { identity: before } : undefined)
       if (!beforeObservation) checked = { ...checked, status: 'unverified', reason: 'missing-before' }
-      else if (checkExpected(step.expect, beforeObservation).status === 'matched')
+      else if ('locationId' in step.expect && checkExpected(step.expect, beforeObservation).status === 'matched')
         checked = { ...checked, status: 'unverified', reason: 'already-matched' }
     }
     if (checked) facts.expectation = checked

@@ -1,7 +1,7 @@
 import type { DocumentOperationResult } from '../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../shared/workbench/execution'
 import type { ToolResult } from '../../shared/workbench/tools'
-import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
+import type { ExportReceipt, PreviewObservationIssue, PreviewQuickFacts, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
@@ -111,6 +111,19 @@ function stepChanges(before: ToolResult | undefined, after: ToolResult) {
   if (appeared.length || disappeared.length) return { appeared, disappeared }
 }
 
+/** An observation may be projected as state or as an image with the same
+ * sampled issues. Keep the original target and geometry in both forms. */
+export function previewIssueFacts(data: unknown) {
+  const frame = record(data) ? data : {}
+  const full = record(frame.fullObservation) ? frame.fullObservation : {}
+  const quick = frame.quickFacts ?? full.quickFacts
+  const state = frame.observationIssues ?? full.observationIssues
+  return {
+    ...(record(quick) && Array.isArray(quick.issues) && quick.issues.length && { quickFacts: quick as unknown as PreviewQuickFacts }),
+    ...(Array.isArray(state) && state.length && { observationIssues: state as PreviewObservationIssue[] }),
+  }
+}
+
 /** A batch owns one last usable observation. Retain intermediate action facts
  * separately so a long path does not repeat every frame and its controls. */
 export function viewCheckModelResult(result: ToolResult, includeIssues = false): ToolResult {
@@ -123,10 +136,8 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
       if (includeIssues && !steps.length) return result
       const problems = (frame: ToolResult | undefined, index: number) => {
         if (!includeIssues || index === check.observationStep || frame?.kind !== 'read' || !record(frame.data)) return
-        const { errors, diagnostics, quickFacts, observationIssues } = frame.data
-        const issues: Record<string, unknown> = {}
-        if (record(quickFacts) && Array.isArray(quickFacts.issues) && quickFacts.issues.length) issues.quickFacts = quickFacts
-        if (Array.isArray(observationIssues) && observationIssues.length) issues.observationIssues = observationIssues
+        const { errors, diagnostics } = frame.data
+        const issues: Record<string, unknown> = previewIssueFacts(frame.data)
         if (Array.isArray(errors) && errors.length) issues.errors = errors
         const extra = Array.isArray(diagnostics) && diagnostics.filter(text => !Array.isArray(data.diagnostics) || !data.diagnostics.includes(text))
         if (extra && extra.length) issues.diagnostics = extra
@@ -138,7 +149,9 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
         || last?.expectation && last.expectation.status !== 'matched'
       const elements = record(_full) && Array.isArray(_full.elements) ? _full.elements : data.elements
       const availableTargets = unmatched && Array.isArray(elements) ? viewCheckTargets(elements) : undefined
-      return { ...result, data: { ...data, ...(availableTargets && { availableTargets }), check: {
+      const currentFrame = check.observationStep === -1 ? initial : steps.find(s => s.index === check.observationStep)?.result
+      const currentIssues = includeIssues && currentFrame?.kind === 'read' ? previewIssueFacts(currentFrame.data) : undefined
+      return { ...result, data: { ...data, ...currentIssues, ...(availableTargets && { availableTargets }), check: {
         ...facts,
         ...(initialIssues && { initial: initialIssues }),
         ...(initial?.kind === 'error' ? { initial: { code: initial.code, message: initial.message } } : {}),
@@ -260,9 +273,10 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     // step with a null nested preview. Reserve their identities first.
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
-      status: batch.status, observationStep: batch.observationStep, stepCount: batch.stepCount,
-      steps: batch.steps.map(({ index, tool, code, expectation, diagnostics, errors, observationIssues, quickFacts }) => ({
-        index, tool, code, ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
+      status: batch.status, fault: batch.fault, observationStep: batch.observationStep, stepCount: batch.stepCount,
+      steps: batch.steps.map(({ index, tool, code, candidates, expectation, diagnostics, errors, observationIssues, quickFacts }) => ({
+        index, tool, code, ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
+        ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
         ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
       })),
     } : batch

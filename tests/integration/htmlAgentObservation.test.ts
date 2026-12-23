@@ -42,7 +42,8 @@ it('reports a real wrong center hit in a state-only observation even after many 
       const state = await service.executeDocumentAction('r', doc, { name: 'html.observe', input: { detail: 'state' } })
       const projected = JSON.parse(JSON.stringify(builtin(state))).data
       expect(projected.image).toBeUndefined()
-      expect(projected.observationIssues).toContainEqual({ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next' })
+      expect(projected.observationIssues).toContainEqual({ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next',
+        blocker: { tag: 'button', id: 'front', className: '', rect: await page.locator('#front').boundingBox() } })
       expect(await page.title()).toBe('')
       const back = await page.locator('#back').boundingBox()
       await page.mouse.click(back!.x + back!.width / 2, back!.y + back!.height / 2)
