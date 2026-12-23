@@ -121,6 +121,8 @@ export interface AgentFileContext {
 }
 export interface AgentFileOutcome {
   data: unknown
+  /** Final disk edit after merging and inlining. Host only, outside the journal receipt. */
+  savedHtml?: string
   /** Host-only event after binding an explicitly opened or newly created Office original. */
   openedOffice?: { path: string; format: typeof officeFileKinds[number]; writable: boolean }
   /** Ephemeral Office print pages. Never part of the serialized tool receipt. */

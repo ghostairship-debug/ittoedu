@@ -292,10 +292,12 @@ export class AgentFileText {
           ? { afterVersion: sourceDocumentVersion(snapshot, result.revision) } : {}),
         ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false, dirty: true } }
     }
-    if (current.source === next) return { data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
-      afterVersion: current.version, saved: true, dirty: false } }
+    const html = /\.html?$/i.test(filename)
+    if (current.source === next) return { savedHtml: html ? next : undefined,
+      data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
+        afterVersion: current.version, saved: true, dirty: false } }
     const notices = new Set<string>()
-    if (/\.html?$/i.test(filename) && current.source.includes(HTML_AUTHORING_DATA_ID)) {
+    if (html && current.source.includes(HTML_AUTHORING_DATA_ID)) {
       if (edits && edits.length > 1) {
         // Mirror the open-document planner. Updating one field can move the
         // software-owned playback records as well as the following literals.
@@ -339,7 +341,7 @@ export class AgentFileText {
     // unseen human change does not turn that change into a new read.
     if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(filename)?.version === current.version))
       this.rememberDiskSource(context.runId, filename, afterVersion, next)
-    return { data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
+    return { savedHtml: html ? next : undefined, data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
       ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),
       afterVersion, saved: true, dirty: false } }
   }

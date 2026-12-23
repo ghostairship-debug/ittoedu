@@ -732,7 +732,10 @@ export class HostToolCoordinator {
     }
     if (view.kind === 'image') {
       const snapshot = view.snapshot as ImageJobSnapshot
-      return { ...view, snapshot: projectModelJobSnapshot({ ...snapshot, resources: this.imageSources(snapshot) }) }
+      const result = projectModelJobSnapshot({ ...snapshot, resources: this.imageSources(snapshot) }) as object
+      // Keep the job's own interval on the host receipt. Model projection omits both timestamps.
+      return { ...view, snapshot: snapshot.status === 'ready'
+        ? { ...result, createdAt: snapshot.createdAt, updatedAt: snapshot.updatedAt } : result }
     }
     if (view.kind === 'delegation') {
       const snapshot = view.snapshot as HostDelegationSnapshot
