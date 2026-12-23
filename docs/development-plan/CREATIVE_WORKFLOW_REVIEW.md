@@ -2,7 +2,23 @@
 
 2026-12-23 · [整合方案](CREATIVE_WORKFLOW_INTEGRATED.md)与[执行任务包](CREATIVE_WORKFLOW_PACKAGES.md)。本记录写评审结论、反例与处理决定。下载到其他机器后仍可按下方相对路径复核代码。完整请求和原始回复保留在评审机本地。
 
-**方案与任务拆分均已通过终审。** 两组各经过一轮实质修订。主要变化是把主创接手放到发布前，明确手改与绑定一起撤销，并把首作和续改拆开比较。
+**版本说明。** 下方 A2、B2 是 12 月 23 日当时版本的联合终审结论。用户随后转交了 Gemini 对完整源码的独立复评，结论为有条件进入执行。12 月 24 日据此修订任务包，未再次调用 Antigravity。原四轮记录保留，执行以[现行任务包](CREATIVE_WORKFLOW_PACKAGES.md)为准。
+
+<a id="gemini-recheck"></a>
+## 12 月 24 日补充评审与处理
+
+复核基线 `3a4f1c118`。CW01 与 CW02 仍作为首批。以下是本次拆包决定，尚无产品验收结论。
+
+| Gemini 的问题 | 核对后的决定 | 如何推翻或确认 |
+| --- | --- | --- |
+| 发现问题后仍要整页盲搜 | CW02 用 [CSS 规则定位](../../src/main/workbench/execution/relatedCssRules.ts)与[脚本来源](../../src/shared/html/programRouteSyntax.ts)独立生成同版故障材料，执行器只接线 | 用渡口空船和裁缝铺遮挡原稿定位、局改、复测，配正常稿区分误报。只看分数不能验收 |
+| 视觉投入太晚 | 提前做 CW02.5，沿用 [网页创建图](../../src/main/workbench/execution/htmlCreationGraph.ts) 与 [图像服务](../../src/main/workbench/images/ImageGenerationService.ts)。保留单图、代码绘图和未授权时的直接路径 | 两张倒序回执不串位，未知作业不重发。视觉与开销另作对照，不能由离线回放推断 |
+| 独立 HTML 无法同时承载私有绑定和干净交付 | CW04 选工程持久联动。`DocumentSession` 继续管独立 HTML 的正文历史，外发页没有活表关系。[工程绑定](../../src/core/v2/glxDocumentModel.ts)随作者工程进退，无外置第二套索引 | 普通 HTML 必测当前稿、撤销和明示更新。GLX 另测换表、撤销、冷开继续联动 |
+| 主进程无法直接提交 StudioDesign 画板 | 采纳先用现有原件的建议，首轮用 GLX 内报名页及内联 SVG 海报。[Studio 图片依赖](../../src/shared/workbench/studioPlan.ts)可直接供给 HTML，[SVG 编辑器](../../src/renderer/glx/GlxSvgEditor.tsx)能处理原图形，[联动目标](../../src/core/v2/guolingLinkageTargets.ts)可定位独立文字。原生桥单列 CW05B | CW05–CW08 验证同源两件、移动徽章和日期局改。已有原件能力不能代替待接通的工程装配。原生画板仍须等实际保存版本 |
+| `drive` 早退可能吞掉候选 | CW07 接受恢复反例，修正原因判断。[旧终态确认](../../src/main/workbench/execution/ExecutionEngine.ts#L2667)的部分完成分支限特定历史回执。[继承图](../../src/main/workbench/execution/ExecutionEngine.ts#L3251)会清标记。需先查更早的写入范围清空，再看 [drive](../../src/main/workbench/execution/ExecutionEngine.ts#L6419) | 冷开零重发，显式继续后只修待交网页。对照已结历史任务仍直接结束。有具体误判才改快捷路径 |
+| 一个双件样例不能证明跨领域优势 | CW09 继续分开评价工具与编排、首作与续改。CW10–CW12 补扩展条件，CW13–CW15 维持按需立项 | 首轮证据不外推到多文件并发、无头游戏仿真、Office 或影音制作 |
+
+以下为原始联合评审记录，文中的“画板”及放行结论按当时方案理解。
 
 ## 1. 如何评审
 
