@@ -17,8 +17,19 @@ export const embeddedWorkbookRequestSchema = z.strictObject({
   selection: xlsxTrialSeriesRequest.omit({ binding: true }).optional(),
 })
 export type EmbeddedWorkbookRequest = z.infer<typeof embeddedWorkbookRequestSchema>
+export const scheduleKeySchema = z.strictObject({
+  sheet: z.string().min(1), keyColumn: z.string().min(1), keyValue: z.string().min(1),
+})
+export type ScheduleKey = z.infer<typeof scheduleKeySchema>
+
 export interface EmbeddedWorkbookResult {
   rowMoves?: import('./workbookStructure').RowPermutation[]
+  /** Original caches that disagree with a successful calculation. Never expose their contents. */
+  cacheMismatches?: { sheet: string; cell: string }[]
+  /** Edges between formula cells in the original calculation, only needed for stale caches. */
+  formulaInputs?: Map<string, string[]>
+  /** Uppercase Sheet!Name or !Name (workbook scope), including dynamic expressions. */
+  definedNames?: Map<string, string>
   snapshot: OfficeDocumentSnapshot & { inspection: Extract<OfficeContentInspection, { format: 'xlsx' }> }
   series?: XlsxTrialSeries
   trialError?: string

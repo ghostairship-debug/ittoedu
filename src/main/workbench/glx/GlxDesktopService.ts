@@ -11,7 +11,8 @@ import { prepareImageResource } from '../admittedImageResource'
 import { GlxError, isGlxV2 } from '../../../core/glx/container'
 import { UserFacingError } from '../../../shared/errors'
 import { readSelectedPresentation } from '../../pptImportService'
-import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
+import { binding, bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
+import { scheduleKeySchema } from '../../../shared/workbench/embeddedWorkbook'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
 import { glxImageExtensions, glxImportExtensions } from '../../../shared/workbench/glxDesktop'
@@ -20,7 +21,7 @@ import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../s
 import type { DocumentHostService } from '../DocumentHostService'
 import { saveDocumentWithDialog } from '../documentSaveDialog'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
-import { applyProjectEditToSession, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
+import { applyProjectEditToSession, bindScheduleToProject, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
 import { deliverGlxFile } from './GlxDelivery'
 import { glxExternalCommandSchema } from '../../../shared/workbench/glxExternal'
 import { operateGlxExternal } from './GlxExternal'
@@ -50,6 +51,8 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('open'), path: id, passphrase: id.optional() }),
   z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
   z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
+  z.strictObject({ type: z.literal('bind-schedule'), ...scope, path: sourcePath, bytes: z.instanceof(Uint8Array),
+    source: scheduleKeySchema, targets: z.array(binding.omit({ from: true }).extend({ valueColumn: id })).min(1) }),
   z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(),
     edit: z.strictObject({ pageId: id, blockId: id.optional(), path: sourcePath, scope: z.enum(['one', 'all']) }).optional() }),
   z.strictObject({ type: z.literal('sources'), ...scope,
@@ -122,6 +125,8 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
   if (input.type === 'protection') return session.glx.encryption === 'passphrase'
   if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
+  if (input.type === 'bind-schedule')
+    return bindScheduleToProject(session, { ...input, expectedRevision: baseRevision }, { actor: 'human' })
   const renderOffice = (path: string, bytes: Uint8Array, view?: GlxOfficeView) => host.renderGlxOffice(path, bytes, view)
   if (input.type === 'preview') return createGlxPreview(session, snapshot, {
     pageId: input.pageId, path: input.path, blockId: input.blockId, editing: input.editing,

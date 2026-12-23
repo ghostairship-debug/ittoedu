@@ -6,6 +6,8 @@ import type { GlxDeliveryRequest, GlxDeliveryReceipt } from './glxDelivery'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxOfficeData } from './glxOffice'
+import type { ScheduleKey } from './embeddedWorkbook'
+import type { ScheduleBinding } from '../../core/v2/guolingLinkage'
 import type { EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 import type { FileArtifactBinding, MediaFileDraftInput } from './mediaFiles'
 
@@ -29,6 +31,7 @@ export type GlxAction =
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
+  | { type: 'bind-schedule'; path: string; bytes: Uint8Array; source: ScheduleKey; targets: ScheduleBinding[] }
   | { type: 'external'; command: GlxExternalCommand }
   | { type: 'transfer'; request: GlxTransferRequest }
   | { type: 'materials'; pageId: string; remove?: string[]; point?: { x: number; y: number }; libraryOnly?: boolean }
@@ -52,6 +55,7 @@ export type GlxDesktopResponse<T extends GlxDesktopRequest> =
   T extends { type: 'preview' } ? string :
   T extends { type: 'protection' } ? boolean :
   T extends { type: 'office' } ? GlxOfficeData :
+  T extends { type: 'bind-schedule' } ? { revision: number; notices: string[] } :
   T extends { type: 'external' } ? GlxExternalResult :
   T extends { type: 'deliver' } ? GlxDeliveryReceipt | null :
   T extends { type: 'import' | 'insert' | 'add-page' | 'materials' } ? DocumentSnapshot | null :

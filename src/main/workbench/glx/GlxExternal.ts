@@ -11,7 +11,8 @@ import type { GlxExternalCommand, GlxExternalDecision, GlxExternalResult } from 
 import type { DocumentHostService } from '../DocumentHostService'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { createGlxProjectSession } from './GlxV2ProjectAdapter'
-import { originals, prepareExternalMerge, type Originals } from './glxExternalMerge'
+import { originals, prepareExternalMerge, type MergedBooks, type Originals } from './glxExternalMerge'
+import { checkCaches, checkedWorkbookMerge } from './keyedWorkbookMerge'
 import { existingExternalSessions, externalSessions, type ExternalState } from './glxExternalSession'
 
 export function decodeExternalFile(path: string, bytes: Uint8Array) {
@@ -28,15 +29,16 @@ export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot
     revision: snapshot.revision, base: state.base, incoming })
   state.pending = plan.review.items.length ? { incoming, plan } : undefined
   state.info.pending = plan.review.items.length
-  state.info.message = state.info.pending ? '等待核对外部修改' : '没有未采用的更新'
+  state.info.message = plan.review.items.find(row => row.kind === 'conflict')?.reason ??
+    (state.info.pending ? '等待核对外部修改' : '没有未采用的更新')
   return plan.review
 }
 
 // Project all accepted changes on a detached draft. The live document gets
 // exactly one CAS history entry even when several linked originals change.
-async function projectLinkedFiles(previous: ProjectData, next: ProjectData, mergedBooks: Set<string>) {
+async function projectLinkedFiles(previous: ProjectData, next: ProjectData, mergedBooks: MergedBooks, notices: string[]) {
   const touched = new Set(next.bindings.links.flatMap(link => [link.from.path, link.to.path]))
-  const paths = [...new Set([...touched, ...mergedBooks])].filter(path =>
+  const paths = [...new Set([...touched, ...mergedBooks.keys()])].filter(path =>
     /\.(xlsx|docx|pptx)$/i.test(path) && !isDeepStrictEqual(previous.files[path], next.files[path]))
   if (!paths.length) return next
   const { projectEmbeddedWorkbookOffThread: workbook, projectEmbeddedOfficeOffThread: office } = await import('../office/officeContentWorker.js')
@@ -49,12 +51,22 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
       // Only a merged workbook needs fresh formula caches. A plain original
       // continues to be transferred verbatim.
       const prepared = await workbook(mergedBooks.has(path) ? { ...source, delivery: true } : source)
+      const local = previous.files[path]
+      if (!mergedBooks.has(path) && prepared.cacheMismatches?.length) {
+        const selected = next.bindings.links.filter(link => link.from.path === path)
+        // Taking the original consumes only its own formulas. For keyed or
+        // mixed links, applyGuolingLinkage checks prepared and retains safe
+        // candidates alongside conflicts. Coordinate-only links need this check.
+        if (!selected.some(link => link.from.keyColumn))
+          checkCaches(prepared, selected, local instanceof Uint8Array ? local : bytes)
+      }
       if (!touched.has(path)) {
         next.files[path] = prepared.snapshot.bytes
         continue
       }
-      if (previous.files[path] instanceof Uint8Array) next.files[path] = previous.files[path]!
-      await applyGuolingLinkage(staging, { path, expectedRevision: 0, prepared }, { workbook, office })
+      if (local instanceof Uint8Array) next.files[path] = local
+      const linked = await applyGuolingLinkage(staging, { path, expectedRevision: 0, prepared }, { workbook, office })
+      notices.push(...linked.notices)
     } else {
       const snapshot = await office({ ...source, format: /\.docx$/i.test(path) ? 'docx' : 'pptx' })
       await commitGuolingOffice(staging, next, 0, path, snapshot, office)
@@ -70,7 +82,21 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
     throw new Error('当前稿已变化，请重新对照。')
   const result = pending.plan.apply(decisions)
   const previous = modelToProjectData(snapshot.model)
-  const next = await projectLinkedFiles(previous, result.project, result.mergedBooks)
+  const notices: string[] = []
+  for (const [path, { local, incoming, merge }] of result.mergedBooks) {
+    const { projectEmbeddedWorkbookOffThread } = await import('../office/officeContentWorker.js')
+    const links = result.project.bindings.links.filter(link => link.from.path === path)
+    try { result.project.files[path] = await checkedWorkbookMerge(projectEmbeddedWorkbookOffThread, links, local, incoming, merge) }
+    catch (error) {
+      const item = pending.plan.review.items.find(row => row.path === path)!
+      item.kind = 'conflict'
+      item.suggested = 'defer'
+      item.reason = error instanceof Error ? error.message : '工作簿合并冲突，已保留当前稿。'
+      if (pending === state.pending) state.info.message = item.reason
+      throw error
+    }
+  }
+  const next = await projectLinkedFiles(previous, result.project, result.mergedBooks, notices)
   const assertActive = () => {
     if (externalSessions(owner).get(state.info.sessionId) !== state || pending !== state.pending
       || automatic && state.info.paused || owner.readIdentity().epoch !== snapshot.epoch) throw new Error('本次合回已取消。')
@@ -91,7 +117,7 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
   if (state.info.linked && !state.initial && !result.pending.size) state.initial = accepted
   state.pending = undefined
   state.info.pending = 0
-  state.info.message = '已核对并保留当前稿'
+  state.info.message = ['已核对并保留当前稿', ...notices].join('；')
   if (result.pending.size) compareExternal(state, current, pending.incoming)
   return current
 }

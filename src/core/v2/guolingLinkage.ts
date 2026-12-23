@@ -6,13 +6,14 @@ import {
 } from '../office/linkage'
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
-import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
+import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult, type WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { structuralWorkbookEdits } from '../../shared/workbench/workbookStructure'
 import type { ProjectData, ProjectSessionPort } from './guolingProject'
 import { textTarget, trackWorkbookReferences } from './guolingLinkageTargets'
 import { sourceIndex } from './projectPaths'
+import { cacheIssues, locateScheduleRecord, planTableFields, scheduleValue, type ScheduleKey } from './tableDrivenUpdate'
 
 /** Both runners operate on supplied bytes only. The host can inject its
  * existing embedded workbook/Office workers, without granting disk access. */
@@ -58,6 +59,75 @@ export function checkedOffice(run: OfficeRunner): OfficeRunner {
 }
 
 type Link = ProjectData['bindings']['links'][number]
+type TableTargets = Parameters<typeof planTableFields>[1]
+
+/** Keep the candidate list even when the source cannot be adopted atomically. */
+function checkedTablePlan(project: ProjectData, targets: TableTargets) {
+  const plan = planTableFields(project.files, targets)
+  if (!plan.adoptSource) {
+    const names = plan.conflicts.map(item => item.path + ' · ' + item.field + ' (' +
+      (item.issues?.map(issue => issue.message ?? issue.code).join('、') || item.status) + ')')
+    const candidates = plan.safeUpdates.map(item => item.path + ' · ' + item.field + ' → ' + item.expected)
+    const message = '换表未采用，请核对：' + names.join('；') +
+      (candidates.length ? '。同源候选尚未写入：' + candidates.join('；') : '')
+    throw Object.assign(new LinkageConflictError(message), plan)
+  }
+  Object.assign(project.files, plan.changes)
+  return { ...plan, notices: plan.reviews.map(item => item.path + ' · ' + item.field + ' 的数量文案待主创复核') }
+}
+
+export type ScheduleBinding = { id: string; to: Link['to']; valueColumn: string }
+
+/** First delivery verifies the actual values already placed by the author. Never adopt a hand edit as baseline. */
+export function bindSchedule(project: ProjectData, path: string, book: EmbeddedWorkbookResult, key: ScheduleKey,
+  targets: ScheduleBinding[]) {
+  if (!targets.length || !/\.xlsx$/i.test(path) || Object.hasOwn(project.files, path))
+    throw new LinkageConflictError('请指定首次装配的工作簿及目标字段，已有原件请换表。')
+  const record = locateScheduleRecord(book, key)
+  const fields = targets.map(({ id, to, valueColumn }) => {
+    const result = scheduleValue(record, valueColumn)
+    if (result?.cell) project.bindings.links.push({ id, to,
+      from: { path, sheet: key.sheet, keyColumn: key.keyColumn, keyValue: key.keyValue, field: result.cell, valueColumn } })
+    return { ...to, expected: result?.cell ? result.value : undefined, issues: record.issues }
+  })
+  const { notices } = checkedTablePlan(project, fields)
+  project.files[path] = book.snapshot.bytes
+  return notices
+}
+
+/** Known structure operations have already moved the sheet and any coordinate-only consumers.
+ * Resolve keyed sources independently on both originals before staging text on this detached draft. */
+function relocateSchedule(project: ProjectData, base: ProjectData, path: string,
+  before: EmbeddedWorkbookResult, after: EmbeddedWorkbookResult, refs: Map<string, OfficeCellReference>) {
+  const previous = new Map(base.bindings.links.map(link => [link.id, link.from]))
+  const targets = project.bindings.links.flatMap<TableTargets[number]>(({ id, from, to }) => {
+    if (from.path !== path) return []
+    if (!from.keyColumn || !from.keyValue || !from.valueColumn) {
+      // A direct replacement also has to check coordinate links before projecting the new book.
+      const ref = refs.get(id)!
+      const issues = cacheIssues(after, ref.sheet, ref.cell, ref.cell)
+      return issues.length ? [{ ...to, issues }] : []
+    }
+    const old = previous.get(id)!
+    const key = { keyColumn: from.keyColumn, keyValue: from.keyValue }
+    const prior = locateScheduleRecord(before, { ...key, sheet: old.sheet! })
+    const next = locateScheduleRecord(after, { ...key, sheet: from.sheet! })
+    const baseline = scheduleValue(prior, from.valueColumn)
+    const expected = scheduleValue(next, from.valueColumn)
+    const linked = baseline?.cell && baseline.cell === refs.get(id)?.cell &&
+      (old.lastValue === undefined || String(old.lastValue) === String(baseline.value))
+    // The ordinary planner must not read the old coordinate on the new workbook.
+    refs.delete(id)
+    if (linked && expected?.cell) {
+      from.field = expected.cell
+      if (from.lastValue !== undefined) from.lastValue = expected.value
+    }
+    return [{ ...to, baseline: baseline?.value, expected: linked && expected?.cell ? expected.value : undefined,
+      issues: [...prior.issues, ...next.issues] }]
+  })
+  return checkedTablePlan(project, targets)
+}
+
 export function wordReference(from: Link['from']) {
   return { assetId: from.path, target: from.wordTarget ?? { kind: 'field' as const, id: from.field } }
 }
@@ -155,13 +225,14 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   if (!/\.xlsx$/i.test(path) || content && content.format !== 'xlsx') throw new Error('请选择 Excel 工作簿。')
   const bytes = original(project, path)
   const workbookVersion = resourceContentSha256(bytes)
-  const asset = { id: path, path, filename: path.split('/').at(-1), workbookVersion }
-  const request = { id: path, name: asset.filename, bytes, expectedVersion: workbookVersion }
+  const request = { id: path, name: path.split('/').at(-1), bytes, expectedVersion: workbookVersion }
   const result = prepared ?? await adapters.workbook({ ...request, content })
   const { snapshot } = result
   const edits = [...(content && structuralWorkbookEdits(content)) ?? [], ...result.rowMoves ?? []]
   const moves = { format: 'xlsx' as const, edits }
   const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)
+  const keyed = project.bindings.links.some(link => link.from.path === path && link.from.keyColumn)
+  const before = keyed ? await adapters.workbook(request) : undefined
   if (edits.length) {
     project.canvas = { ...base.canvas, blocks: base.canvas.blocks.map(block => {
       const view = block.officeView
@@ -175,7 +246,26 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
     if (entry) entry.edits.push(...edits)
     else history.push({ path, edits })
   }
-  const model: LinkageProjectSnapshot = { assets: { [path]: asset }, bytes: { [path]: bytes }, placements: Object.create(null) }
+  const plan = before && relocateSchedule(project, base, path, before, result, refs)
+  let notices: string[]
+  try {
+    notices = await projectConsumers(project, path, request, refs, moves, result, adapters, before)
+  } catch (error) {
+    if (!plan || !(error instanceof Error)) throw error
+    throw Object.assign(error, { adoptSource: false, safeUpdates: plan.safeUpdates, reviews: plan.reviews,
+      conflicts: [{ status: 'conflict', message: error.message }] })
+  }
+  const revision = await session.commit(project, expectedRevision)
+  return { revision, snapshot, notices: [...new Set([...plan?.notices ?? [], ...notices])], diagnostics: snapshot.diagnostics ?? [] }
+}
+
+async function projectConsumers(project: ProjectData, path: string,
+  request: { id: string; name?: string; bytes: Uint8Array; expectedVersion: string },
+  refs: Map<string, OfficeCellReference>, moves: WorkbookReferenceChange,
+  result: EmbeddedWorkbookResult, adapters: GuolingLinkageAdapters, before?: EmbeddedWorkbookResult) {
+  const { snapshot } = result
+  const asset = { id: path, path, filename: request.name, workbookVersion: request.expectedVersion }
+  const model: LinkageProjectSnapshot = { assets: { [path]: asset }, bytes: { [path]: request.bytes }, placements: Object.create(null) }
   const text: TextBinding[] = [], notices: string[] = []
   const readings: OfficeReadings = new Map()
   for (const { id, to } of project.bindings.links) {
@@ -201,7 +291,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   const replacement = replaceOriginal(model, { ...asset, workbookVersion: snapshot.binding.fileVersion }, snapshot.bytes)
   if (replacement.kind !== 'replace' || !replacement.expectedConsumers) throw new Error('缺少工作簿引用快照。')
   const { ops, targets } = text.length
-    ? await bindText(model, project, text, await adapters.workbook(request), replacement.expectedConsumers)
+    ? await bindText(model, project, text, before ?? await adapters.workbook(request), replacement.expectedConsumers)
     : { ops: [], targets: new Map() }
   const bound = applyLinkagePlan(model, ops).snapshot
 
@@ -216,6 +306,5 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   const next = applyLinkagePlan(bound, [checked, ...office.edits, ...web.edits]).snapshot
   Object.assign(project.files, next.bytes)
   projectText(project, next, result, targets)
-  const revision = await session.commit(project, expectedRevision)
-  return { revision, snapshot, notices: [...new Set([...notices, ...web.notices])], diagnostics: snapshot.diagnostics ?? [] }
+  return [...notices, ...web.notices]
 }

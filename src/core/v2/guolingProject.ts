@@ -5,7 +5,7 @@ import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
 import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
 import { position } from '../../shared/workbench/xlsxCoordinates'
-import { isSourcePath, sourceIndex } from './projectPaths'
+import { isSourcePath, pathKey, sourceIndex } from './projectPaths'
 export { followAnchors } from './placementCopies'
 
 const object = z.strictObject
@@ -108,7 +108,9 @@ export const state = object({
 const endpoint = object({ path: sourcePath, field: id })
 const offset = object({ row: z.int().nonnegative(), column: z.int().nonnegative() })
 export const binding = object({
-  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional(), wordTarget: wordTargetSchema.optional() }),
+  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional(), wordTarget: wordTargetSchema.optional(),
+    keyColumn: id.optional(), keyValue: id.optional(), valueColumn: id.optional(),
+    lastValue: z.union([z.string(), z.number()]).optional() }),
   to: endpoint.extend({ prefix: z.string().optional(), suffix: z.string().optional() }),
 })
 
@@ -140,6 +142,16 @@ export const canvasSchema = object({
 const cell = z.string().trim().toUpperCase().refine(address => !!position(address), 'invalid-cell')
 export function directCell(field: string) {
   return /^\$?[a-z]{1,3}\$?\d+$/i.test(field) && position(field.replaceAll('$', ''))
+}
+type BindingSource = z.infer<typeof binding>['from']
+
+/** A cell picker only supplies the address. Repeating it must not unlink the row key. */
+export function updatedBindingSource(previous: BindingSource | undefined, next: BindingSource) {
+  if (previous?.keyColumn && !next.keyColumn && pathKey(previous.path) === pathKey(next.path) && previous.sheet === next.sheet) {
+    const a = directCell(previous.field), b = directCell(next.field)
+    if (a && b && a.row === b.row && a.column === b.column) return previous
+  }
+  return next
 }
 const bookPath = sourcePath.regex(/\.xlsx$/i)
 const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional(),
@@ -405,6 +417,11 @@ export function parseProject(input: unknown): ProjectData {
   for (const { from, to } of bindings.links) {
     from.path = file(from.path)
     to.path = file(to.path)
+    if (from.keyColumn || from.keyValue || from.valueColumn || from.lastValue !== undefined) {
+      if (!from.keyColumn || !from.keyValue || !from.valueColumn || !/\.xlsx$/i.test(from.path) ||
+        !directCell(from.field) || !/\.(?:html?|svg|json|[cm]?js)$/i.test(to.path))
+        throw new Error('业务键联动需要工作簿单元格、键列、键值、取值列和可定位的文本字段。')
+    }
     if ((to.prefix || to.suffix) && !/\.(?:html?|svg|json|[cm]?js)$/i.test(to.path)) throw new Error('前后缀仅适用于网页、SVG、JSON 和脚本记录字段')
     if (/\.xlsx$/i.test(from.path) && directCell(from.field) && (!from.sheet || from.offset))
       throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')

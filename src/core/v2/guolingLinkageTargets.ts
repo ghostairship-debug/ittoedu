@@ -161,12 +161,12 @@ export function recordReadings(path: string, source: string): ReadingSpan[] {
 
 /** Locate only a unique direct text node or JSON primitive. Do not
  * serialize a whole DOM or rewrite unrelated numbers in the JSON. */
-export function textTarget(path: string, field: string, source: string): TextSpan {
+export function textTarget(path: string, field: string, source: string): TextSpan & { kind: 'record' | 'text' } {
   const conflict = () => new LinkageConflictError('无法唯一定位数据字段 ' + path + ' · ' + field)
   if (/\.(?:json|[cm]?js)$/i.test(path) || /\.html?$/i.test(path) && field.startsWith('记录 · ')) {
     const hit = recordReadings(path, source).find(entry => entry.key === field)
     if (!hit) throw conflict()
-    return hit
+    return { ...hit, kind: 'record' }
   }
   const svg = /\.svg$/i.test(path)
   if (!svg && !/\.html?$/i.test(path)) throw new Error('不支持的联动目标 ' + path)
@@ -181,6 +181,6 @@ export function textTarget(path: string, field: string, source: string): TextSpa
   if (hits.length !== 1 || element.childNodes.length !== 1 || !location || !('value' in child) ||
       svg && (element.namespaceURI !== 'http://www.w3.org/2000/svg' || !/^(text|tspan)$/.test(element.tagName)) ||
       /^(?:script|style|iframe|noscript|noembed|xmp|plaintext)$/i.test(element.tagName)) throw conflict()
-  return { start: location.startOffset, end: location.endOffset, current: child.value,
+  return { kind: 'text', start: location.startOffset, end: location.endOffset, current: child.value,
     encode: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }
 }

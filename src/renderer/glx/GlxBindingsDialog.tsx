@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, Calculator, Link2, Plus, Sheet, Trash2, X } from 'lucide-react'
 import { nanoid } from 'nanoid'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { updatedBindingSource, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
@@ -80,6 +80,16 @@ const message = (cause: unknown) => cause instanceof Error ? cause.message : Str
 const office = (path: string) => /\.(docx|pptx)$/i.test(path)
 const book = (path: string) => /\.xlsx$/i.test(path)
 const normalize = (value: string) => value.trim().toUpperCase().replaceAll('$', '')
+
+// The dialog edits a cell address. Keep the full source (including the row key)
+// for both save paths unless the author actually selects a different cell.
+export function cellBindingEdit(link: Link | undefined, { path, sheet, field }: Pick<Link['from'], 'path' | 'sheet' | 'field'>, to: Link['to']) {
+  const from = updatedBindingSource(link?.from, { path, sheet, field: normalize(field) })
+  const binding: Link = { id: link?.id ?? nanoid(), from, to }
+  const operation = link ? { op: 'binding.update' as const, bindingId: link.id, patch: { from, to } }
+    : { op: 'binding.link' as const, binding }
+  return { binding, operation }
+}
 
 function describe(item: Link | PublicCells | Trial) {
   if ('from' in item) {
@@ -351,12 +361,10 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
       : readCell([sheet], { sheet: sheet.name, cell: address })
     if (!cell || typeof value !== 'string' && typeof value !== 'number' || typeof target.current === 'number' && typeof value !== 'number')
       throw new Error('请选择可见且类型匹配的单元格。')
-    const from = { path, field: address, sheet: sheet.name }
     const reading = decorate ? prefix + value + suffix : value
-    const binding = { id: link?.id ?? nanoid(), from, to: { path: to, field: key,
-      ...(decorate && prefix && { prefix }), ...(decorate && suffix && { suffix }) } }
-    if (!prepared && !staged && reading === target.current) return onEdit([link ? { op: 'binding.update', bindingId: link.id, patch: { from, to: binding.to } }
-      : { op: 'binding.link', binding }])
+    const { binding, operation } = cellBindingEdit(link, { path, field: address, sheet: sheet.name }, { path: to, field: key,
+      ...(decorate && prefix && { prefix }), ...(decorate && suffix && { suffix }) })
+    if (!prepared && !staged && reading === target.current) return onEdit([operation])
     const next = [...bindings.links]
     next[link ? index : next.length] = binding
     const after = html.slice(0, target.start) + target.encode(reading) + html.slice(target.end)

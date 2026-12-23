@@ -3,7 +3,8 @@ import { posix } from 'node:path'
 import { z } from 'zod'
 import {
   binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id,
-  isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, route, sourcePath, state, visualFrame, type ProjectData,
+  isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, route, sourcePath, state,
+  updatedBindingSource, visualFrame, type ProjectData,
 } from './guolingProject'
 import { followAnchors, redirectPlacement } from './placementCopies'
 import { assertSourcePath, pathKey } from './projectPaths'
@@ -547,7 +548,12 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     }
     case 'binding.link': links.push(op.binding); break
     case 'binding.unlink': remove(links, op.bindingId); break
-    case 'binding.update': Object.assign(find(links, op.bindingId), op.patch); break
+    case 'binding.update': {
+      const link = find(links, op.bindingId)
+      if (op.patch.from) link.from = updatedBindingSource(link.from, op.patch.from)
+      if (op.patch.to) link.to = op.patch.to
+      break
+    }
   }
 }
 

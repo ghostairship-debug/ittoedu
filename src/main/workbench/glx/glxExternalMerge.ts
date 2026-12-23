@@ -11,10 +11,13 @@ import type { GlxExternalDecision, GlxExternalItem, GlxExternalReview } from '..
 import { mergeOfficeDraft, mergeReturnedPptx, type OfficeValueResolver } from '../office/officeDraftMerge'
 import { OfficePackage } from '../office/officePackage'
 import { sheets } from '../office/xlsxContent'
+import { planKeyedMerge } from './keyedWorkbookMerge'
 
 export type Originals = ProjectData['files']
 type Content = Originals[string]
 type Choice = GlxExternalDecision['choice']
+type KeyedMerge = ReturnType<typeof planKeyedMerge>
+export type MergedBooks = Map<string, { local: Uint8Array; incoming: Uint8Array; merge: KeyedMerge }>
 export const originalBytes = (value: Content) => typeof value === 'string' ? Buffer.from(value) : value
 const same = (a?: Content, b?: Content) => a === b || a !== undefined && b !== undefined
   && Buffer.compare(originalBytes(a), originalBytes(b)) === 0
@@ -27,18 +30,24 @@ export function originals(data: ProjectData, sourcePath?: string): Originals {
 
 // Resolve only the same proven Office owner. A workbook may reorder sheets,
 // but an old part number alone cannot establish that it is still the same sheet.
-function officeMerge(path: string, base: Uint8Array, local: Uint8Array, incoming: Uint8Array) {
+function officeMerge(path: string, base: Uint8Array, local: Uint8Array, incoming: Uint8Array, project: ProjectData) {
   const sheetNames = new Map<string, string>()
   if (/\.xlsx$/i.test(path)) {
-    const original = sheets(new OfficePackage(base))
+    const packages = [base, local, incoming].map(bytes => new OfficePackage(bytes))
+    const original = sheets(packages[0])
     for (const sheet of original) sheetNames.set(sheet.part, sheet.name)
-    for (const bytes of [local, incoming]) {
-      const branch = sheets(new OfficePackage(bytes))
+    for (const pkg of packages.slice(1)) {
+      const branch = sheets(pkg)
       for (const sheet of original) {
         const matches = branch.filter(item => item.sheetId === sheet.sheetId)
         if (!sheet.sheetId || matches.length !== 1 || matches[0]!.part !== sheet.part)
           throw new Error('工作表身份已变化，无法逐格确认 ' + sheet.name)
       }
+    }
+    const links = project.bindings.links.filter(link => link.from.path === path)
+    if (links.some(link => link.from.keyColumn)) {
+      const merged = planKeyedMerge(packages, links, () => mergeOfficeDraft(base, local, incoming, true).bytes)
+      return { merged, conflicts: [], resolve: undefined }
     }
   }
   const values: Parameters<OfficeValueResolver>[0][] = []
@@ -128,7 +137,7 @@ export function prepareExternalMerge(input: {
   const review: GlxExternalReview = { sessionId, revision, reviewId: randomUUID(), items: [], dependencies: [] }
   const renamed = renamedPaths(base, incoming), displaced = new Set(renamed.values())
   const steps: Array<(files: Originals, choices: Map<string, GlxExternalDecision>, pending: Set<string>,
-    moves: Map<string, string>, mergedBooks: Set<string>) => void> = []
+    moves: Map<string, string>, mergedBooks: MergedBooks) => void> = []
   for (const path of new Set([...Object.keys(incoming), ...Object.keys(base)])) {
     if (displaced.has(path)) continue
     const previousPath = renamed.get(path), originalPath = previousPath ?? path
@@ -146,14 +155,14 @@ export function prepareExternalMerge(input: {
     }
     const known = !!input.base
     let reason = !known ? '没有可靠基稿，请对照后选择。' : undefined
-    let merged: Content | undefined, resolve: ((choices: Choice[]) => Content) | undefined
+    let merged: Content | KeyedMerge | undefined, resolve: ((choices: Choice[]) => Content) | undefined
     if (previousPath && Object.hasOwn(current, path)) reason = '改名后的路径已被当前稿使用'
     else if (known && !same(sent, local)) {
       try {
         const result = typeof sent === 'string' && typeof local === 'string' && typeof returned === 'string'
           ? textMerge(path, sent, local, returned)
           : sent instanceof Uint8Array && local instanceof Uint8Array && returned instanceof Uint8Array && /\.(xlsx|docx|pptx)$/i.test(path)
-            ? officeMerge(path, sent, local, returned) : undefined
+            ? officeMerge(originalPath, sent, local, returned, project) : undefined
         if (result) {
           merged = result.merged
           resolve = result.resolve
@@ -170,7 +179,8 @@ export function prepareExternalMerge(input: {
       const kind = previousPath ? 'renamed' : local === undefined && sent !== undefined ? 'missing' : reason ? 'conflict'
         : returned === undefined ? 'deleted' : sent === undefined ? 'added' : 'changed'
       add({ previousPath, kind, reason, binary: [sent, local, returned].some(value => value instanceof Uint8Array),
-        base: preview(sent), local: preview(local), returned: preview(returned), merged: preview(merged),
+        base: preview(sent), local: preview(local), returned: preview(returned),
+        merged: typeof merged === 'function' ? '按业务键核对后合并' : preview(merged),
         choices, suggested: reason ? 'defer' : merged !== undefined ? 'merged' : 'returned' })
     }
     steps.push((files, choices, pending, moves, mergedBooks) => {
@@ -189,10 +199,17 @@ export function prepareExternalMerge(input: {
       }
       if (rows[0]!.field && resolve) files[path] = resolve(decisions.map(item => item.choice))
       else if (first.choice === 'local') return
-      else if (first.choice === 'merged' && merged !== undefined) files[path] = merged
+      else if (first.choice === 'merged' && merged !== undefined)
+        files[path] = typeof merged === 'function' ? local! : merged
       else if (returned === undefined) delete files[path]
       else files[path] = returned
-      if (/\.xlsx$/i.test(path) && (first.choice === 'merged' || rows[0]!.field && resolve)) mergedBooks.add(path)
+      if (/\.xlsx$/i.test(path) && (first.choice === 'merged' || rows[0]!.field && resolve)) {
+        // Coordinate merges already have a resolved preview. Keep the untouched
+        // incoming bytes for both kinds until the metadata decisions are known.
+        const resolved = files[path] as Uint8Array
+        mergedBooks.set(path, { local: local as Uint8Array, incoming: returned as Uint8Array,
+          merge: typeof merged === 'function' ? merged : () => resolved })
+      }
       if (previousPath) { moves.set(previousPath, path); delete files[previousPath] }
     })
   }
@@ -201,7 +218,7 @@ export function prepareExternalMerge(input: {
     if (choices.size !== decisions.length || decisions.some(d => !review.items.some(item => item.id === d.id && item.choices.includes(d.choice))))
       throw new Error('合回选择已失效，请重新对照。')
     const files = originals(project), pending = new Set<string>(), moves = new Map<string, string>()
-    const mergedBooks = new Set<string>()
+    const mergedBooks: MergedBooks = new Map()
     for (const step of steps) step(files, choices, pending, moves, mergedBooks)
     const documents: Record<string, string> = {}
     for (const path of Object.keys(files)) if (path.startsWith('.guoling/')) {

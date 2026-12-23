@@ -25,8 +25,9 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
   // Imported cells can have stale or missing caches. A read or formatting
   // operation computes a projection without rewriting the source package.
   let outgoing: Uint8Array | undefined
+  const cacheCheck = { cacheMismatches: [], formulaInputs: new Map<string, string[]>(), definedNames: new Map<string, string>() }
   if (!prepared?.calculation) {
-    const preview = await recalculateXlsx(pkg, undefined, delivery ? 'delivery' : 'edit')
+    const preview = await recalculateXlsx(pkg, undefined, delivery ? 'delivery' : 'edit', delivery ? undefined : cacheCheck)
     outgoing = preview.deliveryBytes
     diagnostics.push(...preview.diagnostics.filter(item => item.code !== 'formula-caches-cleared'))
   }
@@ -40,6 +41,11 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
     ...(diagnostics.length ? { diagnostics } : {}),
   }
   const result: EmbeddedWorkbookResult = { snapshot, ...(rowMoves.length && { rowMoves }) }
+  // A merge can strip every cached value. Its edges still have to be checked
+  // against the mismatches recorded on the untouched incoming workbook.
+  if (cacheCheck.cacheMismatches.length) result.cacheMismatches = cacheCheck.cacheMismatches
+  if (cacheCheck.formulaInputs.size) result.formulaInputs = cacheCheck.formulaInputs
+  if (cacheCheck.definedNames.size) result.definedNames = cacheCheck.definedNames
   if (!selection) return result
   try {
     return { ...result, series: await calculateXlsxTrialSeries(pkg, selection) }

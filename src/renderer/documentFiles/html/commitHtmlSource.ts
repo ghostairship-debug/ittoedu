@@ -1,11 +1,23 @@
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { HtmlTablePlan } from '../../../core/v2/tableDrivenUpdate'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 import { replacePageSource } from '../../../shared/html/pageSources'
-import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import { htmlPreviewBindingVersion, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 
 export type OpenScript = NonNullable<HtmlPreviewLease['openScripts']>[number]
+
+/** Transient plan for the observed page only. Never replay a plan across close/reopen. */
+export async function commitHtmlTableUpdate(plan: HtmlTablePlan, documents?: DocumentHostAPI) {
+  if (plan.status !== 'update' || plan.source === undefined) return
+  const current = await workbenchSelection.prepare(plan.documentId)
+  if (current.documentId !== plan.documentId || current.epoch !== plan.epoch || current.revision !== plan.revision ||
+      htmlPreviewBindingVersion(current.binding) !== plan.bindingVersion || current.model.source !== plan.original)
+    throw new Error('网页已经变化，请重新核对换表依据。')
+  await commitHtmlSource(current, plan.source, documents, undefined, true)
+}
+
 export async function currentScript(lease: HtmlPreviewLease, script: OpenScript) {
   const current = await workbenchSelection.prepare(script.documentId)
   const local = lease.localScripts?.find(item => item.name === script.name)
@@ -17,10 +29,10 @@ export async function currentScript(lease: HtmlPreviewLease, script: OpenScript)
 
 /** Commit one toolbar action against the same page that the author saw. */
 export async function commitHtmlSource(committed: DocumentSnapshot, source: string, documents?: DocumentHostAPI,
-  member?: { path: string; text: string }, inline = false) {
+  member?: { path: string; text: string }, prepared = false) {
   // The inline editor owns its in-flight draft. Asking it to prepare again
   // would turn the same input into a display override before this edit.
-  const current = inline ? committed : await workbenchSelection.prepare(committed.documentId)
+  const current = prepared ? committed : await workbenchSelection.prepare(committed.documentId)
   if (committed.model.kind !== 'text' || current.documentId !== committed.documentId || current.epoch !== committed.epoch ||
     current.model.kind !== 'text' || current.model.source !== committed.model.source ||
     member && (current.binding.kind !== 'untitled' || current.revision !== committed.revision))

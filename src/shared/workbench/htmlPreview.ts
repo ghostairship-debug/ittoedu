@@ -24,6 +24,8 @@ export { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindS
   type HtmlPreviewStylePatch, type PlacedImagePatch, type PlacedImageState,
 } from '../html/preview/contracts'
 import type { DocumentBinding } from './document'
+import { scheduleKeySchema } from './embeddedWorkbook'
+import type { HtmlTablePlan } from '../../core/v2/tableDrivenUpdate'
 
 const id = z.string().min(1)
 const revision = z.number().int().nonnegative()
@@ -46,6 +48,11 @@ const span = z.object({
 const rect = z.object({ x: coordinate, y: coordinate, width: extent, height: extent }).strict()
 
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('html-preview.table-plan'), documentId: id, epoch: id, baseRevision: revision,
+    bindingVersion: bindingVersion.optional(),
+    workbook: z.custom<Uint8Array>(value => value instanceof Uint8Array), source: scheduleKeySchema.optional(), original: text.optional(),
+    targets: z.array(z.strictObject({ field: id, valueColumn: id, baseline: z.union([text, z.number()]).optional(),
+      freeform: z.boolean().optional() })) }),
   z.object({ type: z.literal('html-preview.jsx-text'), leaseId: id, loadId: id,
     call: jsxCallSite, tag: id, value: text }).strict(),
   z.object({
@@ -104,6 +111,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
 ])
 
 export type HtmlPreviewRequest = z.infer<typeof htmlPreviewRequestSchema>
+export type HtmlTableRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.table-plan' }>
 
 /** Source locator Main derived for one resolved target. */
 export interface HtmlPreviewSourceLocator {
@@ -162,6 +170,7 @@ export type HtmlPreviewEditOutcome =
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease
+  : T extends HtmlTableRequest ? HtmlTablePlan
   : T extends { type: 'html-preview.jsx-text' } ? HtmlJsxText | null
   : T extends { type: 'html-preview.development' } ? HtmlDevelopmentStatus
   : T extends { type: 'html-preview.release' } ? { released: boolean }
@@ -295,6 +304,7 @@ type HtmlPreviewEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.
  * fail closed rather than falling back to any workspace mutation path.
  */
 export interface HtmlPreviewHost {
+  planTable(request: HtmlTableRequest): Promise<HtmlTablePlan>
   jsxText(request: Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>): Promise<HtmlJsxText | null>
   development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>): Promise<HtmlDevelopmentStatus>
   open(request: HtmlPreviewOpenRequest): Promise<HtmlPreviewLease>
