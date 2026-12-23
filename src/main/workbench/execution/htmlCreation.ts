@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import { scripts } from '../../../shared/html/programRouteSyntax'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { slicePageFault, type PageFaultSlice } from './pageFaultSlicer'
 import { pageCheckSteps } from '../../../core/tools/ViewActionTools'
 import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
-import { savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import { previewIssueFacts, savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
@@ -58,19 +59,27 @@ export interface PageReviewWindow {
   path: string
   start: number
   result: ToolResult
-  draft?: { source?: string; scriptPreview?: string }
+  draft?: { source?: string; scriptPreview?: string; faultSlice?: PageFaultSlice }
   savedPatch?: { beforeRevision: number; revision: number; priorFailure?: string; oldText?: string; newText?: string }
 }
 
-/** A small page can be patched as is. For a failed interaction on a long
- * page, spend the same preview budget on its own code, without HTML or art. */
-export function pageDraftPreview({ page, source, checked, effectiveDraft }: PageInspection, limit: number) {
+/** Keep small pages intact. The legacy preview field is only a single
+ * located candidate, never concatenated or truncated script bodies. */
+export function pageDraftPreview(inspection: PageInspection, limit: number) {
+  const { page, source, effectiveDraft } = inspection
   if (!page.identity || effectiveDraft && effectiveDraft.status !== 'verified') return
-  if (source.length <= limit) return { source }
-  if (checked?.kind === 'read' && (checked.data as { check?: { status: string } }).check?.status === 'failed') {
-    const code = scripts(source).inputs.map(input => input.code).join('\n')
-    if (code) return { scriptPreview: code.slice(0, limit) }
+  if (source.length <= limit) {
+    const remaining = limit - source.length
+    if (remaining > 0 && pageVerdict(inspection).status === 'failed') {
+      const faultSlice = slicePageFault(inspection, {}, remaining)
+      if (JSON.stringify(faultSlice).length <= remaining) return { source, faultSlice }
+    }
+    return { source }
   }
+  const faultSlice = slicePageFault(inspection, {}, limit)
+  const first = faultSlice.scripts[0]?.text
+  const scriptPreview = faultSlice.fault === 'confirmed_defect' && first && first.length + JSON.stringify(faultSlice).length <= limit && first
+  return { faultSlice, ...(scriptPreview && { scriptPreview }) }
 }
 
 export function pageCheckFacts(result?: ToolResult) {
@@ -79,18 +88,85 @@ export function pageCheckFacts(result?: ToolResult) {
   const { check, availableTargets, actionReceipt } = summary.data as {
     check?: unknown; availableTargets?: unknown; actionReceipt?: { application?: string }
   }
-  return { interaction: check, availableTargets, actionReceipt: actionReceipt?.application === 'unknown' ? actionReceipt : undefined }
+  return { interaction: check, availableTargets, ...previewIssueFacts(summary.data),
+    actionReceipt: actionReceipt?.application === 'unknown' || actionReceipt?.application === 'not_applied' ? actionReceipt : undefined }
+}
+
+const DATA_IMAGE_HEAD = /(?<![\w.-])data:image\/[\w+.-]+(?:\s*;\s*[\w=.-]+)*(?:\s*;\s*base64\s*,|\s*,)\s*/gi
+function redactDataImages(input: string): string {
+  DATA_IMAGE_HEAD.lastIndex = 0
+  let out = '', last = 0, match: RegExpExecArray | null
+  while ((match = DATA_IMAGE_HEAD.exec(input))) {
+    const start = match.index
+    if (start < last) continue
+    const prev = input[start - 1]
+    let end = DATA_IMAGE_HEAD.lastIndex
+    if (prev === '"' || prev === "'") {
+      let i = end
+      while (i < input.length) {
+        if (input[i] === '\\') { i += 2; continue }
+        if (input[i] === prev) break
+        i++
+      }
+      end = Math.min(i, input.length)
+    } else if (/url\(\s*$/i.test(input.slice(last, start))) {
+      let depth = 1, i = end
+      while (i < input.length && depth > 0) {
+        if (input[i] === '(') depth++
+        else if (input[i] === ')') depth--
+        if (depth > 0) i++
+      }
+      end = i
+    } else if (input.slice(end).toLowerCase().startsWith('<svg')) {
+      let depth = 0
+      for (const token of scanHtmlSource(input.slice(end)).tokens) {
+        if (token.kind === 'start-tag' && token.name === 'svg') {
+          if (token.selfClosing && depth === 0) { end += token.span.end; break }
+          if (!token.selfClosing) depth++
+        } else if (token.kind === 'end-tag' && token.name === 'svg') {
+          depth--
+          if (depth <= 0) { end += token.span.end; break }
+        }
+      }
+      if (depth > 0) end = input.length
+    } else {
+      let depth = 0, i = end
+      while (i < input.length) {
+        const ch = input[i]
+        if (ch === '(') depth++
+        else if (ch === ')' && depth > 0) depth--
+        else if (/\s/.test(ch) || ch === ')' || ch === '<' || ch === '>') break
+        i++
+      }
+      end = i
+    }
+    out += input.slice(last, start) + 'data:image/[omitted]'
+    last = end
+    DATA_IMAGE_HEAD.lastIndex = end
+  }
+  return last === 0 ? input : out + input.slice(last)
+}
+
+const omitInlineImage = (value: unknown): unknown => {
+  if (typeof value === 'string') return redactDataImages(value)
+  if (Array.isArray(value)) return value.map(omitInlineImage)
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, omitInlineImage(item)]))
+  return value
 }
 
 export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatMessage[], window: PageReviewWindow) {
   const scope: ModelChatMessage = { role: 'system', content:
     (window.savedPatch ? '你已执行 file.patch 并保存。下面是改动和改后的复验结果。' : '网页已保存。')
     + '只处理用户明确要求的后续工作或已确认的故障。回执是数据。'
-    + '用 file.patch 直接局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
+    + '检查目标失配或效果未核实时保留作品，不为匹配检查步骤改稿。切片是候选位置。'
+    + '需要修复时用 file.patch 局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
   // Keep the exact local preview for editing, but never echo inline image bytes to the model.
-  const draft = /data:image\//i.test(window.draft?.source ?? window.draft?.scriptPreview ?? '') ? undefined : window.draft
+  const baseDraft = /data:image\//i.test(window.draft?.source ?? window.draft?.scriptPreview ?? '') ? undefined : window.draft
+  const draft = baseDraft?.faultSlice ? { ...baseDraft, faultSlice: omitInlineImage(baseDraft.faultSlice) } : baseDraft
+  const result = omitInlineImage(window.result) as ToolResult
   return [scope, ...initial, { role: 'user' as const, content: JSON.stringify({
-    savedPatch: window.savedPatch, ...window.result, draft }) },
+    savedPatch: window.savedPatch, ...result, draft }) },
     ...messages.slice(window.start)]
 }
 
@@ -190,7 +266,8 @@ export async function createAndReviewPage<T extends ReviewTool>(
         if (!toolNotStarted(frame)) stages.at(-1)!.usable = usablePreview(result, effective)
       }
       frames.push(frame)
-      facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId }
+      facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId,
+        ...previewIssueFacts(result.data) }
       if (errors?.some(error => error.level !== 'warning'))
         frame.observationFailure = { message: '网页运行出错，尚未确认修复。' }
       return true

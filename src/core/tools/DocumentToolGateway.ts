@@ -2651,7 +2651,8 @@ export class DocumentToolGateway implements ToolGateway {
         (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
-        handle => this.hostTools.viewActionElements(runId, handle)))
+        handle => this.hostTools.viewActionElements(runId, handle),
+        (before, after) => this.hostTools.sameViewControl(runId, before, after)))
     }
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)

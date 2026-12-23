@@ -1,18 +1,23 @@
 /** Code in this file executes only in the sandboxed HTML preview frame. Its
  * return values are observations, never authority to read or write host files. */
-import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
+import type { PreviewHitBlocker, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 
 export interface HtmlPageElement {
   /** Host-captured child realm inside the current preview; never a caller-supplied frame selector. */
   frameToken?: string
   frameProcessId?: number
   path: number[]
+  /** Frame-private DOM identity for comparing observations across handle rotation. */
+  nodeId?: string
   fingerprint: string
   tag: string
   role: string
   label: string
   text: string
+  /** Separate rendered runs when a single element surrounds another control. */
+  textRuns?: string[]
   editable: boolean
+  interactive?: boolean
   value?: string
   rect: { x: number; y: number; width: number; height: number }
 }
@@ -51,6 +56,7 @@ export type HtmlPageOperation =
 
 export type HtmlPageActionResult = { applied: boolean; reason?: string; point?: { x: number; y: number }; rect?: HtmlPageElement['rect']; selectIndex?: number;
   blockedBy?: string;
+  blocker?: PreviewHitBlocker;
   trustedInputDispatched?: boolean;
   identityFingerprint?: string; value?: string; inputType?: string; range?: { min: number; max: number; step: number };
   /** Trusted input completed, but the control did not retain the requested value. */
@@ -99,6 +105,21 @@ export function sameHtmlPreviewDocumentUrl(actual: string, expected: string): bo
 export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void): HtmlPageState | HtmlPageActionResult {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
+  const within = (element: Element | null, ancestor: Element) => {
+    for (let node = element; node; node = parentOf(node)) if (node === ancestor) return true
+    return false
+  }
+  const hitBelongsTo = (hit: Element | null, target: Element) => {
+    if (within(hit, target)) return true
+    if (!(target instanceof HTMLInputElement) || !['checkbox', 'radio'].includes(target.type)) return false
+    // Native labels proxy activation from their caption, except from another
+    // interactive descendant. The browser resolves both for= and wrapping labels.
+    for (let node = hit; node; node = parentOf(node)) {
+      if (node instanceof HTMLLabelElement) return node.control === target
+      if (node.matches('a[href],button,input,select,textarea,summary,audio[controls],video[controls],iframe,img[usemap]')) return false
+    }
+    return false
+  }
   const hitAt = (x: number, y: number) => {
     let hit = document.elementFromPoint(x, y)
     for (let depth = 0; hit?.shadowRoot && depth < 64; depth += 1) {
@@ -107,6 +128,22 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       hit = inner
     }
     return hit
+  }
+  const obstruction = (hit: Element) => {
+    // The painted path may be anonymous while its enclosing SVG owns the overlay rule.
+    const ancestors: string[] = []
+    for (let node = parentOf(hit); node && node !== document.body && ancestors.length < 6; node = parentOf(node)) {
+      if (node.id) ancestors.push('#' + node.id.slice(0, 120))
+      for (const name of node.classList) {
+        if (ancestors.length >= 6) break
+        ancestors.push('.' + name.slice(0, 120))
+      }
+    }
+    const { x, y, width, height } = hit.getBoundingClientRect()
+    const blocker: PreviewHitBlocker = { tag: hit.localName, id: hit.id.slice(0, 120),
+      className: (hit.getAttribute('class') ?? '').slice(0, 180), rect: { x, y, width, height },
+      ...(ancestors.length ? { ancestors } : {}) }
+    return { blockedBy: `${hit.localName}${hit.id ? `#${hit.id}` : ''}`.slice(0, 120), blocker }
   }
   const textParent = (node: Text): Element | null => node.parentElement
     ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
@@ -132,10 +169,42 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       ? node instanceof Element ? node.shadowRoot : null : node?.children.item(index) ?? null
     return node instanceof Element ? node : null
   }
-  const labelOf = (element: Element): string => {
-    const html = element as HTMLElement
-    return (element.getAttribute('aria-label') ?? element.getAttribute('title')
-      ?? element.getAttribute('placeholder') ?? html.innerText ?? element.textContent ?? '').trim().slice(0, 180)
+  const normalizedText = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const referencedName = (element: Element) => {
+    const label = element.getAttribute('aria-label')?.trim()
+    if (label) return label
+    // An explicit reference can name hidden content. Skip decorations inside
+    // that reference without filtering the referenced element itself.
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: node => {
+        if (!(node instanceof Element)) return NodeFilter.FILTER_ACCEPT
+        const { display, visibility } = getComputedStyle(node)
+        return node.matches('script,style,template,noscript,[hidden],[aria-hidden="true" i]')
+          || display === 'none' || visibility === 'hidden' || visibility === 'collapse'
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      },
+    })
+    let text = ''
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node instanceof Text) text += node.data
+      else if (node instanceof HTMLBRElement) text += ' '
+    }
+    return normalizedText(text)
+  }
+  const explicitName = (element: Element): string => {
+    const label = element.getAttribute('aria-label')?.trim()
+    if (label) return label
+    const ids = element.getAttribute('aria-labelledby')?.trim()
+    if (ids) {
+      const root = element.getRootNode()
+      const scope = root instanceof ShadowRoot ? root : document
+      const name = ids.split(/\s+/).map(id => {
+        const reference = scope.getElementById(id)
+        return reference ? referencedName(reference) : ''
+      }).filter(Boolean).join(' ')
+      if (name) return name
+    }
+    return element.getAttribute('title')?.trim() || element.getAttribute('placeholder')?.trim() || ''
   }
   const editable = (element: Element): boolean => {
     if (element instanceof HTMLInputElement) return !['file', 'password', 'hidden', 'submit', 'button', 'reset', 'checkbox', 'radio'].includes(element.type)
@@ -147,13 +216,17 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   const key = Symbol.for('guoling.preview.nodes')
   const doc = document as Document & { [key]?: WeakMap<Element, string> }
   const nodes = doc[key] ??= new WeakMap<Element, string>()
-  const fingerprint = (element: Element): string => {
+  const nodeId = (element: Element): string => {
     let node = nodes.get(element)
     if (!node) { node = crypto.getRandomValues(new Uint32Array(2)).join('-'); nodes.set(element, node) }
+    return node
+  }
+  const fingerprint = (element: Element, name = explicitName(element)): string => {
+    const label = name || ((element as HTMLElement).innerText ?? element.textContent ?? '').trim()
     const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
       ? element.value : ''
-    return JSON.stringify([node, element.localName, element.getAttribute('id'), element.getAttribute('name'),
-      element.getAttribute('role'), element.getAttribute('type'), labelOf(element), value])
+    return JSON.stringify([nodeId(element), element.localName, element.getAttribute('id'), element.getAttribute('name'),
+      element.getAttribute('role'), element.getAttribute('type'), label.slice(0, 180), value])
   }
   const stableIdentity = (element: Element): string => JSON.stringify([element.localName, element.id, element.getAttribute('name'),
     element.getAttribute('role'), element.getAttribute('type'), element.getAttribute('aria-label'), element.getAttribute('title'), element.getAttribute('placeholder')])
@@ -255,17 +328,16 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const point = input.point ?? { x: (left + right) / 2, y: (top + bottom) / 2 }
     if (point.x < left || point.x >= right || point.y < top || point.y >= bottom) return { applied: false, reason: 'not-visible' }
     const hit = hitAt(point.x, point.y)
-    let hitOwner = hit
-    while (hitOwner && hitOwner !== element) hitOwner = parentOf(hitOwner)
-    if (!hitOwner && entering && hit === document.documentElement && getComputedStyle(element).pointerEvents === 'none') {
+    const ownsHit = hitBelongsTo(hit, element)
+    if (!ownsHit && entering && hit === document.documentElement && getComputedStyle(element).pointerEvents === 'none') {
       for (const animation of element.getAnimations()) {
         if (animation.playState === 'running' && animation.playbackRate > 0
           && Number.isFinite(animation.effect?.getComputedTiming().endTime)) entering(animation)
       }
     }
-    if (!hitOwner) return { applied: false, reason: 'covered-element', point,
+    if (!ownsHit) return { applied: false, reason: 'covered-element', point,
       rect: { x: left, y: top, width: right - left, height: bottom - top },
-      ...(hit ? { blockedBy: `${hit.localName}${hit.id ? `#${hit.id}` : ''}`.slice(0, 120) } : {}) }
+      ...(hit ? obstruction(hit) : {}) }
     // Preparation only. The Main port delivers trusted browser mouse/keyboard input.
     return { applied: true, point, rect: { x: left, y: top, width: right - left, height: bottom - top },
       identityFingerprint: stableIdentity(element),
@@ -296,6 +368,13 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   const isNativeClickTarget = (element: Element) => element.hasAttribute('data-guoling-node-click')
   const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label'].includes(element.localName)
     || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element) || isNativeClickTarget(element)
+  const actionRole = /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|menuitemradio|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|treeitem)$/
+  // Focusable wrappers and live status regions also own text but are not actions.
+  const interactiveControl = (element: Element, role: string) =>
+    (actionRole.test(role) || element.matches('button, a[href], input, select, textarea, summary, [onclick]')
+      || isEditingHost(element) || isNativeClickTarget(element))
+    && !element.matches(':disabled') && !element.closest('[inert], [aria-disabled="true" i], [aria-hidden="true" i]')
+    && getComputedStyle(element).pointerEvents !== 'none'
   // Observe rendered text once, at its text/control owner. Container innerText and
   // textContent repeat descendants and can expose hidden source or offscreen results.
   // This is intentionally separate from action preparation and its fingerprint.
@@ -326,7 +405,21 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     }
     return right > left && bottom > top ? { left, top, right, bottom } : null
   }
-  const normalizedText = (text: string) => text.replace(/\s+/g, ' ').trim()
+  // Only a scroll port at the clipped edge can reveal that part of the control.
+  const scrollableClip = (element: Element, box: DOMRect, rect: NonNullable<ReturnType<typeof observationRect>>) => {
+    for (let parent = parentOf(element); parent; parent = parentOf(parent)) {
+      const viewport = parent === document.scrollingElement
+      const style = getComputedStyle(viewport && bodyOverflowAtViewport && document.body ? document.body : parent)
+      const scrolls = (overflow: string) => /^(auto|scroll)$/.test(overflow) || viewport && overflow === 'visible'
+      const clip = overflowRect(parent, element)
+      if (scrolls(style.overflowY) && parent.scrollHeight > parent.clientHeight
+        && (box.top < rect.top && rect.top === clip.top && parent.scrollTop > 0
+          || box.bottom > rect.bottom && rect.bottom === clip.bottom && parent.scrollTop + parent.clientHeight < parent.scrollHeight)) return true
+      if (scrolls(style.overflowX) && parent.scrollWidth > parent.clientWidth
+        && (box.left < rect.left && rect.left === clip.left || box.right > rect.right && rect.right === clip.right)) return true
+    }
+    return false
+  }
   const clippedTextNodes = new Set<Text>()
   // Scrolled line boxes can extend a fraction of a CSS pixel past the clip
   // while both edges snap to the very same boundary in the captured bitmap.
@@ -364,8 +457,12 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   }
   const ownsDescendantText = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label', 'output'].includes(element.localName)
     || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || isEditingHost(element) || isNativeClickTarget(element)
-    || /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|menuitemradio|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|treeitem|alert|status|log|progressbar|meter|timer)$/.test(element.getAttribute('role') ?? '')
-  const textSeparator = (previous: Text | undefined, current: Text, owner: Element): string => {
+    || actionRole.test(element.getAttribute('role') ?? '') || /^(alert|status|log|progressbar|meter|timer)$/.test(element.getAttribute('role') ?? '')
+  const blockBoundary = (element: Element) => {
+    const display = getComputedStyle(element).display
+    return display && display !== 'none' && display !== 'contents' && !display.startsWith('inline') && !display.startsWith('ruby')
+  }
+  const textSeparator = (previous: Text | undefined, current: Text, owner: Element, forName = false): string => {
     if (!previous) return ''
     if (previous.getRootNode() !== current.getRootNode()) return ' '
     const ancestors = new Set<Element>()
@@ -375,71 +472,108 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     }
     let common = textParent(current)!
     while (!ancestors.has(common) && common.parentElement) common = common.parentElement
-    const blockBoundary = (element: Element) => {
-      const display = getComputedStyle(element).display
-      return display && display !== 'none' && display !== 'contents' && !display.startsWith('inline') && !display.startsWith('ruby')
-    }
     for (let parent = previous.parentElement; parent && parent !== common; parent = parent.parentElement) if (blockBoundary(parent)) return ' '
     for (let parent = current.parentElement; parent && parent !== common; parent = parent.parentElement) if (blockBoundary(parent)) return ' '
     const between = document.createRange()
     between.setStartAfter(previous); between.setEndBefore(current)
-    return Array.from(common.querySelectorAll('br')).some(element => between.intersectsNode(element) && element.getClientRects().length > 0) ? ' ' : ''
+    return Array.from(common.querySelectorAll('br')).some(element => between.intersectsNode(element)
+      && (!forName || !element.closest('[aria-hidden="true" i]')) && element.getClientRects().length > 0) ? ' ' : ''
   }
-  const textByOwner = new Map<Element, string[]>()
+  const textByOwner = new Map<Element, { text: string; name: string }[]>()
   const clippedTextOwners = new Set<Element>()
-  const previousTextByOwner = new Map<Element, Text>()
-  const segments: Array<{ owner: Element; text: string }> = []
+  // A run of inline prose belongs to its nearest common container. Keep
+  // controls and status regions independent, even when they have no text.
+  type Segment = { owner: Element; block?: Element; parts: { node: Text; text: string }[]; text: string }
+  const segments: Segment[] = []
   for (const root of roots) {
-    const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT)
+    let segment: Segment | undefined
+    const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = renderedText(node as Text)
-      if (!text) continue
-      let owner: Element = textParent(node as Text)!
-      for (let parent: Element | null = owner; parent && parent !== document.body; parent = parent.parentElement) {
-        if (ownsDescendantText(parent)) { owner = parent; break }
+      if (!(node instanceof Text)) {
+        if (segment && node instanceof Element && (ownsDescendantText(node) || segment.block && blockBoundary(node))
+          && observationRect(node.getBoundingClientRect(), node)) segment = undefined
+        continue
       }
-      if (clippedTextNodes.has(node as Text)) clippedTextOwners.add(owner)
-      const owned = textByOwner.get(owner) ?? []
-      const separator = textSeparator(previousTextByOwner.get(owner), node as Text, owner)
-      owned.push(separator, text); textByOwner.set(owner, owned); previousTextByOwner.set(owner, node as Text)
-      const previous = segments.at(-1)
-      if (previous?.owner === owner) previous.text += separator + text
-      else segments.push({ owner, text })
+      const text = renderedText(node)
+      if (!text) continue
+      let owner: Element = textParent(node)!, block: Element | undefined
+      for (let parent: Element | null = owner; parent; parent = parent.parentElement) {
+        if (parent === document.body) { block ??= parent; break }
+        if (ownsDescendantText(parent)) { owner = parent; block = undefined; break }
+        if (!block && (blockBoundary(parent) || !parent.parentElement)) block = parent
+      }
+      // A separately marked-up value after a label delimiter is independently
+      // readable. Ordinary inline emphasis within a sentence is not.
+      if (block && segment?.block === block && segment.owner !== owner && /[:：]\s*$/u.test(segment.parts.at(-1)!.text))
+        segment = undefined
+      if (block && segment?.block === block) {
+        while (!segment.owner.contains(owner)) segment.owner = segment.owner.parentElement!
+      } else if (!segment || segment.owner !== owner || segment.block !== block) {
+        if (block && !text.trim()) continue
+        segment = { owner, block, parts: [], text: '' }
+        segments.push(segment)
+      }
+      segment.parts.push({ node, text })
     }
   }
+  for (const segment of segments) {
+    const { owner } = segment
+    let previousText: Text | undefined, previousName: Text | undefined, name = ''
+    for (const { node, text } of segment.parts) {
+      if (clippedTextNodes.has(node)) clippedTextOwners.add(owner)
+      const separator = textSeparator(previousText, node, owner)
+      segment.text += separator + text
+      // An aria-hidden decoration still paints. Exclude it only from the name.
+      if (!textParent(node)?.closest('[aria-hidden="true" i]')) {
+        if (separator || previousName !== previousText) name += textSeparator(previousName, node, owner, true)
+        name += text
+        previousName = node
+      }
+      previousText = node
+    }
+    const runs = textByOwner.get(owner) ?? []
+    runs.push({ text: normalizedText(segment.text), name: normalizedText(name) })
+    textByOwner.set(owner, runs)
+  }
+  if (textByOwner.has(document.body)) candidates.push(document.body)
   candidates.sort((a, b) => Number(isControl(b)) - Number(isControl(a)))
   const observationIssues: PreviewObservationIssue[] = []
-  const controls = new Map<Element, { label: string; x: number; y: number }>()
+  const controls = new Map<Element, { label: string; role: string; x: number; y: number }>()
+  const visibleModals: Element[] = []
   let matchedElements = 0
   for (const element of candidates) {
     if (element.closest('script,style,noscript,template')) continue
     const box = element.getBoundingClientRect()
     const rect = observationRect(box, element)
     if (!rect) continue
+    if (element.matches('[aria-modal="true" i],dialog[open]:not([aria-modal="false" i])')) visibleModals.push(element)
     const tag = element.localName
-    const role = element.getAttribute('role') ?? ''
-    const text = normalizedText((textByOwner.get(element) ?? []).join(''))
-    const label = (element.getAttribute('aria-label') ?? element.getAttribute('title')
-      ?? element.getAttribute('placeholder') ?? text).trim()
-    const meaningful = label || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
+    const role = element.getAttribute('role')?.trim() || (tag === 'button' ? 'button' : element.matches('a[href]') ? 'link' : '')
+    const runs = textByOwner.get(element)
+    const owned = runs?.length === 1 ? runs[0] : undefined
+    const text = owned?.text ?? ''
+    const textRuns = runs && runs.length > 1 ? runs.map(run => run.text) : undefined
+    const name = explicitName(element)
+    const label = name || owned?.name || ''
+    const meaningful = label || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
       || isNativeClickTarget(element) || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
     if (!meaningful) continue
     // These sampled geometry facts may include intentional scrolling.
     if (observationIssues.length < 8 && text && clippedTextOwners.has(element))
       observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
     const width = rect.right - rect.left, height = rect.bottom - rect.top
-    if (isControl(element) && box.width > 0 && box.height > 0) {
-      if (label && (element.matches('button, a[href], input, select, textarea, summary, [role="button"], [role="link"]') || isNativeClickTarget(element)))
-        controls.set(element, { label: label.slice(0, 120), x: rect.left + width / 2, y: rect.top + height / 2 })
+    const interactive = interactiveControl(element, role)
+    if (interactive && box.width > 0 && box.height > 0) {
+      controls.set(element, { label: label.slice(0, 120) || tag, role: role || tag, x: rect.left + width / 2, y: rect.top + height / 2 })
       const visibleFraction = width * height / (box.width * box.height)
       // The control can still be visible after its whole caption is clipped.
       // Identify that geometry by tag without reading hidden text.
       if (observationIssues.length < 8 && visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120) || tag,
-        visibleFraction: Math.round(100 * visibleFraction) / 100 })
+        visibleFraction: Math.round(100 * visibleFraction) / 100, ...(scrollableClip(element, box, rect) && { scrollable: true }) })
     }
     matchedElements += 1
-    elements.push({ path: pathOf(element), fingerprint: fingerprint(element), tag, role, label,
-      text, editable: editable(element),
+    elements.push({ path: pathOf(element), nodeId: nodeId(element), fingerprint: fingerprint(element, name), tag, role, label,
+      text, ...(textRuns && { textRuns }), interactive, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),
       rect: { x: rect.left, y: rect.top, width, height } })
   }
@@ -447,14 +581,21 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   // another part of a control is clickable. Never actuate it to check.
   // A list of clipped captions must not hide a real hit on a different control.
   const hitIssues: PreviewObservationIssue[] = []
-  for (const [element, { label, x, y }] of controls) {
+  for (const [element, { label, role, x, y }] of controls) {
     if (hitIssues.length >= 8 || !document.elementFromPoint) break
-    let other: Element | undefined
-    for (let node = hitAt(x, y); node; node = parentOf(node)) {
-      if (node === element) { other = undefined; break }
-      if (!other && controls.has(node)) other = node
+    const hit = hitAt(x, y)
+    if (!hit || hitBelongsTo(hit, element)) continue
+    let other: Element | null = hit
+    while (other && !controls.has(other)) other = parentOf(other)
+    // A modal's scrim may be a sibling, outside the hit's ancestor chain.
+    const context = {
+      ...(visibleModals.some(modal => !within(element, modal)) && { modalBackground: true as const }),
+      ...(elements.some(e => e.label === label && (e.role || e.tag) !== role) && { targetRole: role }),
     }
-    if (other) hitIssues.push({ kind: 'control-center-hit-other', target: label, hitTarget: controls.get(other)!.label })
+    const evidence = obstruction(hit)
+    if (other) hitIssues.push({ kind: 'control-center-hit-other', target: label, hitTarget: controls.get(other)!.label,
+      blocker: evidence.blocker, ...context })
+    else hitIssues.push({ kind: 'control-center-covered', target: label, ...evidence, ...context })
   }
   observationIssues.unshift(...hitIssues)
   const diagnostics: string[] = []

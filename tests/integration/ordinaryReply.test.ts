@@ -1532,10 +1532,23 @@ it('hands off the checked page with both viewports and mapping evidence without 
 it('keeps a confirmed interaction mismatch on standalone HTML partial even if the model says done', async () => {
   const { send, documents } = await fixture([{ name: 'html.create', input: { content: finishPage.input.content,
     steps: [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }] } }, '已完成。'])
-  previewPage(documents, 'unverified')
+  previewPage(documents, 'ok', undefined, async () => '0')
   const run = await send('创建计数网页 index.html。', {}, 'partial')
   expect(run.tools.find(t => t.call.name === 'view.check')?.result).toMatchObject({
     kind: 'read', data: { check: { status: 'failed', steps: [{ expectation: { status: 'mismatch' } }] } } })
+  expect(run.tools.find(t => t.call.name === 'view.check')?.result).toMatchObject({
+    data: { check: { fault: 'confirmed_defect', steps: [{ expectation: { actual: '0' } }] } } })
+})
+
+it('keeps an unchanged counter label unverified without requesting a repair', async () => {
+  const { send, documents, requests } = await fixture([{ name: 'html.create', input: { content: finishPage.input.content,
+    steps: [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }] } }, '已完成。'])
+  previewPage(documents, 'unverified')
+  const run = await send('创建计数网页 index.html。', {}, 'partial')
+  expect(run.tools.find(t => t.call.name === 'view.check')?.result).toMatchObject({
+    kind: 'read', data: { check: { status: 'unverified', fault: 'dispatched_unverified',
+      steps: [{ expectation: { status: 'unverified', reason: 'label-not-observed' } }] } } })
+  expect(requests).toHaveLength(1)
 })
 
 it('hands over an unverified step with observed labels without guessing a click or asking the author', async () => {

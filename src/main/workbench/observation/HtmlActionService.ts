@@ -71,7 +71,7 @@ interface HtmlPageObservation {
   errors: HtmlActionDiagnostic[]
   quickFacts?: PreviewQuickFacts
   observationIssues?: HtmlPageState['observationIssues']
-  elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint'> & { handle: string }>
+  elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint' | 'nodeId'> & { handle: string }>
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string; detail?: HtmlObservationInput['detail'] }
   observationScope?: HtmlPageState['observationScope']
   viewport?: ObservationViewport
@@ -140,6 +140,7 @@ interface SessionState {
   frameToken: string
   generation: number
   handles: Map<string, HtmlPageElement>
+  previousControl?: Pick<HtmlPageElement, 'nodeId' | 'frameToken' | 'frameProcessId'> & { handle: string }
   observationPageSize: number
   cursors: Map<string, ObservationCursor>
   errors: HtmlActionDiagnostic[]
@@ -371,7 +372,7 @@ export class HtmlActionService {
     input: Omit<HtmlObservationInput, 'cursor'> = {}): HtmlPageObservation {
     const query = input.query?.trim() ?? '', search = query.toLocaleLowerCase()
     const detail = input.detail ?? 'overview'
-    const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.text, element.value ?? '']
+    const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.text, ...element.textRuns ?? [], element.value ?? '']
       .some(value => value.toLocaleLowerCase().includes(search))) : snapshot.elements
     const offset = input.offset ?? 0, limit = input.limit ?? (detail === 'full' ? Math.max(1, elements.length) : session.observationPageSize)
     const page = elements.slice(offset, offset + limit)
@@ -402,6 +403,7 @@ export class HtmlActionService {
       this.options.observationTimeoutMs)
     let storedImage: ObservationImageResource | undefined
     try {
+    session.previousControl = undefined
     session.lastObservation = undefined
     session.handles.clear()
     await this.assertCurrent(session, deadline)
@@ -442,7 +444,7 @@ export class HtmlActionService {
       // cannot identify a node after a rerender, reload or new observation.
       const handle = unchanged?.get(controlKey(element)) ?? randomBytes(9).toString('base64url')
       session.handles.set(handle, element)
-      const { path: _path, fingerprint: _fingerprint, frameToken: _frameToken, frameProcessId: _frameProcessId, ...report } = element
+      const { path: _path, fingerprint: _fingerprint, nodeId: _nodeId, frameToken: _frameToken, frameProcessId: _frameProcessId, ...report } = element
       return { ...report, handle }
     })
     const common = { generation: session.generation,
@@ -607,6 +609,7 @@ export class HtmlActionService {
         if (!result.applied) {
           if (result.reason) facts.reason = result.reason
           if (result.blockedBy) facts.blockedBy = result.blockedBy
+          if (result.blocker) facts.blocker = result.blocker
           if (result.reason === 'authoring-active' && session.kind === 'html') {
             this.retire(session)
             throw new Error('该页面已切到人工编辑，未发送输入。请用 view.observe 重新观察当前稿后操作。')
@@ -626,6 +629,8 @@ export class HtmlActionService {
         if (input.type === 'input') facts.goal = 'achieved'
         facts.observation = 'failed'
         const observation = await this.observeCurrent(session, { detail }, undefined, previous)
+        const { nodeId, frameToken, frameProcessId } = target
+        if (nodeId) session.previousControl = { handle, nodeId, frameToken, frameProcessId }
         facts.observation = 'complete'
         return { ...observation, actionReceipt: { ...facts } }
       } catch (cause) {
@@ -663,6 +668,15 @@ export class HtmlActionService {
   viewActionElements(runId: string, handle: string) {
     const session = this.runs.get(runId)
     return session?.handles.has(handle) ? session.lastObservation?.elements : undefined
+  }
+
+  /** Compare only the consumed target with a live node in its follow-up capture.
+   * The previous handle is never restored to the dispatch table. */
+  sameControl(runId: string, before: string, after: string): boolean {
+    const session = this.runs.get(runId)
+    const previous = session?.previousControl, current = session?.handles.get(after)
+    return previous?.handle === before && !!current && previous.nodeId === current.nodeId
+      && previous.frameToken === current.frameToken && previous.frameProcessId === current.frameProcessId
   }
 
   publishedIdentity(runId: string): PublishedActionIdentity & { frozenCandidate?: FrozenCandidateObservationBinding } {

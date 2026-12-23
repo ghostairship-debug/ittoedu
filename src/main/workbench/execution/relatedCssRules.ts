@@ -22,7 +22,7 @@ function *ancestors(node: StyleNode) {
 
 /** Index the author's parsed DOM. A selector unique in the source is not a
  * claim about the number of runtime instances generated later by scripts. */
-export function indexStyleTargets(source: string) {
+export function indexStyleTargets(source: string | DefaultTreeAdapterTypes.Document) {
   const offsets = new Map<number, StyleNode>()
   const matches = new Map<string, Set<StyleNode>>()
   const targets = new Set<StyleNode>()
@@ -57,7 +57,8 @@ export function indexStyleTargets(source: string) {
     parent?.children.push(node)
     for (const child of element.childNodes) if ('tagName' in child) visit(child, node)
   }
-  for (const child of parseHtmlSourceDocument(source).childNodes) if ('tagName' in child) visit(child)
+  const document = typeof source === 'string' ? parseHtmlSourceDocument(source) : source
+  for (const child of document.childNodes) if ('tagName' in child) visit(child)
 
   function unique(node: StyleNode) {
     const direct = node.keys.find(key => matches.get(key)?.size === 1)
@@ -164,7 +165,7 @@ export function relatedStyleBlocks<T extends { text: string }>(blocks: readonly 
     }
   }
   for (const name of variables) for (const value of dependencies.get(name) ?? []) variables.add(value)
-  const excerpts: { block: T; offset: number; text: string; conditions?: string[] }[] = []
+  const excerpts: { block: T; offset: number; selector: string; text: string; conditions?: string[] }[] = []
   for (const rule of rules) {
     const { block } = rule
     const declarations = roots.get(rule)
@@ -174,18 +175,18 @@ export function relatedStyleBlocks<T extends { text: string }>(blocks: readonly 
       if (used.length < declarations.length || rule.declarations.length > 500) {
         for (const match of used) {
           const start = match[0].indexOf(match[1]!)
-          excerpts.push({ block, offset: rule.address.from + match.index! + start, text: match[0].slice(start, start + 500),
+          excerpts.push({ block, selector: rule.selector, offset: rule.address.from + match.index! + start, text: match[0].slice(start, start + 500),
             conditions: [...rule.context, rule.selector] })
         }
         continue
       }
     } else if (!selected.has(rule)) continue
-    excerpts.push({ block, offset: rule.selectorFrom, text: block.text.slice(rule.selectorFrom, rule.address.to + 1),
+    excerpts.push({ block, selector: rule.selector, offset: rule.selectorFrom, text: block.text.slice(rule.selectorFrom, rule.address.to + 1),
       ...(rule.context.length && { conditions: rule.context }) })
   }
   return excerpts
 }
 
 export function relatedCssRules(css: string, selectors: readonly string[]) {
-  return relatedStyleBlocks([{ text: css }], selectors).map(({ block, ...rule }) => rule)
+  return relatedStyleBlocks([{ text: css }], selectors).map(({ block, selector, ...rule }) => rule)
 }

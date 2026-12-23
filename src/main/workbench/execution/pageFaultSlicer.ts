@@ -1,0 +1,294 @@
+import type { AnyNode } from 'acorn'
+import { posix } from 'node:path'
+import type { PageFault, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { parseHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
+import { scripts, syntax, property } from '../../../shared/html/programRouteSyntax'
+import type { ToolResult } from '../../../shared/workbench/tools'
+import type { HtmlActionObservation } from '../observation/HtmlActionService'
+import { pageVerdict, type PageInspection } from './pageDelivery'
+import { indexStyleTargets, relatedStyleBlocks } from './relatedCssRules'
+
+interface Source { file: string; source: string }
+interface Hints {
+  /** For independently replayed evidence only, never used to settle delivery. */
+  fault?: PageFault
+  selectors?: string[]
+  terms?: string[]
+  external?: (Source & { kind: 'module' | 'style' })[]
+  expected?: unknown
+  actual?: unknown
+  actions?: unknown
+  frames?: string[]
+}
+interface Candidate {
+  role: 'candidate'
+  file: string
+  basis: string
+  text: string
+  startOffset: number; endOffset: number
+  startLine: number; startColumn: number; endLine: number; endColumn: number
+}
+export interface PageFaultSlice {
+  path: string
+  identity: PageInspection['page']['identity']
+  fault?: PageFault
+  expected: unknown
+  actual: unknown
+  actions: unknown
+  frames: string[]
+  markup: Candidate[]
+  styles: (Candidate & { selector: string; conditions?: string[] })[]
+  scripts: Candidate[]
+  unmapped: { file: string; reason: 'dynamic' | 'opaque' | 'unavailable' }[]
+  missing: string[]
+}
+
+// Use the original UTF-16 string for both endpoints. Line and column are
+// one-based, offsets and ranges follow the scanner's half-open convention.
+function locate({ file, source }: Source) {
+  const lines = [0]
+  for (const match of source.matchAll(/\r\n?|\n/g)) lines.push(match.index + match[0].length)
+  function point(offset: number) {
+    let lo = 0, hi = lines.length
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1
+      if (lines[mid]! <= offset) lo = mid
+      else hi = mid
+    }
+    return { line: lo + 1, column: offset - lines[lo]! + 1 }
+  }
+  return (startOffset: number, endOffset: number, basis: string): Candidate => {
+    const start = point(startOffset), end = point(endOffset)
+    return { file, role: 'candidate', basis, text: source.slice(startOffset, endOffset), startOffset, endOffset,
+      startLine: start.line, startColumn: start.column, endLine: end.line, endColumn: end.column }
+  }
+}
+
+const observed = (r?: ToolResult) => r?.kind === 'read'
+  ? r.data as Partial<HtmlActionObservation> & { check?: ViewCheckReceipt } : undefined
+const selectorsIn = (s: string) => s.match(/[.#][\w\-\u0080-\uffff]+|\[[\w:-]+/gu) ?? []
+const normalized = (label: unknown) => typeof label === 'string' ? label.replace(/\s+/gu, ' ').trim() : ''
+
+// Keep the original check intact. The preview only needs a short sample of
+// long arguments, with the location of the complete value in the transcript.
+function summarize(value: unknown, ref: string): unknown {
+  if (typeof value === 'string' && value.length > 180)
+    return value.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '') + '…（共 ' + value.length + ' 字符，见 ' + ref + '）'
+  if (Array.isArray(value)) return value.map((entry, i) => summarize(entry, ref + '[' + i + ']'))
+  if (value && typeof value === 'object') return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, summarize(entry, ref + '.' + key)]))
+  return value
+}
+
+function sourcePath(file: string, base = '.') {
+  const path = file.replaceAll('\\', '/').split(/[?#]/, 1)[0]!
+  if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(path)) return path
+  return posix.normalize(posix.isAbsolute(path) ? path : posix.join(base, path))
+}
+
+function dynamicCall(node: AnyNode) {
+  if (node.type !== 'CallExpression' && node.type !== 'NewExpression') return false
+  let callee = node.callee
+  while (callee.type === 'SequenceExpression') callee = callee.expressions.at(-1)!
+  const name = callee.type === 'MemberExpression' ? property(callee.property, callee.computed)
+    : callee.type === 'Identifier' ? callee.name : undefined
+  return name === 'eval' || name === 'Function'
+}
+
+/** All sources are supplied by the caller. A DOM hit or an external reference
+ * never authorizes opening another file. These are reading hints, not edits. */
+export function slicePageFault(inspection: PageInspection, hints: Hints = {}, limit = 6000): PageFaultSlice {
+  const { page, source } = inspection
+  const verdict = pageVerdict(inspection)
+  const last = observed(inspection.checked)
+  const check = last?.check, step = check?.steps.at(-1)
+  const issue = verdict.issue
+  const blocker = issue?.kind === 'control-center-covered' || issue?.kind === 'control-center-hit-other'
+    ? issue.blocker : last?.actionReceipt?.blocker
+  const blockedBy = issue?.kind === 'control-center-covered' ? issue.blockedBy : last?.actionReceipt?.blockedBy
+  const actions = Array.isArray(page.steps) ? page.steps.slice(0, step ? step.index + 1 : undefined)
+    : check?.steps.map(s => ({ action: s.tool.slice(5), target: s.target })) ?? []
+  const actionTarget = step?.target ?? actions.at(-1)?.target
+  const target = issue && 'target' in issue ? issue.target : actionTarget?.label
+  const label = normalized(target)
+  const targetRole = (issue && 'targetRole' in issue ? issue.targetRole : undefined)
+    ?? (label === normalized(actionTarget?.label) ? actionTarget?.role : undefined)
+  const hit = issue?.kind === 'control-center-hit-other' ? normalized(issue.hitTarget) : ''
+  const captures = [...inspection.observations, check?.initial, ...check?.steps.map(s => s.result) ?? [], inspection.checked]
+  const slice: PageFaultSlice = { path: page.path, identity: page.identity, fault: verdict.fault ?? hints.fault,
+    expected: hints.expected ?? actions.at(-1)?.expect ?? target ?? null,
+    actual: hints.actual ?? issue ?? (last?.actionReceipt?.reason ? last.actionReceipt : step?.expectation) ?? verdict.detail,
+    actions: hints.actions ?? actions,
+    frames: hints.frames ?? [...new Set(captures.flatMap(r => observed(r)?.image?.resourceId ?? []))],
+    markup: [], styles: [], scripts: [], unmapped: [], missing: [] }
+  if (JSON.stringify(slice).length > limit / 2) {
+    slice.actions = summarize(slice.actions, hints.actions ? 'actions' : 'steps')
+    slice.expected = summarize(slice.expected, 'expected')
+    slice.actual = summarize(slice.actual, 'actual')
+    if (Array.isArray(slice.actions) && slice.actions.length > 1 && JSON.stringify(slice).length > limit / 2) {
+      slice.missing.push('仅列末步，完整操作见原检查的 ' + slice.actions.length + ' 个步骤。')
+      slice.actions = slice.actions.slice(-1)
+    }
+  }
+  if (verdict.versionChanged || verdict.status === 'partial' && !verdict.fault && !(hints.fault === 'confirmed_defect' && !inspection.observations.length)) {
+    slice.missing.push(verdict.detail)
+    return slice
+  }
+  const entry = { file: page.path, source }, span = locate(entry)
+  const supplied = hints.external ?? []
+  const base = posix.dirname(sourcePath(page.path))
+  const linked = new Set<Source>()
+  let hasLinks = false
+  const selectors = new Set([...(hints.selectors ?? []).flatMap(selectorsIn), ...selectorsIn(blockedBy ?? ''),
+    ...blocker?.ancestors ?? [], ...blocker?.className.split(/\s+/).filter(Boolean).map(c => '.' + c) ?? []])
+  const tag = blocker?.tag ?? blockedBy?.match(/^[a-z][\w-]*/i)?.[0]
+  if (tag) selectors.add(tag)
+  if (blocker?.id) selectors.add('#' + blocker.id)
+  // Keep earlier steps in the transcript, but only the failed control and
+  // the reported obstruction are evidence for selecting source candidates.
+  const terms = new Set([...hints.terms ?? [], label, hit].filter(Boolean))
+  const document = parseHtmlSourceDocument(source)
+  const entryScripts = scripts(source, 'html', undefined, document)
+  const files: { text: string; offset: number; span: typeof span }[] = []
+  const handlerScores = new Map<number, number>()
+  const targetSelectors = new Set<string>()
+  const index = indexStyleTargets(document)
+  const candidates: { score: number; add(): void; size: number }[] = []
+  const offer = <T extends Candidate>(list: T[], candidate: T, score: number) => {
+    candidates.push({ score, add: () => list.push(candidate), size: JSON.stringify(candidate).length + 1 })
+  }
+  // Count full references, even when several long URLs share a prefix.
+  // Leave most of the preview for source spans, including the target CSS.
+  const reported = new Set<string>()
+  let fileBudget = Math.floor(limit / 6), longTags = 0
+  const unmapped = (file: string, reason: PageFaultSlice['unmapped'][number]['reason']) => {
+    const key = reason + ':' + file
+    if (reported.has(key)) return
+    reported.add(key)
+    const item = { file: file.length > 200 ? file.slice(0, 120) + '…' + file.slice(-60) : file, reason }
+    const size = JSON.stringify(item).length + 1
+    if (size > fileBudget) return
+    slice.unmapped.push(item)
+    fileBudget -= size
+  }
+  for (const token of entryScripts.tokens) {
+    const { start, end } = token.span
+    if (token.rawKind === 'style') files.push({ text: source.slice(start, end), offset: start, span })
+    if (token.kind !== 'start-tag') continue
+    const attrs = token.attributes ?? []
+    const get = (name: string) => attrs.find(a => a.name === name)?.decodedValue
+    const ref = token.name === 'script' ? get('src')
+      : token.name === 'link' && get('rel')?.toLowerCase().split(/\s+/).includes('stylesheet') ? get('href') : undefined
+    if (ref) {
+      hasLinks = true
+      const kind = token.name === 'script' ? 'module' : 'style'
+      const path = sourcePath(ref.trim(), base)
+      const file = supplied.find(e => e.kind === kind && sourcePath(e.file) === path)
+      if (file) linked.add(file)
+      else unmapped(ref, 'unavailable')
+    }
+    const id = get('id'), classes = get('class')?.split(/\s+/).filter(Boolean) ?? []
+    const name = entryScripts.names.get(start)
+    const role = get('role')?.trim() || (token.name === 'a' && attrs.some(a => a.name === 'href') ? 'link' : token.name)
+    const primary = label && (!targetRole || role === targetRole)
+      && (name === label || issue?.kind === 'image-load-failed' && normalized(get('alt')) === label)
+    const keys = [...(id ? ['#' + id] : []), ...classes.map(c => '.' + c)]
+    const match = primary ? label : name === hit && hit !== label ? hit
+      : [...keys, ...attrs.map(a => '[' + a.name)].find(s => selectors.has(s))
+    if (!match) continue
+    handlerScores.set(start, primary ? 11 : 9)
+    if (primary) for (const key of keys) targetSelectors.add(key)
+    index.select(start)
+    if (id) terms.add(id)
+    for (const a of attrs) if (a.name.startsWith('data-')) terms.add(a.name.slice(5))
+    if (end - start <= 600) offer(slice.markup, span(start, end, match), primary ? 10 : 5)
+    else longTags++
+  }
+  // Standalone source excerpts need not include link tags. For a linked
+  // document only the exact referenced sources can supply candidates.
+  const external = hasLinks ? supplied.filter(file => linked.has(file)) : supplied
+  for (const file of external) if (file.kind === 'style') files.push({ text: file.source, offset: 0, span: locate(file) })
+  for (const s of selectors) terms.add(s.replace(/^[.#\[]/, ''))
+  const cssFirst = !!issue || !!blockedBy
+  for (const { block, offset, text, selector, conditions } of relatedStyleBlocks(files, [...selectors], index.targets)) {
+    const start = block.offset + offset
+    const keys = selectorsIn(selector)
+    const direct = keys.some(key => selectors.has(key))
+    offer(slice.styles, { ...block.span(start, start + text.length, direct ? 'selector' : 'related-style'), selector, conditions },
+      cssFirst && direct ? 9 + Number(!conditions) : keys.some(key => targetSelectors.has(key)) ? 8 : (cssFirst ? 5 : 1) + Number(direct) + Number(!conditions))
+  }
+
+  for (const file of [entry, ...external.filter(e => e.kind === 'module')]) {
+    const js = file === entry ? entryScripts : scripts(file.source, 'module', source)
+    if (js.opaque.length) unmapped(file.file, 'opaque')
+    const ast = syntax(js.inputs), position = file === entry ? span : locate(file)
+    const generated = new Set<AnyNode>()
+    const insideDynamic = new Set<AnyNode>()
+    const aliases = new Set<AnyNode>()
+    for (const n of ast.nodes) {
+      // syntax() visits parents first. Exclude the argument subtree and
+      // enclosing expressions, while keeping neighboring statements eligible.
+      const parent = ast.parent(n)
+      if (parent && insideDynamic.has(parent)) {
+        insideDynamic.add(n)
+        continue
+      }
+      if (dynamicCall(n)) {
+        unmapped(file.file, 'dynamic')
+        insideDynamic.add(n)
+        for (let a: AnyNode | undefined = n; a; a = ast.parent(a)) generated.add(a)
+      }
+      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init?.type === 'CallExpression'
+        && !dynamicCall(n.init)
+        && n.init.arguments.some(arg => arg.type === 'Literal' && typeof arg.value === 'string' && terms.has(arg.value.replace(/^[.#]/, ''))))
+        aliases.add(n.id)
+    }
+    for (const input of js.inputs) {
+      const raw = input.attribute?.valueSpan
+      const score = input.elementOffset !== undefined && handlerScores.get(input.elementOffset)
+      if (raw && !generated.has(input.root) && score)
+        offer(slice.scripts, position(raw.start, raw.end, input.attribute!.name + ' valueSpan'), score)
+    }
+    // Walk from a literal or identifier to its nearest useful statement,
+    // comparison or data property. Never take the first N characters of a program.
+    const picked = new Map<AnyNode, { term: string; score: number }>()
+    for (const n of ast.nodes) {
+      const script = ast.script(n)
+      if (script.attribute || insideDynamic.has(n)) continue
+      const term = n.type === 'Identifier' ? n.name : n.type === 'Literal' && typeof n.value === 'string' ? n.value : ''
+      if (!term) continue
+      const binding = n.type === 'Identifier' && ast.bindingAt(n, term)
+      const alias = binding && aliases.has(binding)
+      if (!alias && !terms.has(term) && !selectors.has(term)) continue
+      let part = ast.parent(n)
+      const dataset = part?.type === 'MemberExpression' && part.object.type === 'MemberExpression'
+        && property(part.object.property, part.object.computed) === 'dataset'
+      while (part && !['ExpressionStatement', 'VariableDeclaration', 'ReturnStatement', 'BinaryExpression', 'Property'].includes(part.type))
+        part = ast.parent(part)
+      if (!part || generated.has(part)) continue
+      const score = part.type === 'BinaryExpression' || dataset ? 8 : alias || part.type === 'Property' ? 6 : 3
+      if (score > (picked.get(part)?.score ?? 0)) picked.set(part, { term, score })
+    }
+    // Prefer the inner statement over enclosing callbacks sharing its text.
+    for (const n of picked.keys()) {
+      for (let parent = ast.parent(n); parent; parent = ast.parent(parent)) picked.delete(parent)
+    }
+    for (const [part, { term, score }] of picked) {
+      const { offset } = ast.script(part)
+      offer(slice.scripts, position(offset + part.start, offset + part.end, part.type + ' · ' + term), score)
+    }
+  }
+  if (longTags) slice.missing.push(longTags + ' 个长标签需按选择器补读。')
+  if (reported.size) slice.missing.push('需补充原始脚本、外链文件或运行时来源映射。'
+    + (reported.size > slice.unmapped.length ? '另省略 ' + (reported.size - slice.unmapped.length) + ' 条。' : ''))
+  let remaining = limit - JSON.stringify(slice).length - 32
+  let omitted = false
+  for (const candidate of candidates.sort((a, b) => b.score - a.score)) {
+    if (candidate.size > remaining) { omitted = true; continue }
+    candidate.add()
+    remaining -= candidate.size
+  }
+  if (omitted) slice.missing.push('预算外候选需按选择器或脚本标识符补读。')
+  if (!candidates.length) slice.missing.push('缺少目标选择器或事件绑定，请补充同版观察。')
+  return slice
+}
