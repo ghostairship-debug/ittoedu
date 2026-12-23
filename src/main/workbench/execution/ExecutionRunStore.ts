@@ -126,7 +126,12 @@ export class ExecutionRunStore {
       if (command.orchestration !== value.input.orchestration || !command.instruction || command.instruction !== value.input.instruction)
         throw new Error('运行编排意图与原始目标不一致')
     }
-    if (value.workflow !== undefined) value.workflow = validateWorkflowState(value.workflow)
+    if (value.workflow !== undefined) {
+      // A finished run is a receipt. Keep its original graph, including the
+      // exact pre-GLX links. Continuing a task validates the executable graph again.
+      const finished = ['completed', 'partial', 'failed', 'stopped', 'interrupted'].includes(value.status)
+      value.workflow = validateWorkflowState(value.workflow, finished ? 'history' : 'execution')
+    }
     return value
   }
   private observe(record: ExecutionRunRecord): void {

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import type { WorkspaceCourseDiff as CourseDiff } from '../../../shared/workbench/workspaceCourseDiff'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
@@ -25,7 +26,7 @@ export function WorkspaceCourseDiff({ files, workspaceId, path, before, after, d
   }, [files, workspaceId, path, before.commit, after.commit, diskBlob])
 
   const kind = /\.design\.json$/i.test(path) ? '图层' : '工程'
-  if (error) return <p role="alert">{error}</p>
+  if (error) return <DismissibleError message={error} />
   if (!result) return <p role="status">正在对比两版{kind}…</p>
   return <CourseChanges result={result} kind={kind} before={before.name} after={after.name} />
 }

@@ -30,8 +30,7 @@ export async function desktop(info: TestInfo, profile: 'author' | 'reopen', body
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false))
     await pick(app, project)
-    await page.getByRole('button', { name: '打开作品', exact: true }).click()
-    await page.getByRole('button', { name: '选择本地文件', exact: true }).click()
+    await page.getByRole('button', { name: '打开文件', exact: true }).click()
     await expect(actions(page)).toBeVisible({ timeout: 20_000 })
     await body(page, app)
     expect(errors).toEqual([])

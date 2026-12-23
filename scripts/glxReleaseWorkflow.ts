@@ -14,15 +14,14 @@ const action = (page: Page, name: string) => workspace(page).locator('.glx-actio
 const which = (page: Page, id: string) => expect(workspace(page).locator('.glx-surface-page'))
   .toHaveAttribute('data-page-id', id, { timeout: 25_000 })
 
-async function menu(page: Page, choice: string, item: string) {
+async function menu(page: Page, item: string) {
   await page.getByLabel('新建标签页', { exact: true }).click({ timeout: 30_000 })
   const popover = page.locator('.lesson-new-tab-popover')
-  await popover.getByRole('button', { name: choice, exact: true }).click()
   await popover.getByRole('button', { name: item, exact: true }).click()
 }
 
 export async function enterPackagedEditor(page: Page) {
-  await menu(page, '自然语言创作', '新建 果铃工程')
+  await menu(page, '新建 果铃工程')
   await expect(rows(page)).toHaveCount(1, { timeout: 30_000 })
   await workspace(page).locator('.glx-surface-page').waitFor({ state: 'visible' })
 }
@@ -50,7 +49,7 @@ export async function openPackagedProject({ application, page }: Desktop, filena
     BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false)
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [source] })
   }, filename)
-  await menu(page, '打开作品', '选择本地文件')
+  await menu(page, '打开文件')
   await expect(rows(page)).toHaveCount(count, { timeout: 30_000 })
   await workspace(page).locator('.glx-surface-page').waitFor({ state: 'visible' })
 }

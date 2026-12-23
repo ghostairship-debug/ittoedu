@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Circle, Copy, Download, Ellipsis, Eye, EyeOff, FileDown, FileUp, Focus, Group, Hand, ImagePlus, Layers, Lock, LockOpen, MessageSquarePlus, Minus, MousePointer2, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react'
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Circle, Copy, Download, Ellipsis, Eye, EyeOff, FileDown, FileUp, Focus, Group, Hand, ImagePlus, Layers, Lock, LockOpen, MessageSquarePlus, Minus, MousePointer2, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup } from 'lucide-react'
+import { DismissibleError } from '../../ui/DismissibleError'
 import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { WorkspaceImagePicker } from '../../editing/image/WorkspaceImagePicker'
 import { assetSourceDetail } from '../../../shared/contracts/media-v1'
@@ -13,7 +14,7 @@ import { loadDesign, saveDesign } from './designStorage'
 import { decodeDesignImage, designPng, renderDesign, type TextOverflow } from './designRender'
 import { packDesign, unpackDesign } from './designArchive'
 import { applyDesignLayers, designLayerHint, designLayerItem, layerRanges, layerTextLimit, resolveDesignLayout } from './designLayerAi'
-import { StudioObjectAi } from './StudioObjectAi'
+import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
 import './studio.css'
 import './studioDesign.css'
 
@@ -104,6 +105,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const [localDesk, setDesk] = useState<DesignDesk>(), [error, setError] = useState(''), [status, setStatus] = useState('正在打开本机设计…')
   const desk = embedded ? { active: embedded.board.id, boards: [embedded.board] } : localDesk
   const [saveError, setSaveError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [exported, setExported] = useState('')
   const [clippedText, setClippedText] = useState<Map<string, TextOverflow>>(() => new Map())
   const [floatingTools, setFloatingTools] = useState(false)
@@ -176,7 +178,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
       setDesk(value.desk); setStatus(value.revision ? '已从本机恢复' : '可编辑示例 · 修改后自动保存')
     }).catch(reason => { if (active) { setError(message(reason)); setStatus('') } })
     return () => { active = false; alive.current = false }
-  }, [local?.workspaceId])
+  }, [local?.workspaceId, loadAttempt])
   useEffect(() => {
     let active = true
     if (!board) return
@@ -194,7 +196,12 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     setClippedText(prev => prev.size === clipped.size && [...clipped].every(([id, value]) => prev.get(id) === value) ? prev : clipped)
   }, [visible, scale, images])
 
-  if (!desk || !board || !visible) return <p className="design-loading" role={error ? 'alert' : 'status'}>{error || status}</p>
+  if (!desk || !board || !visible) return <div className="design-loading">
+    {error && <DismissibleError message={error} onDismiss={() => setError('')}/>}
+    {status ? <span role="status">{status}</span> : <button type="button" onClick={() => {
+      setError(''); setStatus('正在打开本机设计…'); setLoadAttempt(n => n + 1)
+    }}>重新打开设计</button>}
+  </div>
   const chosen = visible.layers.filter(l => selected.includes(l.id)), single = chosen.length === 1 ? chosen[0] : undefined
   const overflow = single && clippedText.get(single.id)
   const editable = chosen.filter(l => !l.locked)
@@ -311,7 +318,12 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     const offset = Math.max(1, Math.round(Math.min(board.width * .02, board.height * .05)))
     append(cloneLayers(chosen, offset))
   }
-  const remove = () => { if (editable.length) { layers(board.layers.filter(l => !editable.includes(l))); select([]) } }
+  const remove = () => {
+    if (!editable.length) return
+    layers(board.layers.filter(l => !editable.includes(l)))
+    select([])
+    stage.current?.focus({ preventScroll: true })
+  }
   const move = (direction: number) => {
     const next = [...board.layers]
     for (let i = direction > 0 ? next.length - 2 : 1; i >= 0 && i < next.length; i -= direction) {
@@ -461,10 +473,13 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const panelVisible = inspectorHost ? !!surface?.inspectorVisible : panel
   const dimensions = `${visible.width} × ${visible.height} px`
   const feedback = busy ? '处理中…' : saveError ? '尚未保存' : status
+  const target = { scope: `${workspaceId}:${board.id}`, label: '设计图层', items: editable.map(designLayerItem) }
+  const locked = chosen.length - editable.length
   const insertDraft = (selectionOnly: boolean) => {
     try {
-      const snapshot = selectionOnly && chosen.length === editable.length ? surface?.studioReference.current?.() : null
-      local?.onInsert(snapshot ?? (selectionOnly ? designContext({ ...board, layers: chosen }, selected) : canvasSnapshot(board, selected)))
+      local?.onInsert(selectionOnly ? studioSelectionSnapshot(locked ? {
+        ...target, items: chosen.map(layer => ({ ...designLayerItem(layer), context: { locked: layer.locked } })),
+      } : target) : canvasSnapshot(board, selected))
     } catch (reason) { setError(message(reason)) }
   }
   const designActions = <>
@@ -672,7 +687,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     onDrop={e => { e.preventDefault(); e.stopPropagation(); void addImages(Array.from(e.dataTransfer.files)) }}
     onPaste={e => { if (!input(e.target) && e.clipboardData.files.length) { e.preventDefault(); void addImages(Array.from(e.clipboardData.files)) } }}
     onKeyDown={event => {
-      if (input(event.target) || event.nativeEvent.isComposing || busy) return
+      if (input(event.target) || (event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
       const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey, n = event.shiftKey ? 10 : 1
       if (gesture.current && key !== 'escape') return
       if (command && key === 'z') undo(event.shiftKey)
@@ -766,26 +781,28 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
           </div>
         </>}
         {local && !!chosen.length && !drawing && <SelectionActions chosen={chosen} view={view}>
-          <StudioObjectAi tool="design" scope={`${workspaceId}:${board.id}`} label="设计图层"
-            items={editable.map(designLayerItem)} hint={designLayerHint(board)} disabled={busy || !editable.length}
+          <span>{chosen.length} 个图层{locked > 0 && ` · ${locked} 个已锁定`}</span>
+          <StudioObjectAi tool="design" {...target} hint={designLayerHint(board)} disabled={busy || !editable.length}
             resolve={(changes, intent) => resolveDesignLayout(board, editable, changes, intent)}
             apply={changes => {
               if (busy || gesture.current) throw new Error('请先结束当前设计操作。')
               layers(applyDesignLayers(board, editable, changes))
             }}/>
-          <button type="button" title="只将所选图层的快照加入草稿" onClick={() => insertDraft(true)}>
+          <button type="button" disabled={busy} title="引用所选图层的文字和属性，图片仅含名称" onClick={() => insertDraft(true)}>
             <MessageSquarePlus size={14}/>加入对话
           </button>
+          <button type="button" disabled={busy} onClick={duplicate} title="复制所选图层（Ctrl+D）"><Copy size={14}/>复制</button>
+          <button type="button" disabled={busy || !editable.length} onClick={remove} title="删除未锁定的所选图层（Delete）"><Trash2 size={14}/>删除</button>
         </SelectionActions>}
       </div>
       {inspectorHost ? createPortal(inspector, inspectorHost) : inspector}
       {(error || saveError || busy || exported) && <div className="design-notice">
-        {saveError && <div role="alert">
-          <span>尚未保存 · {saveError}</span>
+        {saveError && <DismissibleError message={saveError}>
+          <span>尚未保存</span>
           <button type="button" onClick={() => put(desk)}>重试保存</button>
           <button type="button" onClick={() => void exportProject()}>导出副本</button>
-        </div>}
-        {error && <div role="alert"><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError('')}><X size={15}/></button></div>}
+        </DismissibleError>}
+        {error && <DismissibleError message={error} onDismiss={() => setError('')}/>}
         {(busy || exported) && <span role="status">{busy ? '处理中…' : exported}</span>}
       </div>}
     </div>

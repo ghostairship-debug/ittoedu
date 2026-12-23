@@ -52,13 +52,33 @@
 }
 .studio-viewport { position: absolute; inset: 48px 0; overflow: auto; cursor: grab; touch-action: none; overscroll-behavior: contain; scrollbar-width: none; overflow-anchor: none; }
 .studio-viewport:active, .studio-node .studio-node-body:active { cursor: grabbing; }
-.studio-viewport[data-lasso=true], .studio-viewport[data-lasso=true] .studio-node-body { cursor: crosshair; }
+.studio-viewport[data-lasso=true] { cursor: crosshair; }
+.studio-viewport:focus { outline: none; }
 .studio-selection { position: absolute; z-index: 1; pointer-events: none; border: 1px solid var(--accent); background: var(--accent-soft); }
 .studio-plane { position: relative; overflow: clip; }
 .studio-graph { position: absolute; transform-origin: 0 0; }
 .studio-wires { position: absolute; pointer-events: none; overflow: visible; }
 .studio-wires path { fill: none; stroke: var(--border-strong); stroke-width: 2; }
 .studio-wires path.active { stroke: var(--accent); }
+.studio-wires .studio-wire-target { pointer-events: stroke; stroke: transparent; stroke-width: 16; cursor: pointer; }
+.studio-wire:is(:hover,[data-selected=true]) path:first-child { stroke: var(--accent); stroke-width: 4; }
+.studio .studio-add-first { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 9px 14px; border: 1px solid var(--border-strong); background: var(--panel-bg); box-shadow: var(--shadow-sm); color: var(--accent); }
+.studio-node-actions {
+  position: absolute; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 2px;
+  width: max-content; max-width: calc(100% - 16px); padding: 4px; box-sizing: border-box;
+  background: var(--panel-bg-elevated); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--shadow-md); font-size: 13px;
+}
+.studio-node-actions[hidden] { display: none; }
+.studio-node-actions strong { padding: 4px 8px; color: var(--text-secondary); white-space: nowrap; font-weight: 500; font-size: 12px; }
+.studio-node-actions > button { padding-inline: 7px; min-height: 30px; }
+.studio-node-actions > button:first-of-type:not(.studio-remove) { color: var(--accent); }
+.studio-node-actions .studio-remove { color: var(--danger); }
+.studio-node-actions .studio-remove:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.studio-node-actions[data-context=true] { flex-direction: column; align-items: stretch; max-height: calc(100% - 96px); }
+.studio-node-actions[data-context=true] > button, .studio-tool-popover.studio-node-more > button { justify-content: flex-start; }
+.studio-tool-popover.studio-node-more { --menu-width: 164px; position-try-fallbacks: flip-block; }
+.studio-unsaved { color: var(--danger); }
 .studio-node { position: absolute; background: var(--panel-bg); border: 1px solid var(--border-strong); border-radius: 13px; box-shadow: var(--shadow-sm); box-sizing: border-box; }
 .studio-node:is([data-selected=true],[data-link=true]) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md); }
 .studio-node::before { content: ''; position: absolute; left: -5px; top: calc(50% - 5px); width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--panel-bg); }
@@ -98,7 +118,7 @@
 .studio-review h3 { margin-top: 0; font-size: 17px; }
 .studio-review > div { display: flex; justify-content: end; margin-top: 16px; gap: 10px; }
 .studio-review pre { white-space: pre-wrap; user-select: text; max-height: 170px; overflow: auto; }
-.studio-review p[role=alert], .studio-inspector p[role=alert] { color: var(--danger); }
+.studio-review [role=alert], .studio-inspector [role=alert] { color: var(--danger); }
 .workflow-shelf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .workflow-shelf :is(p, h3) { margin: 0; }
 .workflow-shelf :is(header, footer) { display: flex; align-items: center; gap: 6px; }
@@ -115,9 +135,12 @@
 .workflow-shelf nav strong { overflow: hidden; text-overflow: ellipsis; }
 .workflow-shelf nav small { flex: none; margin-left: auto; }
 .studio .studio-error { bottom: calc(42px + var(--assistant-clearance, 0px)); left: 18px; z-index: 5; color: var(--danger); padding: 10px; max-width: 85%; white-space: normal; }
+.studio .studio-error + .studio-error { bottom: calc(110px + var(--assistant-clearance, 0px)); }
 
 /* Scale editor controls, never the drawing surface or pointer coordinate system. */
 @container studio (max-width: 550px) {
+  .studio-node-actions:not([data-context=true]) > button { padding-inline: 5px; }
+  .studio-node-actions:not([data-context=true]) > button:is([aria-label="删除节点"],[aria-label="复制节点"]) span { display: none; }
   .studio .studio-board-toolbar { gap: 2px; padding-inline: 6px; }
   .studio .studio-board-toolbar [data-group=board] select { width: 124px; }
   .studio .studio-board-toolbar [data-group=new] select { width: 102px; }

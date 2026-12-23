@@ -126,16 +126,9 @@
   right: auto;
   left: 8px;
   left: clamp(8px, calc(anchor(left) - 10px), calc(100vw - var(--create-width) - 8px));
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.workspace-window-tools :is(.workspace-new-files, .workspace-new-tools, .workspace-studio-menu__panel) {
-  display: grid;
-  gap: 2px;
-  align-content: start;
-}
-.workspace-window-tools .workspace-new-tools { border-inline-start: 1px solid var(--border); padding-inline-start: 8px; }
-.workspace-window-tools :is(.lesson-new-tab-popover, .workspace-quick-search__panel) button {
+.workspace-window-tools .workspace-quick-search__panel button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -148,29 +141,6 @@
   font-size: 13px;
   text-align: left;
   white-space: nowrap;
-}
-.workspace-window-tools .lesson-new-tab-popover label,
-.workspace-window-tools .lesson-new-tab-popover .lesson-eyebrow {
-  margin: 3px 0 0;
-  border-top: 1px solid var(--border);
-  padding: 7px 7px 4px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  letter-spacing: normal;
-}
-.workspace-window-tools .lesson-new-tab-popover .lesson-eyebrow:first-child { border: none; padding-block-start: 3px; }
-.workspace-window-tools .workspace-new-files label { grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
-.workspace-window-tools .workspace-new-files input { min-width: 0; width: 100%; }
-.workspace-window-tools .lesson-new-tab-popover .office-new-actions {
-  display: grid;
-  gap: 2px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.workspace-window-tools .lesson-new-tab-popover .office-new-actions small { margin-left: auto; color: var(--text-muted); }
-@media (max-height: 545px) {
-  .workspace-window-tools .lesson-new-tab-popover button { padding-block: 6px; }
 }
 .lesson-workspace-toolbar .workspace-window-tools .workspace-quick-search > summary {
   padding: 4px 10px;

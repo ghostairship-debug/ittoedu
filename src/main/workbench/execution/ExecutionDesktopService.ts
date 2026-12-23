@@ -17,7 +17,7 @@ import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { EditEvent } from '../../../shared/workbench/editSession'
-import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
+import { needsVisionRole, type ModelChatMessage, type ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { isRegionLocation } from '../../../shared/workbench/visualRegion'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
@@ -650,6 +650,7 @@ export class ExecutionDesktopService {
     const existing = (await this.conversations.listWorkspaces()).find(space => key(space.rootPath) === key(canonical))
     const workspace = existing ?? await this.conversations.registerWorkspace({ workspaceId: randomUUID(), rootPath: canonical, managed: root === null, authorization: root === null ? 'managed' : 'user-selected' })
     return { workspace, conversations: listed(await this.conversations.listConversations(workspace.workspaceId)),
+      archivedDrafts: this.options.documents.archivedDrafts,
       recoveryIssues: [...this.runs.recoveryIssues, ...this.submissions.recoveryIssues, ...this.engine.recoveryIssues.values(), ...this.recoveryIssues.values(), ...this.options.documents.recoveryIssues] }
   }
   private async validateHome(workspaceId: string, home: ConversationHomeInput): Promise<ConversationHomeInput> {
@@ -911,7 +912,7 @@ export class ExecutionDesktopService {
     const nativeConcurrencyLimit = selection.nativeConcurrencyLimit
     if (input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, selection)) throw executionInputError('disclosed-settings-changed')
     let selectionReason = '使用接受提交时配置的会话角色'
-    if (explicitImages && selection.connection.capabilities.vision !== 'supported') {
+    if (explicitImages && needsVisionRole(selection.connection.capabilities.vision)) {
       // A separately configured vision role remains the explicit override. Without it,
       // an unknown capability stays on the selected conversation model; the provider
       // can then report its real support instead of forcing another role to be set up.

@@ -17,6 +17,7 @@ import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileSer
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import * as generationRetry from '../../src/main/workbench/execution/modelGenerationRetry'
+import type { PageReviewWindow } from '../../src/main/workbench/execution/htmlCreation'
 import { finishPageDraft, interruptedPageDraft } from '../../src/main/workbench/execution/htmlCreationContinuation'
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
@@ -1383,8 +1384,10 @@ const finishPage = { name: 'file.write' as const, input: { path: 'index.html', m
 const checkPage = { name: 'view.check' as const, input: { path: 'index.html', detail: 'state',
   steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
 
-function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'error' | 'unverified' = 'ok',
+function previewPage(documents: DocumentHostService,
+  mode: 'ok' | 'warning' | 'error' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
   root?: string, onClick?: (documentId: string) => Promise<string>) {
+  let viewport = { width: 390, height: 844 }
   documents.tools.configureHostServices({ ...(root && { deliveries: new DocumentDeliveryService({
     documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
       lookupSave: documents.lookupSave.bind(documents),
@@ -1396,9 +1399,13 @@ function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'e
   }) }), htmlActions: {
     execute: async (_, { documentId, epoch, revision }, action) => {
       const clicked = action.name === 'html.click'
+      if (typeof mode === 'function' && !clicked)
+        viewport = (action.input as { viewport?: typeof viewport }).viewport ?? viewport
+      const broken = typeof mode === 'function' ? mode(revision, viewport.width) : mode === 'broken-image'
       const text = !clicked ? '计数' : onClick ? await onClick(documentId) : mode === 'unverified' ? '计数' : '1'
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
-        viewport: { width: 390, height: 844 },
+        viewport,
+        ...(broken && { observationIssues: [{ kind: 'image-load-failed' as const, target: 'cover' }] }),
         errors: mode === 'error' || mode === 'warning'
           ? [{ level: mode, message: mode === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
@@ -1757,6 +1764,226 @@ it.each([true, false])('checks the saved resource references again after a patch
   const run = await send('创建计数网页 index.html。', {}, fixed ? 'completed' : 'partial')
   expect(requests).toHaveLength(2)
   if (!fixed) expect(run.remainingGoal?.join(' ')).toContain('counter.js')
+})
+
+it('R2 B01 switches both the live review window and the model receipt to the second page', async () => {
+  const first = finishPage.input.content.replace('<body>', '<body><p>第一页</p>')
+  const second = finishPage.input.content.replace('<body>', '<body><img src="second.png">')
+  let reviewWindow: PageReviewWindow | undefined
+  const { send, service, documents, requests, workspace } = await fixture([
+    { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
+    { name: 'tools.load', input: {} },
+    { name: 'file.write', input: { path: 'b.html', mode: 'create', content: second } },
+    '第二页仍缺插图。'],
+    'supported', async turn => {
+      if (turn === 4) reviewWindow = structuredClone(service.engine['active'].values().next().value?.pageWindow)
+    })
+  previewPage(documents)
+  const run = await send('制作 a.html 和 b.html 两页计数器，第二页带插图。', {}, 'partial')
+  expect(requests).toHaveLength(4)
+  expect(pageEvidence(requests[1])).toMatchObject({ data: { savedPage: join(workspace.rootPath, 'a.html') }, draft: { source: first } })
+  expect(toolsIn(requests[2])).toContain(modelToolWireName('file.write'))
+  const writes = run.tools.filter(t => t.call.name === 'file.write')
+  expect(writes).toHaveLength(2)
+  const path = join(workspace.rootPath, 'b.html')
+  const data = { savedPage: path, effectiveDraft: { callId: writes[1].callId, path, missing: ['second.png'] } }
+  const draft = { source: second }
+  expect.soft(reviewWindow).toMatchObject({ callId: writes[1].callId, path, result: { kind: 'read', data }, draft })
+  const receipts = requests[3].messages.filter(m => m.role === 'user' && String(m.content).includes('"savedPage"'))
+  expect(receipts.map(m => JSON.parse(String(m.content)))).toMatchObject([{ kind: 'read', data, draft }])
+})
+
+it.each(['b.html', 'a.html'])('R2 B02 clears an unsaved illustration only when the same page is delivered (%s)', async path => {
+  const samePage = path === 'a.html'
+  const { send, documents, requests, workspace } = await fixture([
+    { name: 'html.create', input: { path: 'a.html', content: '<img src="cw-result:artwork">', illustration: '云朵', finish: false } },
+    { ...submitPage, input: { ...submitPage.input, path } }])
+  previewPage(documents)
+  const run = await send(samePage ? '制作 a.html，无法生成插画时改用无图版。' : '制作带插图的 a.html 和计数页 b.html。',
+    {}, samePage ? 'completed' : 'partial')
+  expect(requests).toHaveLength(2)
+  expect(run.tools.filter(t => t.call.name === 'html.create').map(t => t.result)).toMatchObject([
+    { data: { savedPage: null, missing: ['cw-result:artwork'] } },
+    { data: { savedPage: join(workspace.rootPath, path), interaction: { status: 'passed' } } }])
+  expect(await readFile(join(workspace.rootPath, path), 'utf8')).toBe(finishPage.input.content)
+  if (!samePage) {
+    await expect(readFile(join(workspace.rootPath, 'a.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(run.remainingGoal?.join(' ')).toContain('a.html')
+    expect(run.remainingGoal?.join(' ')).toContain('cw-result:artwork')
+  }
+})
+
+it.each([true, false])('R2 B02 settles a text reply from the latest saved references (remove script=%s)', async remove => {
+  const tag = '<script src="counter.js"></script>'
+  const content = remove ? finishPage.input.content.replace('</body>', tag + '</body>') : finishPage.input.content
+  const oldText = remove ? tag : '</body>'
+  const newText = remove ? '<!-- inline -->' : '<img src="new.png"></body>'
+  const { send, documents, requests, workspace } = await fixture([
+    { name: 'html.create', input: { content, finish: remove } },
+    { name: 'file.patch', input: { path: 'index.html', oldText, newText, finish: false } },
+    '计数页已保存。'])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('制作计数页，调整资源引用后再说明。', {}, remove ? 'completed' : 'partial')
+  expect(requests).toHaveLength(3)
+  expect(pageEvidence(requests[1]).data.missing).toEqual(remove ? ['counter.js'] : [])
+  expect(pageEvidence(requests[2])).toMatchObject({ savedPatch: { oldText, newText }, data: { missing: remove ? [] : ['new.png'] } })
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(content.replace(oldText, newText))
+  expect((run.remainingGoal ?? []).join(' ')).not.toContain('counter.js')
+  if (!remove) expect(run.remainingGoal?.join(' ')).toContain('new.png')
+})
+
+it.each(['remove', 'add', 'replace'] as const)('R3 B01 settles the actual disk HTML after %s', async edit => {
+  const path = edit === 'add' ? 'page.htm' : 'page.html'
+  const image = '<img src="absent.png">'
+  const source = '<html><body>初稿' + (edit === 'add' ? '' : image) + '</body></html>'
+  const oldText = edit === 'remove' ? image : '初稿'
+  const newText = edit === 'add' ? '修订' + image : '修订'
+  const revised = source.replace(oldText, newText)
+  const { send, workspace } = await fixture([
+    { name: 'file.write', input: { mode: 'create', path, content: source, finish: false } },
+    edit === 'replace' ? { name: 'file.write', input: { mode: 'replace', path, content: revised } }
+      : { name: 'file.patch', input: { path, oldText, newText } },
+    '已保存修订。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  const run = await send('写网页并修订后说明。', {}, edit === 'remove' ? 'completed' : 'partial')
+  expect(await readFile(join(workspace.rootPath, path), 'utf8')).toBe(revised)
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { saved: true, status: 'written',
+    missing: edit === 'remove' ? [] : ['absent.png'] } })
+  const remaining = (run.remainingGoal ?? []).join(' ')
+  if (edit === 'remove') expect(remaining).not.toContain('absent.png')
+  else expect(remaining).toContain('absent.png')
+})
+
+it('R3 B02 keeps a broken image from a passed paired check through a text reply', async () => {
+  const content = finishPage.input.content.replace('<body>', '<body><img src="data:image/png;base64,AAAA" alt="cover">')
+  const { send, workspace, documents, requests } = await fixture([[
+    { ...finishPage, input: { ...finishPage.input, content, finish: false } }, checkPage], '已检查。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  const preview = previewPage(documents, 'broken-image')
+  const run = await send('创建计数网页，试用后说明。', {}, 'partial')
+  expect(requests).toHaveLength(2)
+  expect(preview.mock.calls.map(call => call[2])).toEqual([checkPage])
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' },
+    observationIssues: [{ kind: 'image-load-failed', target: 'cover' }] } })
+  expect(run.remainingGoal?.join(' ')).toContain('cover')
+})
+
+it('R3 B02 keeps an explicitly targeted check separate from a different new page', async () => {
+  const content = finishPage.input.content.replace('<body>', '<body><img src="data:image/png;base64,AAAA" alt="cover">')
+  const { send, workspace, documents } = await fixture([
+    { ...finishPage, input: { ...finishPage.input, content, finish: false } },
+    [{ ...finishPage, input: { ...finishPage.input, path: 'other.html' } }, checkPage],
+    '已检查首页。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  previewPage(documents, 'broken-image')
+  const run = await send('写首页和第二页，检查首页。', {}, 'partial')
+  expect(run.remainingGoal?.join(' ')).toContain('index.html（cover）')
+  expect(run.remainingGoal?.join(' ')).not.toContain('other.html')
+})
+
+const brokenCover = '<img src="data:image/png;base64,AAAA" alt="cover">'
+const openPage = { name: 'file.read' as const, input: { path: 'index.html', detail: 'object' } }
+function writeAndContinue(body: string) {
+  const content = finishPage.input.content.replace('<body>', '<body>' + body)
+  return { ...finishPage, input: { ...finishPage.input, content, finish: false } }
+}
+
+it.each(['add', 'remove'])('R4 B01 settles the explicitly saved HTML after %s', async edit => {
+  const remove = edit === 'remove'
+  const write = writeAndContinue(remove ? brokenCover : '')
+  const oldText = remove ? brokenCover : '<body>'
+  const newText = remove ? '' : '<body><img src="absent.png">'
+  const { send, workspace, documents } = await fixture([
+    write, openPage, ...remove ? [checkPage] : [],
+    { name: 'file.patch', input: { path: 'index.html', oldText, newText } },
+    { name: 'file.save', input: {} }, ...remove ? [checkPage] : [], '已保存修订。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  previewPage(documents, revision => remove && revision === 0, workspace.rootPath)
+  const run = await send('创建网页，打开并修改图片，保存后说明。', {}, remove ? 'completed' : 'partial')
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(write.input.content.replace(oldText, newText))
+  expect(run.tools.find(t => t.call.name === 'file.patch')?.result).toMatchObject({ data: { saved: false, dirty: true } })
+  const saves = run.tools.filter(t => t.call.name === 'file.save')
+  expect(saves.map(t => t.origin ?? 'model')).toEqual(['model'])
+  expect(saves[0].result).toMatchObject({ data: { status: 'saved', savedRevision: 1, currentRevision: 1,
+    dirty: false, missing: remove ? [] : ['absent.png'] } })
+  if (remove) {
+    const checks = run.tools.filter(t => t.call.name === 'view.check').map(t => t.result)
+    expect(checks).toMatchObject([
+      { data: { identity: { revision: 0 }, observationIssues: [{ kind: 'image-load-failed', target: 'cover' }] } },
+      { data: { identity: { revision: 1 }, check: { status: 'passed' } } }])
+    expect(checks[1]).not.toHaveProperty('data.observationIssues')
+    expect((run.remainingGoal ?? []).join(' ')).not.toContain('cover')
+  } else expect(run.remainingGoal?.join(' ')).toContain('index.html（absent.png）')
+})
+
+it('R4 B02 associates a pathless check with the saved page opened by handle', async () => {
+  const input = { target: '', detail: 'state', steps: checkPage.input.steps }
+  const { send, requests, workspace, documents } = await fixture([
+    writeAndContinue(brokenCover), openPage, { name: 'view.check', input }, '已检查。'],
+  'supported', async turn => {
+    if (turn === 3) input.target = JSON.parse(String(requests[2].messages.findLast(m => m.role === 'tool')!.content)).data.target
+  })
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  previewPage(documents, 'broken-image')
+  const run = await send('创建网页，用打开的文档句柄检查后说明。', {}, 'partial')
+  expect(input.target).toBeTruthy()
+  expect(run.tools[1].result).toMatchObject({ data: { target: input.target } })
+  expect(run.tools[2].call.input).toEqual(input)
+  expect(run.tools[2].result).not.toHaveProperty('data.path')
+  expect(run.tools[2].result).toMatchObject({ data: { check: { status: 'passed' }, identity: { revision: 0 },
+    observationIssues: [{ kind: 'image-load-failed', target: 'cover' }] } })
+  expect(run.remainingGoal?.join(' ')).toContain('index.html（cover）')
+})
+
+it('R4 B03 keeps a mobile image failure after a clean desktop check of the same revision', async () => {
+  const mobile = { width: 390, height: 844 }, desktop = { width: 1280, height: 800 }
+  const check = (viewport: typeof mobile) => ({ ...checkPage, input: { ...checkPage.input, viewport } })
+  const { send, workspace, documents } = await fixture([
+    writeAndContinue('<style>@media(min-width:600px){img{display:none}}</style>' + brokenCover),
+    check(mobile), check(desktop), '已检查。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
+  previewPage(documents, (_, width) => width < 600)
+  const run = await send('创建网页，依次检查手机和桌面后说明。', {}, 'partial')
+  const checks = run.tools.filter(t => t.call.name === 'view.check').map(t => t.result)
+  expect(checks).toMatchObject([
+    { data: { viewport: mobile, check: { status: 'passed' }, observationIssues: [{ kind: 'image-load-failed', target: 'cover' }] } },
+    { data: { viewport: desktop, check: { status: 'passed' } } }])
+  expect(checks[1]).not.toHaveProperty('data.observationIssues')
+  const [first, second] = checks.map(t => t?.kind === 'read' && (t.data as { identity: object }).identity)
+  expect(first).toMatchObject({ documentId: expect.any(String), epoch: expect.any(String), revision: 0 })
+  expect(second).toEqual(first)
+  expect(run.remainingGoal?.join(' ')).toContain('index.html（cover）')
+})
+
+it('R3 B03 preserves the actual B write receipt alongside the automatic A repair review', async () => {
+  const first = finishPage.input.content.replace('<body>', '<body><p>甲页初稿</p>')
+  const second = '<html><body>乙页独有正文</body></html>'
+  const { send, documents, workspace, requests } = await fixture([
+    { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
+    { name: 'tools.load', input: {} },
+    [{ name: 'file.patch', input: { path: 'a.html', oldText: '甲页初稿', newText: '甲页修订' } },
+      { name: 'file.write', input: { path: 'b.html', mode: 'create', content: second } }],
+    '两页已保存。'])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('制作甲乙两页并修订甲页。')
+  expect(requests).toHaveLength(4)
+  const a = join(workspace.rootPath, 'a.html'), b = join(workspace.rootPath, 'b.html')
+  expect(await readFile(a, 'utf8')).toBe(first.replace('甲页初稿', '甲页修订'))
+  expect(await readFile(b, 'utf8')).toBe(second)
+  const save = run.tools.find(t => t.call.name === 'file.save')!
+  expect(save.result).toMatchObject({ data: { status: 'saved' } })
+  const messages = requests[3].messages
+  const review = messages.findLast(m => m.role === 'user' && String(m.content).includes('"savedPage"'))!
+  expect(JSON.parse(String(review.content))).toMatchObject({ data: { savedPage: a,
+    effectiveDraft: { callId: save.callId, path: a } } })
+  expect(String(review.content)).not.toContain('乙页独有正文')
+  const write = run.tools.find(t => t.call.name === 'file.write' && t.origin !== 'host')!
+  expect(write.result).toMatchObject({ data: { saved: true, path: b, afterVersion: expect.any(String) } })
+  const receipt = messages.find(m => m.role === 'tool' && m.tool_call_id === write.providerCallId)
+  expect(receipt).toBeDefined()
+  expect(JSON.parse(String(receipt!.content))).toMatchObject({ data: { saved: true, path: b,
+    afterVersion: (write.result as { data: { afterVersion: string } }).data.afterVersion } })
+  expect(String(receipt!.content)).not.toContain('甲页')
 })
 
 it('skips the paired check when creating a page would overwrite an existing file', async () => {

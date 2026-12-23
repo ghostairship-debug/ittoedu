@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { DismissibleError } from '../ui/DismissibleError'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Crosshair, X } from 'lucide-react'
 import type { GlxGesture } from '../../shared/html/v2/glxGesture'
@@ -14,7 +15,7 @@ type Options = {base:GlxGesture; triggerBox?:EditorHit['rect']; targets:Target[]
 type Props = {
   view:GestureView; base:GlxGesture; frame?:HTMLIFrameElement|null; disabled:boolean; priorDraft?:boolean
   onPick:NonNullable<GlxGestureOptions['onPick']>; onChange(rule?:GlxGesture):void
-  onApply():void; onCancel():void; error:string
+  onApply():void; onCancel():void; error:ReactNode
 }
 
 // Keep the current trigger, conditions and later navigation intact. Insert
@@ -134,7 +135,8 @@ export function GlxGestureBatch({view,base:original,frame,disabled,onPick,onChan
         <input type="number" min="0" step=".1" aria-label={'第 '+(index+1)+' 项延迟（秒）'} value={item.delay ?? ''}
           placeholder="0" onChange={e=>adjust(index,{delay:e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined})}/>
       </div>)}</div>}
-    {(error || notice || hidesControl) && <small role="alert">{error || notice || '请移除触发对象及其容器，否则隐藏后无法操作。'}</small>}
+    {error || <DismissibleError message={notice} onDismiss={()=>warn('')} />}
+    {hidesControl && <small role="alert">请移除触发对象及其容器，否则隐藏后无法操作。</small>}
     <button type="button" className="glx-g-apply" disabled={!targets.length || hidesControl} onClick={onApply}>
       <Check/>应用动画{targets.length ? ' · '+targets.length+' 个对象' : ''}
     </button>

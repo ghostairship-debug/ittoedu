@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowBigRight, ArrowDown, ArrowUp, Bold, Circle,
@@ -911,7 +912,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         </> }] : []),
       ]} />
     </div>
-    {error && <div className="pptx-editor__notice" role="alert">{error}
+    <DismissibleError className="pptx-editor__notice" message={error} onDismiss={() => { setError(null); setDiscard(null) }}>
       {props.onDiscardLocalChanges && dirty && !saving && (discard
         ? <span className="embedded-office__discard">
           仅放弃这份 PPT 尚未写入工程的修改，其他内容保留。
@@ -922,9 +923,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           <button type="button" onClick={() => setDiscard(null)}>继续编辑</button>
         </span>
         : <button type="button" onClick={() => setDiscard('confirm')}>放弃本次 PPT 修改…</button>)}
-    </div>}
+    </DismissibleError>
     {props.snapshot.history?.notice && <div className="pptx-editor__notice" role="status">{props.snapshot.history.notice}</div>}
-    {openError ? <><div className="pptx-editor__notice" role="alert">{openError}</div>
+    {openError ? <><DismissibleError className="pptx-editor__notice" message={openError} />
       <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}
         onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>

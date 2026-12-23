@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -24,7 +25,7 @@ function Unlock({ name, unlock, finish }: { name: string; unlock(value: string):
     }}>
       <h2>打开受保护的工程</h2>
       <label>{name}<input required type="password" name="password" autoFocus autoComplete="off" placeholder="输入工程口令" /></label>
-      {message && <div role="alert">{message}</div>}
+      <DismissibleError message={message} onDismiss={() => setMessage('')} />
       <footer><button type="button" disabled={busy} onClick={() => finish()}>取消</button><button disabled={busy}>{busy ? '正在解锁…' : '打开'}</button></footer>
     </form>
   </dialog>

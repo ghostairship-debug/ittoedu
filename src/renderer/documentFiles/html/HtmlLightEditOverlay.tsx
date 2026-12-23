@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { ImageEditControls } from '../../editing/image/ImageEditPanel'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -126,6 +127,6 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
       <HtmlTargetAiButton target={target} committed={committed} lease={lease} />
       {target.report.kind === 'text' && <button type="button" disabled={busy} onClick={onClose}>关闭</button>}
     </div>
-    {issue && <p role="alert">{issue}</p>}
+    <DismissibleError message={issue} onDismiss={() => setIssue(null)} />
   </div>
 }

@@ -16,7 +16,8 @@
 .region-draft__chip button:first-child { font-size: 15px; }
 .region-draft__thumb { gap: 4px; }
 .region-draft__thumb span { max-width: 132px; max-width: min(132px, 28cqi); overflow: hidden; text-overflow: ellipsis; }
-.region-draft__thumb img { width: 27px; height: 24px; object-fit: contain; border-radius: 4px; }
+.region-draft__thumb img { width: 52px; height: 36px; object-fit: contain; border-radius: 4px; }
+.region-draft__warning { grid-column: 1 / -1; order: -1; color: var(--danger); white-space: normal; }
 .region-draft__preview { max-width: min(530px, 92vw); max-height: 85vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-bg); color: var(--text-primary); }
 .region-draft__preview[open] { display: grid; gap: 6px; }
 .region-draft__preview img { max-width: min(480px, 78vw); max-height: 45vh; object-fit: contain; }
@@ -27,3 +28,12 @@
 .region-draft__transfer button { width: 100%; text-align: left; color: var(--green-deep); }
 .region-draft__history { display: flex; flex-wrap: wrap; gap: 4px; }
 .region-draft__history button { font-size: 12px; border: none; border-radius: 6px; padding: 4px 7px; color: var(--green-deep); background: var(--accent-soft); cursor: pointer; }
+/* Keep the selected pixels, number and remove action visible without opening chat over the canvas. */
+.workspace-region--assistant[data-dock=bottom][data-expanded=false] {
+  .region-draft__bar { order: 2; max-width: min(36cqi, 256px); padding: 0; scrollbar-width: none; }
+  .region-draft__chip button { padding: 2px 4px; }
+  .region-draft__thumb img { width: 42px; height: 26px; }
+  .region-draft__thumb:has(img) span, .region-draft__chip small,
+  .region-draft__chip button[aria-pressed], .region-draft__chip button[title="更新截图"],
+  .region-draft__warning { display: none; }
+}

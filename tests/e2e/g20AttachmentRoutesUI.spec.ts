@@ -40,14 +40,14 @@ test('M08-T03 selection, resource-tree drag and @ reference keep same-name files
     await page.getByLabel('切换工作空间', { exact: true }).click()
     await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
     const composer = page.locator('.attachment-composer')
-    const chat = page.getByRole('textbox', { name: '给创作助手发消息' })
+    const chat = page.getByRole('textbox', { name: '给果铃AI发消息' })
     const ready = composer.getByRole('button', { name: '预览发送内容', exact: true })
-    await expect(composer.getByRole('button', { name: '添加', exact: true })).toBeEnabled()
+    await expect(composer.getByRole('button', { name: '添加参考资料', exact: true })).toBeEnabled()
     await expect(page.locator('.lesson-directory-tree').getByRole('button', { name: 'same.png', exact: true })).toBeVisible()
 
     // 1. A genuine composer click uses the native picker and its one-shot grant.
     await app.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, paths[0])
-    await composer.getByRole('button', { name: '添加', exact: true }).click(); await composer.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+    await composer.getByRole('button', { name: '添加参考资料', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
     await expect(ready).toHaveCount(1)
 
     // 2. Browser drag events originate on the real resource-tree row; the
@@ -57,7 +57,7 @@ test('M08-T03 selection, resource-tree drag and @ reference keep same-name files
     await expect(ready).toHaveCount(2)
 
     // 3. The @ picker traverses the resource tree and adds a reference chip.
-    await composer.getByRole('button', { name: '添加', exact: true }).click(); await composer.getByRole('menuitem', { name: '引用工作空间文件', exact: true }).click()
+    await composer.getByRole('button', { name: '添加参考资料', exact: true }).click(); await page.getByRole('menuitem', { name: '引用工作空间文件', exact: true }).click()
     const picker = page.getByRole('dialog', { name: '引用空间文件' })
     await expect(picker).toBeVisible()
     await picker.getByRole('button', { name: '文件夹：nested', exact: true }).click()

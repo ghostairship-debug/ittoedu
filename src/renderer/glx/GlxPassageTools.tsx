@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useId, useMemo, useState } from 'react'
 import { MessageSquarePlus, Sigma, TextCursorInput, AtSign } from 'lucide-react'
 import { passageBlank, passageFormula, passageNotes, selectedPassage, writePassageBlank, writePassageFormula,
@@ -19,9 +20,10 @@ function usePassageEdit(props: Panel) {
   const [base] = useState<Passage>({ source: props.source, from: props.from, to: props.to })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const stale = base.source !== props.source || base.from !== props.from || base.to !== props.to
   const apply: Edit = async (build, applied) => {
     if (busy || props.disabled) return
-    if (base.source !== props.source || base.from !== props.from || base.to !== props.to) {
+    if (stale) {
       setError('原段或选区已变动，输入仍在，请重新核对位置。')
       return
     }
@@ -33,7 +35,8 @@ function usePassageEdit(props: Panel) {
     } catch (e) { setError(message(e)) }
     finally { setBusy(false) }
   }
-  return { base, apply, busy, error: error && <span role="alert">{error}</span> }
+  return { base, apply, busy, error: stale && error ? <span role="alert">{error}</span>
+    : <DismissibleError message={error} onDismiss={() => setError('')} /> }
 }
 
 type FormulaDraft = Passage & { text: string }

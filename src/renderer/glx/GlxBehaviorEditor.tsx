@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useCallback, useImperativeHandle, useMemo, useReducer, useRef, useState, type Ref } from 'react'
 import { ChevronDown, Code2, MousePointerClick, Play, Sparkles, X } from 'lucide-react'
 import type { EditorHit } from './glxSourceEditing'
@@ -233,7 +234,9 @@ export function GlxBehaviorEditor({
           </div>
         })}
       </div>}
-      {error && <small role="alert">{error}</small>}
+      {error && duration && (!decimal.test(text) || Number(text) < 0)
+        ? <small role="alert">{error}</small>
+        : <DismissibleError message={error} onDismiss={() => setError('')} />}
     </>}
   </section>
 }

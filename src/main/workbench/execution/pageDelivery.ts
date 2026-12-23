@@ -1,30 +1,83 @@
-import type { PageFault, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { previewIssueFacts } from '../../../core/tools/modelToolResult'
+import type { PageFault } from '../../../core/tools/ViewActionTools'
+import { committedFact, currentSave, previewIssueFacts, saveFact } from '../../../core/tools/modelToolResult'
+import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
-import type { HtmlActionObservation } from '../observation/HtmlActionService'
 import type { PageReview } from './htmlCreation'
+import { draftMetadata, failedImages, framesOf, missingPageResources, pageIdentity, readPageFrame as read, verifyEffectiveDraftIdentity,
+  type EffectivePageDraft, type pageDeliveryTimingBreakdown } from './effectivePageDraft'
 
 export interface PageInspection {
   page: PageReview
   source: string
   missing?: string[]
+  effectiveDraft?: ReturnType<typeof draftMetadata>
+  requiredViews?: 1 | 2
+  timing?: ReturnType<typeof pageDeliveryTimingBreakdown>
+  checkedAt?: number
   observations: (ToolResult | undefined)[]
   checked?: ToolResult
 }
 
-type Observed = Partial<HtmlActionObservation> & { check?: ViewCheckReceipt }
-function read(result?: ToolResult): Observed | undefined {
-  return result?.kind === 'read' ? result.data as Observed : undefined
+/** A single-page review cannot stand in for other tools' receipts. */
+export function reviewedPageOnly(calls: ExecutionToolRecord[], documentId: string) {
+  return calls.every(({ call, result }) => {
+    if (call.name === 'file.patch') return committedFact(call.name, result)?.documentId === documentId
+    if (call.name !== 'file.save') return false
+    const save = saveFact(call.name, result)
+    return save?.documentId === documentId && currentSave(save)
+  })
 }
 
 function actionOf(result?: ToolResult) {
-  if (result?.kind === 'read' || result?.kind === 'error') return (result.data as Observed | undefined)?.actionReceipt
+  if (result?.kind === 'read' || result?.kind === 'error') return (result.data as ReturnType<typeof read> | undefined)?.actionReceipt
 }
 
-export function observedPage(result?: ToolResult) {
-  const id = read(result)?.identity
-  return id && { documentId: id.documentId, epoch: id.epoch, revision: id.revision }
+export function inspectPage(page: PageReview, draft: EffectivePageDraft, observations: PageInspection['observations'],
+  checked?: ToolResult, requiredViews: 1 | 2 = 1): PageInspection {
+  const failures = framesOf(observations, checked).flatMap(failedImages)
+  if (draft.status !== 'stale') draft.failedImages = [...new Set(failures)]
+  const effectiveDraft = draftMetadata(draft)
+  return { page, source: draft.source, missing: effectiveDraft.missing, effectiveDraft,
+    observations, checked, requiredViews }
+}
+
+/** A write's load check is provisional until the engine rechecks the same current version. */
+export function settleInspection(inspection: PageInspection, draft: EffectivePageDraft | undefined,
+  status: 'stale' | 'passed' | 'partial' | 'failed') {
+  const { timing, effectiveDraft, checkedAt } = inspection
+  if (!draft || !effectiveDraft || draft.callId !== effectiveDraft.callId || !timing) return
+  if (status === 'stale') draft.status = effectiveDraft.status = 'stale'
+  if (status !== 'passed') timing.firstPassedAt = undefined
+  else if (timing.firstPreviewAt !== undefined && checkedAt !== undefined) timing.firstPassedAt = checkedAt
+  // A matching source can still be used to repair a failed check. The write
+  // receipt only claims verification after the complete check has passed.
+  if (draft.receipt?.kind === 'read') Object.assign(draft.receipt.data as object, {
+    effectiveDraft: status !== 'passed' && effectiveDraft.status === 'verified'
+      ? { ...effectiveDraft, status: 'unverified' } : effectiveDraft, timing })
+}
+
+type DraftVersion = Pick<EffectivePageDraft, 'identity' | 'source' | 'path'>
+
+function frameStatus(draft: DraftVersion, frame?: ReturnType<typeof read>) {
+  // A preview's "source" is the renderer kind, not the source text.
+  return verifyEffectiveDraftIdentity(draft, { path: frame?.path, identity: frame?.identity, dirty: frame?.dirty })
+}
+
+export function observationChanged(draft: DraftVersion, result?: ToolResult) {
+  const frame = read(result)
+  const check = frame?.check
+  return frameStatus(draft, frame) === 'stale' || frameStatus(draft, read(check?.initial)) === 'stale'
+    || !!check?.steps.some(s => frameStatus(draft, read(s.result)) === 'stale'
+      || s.before && verifyEffectiveDraftIdentity(draft, { identity: s.before }) !== 'verified')
+}
+
+export function usablePreview(result: ToolResult | undefined, draft: EffectivePageDraft) {
+  const frame = read(result)
+  return draft.status === 'verified' && frame?.readyState === 'complete'
+    && !failedImages(frame).length
+    && !frame.errors?.some(error => error.level !== 'warning')
+    && frameStatus(draft, frame) === 'verified'
 }
 
 function blockingIssue(issue: PreviewObservationIssue) {
@@ -38,7 +91,7 @@ function blockingIssue(issue: PreviewObservationIssue) {
   }
 }
 
-export function pageVerdict({ page, missing, observations, checked }: PageInspection): {
+export function pageVerdict({ page, source, effectiveDraft, observations, checked, missing: reported, requiredViews = 1 }: PageInspection): {
   status: 'passed' | 'partial' | 'failed'; detail: string; fault?: PageFault; issue?: PreviewObservationIssue; versionChanged?: true
 } {
   const frames = observations.map(read)
@@ -48,7 +101,7 @@ export function pageVerdict({ page, missing, observations, checked }: PageInspec
   const step = steps.at(-1)
   const action = actionOf(checked) ?? actionOf(step?.result)
   const number = step ? '第 ' + (step.index + 1) + ' 步' : '交互'
-  const id = page.identity
+  const draft = { ...page, source }
   // Each load is independent. Only frames on the action path can contain
   // transient obstructions that a later step resolves.
   const samples = [
@@ -57,15 +110,17 @@ export function pageVerdict({ page, missing, observations, checked }: PageInspec
     ...steps.map((s, i) => ({ frame: read(s.result), next: steps[i + 1] })),
     { frame: last, next: check?.observationStep === undefined ? undefined : steps[check.observationStep + 1] },
   ]
-  const all = samples.map(sample => sample.frame)
+  const all = framesOf(observations, checked)
   const actions = [actionOf(checked), ...frames.map(f => f?.actionReceipt), ...steps.map(s => actionOf(s.result))]
-  const stale = (other?: PageReview['identity']) => other && (!id || other.documentId !== id.documentId
-    || other.epoch !== id.epoch || other.revision !== id.revision)
-  if (all.some(frame => stale(frame?.identity)) || steps.some(s => stale(s.before) || s.expectation?.reason === 'version-changed')) {
+  const missing = missingPageResources(source, [...reported ?? [], ...effectiveDraft?.missing ?? [], ...all.flatMap(failedImages)])
+  if (effectiveDraft && (effectiveDraft.status === 'stale' || effectiveDraft.callId !== page.callId
+      || verifyEffectiveDraftIdentity(draft, effectiveDraft) === 'stale')
+    || observations.some(result => observationChanged(draft, result)) || observationChanged(draft, checked)
+    || steps.some(s => s.expectation?.reason === 'version-changed')) {
     const sent = check?.fault === 'dispatched_unverified' || actions.some(a =>
       a?.trustedInputDispatched ?? (a?.dispatch === 'dispatched' && a.application !== 'not_applied'))
     return { status: 'partial', versionChanged: true, fault: sent ? 'dispatched_unverified' : 'not_dispatched',
-      detail: '检查期间页面版本已变，已保留当前稿。' }
+      detail: '检查期间页面版本已变，已保留当前稿，结果未验。' }
   }
   const target = step?.target?.label
   let problem: { issue: PreviewObservationIssue; detail: string } | undefined
@@ -100,8 +155,10 @@ export function pageVerdict({ page, missing, observations, checked }: PageInspec
   if (missing?.length || fault || check?.status === 'failed' && !unresolved && (!check.fault || check.fault === 'confirmed_defect'))
     return { status: 'failed', fault: 'confirmed_defect', detail: missing?.length ? '缺少资源：' + missing.join('、')
       : fault ? '运行错误：' + fault.message : number + '未达到预期结果。' } as const
-  if (!id || frames.some(frame => !frame?.identity || frame.readyState !== 'complete'))
-    return { status: 'partial', detail: '未确认当前版本加载完成。' } as const
+  if (!pageIdentity(page.identity) || effectiveDraft && (effectiveDraft.status !== 'verified' || !pageIdentity(effectiveDraft.identity))
+    || frames.length < requiredViews || frames.some(frame => !pageIdentity(frame?.identity) || frame?.readyState !== 'complete')
+    || check?.status === 'passed' && all.some(frame => !pageIdentity(frame?.identity)))
+    return { status: 'partial', detail: '未确认当前版本加载完成，已保留当前稿，结果未验。' } as const
   if ((page.steps !== undefined || checked) && check?.status !== 'passed') {
     const why = step?.result.kind === 'error' ? step.result.message
       : step?.expectation?.reason === 'text-not-observed' ? '未匹配预期文字' : '未确认预期结果'

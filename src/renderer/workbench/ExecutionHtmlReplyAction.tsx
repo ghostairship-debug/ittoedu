@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppWindow } from 'lucide-react'
 import { htmlReplyCandidates, mayContainHtmlReply } from '../../shared/html/htmlReplyCandidates'
@@ -59,6 +60,6 @@ export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
       onClick={() => void open(pages?.[0]?.source)} title="将回复中的网页作为独立草稿打开">
       <AppWindow size={14} aria-hidden="true" />{busy ? '正在打开…' : '作为网页打开'}
     </button>}
-    {issue && <small role="alert">{issue}</small>}
+    <DismissibleError message={issue} onDismiss={() => setIssue('')} />
   </>
 }

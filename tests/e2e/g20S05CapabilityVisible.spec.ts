@@ -1,90 +1,84 @@
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import sharp from 'sharp'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { configureSelectionModel } from './helpers/g20SelectionHarness'
+import { filesFixture, withFiles } from './helpers/glxDesktopFiles'
 
-const root = resolve(__dirname, '../..')
+type Part = { type: string; text?: string; image_url?: { url: string } }
+type Request = { model: string; messages: { role: string; content: string | Part[] }[] }
 
-test('S05-T05 Electron shows unverified vision refusal and retains image draft without sending or switching route', async () => {
+test('S05-T05 首页允许能力未知的连接直接发送图片，附图前后没有额外模型探测', async ({}, info) => {
   test.setTimeout(120_000)
-  const output = join(root, 'output/g20/s05/capability-visible')
-  mkdirSync(output, { recursive: true })
-  const directory = mkdtempSync(join(output, 'run-'))
-  const image = join(directory, 'unverified.png')
-  writeFileSync(image, await sharp({ create: { width: 24, height: 18, channels: 4,
-    background: '#4477bb' } }).png().toBuffer())
-  let postCount = 0
-  const server = createServer((request, response) => {
-    if (request.method === 'POST') postCount++
-    response.writeHead(500); response.end('Unexpected model request')
+  const fixture = filesFixture(info)
+  const image = join(fixture.workspace, '候鸟.png')
+  await sharp({ create: { width: 24, height: 18, channels: 4, background: '#4477bb' } }).png().toFile(image)
+  const posts: Request[] = []
+  const reply = '本轮收到一张图片。'
+  const server = createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/v1/models') {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ data: [{ id: 'fixture-selection' }] }))
+      return
+    }
+    if (request.method !== 'POST') { response.writeHead(404).end(); return }
+    let body = ''
+    request.setEncoding('utf8')
+    for await (const chunk of request) body += chunk
+    posts.push(JSON.parse(body))
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ id: 'local', model: 'fixture-selection',
+      choices: [{ index: 0, delta: { role: 'assistant', content: reply }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
   })
-  await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
-  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
-  let app: ElectronApplication | undefined
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('本地接收端未启动')
+  const endpoint = 'http://127.0.0.1:' + address.port + '/v1'
   try {
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
-      env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
-    const page = await app.firstWindow()
-    page.setDefaultTimeout(20_000)
-    await expect(page.getByLabel('给创作助手发消息')).toBeVisible()
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
-    await page.getByLabel('供应商标识', { exact: true }).fill('fixture-unverified-vision')
-    await page.getByLabel('账号标识', { exact: true }).fill('local-account')
-    await page.getByLabel('API 地址', { exact: true }).fill(endpoint)
-    await page.getByLabel('API Key', { exact: true }).fill('local-fixture-only')
-    await page.getByLabel('计费来源', { exact: true }).selectOption('token-plan')
-    await page.getByRole('button', { name: '保存连接', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '连接设置已保存' })).toBeVisible()
-    const initial = await page.evaluate(() => window.desktopAPI!.executionSettings!.read())
-    const chosen = initial.connections.find(entry => entry.connection.provider === 'fixture-unverified-vision')
-    expect(chosen).toBeDefined()
-    expect(chosen!.connection).toMatchObject({ baseURL: endpoint, accountId: 'local-account',
-      billing: { kind: 'token-plan' }, capabilities: { vision: 'unknown' } })
-    const connectionId = chosen!.connection.id
-    for (const role of ['对话与规划', '视觉理解']) {
-      await page.getByLabel(`${role}连接`, { exact: true }).selectOption(connectionId)
-      await page.getByLabel(`${role}模型`, { exact: true }).fill('fixture-unverified-model')
-    }
-    await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
-    await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
-
-    await app.evaluate(({ dialog }, filename) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] })
-    }, image)
-    const composer = page.locator('.attachment-composer')
-    await composer.getByRole('button', { name: '添加', exact: true }).click()
-    await composer.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
-    await expect(composer.getByText('unverified.png', { exact: true })).toBeVisible()
-    const input = page.getByLabel('给创作助手发消息')
-    await input.fill('请描述这张图片的颜色和形状')
-    await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: '尚未确认支持图片' })).toBeVisible()
-    await expect(page.getByRole('alert').filter({ hasText: '本次未请求模型' })).toBeVisible()
-    await expect(input).toHaveValue('请描述这张图片的颜色和形状')
-    await expect(composer.getByText('unverified.png', { exact: true })).toBeVisible()
-    expect(postCount).toBe(0)
-
-    const after = await page.evaluate(() => window.desktopAPI!.executionSettings!.read())
-    const actual = after.connections.find(entry => entry.connection.id === connectionId)
-    expect(actual?.connection).toMatchObject({ provider: 'fixture-unverified-vision', baseURL: endpoint,
-      accountId: 'local-account', billing: { kind: 'token-plan' }, capabilities: { vision: 'unknown' } })
-    expect(after.profile.roles.conversation).toMatchObject({ connectionId, model: 'fixture-unverified-model' })
-    expect(after.profile.roles.vision).toMatchObject({ connectionId, model: 'fixture-unverified-model' })
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await expect(page.getByRole('button', { name: '切换模型', exact: true })).toContainText('fixture-unverified-model')
-    expect(postCount).toBe(0)
+    await withFiles(fixture, async ({ app, page }) => {
+      await configureSelectionModel(page, endpoint)
+      const settings = () => page.evaluate(() => window.desktopAPI.executionSettings!.read())
+      const before = await settings()
+      const selection = before.profile.roles.conversation!
+      expect(before.connections.find(c => c.connection.id === selection.connectionId)?.connection)
+        .toMatchObject({ provider: 'fixture-selection', baseURL: endpoint, capabilities: { vision: 'unknown' } })
+      const assistant = page.getByRole('region', { name: '创作助手', exact: true })
+      const input = assistant.getByRole('textbox', { name: '给果铃AI发消息' })
+      const question = '请描述这张图片的颜色和形状'
+      await input.fill(question)
+      await expect(assistant.getByRole('button', { name: '选区', exact: true })).toHaveCount(0)
+      await page.keyboard.press('Control+Shift+x')
+      await app.evaluate(({ dialog }, file) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+      }, image)
+      await assistant.getByRole('button', { name: '添加参考资料', exact: true }).click()
+      await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+      await expect(assistant.getByRole('button', { name: '移除附件 候鸟.png' })).toBeVisible()
+      const thumbnail = assistant.getByRole('img', { name: '候鸟.png缩略图' })
+      await expect(thumbnail).toBeVisible()
+      await thumbnail.evaluate((img: HTMLImageElement) => img.decode())
+      await expect(input).toHaveValue(question)
+      await expect(assistant.getByText(/收图能力待确认|尚未确认支持图片|请先在工作台打开文件/)).toHaveCount(0)
+      await page.screenshot({ path: info.outputPath('home-with-image.png') })
+      expect(posts).toHaveLength(0)
+      await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      await expect(assistant.getByText(reply, { exact: true })).toBeVisible()
+      expect(posts).toHaveLength(1)
+      expect(posts[0].model).toBe(selection.model)
+      const content = posts[0].messages.filter(m => m.role === 'user').flatMap(m =>
+        typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content)
+      expect(content.some(part => part.text?.includes(question))).toBe(true)
+      const images = content.filter(part => part.type === 'image_url')
+      expect(images).toHaveLength(1)
+      const received = Buffer.from(images[0].image_url!.url.split(',')[1], 'base64')
+      expect(await sharp(received).metadata()).toMatchObject({ format: 'png', width: 24, height: 18 })
+      const after = await settings()
+      expect(after.profile.roles.conversation).toEqual(selection)
+      expect(after.profile.roles.vision).toEqual(before.profile.roles.vision)
+      await page.screenshot({ path: info.outputPath('home-image-reply.png') })
+    })
   } finally {
-    if (app) {
-      await app.evaluate(({ app: electronApp, BrowserWindow }) => {
-        BrowserWindow.getAllWindows().forEach(window => window.destroy()); electronApp.exit(0)
-      }).catch(() => {})
-      await app.close().catch(() => {})
-    }
     server.closeAllConnections()
-    await new Promise<void>(resolveClose => server.close(() => resolveClose()))
+    await new Promise<void>(resolve => server.close(() => resolve()))
   }
 })

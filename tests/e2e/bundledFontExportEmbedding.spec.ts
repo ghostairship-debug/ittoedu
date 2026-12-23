@@ -57,7 +57,7 @@ test('编辑器内置中文和数学字体可加载，显式声明的本地字�
       expect(windows.length).toBeGreaterThan(0)
       for (const window of windows) expect(window).toEqual({ visible: false, focused: false })
     }
-    const open = page.getByRole('button', { name: '打开作品', exact: true })
+    const open = page.getByRole('button', { name: '打开文件', exact: true })
     await expect(open).toBeVisible()
     await loadFamily(page, BUNDLED_TEXT_FONT_FAMILY, '果铃课堂')
     await loadFamily(page, BUNDLED_MATH_FONT_FAMILY, math)
@@ -66,7 +66,6 @@ test('编辑器内置中文和数学字体可加载，显式声明的本地字�
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: paths.html })
     }, { filename, html })
     await open.click()
-    await page.getByRole('button', { name: '选择本地文件', exact: true }).click()
     const bar = page.locator('.glx-workspace[data-active="true"] .glx-actions')
     const action = (name: string) => bar.getByRole('button', { name, exact: true })
     const heading = page.frameLocator('.glx-surface-page iframe.glx-frame').locator('h1')

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { Sparkles } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -131,7 +132,8 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
       }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
         .finally(() => { if (requestedKey && rebindKey === requestedKey) setRebind(null) })
     }} />
-    {error && <span role="alert" className="selection-quick-bar__notice" title={error}>{error}</span>}
+    {error && <><span role="alert" className="selection-quick-bar__notice" title={error}>{error}</span>
+      <QuickBarButton label="关闭提示" text="×" onClick={() => setError('')} /></>}
   </span>
 }
 
@@ -201,7 +203,8 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
     <div ref={holder} className="element-text-card" data-element-card-key={card.key} data-canvas={canvas !== undefined || undefined}
       style={canvas === null ? { visibility: 'hidden', left: 0, top: 0 } : placement ? { left: placement.left, top: placement.top, width: canvas?.width, maxHeight: canvas?.maxHeight }
       : card.question?.question.compareText ? { right: 12, bottom: 12 } : { display: 'none' }}
-      role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
+      role="dialog" aria-label={`AI 修改：${card.label}`}>
+      <DismissibleError message={selectionError} onDismiss={() => setSelectionError('')} />
       {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
         : card.textLost ? <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>
         : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}

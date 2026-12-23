@@ -4,6 +4,7 @@ import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonWorkspace } from '../../../shared/lessonWorkspace'
 import { WorkspaceDocumentStatus } from './WorkspaceDocumentStatus'
+import { DismissibleError } from '../../ui/DismissibleError'
 import { LessonDocumentEditor } from '../../documentFiles/LessonDocumentEditor'
 import { GlxWorkspace } from '../../glx/GlxWorkspace'
 import { MediaFileEditor } from '../../documentFiles/media/MediaFileEditor'
@@ -97,11 +98,7 @@ export function WorkspaceContentHost({ props, layout }: {
         {activeFileTab?.path && <button type="button" className="workbench-open-external"
           title={`在系统应用中打开 ${activeFileTab.path}`} onClick={() => { void openActiveExternal() }}>外部打开 ↗</button>}
       </div>}
-      {visible && externalNotice && (
-        <p role="alert" className="workbench-external-notice">
-          {externalNotice}
-        </p>
-      )}
+      {visible && <DismissibleError className="workbench-external-notice" message={externalNotice} onDismiss={() => setExternalNotice(null)} />}
       <div className="workspace-studio-host" ref={surface?.mountStudio} hidden={surface?.mode !== 'studio'} />
       {state.lesson && (
         <div
@@ -188,15 +185,15 @@ export function WorkspaceContentHost({ props, layout }: {
               {tab.officePending && <p className={`office-file-view__message${tab.pptxSnapshot || tab.officeSnapshot || tab.docxSnapshot ? ' office-file-view__message--transient' : ''}`} role="status">
                 {tab.officeMessage}{tab.officeStale ? ' 当前仍显示上一版本，载入完成后更新。' : ''}
               </p>}
-              {tab.officeError && <p className="office-file-view__message" role="alert">{tab.officeError}{!tab.officePending && (tab.officeSnapshot || tab.pptxSnapshot)
+              <DismissibleError className="office-file-view__message" message={tab.officeError}>{!tab.officePending && (tab.officeSnapshot || tab.pptxSnapshot)
                 && <button type="button" onClick={() => void actions.run(async () => {
                   if (tab.kind === 'presentation') await tabs.reloadPptx(tab.id)
                   else await tabs.reloadOffice(tab.id)
-                })}>重新读取文件状态</button>}</p>}
+                })}>重新读取文件状态</button>}</DismissibleError>
               {tab.kind === 'word' && layoutPreview === tab.path && <div className="office-file-view__modes">
                 <button type="button" onClick={() => { tabs.cancelDocxPreview(tab.id); setLayoutPreview(null) }}>返回正文编辑</button>
               </div>}
-              {tab.pptxSnapshot?.editingError && <p className="office-file-view__message" role="alert">{tab.pptxSnapshot.editingError}</p>}
+              <DismissibleError className="office-file-view__message" message={tab.pptxSnapshot?.editingError} />
               {tab.kind === 'presentation' && tab.pptxSnapshot ? <PptxFileEditor
                 revealField={field?.tabId === tab.id ? field : undefined}
                 ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}

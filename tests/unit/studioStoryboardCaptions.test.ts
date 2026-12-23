@@ -24,6 +24,15 @@ it('edits one source cue without flattening multiline, identifier, positioning o
   expect(() => track.edit({}, -.2)).toThrow('早于原片开始')
 })
 
+it('removes one cue while preserving neighbouring edits, notes and source formatting', () => {
+  const track = readVtt(file.text + '\r\nNOTE 旁白\r\n')
+  const result = track.removeCue(0, { 0: '已删除', 1: '保留手改' })!
+  const remaining = readVtt(result.vtt)
+  expect(remaining.edit(result.edits)).toBe('\uFEFFWEBVTT\r\n\r\n00:00:00.500 --> 00:00:01.300\r\n保留手改\r\n\r\nNOTE 旁白\r\n')
+  expect(remaining.removeCue(0, result.edits)).toBeUndefined()
+  expect(track.cues).toHaveLength(2)
+})
+
 function project() {
   const value = emptyStory()
   const shot: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), name: '短片.webm', mime: 'video/webm',

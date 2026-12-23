@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentJournal, readDocumentFileVersion } from '../../src/main/workbench/documentJournal'
+import { recordDocumentJournalPayload } from '../../src/main/workbench/documentJournalRecord'
 import { journalIdentity } from '../../src/main/workbench/JournalBindingIndex'
 import { markdownReferences, readDocumentMarkdownResources } from '../../src/main/workbench/documentSourceResources'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
@@ -52,6 +53,27 @@ async function remember(journal: ReturnType<typeof createDocumentJournal>, docum
 }
 
 describe('G20 durable document journal', () => {
+  it('distinguishes indexed and unindexed retired course records from an unreadable journal', async () => {
+    const { directory, journal } = await fixture()
+    await journal.append(state('current'))
+    await waitForBindingIndex(journalFile(directory, 'current'), 0)
+    for (const kind of ['course-v9', 'course-v10']) {
+      const { model, ...entry } = state(kind)
+      const filename = journalFile(directory, kind)
+      await fs.writeFile(filename, recordDocumentJournalPayload(serialize({ ...entry, model: { ...model, kind } })))
+      if (kind === 'course-v10') {
+        const body = JSON.stringify({ ...entry, kind, offset: 0, identity: await journalIdentity(filename) })
+        await fs.writeFile(filename + '.binding.json', JSON.stringify({ version: 2, body, digest: createHash('sha256').update(body).digest('hex') }))
+      }
+    }
+    const bad = journalFile(directory, 'broken')
+    await fs.writeFile(bad, 'unreadable')
+    const reopened = createDocumentJournal({ directory })
+    expect((await reopened.listBindings()).map(entry => entry.documentId)).toEqual(['current'])
+    expect(reopened.archivedDrafts).toBe(2)
+    expect(reopened.recoveryIssues).toEqual([expect.stringContaining(path.basename(bad))])
+  })
+
   it('reads legacy active journals and upgrades the next Session write without changing document content', async () => {
     const { directory, journal } = await fixture()
     const current = state('legacy')

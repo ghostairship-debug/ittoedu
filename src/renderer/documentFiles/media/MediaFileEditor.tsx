@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import { useImageTools, type GestureMode } from './ImageTools'
@@ -338,7 +339,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     {content.kind !== 'glb' && <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
       : embedded ? '返回时应用到当前工程。保存工程后写入文件。' : '保存会写入原文件。仅未保存的编辑可撤销。'}
       {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>}
-    {state.error && <p role="alert" className="media-file-editor__error">{state.error} 当前草稿已保留。</p>}
+    <DismissibleError className="media-file-editor__error" message={state.error}> 当前草稿已保留。</DismissibleError>
     {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
       <GlbModelEditor bytes={content.bytes} disabled={disabled || closeInputSuspended} apply={apply}
         onGesture={setModelGesture} onInputDraft={onInputDraft} />

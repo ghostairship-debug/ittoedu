@@ -148,10 +148,10 @@ export async function configureSelectionModel(page: Page, endpoint: string) {
 }
 
 export async function createSelectionDocument(page: Page, kind: 'glx' | 'markdown', name?: string) {
-  const entry = page.getByRole('group', { name: '作品入口', exact: true }).first()
-  if (!await entry.isVisible()) await page.getByLabel('新建标签页', { exact: true }).click()
-  const create = page.getByRole('group', { name: '新建文件', exact: true })
-  if (!await create.isVisible()) await entry.getByRole('button', { name: '自然语言创作', exact: true }).click()
+  const create = page.getByRole('group', { name: '新建文件', exact: true }).first()
+  if (!await create.isVisible()) await page.getByLabel('新建标签页', { exact: true }).click()
+  if (kind === 'markdown' && !await create.getByRole('button', { name: '新建 MD 文档', exact: true }).isVisible())
+    await create.getByRole('button', { name: '更多格式', exact: true }).click()
   if (name) await create.getByLabel('文档名', { exact: true }).fill(name)
   await create.getByRole('button', { name: kind === 'glx' ? '新建 果铃工程' : '新建 MD 文档', exact: true }).click()
 }

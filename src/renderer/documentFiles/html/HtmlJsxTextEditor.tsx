@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useState } from 'react'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { mapJsxTextEdit } from '../../../shared/html/v2/directEditFacade'
@@ -126,6 +127,6 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
       <span>在源码标签撤销或保存。返回网页后点“{lease.development?.currentDraft ? '刷新当前稿' : '预览当前稿'}”查看，页面互动将重置。</span>
     </> : mapping?.status === 'rejected' ? <span>L3 · {mapping.reason}请打开项目源码修改，或请助手整理后重新定位。</span>
       : !issue && <span>正在定位源文字…</span>}
-    {issue && <span role="alert">{issue}</span>}
+    <DismissibleError message={issue} />
   </div>
 }

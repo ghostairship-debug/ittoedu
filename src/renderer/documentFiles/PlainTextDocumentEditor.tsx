@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { DocumentContextSelection } from '../../shared/document/ports'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -192,6 +193,6 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     {props.active !== false && props.documentId && selection && placement && <SelectionQuickBar {...placement} label="文本选区操作" selectionKey={JSON.stringify(selected)}>
       <TextAiButton documentId={props.documentId} selectionIdentity={JSON.stringify(selected)} start={() => prepareDocumentTextEdit(props.documentId!, selection, capturePlainTextSelection)} />
     </SelectionQuickBar>}
-    {issue && <div role="alert">{issue}</div>}
+    <DismissibleError message={issue} onDismiss={() => setIssue('')} />
   </>
 })

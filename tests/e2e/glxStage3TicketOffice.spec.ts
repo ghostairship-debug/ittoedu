@@ -32,8 +32,7 @@ async function desktop<T>(info: TestInfo, run: string, file: string, body: (page
   try {
     if (run !== 'author') {
       await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }) }, file)
-      await page.getByRole('button', { name: '打开作品', exact: true }).click()
-      await page.getByRole('button', { name: '选择本地文件', exact: true }).click()
+      await page.getByRole('button', { name: '打开文件', exact: true }).click()
     }
     if (locked) {
       await page.getByPlaceholder('输入工程口令').fill(password)

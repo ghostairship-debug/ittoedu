@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { PdfPagePreview } from '../media/PdfPagePreview'
 import { FitRow } from '../../ui/FitRow'
@@ -90,7 +91,7 @@ export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, 
     </FitRow>
     {(notices.length > 0 || actionError) && <div className="docx-file-preview__messages">
       {notices.map((notice, position) => <p role="status" key={`${position}:${notice}`}>{notice}</p>)}
-      {actionError && <p role="alert">{actionError}</p>}
+      <DismissibleError message={actionError} onDismiss={() => setActionError(null)} />
     </div>}
     <div className="docx-file-preview__viewport" ref={viewport} tabIndex={0} {...pagePan}
       aria-label="Word 分页画面；左右方向键翻页" title="拖动画面，按左右方向键翻页">

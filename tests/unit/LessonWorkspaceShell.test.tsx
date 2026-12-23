@@ -51,7 +51,7 @@ describe('2.0 workspace shell', () => {
     const newTab = screen.getByLabelText('新建标签页')
     fireEvent.click(newTab)
     const createDocument = within(newTab.closest('details')!)
-    fireEvent.click(createDocument.getByRole('button', { name: '自然语言创作' }))
+    fireEvent.click(createDocument.getByRole('button', { name: '更多格式' }))
     fireEvent.change(createDocument.getByLabelText('文档名'), { target: { value: '未命名教学稿' } })
     fireEvent.click(createDocument.getByRole('button', { name: '新建 MD 文档' }))
     await screen.findByRole('tab', { name: /未命名教学稿.md/ })

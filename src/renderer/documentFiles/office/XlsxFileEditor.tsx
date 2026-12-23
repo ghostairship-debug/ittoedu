@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow, RibbonFileActions } from './OfficeRibbon'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
@@ -722,8 +723,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
       {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={singleRangeDisabled || selectedSubordinate} onChange={event => { if (sheet && requireSingleArea('修改列表值') && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}
     </div>
-    {changedOutside && <p className="office-leaf-message" role="alert">文件已被其他操作更新。当前输入已保留；保存会检查原版本。</p>}
-    {error && <p className="office-leaf-message" role="alert">{error}</p>}
+    {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存会检查原版本。" />}
+    <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
     <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={index.rowHeight}

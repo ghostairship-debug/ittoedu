@@ -79,8 +79,9 @@ export async function startObserve(app: ElectronApplication, dir: string, protoc
         const parts = body.input.map((entry: any) => {
           if (entry.type === 'function_call') calls.set(entry.call_id, names.get(entry.name) ?? entry.name)
           const skill = entry.role === 'user' && entry.content?.[0]?.text?.startsWith('本任务明确指定的 Skill')
+          const images = Array.isArray(entry.content) ? entry.content.filter((part: any) => part.type === 'input_image').length : 0
           return { type: entry.type ?? entry.role, callId: entry.call_id, name: calls.get(entry.call_id),
-            taskSkill: skill || undefined, bytes: bytes(entry) }
+            taskSkill: skill || undefined, images: images || undefined, bytes: bytes(entry) }
         })
         const row = { at, requestId, model: body.model, effort: body.reasoning?.effort,
           serializedBytes: Buffer.byteLength(args[2]), instructionsBytes: bytes(body.instructions),

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
 import { Copy, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -207,7 +208,7 @@ function ElementProperties({ frame, hit, analysis, committed, lease, reveal, clo
         <button type="button" disabled={!hasEdits} onClick={() => void apply()}>应用到元素</button>
       </div>
     </fieldset>}
-    {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
+    {error ? <DismissibleError message={error} onDismiss={() => setError('')} /> : status && <p role="status">{status}</p>}
   </>
 }
 
@@ -322,10 +323,11 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
       onLostPointerCapture={event => { if (drag.current?.id === event.pointerId && !drag.current.ended) cancel() }}
       onPointerCancel={cancel}
       onClick={event => { if (!suppressClick.current) void pick(event.clientX, event.clientY) }} aria-label="从预览拾取元素">
-      {error ? <span role="alert">{error}</span> : !hit && !moving && <span role="status">拖动元素或图组，单击查看属性，按 Esc 退出</span>}
+      {!error && !hit && !moving && <span role="status">拖动元素或图组，单击查看属性，按 Esc 退出</span>}
       {outline && <div className="html-inspector__outline" style={{ left: view.left + outline.x * view.scale, top: view.top + outline.y * view.scale,
         width: Math.max(1, outline.width * view.scale), height: Math.max(1, outline.height * view.scale) }} />}
     </div>
+    <DismissibleError className="html-inspector__error" message={error} onDismiss={() => setError('')} />
     {hit && <aside aria-label="元素属性与定位" hidden={!!moving} style={left ? { left: 10 } : { right: 10 }}>
       {hits.length > 1 && <nav aria-label="元素层级">
         {whole >= 0 && <button type="button" aria-pressed={index === whole} onClick={() => choose(whole)}>选回整图</button>}

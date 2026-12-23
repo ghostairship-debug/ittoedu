@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { writeGlxGesture, type GlxBranch, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
@@ -62,6 +63,9 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     (g.selector===view.key ? '' : (view.available.get(g.selector)?.label || g.selector) + ' · ') + gestureCaption(g)
   const rule = draft?.rule ?? active, target = view.available.get(rule?.selector || view.key || '')
   const locked = disabled || busy
+  const errorNotice = error && (disabled || view.source !== source || view.hit !== hit
+    ? <small role="alert">{error}</small>
+    : <DismissibleError message={error} onDismiss={() => setError('')} />)
   const actions = rule?.branches.flatMap(branch => branch.actions) ?? []
   const destinations = [...new Set(actions.flatMap(a => a.kind === 'page' && a.target ? [a.target] : []))]
   const cameraIds = [...new Set(actions.flatMap(a => a.kind === 'camera' && a.target ? [a.target] : []))]
@@ -197,7 +201,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     data-picking={picking && !picking.page || !!batch || undefined}
     onCompositionStart={() => { composing.current=true }} onCompositionEnd={() => { composing.current=false }}>
     {batch && onPick && <GlxGestureBatch view={view} frame={getFrame?.()} base={batch.base}
-      disabled={!!locked} onPick={onPick} error={error} onCancel={()=>remember(batch.prior)}
+      disabled={!!locked} onPick={onPick} error={errorNotice} onCancel={()=>remember(batch.prior)}
       priorDraft={!!batch.prior}
       onChange={item=>{
         const before=item?.selector===batch.base.selector ? batch.before :
@@ -280,7 +284,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
         </>}
         {!rule && <small>可选滑动、拖放、媒体、动画结束等触发。原程序中的其他监听保持不变。</small>}
       </fieldset>
-      {error && !picking && <small role="alert">{error}</small>}
+      {!batch && !picking && errorNotice}
     </GestureContext.Provider>}
   </section>
 }

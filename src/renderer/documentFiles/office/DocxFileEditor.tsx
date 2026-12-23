@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { OfficeRibbon, RibbonButton, RibbonFileActions, RibbonGroup, RibbonRow } from './OfficeRibbon'
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, ChevronUp, Copy, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, Paintbrush, PanelLeft, Search, Strikethrough, Underline, X } from 'lucide-react'
 import './wordRibbon.css'
@@ -666,8 +667,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
       <button type="button" disabled={busy || !findText} onClick={() => replaceFound(false)}>替换</button><button type="button" disabled={busy || !findText} onClick={() => replaceFound(true)}>全部替换</button>
       <RibbonButton icon={X} label="关闭查找替换" onClick={() => setFindOpen(false)} />
     </FitRow>}
-    {changedOutside && <p className="office-leaf-message" role="alert">文件已被其他操作更新。当前输入已保留；保存时将检查原版本，避免覆盖新内容。</p>}
-    {error && <p className="office-leaf-message" role="alert">{error}</p>}
+    {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存时将检查原版本，避免覆盖新内容。" />}
+    <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
     <div className="office-word-workspace">
     {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={index => kernel.current?.focusParagraph(index)} onSection={(section, paragraph) => { setPageSectionIndex(section); kernel.current?.focusParagraph(paragraph) }} onClose={() => setOutlineOpen(false)} />}
     <div ref={viewport} className="office-leaf-scroll" {...pagePan}>

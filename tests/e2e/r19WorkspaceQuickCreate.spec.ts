@@ -30,7 +30,7 @@ test('新建入口打开 GLX 和命名 Markdown，首存和关闭保存分别绑
     for (const [title, saveOnClose] of [['第一节笔记', false], ['第二节笔记', true]] as const) {
       await page.getByLabel('新建标签页', { exact: true }).click()
       const menu = page.locator('.lesson-new-tab-popover')
-      await menu.getByRole('button', { name: '自然语言创作', exact: true }).click()
+      await menu.getByRole('button', { name: '更多格式', exact: true }).click()
       await menu.getByLabel('文档名', { exact: true }).fill(title)
       await menu.getByRole('button', { name: '新建 MD 文档', exact: true }).click()
       const filename = title + '.md', path = join(fixture.workspace, filename)

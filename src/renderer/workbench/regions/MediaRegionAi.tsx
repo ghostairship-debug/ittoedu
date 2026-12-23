@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { MediaRegionOperation, MediaRegionTarget } from '../../documentFiles/media/mediaRegionTarget'
 import { ElementAiCard } from '../elementCards/ElementAiCard'
 import { elementCards, useElementCard, type ElementCardEntry } from '../elementCards/elementCardController'
@@ -81,7 +82,7 @@ export function MediaRegionAi({ edit, disabled, close }: {
             void dismiss()
           } catch (reason) { setError((reason as Error).message) }
         }}>应用到选区</button>
-        {error && <p role="alert">{error}</p>}
+        {error && <DismissibleError message={error} onDismiss={() => setError('')} />}
       </>}
     </>
   }

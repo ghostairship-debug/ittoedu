@@ -3,7 +3,7 @@ import { BookmarkPlus, Copy, Pencil, Star, Trash2, X } from 'lucide-react'
 import { isStudioFile, studioLabels, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import { insertLibraryItem, libraryDraft } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryDraft as Draft, WorkflowLibraryItem as Item } from '../../../shared/workbench/workflowLibrary'
-import { template } from './board'
+import { DismissibleError } from '../../ui/DismissibleError'
 
 function editable({ id, revision, updatedAt, ...draft }: Item): Draft { return draft }
 
@@ -51,7 +51,7 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
   const title = draft ? item ? '编辑可复用流程' : selection.length ? '保存选中片段' : '保存可复用流程' : '流程库'
   const details = draft?.plan
   const insert = (fresh: boolean) => act(() => {
-    const result = insertLibraryItem(fresh ? template('blank').plan : plan, item!, bindings,
+    const result = insertLibraryItem(fresh ? null : plan, item!, bindings,
       item!.replaceBrief ? brief : [item!.plan.brief, brief].filter(Boolean).join('\n'))
     if (fresh) onNew(result)
     else onInsert(result)
@@ -132,14 +132,14 @@ export function WorkflowShelf({ workspaceId, plan, selection, save, close, onNew
           onClick={() => void insert(false)}>插入画布</button></footer>}
     </> : <>
       <input type="search" aria-label="查找流程" value={query} placeholder="搜索名称、用途或节点" onChange={e => search(e.target.value)}/>
-      <small>流程库仅在此工作空间可用。按住 Shift 可框选节点，另存为片段。</small>
+      <small>流程库仅在此工作空间可用。可拖动框选节点，另存为片段。</small>
       <nav>{matching?.map(row => <button key={row.id} onClick={() => open(row)}>
         {row.favorite && <Star size={13}/>}<strong>{row.plan.name}</strong>
         <small>{row.inputs.length ? '片段' : '流程'} · {row.plan.nodes.length} 节点{row.enabled && ' · AI 可用'}</small></button>)}</nav>
       {!matching?.length && <p>{items ? query ? '没有匹配的流程。' : '还没有保存可复用的流程。' : '正在读取…'}</p>}
-      <footer><button onClick={() => setDraft(libraryDraft(plan, selection.length ? selection : undefined))}>
+      <footer><button disabled={!plan.nodes.length} onClick={() => setDraft(libraryDraft(plan, selection.length ? selection : undefined))}>
         <BookmarkPlus size={15}/>{selection.length ? '保存选中片段' : '保存当前流程'}</button></footer>
     </>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')}/>
   </article>
 }

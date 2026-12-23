@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Crosshair, MousePointerClick, Play, Sparkles, X } from 'lucide-react'
 import { blocksForPage, canDropPlacement, type ProjectData } from '../../core/v2/guolingProject'
@@ -203,6 +204,6 @@ export function GlxPlacementBehavior({ block, project, pageId, mode, onClose, ge
     {controls > 0 && <small>{block.frame.h <= controls
       ? `播放器占满可点击区。请将对象高度调至 ${controls} 像素以上，或改用其他触发对象。`
       : `底部 ${controls} 像素留给播放器。请单击上方区域触发。`}</small>}
-    {issue && !picking && <small role="alert">{issue}</small>}
+    {!picking && <DismissibleError message={issue} onDismiss={() => warn('')} />}
   </section>
 }

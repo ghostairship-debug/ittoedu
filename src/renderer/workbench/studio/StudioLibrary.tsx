@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDown, ArrowUp, Check, FileInput, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { blankEntry, composeLibrary, decodeMaterial, libraryKey, libraryKinds, readLibrary, templateFields, updateLibrary, type StudioEntry } from './studioLibraryStore'
@@ -127,7 +128,7 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
       </div>}
     </header>
     <p className="lib-note">条目保存在本机当前工作区。插入草稿可引用条目，使用 AI 修改时会发送当前标题和正文。</p>
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {notice && <p role="status">{notice}</p>}
     {draft ? <form className="lib-edit" onSubmit={event => { event.preventDefault(); if (!deleting) void save() }}>
       <div className="lib-actions lib-bar">

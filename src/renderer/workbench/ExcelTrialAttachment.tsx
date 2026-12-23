@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { position } from '../../shared/workbench/xlsxCoordinates'
 import { HtmlSourceAnalysis } from '../documentFiles/html/htmlSourceAnalysis'
@@ -42,13 +43,19 @@ export default function ExcelTrialAttachment({ excel, range, choices, actions, i
   const [readerLabel, setReaderLabel] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
+  const [readAttempt, setReadAttempt] = useState(0)
   const live = useRef(true)
   useLayoutEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const trial = choices.find(choice => choice.input === cell) ?? choices[0]
   const preview = useMemo(() => trial.preview(), [trial])
   let table: ReturnType<Excel['read']>
   try { table = excel.read(range.id) }
-  catch (e) { return <p role="alert">{(e as Error).message}</p> }
+  catch (e) {
+    return <>
+      <DismissibleError key={readAttempt} message={e instanceof Error ? e.message : '暂时无法读取选区。'} />
+      <button type="button" onClick={() => setReadAttempt(value => value + 1)}>重新读取选区</button>
+    </>
+  }
 
   const point = preview && position(preview.reading)
   const suggested = point ? table.coordinates.columns.indexOf(point.column) : -1
@@ -115,7 +122,7 @@ export default function ExcelTrialAttachment({ excel, range, choices, actions, i
       </details>
     </>}
     <small>用工作簿副本计算，原表保持不变。发送前可修改消息。</small>
-    {issue && <span role="alert">{issue}</span>}
+    <DismissibleError message={issue} onDismiss={() => setIssue('')} />
     <button className="primary-button" type="button" disabled={busy || (attach && canChart && (category === value || !actions.canAdd))}
       onClick={() => void prepare()}>{busy ? '正在准备…' : '放入消息'}</button>
   </div>

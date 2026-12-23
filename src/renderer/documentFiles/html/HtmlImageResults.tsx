@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import { assetSourceDetail } from '../../../shared/contracts/media-v1'
 import type { ImageResultsDesktopAPI, WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
@@ -83,7 +84,7 @@ function WorkspaceResults({ directory, workspaceId, busy, choose, dragChoice, us
     void load().catch(error => { if (live) setIssue(error instanceof Error ? error.message : String(error)) })
     return () => { live = false; unsubscribe?.(); stopNative?.() }
   }, [directory, workspaceId, execution, imageResults])
-  if (issue) return <p role="alert">{issue}</p>
+  if (issue) return <DismissibleError message={issue} />
   if (!items || !read) return <p role="status">正在读取图片成果…</p>
   if (!items.length) return <p role="status">当前工作空间还没有生成、修改、下载或由 Agent 交回的图片。</p>
   const term = query.trim().toLowerCase()

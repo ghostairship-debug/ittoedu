@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApprovalSurface } from '../lessonWorkspace/view/WorkbenchSurface';
@@ -130,7 +131,7 @@ export function AcpAgentSelector({ snapshot, onSelect, onInstall, onDocumentatio
             onClick={() => { void invoke(agent.id, () => onAuthenticate(method.id)); }}>{method.name}</button>)}
         </div>;
       })}
-      {!snapshot.setup && (localError || snapshot.error) && <p role="alert" className="acp-menu__error">{snapshot.error || localError}</p>}
+      {!snapshot.setup && !changing && <DismissibleError className="acp-menu__error" message={localError || snapshot.error} />}
     </div>, document.body)}
   </div>;
 }
@@ -162,13 +163,17 @@ export function AcpSetupNotice({ setup, retryDisabled, onAction }: {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
+  const action = <button type="button" className="secondary-button" disabled={busy || !running && retryDisabled} onClick={() => { void act(); }}>{label}</button>;
+  if (setup.status === 'failed') return <DismissibleError className="execution-assistant__notice" message={error || setup.detail || setupLabel(setup)}>
+    <div className="acp-setup"><strong>{agentNames[setup.agentId]} · {setupLabel(setup)}</strong>{action}</div>
+  </DismissibleError>;
   return <section className="execution-assistant__notice acp-setup" aria-label="Agent 安装与更新">
-    <div role={setup.status === 'failed' ? 'alert' : 'status'}>
+    <div role="status">
       <strong>{running && <LoaderCircle size={14} aria-hidden className="acp-menu__spinner" />}{agentNames[setup.agentId]} · {setupLabel(setup)}</strong>
       <div>{setup.detail}</div>
     </div>
-    <button type="button" className="secondary-button" disabled={busy || !running && retryDisabled} onClick={() => { void act(); }}>{label}</button>
-    {error && <div role="alert" className="acp-menu__error">{error}</div>}
+    {action}
+    <DismissibleError className="acp-menu__error" message={error} onDismiss={() => setError(undefined)} />
   </section>;
 }
 
@@ -218,7 +223,7 @@ export function AcpConfigurationPicker({ snapshot, kind, onConfigure }: AcpConfi
         <span>{choice.group ? <small>{choice.group} / </small> : null}{choice.name}</span>
         {choice.value === option.currentValue && <Check size={14} aria-hidden="true" />}
       </button>)}
-      {error && <p role="alert" className="acp-menu__error">{error}</p>}
+      <DismissibleError className="acp-menu__error" message={error} onDismiss={() => setError(undefined)} />
     </div>, document.body)}
   </div>;
 }
@@ -272,7 +277,7 @@ function AcpPermissionCard({ permission, agentId, onPermission }: {
       <button key={id} type="button" className="secondary-button" disabled={busy} onClick={() => { void decide(id); }}>
         {label || name}{label && name && label !== name && <> <small>{name}</small></>}
       </button>)}</div>
-    {error && <p role="alert" className="acp-menu__error">{error}</p>}
+    <DismissibleError className="acp-menu__error" message={error} onDismiss={() => setError(undefined)} />
   </section>;
 }
 

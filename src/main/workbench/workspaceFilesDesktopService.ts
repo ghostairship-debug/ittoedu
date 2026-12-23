@@ -222,7 +222,7 @@ export class WorkspaceFilesDesktopService {
           if (!archive) return createBlankGlxBytes(nativeProjectStem(input.name), input.canvas)
           const bytes = Uint8Array.from(archive)
           try { await savedWorkspaceProject(bytes) }
-          catch { throw new UserFacingError('无法新建果铃工程', '请选择可直接打开的 GLX v2 工程，原文件未修改。', '口令工程请从打开作品入口解锁。') }
+          catch { throw new UserFacingError('无法新建果铃工程', '请选择可直接打开的 GLX v2 工程，原文件未修改。', '如果工程设有口令，请点击“打开文件”后输入口令。') }
           return bytes
         }
         // Concurrent retries share one project identity and one encryption key.

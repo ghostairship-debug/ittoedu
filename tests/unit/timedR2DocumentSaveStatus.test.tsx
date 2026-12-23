@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
@@ -66,6 +66,10 @@ it('renders official untitled/file binding and preserves dirty, saving and faile
   await act(async () => { failedWrite.reject(new Error('EACCES denied')); await rejected })
   expect(screen.getByRole('status')).toHaveTextContent('保存失败')
   expect(screen.getByRole('status')).toHaveTextContent('当前稿仍保留，可重试或另存')
+  fireEvent.click(screen.getByRole('button', { name: '关闭保存提示' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('保存失败')
+  expect(session.read().saveError).toContain('EACCES')
   expect(screen.getByRole('status')).toHaveAttribute('data-save-state', 'failed')
   expect(session.read()).toMatchObject({ dirty: true, saving: false, undoDepth: 1, revision: dirty.revision })
 

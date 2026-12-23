@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FilePlus2, FolderInput, LocateFixed, Search, Trash2, X } from 'lucide-react'
 import { glxMaterialLocations } from '../../core/v2/glxMaterialIndex'
@@ -263,8 +264,9 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
         </>}
       </footer>
     </>}
-    {(issue || notice || busy || (!cleaning && unavailable)) && <div className="glx-m-status" role={issue ? 'alert' : 'status'}>
-      {issue || (busy ? '正在应用…' : notice || unavailable)}
+    {issue ? <DismissibleError className="glx-m-status" message={issue} onDismiss={() => warn('')} />
+      : (notice || busy || (!cleaning && unavailable)) && <div className="glx-m-status" role="status">
+      {busy ? '正在应用…' : notice || unavailable}
     </div>}
   </dialog>
 }

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceGrid } from '../../src/renderer/lessonWorkspace/view/WorkspaceGrid'
-import { DEFAULT_PREFS, useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
+import { DEFAULT_PREFS, resolveWorkbenchWidths, useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import { ExecutionApprovalCard } from '../../src/renderer/workbench/ExecutionApprovalCard'
 
 afterEach(cleanup)
@@ -54,7 +54,7 @@ it('keeps the same approval and its decision state across folded, hidden and doc
   function Harness({ mode }: { mode: 'folded' | 'hidden' | 'right' }) {
     const layout = useWorkbenchLayoutPrefs()
     const prefs = { ...DEFAULT_PREFS, chatClosed: mode === 'hidden', assistantDock: mode === 'right' ? 'right' as const : 'bottom' as const }
-    return <WorkspaceGrid layout={{ ...layout, prefs }} mobilePane="workbench" selectPane={() => {}} content={null} resources={null}
+    return <WorkspaceGrid layout={{ ...layout, prefs, sizes: resolveWorkbenchWidths(prefs, 1440) }} mobilePane="workbench" selectPane={() => {}} content={null} resources={null}
       assistant={<><div>对话历史</div><ExecutionApprovalCard pending={{ runId: 'r', callId: 'a', approval: {
         kind: 'local-command', summary: '运行本地命令 node.exe', documents: [], preview: 'node --version', reason: 'ask',
       } }} onDecide={decide} /></>} />
@@ -71,6 +71,9 @@ it('keeps the same approval and its decision state across folded, hidden and doc
   expect(screen.getByText('对话历史')).not.toBeVisible()
   expect(card()).toBeVisible()
   expect(card()).toHaveTextContent('决定未送达')
+  fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+  expect(screen.queryByText('决定未送达')).toBeNull()
+  expect(decide).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
   await screen.findByText('已提交决定，任务继续中…')
   view.rerender(<Harness mode="right" />)

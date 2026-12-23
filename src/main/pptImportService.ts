@@ -17,6 +17,17 @@ export async function operateLegacyPpt(window: BrowserWindow, request: unknown):
     await pending?.completion
     return null
   }
+  return readSelectedPresentation(window, async () => {
+    const includeModern = input.operation === 'select-presentation'
+    const selected = await dialog.showOpenDialog(window, { title: '导入演示文稿',
+      filters: [{ name: 'PowerPoint', extensions: includeModern ? ['pptx', 'ppt'] : ['ppt'] }], properties: ['openFile'] })
+    return selected.canceled ? undefined : selected.filePaths[0]
+  })
+}
+
+/** The picker or the authorized workspace resolves the path in Main. Register cancellation
+ * before awaiting the selection so cancellation during resolution also stops conversion. */
+export async function readSelectedPresentation(window: BrowserWindow, select: () => Promise<string | undefined>): Promise<LegacyPptImportResult | null> {
   if (active.has(window.id)) throw new Error('当前正在转换 PPT，请先取消')
   const controller = new AbortController()
   let complete!: () => void
@@ -25,12 +36,9 @@ export async function operateLegacyPpt(window: BrowserWindow, request: unknown):
   const abort = () => controller.abort()
   window.once('closed', abort)
   try {
-    const includeModern = input.operation === 'select-presentation'
-    const selected = await dialog.showOpenDialog(window, { title: includeModern ? '导入演示文稿' : '选择旧版 PPT',
-      filters: [{ name: 'PowerPoint', extensions: includeModern ? ['pptx', 'ppt'] : ['ppt'] }], properties: ['openFile'] })
-    if (selected.canceled || !selected.filePaths[0] || controller.signal.aborted) return null
-    const source = selected.filePaths[0]
-    const bytes = includeModern && /\.pptx$/i.test(source)
+    const source = await select()
+    if (!source || controller.signal.aborted) return null
+    const bytes = /\.pptx$/i.test(source)
       ? new Uint8Array(await fs.readFile(source, { signal: controller.signal }))
       : await resaveLegacyPpt(source, path.join(app.getPath('temp'), 'ittoedu-ppt-import'), { signal: controller.signal }).catch(error => {
         controller.signal.throwIfAborted()

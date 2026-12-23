@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { documentSourceReplacement, sequenceSourceEditRanges } from '../../../shared/document/sourceMerge'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
@@ -74,7 +75,7 @@ export function WorkspaceSourceDiff({ files, workspaceId, path, before, after, d
       .catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)) })
     return () => { current = false }
   }, [files, workspaceId, path, before.commit, after.commit, diskBlob])
-  if (error) return <p role="alert">{error}</p>
+  if (error) return <DismissibleError message={error} />
   if (!result) return <p role="status">正在对比两版源码…</p>
   return <SourceCodeDiff path={path} before={result[0]} after={result[1]} beforeName={before.name} afterName={after.name} />
 }
@@ -88,7 +89,7 @@ export function SourceCodeDiff({ path, before, after, beforeName, afterName }: {
     try { return compare(source(before, path), source(after, path)) }
     catch (reason) { return reason instanceof Error ? reason.message : String(reason) }
   }, [before, after, path])
-  if (typeof result === 'string') return <p role="alert">{result}</p>
+  if (typeof result === 'string') return <DismissibleError message={result} />
   return <div className="workspace-source-diff">
     <p>{result.ranges.length ? `基准版移除 ${result.removed} 行 · 所选版新增 ${result.added} 行` : '未发现源码行内容变化。换行格式和编码差异不计入行数。'}</p>
     {result.notices.map(notice => <p key={notice}>{notice}</p>)}

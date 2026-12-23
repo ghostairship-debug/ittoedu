@@ -39,7 +39,7 @@ test('M02-T02 creates and edits untitled Markdown and GLX without choosing a fol
     page.setDefaultTimeout(15_000)
     page.on('pageerror', error => pageErrors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1600, 1000))
-    await expect(page.getByRole('group', { name: '作品入口' })).toBeVisible()
+    await expect(page.getByRole('group', { name: '新建文件' })).toBeVisible()
     const managedRoot = await page.evaluate(async () => (await window.desktopAPI.execution!.workspace(null)).workspace.rootPath)
     evidence.managedRoot = managedRoot
     await configureSelectionModel(page, server.endpoint)

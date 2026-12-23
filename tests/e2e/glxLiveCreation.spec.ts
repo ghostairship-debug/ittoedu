@@ -41,7 +41,7 @@ test('ordinary GLX creation in an empty workspace',async({},info)=>{
     marks.ready=Date.now()
     if(task==='port'){
       await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},join(workspace,'harbor.png'))
-      await assistant.getByRole('button',{name:'添加',exact:true}).click()
+      await assistant.getByRole('button',{name:'添加参考资料',exact:true}).click()
       await page.getByRole('menuitem',{name:/添加附件/}).click()
       await expect(assistant.getByRole('button',{name:/查看引用与附件.*harbor|移除附件 harbor\.png/}).first()).toBeVisible({timeout:25000})
       result.actions.push('添加附件 harbor.png')

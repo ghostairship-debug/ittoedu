@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -91,5 +92,7 @@ export function PdfPagePreview({ bytes, page, onReady }: { bytes: Uint8Array; pa
     })()
     return () => { live = false; render?.cancel() }
   }, [bytes, page, loaded, renderWidth])
-  return <>{error && <p role="alert">PDF 显示失败：{error}</p>}<canvas ref={canvas} aria-label={`PDF 第 ${page + 1} 页`} /></>
+  return <>{error && <DismissibleError key={page} message="PDF 显示失败。">
+    <details><summary>技术详情</summary>{error}</details>
+  </DismissibleError>}<canvas ref={canvas} aria-label={`PDF 第 ${page + 1} 页`} /></>
 }

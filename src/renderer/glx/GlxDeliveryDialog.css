@@ -52,7 +52,7 @@
 }
 .glx-delivery__scope { color: var(--text-secondary); }
 .glx-delivery__scope strong { color: var(--text-primary); }
-.glx-delivery__failure p { flex: 1 0 100%; white-space: pre-line; }
+.glx-delivery__failure .dismissible-error { flex: 1 0 100%; white-space: pre-line; box-sizing: border-box; }
 .glx-delivery__failure button { white-space: normal; height: auto; text-align: left; }
 
 .glx-delivery__types {

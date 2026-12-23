@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -293,9 +294,9 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     }}>
     {(mode === 'source' || !lease) && <FitRow role="toolbar" aria-label="HTML 文档工具" outerClassName="document-toolbar-shell" className="document-toolbar html-document-editor__toolbar">{viewControls}</FitRow>}
     {portable.notice}
-    {viewIssue && <p role="alert">{viewIssue}</p>}
-    {service?.issue && <p className="html-preview-pane__notice" role="alert">{service.issue}</p>}
-    {recoveryIssue && <p role="alert">{recoveryIssue}<button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></p>}
+    <DismissibleError message={viewIssue} onDismiss={() => setViewIssue(null)} />
+    <DismissibleError className="html-preview-pane__notice" message={service?.issue} />
+    <DismissibleError message={recoveryIssue}><button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></DismissibleError>
     {otherDrafts.length > 0 && <details open={otherDrafts.some(draft => Boolean(draft.issue))} style={{ flex: '0 0 auto', maxHeight: '35%', overflow: 'auto' }}>
       <summary>{otherDrafts.length} 处文字稿尚未应用；当前内容可继续编辑{otherDrafts.some(draft => Boolean(draft.issue)) ? '，原稿单独保留' : '，保存时可合并的输入一并应用'}</summary>
       {otherDrafts.map(draft => <label key={draft.id} style={{ display: 'block', padding: 8 }}>
@@ -314,7 +315,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
         preserveTextDrafts={async () => { try { await recovery.persist(); return true } catch { return false } }}
         reloadIssue={previewError} entryUpdate={service?.entryUpdate} />
-        : <p role={previewError ? 'alert' : 'status'}>{previewError ?? '正在准备 HTML 预览…'}{previewError && <button type="button" onClick={() => setRetry(value => value + 1)}>重试预览</button>}</p>}
+        : previewError ? <div className="html-preview-pane__notice">
+          <DismissibleError message={previewError} />
+          <button type="button" onClick={() => setRetry(value => value + 1)}>重试预览</button>
+        </div> : <p role="status">正在准备 HTML 预览…</p>}
     </div>
     {mode === 'source' && <div className="html-document-editor__source">
       {target?.authorKey && !sourceAddress && <p role="status">当前作者字段在这版源码中没有唯一的静态位置；可继续修改实现源码。</p>}

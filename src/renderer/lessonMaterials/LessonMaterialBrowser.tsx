@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { LessonMaterialList, LessonMaterialRead, LessonMaterialRecord, MaterialExtraction } from '../../shared/materialExtraction'
 import type { LessonMaterialSelectResult, LessonMaterialPdfInput, LessonMaterialOfficeInput } from '../../shared/lessonMaterialDesktop'
@@ -198,7 +199,7 @@ export function LessonMaterialBrowser(props: LessonMaterialBrowserProps) {
       <label>结束页（留空至末页） <input aria-label="PDF 结束页" type="number" min="1" value={pdfTo} disabled={busy} onChange={event => setPdfTo(event.target.value)} /></label>
     </FitRow>
     {busy && <p role="status">{progress || '正在读取材料…'}</p>}
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {!records.length
       ? !busy && <div className="lesson-material-empty"><h3>当前课例尚未添加材料。</h3><p>{description}</p></div>
       : <div className="lesson-material-layout">

@@ -71,10 +71,10 @@ test('one real authoring attempt with an isolated workspace and no provider fall
     }
     if (task === 'port') {
       await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }) }, join(workspace, 'harbor.png'))
-      await assistant.getByRole('button', { name: '添加', exact: true }).click()
+      await assistant.getByRole('button', { name: '添加参考资料', exact: true }).click()
       await page.getByRole('menuitem', { name: /添加附件/ }).click()
       await expect(assistant.getByRole('button', { name: /查看引用与附件.*harbor|移除附件 harbor\.png/ }).first()).toBeVisible({ timeout: 25000 })
-      result.actions.push('添加', '添加附件', '选择原图')
+      result.actions.push('添加参考资料', '添加附件', '选择原图')
     }
     await message.fill(result.prompt)
     const send = assistant.getByRole('button', { name: '发送', exact: true })

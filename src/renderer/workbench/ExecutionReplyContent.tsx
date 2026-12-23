@@ -10,7 +10,8 @@ export function ReplyLink({ href, children }: { href: string; children: ReactNod
       const result = await window.desktopAPI?.lesson?.({ operation: 'open-link', url: href })
       if (result?.opened !== true) setError(result?.openError ?? '暂时无法打开，请复制链接后重试。')
     } catch { setError('暂时无法打开，请复制链接后重试。') }
-  }}>{children}</a>{error && <small className="execution-reply__link-error" role="alert">{error}</small>}</>
+  }}>{children}</a>{error && <small className="execution-reply__link-error" role="alert">{error}
+    <button type="button" aria-label="关闭提示" onClick={() => setError('')}>×</button></small>}</>
 }
 
 function replyTokens(tokens: readonly Token[]): ReactNode {

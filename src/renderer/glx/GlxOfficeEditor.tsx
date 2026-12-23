@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbookSheetHtml, workbookViewHtml } from '../../core/office/linkage/workbook'
 import type { ProjectData } from '../../core/v2/guolingProject'
@@ -80,7 +81,8 @@ function TextTarget({ doc, hit, view, ready }: {
     ready({ ...hit, cell: node?.dataset.cell ?? (view?.format === 'xlsx' ? view.range.split(':')[0] : 'A1'),
       paragraph: Number(node?.dataset.paragraphIndex ?? (view?.format === 'docx' ? view.firstParagraph : 0)) })
   }
-  if (!projection.html) return <p role="alert">{projection.error} <button type="button" onClick={() => select()}>直接打开原件</button></p>
+  if (!projection.html) return <div><DismissibleError message={projection.error} />
+    <button type="button" onClick={() => select()}>直接打开原件</button></div>
   return <iframe className="glx-office-probe" title="定位原件选区" aria-hidden tabIndex={-1}
     sandbox="allow-same-origin" width={point.width} height={point.height} srcDoc={projection.html}
     onLoad={event => {
@@ -221,8 +223,8 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
             setDrafts(next); onDirtyChange?.(!!next.size)
           }} />
       </> : <p>此页没有可直接改写的文本框。</p>}
-      {error && <p role="alert">{error}</p>}
-      {previewError && <p role="status">原页预览失败，当前仅显示文字位置。{previewError}</p>}
+      <DismissibleError message={error} onDismiss={() => setError('')} />
+      <DismissibleError message={previewError}>原页预览失败，当前仅显示文字位置。</DismissibleError>
     </div>
   </div>
 })
@@ -509,9 +511,9 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
         <button type="submit" disabled={busy || !pages.trim()}>批量放到画布</button>
       </form>}
     </div>}
-    {placeError && <p role="alert">{placeError} <button type="button" onClick={() => setPlaceError('')}>知道了</button></p>}
-    {changed && dirty && !writing && <p role="alert">工程已有更新，当前输入仍在编辑器中。请先复制需要保留的内容，再放弃输入并重新打开。</p>}
-    {error && <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></p>}
+    <DismissibleError message={placeError} onDismiss={() => setPlaceError('')} />
+    {changed && dirty && !writing && <DismissibleError message="工程已有更新，当前输入仍在编辑器中。请先复制需要保留的内容，再放弃输入并重新打开。" />}
+    <DismissibleError message={error}><button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></DismissibleError>
     {current?.notices?.map((notice, i) => <p role="status" key={i}>{notice}</p>)}
     {shared.prompt}
     <div className="glx-office-body" key={path}>

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useMemo, useState } from 'react'
 import { officeSourceLabel, type OfficeField } from '../../../shared/workbench/officeFields'
 import type { WorkspaceOfficeLinksRequest } from '../../../shared/workbench/workspaceOfficeLinks'
@@ -69,7 +70,7 @@ export function OfficeFieldBatchPanel({ fields, labels, waiting, review, restore
       {!restored && chosen.length > refreshable.length &&
         <>固定版本、来源已移动或已手改的 {chosen.length - refreshable.length} 处不参与刷新。</>}
     </p>
-    {error && <p role="alert">{error}</p>}
+    <DismissibleError message={error} />
     <footer>
       <button type="button" disabled={busy} onClick={back}>返回</button>
       {!restored && <button type="button" disabled={locked || !refreshable.length}

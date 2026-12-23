@@ -8,11 +8,11 @@ import './visualRegion.css'
 
 export { RegionPicker, type RegionCapture } from './RegionPicker'
 export type VisualRegionHandle = { open(updateId?: string): void; close(): void }
-interface Availability { canReceiveImage?: boolean; imageUnverified?: boolean; canLocate?: boolean; canCapture?: boolean }
+interface Availability { canReceiveImage?: boolean; canLocate?: boolean; canCapture?: boolean }
 
-export function regionCapability({ canCapture = !!window.desktopAPI?.captureAuthoringObservation, canReceiveImage, imageUnverified, canLocate }: Availability) {
+export function regionCapability({ canCapture = !!window.desktopAPI?.captureAuthoringObservation, canReceiveImage, canLocate }: Availability) {
   if (!canCapture) return { delivery: 'unavailable', message: '当前环境无法截取画面，请在桌面版打开文档。' } as const
-  if (canReceiveImage) return { delivery: 'image', message: imageUnverified ? '当前助手收图能力待确认' : '发送选中画面和定位信息' } as const
+  if (canReceiveImage) return { delivery: 'image', message: '将截图和位置加入输入框' } as const
   if (canLocate) return { delivery: 'location', message: '仅文字定位，不含截图' } as const
   return { delivery: 'unavailable', message: '当前助手无法接收选区，请切换至支持图片的内置助手。' } as const
 }
@@ -26,7 +26,7 @@ type Props = RegionCallbacks & Availability & {
 type Session = { frame: RegionFrame; updateId?: string; delivery: 'image' | 'location'; pending: Set<RegionCapture['result']> }
 
 export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function VisualRegionButton({
-  documents, draftKey, shortcut, report, canReceiveImage, imageUnverified, canLocate, canCapture, ...callbacks
+  documents, draftKey, shortcut, report, canReceiveImage, canLocate, canCapture, ...callbacks
 }, ref) {
   const [session, setSession] = useState<Session>()
   const [loading, setLoading] = useState(false)
@@ -34,7 +34,7 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
   const [menu, setMenu] = useState<DOMRect>()
   const holder = useRef<HTMLDivElement>(null), popup = useRef<HTMLDivElement>(null)
   const token = useRef(0)
-  const capability = regionCapability({ canReceiveImage, imageUnverified, canLocate, canCapture })
+  const capability = regionCapability({ canReceiveImage, canLocate, canCapture })
   const close = () => {
     ++token.current
     setLoading(false)
@@ -63,9 +63,9 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
       if (ticket !== token.current) return
       const frame = await captureRegionFrame(documents)
       if (ticket !== token.current) { frame.release?.(); return }
-      if (capability.delivery === 'location' && !frame.location.documentId && !frame.location.file) {
+      if (capability.delivery === 'location' && !frame.location.surfaceId) {
         frame.release?.()
-        return report('画面没有可用的文档位置，请切换至支持图片的内置助手。')
+        return report('当前画面不能单独引用位置。请打开工程页面，或切换到能接收截图的助手。')
       }
       setSession({ frame, updateId, delivery: capability.delivery, pending: new Set() })
     } catch (error) {
@@ -139,7 +139,7 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
       </button>)}
       <small>{capability.message}</small>
     </div>, document.body)}
-    {session && createPortal(<RegionPicker {...callbacks} {...session} imageUnverified={imageUnverified} close={close} tool={mode} onTool={setMode}
+    {session && createPortal(<RegionPicker {...callbacks} {...session} close={close} tool={mode} onTool={setMode}
       onCapture={callbacks.onCapture && (request => {
         const done = () => session.pending.delete(request.result)
         session.pending.add(request.result)

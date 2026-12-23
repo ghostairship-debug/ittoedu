@@ -105,7 +105,6 @@ describe('G20 default workspace entry has no embedded CLI dependency', () => {
       localAgent, glx, setDirtyState: async () => {} })
     render(<App />)
     const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
-    fireEvent.click(home.getByRole('button', { name: '自然语言创作' }))
     fireEvent.click(home.getByRole('button', { name: '新建 果铃工程' }))
     expect(await screen.findByRole('tab', { name: /新工程\.glx/ })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('button', { name: '插入原件' })).toBeEnabled()

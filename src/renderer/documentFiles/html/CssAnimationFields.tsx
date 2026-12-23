@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useState, type RefObject } from 'react'
 import type { HtmlAnimationCommand, HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -65,26 +66,28 @@ export default function CssAnimationFields({ frame, loadId, analysis, observatio
     finally { setBusy(false) }
   }
 
-  return <fieldset disabled={disabled || busy}>
-    <legend>动画 · {motion.name}</legend>
-    {observation.playbackKey && <AnimationInspection frame={frame} loadId={loadId} playbackKey={observation.playbackKey} />}
-    {motion.time ? <label>每轮时长（秒）
-      <input type="number" min="0" step="any" value={seconds} onChange={event => { setSeconds(event.target.value); setError('') }} />
-    </label> : <p>当前每轮 {motion.duration / 1000} 秒，未定位到唯一的时长声明。</p>}
-    {motion.points.map((point, i) => <label key={point.from}>
-      关键帧 {i + 1} · {positions[i]}%
-      <input type="range" aria-label={'关键帧 ' + (i + 1)} min={0} max={100} step="0.1" value={positions[i]}
-        onChange={event => { setPositions(positions.map((p, j) => i === j ? Number(event.target.value) : p)); setError('') }} />
-    </label>)}
-    {(motion.time || !!positions.length) && <>
-      <p>{motion.time && <>时长作用于 {motion.selector}。</>}{!!positions.length && <>使用 {motion.name} 的对象共享关键帧。</>}</p>
-      {error && <p role="alert">{error}</p>}
-      <div className="html-inspector__actions">
-        <button type="button" disabled={!dirty} onClick={() => {
-          setSeconds(String(motion.duration / 1000)); setPositions(motion.points.map(p => p.percent)); setError('')
-        }}>重置动画</button>
-        <button type="button" disabled={!dirty} onClick={() => void apply()}>应用到动画</button>
-      </div>
-    </>}
-  </fieldset>
+  return <>
+    <fieldset disabled={disabled || busy}>
+      <legend>动画 · {motion.name}</legend>
+      {observation.playbackKey && <AnimationInspection frame={frame} loadId={loadId} playbackKey={observation.playbackKey} />}
+      {motion.time ? <label>每轮时长（秒）
+        <input type="number" min="0" step="any" value={seconds} onChange={event => { setSeconds(event.target.value); setError('') }} />
+      </label> : <p>当前每轮 {motion.duration / 1000} 秒，未定位到唯一的时长声明。</p>}
+      {motion.points.map((point, i) => <label key={point.from}>
+        关键帧 {i + 1} · {positions[i]}%
+        <input type="range" aria-label={'关键帧 ' + (i + 1)} min={0} max={100} step="0.1" value={positions[i]}
+          onChange={event => { setPositions(positions.map((p, j) => i === j ? Number(event.target.value) : p)); setError('') }} />
+      </label>)}
+      {(motion.time || !!positions.length) && <>
+        <p>{motion.time && <>时长作用于 {motion.selector}。</>}{!!positions.length && <>使用 {motion.name} 的对象共享关键帧。</>}</p>
+        <div className="html-inspector__actions">
+          <button type="button" disabled={!dirty} onClick={() => {
+            setSeconds(String(motion.duration / 1000)); setPositions(motion.points.map(p => p.percent)); setError('')
+          }}>重置动画</button>
+          <button type="button" disabled={!dirty} onClick={() => void apply()}>应用到动画</button>
+        </div>
+      </>}
+    </fieldset>
+    <DismissibleError message={error} onDismiss={() => setError('')} />
+  </>
 }

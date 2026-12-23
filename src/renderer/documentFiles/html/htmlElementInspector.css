@@ -4,7 +4,7 @@
 .html-inspector[data-attached] aside { pointer-events: auto; }
 .html-inspector__picker { cursor: crosshair; outline: none; touch-action: none; user-select: none; }
 .html-inspector__picker[data-dragging] { cursor: grabbing; }
-.html-inspector__picker > [role=alert] { color: var(--danger); }
+.html-inspector__error { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: calc(100% - 24px); box-shadow: var(--shadow-md); pointer-events: auto; }
 .html-inspector__picker > span { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel-bg-elevated); border: 1px solid var(--border); color: var(--text-secondary); box-shadow: var(--shadow-md); border-radius: 24px; padding: 7px 14px; pointer-events: none; }
 .html-inspector__outline { position: absolute; pointer-events: none; outline: 2px solid var(--accent); background: var(--accent-faint); }
 .html-inspector__identity { display: block; margin: 2px 0 10px; font-size: 15px; }

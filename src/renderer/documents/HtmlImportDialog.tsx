@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import './htmlImportDialog.css'
 
@@ -42,7 +43,7 @@ export function HtmlImportDialog({ sourceName, destinations, busy, error, onCanc
             {selected.anchors?.map(anchor => <option key={anchor.blockId} value={anchor.blockId}>在「{anchor.label}」之后</option>)}
           </select>
         </label>}
-        {error && <p role="alert">{error}</p>}
+        <DismissibleError message={error} />
       </div>
       <div className="modal__actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>取消</button>

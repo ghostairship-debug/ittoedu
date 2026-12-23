@@ -6,6 +6,8 @@ import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { ClipRange } from '../workbench/studio/StudioClip'
+import { ClipActions, useClipHistory } from '../workbench/studio/ClipActions'
+import { DismissibleError } from '../ui/DismissibleError'
 import { trimClip } from '../workbench/studio/storyboardStorage'
 import { cueText, readVtt } from '../workbench/studio/storyboardCaptions'
 import { copyPath } from './glxCopyPath'
@@ -73,7 +75,8 @@ export const GlxMediaClip = forwardRef<{ flush(): Promise<boolean> }, Props>(fun
 
 const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Block }>(function ClipEditor(props, ref) {
   const { scope, block, project, pageId, active } = props
-  const [draft, setDraft] = useState<Draft>()
+  const steps = useClipHistory<Draft>()
+  const { draft } = steps
   const edit = draft ?? initial(block, scope.baseRevision)
   const { start, end, rate, volume, muted, offset, edits, captions } = edit
   const [source, setSource] = useState<{ url: string; path: string; resume?: number }>()
@@ -152,16 +155,23 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   }, [active])
   useEffect(() => { send(settings) }, [volume, muted, rate, start, end])
 
-  function change(patch?: Partial<Draft>) {
+  function change(patch?: Partial<Draft>, field?: string) {
     const next = patch && { ...edit, ...patch }
     if (next && next.captions !== edit.captions) setSelected(undefined)
     if (next && (!draft || next.captions !== edit.captions)) {
       const value = next.captions && project.files[next.captions]
       next.captionBase = typeof value === 'string' ? value : undefined
     }
-    setDraft(next)
+    if (next) steps.record(next, field)
+    else steps.reset()
     props.onDirtyChange(!!next)
     setError('')
+  }
+  function removeCaption(i: number) {
+    if (!track || blocked) return
+    const next = track.removeCue(i, edits)
+    change({ imported: next?.vtt, edits: next?.edits ?? {}, captions: next && captions, offset: next ? offset : 0 })
+    setSelected(undefined)
   }
   function check() {
     if (!duration) throw new Error('无法读取原片时长，请先检查媒体。')
@@ -204,7 +214,14 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   }
   useImperativeHandle(ref, () => ({ flush }))
   function history(redo: boolean) {
-    if (writing || draft) return
+    if (writing || moved) return
+    if (redo ? steps.canRedo : steps.canUndo) {
+      props.onDirtyChange(!!steps.undo(redo))
+      setError(''); setSelected(undefined)
+      return
+    }
+    if (draft) return
+    steps.reset()
     void (redo ? props.onRedo() : props.onUndo()).catch(fail)
   }
   async function loadTrack(file: File) {
@@ -220,30 +237,44 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   const here = Math.max(0, Math.min(100, (duration ? start / duration : 0) * 100))
   const there = Math.max(here, Math.min(100, (duration ? (stop ?? duration) / duration : 1) * 100))
   return <section className="glx-clip" ref={root} tabIndex={-1} aria-label={audio ? '音频片段编辑' : '视频片段编辑'}
+    onBlur={steps.endField}
     onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
     onKeyDown={event => {
       if (event.defaultPrevented || event.nativeEvent.isComposing) return
       const key = event.key.toLowerCase()
       if (event.ctrlKey || event.metaKey) {
         if (key === 's') { event.preventDefault(); event.stopPropagation(); void props.onSave() }
-        if ((key === 'z' || key === 'y') && !draft) {
+        if ((key === 'z' || key === 'y') && !(event.target as HTMLElement).closest('input,textarea')) {
           event.preventDefault(); event.stopPropagation(); history(key === 'y' || event.shiftKey)
         }
+      } else if ((key === 'delete' || key === 'backspace') && focusCue !== undefined && !(event.target as HTMLElement).closest('input,textarea,select')) {
+        event.preventDefault(); event.stopPropagation(); removeCaption(focusCue)
       } else if (key === ' ' && event.target === root.current) {
         event.preventDefault(); meter?.playing ? send({ playing: false }) : play()
       }
     }}>
     <header>
       <strong>{audio ? '音频' : '视频'}片段</strong>
-      <button type="button" title="撤销" aria-label="撤销" disabled={!!draft || writing || !props.canUndo} onClick={() => history(false)}><Undo2 size={15} /></button>
-      <button type="button" title="重做" aria-label="重做" disabled={!!draft || writing || !props.canRedo} onClick={() => history(true)}><Redo2 size={15} /></button>
+      <button type="button" title="撤销" aria-label="撤销" disabled={!!moved || writing || !steps.canUndo && !props.canUndo} onClick={() => history(false)}><Undo2 size={15} /></button>
+      <button type="button" title="重做" aria-label="重做" disabled={!!moved || writing || !steps.canRedo && (!!draft || !props.canRedo)} onClick={() => history(true)}><Redo2 size={15} /></button>
       <span role="status">{writing ? '正在更新工程…' : draft ? '尚未应用' : '使用原片 · 仅修改当前放置'}</span>
       {draft && <button type="button" disabled={writing} onClick={() => change()}>放弃修改</button>}
       <button type="button" disabled={!draft || blocked} onClick={() => void flush()}>应用到工程</button>
       <button type="button" className="glx-primary" disabled={writing}
         onClick={async () => { if (await flush()) props.onClose() }}>完成</button>
     </header>
-    {error || meter?.failed || moved ? <p role="alert">{error || (moved ? '工程已更新，保留了本次输入。请核对后再修改。' : '无法播放此媒体，请检查文件格式。')}</p> : null}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
+    <DismissibleError message={moved ? '工程已更新，保留了本次输入。请核对后再修改。' : meter?.failed ? '无法播放此媒体，请检查文件格式。' : ''} />
+    <ClipActions scope={'glx-clip:' + scope.documentId + ':' + block.id + ':' + scope.baseRevision}
+      name={block.name || block.path.split('/').at(-1)!} duration={duration}
+      clip={{ start, end, volume, muted, rate, offset: track ? offset : undefined }} track={track} edits={edits}
+      selected={focusCue} deselect={() => setSelected(undefined)} disabled={blocked || !active}
+      onInsert={() => reference()} onError={fail}
+      setCaption={(i, raw) => change({ edits: { ...edits, [i]: raw } })} removeCaption={removeCaption}
+      apply={patch => {
+        if (patch.offset !== undefined) track?.edit({}, patch.offset)
+        change(patch)
+      }}/>
     <div className="glx-clip-body">
       <div className="glx-clip-main">
         <div className="glx-clip-screen" data-audio={audio}>
@@ -267,7 +298,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
             <button type="button" disabled={!duration} onClick={() => change({ start: round(now) })}>设为入点</button>
             <button type="button" disabled={!duration} onClick={() => change({ end: Math.min(duration!, round(now)) })}>设为出点</button>
           </div>
-          <ClipRange start={start} end={end} update={(start, end) => change({ start, end })} preview={() => play(true)} />
+          <ClipRange start={start} end={end} update={(start, end) => { setSelected(undefined); change({ start, end }, 'range') }} preview={() => play(true)} />
           <div className="glx-clip-bar">
             <label>播放倍速<select value={rate} onChange={e => change({ rate: Number(e.target.value) })}>
               {[...new Set([.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, rate])].sort((a,b) => a - b).map(v => <option key={v} value={v}>{v}×</option>)}
@@ -293,29 +324,29 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
             onChange={e => change({ captions: e.target.value || undefined, imported: undefined, edits: {}, offset: 0 })}>
             <option value="">无字幕</option>
             {Object.keys(project.files).filter(path => /\.vtt$/i.test(path)).map(path => <option key={path}>{path}</option>)}
-            {edit.imported && <option>{captions}</option>}
+            {edit.imported && captions && !Object.hasOwn(project.files, captions) && <option>{captions}</option>}
           </select>
           {usage.length > 0 && <details><summary>字幕使用处（{usage.length}）</summary>
             {usage.map((u, i) => <div key={i}>{u.label}</div>)}</details>}
-          {issue && <p role="alert">{issue}</p>}
           {track && <>
             <label>字幕偏移（秒）<input type="number" step="0.1" value={offset}
-              onChange={e => change({ offset: Number(e.currentTarget.value) })} /></label>
+              onChange={e => change({ offset: Number(e.currentTarget.value) }, 'offset')} /></label>
             <small>按原片时间对轴。点击时间可定位并引用此句。{track.simplified && '保留原字幕标记，预览显示纯文字。'}
               {track.skipped.length ? '保留 ' + track.skipped.length + ' 条无法解析的字幕。' : ''}</small>
           </>}
         </fieldset>
+        <DismissibleError message={issue} />
         <div className="glx-clip-cues">
           {track?.cues.map((c, i) => <div key={i} data-active={c.start + offset <= now && now < c.end + offset}>
             <button type="button" aria-pressed={selected === i} onClick={() => { setSelected(i); seek(c.start + offset) }}>
               {clock(c.start + offset)} – {clock(c.end + offset)}</button>
             <textarea rows={2} aria-label={'第 ' + (i + 1) + ' 条字幕'} value={edits[i] ?? track.parts[i].raw}
               readOnly={blocked} onFocus={() => setSelected(i)}
-              onChange={e => change({ edits: { ...edits, [i]: e.currentTarget.value } })} />
+              onChange={e => change({ edits: { ...edits, [i]: e.currentTarget.value } }, 'cue:' + i)} />
           </div>)}
         </div>
-        <button type="button" disabled={blocked} onClick={() => void reference().catch(fail)}>{cue ? '引用当前字幕' : '引用片段'}</button>
-        <small>引用时间码和相邻字幕。{audio ? '不包含音频。' : '需要画面时暂停，用底部「选区」框选当前帧。'}</small>
+        {captions && <button type="button" disabled={blocked} onClick={() => change({ captions: undefined, imported: undefined, edits: {}, offset: 0 })}>移除字幕</button>}
+        {!audio && <small>需要画面时暂停，用底部框选工具引用当前帧。</small>}
       </aside>
     </div>
     {shared.prompt}

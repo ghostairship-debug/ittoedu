@@ -81,7 +81,7 @@ function artifactSelector(value: unknown, label: string): { node: string; name?:
   return result as unknown as { node: string; name?: string }
 }
 
-export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
+export function validateWorkflowDefinition(value: unknown, purpose: 'execution' | 'history' = 'execution'): WorkflowDefinition {
   const definition = object(json(value, 'definition'), 'definition', ['schemaVersion', 'name', 'nodes'])
   if (definition.schemaVersion !== 1 && definition.schemaVersion !== 2) fail('unsupported schemaVersion')
   string(definition.name, 'name')
@@ -153,7 +153,7 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   for (const id of byId.keys()) {
     const dependencies = visit(id)
     for (const ref of selectors.get(id)!) if (!dependencies.has(ref.node)) fail(`${id} references ${ref.node} outside its transitive dependencies`)
-    validateCreationHostNode(byId.get(id)!, byId)
+    validateCreationHostNode(byId.get(id)!, byId, purpose)
   }
   return definition as unknown as WorkflowDefinition
 }
@@ -163,9 +163,9 @@ export function createWorkflow(definition: WorkflowDefinition): WorkflowState {
   return { definition: checked, revision: 1, status: 'running', nodes: Object.fromEntries(checked.nodes.map(node => [node.id, { status: 'pending' }])) }
 }
 
-export function validateWorkflowState(value: unknown): WorkflowState {
+export function validateWorkflowState(value: unknown, purpose: 'execution' | 'history' = 'execution'): WorkflowState {
   const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime', 'replacements'])
-  const definition = validateWorkflowDefinition(state.definition)
+  const definition = validateWorkflowDefinition(state.definition, purpose)
   if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) fail('revision must be a positive safe integer')
   if (!['running', 'paused', 'completed'].includes(state.status as string)) fail('invalid workflow status')
   if (own(state, 'runtime')) {

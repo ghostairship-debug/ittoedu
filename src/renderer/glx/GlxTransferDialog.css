@@ -69,7 +69,7 @@
 .glx-transfer-preview summary { font-size: 12px; color: var(--accent); cursor: pointer; }
 .glx-transfer-use { padding: 7px 0 2px 12px; font-size: 12px; user-select: text; }
 .glx-transfer > footer { border-top: 1px solid var(--border); }
-.glx-transfer > footer span { margin-right: auto; color: var(--text-muted); font-size: 12px; }
+.glx-transfer > footer :is(span, .dismissible-error) { margin-right: auto; color: var(--text-muted); font-size: 12px; }
 .glx-transfer [role=alert], .glx-transfer > footer [role=alert] { color: var(--danger); user-select: text; }
 .glx-transfer > footer button { padding: 6px 14px; }
 .glx-transfer button.glx-transfer-submit { background: var(--accent); color: var(--on-accent); }

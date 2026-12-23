@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleCheck, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
@@ -305,7 +306,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
             <div><strong>外部 Office 引用</strong>
               <button type="button" className="secondary-button" onClick={() => { setError(''); if (stale) setSelected([]); setRefresh(n => n + 1) }}>重新核对</button>
             </div>
-            {previewError ? <p role="alert">{previewError} {mode === 'embed' ? '请重新核对来源。' : '可重新核对，或保留外部引用直接另存。'}</p>
+            {previewError ? <DismissibleError message={previewError}>{mode === 'embed' ? '请重新核对来源。' : '可重新核对，或保留外部引用直接另存。'}</DismissibleError>
               : stale ? <p role="alert">当前稿已变化，请重新核对要带入的引用。</p>
               : !preview ? <p role="status">正在读取引用…</p>
               : !preview.groups.length ? <p>没有可转换的外部引用。</p>
@@ -341,7 +342,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
           <aside><Info size={15} />原件不受工程口令保护，可能包含源码、公式或隐藏数据。请确认后再分享。</aside>
         </>}
         {error && <div className="glx-delivery__failure">
-          <p role="alert">{error}</p>
+          <DismissibleError message={error} onDismiss={() => setError('')} />
           {onBindings && locations.some(item => /\.xlsx$/i.test(item.path)) &&
             <button type="button" className="secondary-button" onClick={() => locate(onBindings)}>检查公开单元格</button>}
           {onLocate && locations.map(({ page, index, block, path }) =>

@@ -1,3 +1,4 @@
+import { DismissibleError } from './DismissibleError'
 import { useEffect, useState } from 'react'
 import { FitRow } from './FitRow'
 import './material-library.css'
@@ -80,7 +81,7 @@ export function MaterialLibraryDialog({ projectId, projectPath, onClose, onInser
         {records.length > 0 && <button className="material-library__danger" disabled={busy} type="button" onClick={() => void operate({ ...workspace, operation: 'clear' })}>清空当前工程材料</button>}
         {selected && <article><h3>{selected.title}</h3><p>{selected.source.locator}</p><pre>{selected.text}</pre></article>}
       </>}
-      {error && <p role="alert">{error}</p>}
+      <DismissibleError message={error} onDismiss={() => setError('')} />
     </section>
   </div>
 }

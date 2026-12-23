@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
@@ -27,19 +28,20 @@ export function ExternalMcpPanel({ open, onClose, api }: ExternalMcpPanelProps) 
   const panel = useRef<HTMLElement>(null)
   const [status, setStatus] = useState<ExternalMcpStatus | null>(null)
   const [port, setPort] = useState('')
+  const [statusError, setStatusError] = useState('')
   const [client, setClient] = useState<Client>('claude')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   useEffect(() => {
     if (!open) return
     let live = true
-    setError(''); setNotice('')
+    setError(''); setNotice(''); setStatusError('')
     const prior = document.activeElement as HTMLElement | null
     panel.current?.focus()
     const refresh = (first = false) => { void api.status().then(value => {
       if (!live) return
-      setStatus(value)
+      setStatus(value); setStatusError('')
       if (first) setPort(String(value.settings.port))
-    }).catch(cause => { if (live) setError(cause instanceof Error ? cause.message : '无法读取外部连接状态') }) }
+    }).catch(cause => { if (live) setStatusError(cause instanceof Error ? cause.message : '无法读取外部连接状态') }) }
     refresh(true)
     const interval = window.setInterval(refresh, 2000)
     return () => { live = false; window.clearInterval(interval); prior?.focus() }
@@ -72,14 +74,15 @@ export function ExternalMcpPanel({ open, onClose, api }: ExternalMcpPanelProps) 
       <header><FitRow className="external-mcp-heading"><h2>外部AI客户端接入（MCP）</h2><button type="button" onClick={onClose} aria-label="关闭外部连接设置">关闭</button></FitRow></header>
       <div className="external-mcp-body">
       <p>Claude Code、Codex、OpenCode、Gemini CLI 等本机客户端可通过下面的固定地址连接正在运行的果铃，默认关闭；你主动开启后无需令牌，配置一次即可长期使用。果铃需由你启动；关闭窗口时可隐藏到系统托盘继续服务。</p>
-      {!status ? <p role="status">正在读取状态…</p> : <>
+      <DismissibleError message={statusError} />
+      {!status ? <p role="status">{statusError ? '正在重新连接…' : '正在读取状态…'}</p> : <>
         <section className="external-mcp-service" aria-label="连接服务">
         <FitRow className="external-mcp-row" aria-label="服务状态">
           <span className={`external-mcp-state external-mcp-state--${status.state}`}>{states[status.state]}</span>
           <label className="external-mcp-inline"><input type="checkbox" checked={status.settings.enabled} disabled={busy}
             onChange={event => { void configure({ enabled: event.target.checked }) }} />启用外部连接服务</label>
         </FitRow>
-        {status.message && <p role="alert">{status.message}</p>}
+        <DismissibleError message={status.message} />
         <div className="external-mcp-fields">
         <label>地址<span className="external-mcp-copyable"><input readOnly value={status.endpoint} aria-label="连接地址" />
           <button type="button" onClick={() => { void copy(status.endpoint).then(() => setNotice('已复制地址')) }}>复制</button></span></label>
@@ -121,7 +124,7 @@ export function ExternalMcpPanel({ open, onClose, api }: ExternalMcpPanelProps) 
       </>}
       <p className="external-mcp-limits">只监听本机 127.0.0.1，拒绝网页来源的请求；果铃只显示实际收到的工具调用与提交，外部客户端自己的对话、用量和磁盘操作不由果铃管理。云端客户端无法连接此本机地址。</p>
       </div>
-      {(error || notice) && <footer>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</footer>}
+      {(error || notice) && <footer><DismissibleError message={error} onDismiss={() => setError('')} />{notice && <p role="status">{notice}</p>}</footer>}
     </section>
   </div>, document.body)
 }

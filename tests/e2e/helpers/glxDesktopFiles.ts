@@ -55,14 +55,14 @@ export function heading(page: Page) { return frame(page).locator('h1') }
 export async function newTab(page: Page, name: string) {
   await page.getByLabel('新建标签页', { exact: true }).click()
   const menu = page.locator('.lesson-new-tab-popover')
-  await menu.getByRole('button', { name: name === '选择本地文件' ? '打开作品' : '自然语言创作', exact: true }).click()
+  if (name === '新建 MD 文档' || name === '新建 TXT 文档') await menu.getByRole('button', { name: '更多格式', exact: true }).click()
   await menu.getByRole('button', { name, exact: true }).click()
 }
 export async function openFile({ app, page }: Desktop, file: string) {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, file)
-  await newTab(page, '选择本地文件')
+  await newTab(page, '打开文件')
   await expect(tab(page, file)).toHaveAttribute('aria-selected', 'true')
 }
 export async function openProject(page: Page, name: string) {

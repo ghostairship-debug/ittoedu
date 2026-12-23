@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AtSign, CircleAlert, FileText, Folder, MessageCircleQuestion, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
@@ -9,6 +10,7 @@ import type { AttachmentActions } from './attachments/AttachmentComposer'
 import { composerTrigger, isLeadingComposerCommand, replaceComposerTrigger, type ComposerTrigger } from './composerTrigger'
 
 interface Props {
+  placeholder?: string
   value: string; onChange(value: string): void; onBlur(): void; onFocus(): void
   inputRef: RefObject<HTMLTextAreaElement | null>; disabled: boolean; readOnly: boolean
   workspaceDirectory?: string; actions: Pick<AttachmentActions, 'addFiles' | 'canAdd' | 'referenceEntries' | 'canReference'>
@@ -28,6 +30,7 @@ export function ConversationInput(props: Props) {
   const surface = useWorkbenchSurface()
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
   const [active, setActive] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
   const [workspaceId, setWorkspaceId] = useState(''), [directories, setDirectories] = useState<Directory[]>([]), [entries, setEntries] = useState<WorkspaceEntry[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
@@ -62,7 +65,8 @@ export function ConversationInput(props: Props) {
     } else {
       setEntries([]); setDirectories([]); setCursor(undefined); setError('')
       if (props.allowAttachments === false) return
-      if (!props.workspaceDirectory || !window.desktopAPI?.workspaceFiles) { setError(surface?.mode === 'studio' ? '' : '请先打开工作空间，当前文档和选区仍可引用。'); return }
+      if (!props.workspaceDirectory) return
+      if (!window.desktopAPI?.workspaceFiles) { setError('暂时无法读取工作空间文件。'); return }
       const token = ++generation.current
       try { const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory }); if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId) }
       catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : '工作空间未能读取') }
@@ -146,7 +150,7 @@ export function ConversationInput(props: Props) {
     </button>}
     <textarea ref={props.inputRef} aria-label="给果铃AI发消息" aria-describedby="assistant-composer-hint" aria-expanded={Boolean(trigger)} aria-controls={trigger ? menuId : undefined}
       aria-activedescendant={trigger && filtered[selected] ? `${menuId}-${selected}` : undefined} data-attachment-paste-target value={props.value} disabled={props.disabled} readOnly={props.readOnly}
-      placeholder="问果铃 AI，或 @ 引用项目文件…" title="按 / 选择操作，按 @ 引用文件与选区"
+      placeholder={props.placeholder ?? '问果铃 AI，或 @ 引用项目文件…'} title="按 / 选择操作，按 @ 引用文件与选区"
       onFocus={props.onFocus} onBlur={props.onBlur} onKeyDown={keyDown}
       onCompositionStart={() => { composing.current = true; setTrigger(null); props.onCompositionStart() }}
       onCompositionEnd={event => { composing.current = false; props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
@@ -174,13 +178,17 @@ export function ConversationInput(props: Props) {
       <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={() => { setTrigger(null); props.inputRef.current?.focus() }}>×</button></header>
       {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { const trail = directories.slice(0, -1); setActive(0); void loadDirectory(trail.at(-1)!.id, trail) }}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
       {loading && <p role="status">正在读取…</p>}
-      {error && <p role="alert">{error}<button type="button" onMouseDown={event => event.preventDefault()} onClick={() => void refresh(trigger.kind)}>重试</button></p>}
+      {error && <div onMouseDown={event => event.preventDefault()}>
+        <DismissibleError key={retry} message={error} onDismiss={() => props.inputRef.current?.focus()} />
+        <button type="button" onClick={() => { setRetry(value => value + 1); props.inputRef.current?.focus(); void refresh(trigger.kind) }}>重试</button>
+      </div>}
       <div id={menuId} role="listbox" aria-label={trigger.kind === '/' ? 'Skill与常用操作候选' : '文件与当前上下文候选'}>
         {filtered.map((choice, index) => <div key={choice.id}>{index === 0 || choice.group !== filtered[index - 1].group ? <small className="execution-assistant__command-group">{choice.group}</small> : null}
           <button type="button" role="option" id={`${menuId}-${index}`} title={[choice.label, choice.detail].filter(Boolean).join(' · ')} aria-selected={index === selected} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={choice.select}>
             <choice.icon size={16} /><span><strong>{choice.label}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
           </button></div>)}
-        {!loading && !filtered.length && <p>没有匹配项；可继续输入文字或按Esc关闭。</p>}
+        {!loading && !error && !filtered.length && <p>{trigger.kind === '@' && !props.workspaceDirectory && !choices.length
+          ? '打开文件或工作空间后，可在这里引用内容。' : '没有匹配项，可继续输入。'}</p>}
       </div>
       {trigger.kind === '@' && cursor && <button type="button" disabled={loading} onMouseDown={event => event.preventDefault()} onClick={() => void loadDirectory(directories.at(-1)!.id, directories, workspaceId, cursor)}>加载更多文件</button>}
       {warnings.length > 0 && trigger.kind === '/' && <details><summary>目录提示</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}

@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useState } from 'react'
 import { ArrowLeft, Check, RotateCw } from 'lucide-react'
 import type {
@@ -117,7 +118,7 @@ export function GlxExternalReview({ review, busy, stale, error, message, materia
     </div>
     <footer>
       <div className="glx-external-grow">
-        {error && <div role="alert">{error}</div>}
+        <DismissibleError message={error} />
         {stale ? <span role="alert">当前稿已变化，请重新核对后再选用。</span>
           : invalid ? <button onClick={() => { search(''); focus(false); select(invalid.id) }}>修改无效的副本路径</button>
           : <span>共 {items.length} 项 · 暂缓 {pending} 项{visible.length !== items.length && ' · 含未显示项'}</span>}

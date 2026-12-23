@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
@@ -327,7 +328,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     {jobs.map(job => <div key={job.id} aria-label={`附件准备：${job.name}`} style={{ border: '1px solid #cbd5e1', padding: 8, marginTop: 6 }}>
       <strong>{job.name}</strong> · {job.state === 'queued' ? '等待准备' : job.state === 'reading' ? '读取中' : job.state === 'preparing' ? '正在创建快照' : job.state === 'cancelled' ? '已取消，此项不会发送' : '失败，此项不会发送'}
       {(job.state === 'reading' || job.state === 'preparing') && <><progress aria-label={`${job.name}读取进度`} max={1} value={job.progress} />{job.progress !== undefined && <span>{Math.round(job.progress * 100)}%</span>}</>}
-      {job.error && <div role="alert">{job.error}</div>}
+      <DismissibleError message={job.error} />
       {['queued', 'reading', 'preparing'].includes(job.state) ? <button type="button" onClick={() => stopJob(job)}>取消处理</button> : <button type="button" disabled={disabled || pending.current.has(job.id)} onClick={() => { updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'queued', progress: undefined, error: undefined } : item)); pump() }}>重试</button>}
       <button type="button" onClick={() => stopJob(job, true)}>移除失败项</button>
     </div>)}
@@ -337,7 +338,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     <div className="attachment-composer__references">{ids.map(id => {
       const snapshot = snapshots[id]
       if (!snapshot) return <div key={id} aria-label={`附件 ${id}`}>
-        <span>{snapshotErrors[id] ?? '正在读取附件快照…'}</span>
+        {snapshotErrors[id] ? <DismissibleError message={snapshotErrors[id]} /> : <span>正在读取附件快照…</span>}
         <button type="button" disabled={busy || disabled} onClick={() => apply(current.current.filter(ref => ref.attachmentId !== id))}>移除附件</button>
       </div>
       const pending = snapshot.representations.some(rep => rep.kind === 'file')
@@ -392,7 +393,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     })}</div>
     {extracting && <div role="status">正在提取 {extracting.name}：{extracting.total ? `${extracting.loaded}/${extracting.total} 页已保留` : '读取首批页码…'}
       <button type="button" onClick={cancelExtraction}>取消后续提取</button></div>}
-    {error && <div role="alert">{error}</div>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
     {preview && <div role="dialog" aria-label={`附件预览：${preview.name}`} style={{ border: '1px solid #94a3b8', padding: 10, marginTop: 8 }}>
       <strong>{preview.name}</strong><button type="button" onClick={() => { if (previewURL.current) URL.revokeObjectURL(previewURL.current); previewURL.current = null; setPreview(null) }}>关闭预览</button>
       {preview.url && preview.mediaType?.startsWith('video/') ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />

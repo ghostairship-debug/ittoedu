@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ExecutionDesktopAPI } from '../../shared/workbench/executionDesktop'
 import type { ExecutionDelegationChildDetail, ExecutionDelegationChildIdentity, ExecutionDelegationChildView } from '../../shared/workbench/delegation'
@@ -164,9 +165,10 @@ function ChildDetail({ api, identity, delegation, view, pendingSubmissions, draf
     catch (failure) { setError(failure instanceof Error ? failure.message : '候选内容暂不可读取，请重试。') }
     finally { setArtifactBusy(false) }
   }
+  const retryDetails = () => { setError(''); setLoading(true); refreshRef.current() }
   if (!current) return <section className="execution-delegation__detail" aria-label="子任务详情" aria-busy={loading}>
     <header><strong>子任务详情</strong><button type="button" onClick={onClose}>关闭子任务</button></header>
-    {error ? <p role="alert">{error} <button type="button" onClick={() => refreshRef.current()}>重读详情</button></p> : <p>正在读取子任务…</p>}
+    {error ? <><DismissibleError message={error} /><button type="button" onClick={retryDetails}>重读详情</button></> : <p>正在读取子任务…</p>}
   </section>
   return <section className="execution-delegation__detail" aria-label="子任务详情" aria-busy={loading}>
     <header><strong>{readableExecutionData(current.goal)}</strong><button type="button" onClick={onClose}>关闭子任务</button></header>
@@ -175,7 +177,7 @@ function ChildDetail({ api, identity, delegation, view, pendingSubmissions, draf
       {region && <><dt>区域</dt><dd>宽 {region.width} × 高 {region.height} · 位置 {region.transform[4]}, {region.transform[5]}</dd></>}</dl>}
     {current.reason && <p className="execution-delegation__note">{readableExecutionData(current.reason)}</p>}
     {loading && <p>正在读取子任务…</p>}
-    {error && <p role="alert">{readableExecutionData(error)} <button type="button" onClick={() => refreshRef.current()}>重读详情</button></p>}
+    {error && <><DismissibleError message={readableExecutionData(error)} /><button type="button" onClick={retryDetails}>重读详情</button></>}
     {detail?.run?.steering?.length ? <details className="execution-delegation__messages"><summary>补充与协作消息（{detail.run.steering.length}）</summary>
       {detail.run.steering.map(message => <article key={message.submissionId}><strong>{message.senderRunId ? '协作消息' : '你的补充'}</strong><p>{readableExecutionData(message.text)}</p></article>)}</details> : null}
     {detail && !stopOnly && <div className="execution-assistant__history execution-delegation__timeline"><ExecutionTimeline projection={detail.projection} readBlob={readBlob} delegation={delegation} /></div>}
@@ -254,7 +256,7 @@ export function ExecutionDelegationCard({ delegation, conversationId, item }: {
     </button>
     {!!published?.length && <div className="execution-timeline__group-files">{published.map(file => <button type="button" key={file.operationId} title={file.path}
       onClick={() => dispatchRevealInExplorer({ path: file.path, kind: 'file', open: true })}>打开已保存文件：{readableExecutionData(file.name)}</button>)}</div>}
-    {expanded && !jobId && (oldJob === null ? <p role="alert">原子任务回执暂不可读取。</p> : <p>正在读取子任务…</p>)}
+    {expanded && !jobId && (oldJob === null ? <DismissibleError message="原子任务回执暂不可读取。" /> : <p>正在读取子任务…</p>)}
     {expanded && jobId && <ChildDetail key={jobId} api={api} delegation={delegation}
       identity={{ workspaceId, conversationId: ownerConversationId, parentRunId: current?.parentRunId ?? item.runId, jobId }} view={current}
       pendingSubmissions={pendingSubmissions} draft={drafts[key] ?? ''} busy={busyChildren.has(key)}

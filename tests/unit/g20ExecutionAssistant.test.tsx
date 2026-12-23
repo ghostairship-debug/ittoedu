@@ -7,6 +7,7 @@ import { createRef } from 'react'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
 import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
+import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
 import { WorkbenchSessionPortalProvider } from '../../src/renderer/workbench/WorkbenchSessionPortal'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
@@ -196,6 +197,31 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done })
   return { promise, resolve }
 }
+it('keeps the home draft and its materials menu available without exposing workflow or document capture in chat', async () => {
+  const { api } = executionFixture([conversation('a', '首页', '保留这份草稿')])
+  const capture = vi.fn(), select = vi.fn(async () => [])
+  vi.stubGlobal('desktopAPI', { captureAuthoringObservation: capture, attachments: { select } })
+  const surface = { mode: 'home', hasDocument: false, section: null, composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+      captureDocuments={async () => []} prepareSend={async () => true} />
+  </WorkbenchSurfaceContext.Provider>)
+  const draft = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(draft).toHaveValue('保留这份草稿'))
+  expect(screen.queryByLabelText('打开工作流画布')).toBeNull()
+  expect(screen.queryByRole('button', { name: '选区' })).toBeNull()
+  draft.focus()
+  fireEvent.keyDown(draft, { key: 'x', ctrlKey: true, shiftKey: true })
+  fireEvent.click(screen.getByRole('button', { name: '添加参考资料' }))
+  const menu = within(await screen.findByRole('menu', { name: '添加内容' }))
+  expect(menu.queryByRole('menuitem', { name: /框选|选区/ })).toBeNull()
+  fireEvent.click(menu.getByRole('menuitem', { name: '添加附件（图片或文档）' }))
+  await waitFor(() => expect(select).toHaveBeenCalledOnce())
+  expect(capture).not.toHaveBeenCalled()
+  expect(draft).toHaveValue('保留这份草稿')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('releases the actual timeline consumer when the mounted Assistant closes', async () => {
   const { api } = executionFixture([conversation('a', '原会话')])
   api.releaseTimeline = vi.fn(async () => {})
@@ -755,7 +781,9 @@ it('retains a numbered image on an ACP switch and sends it only after returning 
   await screen.findByRole('button', { name: '固定引用 ①' })
   const identity = { workspaceId: 'workspace', conversationId: 'a' }
   await act(async () => publish({ ...identity, snapshot: nativeSnapshot() }))
-  await screen.findByText('已保留选区，请切回可收图的助手发送。')
+  const warning = await screen.findByText('当前助手不能接收截图。请切换助手，或移除截图后发送。')
+  fireEvent.click(within(warning.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: '关闭提示' }))
+  expect(warning).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   expect(api.send).not.toHaveBeenCalled()
   expect(state.get('a')!.inputAttachments).toEqual(record.inputAttachments)

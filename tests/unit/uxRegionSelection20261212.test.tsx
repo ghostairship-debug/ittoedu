@@ -1,13 +1,17 @@
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { createCanvas } from '@napi-rs/canvas'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RegionPicker, VisualRegionButton, regionCapability, type RegionCapture } from '../../src/renderer/workbench/regions/VisualRegionButton'
 import * as geometry from '../../src/renderer/workbench/regions/regionGeometry'
 import * as frameSource from '../../src/renderer/workbench/regions/captureRegionFrame'
+import { RegionDraft } from '../../src/renderer/workbench/attachments/RegionDraft'
+import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
 })
@@ -46,7 +50,7 @@ it('fits both actions at the edge of a narrow image and keeps redo when the eras
       media: { kind: 'image', page: 0, current: () => true, autoSave: false, apply: vi.fn() } }],
   }
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(210)
-  const ui = render(<RegionPicker frame={frame} close={vi.fn()} disabled={false} allowMediaEdit onPin={vi.fn()} />)
+  const ui = render(<RegionPicker frame={frame} close={vi.fn()} disabled={false} allowMediaEdit onCapture={vi.fn()} />)
   const svg = ui.getByLabelText('在画面上拖动选择区域')
   svg.setPointerCapture = vi.fn()
   svg.getBoundingClientRect = () => new DOMRect(0, 0, 240, 200)
@@ -55,7 +59,7 @@ it('fits both actions at the edge of a narrow image and keeps redo when the eras
     fireEvent.pointerUp(svg, { pointerId: 1, button: 0, clientX: 240, clientY: 120 })
   }
   draw()
-  const bar = ui.getByText('固定引用').parentElement!
+  const bar = ui.getByText('引用截图').parentElement!
   expect(bar).toContainElement(ui.getByText('AI 修改选区'))
   expect(parseFloat(bar.style.left) + bar.offsetWidth).toBe(236)
   fireEvent.click(ui.getByLabelText('擦除'))
@@ -83,15 +87,15 @@ it('clears erased pixels from the actual sampling mask, supports repaint and an 
   expect(geometry.paintedBounds(ink, { width: 80, height: 80 })).toBeUndefined()
 })
 
-it('reserves a stable draft id before PNG encoding, pins and continues, then cancels only the new region', async () => {
-  const requests: RegionCapture[] = [], pin = vi.fn(), remove = vi.fn(), close = vi.fn()
+it('collects one confirmed picture per selection, then cancels only the unfinished region', async () => {
+  const requests: RegionCapture[] = [], close = vi.fn(), finish = vi.fn()
   const crop = vi.spyOn(geometry, 'cropRegion').mockImplementation(async (_, __, ___, box) => ({
     bytes: new Uint8Array([42]), mask: { crop: box, rgba: new Uint8ClampedArray(box.width * box.height * 4) },
   }))
   const frame = { image: new Image(), bounds: { x: 40, y: 60, width: 720, height: 300 }, capturedAt: 1, anchors: [],
     location: { file: 'sample', documentId: 'sample', surfaceId: 'a', revision: 1 } }
   const ui = render(<RegionPicker frame={frame} close={close} disabled={false}
-    onCapture={request => requests.push(request)} onPin={pin} onRemove={remove} />)
+    onCapture={request => requests.push(request)} onFinish={finish} />)
   expect(ui.getByRole('dialog')).toHaveStyle({ left: '40px', top: '60px', width: '720px', height: '300px' })
   const svg = ui.getByLabelText('在画面上拖动选择区域')
   svg.setPointerCapture = vi.fn()
@@ -102,33 +106,35 @@ it('reserves a stable draft id before PNG encoding, pins and continues, then can
     fireEvent.pointerUp(svg, { ...pen, clientX: 60 + x, clientY: 98 })
   }
   draw(10)
+  draw(100)
+  expect(requests).toHaveLength(0)
+  fireEvent.click(ui.getByRole('button', { name: '引用并继续' }))
   expect(requests).toHaveLength(1)
   expect(crop).not.toHaveBeenCalled()
-  draw(100)
-  expect(requests[0].id).toBe(requests[1].id)
-  fireEvent.click(ui.getByRole('button', { name: '固定引用' }))
-  expect(pin).toHaveBeenCalledWith(requests[0].id)
+  expect(close).not.toHaveBeenCalled()
+  expect(finish).not.toHaveBeenCalled()
   draw(200)
-  expect(requests[2].id).not.toBe(requests[0].id)
+  fireEvent.click(ui.getByRole('button', { name: '引用并继续' }))
+  expect(requests[1].id).not.toBe(requests[0].id)
+  draw(230)
   fireEvent.pointerDown(svg, { ...pen, clientX: 300, clientY: 80 })
   fireEvent.keyDown(window, { key: 'Escape' })
   expect(close).not.toHaveBeenCalled()
   fireEvent.keyDown(window, { key: 'Escape' })
   expect(close).toHaveBeenCalledOnce()
-  expect(remove).toHaveBeenCalledOnce()
-  expect(remove).toHaveBeenCalledWith(requests[2].id)
+  expect(finish).toHaveBeenCalledOnce()
   const results = await Promise.all(requests.map(request => request.result))
-  expect(results.map(item => item.region.crop.width)).toEqual([20, 110, 20])
+  expect(results.map(item => item.region.crop.width)).toEqual([110, 20])
 })
 
 it('keeps the preview focus on shortcut capture and explains non-visual capabilities before drawing', async () => {
   expect(regionCapability({ canCapture: true }).delivery).toBe('unavailable')
   expect(regionCapability({ canCapture: true, canLocate: true }).delivery).toBe('location')
-  expect(regionCapability({ canCapture: true, canReceiveImage: true, imageUnverified: true }).message).toContain('收图能力待确认')
+  expect(regionCapability({ canCapture: true, canReceiveImage: true })).toMatchObject({ delivery: 'image', message: '将截图和位置加入输入框' })
   const release = vi.fn()
   const snapshot = vi.spyOn(frameSource, 'captureRegionFrame').mockResolvedValue({
     image: new Image(), bounds: { x: 22, y: 55, width: 440, height: 300 }, anchors: [], capturedAt: 5,
-    location: { documentId: 'test' }, release, sameView: () => true,
+    location: { documentId: 'test', surfaceId: 'p1' }, release, sameView: () => true,
   })
   const ui = render(<><input aria-label="仍有焦点"/>
     <VisualRegionButton documents={[]} shortcut disabled={false} canCapture canLocate canReceiveImage={false} report={vi.fn()}/></>)
@@ -139,6 +145,72 @@ it('keeps the preview focus on shortcut capture and explains non-visual capabili
   await ui.findByRole('dialog')
   expect(input).toHaveFocus()
   expect(snapshot).toHaveBeenCalledOnce()
+  const stage = ui.getByLabelText('在画面上拖动选择区域')
+  stage.setPointerCapture = vi.fn()
+  stage.getBoundingClientRect = () => new DOMRect(22, 55, 440, 300)
+  fireEvent.pointerDown(stage, { pointerId: 1, button: 0, clientX: 40, clientY: 80 })
+  fireEvent.pointerUp(stage, { pointerId: 1, button: 0, clientX: 40, clientY: 80 })
+  expect(ui.queryByRole('alert')).toBeNull()
+  fireEvent.pointerDown(stage, { pointerId: 1, button: 0, clientX: 40, clientY: 80 })
+  fireEvent.pointerUp(stage, { pointerId: 1, button: 0, clientX: 240, clientY: 140 })
+  expect(ui.getByRole('button', { name: '引用位置' })).toBeVisible()
+  expect(ui.queryByRole('button', { name: '引用截图' })).toBeNull()
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('returns to the composer on one click, keeps the previous picture on a cancelled retake and hides only capture when no file is open', async () => {
+  const receive = vi.fn(async () => ({ id: 'png', representations: [{ id: 'original', kind: 'image' }] }))
+  const readThumbnail = vi.fn(async () => ({ bytes: new Uint8Array([42]), mediaType: 'image/png' }))
+  vi.stubGlobal('desktopAPI', { captureAuthoringObservation: vi.fn(), attachments: { receive, readThumbnail } })
+  const report = vi.fn(), release = vi.fn(), focusInput = vi.fn()
+  const capture = vi.spyOn(frameSource, 'captureRegionFrame').mockResolvedValue({
+    image: new Image(), bounds: { x: 20, y: 60, width: 560, height: 240 }, anchors: [], capturedAt: 5,
+    location: { documentId: 'test', surfaceId: 'p1', revision: 1 }, release, sameView: () => true,
+  })
+  vi.spyOn(geometry, 'cropRegion').mockImplementation(async (_, __, ___, box) => ({
+    bytes: new Uint8Array([42]), mask: { crop: box, rgba: new Uint8ClampedArray(box.width * box.height * 4) },
+  }))
+  function Composer({ open }: { open: boolean }) {
+    const input = useRef<HTMLTextAreaElement>(null)
+    const [attachments, setAttachments] = useState<InputAttachmentReference[]>([])
+    return <>
+      <RegionDraft label="输入" owner="test" text="原草稿" shortcut documents={[]} canCapture={open} canReceiveImage
+        inputRef={input} attachments={attachments} onChange={setAttachments} report={report} onInsert={vi.fn()}
+        onFocusInput={() => { input.current?.focus(); focusInput() }} />
+      <textarea ref={input} defaultValue="原草稿" />
+    </>
+  }
+  const ui = render(<Composer open />)
+  const input = ui.getByRole('textbox')
+  async function draw() {
+    const stage = await ui.findByLabelText('在画面上拖动选择区域')
+    stage.setPointerCapture = vi.fn()
+    stage.getBoundingClientRect = () => new DOMRect(20, 60, 560, 240)
+    fireEvent.pointerDown(stage, { pointerId: 1, button: 0, clientX: 40, clientY: 80 })
+    fireEvent.pointerUp(stage, { pointerId: 1, button: 0, clientX: 140, clientY: 130 })
+  }
+  fireEvent.click(ui.getByRole('button', { name: '选区' }))
+  await draw()
+  fireEvent.click(ui.getByRole('button', { name: '引用截图' }))
+  expect(ui.queryByRole('dialog')).toBeNull()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('原草稿')
+  expect(ui.getByText('正在生成截图…')).toBeVisible()
+  expect(release).not.toHaveBeenCalled()
+  expect(focusInput).toHaveBeenCalledOnce()
+  await waitFor(() => expect(readThumbnail).toHaveBeenCalledOnce())
+  expect(release).toHaveBeenCalledOnce()
+  expect(focusInput).toHaveBeenCalledOnce()
+  fireEvent.click(ui.getByRole('button', { name: '更新截图 ①' }))
+  await draw()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(receive).toHaveBeenCalledOnce()
+  ui.rerender(<Composer open={false} />)
+  expect(ui.queryByRole('button', { name: '选区' })).toBeNull()
+  expect(ui.queryByRole('button', { name: '更新截图 ①' })).toBeNull()
+  expect(ui.getByRole('button', { name: '移除选区 ①' })).toBeVisible()
+  fireEvent.keyDown(input, { code: 'KeyX', key: 'X', ctrlKey: true, shiftKey: true })
+  expect(capture).toHaveBeenCalledTimes(2)
+  expect(report).not.toHaveBeenCalled()
 })

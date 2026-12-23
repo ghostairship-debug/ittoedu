@@ -74,9 +74,8 @@ async function contentImports({ prepared, cancelPick }: { prepared?: Promise<voi
   const port: RecoverableDocumentFilePort = { documents, openDocument: vi.fn(), watchDocument: () => () => {}, saveDocument: vi.fn() }
   render(<LessonWorkspaceShell lessonOperation={operation} documentPort={port} />)
   const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
-  fireEvent.click(home.getByRole('button', { name: '导入原件与资料' }))
-  fireEvent.click(home.getByRole('button', { name: '从原件创建工程' }))
-  if (cancelPick) await waitFor(() => expect(home.getByRole('button', { name: '从原件创建工程' })).toBeEnabled())
+  fireEvent.click(home.getByRole('button', { name: '用已有文件新建果铃工程' }))
+  if (cancelPick) await waitFor(() => expect(home.getByRole('button', { name: '用已有文件新建果铃工程' })).toBeEnabled())
   else {
     await waitFor(() => expect(glx).toHaveBeenCalledWith({ type: 'import', source: { path: pathToDeck } }))
     await act(async () => { await importDeck.mock.results[0].value })
@@ -176,7 +175,8 @@ it('places the unsaved Markdown draft from the tree and locates an existing GLX 
       source: { documentId: source.documentId, epoch: source.epoch }, pageId: first.pageId }))
     const selected = (id: string) => document.querySelector('[data-block-id="' + id + '"]')?.getAttribute('data-selected')
     await waitFor(() => expect(selected(added.id)).toBe('true'))
-    fireEvent.contextMenu(screen.getByRole('button', { name: '示范.glx' }))
+    const explorer = within(screen.getByRole('navigation', { name: '工作空间导航' }))
+    fireEvent.contextMenu(explorer.getByRole('button', { name: '示范.glx' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '文件关联' }))
     const details = await screen.findByText(/第一课\.pptx/, { selector: '.workspace-links__internal summary' })
     fireEvent.click(details)

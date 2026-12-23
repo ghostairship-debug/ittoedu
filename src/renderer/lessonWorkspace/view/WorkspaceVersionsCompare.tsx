@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
@@ -91,7 +92,7 @@ export function WorkspaceVersionsCompare({ workspaceId, files, versions, active,
     </div>
     {disk && <p>按这个版本的文件清单比较同一路径。未保存的修改不参与对比。</p>}
     {stale && <p role="status">相关文件可能已变化，请刷新对比。</p>}
-    {error ? <p role="alert">{error}</p> : disk && !current ? <p role="status">正在读取磁盘稿…</p> : <>
+    {error ? <DismissibleError message={error} /> : disk && !current ? <p role="status">正在读取磁盘稿…</p> : <>
     <h3>{stale && '上次对比时，'}{oneSided
       ? '内容变化 ' + (differences.length - oneSided) + ' 个 · 仅一版收录 ' + oneSided + ' 个'
       : (differences.length - unavailable.size) + ' 个文件有差异'} · {paths.size - differences.length} 个相同{unavailable.size > 0 && ' · ' + unavailable.size + ' 个无法读取'}</h3>

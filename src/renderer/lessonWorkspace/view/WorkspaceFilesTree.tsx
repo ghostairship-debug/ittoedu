@@ -1,4 +1,5 @@
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
+import { DismissibleError } from '../../ui/DismissibleError'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { canImportGlx } from '../../../shared/workbench/glxDesktop'
 import { createPortal } from 'react-dom'
@@ -420,8 +421,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       setResults(result)
       const choices = result.items.filter(item => item.error?.code === 'resource-choice-required').map(item => item.sourceEntryId).filter((id): id is string => !!id)
       if (choices.length && (request.type === 'copy' || request.type === 'move')) { setRetry({ ...request, sourceEntryIds: choices }); setDialog(request.type) }
-      if (result.status === 'success') setNotice('文件操作已完成')
-      else setNotice(result.status === 'partial' ? '部分文件已完成，请查看逐项结果' : result.status === 'cancelled' ? '操作已取消，原文件保留' : '文件操作未完成')
+      setNotice(result.status === 'success' ? '文件操作已完成' : result.status === 'cancelled' ? '操作已取消，原文件保留' : '')
       const successes = new Set(result.items.filter(item => item.status === 'success').map(item => item.sourceEntryId))
       if ((request.type === 'move' || request.type === 'trash') && successes.size) {
         // A watcher can populate the destination before refreshing the source.
@@ -533,7 +533,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     } : undefined,
     links: single?.kind === 'file' && /\.(xlsx|docx|pptx|glx|design\.json|html?|css|m?js|json|png|jpe?g|webp|gif|svg|woff2?|mp4|mp3)$/i.test(single.name)
       ? () => setPanel({ kind: 'links', entry: single }) : undefined,
-    importGlx: onImportGlx && menu && (!menu.sourceEntryId || (single && capability && canImportGlx(single.name))) ? () => {
+    importGlx: onImportGlx && menu && (!menu.sourceEntryId || (single && capability && (canImportGlx(single.name) || /\.ppt$/i.test(single.name)))) ? () => {
       setMenu(undefined)
       if (!menu.sourceEntryId) onImportGlx()
       else if (single) void open(single, file => onImportGlx(file.path)).catch(reason => setError(message(reason)))
@@ -577,8 +577,11 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   )
   const feedback = <>
     {notice && <p role="status">{busy ? '正在处理文件…' : notice}</p>}{busy && !notice && <p role="status">正在处理文件…</p>}
-    {error && <p role="alert">{error}</p>}
-    {results && results.status !== 'success' && <ul className="workspace-file-results" aria-label="文件操作结果">{results.items.map((item, index) => <li key={index} data-status={item.status}>{item.sourcePath?.split(/[\\/]/).pop() ?? item.targetPath?.split(/[\\/]/).pop() ?? '文件'}：{item.status === 'success' ? '已完成' : item.error?.message ?? (item.status === 'cancelled' ? '已取消' : '未完成')}</li>)}</ul>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
+    {results && results.status !== 'success' && results.status !== 'cancelled' && <DismissibleError
+      message={results.status === 'partial' ? '部分文件已完成，请查看逐项结果' : '文件操作未完成'} dismissLabel="关闭文件操作结果">
+      <ul className="workspace-file-results" aria-label="文件操作结果">{results.items.map((item, index) => <li key={index} data-status={item.status}>{item.sourcePath?.split(/[\\/]/).pop() ?? item.targetPath?.split(/[\\/]/).pop() ?? '文件'}：{item.status === 'success' ? '已完成' : item.error?.message ?? (item.status === 'cancelled' ? '已取消' : '未完成')}</li>)}</ul>
+    </DismissibleError>}
   </>
   return <div className="workspace-files-tree" aria-busy={busy}>
     {toolsHost ? createPortal(<>

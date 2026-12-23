@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useRef, useState } from 'react'
 import { CalendarClock, Pause, Play, Trash2 } from 'lucide-react'
 import type { ExecutionDesktopAPI } from '../../../shared/workbench/executionDesktop'
@@ -197,7 +198,7 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
         <button type="button" className="studio-schedule__create" disabled={busy || !route || !text.trim() || !time || !confirmed}
           onClick={() => void create()}>启用计划</button>
       </div>
-      {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
+      {error ? <DismissibleError message={error} /> : status && <p role="status">{status}</p>}
     </div>
     <div className="studio-schedule__list">
       <h3>当前工作区 · {tasks.length}</h3>

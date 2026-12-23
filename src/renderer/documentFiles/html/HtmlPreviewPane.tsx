@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
@@ -992,13 +993,16 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       <summary>{detached.length} 处手改暂时无法核实来源，展开查看保留的文字</summary>
       {detached.map((text, i) => <p key={i}>{text || '（空文字）'}</p>)}
     </details>}
-    {issue && <p role="alert" className="html-preview-pane__notice">{issue}</p>}
-    {(modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
-      {modeIssue ?? '正在连接预览…'}
+    <DismissibleError className="html-preview-pane__notice" message={issue} onDismiss={() => setIssue(null)} />
+    {modeIssue ? <DismissibleError className="html-preview-pane__notice" message={modeIssue}>
+      <button type="button" onClick={refreshPreservingView}>重新连接预览</button>
+    </DismissibleError> : !frameReady && <p role="status" className="html-preview-pane__notice">
+      正在连接预览…
       <button type="button" onClick={refreshPreservingView}>重新连接预览</button>
     </p>}
-    {reloadIssue && <p role="alert" className="html-preview-pane__notice">{reloadIssue}
-      <button type="button" onClick={refreshPreservingView}>重试预览</button></p>}
+    <DismissibleError className="html-preview-pane__notice" message={reloadIssue}>
+      <button type="button" onClick={refreshPreservingView}>重试预览</button>
+    </DismissibleError>
     {entryUpdate && frameReady && <p role="status" className="html-preview-pane__notice">
       {entryUpdate === 'styles' ? '入口样式已修改。点“更新样式”可保留当前交互。'
         : '入口已修改，预览仍在运行上一版。点“刷新当前稿”载入新版本，页面输入和选择会重置。'}

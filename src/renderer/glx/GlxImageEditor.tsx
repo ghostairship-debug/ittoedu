@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { blockOnPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
@@ -150,7 +151,7 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
           }} /></label>
         {canDraw && <button type="button" onClick={() => setImageTools(false)}>编辑图形</button>}
         {typeof file === 'string' && <button type="button" onClick={onSource}>编辑 SVG 源码</button>}
-        {issue && <p role="alert">{issue}</p>}
+        <DismissibleError message={issue} onDismiss={() => setIssue('')} />
       </ImageEditControls>
     </fieldset>
   </ImageEditPanel>

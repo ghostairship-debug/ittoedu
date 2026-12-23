@@ -233,7 +233,7 @@ test('M07-T02 native Windows IME Enter, multiline, @ reference and one HTTP send
     selectedCandidate = committed
     expect(requests).toHaveLength(0)
 
-    await page.getByRole('button', { name: '添加', exact: true }).click(); await page.getByRole('menuitem', { name: '引用工作空间文件', exact: true }).click()
+    await page.getByRole('button', { name: '添加参考资料', exact: true }).click(); await page.getByRole('menuitem', { name: '引用工作空间文件', exact: true }).click()
     const referenceDialog = page.getByRole('listbox', { name: '文件与当前上下文候选' })
     await expect(referenceDialog).toBeVisible()
     const reference = referenceDialog.getByRole('option', { name: /^参考资料\.md/ })

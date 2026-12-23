@@ -96,8 +96,7 @@ test('拖动按钮子图形后文字与命中区域一起移动，撤销、重�
       await app.evaluate(({ dialog }, file) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
       }, filename)
-      await page.getByRole('button', { name: '打开作品', exact: true }).click()
-      await page.getByRole('button', { name: '选择本地文件', exact: true }).click()
+      await page.getByRole('button', { name: '打开文件', exact: true }).click()
       await expect(page.locator('.glx-actions:visible')).toHaveCount(1)
       await expect(surface(page).contentFrame().locator('#marker')).toBeVisible()
       return { app, page }

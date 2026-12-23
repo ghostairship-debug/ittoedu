@@ -1,0 +1,13 @@
+.dismissible-error {
+  display: flex; gap: 8px; align-items: flex-start; min-width: 0;
+  color: var(--danger); background: var(--danger-soft); padding: 7px 10px; border-radius: var(--radius-sm);
+  font-size: 13px; line-height: 1.55;
+}
+.dismissible-error__body { flex: 1; min-width: 0; align-self: center; overflow-wrap: anywhere; }
+.dismissible-error__body details { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.dismissible-error__body summary { cursor: pointer; }
+.dismissible-error button.dismissible-error__close {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 24px;
+  flex: none; padding: 3px; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer;
+}
+.dismissible-error button.dismissible-error__close:hover { background: var(--panel-bg); }

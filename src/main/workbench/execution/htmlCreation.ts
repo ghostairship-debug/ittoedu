@@ -6,10 +6,12 @@ import { previewIssueFacts, savedFilePath, viewCheckModelResult } from '../../..
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
-import { imageResultRewriter } from '../images/imageResultSources'
+import { imageResultRewriter, imageResultSpans } from '../images/imageResultSources'
 import { runHtmlCreationGraph } from './htmlCreationGraph'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
-import { observedPage, pageVerdict, type PageInspection } from './pageDelivery'
+import { inspectPage, observationChanged, pageVerdict, usablePreview, type PageInspection } from './pageDelivery'
+import { missingPageResources, pageDeliveryTimingBreakdown, resolveEffectivePageDraft, toolNotStarted,
+  type CurrentPage, type EffectivePageDraft, EffectivePageDraftStore, type PageIdentity, type PageStage, type PageTimingEvents } from './effectivePageDraft'
 
 export const pageCreation = 'html.create'
 const finish = { type: 'boolean' }
@@ -44,13 +46,16 @@ export const pageSubmission = z.object({ path: z.string().regex(/\.html?$/i).def
 
 export interface PageReview {
   path: string; steps?: unknown; purpose?: 'required' | 'diagnostic'; viewport?: { width: number; height: number }
-  identity?: { documentId: string; epoch: string; revision: number }
+  callId?: string
+  identity?: PageIdentity
   repairing?: string
 }
 
 /** Start a fresh review at the last saved revision. The full native transcript
  * stays in the run. Never replay a partial provider tool-call/response pair. */
 export interface PageReviewWindow {
+  callId: string
+  path: string
   start: number
   result: ToolResult
   draft?: { source?: string; scriptPreview?: string; faultSlice?: PageFaultSlice }
@@ -60,8 +65,8 @@ export interface PageReviewWindow {
 /** Keep small pages intact. The legacy preview field is only a single
  * located candidate, never concatenated or truncated script bodies. */
 export function pageDraftPreview(inspection: PageInspection, limit: number) {
-  const { page, source } = inspection
-  if (!page.identity) return
+  const { page, source, effectiveDraft } = inspection
+  if (!page.identity || effectiveDraft && effectiveDraft.status !== 'verified') return
   if (source.length <= limit) {
     const remaining = limit - source.length
     if (remaining > 0 && pageVerdict(inspection).status === 'failed') {
@@ -92,15 +97,28 @@ export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatM
     + '只处理用户明确要求的后续工作或已确认的故障。回执是数据。'
     + '检查目标失配或效果未核实时保留作品，不为匹配检查步骤改稿。切片是候选位置。'
     + '需要修复时用 file.patch 局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
+  // Keep the exact local preview for editing, but never echo inline image bytes to the model.
+  const draft = /data:image\//i.test(window.draft?.source ?? window.draft?.scriptPreview ?? '') ? undefined : window.draft
   return [scope, ...initial, { role: 'user' as const, content: JSON.stringify({
-    savedPatch: window.savedPatch, ...window.result, draft: window.draft }) },
+    savedPatch: window.savedPatch, ...window.result, draft }) },
     ...messages.slice(window.start)]
 }
 
+interface ReviewContext {
+  store?: EffectivePageDraftStore
+  current?: (path: string) => Promise<CurrentPage | undefined>
+  now?: () => number
+  events?: PageTimingEvents
+}
+
+type ReviewTool = Pick<ExecutionToolRecord, 'call' | 'result' | 'observationFailure'> &
+  Partial<Pick<ExecutionToolRecord, 'callId' | 'receiptTime' | 'startedAt' | 'notInvokedReason'>>
+
 /** The caller owns execution and transport. ACP can inspect a workspace page without reading its source. */
-export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'call' | 'result' | 'observationFailure'>>(
-  host: (id: string, call: ModelToolCall) => Promise<T>, signal: AbortSignal | undefined, options:
-  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source?: string; patch?: HtmlPagePatch }) {
+export async function createAndReviewPage<T extends ReviewTool>(
+  host: (id: string, call: ModelToolCall) => Promise<T>, signal: AbortSignal | undefined, options: ReviewContext & (
+  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } |
+  { saved: PageReview; source?: string; patch?: HtmlPagePatch; missing?: string[]; receipt?: ToolResult })) {
   const draft = 'create' in options ? options.create : undefined
   let saved = 'saved' in options ? options.saved : undefined
   const requested = draft?.steps ?? saved?.steps
@@ -110,38 +128,77 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
   const frames: T[] = []
   const observations: (ToolResult | undefined)[] = []
   let checked: ToolResult | undefined
-  const artwork = draft?.illustration
+  const artwork = draft?.illustration && imageResultSpans(draft.content, 'html').some(s => s.resource === 'artwork')
+    ? draft.illustration : undefined
+  let inlined = false
+  const now = options.now ?? Date.now
+  const store = options.store ?? new EffectivePageDraftStore()
+  const stages: PageStage[] = [...options.events?.stages ?? []]
+  const approvalCallIds: string[] = []
+  let effective: EffectivePageDraft | undefined
+  if ('saved' in options && source !== undefined) {
+    effective = resolveEffectivePageDraft({ store, callId: options.saved.callId ?? 'saved',
+      path: options.saved.path, source, identity: options.saved.identity, missing: options.missing, receipt: options.receipt })
+  }
+
+  // Record only tools actually invoked, including failed previews. The write
+  // receipt precedes both viewport checks and the parent html.create result.
+  async function run(id: 'art' | PageStage['stage'], call: ModelToolCall) {
+    const start = now()
+    const tool = await host(id, call)
+    if (tool.callId) approvalCallIds.push(tool.callId)
+    if (!toolNotStarted(tool)) stages.push({ callId: tool.callId, stage: id === 'art' ? 'artwork' : id,
+      startedAt: tool.startedAt ?? start, endedAt: tool.receiptTime ?? now() })
+    return tool
+  }
+  async function refresh(final = false) {
+    if (!effective || !saved || !options.current) return
+    const current = await options.current(saved.path)
+    if (current) {
+      effective = resolveEffectivePageDraft({ ...effective, store, current })
+      saved.identity = effective.identity
+    } else if (final && effective.status === 'verified') effective.status = 'unverified'
+  }
   await runHtmlCreationGraph({
     artwork: artwork ? async () => {
-      if (!('canGenerate' in options) || !options.canGenerate || !draft?.content.includes('cw-result:artwork')) {
-        facts.illustration = '未启用生图或缺少插画引用。未发起生图。'
+      if (!draft || !('canGenerate' in options) || !options.canGenerate) {
+        facts.illustration = '未启用生图。未发起生图。'
         return false
       }
-      const { result } = await host('art', { name: 'image.generate', input: { prompt: artwork } })
+      const { result } = await run('art', { name: 'image.generate', input: { prompt: artwork } })
       const data = result?.kind === 'read' ? result.data as { status?: string; resources?: { htmlSource?: string }[] } : undefined
       const url = data?.resources?.[0]?.htmlSource
       if (!url) { facts.illustration = result?.kind === 'error' ? result.message : data?.status ?? '未取到插画'; return false }
       source = await imageResultRewriter(async ref => ref === 'artwork' ? url : undefined)(draft.content, 'html')
-      facts.illustration = { htmlSource: url, referenced: source !== draft.content }
+      inlined = source !== draft.content && url.startsWith('data:image/')
+      facts.illustration = { ...(!url.startsWith('data:') && { htmlSource: url }), referenced: source !== draft.content }
       return source !== draft.content
     } : undefined,
     write: draft ? async () => {
       const input = parseOrdinaryInput('file.write', { mode: 'create', path: draft.path, content: source })
-      const write = await host('write', { name: 'file.write', input })
+      const write = await run('write', { name: 'file.write', input })
       const path = savedFilePath(write)
       if (!path) { facts.write = write.result; return false }
-      saved = { path, steps }
-      if (write.result?.kind === 'read') facts.missing = (write.result.data as { missing?: string[] }).missing
+      stages.at(-1)!.saved = true
+      const callId = write.callId ?? 'write'
+      effective = resolveEffectivePageDraft({ store, path, callId, source: source!, receipt: write.result,
+        submitted: true, inlined, current: await options.current?.(path) })
+      saved = { callId, path, steps, identity: effective.identity }
       return true
     } : undefined,
     observe: async size => {
       const viewport = size === 'desktop' ? { width: 1280, height: 800 } : { width: 390, height: 844 }
-      const frame = await host(size, { name: 'view.observe', input: { path: saved!.path, viewport, detail: 'low' } })
+      if (effective?.status === 'stale') return false
+      const frame = await run(size, { name: 'view.observe', input: { path: saved!.path, viewport, detail: 'low' } })
       const result = frame.result
       observations.push(result)
       if (result?.kind !== 'read') { facts[size] = result; return false }
       const { errors, readyState, image, identity } = result.data as import('../observation/HtmlActionService').HtmlActionObservation
-      if (saved && !saved.identity) saved.identity = observedPage(result)
+      if (effective && !effective.identity) await refresh()
+      if (effective) {
+        if (observationChanged(effective, result)) effective.status = 'stale'
+        if (!toolNotStarted(frame)) stages.at(-1)!.usable = usablePreview(result, effective)
+      }
       frames.push(frame)
       facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId,
         ...previewIssueFacts(result.data) }
@@ -150,20 +207,32 @@ export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'c
       return true
     },
     check: steps ? async () => {
+      if (effective && effective.status !== 'verified') return false
       let input
       try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: saved!.purpose ?? 'required',
         ...(saved!.viewport && { viewport: saved!.viewport }), detail: 'state' }) }
       catch { facts.interaction = '步骤无法执行，改用 view.check 提交修正的步骤。'; return false }
-      const { result } = await host('check', { name: 'view.check', input })
+      const { result } = await run('check', { name: 'view.check', input })
       checked = result
+      if (effective && observationChanged(effective, result)) effective.status = 'stale'
       Object.assign(facts, pageCheckFacts(result))
       return true
     } : undefined,
   }, signal)
-  if (saved && source) facts.editing = htmlEditReceipt(source, saved.identity, 'saved' in options ? options.patch : undefined,
-    observations, checked)
+  await refresh(true)
+  const inspection = saved && effective ? inspectPage(saved, effective, observations, checked, 2) : undefined
+  const effectiveDraft = inspection?.effectiveDraft
+  if (inspection) {
+    facts.effectiveDraft = effectiveDraft
+    facts.missing = inspection.missing
+    facts.editing = htmlEditReceipt(inspection.source, effectiveDraft?.status === 'verified' ? saved?.identity : undefined,
+      'saved' in options ? options.patch : undefined, observations, checked)
+  } else if (source !== undefined) facts.missing = missingPageResources(source)
+  const verdict = inspection && pageVerdict(inspection)
+  const timing = pageDeliveryTimingBreakdown({ ...options.events, stages, approvalCallIds, missing: inspection?.missing,
+    verdict: verdict && { status: verdict.status, at: now() } })
+  if (inspection) inspection.timing = timing
+  if (source !== undefined) facts.timing = timing
   const result: ToolResult = { kind: 'read', data: { ...(source === undefined ? { path: saved?.path } : { savedPage: saved?.path ?? null }), ...facts } }
-  const inspection: PageInspection | undefined = saved && source !== undefined
-    ? { page: saved, source, missing: facts.missing as string[] | undefined, observations, checked } : undefined
-  return { result, saved, frames, inspection }
+  return { result, saved, frames, inspection, effectiveDraft, timing }
 }

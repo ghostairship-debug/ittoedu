@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useRef, useState } from 'react'
 import { Headphones, Pause, Play, Volume2 } from 'lucide-react'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
@@ -178,10 +179,9 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
         <small style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>试听中 · {label(current)}</small>
         <button type="button" onClick={() => setSolo(undefined)}>回到所选轨</button>
       </div>}
-      {meter?.failed && <small role="alert">无法播放此媒体，请检查文件格式或更换来源。</small>}
-      {measured && clip && (clip.start >= duration || (clip.end ?? 0) > duration) && <small role="alert">
-        {clip.start >= duration ? '入点超出原片时长，请调整入点。' : '出点超出原片时长，将播放到原片末尾。'}
-      </small>}
+      {meter?.failed && <DismissibleError key={current.id} message="无法播放此媒体，请检查文件格式或更换来源。" />}
+      {measured && clip && (clip.start >= duration || (clip.end ?? 0) > duration) && <DismissibleError key={'clip:' + current.id}
+        message={clip.start >= duration ? '入点超出原片时长，请调整入点。' : '出点超出原片时长，将播放到原片末尾。'} />}
       {preview?.key === key && <iframe ref={player} src={preview.url} title={'试听 ' + label(current)}
         sandbox="allow-scripts" allow="autoplay" style={{ width: '100%', height: audio(current.path) ? 48 : 108, border: 0 }}
         onLoad={() => {

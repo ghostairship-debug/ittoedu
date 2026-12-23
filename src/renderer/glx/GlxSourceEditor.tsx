@@ -1,3 +1,4 @@
+import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, Link2, MousePointer2, Play, Redo2, RotateCcw, Search, Undo2, X } from 'lucide-react'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
@@ -229,7 +230,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   const split = active !== root && !!(props.liveHost || props.previewUrl) && /\.html?$/i.test(root)
   return <div className="glx-source-set">
     <SourceFailure frame={props.liveHost} error={props.buildError} project={project} open={open} drafts={drafts} />
-    {issue && <div role="alert" className="glx-source-issue">{issue}</div>}
+    <DismissibleError className="glx-source-issue" message={issue} onDismiss={() => report('')} />
     <div className="glx-source-stack" data-split={split}>
     {tabs.map(tab => {
       const { path } = tab
@@ -287,10 +288,9 @@ function SourceFailure({ frame, error, project, open, drafts }: {
     open(path, { from, to: Math.min(code.length, from + length) })
   }
   if (frame && typeof code !== 'string') return null
-  return <div className="glx-source-issue" role="alert">
-    {!frame && problem}
-    {typeof code === 'string' && <button type="button" onClick={locate}>查看错误位置 · {path} 第 {match?.[2]} 行</button>}
-  </div>
+  const location = typeof code === 'string' && <button type="button" onClick={locate}>查看错误位置 · {path} 第 {match?.[2]} 行</button>
+  return frame ? <div className="glx-source-issue">{location}</div>
+    : <DismissibleError className="glx-source-issue" message={problem}>{location}</DismissibleError>
 }
 
 const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
@@ -716,7 +716,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
       </>}
       {dirty && <button onClick={restoreInput}>{absent ? '放弃本地输入' : '采用工程当前稿'}</button>}
     </div>}
-    {error && <div role="alert" className="glx-source-issue">{error}</div>}
+    <DismissibleError className="glx-source-issue" message={error} onDismiss={() => setIssue('')} />
     <div className="glx-source-body" data-source-open={codeOpen}>
       {hasPreview && <div className="glx-source-scene">
         <div ref={stage} className="glx-source-stage">

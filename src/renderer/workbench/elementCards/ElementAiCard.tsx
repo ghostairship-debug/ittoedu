@@ -1,6 +1,7 @@
 import { Redo2, Sparkles, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
+import { DismissibleError } from '../../ui/DismissibleError'
 import type { ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
 import { ExecutionApprovalCard } from '../ExecutionApprovalCard'
 import { ExecutionQuestionCard } from '../ExecutionQuestionCard'
@@ -56,6 +57,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
+  const cardError = error || card.error || card.textLost
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || card.regionBusy || cannotSendImages ||
     temporary && (card.busy || Boolean(card.textLost))
   const insertNumber = (value: string) => {
@@ -124,16 +126,16 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
             <p className="element-ai-card__notice">{[...entry.change.fields, entry.change.unavailable].filter(Boolean).join(' · ')}</p>}
           {entry.change?.lostTexts?.length ? <p className="element-ai-card__notice" role="status">
             之前改过的文字“{entry.change.lostTexts.join('”“')}”在新页面里找不到原文，这些文字修改不再生效。</p> : null}
-          {entry.failure && entry.state !== 'completed' && <p className="element-ai-card__failure" role="alert">{entry.failure}</p>}
+          {entry.failure && entry.state !== 'completed' && <DismissibleError className="element-ai-card__failure" message={entry.failure} />}
         </li>)}
       </ol>}
     {question && <ExecutionQuestionCard pending={question} onAnswer={answer => elementCards.answer(cardKey, question.runId, question.callId, answer)} />}
     {approval && <ExecutionApprovalCard key={`${approval.runId}:${approval.callId}`} pending={approval}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)}
       onDecide={decision => elementCards.approve(cardKey, approval.runId, approval.callId, decision)} />}
-    {(error || card.error || card.textLost) && <p className="element-ai-card__failure" role="alert">{error || card.error || card.textLost}</p>}
-    {card.refreshError && <div className="element-ai-card__failure" role="alert">
-      <p>{card.refreshError}</p>
+    {cardError && <DismissibleError className="element-ai-card__failure" message={cardError} onDismiss={() => setError('')} />}
+    {card.refreshError && <div className="element-ai-card__failure">
+      <DismissibleError message={card.refreshError} />
       <div className="element-ai-card__actions">
         <button type="button" onClick={() => elementCards.retryRefresh(cardKey)}>重试读取任务状态</button>
         {!temporary && <button type="button" disabled={sending || card.closing || card.unconfirmed}

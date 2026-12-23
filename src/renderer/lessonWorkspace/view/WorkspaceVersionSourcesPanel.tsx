@@ -1,3 +1,4 @@
+import { DismissibleError } from '../../ui/DismissibleError'
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
@@ -48,10 +49,10 @@ export function WorkspaceVersionSourcesPanel({ workspaceId, files, commit }: {
     </header>
     {expanded && report && <div aria-live="polite">
       {report === 'pending' ? <p>正在核对本版来源…</p>
-        : report instanceof Error ? <p role="alert">无法核对本版来源。{report.message}</p>
+        : report instanceof Error ? <DismissibleError message={'无法核对本版来源。' + report.message} />
         : <>
           {!report.relations.length && !report.skipped.length && <p>本版未发现关联来源。</p>}
-          {!!report.skipped.length && <p role="alert">未能读取以下文件的关联信息。{report.skipped.join('、')}</p>}
+          {!!report.skipped.length && <DismissibleError message={'未能读取以下文件的关联信息。' + report.skipped.join('、')} />}
           {report.relations.map((item, index) => <article key={index}>
             <strong data-state={item.state}>{stateLabel[item.state]}{item.commit && ' ' + item.commit.slice(0, 8)}</strong>
             <small> · {modeLabel[item.mode]}</small>

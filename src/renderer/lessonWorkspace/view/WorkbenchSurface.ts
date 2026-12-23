@@ -13,8 +13,9 @@ export interface WorkbenchSurface {
   composerRef?: RefObject<HTMLTextAreaElement | null>
   openSearch?(): void
   fileSearch?: RefObject<((query?: string) => void) | null>
-  addMaterialsRef?: RefObject<HTMLButtonElement | null>
   studioEdit?: RefObject<((instruction: string) => void) | null>
+  /** The single-clip dialog can be closed while its explicit reference remains in the composer. */
+  clipEdit?: RefObject<((snapshot: string, instruction: string) => boolean) | null>
   canvasReference?: RefObject<(() => string) | null>
   studioTitle?: string
   setStudioTitle?(name: string): void
@@ -35,6 +36,7 @@ export interface WorkbenchSurface {
   showChat(): void
   showDocument(): void
   expand(): void
+  revealComposer?(): void
   expanded: boolean
   setExpanded(open: boolean): void
   welcomeActions: ReactNode
