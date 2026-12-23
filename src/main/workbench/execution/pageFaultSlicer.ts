@@ -130,7 +130,7 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
       slice.actions = slice.actions.slice(-1)
     }
   }
-  if (verdict.versionChanged || verdict.status === 'partial' && !verdict.fault) {
+  if (verdict.versionChanged || verdict.status === 'partial' && !verdict.fault && !(hints.fault === 'confirmed_defect' && !inspection.observations.length)) {
     slice.missing.push(verdict.detail)
     return slice
   }

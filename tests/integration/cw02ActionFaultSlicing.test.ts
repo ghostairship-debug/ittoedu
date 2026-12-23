@@ -720,3 +720,92 @@ it('R4 B3-R4 keeps a real obstruction blocking even when a non-modal dialog is o
       .toMatchObject({ status: 'failed', fault: 'confirmed_defect' })
   } finally { window.close() }
 })
+
+it('CW01+CW02 omits inline image bytes from faultSlice and observation issue targets in reviewMessages', async () => {
+  const { reviewMessages } = await import('../../src/main/workbench/execution/htmlCreation')
+  const payload = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+  const dataUrl = 'data:image/png;base64,' + payload
+  const faultSlice = slicePageFault({ ...inspect(undefined, frame()), source: '<style>.hero{background:url(' + dataUrl + ')}</style><div class="hero"></div>' },
+    { fault: 'confirmed_defect', selectors: ['.hero'] }, 4000)
+  expect(JSON.stringify(faultSlice.styles)).toContain(payload)
+  const sent = reviewMessages([], [], {
+    callId: 'w', path: 'index.html', start: 0,
+    result: { kind: 'read', data: { quickFacts: { issues: [{ kind: 'image-load-failed', target: dataUrl }] } } },
+    draft: { faultSlice },
+  })
+  const text = JSON.stringify(sent)
+  expect(text).not.toContain(payload)
+  expect(text.match(/data:image\/\[omitted\]/g)?.length).toBeGreaterThanOrEqual(2)
+  expect(JSON.stringify(faultSlice.styles)).toContain(payload)
+  const svgUrl = 'data:image/svg+xml,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg'><rect fill='rgb(1,2,3)'/></svg>")
+  const svgSlice = slicePageFault({ ...inspect(undefined, frame()), source: '<style>.icon{background:url(' + svgUrl + ') no-repeat}</style><div class="icon"></div>' },
+    { fault: 'confirmed_defect', selectors: ['.icon'] }, 4000)
+  const svgSent = reviewMessages([], [], {
+    callId: 's', path: 'index.html', start: 0,
+    result: { kind: 'read', data: { quickFacts: { issues: [{ kind: 'image-load-failed', target: svgUrl }] } } },
+    draft: { faultSlice: svgSlice },
+  })
+  const svgPayload = JSON.parse(svgSent[1].content as string)
+  expect(svgPayload.data.quickFacts.issues[0].target).toBe('data:image/[omitted]')
+  expect(svgPayload.draft.faultSlice.styles.map((s: { text: string }) => s.text))
+    .toEqual(['.icon{background:url(data:image/[omitted]) no-repeat}'])
+  const quotedSvgSlice = slicePageFault({ ...inspect(undefined, frame()), source: `<style>.icon{background:url("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg'/>") no-repeat}</style><div class="icon"></div>` },
+    { fault: 'confirmed_defect', selectors: ['.icon'] }, 4000)
+  const quotedSvgSent = reviewMessages([], [], {
+    callId: 'q', path: 'index.html', start: 0,
+    result: { kind: 'read', data: {} },
+    draft: { faultSlice: quotedSvgSlice },
+  })
+  expect(JSON.parse(quotedSvgSent[1].content as string).draft.faultSlice.styles.map((s: { text: string }) => s.text))
+    .toEqual(['.icon{background:url("data:image/[omitted]") no-repeat}'])
+  const spacedAndBare = reviewMessages([], [], {
+    callId: 'sb', path: 'index.html', start: 0,
+    result: { kind: 'read', data: { quickFacts: { issues: [
+      { kind: 'image-load-failed', target: 'data:image/png;base64,AAAA failed to load' },
+    ] } } },
+    draft: { faultSlice: slicePageFault({ ...inspect(undefined, frame()), source: '<style>.icon{background:url(   ' + svgUrl + ')}</style><div class="icon"></div>' },
+      { fault: 'confirmed_defect', selectors: ['.icon'] }, 4000) },
+  })
+  const sbPayload = JSON.parse(spacedAndBare[1].content as string)
+  expect(sbPayload.data.quickFacts.issues[0].target).toBe('data:image/[omitted] failed to load')
+  expect(sbPayload.draft.faultSlice.styles.map((s: { text: string }) => s.text))
+    .toEqual(['.icon{background:url(   data:image/[omitted])}'])
+  const spaceAndNested = reviewMessages([], [], {
+    callId: 'sn', path: 'index.html', start: 0,
+    result: { kind: 'read', data: { quickFacts: { issues: [
+      { kind: 'image-load-failed', target: 'data:image/png; base64,AAAA' },
+      { kind: 'image-load-failed', target: 'data:image/svg+xml,<svg><svg></svg><text>innerData</text></svg> failed' },
+    ] } } },
+    draft: { faultSlice: slicePageFault({ ...inspect(undefined, frame()), source: '<style>.icon{background:url("data:image/png; base64,AAAA") no-repeat}</style><div class="icon"></div>' },
+      { fault: 'confirmed_defect', selectors: ['.icon'] }, 4000) },
+  })
+  const snPayload = JSON.parse(spaceAndNested[1].content as string)
+  expect(snPayload.data.quickFacts.issues[0].target).toBe('data:image/[omitted]')
+  expect(snPayload.data.quickFacts.issues[1].target).toBe('data:image/[omitted] failed')
+  expect(JSON.stringify(snPayload)).not.toContain('innerData')
+  expect(snPayload.draft.faultSlice.styles.map((s: { text: string }) => s.text))
+    .toEqual(['.icon{background:url("data:image/[omitted]") no-repeat}'])
+  const r5 = reviewMessages([], [], {
+    callId: 'r5', path: 'index.html', start: 0,
+    result: { kind: 'read', data: { quickFacts: { issues: [
+      { kind: 'image-load-failed', target: 'data:image/svg+xml,<svg><svg/><!-- </svg> --><text>innerData</text></svg> failed' },
+      { kind: 'image-load-failed', target: 'data:image/png; base64, AAAA failed' },
+      { kind: 'image-load-failed', target: 'metadata:image/png,example' },
+    ] } } },
+  })
+  const r5Issues = JSON.parse(r5[1].content as string).data.quickFacts.issues
+  expect(r5Issues.map((i: { target: string }) => i.target)).toEqual([
+    'data:image/[omitted] failed',
+    'data:image/[omitted] failed',
+    'metadata:image/png,example',
+  ])
+})
+
+it('CW01+CW02 pageFaultSlicer allows empty observations only for confirmed_defect replay', () => {
+  const empty = { ...inspect(undefined, frame()), observations: [], checked: undefined, source: '<style>.btn{color:red}</style><button class="btn">提交</button>' }
+  const confirmed = slicePageFault(empty, { fault: 'confirmed_defect', selectors: ['.btn'] }, 4000)
+  expect(confirmed.styles.map(s => s.text)).toContain('.btn{color:red}')
+  const unconfirmed = slicePageFault(empty, { selectors: ['.btn'] }, 4000)
+  expect(unconfirmed.styles).toEqual([])
+  expect(unconfirmed.missing.length).toBeGreaterThan(0)
+})

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { slicePageFault, type PageFaultSlice } from './pageFaultSlicer'
 import { pageCheckSteps } from '../../../core/tools/ViewActionTools'
 import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
@@ -91,6 +92,69 @@ export function pageCheckFacts(result?: ToolResult) {
     actionReceipt: actionReceipt?.application === 'unknown' || actionReceipt?.application === 'not_applied' ? actionReceipt : undefined }
 }
 
+const DATA_IMAGE_HEAD = /(?<![\w.-])data:image\/[\w+.-]+(?:\s*;\s*[\w=.-]+)*(?:\s*;\s*base64\s*,|\s*,)\s*/gi
+function redactDataImages(input: string): string {
+  DATA_IMAGE_HEAD.lastIndex = 0
+  let out = '', last = 0, match: RegExpExecArray | null
+  while ((match = DATA_IMAGE_HEAD.exec(input))) {
+    const start = match.index
+    if (start < last) continue
+    const prev = input[start - 1]
+    let end = DATA_IMAGE_HEAD.lastIndex
+    if (prev === '"' || prev === "'") {
+      let i = end
+      while (i < input.length) {
+        if (input[i] === '\\') { i += 2; continue }
+        if (input[i] === prev) break
+        i++
+      }
+      end = Math.min(i, input.length)
+    } else if (/url\(\s*$/i.test(input.slice(last, start))) {
+      let depth = 1, i = end
+      while (i < input.length && depth > 0) {
+        if (input[i] === '(') depth++
+        else if (input[i] === ')') depth--
+        if (depth > 0) i++
+      }
+      end = i
+    } else if (input.slice(end).toLowerCase().startsWith('<svg')) {
+      let depth = 0
+      for (const token of scanHtmlSource(input.slice(end)).tokens) {
+        if (token.kind === 'start-tag' && token.name === 'svg') {
+          if (token.selfClosing && depth === 0) { end += token.span.end; break }
+          if (!token.selfClosing) depth++
+        } else if (token.kind === 'end-tag' && token.name === 'svg') {
+          depth--
+          if (depth <= 0) { end += token.span.end; break }
+        }
+      }
+      if (depth > 0) end = input.length
+    } else {
+      let depth = 0, i = end
+      while (i < input.length) {
+        const ch = input[i]
+        if (ch === '(') depth++
+        else if (ch === ')' && depth > 0) depth--
+        else if (/\s/.test(ch) || ch === ')' || ch === '<' || ch === '>') break
+        i++
+      }
+      end = i
+    }
+    out += input.slice(last, start) + 'data:image/[omitted]'
+    last = end
+    DATA_IMAGE_HEAD.lastIndex = end
+  }
+  return last === 0 ? input : out + input.slice(last)
+}
+
+const omitInlineImage = (value: unknown): unknown => {
+  if (typeof value === 'string') return redactDataImages(value)
+  if (Array.isArray(value)) return value.map(omitInlineImage)
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, omitInlineImage(item)]))
+  return value
+}
+
 export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatMessage[], window: PageReviewWindow) {
   const scope: ModelChatMessage = { role: 'system', content:
     (window.savedPatch ? '你已执行 file.patch 并保存。下面是改动和改后的复验结果。' : '网页已保存。')
@@ -98,9 +162,11 @@ export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatM
     + '检查目标失配或效果未核实时保留作品，不为匹配检查步骤改稿。切片是候选位置。'
     + '需要修复时用 file.patch 局改。缺少源码时用 file.grep 按字面定位，多词用 query 数组。软件自动保存、复验和交付。' }
   // Keep the exact local preview for editing, but never echo inline image bytes to the model.
-  const draft = /data:image\//i.test(window.draft?.source ?? window.draft?.scriptPreview ?? '') ? undefined : window.draft
+  const baseDraft = /data:image\//i.test(window.draft?.source ?? window.draft?.scriptPreview ?? '') ? undefined : window.draft
+  const draft = baseDraft?.faultSlice ? { ...baseDraft, faultSlice: omitInlineImage(baseDraft.faultSlice) } : baseDraft
+  const result = omitInlineImage(window.result) as ToolResult
   return [scope, ...initial, { role: 'user' as const, content: JSON.stringify({
-    savedPatch: window.savedPatch, ...window.result, draft }) },
+    savedPatch: window.savedPatch, ...result, draft }) },
     ...messages.slice(window.start)]
 }
 
