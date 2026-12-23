@@ -31,7 +31,8 @@ import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type 
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import { ToolError } from '../../../core/tools/ToolError'
 import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, pageImageReader } from './directHtml'
-import { inlinePageImages } from '../images/imageResultSources'
+import { imageResultReference, inlinePageImages } from '../images/imageResultSources'
+import { pageSourceAuthority, recoverPageAssetJobs, unfinishedPageAssetTools } from './pageAssetAssembly'
 import { directOutputIssue, executionAdvancementMode as effectiveAdvancementMode, type ExecutionDocumentBinding, type ExecutionRunRecord, type ExecutionStart, type ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionEvent, type ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelToolDefinition, PreparedModelRequest, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
@@ -270,6 +271,7 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   pageMenu?: ModelToolDefinition[]
+  pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
   pageWindow?: PageReviewWindow
   professional?: Awaited<ReturnType<typeof createRunToolContext>>
@@ -289,7 +291,7 @@ interface ActiveRun {
   outsideDocuments: Set<string>
   documentNames: Map<string, string>
   approveAll: boolean
-  approval?: { callId: string; settle(decision: ApprovalDecision | 'stopped' | 'steering'): void }
+  approval?: { callId: string; pending: Promise<ApprovalDecision | 'stopped' | 'steering'>; settle(decision: ApprovalDecision | 'stopped' | 'steering'): void }
   /** Transient journal ACK wait; no instruction is consumed before its durable acceptance. */
   steeringAcceptance?: Promise<void>
   priorImages: ContinuationImage[]
@@ -329,7 +331,7 @@ function capturedObservationPixels(record: ExecutionRunRecord, tool: ExecutionTo
 }
 type ProfessionalCatalog = typeof import('../../../core/tools/ToolCatalog')
 function externalService(call: ModelToolCall): call is OrdinaryExternalCall {
-  return call.name === 'web.search' || call.name === 'web.open' || call.name === 'image.generate' || call.name === 'image.edit'
+  return call.name === 'web.search' || call.name === 'web.open' || call.name === 'image.status' || imageRequest(call)
 }
 function imageRequest(call: ModelToolCall) {
   return call.name === 'image.generate' || call.name === 'image.edit'
@@ -346,7 +348,7 @@ function artifactSave(call: ModelToolCall) {
 }
 function readOnlyCall(call: ModelToolCall, catalog?: ProfessionalCatalog) {
   if (isOfficeContentTool(call.name)) return call.name === 'office.inspect'
-  if (externalService(call)) return call.name === 'web.search' || call.name === 'web.open'
+  if (externalService(call)) return !imageRequest(call)
   if (isOrdinaryTool(call.name)) return ordinaryToolEffect(call.name, call.input) === null
   const registration = catalog?.toolRegistration(call.name)
   try { return !!registration && (typeof registration.effect === 'function' ? registration.effect(call.input) : registration.effect) === null }
@@ -383,28 +385,47 @@ interface ContinuationImage { sourceRunId: string; job: string; resourceId: stri
 type ConfirmedQuestionDraft = Awaited<ReturnType<DocumentToolGateway['prepareQuestionDraft']>>
 type QuestionOutcome = { kind: 'answered'; answer: UserAnswer; currentDraft?: ConfirmedQuestionDraft[] } | { kind: 'stopped' } | { kind: 'steering' }
 class ExecutionStopReason extends Error { constructor(readonly code: string, message: string) { super(message) } }
+type ImageStatus = Partial<Pick<import('../../../shared/workbench/images').ImageJobSnapshot, 'jobId' | 'status' | 'failure'>>
+type ImageReceipt = ImageStatus & { job?: string; kind?: string; terminal?: boolean; snapshot?: ImageStatus }
 /** A rejected 429 is definitive for this attempt, but a new call ID would send another image request. */
 function imageRoleRateLimited(tools: readonly ExecutionToolRecord[], name: string,
   disclosed: ExecutionStart['disclosedSettings'], now: number): boolean {
   if (name !== 'image.generate' && name !== 'image.edit') return false
   const role = name === 'image.generate' ? 'imageGenerate' : 'imageEdit'
-  return tools.some(tool => (tool.call.name === name || (() => {
-    if (tool.call.name !== 'image.generate' && tool.call.name !== 'image.edit') return false
-    const priorRole = tool.call.name === 'image.generate' ? 'imageGenerate' : 'imageEdit'
-    const current = disclosed?.roles[role], prior = disclosed?.roles[priorRole]
-    return !!current && !!prior && current.connectionId === prior.connectionId
-      && current.connectionRevision === prior.connectionRevision && current.model === prior.model
-  })()) && tool.result?.kind === 'read'
-    && tool.result.data && typeof tool.result.data === 'object'
-    && (tool.result.data as { status?: unknown }).status === 'failed'
-    && (() => {
-      const failure = (tool.result!.data as { failure?: unknown }).failure
-      return failure && typeof failure === 'object'
-        && (failure as { code?: unknown }).code === 'image-http-429'
-        && (failure as { outcome?: unknown }).outcome === 'rejected'
-        && (tool.receiptTime === undefined || tool.receiptTime + Math.max(1000, Number((failure as { retryAfterMs?: unknown }).retryAfterMs) || 1000) > now)
-    })())
+  const pending = new Set<string>()
+  for (const tool of tools) {
+    if (tool.result?.kind !== 'read') continue
+    const data = tool.result.data as ImageReceipt & { jobs?: ImageReceipt[] }
+    const launch = imageRequest(tool.call)
+    const ordinary = tool.call.name === 'file.read' && !!jobRead(tool.call)
+    if (!data || !launch && !ordinary && tool.call.name !== 'image.status') continue
+    if (launch) {
+      if (tool.call.name !== name) {
+        const current = disclosed?.roles[role], prior = disclosed?.roles[tool.call.name === 'image.generate' ? 'imageGenerate' : 'imageEdit']
+        if (!current || !prior || current.connectionId !== prior.connectionId
+          || current.connectionRevision !== prior.connectionRevision || current.model !== prior.model) continue
+      }
+      // Background launches may first return preparing. Only this run's
+      // own jobs can supply a later terminal receipt for this role.
+      if (data.job && (data.status === 'preparing' || data.status === 'running')) pending.add(data.job)
+    }
+    const queried = !launch && (tool.call.input as { job?: string })?.job
+    for (const item of ordinary && Array.isArray(data.jobs) ? data.jobs : [data]) {
+      if (ordinary && (item.kind && item.kind !== 'image' || item.terminal === false)) continue
+      const job = ordinary ? item.jobId : item.job
+      if (!launch && (!job || !pending.has(job) || queried && queried !== job)) continue
+      const snapshot = ordinary ? item.snapshot ?? item : item
+      if (ordinary && snapshot.jobId && snapshot.jobId !== job) continue
+      const { failure } = snapshot
+      if ((item.status ?? snapshot.status) !== 'failed' || failure?.code !== 'image-http-429' || failure.outcome !== 'rejected') continue
+      if (job) pending.delete(job) // Only the first rejection receipt starts the delay.
+      if (tool.receiptTime === undefined || tool.receiptTime + Math.max(1000, Number(failure.retryAfterMs) || 1000) > now) return true
+    }
+  }
+  return false
 }
+const imageCooldown = () => ({ kind: 'error' as const, code: 'image-rate-limited-for-run',
+  message: '本次任务的同一图片角色已收到 HTTP 429；未重复发送图片请求。请继续独立的文字、编辑和保存工作，交付时说明缺少的图片；连接恢复后的图片任务另行处理。' })
 const LOAD_TOOLS = 'tools.load'
 const TASK_MODE = 'task.setMode'
 const TASK_NOTE = 'task.note'
@@ -653,6 +674,7 @@ const terminal = (status: ExecutionRunRecord['status']) => !['queued', 'running'
 const userSteeringCount = (record: ExecutionRunRecord, appliedOnly = false) => record.steering?.filter(value =>
   !value.senderRunId && (!appliedOnly || value.messageIndex !== undefined)).length ?? 0
 const fileMutationNames = new Set<string>(agentFileMutationNames)
+const needsDispatchCheck = (call: ModelToolCall) => imageRequest(call) || call.name === 'file.save' || fileMutationNames.has(call.name)
 const containsImage = (messages: readonly ModelChatMessage[]): boolean => messages.some(message =>
   Array.isArray(message.content) && message.content.some(part => !!part && typeof part === 'object'
     && !Array.isArray(part) && 'type' in part && part.type === 'image_url'))
@@ -1442,7 +1464,7 @@ export class ExecutionEngine {
           const files = sources.map(source => ({ name: source.name, source: source.source, version: source.version,
             digest: createHash('sha256').update(source.bytes).digest('hex'), byteLength: source.bytes.byteLength }))
           let receipt = await this.executeHost(active, callId, tool.requestId,
-            { name: 'workflow.snapshot', input: { files } }, workflow.reviewedInput?.steeringCount ?? 0, sources)
+            { name: 'workflow.snapshot', input: { files } }, workflow.reviewedInput?.steeringCount ?? 0, { preparedWorkflowSources: sources })
           const resultData = () => receipt.result?.kind === 'read' ? receipt.result.data as Record<string, unknown> : undefined
           const job = resultData()?.job
           if (typeof job !== 'string') throw Object.assign(new Error(receipt.result?.kind === 'error' ? receipt.result.message
@@ -1980,7 +2002,7 @@ export class ExecutionEngine {
               await this.checkpoint(record)
               if (!mayRun()) { node.status = 'pending'; delete node.runId; delete node.callId; delete node.startedAt; await this.checkpoint(record); return }
               receipt = await this.executeHost(active, node.callId!, `workflow:${state.revision}`, call,
-                state.reviewedInput?.steeringCount ?? 0, undefined, expectedDocument, hostTaskTargets, glx?.files)
+                state.reviewedInput?.steeringCount ?? 0, { hostExpectedDocument: expectedDocument, hostTaskTargets, glxFiles: glx?.files })
             } else {
               const source = node.runId ? sources.get(node.runId) : undefined
               receipt = source?.tools.find(tool => tool.callId === node.callId)
@@ -3195,7 +3217,12 @@ export class ExecutionEngine {
         && permission !== 'read-only' && !options?.delegatedBy && !scoped.length
         && await this.options.workflowLibrary?.hasEnabled(frozen.workspaceId)
       if (library) tools = [...tools, libraryTool]
-      const pageMenu = blank && desktop && frozen.inputContext && !history.length && !frozen.skills?.length
+      // A resumed page can already have a partial file. Offer exclusive creation
+      // under the new grant, without adding old operations to this run's journal.
+      const pageAssetReceipts = newWorkspace && continuationReads.length && !attachments.length && !fileReadPaths.length
+        ? unfinishedPageAssetTools(verifiedLineage!.filter(run => continuationReads.includes(run.runId)).flatMap(run => run.tools))
+        : undefined
+      const pageMenu = (blank && desktop || pageAssetReceipts?.length) && frozen.inputContext && !history.length && !frozen.skills?.length
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
@@ -3290,7 +3317,7 @@ export class ExecutionEngine {
         textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         pageDrafts: new EffectivePageDraftStore(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
-        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu,
+        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu, pageAssetReceipts,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -3695,10 +3722,15 @@ export class ExecutionEngine {
     allowAll: boolean, details?: { input?: string; output: string }): Promise<ApprovalDecision | 'stopped' | 'steering'> {
     const { record } = active, label = view.summary
     await active.steeringAcceptance?.catch(() => undefined)
+    // The UI owns one prompt at a time. Only admission waits, never the approved operation.
+    while (active.approval) {
+      const prior = await active.approval.pending
+      if (prior === 'stopped' || prior === 'steering') return prior
+    }
     // Open the approval before anyone can see it, so an immediate decision or stop always finds it.
     let settle!: (decision: ApprovalDecision | 'stopped' | 'steering') => void
     const pending = new Promise<ApprovalDecision | 'stopped' | 'steering'>(resolve => { settle = resolve })
-    active.approval = { callId, settle }
+    active.approval = { callId, settle, pending }
     if (active.stopped) settle('stopped')
     else if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) settle('steering')
     const waiting = allowAll ? '等待你批准修改' : '等待你批准' + label
@@ -3709,11 +3741,11 @@ export class ExecutionEngine {
     const decision = await pending
     const endedAt = this.now()
     active.pageWaits.push({ callId, startedAt, endedAt })
-    active.approval = undefined
+    if (active.approval?.callId === callId) active.approval = undefined
     if (decision === 'allow-all' && allowAll) active.approveAll = true
     if (decision !== 'stopped' && decision !== 'steering') {
       await this.event(record, callId, 'tool', { toolName, label, status: decision === 'deny' ? 'denied' : 'approved', decision }, 'append', undefined, endedAt)
-      if (!active.stopped) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
+      if (!active.stopped && !active.approval) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
     }
     return decision
   }
@@ -4768,9 +4800,25 @@ export class ExecutionEngine {
     }
   }
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    { preparedWorkflowSources, historyGroup, glxFiles }: { preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
+    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, steeringAtDispatch = userSteeringCount(active.record) }: {
+      unresolvedRefs?: string[]
+      steeringAtDispatch?: number; preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
       glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files'] } = {}): Promise<void> {
     const { record } = active
+    const assertDispatchActive = () => {
+      if (active.stopped || active.controller.signal.aborted)
+        throw new ExecutionStopReason('run-stopped', '运行已停止，操作未提交')
+      if (userSteeringCount(record) !== steeringAtDispatch)
+        throw new ExecutionStopReason('steering', '任务已调整，操作未提交')
+    }
+    const beforeDispatch = imageRequest(tool.call) ? async () => {
+      await active.steeringAcceptance?.catch(() => undefined)
+      assertDispatchActive()
+      if (imageRoleRateLimited(record.tools, tool.call.name, record.input.disclosedSettings, this.now())) {
+        const { code, message } = imageCooldown()
+        throw new ExecutionStopReason(code, message)
+      }
+    } : undefined
     const graph = record.workflow
     const node = tool.origin === 'host' && graph && artifactSave(tool.call)
       ? graph.definition.nodes.find(value => graph.nodes[value.id]?.runId === record.runId && graph.nodes[value.id]?.callId === tool.callId)
@@ -4929,7 +4977,7 @@ export class ExecutionEngine {
         tool.result = { kind: 'error', code: 'unresolved-prior-tool', message: '先前同类工具结果未确认；不能以新调用编号重放副作用。请查询旧结果或结束当前未完成项。' }
       }
       else if (imageRoleRateLimited(record.tools, tool.call.name, record.input.disclosedSettings, this.now())) {
-        tool.result = { kind: 'error', code: 'image-rate-limited-for-run', message: '本次任务的同一图片角色已收到 HTTP 429；未重复发送图片请求。请继续独立的文字、编辑和保存工作，交付时说明缺少的图片；连接恢复后的图片任务另行处理。' }
+        tool.result = imageCooldown()
       }
       else {
         // The call stays pending (never executed) while it waits for the user's approval.
@@ -5033,6 +5081,12 @@ export class ExecutionEngine {
           }
           tool.state = 'executing'; await this.checkpoint(record)
           try {
+            // Approval and checkpointing can overlap a new user instruction or
+            // another image's 429. Recheck in the dispatch turn, after both waits.
+            if (needsDispatchCheck(tool.call)) {
+              await active.steeringAcceptance?.catch(() => undefined)
+              assertDispatchActive()
+            }
             const projectInput = tool.call.input as { source?: string; project?: string } | null
             const projectWrite = tool.call.name === 'project.edit' || route === 'gateway'
               && (tool.call.name === 'file.patch' || tool.call.name === 'file.write')
@@ -5041,7 +5095,9 @@ export class ExecutionEngine {
               ? record.input.documents[0] : undefined
             const before = program && this.options.registry.has(program.documentId)
               ? this.options.registry.get(program.documentId).read() : undefined
-            if (historyRead && tool.call.input && typeof tool.call.input === 'object' && 'keys' in tool.call.input) {
+            if (imageRoleRateLimited(record.tools, tool.call.name, record.input.disclosedSettings, this.now())) {
+              tool.result = imageCooldown()
+            } else if (historyRead && tool.call.input && typeof tool.call.input === 'object' && 'keys' in tool.call.input) {
               const { sourceId, keys, offset, limit } = tool.call.input as Record<string, unknown>
               const identity = typeof sourceId === 'string' && toolResultSource(sourceId)
               if (!identity) throw new Error('请按回执使用原调用的 sourceId。')
@@ -5156,12 +5212,11 @@ export class ExecutionEngine {
               }
             } else if (tool.call.name === 'programmatic.execute') {
               const input = programmaticExecuteInputSchema.parse(tool.call.input)
-              const steeringAtStart = userSteeringCount(record)
               tool.result = await this.programmatic.execute({ runId: record.runId, callId: tool.callId,
                 code: input.code, definitions: active.tools, signal: active.controller.signal,
                 executeTool: async (callId, call) => {
                   bindToolDefaults(active, call)
-                  try { return (await this.executeHost(active, callId, tool.requestId, call, steeringAtStart)).result! }
+                  try { return (await this.executeHost(active, callId, tool.requestId, call, steeringAtDispatch)).result! }
                   catch (error) {
                     const child = record.tools.find(value => value.callId === callId)
                     if (child?.result) return child.result
@@ -5209,12 +5264,12 @@ export class ExecutionEngine {
             } else if (active.ordinary && externalService(tool.call)) {
               // A lone image request can return its ready resource directly. Keep parallel work asynchronous.
               const waitForResult = imageRequest(tool.call) && (tool.origin === 'host' || !record.tools.some(t => t !== tool && t.requestId === tool.requestId))
-              tool.result = await this.options.gateway.executeOrdinaryExternal(record.runId, tool.callId, tool.call, webSource, waitForResult)
+              tool.result = await this.options.gateway.executeOrdinaryExternal(record.runId, tool.callId, tool.call, webSource, waitForResult, beforeDispatch)
             } else if (product) {
               tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
             } else if (route === 'gateway') {
               if (source === 'material') await this.options.gateway.bindMaterialSources(record.runId, [...await this.materialSourceIds(record)])
-              tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets)
+              tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
               if ((source === 'material' || source === 'mcp') && tool.result.kind === 'read' && tool.result.images?.length) {
                 const vision = modelAcceptsImages(record.input.selection.connection.capabilities.vision) || record.input.visionSelection
                 if (source === 'mcp' && !vision) throw new Error('本次任务没有冻结可接收图片的视觉模型；没有发送 MCP 图片')
@@ -5233,13 +5288,18 @@ export class ExecutionEngine {
               const page = manuscript && await this.collectReplyPage(record.input, manuscript.content, true, undefined,
                 manuscript.from ? active.copySource?.resources : undefined)
               const standalone = named && create && !create.from && /\.html?$/i.test(create.name ?? create.path ?? '')
-                ? await inlinePageImages(create.content, pageImageReader(record.input)) : undefined
+                ? await inlinePageImages(create.content, pageImageReader(record.input), undefined, !!unresolvedRefs,
+                  unresolvedRefs && new Set(unresolvedRefs.map(ref => imageResultReference(ref)!))) : undefined
               // Keep expanded image bytes out of model arguments and the conversation journal.
               const copy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source)
                 : standalone && standalone !== create?.content ? { source: standalone } : undefined
-              const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
-                glxDraft: name === 'file.write' && tool.origin === 'host' && record.workflow
-                  ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined,
+              const glxDraft = name === 'file.write' && tool.origin === 'host' && record.workflow
+                ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
+              if (fileMutationNames.has(name)) {
+                await active.steeringAcceptance?.catch(() => undefined)
+                assertDispatchActive()
+              }
+              const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!, glxDraft,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
                 assemblyRoot: active.assemblyRoot, readOnlyRoots,
@@ -5250,7 +5310,7 @@ export class ExecutionEngine {
                 permission: active.permission, boundPaths: active.boundPaths,
                 ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')
                   ? { approvedOutsidePaths: filePreflight.paths } : {}),
-                assertActive: () => { if (active.stopped || active.controller.signal.aborted) throw new Error('运行已停止，文件操作未提交') } },
+                assertActive: assertDispatchActive },
               name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                 this.options.gateway.operationIdentity(record.runId, tool.callId))
               if (outcome.opened) {
@@ -5295,7 +5355,7 @@ export class ExecutionEngine {
               const source = outcome.savedHtml ?? copy?.source ?? standalone
               if (data?.saved && data.path && /\.html?$/i.test(data.path) && source !== undefined)
                 await registerSavedPage(record.input.workspaceRoot, { store: active.pageDrafts, callId: tool.callId,
-                  path: data.path, source, receipt: tool.result, inlined: standalone !== undefined && !!copy })
+                  path: data.path, source, receipt: tool.result, inlined: standalone !== undefined && !!copy, unresolvedRefs })
               if (tool.result && filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
                 await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
             } else {
@@ -5307,7 +5367,7 @@ export class ExecutionEngine {
               tool.result = glxFiles && tool.origin === 'host' && tool.hostExpectedDocument
                 ? await this.options.gateway.executeWorkflowSlides(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, glxFiles)
                 : webSource ? await this.options.gateway.executeWebOpen(record.runId, tool.callId, tool.call, webSource)
-                : await this.options.gateway.execute(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets)
+                : await this.options.gateway.execute(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
               if (officeMutation) await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
             }
             if (before && program && before.epoch === program.epoch && isGlxV2Model(before.model)
@@ -5317,7 +5377,11 @@ export class ExecutionEngine {
             }
           }
           catch (error) {
-            if (tool.call.name === 'workflow') {
+            if (error instanceof ExecutionStopReason && error.code === 'steering')
+              return this.cancelUnstartedForSteering(active, tool)
+            if (error instanceof ExecutionStopReason && error.code === 'run-stopped') {
+              tool.result = { kind: 'error', code: error.code, message: error.message }
+            } else if (tool.call.name === 'workflow') {
               tool.result = { kind: 'error', code: 'workflow-invalid', message: error instanceof Error ? error.message : String(error) }
             } else if (tool.call.name === 'programmatic.execute') {
               tool.result = { kind: 'error', code: 'programmatic-invalid', message: error instanceof Error ? error.message : String(error) }
@@ -5365,6 +5429,10 @@ export class ExecutionEngine {
             }
           }
         }
+      }
+      if (imageRequest(tool.call) && tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown') {
+        const operationId = this.options.gateway.operationIdentity(record.runId, tool.callId)
+        tool.result.data = { ...tool.result.data as object, operationId }
       }
       const applied = committedFact(tool.call.name, tool.result)
       if (applied?.status === 'applied')
@@ -5889,8 +5957,12 @@ export class ExecutionEngine {
   }
   /** Internal application with the same durable invocation, permission, lookup and canonical receipt as a tool. */
   private async executeHost(active: ActiveRun, callId: string, requestId: string, call: ModelToolCall, steeringVersion?: number,
-    preparedWorkflowSources?: readonly PreparedTaskSource[], hostExpectedDocument?: ExecutionToolRecord['hostExpectedDocument'],
-    hostTaskTargets?: ExecutionToolRecord['hostTaskTargets'], glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files']): Promise<ExecutionToolRecord> {
+    { preparedWorkflowSources, hostExpectedDocument, hostTaskTargets, glxFiles, unresolvedRefs }: {
+      preparedWorkflowSources?: readonly PreparedTaskSource[]; hostExpectedDocument?: ExecutionToolRecord['hostExpectedDocument']
+      hostTaskTargets?: ExecutionToolRecord['hostTaskTargets']; glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files']
+      unresolvedRefs?: string[]
+    } = {}): Promise<ExecutionToolRecord> {
+    if (needsDispatchCheck(call)) steeringVersion ??= userSteeringCount(active.record)
     let tool = active.record.tools.find(value => value.callId === callId)
     if (tool && (tool.origin !== 'host' || JSON.stringify(tool.call) !== JSON.stringify(call)
       || JSON.stringify(tool.hostExpectedDocument) !== JSON.stringify(hostExpectedDocument)
@@ -5904,9 +5976,9 @@ export class ExecutionEngine {
       await this.checkpoint(active.record)
     }
     await active.steeringAcceptance?.catch(() => undefined)
-    if (tool.state !== 'returned' && steeringVersion !== undefined && userSteeringCount(active.record) > steeringVersion)
+    if (tool.state !== 'returned' && steeringVersion !== undefined && userSteeringCount(active.record) !== steeringVersion)
       await this.cancelUnstartedForSteering(active, tool)
-    else await this.execute(active, tool, undefined, { preparedWorkflowSources, glxFiles })
+    else await this.execute(active, tool, undefined, { preparedWorkflowSources, glxFiles, unresolvedRefs, steeringAtDispatch: steeringVersion })
     return tool
   }
   private assertFrozenReviewRequestBudget(active: ActiveRun): void {
@@ -6246,7 +6318,7 @@ export class ExecutionEngine {
       const fact = saveFact(tool.call.name, tool.result)
       return fact?.documentId === id.documentId && fact.savedRevision === revision && currentSave(fact)
     }) ?? await this.executeHost(active, requestId + ':save', requestId, { name: 'file.save', input: {} },
-      steering, undefined, { ...id, revision })
+      steering, { hostExpectedDocument: { ...id, revision } })
     const saved = currentSave(saveFact('file.save', save.result))
     const updated = { ...page, callId: save.callId, identity: { ...id, revision } }
     let review
@@ -6977,10 +7049,16 @@ export class ExecutionEngine {
                 await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '需要完整的网页 content 和可选的 HTML 路径 path。' })
                 return
               }
-              const canGenerate = this.options.gateway.runImageRoles(record.runId)?.generate.status === 'configured'
-              const outcome = await createAndReviewPage((id, call) => this.executeHost(active,
-                tool.callId + ':' + id, requestId, call, steeringAtDispatch), active.controller.signal,
-                { ...this.pageContext(active, requestId), create: draft.data, canGenerate })
+              const roles = this.options.gateway.runImageRoles(record.runId)
+              const existingJobs = recoverPageAssetJobs(record.tools, tool.callId, active.pageAssetReceipts)
+              active.pageAssetReceipts = undefined
+              const outcome = await createAndReviewPage((id, call, unresolvedRefs) => this.executeHost(active,
+                tool.callId + ':' + id, requestId, call, steeringAtDispatch, { unresolvedRefs }), active.controller.signal,
+                { ...this.pageContext(active, requestId), create: draft.data, canGenerate: roles?.generate.status === 'configured', assetOptions: {
+                  canEdit: roles?.edit.status === 'configured',
+                  existingJobs,
+                  authorizedSources: pageSourceAuthority(pageImageReader(record.input)),
+                  isAuthorized: () => !active.stopped && userSteeringCount(record) === steeringAtDispatch } })
               active.pageReview = outcome.saved
               inspection = outcome.inspection
               if (outcome.saved) active.pageMenu = pageFollowupTools(active.workspaceTools!)
@@ -7018,7 +7096,7 @@ export class ExecutionEngine {
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
               }
             }
-            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup }).then(() => undefined)
+            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch }).then(() => undefined)
             if (active.stopped || active.controller.signal.aborted)
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.

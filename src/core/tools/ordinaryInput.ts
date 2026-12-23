@@ -29,7 +29,9 @@ export function ordinaryExternalCall(name: string, input: unknown) {
       : { name: 'image.generate', input: { prompt } } as const
   }
 }
+// Status is a host-only recovery read. It is never inferred from model-authored file arguments.
 export type OrdinaryExternalCall = NonNullable<ReturnType<typeof ordinaryExternalCall>>
+  | { name: 'image.status'; input: { job: string } }
 
 const target = z.string().min(1)
 const identity = { target, expectedVersion: z.string().min(1).optional() }

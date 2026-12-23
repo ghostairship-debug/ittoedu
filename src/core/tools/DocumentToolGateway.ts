@@ -17,7 +17,7 @@ import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
 import { applyTextPatches, matchTextPatches, type LocatedEdit } from './textPatchMatch'
 import type { ToolTargetResolver } from './ToolRegistration'
-import type { HostImageInput, PrepareImageResourcePort } from './imageResource'
+import type { HostImageInput, HostImageRunOptions, PrepareImageResourcePort } from './imageResource'
 import type { PrepareMediaResourcePort } from './mediaResource'
 import type { AssetSource } from '../../shared/contracts/media-v1/types'
 import type { ImageAssetResource } from './imageAssetMetadata'
@@ -2050,28 +2050,28 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** The built-in caller journals and authorizes a service action before invoking it. */
   executeOrdinaryExternal(runId: string, callId: string, call: OrdinaryExternalCall,
-    source?: { url: string; version?: string }, waitForResult = false): Promise<ToolResult> {
+    source?: { url: string; version?: string }, waitForResult = false, beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     return this.executeCall(runId, callId, call, async (operationId, digest) => {
       const run = this.run(runId)
       if (run.stopped || run.grant.frozenReview || run.grant.actor !== 'agent')
         throw new ToolError('not-authorized', '当前任务不允许请求外部服务')
       if (call.name === 'web.search') return this.hostTools.webSearch(runId, call.input)
       if (call.name === 'web.open') return this.hostTools.webOpen(runId, { ...call.input, ...source })
-      return this.hostTools.invoke(runId, operationId, digest, call.name, call.input, waitForResult)
+      return this.hostTools.invoke(runId, operationId, digest, call.name, call.input, waitForResult, beforeDispatch)
     })
   }
 
   executeOrdinary(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
-    hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     if (!isOrdinaryTool(input.name) || input.name === 'ask_user' || hostTaskTargets !== undefined)
       return Promise.resolve({ kind: 'error', code: 'unsupported-tool', message: '该操作不属于当前连接的通用服务' })
-    return this.execute(runId, callId, input, expectedDocument)
+    return this.execute(runId, callId, input, expectedDocument, undefined, beforeDispatch)
   }
 
   execute(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
-    hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument),
-      hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets))
+      hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets), beforeDispatch)
   }
 
   /** The graph gets an opaque target. Only the owning run may read and
@@ -2236,12 +2236,14 @@ export class DocumentToolGateway implements ToolGateway {
 
   private async executeCall(runId: string, callId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
-    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
-    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument, hostTaskTargets)
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
+    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument, hostTaskTargets, beforeDispatch)
   }
   private async executeIdentifiedCall(runId: string, operationId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
-    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     try {
       const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument, hostTaskTargets), key = operationId
       this.captureOperationLeases(runId, operationId)
@@ -2251,7 +2253,8 @@ export class DocumentToolGateway implements ToolGateway {
         retain: !isOrdinaryTool(input.name) || ordinaryToolEffect(input.name, input.input) !== null })
       const pending = this.pending.get(key)
       if (pending) return pending.digest === digest ? pending.result : Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
-      const result = (perform ? perform(operationId, digest, call) : this.invoke(runId, operationId, digest, call, input, expectedDocument, hostTaskTargets))
+      const result = (perform ? perform(operationId, digest, call)
+        : this.invoke(runId, operationId, digest, call, input, expectedDocument, hostTaskTargets, undefined, undefined, beforeDispatch))
         .catch(error => this.error(error, call)).then(value => publicWriteToolResult(input.name, value))
       this.pending.set(key, { digest, result })
       void result.finally(() => {
@@ -2757,7 +2760,7 @@ export class DocumentToolGateway implements ToolGateway {
   private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
     expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
     product?: import('../../shared/workbench/workflow').WorkflowProductContract,
-    workflowFiles?: import('../v2/guolingProject').ProjectData['files']): Promise<ToolResult> {
+    workflowFiles?: import('../v2/guolingProject').ProjectData['files'], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     const run = this.run(runId)
     // Durable replay precedes target validation: a successful call has already changed that target.
     const receipt = this.findReceipt(runId, operationId, requestDigest, call)
@@ -2870,12 +2873,13 @@ export class DocumentToolGateway implements ToolGateway {
       readTarget: (name, input) => this.read(runId, name, name === 'read' && input.limit !== undefined
         ? { ...input, limit: input.limit * 100 } : input),
     }, call.input)
-    if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call)
+    if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call, beforeDispatch)
     return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input, expectedDocument)
   }
 
   /** Compose one existing image job with one existing canonical application. */
-  private async invokeImageTool(runId: string, operationId: string, requestDigest: string, call: ModelToolCall): Promise<ToolResult> {
+  private async invokeImageTool(runId: string, operationId: string, requestDigest: string, call: ModelToolCall,
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     const parsed = hostImageSchemas[call.name as keyof typeof hostImageSchemas].parse(call.input) as z.output<typeof imageInput> & { job?: string }
     const jobId = call.name === 'image.status' ? parsed.job! : `image-${operationId}`
     if (parsed.application && !this.imageApplications.has(jobId)) {
@@ -2899,7 +2903,8 @@ export class DocumentToolGateway implements ToolGateway {
     // Another run may read the immutable job, but cannot complete an application
     // captured by its original run or overwrite that run's pending result.
     const capture = storedCapture?.runId === runId || storedCapture?.result ? storedCapture : undefined
-    const generated = await this.hostTools.invoke(runId, operationId, requestDigest, call.name as Parameters<HostToolCoordinator['invoke']>[3], call.input)
+    const generated = await this.hostTools.invoke(runId, operationId, requestDigest, call.name as Parameters<HostToolCoordinator['invoke']>[3], call.input,
+      false, beforeDispatch)
     if (!capture || generated.kind !== 'read' || !generated.data || typeof generated.data !== 'object') return generated
     const data = generated.data as Record<string, unknown>
     const generation = { status: data.status, job: jobId, stopped: data.stopped }

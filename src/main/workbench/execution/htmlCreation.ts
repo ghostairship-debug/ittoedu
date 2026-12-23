@@ -7,7 +7,7 @@ import { previewIssueFacts, savedFilePath, viewCheckModelResult } from '../../..
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
-import { imageResultRewriter, imageResultSpans } from '../images/imageResultSources'
+import { assemblePageAssets, assetFacts, dropPageAssets, pageAssetsCurrent, pageAssetSlotSchema, type PageAssetOptions, type PageAssetState } from './pageAssetAssembly'
 import { runHtmlCreationGraph } from './htmlCreationGraph'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
 import { inspectPage, observationChanged, pageVerdict, usablePreview, type PageInspection } from './pageDelivery'
@@ -25,11 +25,17 @@ export const generalEntry: ModelToolDefinition = {
 export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelToolDefinition[] {
   const text = { type: 'string' }
   const steps = pageCheckSteps
+  const assets = { type: 'array', description: '在图片地址写 cw-result:<id>。source 或 fallback 只用获准图片。'
+    + (images ? '生成填 prompt，参考图填上游 referenceSlots。' : '仅可用已有图片或原作业。'),
+    items: { type: 'object', properties: { id: text, role: { enum: ['background', 'character'], type: 'string' },
+      ref: text, selector: text, source: text, fallback: text, jobId: text, operationId: text,
+      ...(images && { prompt: text, referenceSlots: { type: 'array', items: text } }) },
+    required: ['id', 'role'], additionalProperties: false } }
   return [{ name: pageCreation,
     description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，逐步返回变化。只在确定完整文字时给 expect）。默认 index.html。'
-      + (images ? '可选一张原创插画，填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
+      + (images ? '多图用 assets。单图可填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
       + '软件自动保存、试运行并交付。' + continueHint,
-    inputSchema: { type: 'object', properties: { finish, path: text, ...(images && { illustration: text }), content: text, steps },
+    inputSchema: { type: 'object', properties: { finish, path: text, ...(images && { illustration: text }), assets, content: text, steps },
       required: ['content'], additionalProperties: false } }, generalEntry]
 }
 
@@ -43,7 +49,8 @@ export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelT
 }
 
 export const pageSubmission = z.object({ path: z.string().regex(/\.html?$/i).default('index.html'),
-  content: z.string().min(1), illustration: z.string().trim().optional(), steps: z.unknown().optional() })
+  content: z.string().min(1), illustration: z.string().trim().optional(), assets: z.array(pageAssetSlotSchema).optional(),
+  steps: z.unknown().optional() })
 
 export interface PageReview {
   path: string; steps?: unknown; purpose?: 'required' | 'diagnostic'; viewport?: { width: number; height: number }
@@ -166,7 +173,7 @@ export function reviewMessages(initial: ModelChatMessage[], messages: ModelChatM
   const draft = baseDraft?.faultSlice ? { ...baseDraft, faultSlice: omitInlineImage(baseDraft.faultSlice) } : baseDraft
   const result = omitInlineImage(window.result) as ToolResult
   return [scope, ...initial, { role: 'user' as const, content: JSON.stringify({
-    savedPatch: window.savedPatch, ...result, draft }) },
+    savedPatch: omitInlineImage(window.savedPatch), ...result, draft }) },
     ...messages.slice(window.start)]
 }
 
@@ -182,8 +189,8 @@ type ReviewTool = Pick<ExecutionToolRecord, 'call' | 'result' | 'observationFail
 
 /** The caller owns execution and transport. ACP can inspect a workspace page without reading its source. */
 export async function createAndReviewPage<T extends ReviewTool>(
-  host: (id: string, call: ModelToolCall) => Promise<T>, signal: AbortSignal | undefined, options: ReviewContext & (
-  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } |
+  host: (id: string, call: ModelToolCall, unresolvedRefs?: string[]) => Promise<T>, signal: AbortSignal | undefined, options: ReviewContext & (
+  { create: z.infer<typeof pageSubmission>; canGenerate: boolean; assetOptions?: PageAssetOptions } |
   { saved: PageReview; source?: string; patch?: HtmlPagePatch; missing?: string[]; receipt?: ToolResult })) {
   const draft = 'create' in options ? options.create : undefined
   let saved = 'saved' in options ? options.saved : undefined
@@ -194,8 +201,9 @@ export async function createAndReviewPage<T extends ReviewTool>(
   const frames: T[] = []
   const observations: (ToolResult | undefined)[] = []
   let checked: ToolResult | undefined
-  const artwork = draft?.illustration && imageResultSpans(draft.content, 'html').some(s => s.resource === 'artwork')
-    ? draft.illustration : undefined
+  const assetOptions = 'create' in options ? options.assetOptions : undefined
+  let assets: PageAssetState[] | undefined
+  let unresolvedRefs: string[] | undefined
   let inlined = false
   const now = options.now ?? Date.now
   const store = options.store ?? new EffectivePageDraftStore()
@@ -209,9 +217,9 @@ export async function createAndReviewPage<T extends ReviewTool>(
 
   // Record only tools actually invoked, including failed previews. The write
   // receipt precedes both viewport checks and the parent html.create result.
-  async function run(id: 'art' | PageStage['stage'], call: ModelToolCall) {
+  async function run(id: 'art' | PageStage['stage'], call: ModelToolCall, callId: string = id) {
     const start = now()
-    const tool = await host(id, call)
+    const tool = await host(callId, call, id === 'write' ? unresolvedRefs : undefined)
     if (tool.callId) approvalCallIds.push(tool.callId)
     if (!toolNotStarted(tool)) stages.push({ callId: tool.callId, stage: id === 'art' ? 'artwork' : id,
       startedAt: tool.startedAt ?? start, endedAt: tool.receiptTime ?? now() })
@@ -226,21 +234,22 @@ export async function createAndReviewPage<T extends ReviewTool>(
     } else if (final && effective.status === 'verified') effective.status = 'unverified'
   }
   await runHtmlCreationGraph({
-    artwork: artwork ? async () => {
-      if (!draft || !('canGenerate' in options) || !options.canGenerate) {
-        facts.illustration = '未启用生图。未发起生图。'
-        return false
-      }
-      const { result } = await run('art', { name: 'image.generate', input: { prompt: artwork } })
-      const data = result?.kind === 'read' ? result.data as { status?: string; resources?: { htmlSource?: string }[] } : undefined
-      const url = data?.resources?.[0]?.htmlSource
-      if (!url) { facts.illustration = result?.kind === 'error' ? result.message : data?.status ?? '未取到插画'; return false }
-      source = await imageResultRewriter(async ref => ref === 'artwork' ? url : undefined)(draft.content, 'html')
-      inlined = source !== draft.content && url.startsWith('data:image/')
-      facts.illustration = { ...(!url.startsWith('data:') && { htmlSource: url }), referenced: source !== draft.content }
-      return source !== draft.content
+    artwork: draft && (draft.illustration || draft.assets?.length) && 'canGenerate' in options ? async () => {
+      const assembled = await assemblePageAssets({ ...assetOptions, content: draft.content, slots: draft.assets ?? [],
+        illustration: draft.illustration, canGenerate: options.canGenerate, signal, runTool: (id, call) => run('art', call, id) })
+      assets = assembled.assets
+      if (!assembled.legacyArtworkOnly) unresolvedRefs = assembled.missing
+      source = assembled.content
+      inlined = assembled.assets.some(slot => slot.inlined)
+      // A declined slot is a missing URL in the draft. Only a batch interruption
+      // cancels creation. The legacy single-image request still requires its image.
+      if (!assembled.legacyArtworkOnly || !assembled.assets.length) return assembled.applied
+      const [art] = assembled.assets
+      facts.illustration = art.applied ? { ...(!art.inlined && { htmlSource: art.source }), referenced: true } : art.error
+      return art.applied && source !== draft.content
     } : undefined,
     write: draft ? async () => {
+      if (!await pageAssetsCurrent(assetOptions, signal)) return false
       const input = parseOrdinaryInput('file.write', { mode: 'create', path: draft.path, content: source })
       const write = await run('write', { name: 'file.write', input })
       const path = savedFilePath(write)
@@ -248,7 +257,7 @@ export async function createAndReviewPage<T extends ReviewTool>(
       stages.at(-1)!.saved = true
       const callId = write.callId ?? 'write'
       effective = resolveEffectivePageDraft({ store, path, callId, source: source!, receipt: write.result,
-        submitted: true, inlined, current: await options.current?.(path) })
+        submitted: true, inlined, missing: unresolvedRefs, current: await options.current?.(path) })
       saved = { callId, path, steps, identity: effective.identity }
       return true
     } : undefined,
@@ -288,6 +297,13 @@ export async function createAndReviewPage<T extends ReviewTool>(
   await refresh(true)
   const inspection = saved && effective ? inspectPage(saved, effective, observations, checked, 2) : undefined
   const effectiveDraft = inspection?.effectiveDraft
+  if (assets && draft && !saved && assets.some(slot => slot.applied) && !await pageAssetsCurrent(assetOptions, signal)) {
+    assets = dropPageAssets(assets)
+    source = draft.content
+  }
+  if (assets) facts.assets = assetFacts(assets, effectiveDraft)
+  // Preview issues and error messages can quote a full src too. Keep the live timing and revision receipts below.
+  Object.assign(facts, omitInlineImage(facts))
   if (inspection) {
     facts.effectiveDraft = effectiveDraft
     facts.missing = inspection.missing

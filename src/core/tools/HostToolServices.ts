@@ -1493,13 +1493,14 @@ export class HostToolCoordinator {
       if (!this.runs.has(runId) && !entry.uncertain && !entry.receipt && this.results.get(operationId) === entry) this.results.delete(operationId)
     }, () => { entry.pending = false; entry.uncertain = true })
   }
-  invoke(runId: string, operationId: string, requestDigest: string, name: HostToolName, raw: unknown, waitForResult = false): Promise<ToolResult> {
+  invoke(runId: string, operationId: string, requestDigest: string, name: HostToolName, raw: unknown, waitForResult = false,
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     this.serviceRun(runId)
     if (name === 'image.status') return this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw))
     if (!this.services.images) return Promise.resolve(this.serviceUnavailable('宿主未配置图片服务'))
     const existing = this.results.get(operationId)
     if (existing) return existing.promise.then(result => structuredClone(result))
-    const promise = this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw), waitForResult)
+    const promise = this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw), waitForResult, beforeDispatch)
     this.rememberResult(runId, operationId, name, promise)
     return promise.then(result => structuredClone(result))
   }
@@ -1563,13 +1564,28 @@ export class HostToolCoordinator {
   }
   private async imageResult(job: ImageJob, snapshot: ImageJobSnapshot): Promise<ToolResult> {
     if (snapshot.jobId !== job.jobId || snapshot.runId !== (job.sourceRunId ?? job.runId) || snapshot.documentId !== (job.sourceDocumentId ?? job.documentId)) throw new Error('图像服务返回了不同任务的结果')
+    // A status query has a different operation ID. Only the original job identifies the producer.
+    const receipt = { job: snapshot.jobId, status: snapshot.status, stopped: snapshot.stopped,
+      ...(snapshot.jobId.startsWith('image-') ? { operationId: snapshot.jobId.slice(6) } : {}),
+      provenance: snapshot.provenance, ...(snapshot.failure ? { failure: snapshot.failure } : {}),
+      ...(snapshot.timing?.length ? { timing: snapshot.timing } : {}) }
     // A stopped operation may finish remotely. Its immutable receipt remains
     // readable through lookup, but the late live call must not become a success.
     if (job.controller.signal.aborted) return { kind: 'error', code: 'run-stopped', message: '任务已停止，迟到图片候选保留，未恢复任务授权',
-      data: { job: job.jobId, status: snapshot.status, stopped: true,
-      resources: this.imageSources(snapshot), provenance: snapshot.provenance, ...(snapshot.failure ? { failure: snapshot.failure } : {}) } }
+      data: { ...receipt, stopped: true, resources: this.imageSources(snapshot) } }
     if (job.scope === 'workspace') this.workspaceImageScope(job.runId)
     else this.authority.active(job.runId, job.documentId, job.epoch)
+    const data = { ...receipt, ...(job.scope === 'workspace' ? { scope: 'workspace' } : { documentId: job.documentId }) }
+    try {
+      return { kind: 'read', data: { ...data, resources: await this.imageResources(job, snapshot) } }
+    } catch (error) {
+      // Resource issuance failed after the provider finished. Preserve the real job for a read-only retry.
+      const code = (error as { code?: unknown } | null)?.code
+      return { kind: 'error', code: typeof code === 'string' ? code : 'image-continuation-resource-missing',
+        message: error instanceof Error ? error.message : '图片资源读取失败，请核查原作业。', data: { ...data, resources: [] } }
+    }
+  }
+  private async imageResources(job: ImageJob, snapshot: ImageJobSnapshot) {
     const resources = []
     if (snapshot.status === 'ready' && !snapshot.stopped) for (const resource of snapshot.resources) {
       let id = job.resources.get(resource.resourceId)
@@ -1584,10 +1600,10 @@ export class HostToolCoordinator {
       }
       resources.push({ resource: id, htmlSource: `cw-result:${encodeURIComponent(id)}`, source: this.standaloneReference(job.jobId, resource.resourceId), resourceId: resource.resourceId, mimeType: resource.mimeType, width: resource.width, height: resource.height, byteLength: resource.byteLength })
     }
-    return { kind: 'read', data: { job: job.jobId, ...(job.scope === 'workspace' ? { scope: 'workspace' } : { documentId: job.documentId }), status: snapshot.status, stopped: snapshot.stopped, resources, provenance: snapshot.provenance,
-      ...(snapshot.failure ? { failure: snapshot.failure } : {}), ...(snapshot.timing?.length ? { timing: snapshot.timing } : {}) } }
+    return resources
   }
-  private async execute(runId: string, operationId: string, requestDigest: string, name: HostToolName, input: z.infer<(typeof schema)[HostToolName]>, waitForResult = false): Promise<ToolResult> {
+  private async execute(runId: string, operationId: string, requestDigest: string, name: HostToolName,
+    input: z.infer<(typeof schema)[HostToolName]>, waitForResult = false, beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
     if (name === 'image.generate' || name === 'image.edit') {
       const value = schema[name].parse(input)
       const operation = name === 'image.edit' ? 'edit' : 'generate'
@@ -1613,9 +1629,14 @@ export class HostToolCoordinator {
       const request: ImageGenerationRequest = { jobId, runId, documentId, operation, prompt: value.prompt, selection, ...(references ? { referenceIds: references } : {}), ...(value.output ? { output: value.output } : {}) }
       const job: ImageJob = { kind: 'image', scope: target ? 'document' : 'workspace', jobId, runId, documentId, epoch: target?.snapshot.epoch ?? '', controller: new AbortController(), resources: new Map() }
       this.jobs.set(jobId, job)
-      const result = await this.services.images!.run(request, { signal: job.controller.signal, waitForResult,
+      const snapshot = await this.services.images!.run(request, { signal: job.controller.signal, waitForResult, beforeDispatch,
         ...(references ? { admittedReferences } : {}) })
-      return this.imageResult(job, result)
+      const result = await this.imageResult(job, snapshot)
+      const failure = snapshot.failure
+      if (result.kind === 'read' && failure?.outcome === 'not-sent'
+        && ['run-stopped', 'steering', 'image-rate-limited-for-run'].includes(failure.code))
+        return { kind: 'error', code: failure.code, message: failure.message, data: result.data }
+      return result
     }
     if (name === 'image.status') {
       const jobId = schema[name].parse(input).job
@@ -1623,7 +1644,15 @@ export class HostToolCoordinator {
       if (known?.runId === runId) return this.imageResult(this.get(runId, jobId, 'image') as ImageJob, await this.services.images!.read(jobId))
       // A completed result can outlive its SDK session. Current document grants
       // or the frozen workspace scope prove access; old task handles are not reused.
-      const snapshot = await this.services.images!.read(jobId), scope = await this.recoveredImageScope(runId, snapshot)
+      const snapshot = await this.services.images!.read(jobId)
+      // An unfinished, failed or stopped ancestor is diagnostic only. Do not adopt it into this
+      // run's live jobs, issue resources, or grant cancellation or application.
+      if (snapshot.jobId === jobId && ['unknown', 'running', 'preparing', 'failed', 'stopped'].includes(snapshot.status)
+        && this.builtInRun(runId).continuationReads.has(snapshot.runId)
+        && snapshot.documentId === this.workspaceImageScope(runId))
+        return { kind: 'read', data: { job: jobId, scope: 'workspace', status: snapshot.status,
+          stopped: snapshot.stopped, resources: [], failure: snapshot.failure } }
+      const scope = await this.recoveredImageScope(runId, snapshot)
       const recovered: ImageJob = { kind: 'image', ...scope, jobId, runId, sourceRunId: snapshot.runId,
         controller: new AbortController(), resources: new Map() }
       this.jobs.set(jobId, recovered)
