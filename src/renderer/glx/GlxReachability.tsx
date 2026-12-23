@@ -34,9 +34,9 @@ export function GlxReachability({ project, pageId, delivery, trail, onLocate, on
   const evidence = useMemo(() => scan ? pathEvidence(project) : undefined, [project, scan])
   const operation = evidence?.edges.find(e => 'edge:' + e.id === end)
   const goal = pages.find(p => 'page:' + p.id === end)?.id ?? ''
-  const report = useMemo(() => evidence && checkGlxPaths(project, evidence, start, goal, trail),
-    [project, evidence, start, goal, trail])
-  const current = tab ?? (operation && keys.find(key => report?.[key].some(line => line.edgeId === operation.id)))
+  const report = useMemo(() => evidence && checkGlxPaths(project, evidence, start, goal, trail, operation?.id),
+    [project, evidence, start, goal, trail, operation])
+  const current = tab ?? (report?.keyboardOnly.size ? 'issues' : operation && keys.find(key => report?.[key].some(line => line.edgeId === operation.id)))
     ?? keys.find(key => report?.[key].length) ?? 'review'
   const lines = report?.[current].slice()
   if (operation && current !== 'records') lines?.sort((a, b) => Number(b.edgeId === operation.id) - Number(a.edgeId === operation.id))
@@ -72,7 +72,7 @@ export function GlxReachability({ project, pageId, delivery, trail, onLocate, on
   return <>
     {delivery && report ? <div className="glx-route-brief">
       {launch}
-      <span>{report.issues.length ? report.issues.length + ' 处需核对 · ' : ''}{report.review.length
+      <span>{report.keyboardOnly.size ? '作品尚未达标 · ' : ''}{report.issues.length ? report.issues.length + ' 处需核对 · ' : ''}{report.review.length
         ? report.review.length + ' 项待试走' : '请在导出网页中验证触摸与离线运行'}</span>
     </div> : launch}
     {open && report && createPortal(<div className="modal-backdrop glx-route-back"
@@ -98,7 +98,8 @@ export function GlxReachability({ project, pageId, delivery, trail, onLocate, on
             <Play size={14} />从起点试走
           </button>}
         </div>
-        <p>{operation ? !report.possible.has(operation.from) ? '未找到到达此操作的无键盘入口。'
+        <p>{report.keyboardOnly.size ? <strong>作品尚未达标，有必经操作只能用键盘完成。</strong>
+          : operation ? !report.possible.has(operation.from) ? '未找到到达此操作的无键盘入口。'
           : report.successful.has(operation.id) ? '记录中有该操作的指针输入，仍需核对完整路径。' : '请重点核对选定的必经操作。'
           : goal && report.possible.has(goal) ? '结构上找到候选路线。' : ''}
           逐项核对真实操作。只看连线、使用作者工具或直接调用程序，均不能证明读者可用。</p>

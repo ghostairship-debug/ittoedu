@@ -1,0 +1,25 @@
+<!doctype html><body><h1>旧版逐段展示</h1><p id="step-1">一</p><p id="step-2">二</p><button type="button" id="step-3">上一步</button><button type="button" id="step-4">下一步</button><script>
+(() => {
+  const elements = ids => ids.map(id => document.getElementById(id)).filter(Boolean)
+  const steps = [["step-1"],["step-2"]].map(elements)
+  const controls = {"next":["step-4"],"previous":["step-3"]}
+  let shown = 0
+  function display(step, visible) {
+    for (const item of step) {
+      item.inert = !visible
+      item.style.visibility = visible ? '' : 'hidden'
+    }
+  }
+  for (const step of steps) display(step, false)
+  for (const button of elements(controls.next)) button.addEventListener('click', event => {
+    event.preventDefault()
+    if (shown < steps.length) display(steps[shown++], true)
+    else window.reader?.next?.()
+  })
+  for (const button of elements(controls.previous)) button.addEventListener('click', event => {
+    event.preventDefault()
+    if (shown) display(steps[--shown], false)
+    else window.reader?.previous?.()
+  })
+})()
+</script></body>

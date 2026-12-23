@@ -40,6 +40,54 @@ it('retains the locally handled action while binding its unrelated sibling', () 
   expect(bindPresentationNavigation(pages[0]!, ['current'])).toBe(html.replace('data-guoling-nav="previous"', 'onclick="window.reader?.previous?.();return false"'))
 })
 
+it.each([
+  '',
+  '<button data-guoling-nav="next" disabled>展开</button>',
+  '<input type="hidden" data-guoling-nav="next">',
+  '<section hidden><img data-guoling-nav="next"></section>',
+  '<body data-guoling-nav="next"></body>',
+  '<p data-guoling-reveal="问题"><span data-guoling-nav="next">展开</span></p>',
+  '<a href="#detail"><img data-guoling-nav="next"></a>',
+  '<a href="#detail" data-guoling-nav="next">目录</a>',
+  '<img data-guoling-nav="next" onclick="go()">',
+  '<img class="next" data-guoling-nav="next"><script>document.querySelector("img.next").addEventListener("click", go)</script>',
+])('keeps content available when there is no independent forward trigger (%#)', control => {
+  const source = control + '<p data-guoling-reveal="实验">温度计</p>'
+  const { pages } = parsePresentationScriptPages(['~~~html', source, '~~~'].join('\n'))
+  const messages: string[] = []
+  expect(bindPresentationNavigation(pages[0]!, ['start'], message => messages.push(message))).toBe(source)
+  expect(messages).toEqual([expect.stringMatching(/实验.*前进触发/)])
+})
+
+it('keeps a previous-only link functional without turning it into a reveal gate', () => {
+  const source = '<span data-guoling-nav="previous">回看</span><p data-guoling-reveal="实验">温度计</p>'
+  const { pages } = parsePresentationScriptPages(['~~~html', source, '~~~'].join('\n'))
+  expect(bindPresentationNavigation(pages[0]!, ['start'])).toBe(
+    '<span onclick="window.reader?.previous?.();return false">回看</span><p data-guoling-reveal="实验">温度计</p>')
+})
+
+it('does not add a second click to text in an authored destination', () => {
+  const source = '<a href="#back"><span data-guoling-nav="next">更多</span></a>'
+  const { pages } = parsePresentationScriptPages(['~~~html', source, '~~~'].join('\n'))
+  expect(bindPresentationNavigation(pages[0]!, ['start'])).toBe(source)
+})
+
+it.each(['button', 'button.cta', '.cta'])('only reserves the first querySelector(%s) match even when it is an ordinary button', selector => {
+  const own = '<button class="cta">说明</button>'
+  const next = '<button class="cta" data-guoling-nav="next">继续</button>'
+  const script = '<script>document.querySelector("' + selector + '").addEventListener("click", showHint)</script>'
+  const { pages } = parsePresentationScriptPages(['~~~html', own + next + script, '~~~'].join('\n'))
+  expect(bindPresentationNavigation(pages[0]!, ['start'])).toBe(
+    own + '<button class="cta" onclick="window.reader?.next?.();return false">继续</button>' + script)
+})
+
+it('preserves each matching element of an author-owned querySelectorAll', () => {
+  const html = '<button data-guoling-nav="previous">上一个</button><button data-guoling-nav="next">下一个</button>' +
+    '<script>document.querySelectorAll("button").forEach(b => b.addEventListener("click", showHint))</script>'
+  const { pages } = parsePresentationScriptPages(['~~~html', html, '~~~'].join('\n'))
+  expect(bindPresentationNavigation(pages[0]!, ['start'])).toBe(html)
+})
+
 it('preserves clicks on compound button selectors without overriding a separately enabled next button', () => {
   const html = `<button class="more" data-guoling-nav="next">展开</button>
     <button id="close" class="action" data-guoling-nav="previous">收起</button>

@@ -85,7 +85,7 @@ const sameGesture = (trigger: string, event?: string) => trigger === event ||
   trigger === 'keyboard' && (event === 'keydown' || event === 'keyup' || event === 'keypress')
 
 export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof pathEvidence>,
-  start = entryPage(project).id, goal = '', trail: readonly GlxTrailStep[] = []) {
+  start = entryPage(project).id, goal = '', trail: readonly GlxTrailStep[] = [], required?: string) {
   const { edges, outlets } = evidence
   const { deck, canvas } = project
   const names = new Map(deck.pages.map((p, i) => [p.id, (i + 1) + ' · ' + p.title]))
@@ -100,13 +100,14 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
 
   const successful = new Map<string, GlxTrailStep>()
   const attempted = new Map<string, GlxTrailStep>()
+  const keyboardOnly = new Set<string>()
   const byId = new Map(edges.map(edge => [edge.id, edge]))
   for (const step of trail) {
     const found = step.edgeId && byId.get(step.edgeId)
     const candidates = found ? [found] : step.edgeId ? [] : edges.filter(e =>
       e.blockId === step.blockId && (step.outlet ? e.outlet === step.outlet :
-        step.placement ? e.kind === 'block' : step.selector && e.selector === step.selector &&
-          sameGesture(e.trigger, step.trigger)))
+        step.placement ? e.kind === 'block' : sameGesture(e.trigger, step.trigger) &&
+          (step.selector && e.selector === step.selector || e.trigger === 'keyboard' && !e.selector)))
     const matches = candidates.filter(edge => !edge.disabled && edge.from === step.from && (step.issue || edge.back ||
       (edge.to === step.to && edge.cameraId === step.cameraId)))
     const matched = matches.length === 1 ? matches[0] : undefined
@@ -138,6 +139,18 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
   }
   const possible = walk(start, graph, controls)
   const includingKeys = walk(start, withKeys, controls)
+  // A page reachable via keyboard is not necessarily mandatory. Check the
+  // selected operation or remove this leg and test the chosen destination.
+  const destination = goal || (required && byId.get(required)?.from)
+  function mandatory(edge: FlowEdge) {
+    if (required === edge.id) return true
+    if (!destination || !edge.to || !includingKeys.has(destination)) return false
+    const without = new Map(withKeys)
+    const exits = new Set(withKeys.get(edge.from))
+    exits.delete(edge.to)
+    without.set(edge.from, exits)
+    return !walk(start, without, controls).has(destination)
+  }
   const placements = new Map<string, ReturnType<typeof blocksForPage>>()
   function checkHit(edge: FlowEdge) {
     if (!edge.blockId) return ''
@@ -170,10 +183,20 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
     if (last?.issue) { issues.push(line('上次未完成 · ' + last.issue + '。请重试。')); continue }
     if (successful.has(id)) continue
     if (trigger === 'keyboard') {
-      const only = to && includingKeys.has(to) && !possible.has(to)
-      const list = only ? issues : review
-      list.push(line(only ? '已知路径只靠键盘，需为同一任务设计可触摸操作。'
-        : '键盘触发。请核对同一条件和任务是否有触摸操作。'))
+      const alternatives = byPage.get(from)?.filter(other => other.trigger !== 'keyboard' && !other.broken &&
+        (edge.back ? other.back : to && !other.back && other.to === to && other.cameraId === edge.cameraId) &&
+        (!edge.outlet || other.outlet === edge.outlet && other.blockId === edge.blockId)) ?? []
+      if (alternatives.some(other => successful.has(other.id))) continue
+      const untried = alternatives.some(other => {
+        const attempt = attempted.get(other.id)
+        return !attempt?.issue || !pointer(attempt)
+      })
+      if (last?.input === 'keyboard' && !untried && mandatory(edge)) {
+        keyboardOnly.add(id)
+        issues.push(line('必经操作实测只靠键盘，未找到等价的点击或触摸操作。请补充可用的触发方式后重试。'))
+      } else review.push(line(last?.input === 'keyboard'
+        ? '已记录键盘操作，等价触摸路径或是否必经尚未验证。'
+        : '键盘触发，实际路径未验证。请核对同一任务能否通过点击或触摸完成。'))
       continue
     }
     const risk = checkHit(edge)
@@ -204,9 +227,8 @@ export function checkGlxPaths(project: ProjectData, evidence: ReturnType<typeof 
   }
   if (goal && goal !== start && !possible.has(goal)) {
     const keyboard = includingKeys.has(goal)
-    const list = keyboard ? issues : review
-    list.unshift({ pageId: goal, title: '指定终点 · ' + page(goal), detail: keyboard
-      ? '从指定起点只找到依赖键盘的路线。' : '未找到已知路线，需检查断点或实走程序分支。' })
+    if (!keyboardOnly.size) review.unshift({ pageId: goal, title: '指定终点 · ' + page(goal), detail: keyboard
+      ? '只找到依赖键盘的候选路线，实际路径未验证。' : '未找到已知路线，需检查断点或实走程序分支。' })
   }
-  return { issues, review, records, notes, possible, successful, page }
+  return { issues, review, records, notes, possible, successful, keyboardOnly, page }
 }

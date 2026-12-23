@@ -20,7 +20,7 @@ import { captureProgramOriginal } from '../htmlImport/programOriginal'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import type { ImportDiagnostic } from '../../../core/htmlImport/types'
 import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
-import { bindPresentationNavigation, parsePresentationScriptPages, pageFromHtml } from '../../../shared/html/presentationScriptPages'
+import { bindPresentationNavigation, parsePresentationScriptPages, pageFromHtml, type ScriptIssue, type ScriptPage } from '../../../shared/html/presentationScriptPages'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { id as projectName, type ProjectData } from '../../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../../core/v2/projectEdit'
@@ -219,6 +219,11 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
     const pages: GlxWorkflowSources['pages'] = []
     const files = new Map<string, Uint8Array>()
     const issues = new Set<string>()
+    const bind = (draft: ScriptPage, i: number, ids: string[]) => {
+      const position = `第 ${i + 1} 页`
+      const title = draft.title === position ? position : position + '“' + draft.title + '”'
+      return bindPresentationNavigation(draft, ids, message => issues.add(title + '的' + message))
+    }
     const add = (path: string, bytes: Uint8Array) => {
       const prior = files.get(path)
       if (prior && !Buffer.from(prior).equals(bytes)) fail('workflow-source-conflict', '工程来源重名：' + path)
@@ -247,11 +252,12 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
           directory: posix.dirname(sealed.name) }
         : await readers.presentationScript(runId, manuscript.pagesFrom)
       const parsed = parsePresentationScriptPages(script.markdown)
+      for (const issue of parsed.issues ?? []) issues.add(issue.message)
       const base = manuscript.assetBase ?? script.directory
       const pageIds = parsed.pages.map((_, i) => glxPageId(i))
       for (const [i, draft] of parsed.pages.entries()) {
         if (draft.content === undefined) fail('workflow-source-invalid', parsed.issues?.find(issue => issue.pageIndex === i)?.message ?? '呈现稿缺少页面内容')
-        const html = applyPageDraftStyle(bindPresentationNavigation(draft, pageIds), parsed.sharedCss)
+        const html = applyPageDraftStyle(bind(draft, i, pageIds), parsed.sharedCss)
         const input = await readers.inlinePage(runId, base, html)
         const entry = posix.join(base.replace(/\\/g, '/').replace(/^(?:[a-z]:)?\/+/i, ''), glxPagePath(i))
         page(entry, Buffer.from(html), input.siblingFiles, draft.title, input.diagnostics)
@@ -260,9 +266,16 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       const contents = 'slides' in manuscript ? manuscript.slides : [manuscript.content]
       const pageIds = contents.map((_, i) => glxPageId(i))
       for (const [i, source] of contents.entries()) {
-        const html = 'slides' in manuscript
-          ? bindPresentationNavigation(pageFromHtml(source, '', i, contents.length, [], 'inline'), pageIds) : source
-        page(glxPagePath(i), Buffer.from(html), await readers.inlineProgramFiles(runId, html))
+        let html = source
+        let title: string | undefined
+        if ('slides' in manuscript) {
+          const diagnostics: ScriptIssue[] = []
+          const draft = pageFromHtml(source, '', i, contents.length, diagnostics, 'inline')
+          for (const issue of diagnostics) issues.add(issue.message)
+          html = bind(draft, i, pageIds)
+          title = draft.title
+        }
+        page(glxPagePath(i), Buffer.from(html), await readers.inlineProgramFiles(runId, html), title)
       }
     }
     const workbook = 'workbook' in manuscript && manuscript.workbook

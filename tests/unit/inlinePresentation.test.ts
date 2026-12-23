@@ -71,7 +71,7 @@ it('names the four rain lesson pages from the leading styled title rather than a
   expect(pageFromHtml('<div class="subtitle">副题</div><div class="title"></div><h2>记录</h2>', '', 0, 1, [], 'inline').title).toBe('记录')
 })
 
-it('uses the document title for a page without a heading and binds its reveal and destination after page allocation', () => {
+it('uses the document title and binds an authored destination without turning it into a reveal trigger', () => {
   const html = '<title>雨 &amp; 雪</title><p aria-label="雪量" data-guoling-reveal="显色">10 毫米</p><button data-guoling-nav="page-2">看详情</button>'
   const page = pageFromHtml(html, '', 0, 2, [], 'inline')
   expect(page).toMatchObject({ title: '雨 & 雪', reveals: [{ title: '显色', show: ['雪量'] }] })
@@ -81,13 +81,10 @@ it('uses the document title for a page without a heading and binds its reveal an
     expect(document.querySelector('button[data-jump="second"]')?.textContent).toBe('看详情')
     expect(document.querySelector('[data-guoling-nav]')).toBeNull()
     const amount = document.querySelector<HTMLElement>('[aria-label="雪量"]')!
-    const buttons = Array.from(document.querySelectorAll('button'))
-    expect(amount.style.visibility).toBe('hidden')
-    buttons.find(button => button.textContent === '下一步')!.click()
+    expect(document.querySelectorAll('button')).toHaveLength(1)
+    expect(amount.hasAttribute('inert')).toBe(false)
     expect(window.getComputedStyle(amount).visibility).toBe('visible')
     expect(amount.textContent).toBe('10 毫米')
-    buttons.find(button => button.textContent === '上一步')!.click()
-    expect(amount.style.visibility).toBe('hidden')
   } finally { window.close() }
 })
 

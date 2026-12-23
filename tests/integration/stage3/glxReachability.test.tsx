@@ -27,13 +27,58 @@ it('checks keyboard-only, missing and unknown branches separately and never pres
     '<span data-jump="missing">错误</span>', '<p>结束</p>')
   const graph = pathEvidence(p)
   const result = checkGlxPaths(p, graph)
-  expect(result.issues.map(x => x.detail)).toEqual(expect.arrayContaining([expect.stringContaining('只靠键盘'), '目标页不存在']))
+  expect(result.issues.map(x => x.detail)).toEqual(['目标页不存在'])
+  expect(result.review.map(x => x.detail)).toContainEqual(expect.stringMatching(/键盘.*未验证/))
   expect(result.review.map(x => x.detail)).toContain('未确认实际去向')
   expect(result.possible.has('p2')).toBe(false)
   const single = draft('<p>独立海报</p>')
   const poster = checkGlxPaths(single, pathEvidence(single))
   expect(poster.issues).toEqual([])
   expect(poster.notes[0].title).toContain('可作终点')
+})
+
+it('locates a verified keyboard-only leg when the user marks it mandatory or selects a destination beyond it', () => {
+  const p = draft('<script>document.addEventListener("keydown", () => reader.go("p2"))</script>',
+    '<span data-jump="p3">结果</span>', '<p>结束</p>')
+  const onLocate = vi.fn()
+  const graph = pathEvidence(p)
+  const keyboard = graph.edges.find(edge => edge.trigger === 'keyboard')!
+  const trail = [{ from: 'p1', to: 'p2', trigger: 'keydown', input: 'keyboard' }]
+  expect(checkGlxPaths(p, graph, 'p1', 'p3').issues).toEqual([])
+  expect(checkGlxPaths(p, graph, 'p1', 'p3', trail).keyboardOnly.has(keyboard.id)).toBe(true)
+  render(<GlxReachability project={p} trail={trail} onLocate={onLocate} />)
+  fireEvent.click(screen.getByRole('button', { name: '检查路径' }))
+  expect(screen.queryByText(/作品尚未达标/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('检查目标'), { target: { value: 'edge:' + keyboard.id } })
+  expect(screen.getByText(/作品尚未达标/)).toBeVisible()
+  expect(screen.getByText(/必经操作实测只靠键盘/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '定位连线' }))
+  expect(onLocate).toHaveBeenCalledWith('p1', keyboard.id, undefined)
+})
+
+it('does not turn an untested branch, alternative route, or ambiguous keyboard record into a failed work', () => {
+  const key = '<script>document.addEventListener("keydown", () => reader.go("p2"))</script>'
+  const trail = [{ from: 'p1', to: 'p2', trigger: 'keydown', input: 'keyboard' }]
+  for (const source of [key + '<a data-jump="p2">点这里</a>', key + key, key + '<a data-jump="p3">直接查看结果</a>']) {
+    const p = draft(source, '<span data-jump="p3">结果</span>', '<p>结束</p>')
+    const report = checkGlxPaths(p, pathEvidence(p), 'p1', 'p3', trail)
+    expect(report.issues).toEqual([])
+    expect(report.review.some(line => line.detail.includes('未验证'))).toBe(true)
+  }
+})
+
+it('keeps an unknown program branch and an unrelated pointer record separate from a required keyboard operation', () => {
+  const p = draft('<script>document.addEventListener("keydown", () => reader.go("p2"))</script>' +
+    '<button id="other" onclick="reader.go(getTarget())">试试别的</button>', '<p>目标</p>')
+  const graph = pathEvidence(p)
+  const keyboard = graph.edges.find(edge => edge.trigger === 'keyboard')!
+  const report = checkGlxPaths(p, graph, 'p1', '', [
+    { from: 'p1', to: 'p2', trigger: 'keydown', input: 'keyboard' },
+    { from: 'p1', to: 'p2', trigger: 'click', input: 'touch', selector: '#other' },
+  ], keyboard.id)
+  expect(report.keyboardOnly.has(keyboard.id)).toBe(true)
+  expect(report.review.map(line => line.detail)).toContain('未确认实际去向')
+  expect(report.successful.size).toBe(0)
 })
 
 it('keeps intentional cycles, distinguishes exits and tests actual back history only at the chosen start', () => {
