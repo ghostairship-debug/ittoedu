@@ -1,16 +1,97 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { plannedWorkflowProduct } from '../../../core/tools/WorkflowIntent'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import { compileStudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
-import { workflowCompositionSchema } from '../../../shared/workbench/workflowComposition'
+import { composeWorkflows, workflowCompositionSchema, type CompositionResult, type WorkflowComposition,
+  type WorkflowRecheck } from '../../../shared/workbench/workflowComposition'
+import type { WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
+import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { workflowOutputValue } from './workflowExecution'
 
-/** One stable surface regardless of the number of enabled definitions. */
+const choicesSchema = z.array(z.strictObject({ index: z.int().nonnegative(), use: z.string().regex(/^.+@[1-9]\d*$/) }))
+
+/** The host separates choices from the original goals before resolving a supplement. */
 export const libraryTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '用已启用的工作流新建成果或做分析。一次提交各件目标 goal 和类型 kind，需共用同一核查或材料时给 shared。按差异选用时才给 use。没有合适流程可直接做。修改或导出现有作品请用原工具。',
-  inputSchema: z.toJSONSchema(workflowCompositionSchema) as ModelToolDefinition['inputSchema'],
+  description: '用已启用的工作流新建成果或做分析。一次提交各件目标 goal 和类型 kind。补选时保留原 goals 和 shared，核对 extraEffects，只在 choices 中提交缺口的 index 和所选版本 use。宿主保留匹配结果并复核来源。没有合适流程可直接做。修改或导出现有作品请用原工具。',
+  inputSchema: z.toJSONSchema(workflowCompositionSchema.extend({ choices: choicesSchema.optional() })) as ModelToolDefinition['inputSchema'],
+}
+
+type Discovery = Exclude<CompositionResult, { status: 'ready' }>
+type Supplement = { previous: Discovery; choices: z.infer<typeof choicesSchema> }
+// A receipt can be rechecked even after a successful compilation. It never
+// stores an executable graph or a grant. Dropping the receipt ends its lifetime.
+const discoveries = new WeakMap<Discovery, {
+  workspaceId: string; instruction: string; request: WorkflowComposition; decision: Discovery
+}>()
+
+function completeRequest(workspaceId: string, request: WorkflowComposition, instruction: string, supplement: Supplement): WorkflowRecheck | undefined {
+  const record = discoveries.get(supplement.previous)
+  if (!record || record.workspaceId !== workspaceId || record.instruction !== instruction
+    || !isDeepStrictEqual(request, record.request) || !isDeepStrictEqual(supplement.previous, record.decision))
+    throw new Error('原始目标或发现结果已改变，请重新发现工作流。')
+
+  const { matched, gaps, candidates } = record.decision
+  const targets = [...matched, ...gaps]
+  if (targets.length !== request.goals.length || new Set(targets.map(t => t.index)).size !== targets.length
+    || targets.some(t => request.goals[t.index]?.goal !== t.goal))
+    throw new Error('发现结果的目标序号不完整或重复。')
+
+  const choices = new Map<number, string>()
+  for (const { index, use } of choicesSchema.parse(supplement.choices)) {
+    const gap = gaps.find(g => g.index === index)
+    if (!gap || choices.has(index) || gap.choices && !gap.choices.some(c => c.use === use))
+      throw new Error('请按缺口选择一个可用的方法。')
+    choices.set(index, use)
+  }
+  // A bundle is one decision. Never extend it across a match or a different choice.
+  const bundle = candidates.find(c => c.outputs.length > 1 && choices.get(c.index) === c.use)
+  if (bundle) {
+    if (matched.length || gaps.some(g => !g.choices?.some(c => c.use === bundle.use))
+      || [...choices.values()].some(use => use !== bundle.use))
+      throw new Error('整包方法必须一致覆盖全部目标。')
+    for (const gap of gaps) choices.set(gap.index, bundle.use)
+  }
+  if (choices.size !== gaps.length) return
+
+  const automatic = new Set<number>()
+  const pins = new Map<number, Discovery['matched'][number] | Discovery['candidates'][number]>()
+  for (const match of matched) {
+    const { index, use } = match
+    if (!request.goals[index].use) automatic.add(index)
+    request.goals[index].use = use
+    pins.set(index, match)
+  }
+  for (const [index, use] of choices) {
+    const option = candidates.find(c => c.index === index && c.use === use)
+    // A gap with no options can only be filled by an explicit current version.
+    request.goals[index].use = use
+    if (option) pins.set(index, option)
+  }
+  return { automatic, pins }
+}
+
+/** Only this host boundary accepts supplements. Keep the original request and
+ * receipt here, then recheck selections against the current library and grants. */
+export async function resolveLibraryWorkflow(library: Pick<WorkflowLibraryStore, 'enabled'>, workspaceId: string,
+  input: WorkflowComposition, instruction: string, lookup?: WorkflowMaterialLookup, supplement?: Supplement) {
+  const request = workflowCompositionSchema.parse(input)
+  const recheck = supplement && completeRequest(workspaceId, request, instruction, supplement)
+  if (supplement && !recheck) return supplement.previous
+  const current = await library.enabled(workspaceId)
+  const result = composeWorkflows(current, request, instruction, lookup, recheck)
+  if (result.status !== 'ready') {
+    // The host accepts selections per target, including consumers of a single read prompt.
+    result.gaps = result.gaps.flatMap(({ also = [], ...gap }) => [gap, ...also]).sort((a, b) => a.index - b.index)
+    // A failed recheck is diagnostic. Retry the original discovery so a failed
+    // pin cannot become an unrestricted unavailable gap on the next attempt.
+    if (!supplement) discoveries.set(result, { workspaceId, instruction, request, decision: structuredClone(result) })
+    return result
+  }
+  return { ...result, definition: compileStudioPlan(result.plan, result.bindings) }
 }
 
 /** No model round solely to recite a sealed result. An unfinished terminal
