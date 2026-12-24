@@ -6,7 +6,8 @@ import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../sh
 import type { ToolResult } from '../../../shared/workbench/tools'
 import { jobViewReceipt, saveFact } from '../../../core/tools/modelToolResult'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { delegationJobProducer, savedSelection, serviceToolOutcome, toolFailed } from './executionOutcome'
+import { delegationJobProducer, savedSelection, serviceToolOutcome, toolFailed, type SettledExecutionRun } from './executionOutcome'
+import { candidateDocumentBinding, workflowPendingTargets } from './workflowPendingTargets'
 import { glxWorkflowCreateSchema, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { projectEditInputSchema } from '../../../core/v2/projectEdit'
 import type { ProjectData } from '../../../core/v2/guolingProject'
@@ -63,6 +64,15 @@ export async function bindGlxWorkflowNode(record: ExecutionRunRecord, nodeId: st
   reopen?: (binding: SavedCourseIdentity, documentId: string) => Promise<string>): Promise<{
     call: WorkflowCall; expectedDocument?: ExecutionToolRecord['hostExpectedDocument']; files?: ProjectData['files']
   } | undefined> {
+  const binding = candidateDocumentBinding(record, nodeId, call, id => workflowToolRecord(record.workflow!.nodes[id], sources))
+  if (binding) {
+    const { expectedDocument, renew } = binding
+    if (renew) {
+      const target = await gateway.issueTarget(record.runId, expectedDocument.documentId, { kind: 'document' })
+      call = { ...call, input: { ...call.input as object, [renew]: target } }
+    }
+    return { call, expectedDocument }
+  }
   if (nodeId === 'delivery:connect' && call.name === 'project.edit') {
     const gate = record.workflow?.nodes['delivery:gate']
     const receipt = gate?.status === 'succeeded' && workflowToolRecord(gate, sources)
@@ -348,7 +358,8 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
 }
 
 /** A compact, source-backed stage handoff; it cannot grant permission or prove quality. */
-export function workflowContextData(record: ExecutionRunRecord, sources: ReadonlyMap<string, ExecutionRunRecord>, projectOutput = true) {
+export function workflowContextData(record: ExecutionRunRecord, sources: ReadonlyMap<string, ExecutionRunRecord>, projectOutput = true,
+  settlement?: SettledExecutionRun) {
   const state = record.workflow
   if (!state) return undefined
   const current = state.definition.nodes.find(node => node.id === state.activeNodeId)
@@ -359,11 +370,18 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       ...(output === undefined ? {} : { output: projectOutput && sourceId ? projectModelDeliveryValue(output, sourceId,
         Math.max(1024, Math.floor(12000 / Math.max(1, current?.needs?.length ?? 1)))) : output }) }]
   }))
+  const pendingTargets = workflowPendingTargets(settlement ?? record)
   return { name: state.definition.name, revision: state.revision, status: state.status, needsReview: workflowNeedsReview(record),
+    ...(pendingTargets.length ? { pendingTargets } : {}),
+    ...(pendingTargets.some(item => item.canContinue) ? {
+      handoff: '用 workflow revise 和当前 revision 接手。plan 用 after 引用原任务，完整图的新步骤用 continuesFrom 和 needs 指向候选 nodeId，工具参数引用原结果。保留已交付分支。',
+    } : {}),
     schemaVersion: state.definition.schemaVersion,
     ...(state.replacements ? { replacements: { ...state.replacements } } : {}),
     current: current?.kind === 'agent' ? { id: current.id, task: current.task, inputs } : null,
     nodes: state.definition.nodes.map(node => ({ id: node.id, ...(node.label ? { task: node.label } : {}), kind: node.kind, status: state.nodes[node.id].status,
+      ...(node.reviewFor ? { reviewFor: node.reviewFor } : {}),
+      ...(node.continuesFrom ? { continuesFrom: node.continuesFrom } : {}),
       ...(state.replacements?.[node.id] ? { replacedBy: state.replacements[node.id] } : {}),
       ...(state.nodes[node.id].failureKind ? { failureKind: state.nodes[node.id].failureKind } : {}),
       ...(state.nodes[node.id].error ? { error: state.nodes[node.id].error } : {}),

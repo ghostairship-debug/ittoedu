@@ -68,6 +68,23 @@ function officeFormat(filename: string): OfficeFormat {
   return format
 }
 
+/** Resolve the named target of file.write(create) before content is available.
+ * An untitled draft has no workspace path. */
+export function resolveFileCreation(input: { path?: string; name?: string; kind?: string }) {
+  const format = officeFileFormat(input)
+  if (!input.name && !input.path && !format) return
+  const directory = input.path && !input.name ? path.dirname(input.path) : input.path
+  let filename = input.name ?? (input.path ? path.basename(input.path) : '新建')
+  if (format) {
+    if (!path.extname(filename)) filename += '.' + format
+    validateWorkspaceEntryName(filename)
+    if (officeFormat(filename) !== format || (input.kind && input.kind !== format)) throw new Error('Office 文件名与指定格式不符。')
+    return { directory, filename, kind: format }
+  }
+  const target = creationInput({ name: filename, kind: input.kind })
+  return { directory, filename: target.name, kind: createKind(target.name, target.kind) }
+}
+
 type CapturedOfficeTarget = { session?: string; references: ExecutionFileReference[] }
 /** Use only an unambiguous native object. A multi-area focus stays intact on the original file. */
 function officeReadObject(format: OfficeFormat, reference?: ExecutionFileReference) {
@@ -348,24 +365,14 @@ export class AgentFileService implements AgentFilePort {
     } else if (name === 'file.write') {
       const input = agentFileSchemas[name].parse(raw)
       if (input.mode === 'create') {
-        const format = officeFileFormat(input)
-        if (!input.name && !input.path && !format) {
+        const target = resolveFileCreation(input)
+        if (!target) {
           if (input.kind !== 'glx-v2') sourceDraft.parse(input)
           return { paths: [], outside: false }
         }
-        const directory = input.path && !input.name ? path.dirname(input.path) : input.path
-        let filename = input.name ?? (input.path ? path.basename(input.path) : '新建')
-        if (format) {
-          if (!path.extname(filename)) filename += '.' + format
-          validateWorkspaceEntryName(filename)
-          if (officeFormat(filename) !== format || (input.kind && input.kind !== format)) throw new Error('Office 文件名与指定格式不符。')
-        } else {
-          const target = creationInput({ name: filename, kind: input.kind })
-          const kind = createKind(target.name, target.kind)
-          if (kind === 'glx-v2' && input.content !== '')
-            throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
-          filename = target.name
-        }
+        const { directory, filename, kind } = target
+        if (kind === 'glx-v2' && input.content !== '')
+          throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
         const wanted = path.resolve(context.workspaceRoot, directory ?? '.', filename)
         try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, filename)] }
         catch (error) {
