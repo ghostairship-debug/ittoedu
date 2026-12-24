@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import type { WorkflowLibraryDraft, WorkflowLibraryInput, WorkflowLibraryItem } from './workflowLibrary'
 import { bindWorkflowMaterials, workflowDigest, type WorkflowMaterialInput, type WorkflowMaterialLookup } from './workflowDiscovery'
-import { isStudioFile, isStudioSource, studioBoardPlanSchema, studioDeliveryIds, studioDeliverySelection, studioKinds, studioLabels,
-  studioLevels, studioTask, type StudioNode, type StudioPlan } from './studioPlan'
+import { distinctStudioTargets, isStudioFile, isStudioSource, matchesStudioTarget, studioBoardPlanSchema, studioDeliveryIds, studioDeliverySelection,
+  studioKinds, studioLabels, studioLevels, studioTargetFileSchema, studioTask, type StudioNode, type StudioPlan } from './studioPlan'
 
 const join = (...values: (string | undefined)[]) => values.map(s => s?.trim()).filter(Boolean).join('\n')
 const fresh = () => 'n' + crypto.randomUUID().slice(0, 12)
@@ -75,7 +75,9 @@ export function insertLibraryItem(plan: StudioPlan | null, item: WorkflowLibrary
 
 const text = z.string().trim().min(1)
 export const workflowCompositionSchema = z.object({
-  goals: z.array(z.strictObject({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional() })).min(1),
+  goals: z.array(z.strictObject({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional(),
+    targetFile: studioTargetFileSchema.optional() }).refine(matchesStudioTarget, '交付文件扩展名与目标类型不一致。')).min(1)
+    .refine(goals => distinctStudioTargets(goals.map(g => g.targetFile)), '交付文件名重复，请为各件成果指定不同的文件名。'),
   shared: text.optional().describe('仅描述共用要求或来源，不用于绑定字段或授权。'),
 }).strict()
 export type WorkflowComposition = z.infer<typeof workflowCompositionSchema>
@@ -135,10 +137,11 @@ function bundleCoverage(c: Candidate, goals: Goal[]) {
     if (direct.length !== 1) named = false
     const options = direct.length ? direct : sameKind.length === 1 ? sameKind
       : sameKind.filter(n => namesMethod(n.label, goal.goal))
-    if (options.length !== 1 || assigned.has(options[0])) return 'ambiguous'
+    if (options.length !== 1 || assigned.has(options[0])) return
     assigned.add(options[0])
   }
-  return named ? 'named' : 'choice'
+  // Keep the mapping even when the library's declaration order differs from the goals.
+  return { c: { ...c, products: [...assigned] }, named }
 }
 
 /** Collapse copies only when content and wiring agree, including the order of reference images. */
@@ -249,7 +252,7 @@ type Parts = {
 /** Fork per method, including promotions of an intermediate to a delivery.
  * An unresolved second input must leave no trace of the first input. */
 function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' | 'brief'>, lookup: WorkflowMaterialLookup | undefined,
-  base: Parts | undefined, method: WorkflowLibraryItem, target: string) {
+  base: Parts | undefined, method: WorkflowLibraryItem, target: string, targetFiles: Map<string, string | undefined>) {
   const shared = header.brief
   const nodes = base?.nodes.slice() ?? []
   const reused = new Map(shared ? base?.reused : undefined)
@@ -265,6 +268,11 @@ function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' 
     const reuse = !!port || goal === shared
     const prior = new Map(reuse ? reused.get(ref(item)) : undefined)
     if (port && prior.has(port.id)) return prior.get(port.id)
+    // A second named delivery needs its own worker even if its brief is identical.
+    if (!port) for (const [id, targetFile] of targetFiles) {
+      const published = prior.get(id)
+      if (published?.deliver && (targetFile || published.targetFile)) prior.delete(id)
+    }
     // A source port contributes its ancestors, never unrelated siblings or their publications.
     const slice = new Set<string>(), index = new Map(item.plan.nodes.map(n => [n.id, n]))
     const include = (id: string) => {
@@ -296,16 +304,22 @@ function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' 
       for (const node of block) prior.set(node.origin.node, node)
       reused.set(ref(item), prior)
       if (port) return prior.get(port.id)
-      // A published result can also serve a downstream goal, in either declaration order.
-      for (const id of studioDeliveryIds(item.plan) ?? []) {
-        const node = prior.get(id)!
-        if (node.deliver) continue
-        const published = { ...node, deliver: true }
-        nodes[nodes.indexOf(node)] = published
-        prior.set(id, published)
+    }
+    // Promote a reused upstream only when the method publishes it. A filename
+    // alone never promotes a candidate, nor mutates another preview's nodes.
+    const publications = new Set(studioDeliveryIds(item.plan))
+    for (const node of reuse ? item.plan.nodes.map(n => prior.get(n.id)!) : block) {
+      const id = node.origin!.node, targetFile = targetFiles.get(id)
+      const promote = reuse && publications.has(id) && !node.deliver
+      if (promote || targetFile) {
+        const output = { ...node, ...(promote && { deliver: true }), ...(targetFile && { targetFile }) }
+        nodes[nodes.indexOf(node)] = output
+        if (reuse) prior.set(id, output)
+        roots.push(output)
+      } else {
+        roots.push(node)
       }
     }
-    roots.push(...(reuse ? item.plan.nodes.map(n => prior.get(n.id)!) : block))
   }
   add(method, target)
   // Substitution and context joining can exceed the limits of a valid library draft.
@@ -364,8 +378,9 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
   const operations = new Map<string, StudioNode>()
   function preview(c: Candidate, index: number, base = parts) {
     const bundle = c.products.length > 1
+    const targetFiles = new Map(c.products.map((node, i) => [node.id, goals[bundle ? i : index].targetFile]))
     const { sources, sourceDigest, sharedRead, operations, capabilities, usesMaterials, parts: next } = assemble(items, header, lookup,
-      bundle ? undefined : base, c.item, bundle ? goalText : goals[index].goal)
+      bundle ? undefined : base, c.item, bundle ? goalText : goals[index].goal, targetFiles)
     for (const i of bundle ? goals.keys() : [index]) {
       const pinned = recheck?.pins.get(i)
       if (!pinned) continue
@@ -450,12 +465,12 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
     ? (specified ? items.filter(i => goals.every(g => g.use === ref(i))).map(candidate)
       : search({ goal: goalText }, goals.length).filter(h => h.rank).map(h => h.c))
       .filter(c => c.products.map(p => p.kind).sort().join(',') === kinds)
-      .map(c => ({ c, coverage: bundleCoverage(c, goals) }))
+      .map(c => bundleCoverage(c, goals))
     : []
-  const bundles = possible.filter(b => b.coverage !== 'ambiguous')
+  const bundles = possible.filter(b => b !== undefined)
   let bundleFailure: string | undefined
-  const feasibleBundles = specified ? [] : bundles.flatMap(({ c, coverage }) => {
-    try { return [{ c, coverage, option: preview(c, 0) }] }
+  const feasibleBundles = specified ? [] : bundles.flatMap(({ c, named }) => {
+    try { return [{ c, named, option: preview(c, 0) }] }
     catch (error) {
       bundleFailure ??= (error as Error).message
       return []
@@ -501,7 +516,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
     staged.forEach((option, i) => recordMatches(option, [i], false))
     return true
   }
-  const whole = feasibleBundles.length === 1 && feasibleBundles[0].coverage === 'named' ? feasibleBundles[0] : undefined
+  const whole = feasibleBundles.length === 1 && feasibleBundles[0].named ? feasibleBundles[0] : undefined
   if (specified && bundles.length === 1) take(bundles[0].c, 0)
   else if (whole) take(whole.c, 0, whole.option)
   else if (!specified && feasibleBundles.length > 0) {

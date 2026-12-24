@@ -23,7 +23,7 @@ import { NativeTaskCapacity } from './NativeTaskCapacity'
 import { SnapshotCaptureMetrics, type SnapshotCapturePerformance } from './snapshotCaptureMetrics'
 import { FrozenSnapshotFiles, linkFrozenFile } from './frozenSnapshotFiles'
 import { nativeTaskRequirementsContext } from './nativeTaskRequirements'
-import { materialDeclaration } from '../execution/materialHandoff'
+import { frozenWorkflowInputs } from '../execution/materialHandoff'
 import { hasMaterialFilePlaceholder, hasMaterialPlaceholder, materialScriptGlobals } from '../images/imageResultSources'
 import { creationManuscripts } from './freezeTaskInputs'
 import type { AcpDelegationIntent, NativeCollaborationPeer, NativeDelegationMessage, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
@@ -64,6 +64,8 @@ export interface DelegationJobArtifact {
 }
 export interface DelegationJobSnapshot {
   materialReceipt?: DelegationExecutionResult['materialReceipt']
+  /** Explicit workflow inputs as frozen for this worker, without the source bytes. */
+  inputs?: readonly Pick<PreparedTaskSource, 'source' | 'version'>[]
   /** Host operation that admitted this job. User-initiated resumes use resumedFrom. */
   originOperationId?: string
   /** Actual host snapshot work, separate from model waiting and root settlement. */
@@ -818,7 +820,8 @@ export class DelegationJobService {
       // The host source was appended last; preserve its actual relocated path separately
       // so a caller-supplied source name can never select worker isolation.
       acceptedRequirements = requirements ? sources.at(-1) : undefined
-      if (isolated && acceptedRequirements && materialDeclaration(acceptedRequirements)) {
+      const workflowInputs = isolated && acceptedRequirements ? frozenWorkflowInputs(acceptedRequirements) : undefined
+      if (acceptedRequirements && workflowInputs?.materialHandoff) {
         if (!this.nativeRunner!.prepareMaterials) throw new Error('无法核验原生材料交接')
         const view = await this.nativeRunner!.prepareMaterials({ runId: input.runId, intent: input.intent,
           sources, requirements: acceptedRequirements, resumeRunId: from?.childRunId })
@@ -832,6 +835,10 @@ export class DelegationJobService {
         document: input.documentGrant!, paths: [...new Set([input.intent.target!.path, ...(input.intent.target!.paths ?? [])])], sources }) : undefined
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
         if (materialAuthor) job.materialHandoff = true
+        else if (Array.isArray(workflowInputs?.provided?.materials) && input.intent.sources?.length) {
+          job.inputs = sources.filter(file => input.intent.sources?.includes(file.source))
+            .map(({ source, version }) => ({ source, version }))
+        }
         const declaration = taskTargetDeclaration(targetContext)
         job.target = declaration ? { ...input.intent.target, ...declaration } : input.intent.target; job.role = input.intent.role
         if (nativeTargets) { job.nativeTargets = nativeTargets; delete job.targetContext }
