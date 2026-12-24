@@ -93,10 +93,11 @@ import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
-import { compileStudioPlan, hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
-import { composeWorkflows } from '../../../shared/workbench/workflowComposition'
+import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
+import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
+import type { WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import { runAgentGraph } from './agentGraph'
-import { libraryTool, studioDeliveryReport } from './studioExecution'
+import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, studioDeliveryReport, type Discovery } from './studioExecution'
 import { studioMaterialsSettled } from './materialHandoff'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck } from '../../../core/tools/creationSceneLinks'
@@ -144,6 +145,7 @@ interface EditProjectionPort {
 }
 export interface ExecutionEngineOptions {
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
+  workflowMaterials?: (context: { workspaceId: string; runId: string }) => WorkflowMaterialLookup
   checkProgramLayout?: ProgramLayoutCheck
   registry: DocumentRegistry
   gateway: DocumentToolGateway
@@ -247,6 +249,7 @@ interface ActiveRun {
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
   ordinary: boolean
+  pendingWorkflowDiscovery?: { request: WorkflowComposition; decision: Discovery }
   editingProgram?: boolean
   // Opaque native envelopes can be much larger than the tokens they represent.
   lastInput?: { estimated: number; reported: number }
@@ -1574,16 +1577,27 @@ export class ExecutionEngine {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
-      const items = await this.options.workflowLibrary.enabled(workspaceId)
-      const match = composeWorkflows(items, tool.call.input as Parameters<typeof composeWorkflows>[1], instruction)
-      if (match.status !== 'ready') return { kind: 'read', data: match }
-      const definition = compileStudioPlan(match.plan)
+      const { choices, ...request } = libraryInputSchema.parse(tool.call.input)
+      const pending = active.pendingWorkflowDiscovery
+      if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
+      const match = await resolveLibraryWorkflow(this.options.workflowLibrary, workspaceId, request, instruction,
+        this.options.workflowMaterials?.({ workspaceId, runId: record.runId }),
+        choices && pending ? { previous: pending.decision, choices } : undefined)
+      if (match.status !== 'ready') {
+        if (!choices) active.pendingWorkflowDiscovery = { request, decision: match }
+        // Gap cards already describe each option. Keep source pins and the receipt in the host.
+        const { status, gaps, extraEffects } = match
+        const matched = match.matched.map(({ sources, sourceDigest, ...goal }) => goal)
+        return { kind: 'read', data: { status, matched, gaps, extraEffects } }
+      }
+      const { definition } = match
       // Only expand registrations in the host. No catalog or graph goes on the wire.
       active.professional ??= await createRunToolContext(this.options, record.runId, active.permission,
         record.input, 'general', false, active.controller.signal)
       await this.validateWorkflowCapabilities(active, definition)
       if (active.stopped || record.workflow) throw new Error('任务已改变，未启动工作流。')
       record.workflow = createWorkflow(definition)
+      active.pendingWorkflowDiscovery = undefined
       record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: userSteeringCount(record, true) }
       return { kind: 'read', data: { status: 'running', name: definition.name } }
