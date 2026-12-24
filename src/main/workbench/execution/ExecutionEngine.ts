@@ -97,7 +97,8 @@ import { creationExperienceFlowFacts, creationExperienceObservations, mergeExper
 import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
 import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
-import type { WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
+import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
+import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, studioDeliveryReport, type Discovery } from './studioExecution'
 import { studioMaterialsSettled } from './materialHandoff'
@@ -148,6 +149,7 @@ interface EditProjectionPort {
 export interface ExecutionEngineOptions {
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
   workflowMaterials?: (context: { workspaceId: string; runId: string }) => WorkflowMaterialLookup
+  prepareWorkflowMaterials?: (context: WorkspaceWorkflowContext) => Promise<WorkflowMaterialLookup>
   checkProgramLayout?: ProgramLayoutCheck
   registry: DocumentRegistry
   gateway: DocumentToolGateway
@@ -253,6 +255,7 @@ interface ActiveRun {
   copySource?: { source: string; resources: DocumentResources }
   ordinary: boolean
   pendingWorkflowDiscovery?: { request: WorkflowComposition; decision: Discovery }
+  studioBindings?: ReadonlyMap<string, WorkflowMaterialInput[]>
   editingProgram?: boolean
   // Opaque native envelopes can be much larger than the tokens they represent.
   lastInput?: { estimated: number; reported: number }
@@ -1583,8 +1586,18 @@ export class ExecutionEngine {
       const { choices, ...request } = libraryInputSchema.parse(tool.call.input)
       const pending = active.pendingWorkflowDiscovery
       if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
-      const match = await resolveLibraryWorkflow(this.options.workflowLibrary, workspaceId, request, instruction,
-        this.options.workflowMaterials?.({ workspaceId, runId: record.runId }),
+      const { workspaceRoot, fileContext } = record.input
+      const { signal } = active.controller
+      // Prepare and compose against one catalog revision, including on a supplement.
+      const items = this.options.prepareWorkflowMaterials && workspaceRoot
+        ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
+      const lookup = items ? await this.options.prepareWorkflowMaterials!({
+        workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext, items, signal,
+        permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
+        assertActive: () => signal.throwIfAborted(),
+      }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
+      const match = await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
+        workspaceId, request, instruction, lookup,
         choices && pending ? { previous: pending.decision, choices } : undefined)
       if (match.status !== 'ready') {
         if (!choices) active.pendingWorkflowDiscovery = { request, decision: match }
@@ -1600,6 +1613,7 @@ export class ExecutionEngine {
       await this.validateWorkflowCapabilities(active, definition)
       if (active.stopped || record.workflow) throw new Error('任务已改变，未启动工作流。')
       record.workflow = createWorkflow(definition)
+      active.studioBindings = match.bindings
       active.pendingWorkflowDiscovery = undefined
       record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: userSteeringCount(record, true) }
@@ -6511,7 +6525,7 @@ export class ExecutionEngine {
     if (!record.workflow || record.steering?.length || record.taskContinuedFrom || record.delegatedBy) return false
     if (!active.ordinary && !(record.input.workflow && isStudioInstruction(record.input.originalInstruction ?? record.input.instruction))) return false
     const sources = await this.workflowSources(record)
-    if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources))) return false
+    if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources), active.studioBindings)) return false
     const report = studioDeliveryReport(record.workflow, sources)
     if (!report || executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
     active.steeringClosed = true

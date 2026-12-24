@@ -8,21 +8,24 @@ const text = z.string().trim().min(1)
 const publicField = text.refine(name => name !== '$ref' && name !== '$artifact',
   '图引用保留键 $ref 和 $artifact 不能作为公开字段名。')
 export const materialRequestSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ slot: text, kind: z.literal('fields'), fields: z.array(publicField).min(1) }),
+  z.strictObject({ slot: text, kind: z.literal('fields'), fields: z.array(publicField).min(1), keyColumn: publicField.optional() }),
   z.strictObject({ slot: text, kind: z.literal('image') }),
 ])
 
-type Fields = Record<string, string | number | boolean | null>
+export type WorkflowFields = Record<string, string | number | boolean | null>
 type Origin = NonNullable<StudioNode['origin']>
 type Material = { id: string; sourceVersion: string; authorizationId: string } & (
-  | { kind: 'fields'; fields: Fields }
+  | { kind: 'fields'; fields: WorkflowFields }
+  | { kind: 'fields'; records: WorkflowFields[]; keyColumn: string; workbook?: string }
   | { kind: 'image'; source: string }
 )
 /** The host supplies its current authorized snapshots, or undefined for a
  * revoked/missing input. authorizationId is a scope identity, never a grant. */
 export type WorkflowMaterialLookup = (origin: Origin, slot: string) => Material | undefined
 export type WorkflowMaterialInput = {
-  slot: string; id: string; sourceVersion: string; fields?: Fields; source?: string
+  slot: string; id: string; sourceVersion: string; fields?: WorkflowFields; records?: WorkflowFields[]; keyColumn?: string
+  /** Host-only. Only the image source is a delegation input. */
+  source?: string; workbook?: string
 }
 
 export function workflowDigest(value: unknown) {
@@ -30,8 +33,10 @@ export function workflowDigest(value: unknown) {
 }
 
 function contentDigest(material: Material) {
+  const ordered = (fields: WorkflowFields) => Object.keys(fields).sort().map(key => [key, fields[key]])
   return workflowDigest(material.kind === 'image' ? ['image', material.source]
-    : ['fields', Object.keys(material.fields).sort().map(key => [key, material.fields[key]])])
+    : 'records' in material ? ['records', material.keyColumn, material.records.map(ordered)]
+    : ['fields', ordered(material.fields)])
 }
 
 /** A shared slot has one frozen source. The compiler receives only each
@@ -63,12 +68,25 @@ export function bindWorkflowMaterials(node: StudioNode, lookup: WorkflowMaterial
       return { slot, id, sourceVersion, source: source.source }
     }
     if (request.kind !== 'fields' || current.kind !== 'fields') throw new Error('素材类型不一致。')
-    const fields = Object.fromEntries(request.fields.map(name => {
+    const project = (row: WorkflowFields, names: string[]) => Object.fromEntries(names.map(name => {
       const field = publicField.parse(name)
-      if (!Object.hasOwn(current.fields, field) || !Object.hasOwn(source.fields, field))
-        throw new Error('「' + slot + '」缺少已授权字段「' + field + '」。')
-      return [field, source.fields[field]]
+      if (/电话|备注|内部|经费|非公开|名单/.test(field)) throw new Error('「' + slot + '」仅可使用公开字段。')
+      if (!Object.hasOwn(row, field)) throw new Error('「' + slot + '」缺少已授权字段「' + field + '」。')
+      return [field, row[field]]
     }))
-    return { slot, id, sourceVersion, fields }
+    if ('fields' in source) return { slot, id, sourceVersion, fields: project(source.fields, request.fields) }
+    const { keyColumn, workbook } = source
+    if (request.keyColumn && request.keyColumn !== keyColumn) throw new Error('「' + slot + '」业务键与授权不一致。')
+    const names = [...new Set([keyColumn, ...request.fields])]
+    const keys = new Set<string>()
+    const records = source.records.map(row => {
+      const view = project(row, names)
+      const key = String(view[keyColumn] ?? '').trim()
+      if (!key || keys.has(key)) throw new Error('「' + slot + '」业务键缺失或重复。')
+      keys.add(key)
+      return view
+    })
+    if (!records.length) throw new Error('「' + slot + '」没有公开记录。')
+    return { slot, id, sourceVersion, keyColumn, records, ...(workbook && { workbook }) }
   })
 }

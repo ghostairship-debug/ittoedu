@@ -3,24 +3,37 @@ import { materialHandoffSchema, materialSources } from './studioMaterials'
 import { materialRequestSchema, type WorkflowMaterialInput } from './workflowDiscovery'
 import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './workflow'
 
-export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
+const studioFileKinds = ['html', 'docx', 'xlsx', 'pptx'] as const
+export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', ...studioFileKinds] as const
 const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
+export const studioTargetFileSchema = z.string().max(255).refine(file =>
+  file === file.trim() && !file.startsWith('.') && !file.includes('..') && !/[\x00-\x1f\\/:*?"<>|]/.test(file)
+  && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(file)
+  && studioFileKinds.some(kind => file.toLowerCase().endsWith('.' + kind)),
+  '请使用不含目录的交付文件名，扩展名须与成果类型一致。')
+export const matchesStudioTarget = ({ kind, targetFile }: { kind?: string; targetFile?: string }) =>
+  !targetFile || !kind || targetFile.toLowerCase().endsWith('.' + kind)
+export function distinctStudioTargets(files: (string | undefined)[]) {
+  const names = files.flatMap(file => file ? [file.toLowerCase()] : [])
+  return names.length === new Set(names).size
+}
 export const studioOriginSchema = z.object({ id: z.string().min(1), revision: z.number().int().positive(), node: nodeId }).strict()
 export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
   kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
   deliver: z.boolean().optional(),
+  targetFile: studioTargetFileSchema.optional(),
   singlePass: z.literal(true).optional(),
   materials: z.array(materialRequestSchema).min(1).optional(),
   context: z.string().max(16000).optional(), origin: studioOriginSchema.optional(),
-}).strict()
+}).strict().refine(matchesStudioTarget, '交付文件扩展名与节点类型不一致。')
 export const studioBoardPlanSchema = z.object({
   name: z.string().max(120), brief: z.string().max(16000),
   nodes: z.array(studioNodeSchema).min(1).max(100),
 }).strict()
 // Only a reviewed run carries this selection. Old submissions keep their original graph and text.
 export const studioPlanSchema = studioBoardPlanSchema.extend({
-  nodes: z.array(studioNodeSchema.extend({ materialHandoff: materialHandoffSchema.optional() })).min(1).max(100),
+  nodes: z.array(studioNodeSchema.safeExtend({ materialHandoff: materialHandoffSchema.optional() })).min(1).max(100),
   delivery: z.object({ key: z.string().regex(/^[a-f0-9]{12}$/), nodes: z.array(nodeId).max(100) }).strict().optional(),
 })
 export type StudioPlan = z.infer<typeof studioPlanSchema>
@@ -32,7 +45,7 @@ export const studioLabels: Record<StudioKind, string> = {
 }
 
 export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
-export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx'].includes(kind)
+export const isStudioFile = (kind: StudioKind) => studioFileKinds.some(fileKind => kind === fileKind)
 
 /** File and image inputs need the worker's tools to read the actual upstream artifact. */
 export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
@@ -62,6 +75,7 @@ export function studioDeliverySelection(plan: StudioPlan): StudioPlan['delivery'
 
 /** A label is never a path. The position disambiguates identical labels within this run. */
 export function studioDeliveryName(node: StudioNode, index: number, key: string): string {
+  if (node.targetFile) return node.targetFile
   const stem = [...node.label.trim().replace(/[^\p{L}\p{N}_-]+/gu, '-')].slice(0, 36).join('')
   return [String(index + 1).padStart(2, '0'), stem, key].join('-') + '.' + node.kind
 }
@@ -101,7 +115,7 @@ export function studioTask(node: StudioNode, index: number) {
   return { task: url.href, label }
 }
 
-/** No tool names, grants, output paths, executors or reference handles cross from a saved canvas. */
+/** Only a reviewed delivery can publish a file. Its name carries no grant. */
 export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<string, WorkflowMaterialInput[]>): WorkflowDefinition {
   const plan = studioPlanSchema.parse(value)
   studioLevels(plan.nodes)
@@ -109,6 +123,9 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
   const delivery = plan.delivery
   if (delivery && plan.nodes.filter(node => isStudioFile(node.kind) && delivery.nodes.includes(node.id)).length !== delivery.nodes.length)
     throw new Error('交付选择包含重复或失效的文件节点，请重新核对。')
+  const destinations = plan.nodes.map((node, index) => delivery?.nodes.includes(node.id)
+    ? studioDeliveryName(node, index, delivery.key) : undefined)
+  if (!distinctStudioTargets(destinations)) throw new Error('交付文件名重复，请为各件成果指定不同的文件名。')
   const saves: WorkflowNode[] = []
   // Only workers bound to the workbook can project the shared brief against its private cells.
   const materialPlan = plan.nodes.some(node => node.materialHandoff)
@@ -134,7 +151,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
         ? { name: 'image.edit', input: { prompt, references } }
         : { name: 'image.generate', input: { prompt } } }
     }
-    const published = delivery?.nodes.includes(node.id) ? studioDeliveryName(node, index, delivery.key) : undefined
+    const published = destinations[index]
     const output = published ?? (node.kind === 'worker' ? undefined : node.id + '.' + node.kind)
     const singlePass = studioSinglePass(node, plan.nodes)
     const materials = node.materialHandoff
@@ -146,7 +163,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
     // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
     return { ...common, kind: 'worker', task: !delivery && !singlePass && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(shared ? { shared } : {}),
-      ...(bound && { inputs: { materials: bound.map(({ source, ...view }) => view) } }),
+      ...(bound && { inputs: { materials: bound.map(({ source, workbook, ...view }) => view) } }),
       ...(materials ? { materialHandoff: materials } : {}),
       ...(singlePass ? { singlePass: true } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',

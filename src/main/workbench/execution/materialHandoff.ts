@@ -8,6 +8,7 @@ import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { WorkflowNode } from '../../../shared/workbench/workflow'
 import { materialBindingSchema, materialHandoffSchema, materialSources, type ConsumedMaterialRecord,
   type MaterialBinding, type MaterialHandoff } from '../../../shared/workbench/studioMaterials'
+import type { DelegationJobSnapshot } from '../delegation/DelegationJobService'
 import { getImageDecoder } from '../imageDecoder'
 import { OfficePackage } from '../office/officePackage'
 import { address, inspectXlsx } from '../office/xlsxContent'
@@ -271,9 +272,12 @@ export type MaterialAuthor = {
 
 type MaterialTask = { singlePass?: true; text: string; sharedBrief?: string; textProduct?: string; skills?: readonly string[]
   advisory?: { workflow?: unknown } }
-type MaterialWorkflow = { modelDelivery?: unknown; current?: { inputs?: { materialHandoff?: unknown } } }
+type MaterialWorkflow = { modelDelivery?: unknown; current?: { inputs?: { materialHandoff?: unknown; provided?: { materials?: unknown } } } }
+function workflowInputs(task?: Pick<MaterialTask, 'advisory'>) {
+  return (task?.advisory?.workflow as MaterialWorkflow | undefined)?.current?.inputs
+}
 export function frozenMaterialHandoff(task?: Pick<MaterialTask, 'advisory'>) {
-  return (task?.advisory?.workflow as MaterialWorkflow | undefined)?.current?.inputs?.materialHandoff
+  return workflowInputs(task)?.materialHandoff
 }
 
 /** The job owner freezes the explicit sources at admission. Recheck after queuing, before the author starts. */
@@ -327,9 +331,13 @@ async function publicWorkbook(source: PreparedTaskSource, book: ReturnType<typeo
 }
 
 /** Use the full frozen declaration even if the model-window projection omitted it. */
-export function materialDeclaration(source: PreparedTaskSource) {
+export function frozenWorkflowInputs(source: PreparedTaskSource) {
   const frozen = JSON.parse(new TextDecoder().decode(source.bytes))
-  return frozen.mode === 'isolated' ? frozenMaterialHandoff(frozen) : undefined
+  return frozen.mode === 'isolated' ? workflowInputs(frozen) : undefined
+}
+
+export function materialDeclaration(source: PreparedTaskSource) {
+  return frozenWorkflowInputs(source)?.materialHandoff
 }
 
 function publicMaterialValue(value: unknown, privateTokens: string[], filterKeys = false): unknown {
@@ -409,13 +417,36 @@ export async function materialWorkerView(parent: ExecutionRunRecord, request: {
   return { author, sources: sources.map(source => source === requirements ? view : source), requirements: view }
 }
 
+type WorkerInputs = Pick<DelegationJobSnapshot, 'inputs'>
+
 /** Only the terminal job's actual projection and assembled locators can settle a compiled binding. */
-export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: string) => unknown) {
+export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: string) => unknown,
+  bindings?: ReadonlyMap<string, import('../../../shared/workbench/workflowDiscovery').WorkflowMaterialInput[]>) {
   const covered: { source: string; sourceVersion: string }[] = []
+  const verified = new Map<string, string>()
   for (const node of record.workflow!.definition.nodes) {
-    if (node.kind !== 'worker' || !node.materialHandoff) continue
-    const plan = node.materialHandoff
+    if (node.kind !== 'worker') continue
     const delegation = node.delegation as { sources?: unknown } | undefined
+    const bound = bindings?.get(node.id)
+    const inputs = node.inputs as { materials?: unknown } | undefined
+    if (bound || inputs?.materials) {
+      if (!bound?.length || node.materialHandoff || record.workflow!.nodes[node.id]?.status !== 'succeeded'
+        || !isDeepStrictEqual(inputs?.materials, bound.map(({ source, workbook, ...view }) => view))) return false
+      const result = output(node.id) as { kind?: string; data?: WorkerInputs & { snapshot?: WorkerInputs } } | undefined
+      const frozen = result?.kind === 'read' ? (result.data?.snapshot ?? result.data)?.inputs : undefined
+      for (const { source, workbook, sourceVersion } of bound) {
+        if (source) {
+          if (!Array.isArray(delegation?.sources) || !delegation.sources.includes(source) || !Array.isArray(frozen)) return false
+          const matches = frozen.filter(input => input?.source === source)
+          if (matches.length !== 1 || matches[0].version !== sourceVersion) return false
+        }
+        const path = source ?? workbook
+        if (path) verified.set(path, sourceVersion)
+      }
+      continue
+    }
+    const plan = node.materialHandoff
+    if (!plan) continue
     if (!plan.allowed || !node.singlePass || !isDeepStrictEqual(bindingRecords(plan.binding), plan.consumedMaterials)
       || !isDeepStrictEqual(delegation?.sources, materialSources(plan))) return false
     const result = output(node.id) as { kind?: string; data?: { materialReceipt?: MaterialReceipt; snapshot?: { materialReceipt?: MaterialReceipt } } } | undefined
@@ -424,6 +455,14 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
       || !isDeepStrictEqual(receipt.consumedMaterials, plan.consumedMaterials)
       || !isDeepStrictEqual(receipt.cw04Handoff, cw04Handoff(plan))) return false
     covered.push(...plan.binding.images, plan.binding.projection)
+  }
+  // A whole-file desktop pin can also carry a bindingVersion. The actual
+  // working fileVersion identifies the read, including an unsaved Office edit.
+  const context = record.input.fileContext
+  if (context && verified.size) {
+    const references = context.references.filter(ref => ref.scope !== 'file' || ref.focus || !verified.has(ref.path)
+      || (ref.fileVersion ? ref.fileVersion !== verified.get(ref.path) : ref.bindingVersion !== undefined))
+    record = { ...record, input: { ...record.input, fileContext: { ...context, references } } }
   }
   return !outstanding(record, covered).length
 }

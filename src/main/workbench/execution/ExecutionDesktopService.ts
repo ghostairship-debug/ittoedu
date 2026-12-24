@@ -1,5 +1,6 @@
 import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { WorkflowLibraryStore } from '../WorkflowLibraryStore'
+import { prepareWorkflowMaterials } from './workspaceWorkflowMaterials'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
 import { AcpHtmlEntry } from '../external/acp/AcpHtmlEntry'
 import { receiveAcpImage } from '../external/acp/AcpImageResult'
@@ -211,6 +212,7 @@ export class ExecutionDesktopService {
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
       workflowLibrary: this.workflowLibrary,
+      prepareWorkflowMaterials: context => prepareWorkflowMaterials(options.documents.agentFiles, context),
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
       viewingConversation: id => [...this.timelineViews.values()].some(views => [...views.values()].some(view => view.conversationId === id)),
       receiveWrittenHtml: async (root, paths, runId, active) => {

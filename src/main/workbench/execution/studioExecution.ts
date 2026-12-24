@@ -17,7 +17,7 @@ export const libraryInputSchema = workflowCompositionSchema.extend({ choices: ch
 /** The host separates choices from the original goals before resolving a supplement. */
 export const libraryTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '用已启用的工作流新建成果或做分析。一次提交各件目标 goal 和类型 kind。补选时保留原 goals 和 shared，核对 extraEffects，只在 choices 中提交缺口的 index 和所选版本 use。宿主保留匹配结果并复核来源。没有合适流程可直接做。修改或导出现有作品请用原工具。',
+  description: '同源素材新建多件或复用流程时，一次提交 goals（每件 goal、kind、可选文件名 targetFile）和共同要求 shared。宿主按已授权素材组合执行。有缺口时保留原请求，按 choices 补选。单件局改、换表、导出已有作品直接用原工具。',
   inputSchema: z.toJSONSchema(libraryInputSchema) as ModelToolDefinition['inputSchema'],
 }
 
@@ -102,13 +102,13 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
   const consumed = new Set(definition.nodes.flatMap(node => node.needs ?? []))
   const lines: string[] = []
   for (const node of definition.nodes) {
-    if (state.nodes[node.id]?.status !== 'succeeded') return
-    if (consumed.has(node.id)) continue
+    if (node.reviewFor || node.continuesFrom || state.nodes[node.id]?.status !== 'succeeded') return
+    const file = plannedWorkflowProduct(definition, node)?.file
+    if (!file && consumed.has(node.id)) continue
     const result = workflowOutputValue(state, node.id, sources) as {
       kind?: string; data?: { status?: string; text?: string; nextOffset?: number; truncated?: boolean }
     } | undefined
     if (result?.kind !== 'read') return
-    const file = plannedWorkflowProduct(definition, node)?.file
     if (file && result.data?.status === 'written') lines.push('已保存 ' + file)
     else if (node.kind === 'worker' && !node.product && result.data?.text?.trim()
       && result.data.nextOffset === undefined && !result.data.truncated) lines.push(result.data.text)
