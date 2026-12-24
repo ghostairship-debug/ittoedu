@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { materialHandoffSchema, materialSources } from './studioMaterials'
+import { materialRequestSchema, type WorkflowMaterialInput } from './workflowDiscovery'
 import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './workflow'
 
 export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
@@ -10,6 +11,7 @@ export const studioNodeSchema = z.object({
   kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
   deliver: z.boolean().optional(),
   singlePass: z.literal(true).optional(),
+  materials: z.array(materialRequestSchema).min(1).optional(),
   context: z.string().max(16000).optional(), origin: studioOriginSchema.optional(),
 }).strict()
 export const studioBoardPlanSchema = z.object({
@@ -34,6 +36,7 @@ export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx
 
 /** File and image inputs need the worker's tools to read the actual upstream artifact. */
 export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
+  if (node.materials) return false
   if (node.materialHandoff) return node.kind === 'html' && node.materialHandoff.allowed && !node.needs.length
   return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
     && !nodes.some(n => node.needs.includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
@@ -85,8 +88,21 @@ export function studioLevels(nodes: StudioNode[]): Map<string, number> {
   return levels
 }
 
+/** Library placeholders can only be checked after substituting this goal. */
+export function studioTask(node: StudioNode, index: number) {
+  const task = node.task.trim(), label = node.label.trim()
+  if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
+  if (node.kind !== 'webpage') return { task, label }
+  // web.open rechecks public destinations and redirects before each request.
+  if (!/^https?:\/\//i.test(task) || /\s/.test(task) || !URL.canParse(task))
+    throw new Error('第 ' + (index + 1) + ' 个节点需要完整的 HTTP 或 HTTPS 网址')
+  const url = new URL(task)
+  if (url.username || url.password) throw new Error('网址不能包含账号或密码')
+  return { task: url.href, label }
+}
+
 /** No tool names, grants, output paths, executors or reference handles cross from a saved canvas. */
-export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
+export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<string, WorkflowMaterialInput[]>): WorkflowDefinition {
   const plan = studioPlanSchema.parse(value)
   studioLevels(plan.nodes)
   if (!plan.name.trim()) throw new Error('请为流程命名')
@@ -98,18 +114,13 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
   const materialPlan = plan.nodes.some(node => node.materialHandoff)
   const images = new Set(plan.nodes.filter(node => node.kind === 'image').map(node => node.id))
   const nodes = plan.nodes.map((node, index): WorkflowNode => {
-    const task = node.task.trim(), label = node.label.trim()
-    if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
+    const { task, label } = studioTask(node, index)
     const common = { id: node.id, label, needs: node.needs }
+    const bound = node.materials && bindings?.get(node.id)
+    if (node.materials && (node.kind !== 'html' || node.materialHandoff || bound?.length !== node.materials.length))
+      throw new Error('请从当前授权的素材重新组合 HTML 候选。')
     if (node.materialHandoff && node.kind !== 'html') throw new Error('已有图表交接仅用于网页节点')
-    if (node.kind === 'webpage') {
-      // The existing web.open service rechecks public destinations and redirects before each request.
-      if (!/^https?:\/\//i.test(task) || /\s/.test(task) || !URL.canParse(task))
-        throw new Error('第 ' + (index + 1) + ' 个节点需要完整的 HTTP 或 HTTPS 网址')
-      const url = new URL(task)
-      if (url.username || url.password) throw new Error('网址不能包含账号或密码')
-      return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: url.href } } }
-    }
+    if (node.kind === 'webpage') return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: task } } }
     if (node.kind === 'search' || node.kind === 'files') return {
       ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.list', input: { query: task } },
     }
@@ -127,13 +138,15 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     const output = published ?? (node.kind === 'worker' ? undefined : node.id + '.' + node.kind)
     const singlePass = studioSinglePass(node, plan.nodes)
     const materials = node.materialHandoff
-    const sources = materials ? [...references, ...materialSources(materials)] : references
+    const sources = [...references, ...(materials ? materialSources(materials) : []),
+      ...new Set(bound?.flatMap(input => input.source ? [input.source] : []))]
     const product = (delivery || singlePass) && output ? { file: output, ...(singlePass ? { format: 'text' as const } : {}),
       ...(published && node.kind === 'html' ? { portableHtml: true as const } : {}) } : undefined
     if (published && product) saves.push(workflowSaveNode(node.id, label, product))
     // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
     return { ...common, kind: 'worker', task: !delivery && !singlePass && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(shared ? { shared } : {}),
+      ...(bound && { inputs: { materials: bound.map(({ source, ...view }) => view) } }),
       ...(materials ? { materialHandoff: materials } : {}),
       ...(singlePass ? { singlePass: true } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',

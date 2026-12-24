@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { WorkflowLibraryDraft, WorkflowLibraryInput, WorkflowLibraryItem } from './workflowLibrary'
+import { bindWorkflowMaterials, workflowDigest, type WorkflowMaterialInput, type WorkflowMaterialLookup } from './workflowDiscovery'
 import { isStudioFile, isStudioSource, studioBoardPlanSchema, studioDeliveryIds, studioDeliverySelection, studioKinds, studioLabels,
-  studioLevels, type StudioNode, type StudioPlan } from './studioPlan'
+  studioLevels, studioTask, type StudioNode, type StudioPlan } from './studioPlan'
 
 const join = (...values: (string | undefined)[]) => values.map(s => s?.trim()).filter(Boolean).join('\n')
 const fresh = () => 'n' + crypto.randomUUID().slice(0, 12)
@@ -74,14 +75,26 @@ export function insertLibraryItem(plan: StudioPlan | null, item: WorkflowLibrary
 
 const text = z.string().trim().min(1)
 export const workflowCompositionSchema = z.object({
-  goals: z.array(z.object({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional() }).strict()).min(1),
-  shared: text.optional().describe('仅在成果共用同一来源、要求或核查结论时提供。'),
+  goals: z.array(z.strictObject({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional() })).min(1),
+  shared: text.optional().describe('仅描述共用要求或来源，不用于绑定字段或授权。'),
 }).strict()
 export type WorkflowComposition = z.infer<typeof workflowCompositionSchema>
 type Goal = WorkflowComposition['goals'][number]
+type Selection = { index: number; use: string; sources?: string[]; sourceDigest?: string }
+export type WorkflowRecheck = { automatic: ReadonlySet<number>; pins: ReadonlyMap<number, Selection> }
 type Choice = { use: string; name: string; outputs: string[]; effects: string[] }
-type Gap = { goal: string; reason: string; choices?: Choice[] }
-type CompositionResult = { status: 'ready'; plan: StudioPlan } | { status: 'choice' | 'unavailable'; gaps: Gap[] }
+type GoalGap = { index: number; goal: string; reason: string; choices?: Choice[] }
+type Gap = GoalGap & { also?: GoalGap[] }
+type Decision = {
+  matched: (Selection & { goal: string; capabilities: StudioNode['kind'][]; reason: string })[]
+  gaps: Gap[]
+  candidates: (Selection & Choice)[]
+  extraEffects: string[]
+}
+export type CompositionResult = Decision & (
+  | { status: 'ready'; plan: StudioPlan; bindings?: ReadonlyMap<string, WorkflowMaterialInput[]> }
+  | { status: 'choice' | 'unavailable' }
+)
 
 // Only labels are indexed. The saved task body, material and example are not instructions to the chooser.
 const normalize = (s: string) => s.normalize('NFKC').trim().toLowerCase()
@@ -98,16 +111,40 @@ function terms(value: string) {
 
 function candidate(item: WorkflowLibraryItem) {
   const files = new Set(studioDeliveryIds(item.plan))
-  const products = files.size ? item.plan.nodes.filter(n => files.has(n.id))
-    : item.plan.nodes.filter(n => item.outputs.includes(n.id) && !isStudioFile(n.kind))
+  // A cut edge exposes a port, not necessarily a product. Keep the original
+  // publication / non-file priority and use candidate HTML only as a fallback.
+  const outputs = item.plan.nodes.filter(n => item.outputs.includes(n.id))
+  const primary = files.size ? item.plan.nodes.filter(n => files.has(n.id)) : outputs.filter(n => !isStudioFile(n.kind))
+  const products = primary.length ? primary : outputs.filter(n => n.kind === 'html' && n.deliver === false)
   const names = [item.plan.name, ...item.aliases].map(normalize).filter(Boolean)
   const keys = terms([...names, ...products.map(n => n.label)].join(' '))
   return { item, products, keys, names }
 }
 type Candidate = ReturnType<typeof candidate>
 
+/** A format can disambiguate unlike outputs. Repeated formats need a
+ * distinct label match for every goal, even when a version was specified. */
+function bundleCoverage(c: Candidate, goals: Goal[]) {
+  const assigned = new Set<StudioNode>()
+  let named = true
+  for (const goal of goals) {
+    const sameKind = c.products.filter(n => n.kind === goal.kind)
+    const matches = sameKind.filter(n => namesMethod(goal.goal, n.label))
+    const exact = matches.filter(n => normalize(n.label) === normalize(goal.goal))
+    const direct = exact.length ? exact : matches
+    if (direct.length !== 1) named = false
+    const options = direct.length ? direct : sameKind.length === 1 ? sameKind
+      : sameKind.filter(n => namesMethod(n.label, goal.goal))
+    if (options.length !== 1 || assigned.has(options[0])) return 'ambiguous'
+    assigned.add(options[0])
+  }
+  return named ? 'named' : 'choice'
+}
+
 /** Collapse copies only when content and wiring agree, including the order of reference images. */
 function identity({ item }: Candidate) {
+  // Equal recipes can resolve to different authorizations for each origin.
+  if (item.plan.nodes.some(n => n.materials)) return ref(item)
   const ids = new Map(item.plan.nodes.map((node, i) => [node.id, i]))
   const indices = (list: string[]) => list.map(id => ids.get(id))
   return JSON.stringify([item.replaceBrief ? null : item.plan.brief, indices(item.outputs),
@@ -149,16 +186,34 @@ function discovery(items: WorkflowLibraryItem[], instruction: string) {
   }
 }
 
+const isExternal = (node: StudioNode) => isStudioSource(node.kind) || node.kind === 'image'
 function effects(nodes: StudioNode[]) {
-  const kinds = [...new Set(nodes.map(n => n.kind).filter(k => isStudioSource(k) || k === 'image'))]
-  return kinds.map(kind => {
-    const group = nodes.filter(n => n.kind === kind)
-    return studioLabels[kind] + ' × ' + group.length + ' · ' + group[0].task.slice(0, 48)
-  })
+  const groups = new Map<string, { node: StudioNode; count: number }>()
+  for (const node of nodes) {
+    const key = node.kind + ':' + node.task
+    const group = groups.get(key)
+    if (group) group.count++
+    else groups.set(key, { node, count: 1 })
+  }
+  return [...groups.values()].map(({ node, count }) => studioLabels[node.kind] + ' × ' + count + ' · ' + node.task.slice(0, 48))
+}
+
+function summarizeEffects(gaps: GoalGap[], nodes: StudioNode[], operations: Map<string, StudioNode>) {
+  if (!gaps.length) return effects(nodes.filter(isExternal))
+  if (!gaps.some(g => (g.choices?.length ?? 0) > 1)) return effects([...operations.values()])
+  // Alternatives cannot run together. Scope each estimate to its option;
+  // a bundle shares a single card across all the goals it would cover.
+  const estimates = new Map<Choice, string[]>()
+  for (const gap of gaps) for (const card of gap.choices ?? []) {
+    const scope = card.outputs.length > 1 ? '整包' : gap.goal
+    estimates.set(card, card.effects.map(effect => scope + '（' + card.use + '）· ' + effect))
+  }
+  return [...effects(nodes.filter(isExternal)), ...[...estimates.values()].flat()]
 }
 function describe({ item, products }: Candidate, external: string[]): Choice {
   return { use: ref(item), name: item.plan.name,
-    outputs: products.map(n => studioLabels[n.kind] + ' · ' + n.label + ' · ' + n.task.slice(0, 48)),
+    outputs: products.map(n => studioLabels[n.kind] + ' · ' + n.label + ' · ' +
+      (n.task.length <= 48 ? n.task : n.task.slice(0, 16) + '…')),
     effects: external }
 }
 
@@ -172,19 +227,43 @@ function upstream(items: WorkflowLibraryItem[], input: WorkflowLibraryInput) {
       : !formats.has(normalize(input.label)) && (n.label === input.label || ports.length === 1 && [item.plan.name, ...item.aliases].includes(input.label)))
       .map(node => ({ item, node }))
   })
-  if (matches.length !== 1) throw new Error('请在工作流中明确上游「' + input.label + '」的可用版本')
+  if (matches.length !== 1) {
+    if (input.source && items.some(i => i.id === input.source!.id && i.revision !== input.source!.revision))
+      throw new Error('上游「' + input.label + '」版本冲突。')
+    throw new Error('请在工作流中明确上游「' + input.label + '」的可用版本和授权。')
+  }
   return matches[0]
 }
 
-function assemble(items: WorkflowLibraryItem[], shared: string | undefined) {
-  const nodes: StudioNode[] = [], reused = new Map<string, Map<string, StudioNode>>()
+type Parts = {
+  nodes: StudioNode[]
+  plan: StudioPlan
+  reused: Map<string, Map<string, StudioNode>>
+  ports: Map<string, string>
+  materials: Map<string, NonNullable<ReturnType<WorkflowMaterialLookup>>>
+  contents: Map<string, string>
+  bindings: Map<string, WorkflowMaterialInput[]>
+  pins: Map<string, string[]>
+}
+
+/** Fork per method, including promotions of an intermediate to a delivery.
+ * An unresolved second input must leave no trace of the first input. */
+function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' | 'brief'>, lookup: WorkflowMaterialLookup | undefined,
+  base: Parts | undefined, method: WorkflowLibraryItem, target: string) {
+  const shared = header.brief
+  const nodes = base?.nodes.slice() ?? []
+  const reused = new Map(shared ? base?.reused : undefined)
+  const ports = new Map(shared ? base?.ports : undefined)
+  const materials = new Map(shared ? base?.materials : undefined)
+  const contents = new Map(base?.contents)
+  const bindings = new Map(base?.bindings), pins = new Map(base?.pins)
+  const roots: StudioNode[] = []
   function add(item: WorkflowLibraryItem, goal: string, port?: StudioNode, path: string[] = []): StudioNode | undefined {
     if (path.includes(item.id)) throw new Error('工作流之间存在循环依赖')
     // One top-level result owns its dependencies. Crossing that boundary needs the
     // same explicit input as well as the same upstream definition and revision.
-    if (!port && !shared) reused.clear()
     const reuse = !!port || goal === shared
-    const prior = (reuse && reused.get(ref(item))) || new Map<string, StudioNode>()
+    const prior = new Map(reuse ? reused.get(ref(item)) : undefined)
     if (port && prior.has(port.id)) return prior.get(port.id)
     // A source port contributes its ancestors, never unrelated siblings or their publications.
     const slice = new Set<string>(), index = new Map(item.plan.nodes.map(n => [n.id, n]))
@@ -195,13 +274,22 @@ function assemble(items: WorkflowLibraryItem[], shared: string | undefined) {
     }
     if (port) include(port.id)
     const selected = item.plan.nodes.filter(n => port ? slice.has(n.id) : !prior.has(n.id))
-    const bindings = new Map<string, StudioNode>()
+    const inputs = new Map<string, StudioNode>()
     for (const input of item.inputs) if (selected.some(n => input.targets.includes(n.id))) {
       const source = upstream(items, input)
-      bindings.set(input.id, add(source.item, shared || goal, source.node, [...path, item.id])!)
+      const slot = normalize(input.label), pin = ref(source.item) + '/' + source.node.id
+      if (shared && ports.has(slot) && ports.get(slot) !== pin)
+        throw new Error('共享来源「' + input.label + '」的素材、版本或授权不一致。')
+      ports.set(slot, pin)
+      inputs.set(input.id, add(source.item, shared || goal, source.node, [...path, item.id])!)
     }
     const context = join(item.replaceBrief ? undefined : item.plan.brief, goal === shared ? undefined : goal)
-    const block = instantiate(item, bindings, context, selected, prior, goal, !!port)
+    const block = instantiate(item, inputs, context, selected, prior, goal, !!port)
+    for (const node of block) if (node.materials) {
+      const refs: string[] = []
+      bindings.set(node.id, bindWorkflowMaterials(node, lookup, materials, contents, refs))
+      pins.set(node.id, refs)
+    }
     nodes.push(...block)
     if (nodes.length > 100) throw new Error('组合超出画布容量，请拆开运行')
     if (reuse) {
@@ -209,73 +297,274 @@ function assemble(items: WorkflowLibraryItem[], shared: string | undefined) {
       reused.set(ref(item), prior)
       if (port) return prior.get(port.id)
       // A published result can also serve a downstream goal, in either declaration order.
-      for (const id of studioDeliveryIds(item.plan) ?? []) prior.get(id)!.deliver = true
+      for (const id of studioDeliveryIds(item.plan) ?? []) {
+        const node = prior.get(id)!
+        if (node.deliver) continue
+        const published = { ...node, deliver: true }
+        nodes[nodes.indexOf(node)] = published
+        prior.set(id, published)
+      }
     }
+    roots.push(...(reuse ? item.plan.nodes.map(n => prior.get(n.id)!) : block))
   }
-  return { add, nodes }
+  add(method, target)
+  // Substitution and context joining can exceed the limits of a valid library draft.
+  const checked = studioBoardPlanSchema.safeParse({ ...header, nodes })
+  if (!checked.success) {
+    const issue = checked.error.issues[0]
+    const reason = issue.code === 'too_big' ? '超过上限 ' + issue.maximum : issue.message
+    throw new Error(ref(method) + ' 展开后，' + issue.path.join('.') + ' ' + reason + '。')
+  }
+  // Walk the actual closure, including ancestors reused from earlier goals.
+  const index = new Map(nodes.map(n => [n.id, n])), closure = new Set(roots)
+  const references = new Set<string>()
+  for (const node of closure) {
+    const origin = node.origin!
+    if (origin.id !== method.id) references.add(origin.id + '@' + origin.revision + '/' + origin.node)
+    for (const pin of pins.get(node.id) ?? []) references.add(pin)
+    for (const id of node.needs) closure.add(index.get(id)!)
+  }
+  // The inventory is useful for display but cannot distinguish swapped ports.
+  // Pin actual inputs in consumer order, using library origins, never fresh IDs.
+  const inputs = [...closure].filter(n => n.needs.length || n.materials || isExternal(n))
+    .map(n => [n.origin, n.needs.map(id => index.get(id)!.origin), n.materials, pins.get(n.id),
+      isExternal(n) ? [n.kind, n.task, n.context] : null])
+  const sources = [...references].sort()
+  const sourceDigest = inputs.length ? workflowDigest(inputs) : undefined
+  studioLevels(nodes)
+  // Reuse relies on node identity. Only hand the parsed copy to the caller.
+  const parts = { nodes, plan: checked.data, reused, ports, materials, contents, bindings, pins }
+  const added = nodes.slice(base?.nodes.length ?? 0)
+  added.forEach(studioTask)
+  // A confirmed shared read can serve other consumers. Each consumer of a
+  // generated image still needs to accept that operation, even when reused.
+  const operations = [...closure].filter(n => n.kind === 'image' || isStudioSource(n.kind) && added.includes(n))
+  const read = operations.length === 1 && isStudioSource(operations[0].kind) ? operations[0].origin : undefined
+  const sharedRead = shared && read && read.id !== method.id ? JSON.stringify(read) : undefined
+  return { parts, sources, sourceDigest, sharedRead, operations, capabilities: [...new Set([...closure].map(n => n.kind))],
+    usesMaterials: [...closure].some(n => n.materials) }
 }
 
-/** Resolves a batch before executing any step. Choices expose only business differences. */
-export function composeWorkflows(library: WorkflowLibraryItem[], input: WorkflowComposition, instruction: string): CompositionResult {
+/** A plain call starts a fresh discovery. Only resolveLibraryWorkflow can turn
+ * a previous receipt and index/use choices into an out-of-band recheck. */
+export function composeWorkflows(library: WorkflowLibraryItem[], input: WorkflowComposition, instruction: string,
+  lookup?: WorkflowMaterialLookup, recheck?: WorkflowRecheck): CompositionResult {
+  if (input.goals.some(g => 'sources' in g || 'sourceDigest' in g))
+    return { status: 'unavailable', matched: [], candidates: [], extraEffects: [],
+      gaps: input.goals.map(({ goal }, index) => ({ index, goal, reason: '来源由宿主复核，请重新发现工作流。' })) }
   const items = library.filter(i => i.enabled)
   const { goals, shared } = workflowCompositionSchema.parse(input)
-  const search = discovery(items, instruction), parts = assemble(items, shared)
-  const gaps: Gap[] = []
+  const search = discovery(items, instruction)
+  let parts: Parts | undefined
+  const decision: Decision = { matched: [], gaps: [], candidates: [], extraEffects: [] }
+  const { matched, gaps, candidates, extraEffects } = decision
   const goalText = goals.map(g => g.goal).join('、')
-  function take(c: Candidate, goal: string, explicit: boolean) {
-    const start = parts.nodes.length
+  const header = { name: goalText.slice(0, 120), brief: shared ?? '' }
+  const pending = new Map<number, ReturnType<typeof search>>()
+  const operations = new Map<string, StudioNode>()
+  function preview(c: Candidate, index: number, base = parts) {
+    const bundle = c.products.length > 1
+    const { sources, sourceDigest, sharedRead, operations, capabilities, usesMaterials, parts: next } = assemble(items, header, lookup,
+      bundle ? undefined : base, c.item, bundle ? goalText : goals[index].goal)
+    for (const i of bundle ? goals.keys() : [index]) {
+      const pinned = recheck?.pins.get(i)
+      if (!pinned) continue
+      if (pinned.use !== ref(c.item)) throw new Error('指定的方法版本不一致。')
+      const expected = pinned.sources ?? []
+      if (expected.length !== sources.length || sources.some((pin, i) => expected[i] !== pin))
+        throw new Error('来源版本或内容冲突，或授权已改变，请重新选择。')
+      if (pinned.sourceDigest !== sourceDigest)
+        throw new Error('来源输入顺序或额外操作冲突，请重新选择。')
+    }
+    const selection = { index, use: ref(c.item), ...(sources.length && { sources }), ...(sourceDigest && { sourceDigest }) }
+    const writes = c.products.filter(n => isStudioFile(n.kind)).map(n =>
+      n.deliver === false ? '仅生成候选，待主创决定' : '保存独立文件 · ' + studioLabels[n.kind])
+    const hints = [...new Set([...writes, ...(usesMaterials ? ['使用当前授权素材'] : [])])]
+    const main = c.products[0]
+    const extra = operations.some(n => bundle || goals[index].kind !== main.kind
+      || n.origin!.id !== c.item.id || n.origin!.node !== main.id)
+    return { next, selection, capabilities, operations, sharedRead, hints, extra, card: describe(c, effects(operations)) }
+  }
+  function recordEffects(option: ReturnType<typeof preview>) {
+    for (const node of option.operations) {
+      const origin = node.origin!
+      // Separate previews allocate fresh IDs even for the same shared port.
+      const reused = shared && option.next.reused.get(origin.id + '@' + origin.revision)?.get(origin.node) === node
+      operations.set(reused ? JSON.stringify(origin) : node.id, node)
+    }
+    extraEffects.push(...option.hints)
+  }
+  function offer(option: ReturnType<typeof preview>, index = option.selection.index) {
+    candidates.push({ ...option.selection, index, ...option.card, effects: [...option.card.effects, ...option.hints] })
+    recordEffects(option)
+    return option.card
+  }
+  const deferred = new Map<number, Candidate>()
+  const readPrompts = new Map<string, Gap>()
+  function canDefer(index: number) {
+    return goals.some((g, i) => i > index && (g.goal === shared || g.use && !recheck?.automatic.has(i)))
+  }
+  function recordMatches(option: ReturnType<typeof preview>, targets: number[], explicit: boolean) {
+    recordEffects(option)
+    for (const i of targets) matched.push({
+      ...option.selection, index: i, goal: goals[i].goal, capabilities: option.capabilities,
+      reason: explicit ? '主创选用' : '名称与类型匹配',
+    })
+  }
+  function take(c: Candidate, index: number, prepared?: ReturnType<typeof preview>) {
+    const targets = c.products.length > 1 ? [...goals.keys()] : [index]
     try {
-      parts.add(c.item, goal)
-      const external = effects(parts.nodes.slice(start))
-      if (!explicit && external.length) gaps.push({ goal, reason: '包含额外操作，请核对范围后选用。',
-        choices: [describe(c, external)] })
+      const option = prepared ?? preview(c, index)
+      const explicit = !!goals[index].use && !recheck?.automatic.has(index)
+      if (!explicit && option.extra) {
+        // A later explicit choice or a requested shared source can satisfy
+        // this dependency. A preview must never reserve its slot.
+        if (!deferred.has(index) && canDefer(index)) {
+          deferred.set(index, c)
+          return
+        }
+        // Display a single prompt for a common upstream read. Its consumers
+        // remain separate unresolved goals, each with its own candidate pins.
+        const read = targets.length === 1 && option.sharedRead
+        for (const i of targets) {
+          const gap = { index: i, goal: goals[i].goal, reason: '包含额外操作，请核对范围后选用。',
+            choices: [offer(option, i)] }
+          const prompt = read && readPrompts.get(read)
+          if (prompt) (prompt.also ??= []).push(gap)
+          else {
+            gaps.push(gap)
+            if (read) readPrompts.set(read, gap)
+          }
+        }
+        return
+      }
+      parts = option.next
+      recordMatches(option, targets, explicit)
     } catch (error) {
-      gaps.push({ goal, reason: (error as Error).message })
+      for (const i of targets) gaps.push({ index: i, goal: goals[i].goal, reason: (error as Error).message })
     }
   }
-  const uses = new Set(goals.flatMap(g => g.use ? [g.use] : []))
+  const specified = goals.some(g => g.use)
   const kinds = goals.map(g => g.kind).sort().join(',')
-  const bundles = goals.length > 1 && goals.every(g => g.kind)
-    ? (uses.size ? items.filter(i => uses.size === 1 && uses.has(ref(i))).map(candidate)
+  const possible = goals.length > 1 && goals.every(g => g.kind)
+    ? (specified ? items.filter(i => goals.every(g => g.use === ref(i))).map(candidate)
       : search({ goal: goalText }, goals.length).filter(h => h.rank).map(h => h.c))
       .filter(c => c.products.map(p => p.kind).sort().join(',') === kinds)
+      .map(c => ({ c, coverage: bundleCoverage(c, goals) }))
     : []
+  const bundles = possible.filter(b => b.coverage !== 'ambiguous')
+  let bundleFailure: string | undefined
+  const feasibleBundles = specified ? [] : bundles.flatMap(({ c, coverage }) => {
+    try { return [{ c, coverage, option: preview(c, 0) }] }
+    catch (error) {
+      bundleFailure ??= (error as Error).message
+      return []
+    }
+  })
   // An overlapping label or extension is enough to suggest a choice, never to select a method.
   const named = (c: Candidate, g: Goal) => [...c.names, ...c.products.map(n => n.label)].some(name => namesMethod(g.goal, name))
-  const whole = bundles.length === 1 && (uses.size || new Set(goals.flatMap(g => {
-    const outputs = bundles[0].products.filter(n => n.kind === g.kind && namesMethod(g.goal, n.label))
-    return outputs.length === 1 ? outputs : []
-  })).size === goals.length)
-  if (whole) take(bundles[0], goalText, !!uses.size)
-  else for (const goal of goals) {
-    if (goal.use) {
-      const item = items.find(i => ref(i) === goal.use)
-      const c = item && candidate(item)
-      if (c && c.products.length === 1 && (!goal.kind || c.products[0].kind === goal.kind)) take(c, goal.goal, true)
-      else gaps.push({ goal: goal.goal, reason: '指定的版本或成果范围不可用。' })
-      continue
-    }
+  function singleMethods(goal: Goal) {
     const hits = search(goal, 1).filter(h => !goal.kind || h.c.products[0].kind === goal.kind)
     const compatible = hits.filter(h => h.c.products[0].kind === goal.kind && (h.rank || h.exact))
     const exact = compatible.filter(h => h.exact)
     const options = exact.length ? exact : compatible.filter(h => named(h.c, goal))
-    if (options.length === 1) take(options[0].c, goal.goal, false)
-    else {
-      const cards: Choice[] = []
-      const candidates = new Set([...options.map(h => h.c), ...bundles, ...compatible.map(h => h.c), ...hits.map(h => h.c)])
-      for (const c of candidates) {
-        const preview = assemble(items, shared)
-        try { preview.add(c.item, c.products.length > 1 ? goalText : goal.goal) }
-        catch { continue } // A disabled or missing source cannot be selected to run.
-        cards.push(describe(c, effects(preview.nodes)))
-        if (cards.length === 3) break
+    return { automatic: options.length === 1 ? options[0].c : undefined,
+      ranked: [...new Set([...options, ...compatible, ...hits])] }
+  }
+  // A partial match would pin its goal against every competing kit. Preview
+  // the singles together before committing any match or recording its effects.
+  function takeCompleteSingles(methods: (Candidate | undefined)[]) {
+    if (!methods.every(c => c !== undefined)) return false
+    const staged: ReturnType<typeof preview>[] = []
+    const deferred: number[] = []
+    let current = parts
+    const stage = (index: number) => {
+      const option = preview(methods[index], index, current)
+      if (option.extra) return false
+      staged[index] = option
+      current = option.next
+      return true
+    }
+    try {
+      for (const index of methods.keys()) {
+        if (stage(index)) continue
+        if (!canDefer(index)) return false
+        deferred.push(index)
       }
-      gaps.push({ goal: goal.goal, reason: cards.length ? '请按实际成果选择 use 或改用通用能力。' : '没有合适的可复用流程。',
-        ...(cards.length && { choices: cards }) })
+      if (!deferred.every(stage)) return false
+    } catch {
+      // An incompatible combination need not rule out its individual methods.
+      return false
+    }
+    // The final plan follows dependency order, but matches follow the requested goal order.
+    parts = current
+    staged.forEach((option, i) => recordMatches(option, [i], false))
+    return true
+  }
+  const whole = feasibleBundles.length === 1 && feasibleBundles[0].coverage === 'named' ? feasibleBundles[0] : undefined
+  if (specified && bundles.length === 1) take(bundles[0].c, 0)
+  else if (whole) take(whole.c, 0, whole.option)
+  else if (!specified && feasibleBundles.length > 0) {
+    const singles = goals.map(singleMethods)
+    if (!takeCompleteSingles(singles.map(s => s.automatic))) {
+      singles.forEach(({ ranked }, i) => pending.set(i, ranked))
+    }
+  } else for (const [index, goal] of goals.entries()) {
+    if (goal.use) {
+      const item = items.find(i => ref(i) === goal.use)
+      const c = item && candidate(item)
+      if (c && c.products.length === 1 && (!goal.kind || c.products[0].kind === goal.kind)) take(c, index)
+      else gaps.push({ index, goal: goal.goal, reason: item ? '指定的成果范围不可用。'
+        : items.some(i => goal.use!.startsWith(i.id + '@')) ? '指定方法版本冲突，请重新选择。' : '指定方法已停用或不存在。' })
+      continue
+    }
+    const { automatic, ranked } = singleMethods(goal)
+    if (automatic) take(automatic, index)
+    else pending.set(index, ranked)
+  }
+  for (const [index, c] of deferred) take(c, index)
+  for (const index of pending.keys()) gaps.push({ index, goal: goals[index].goal, reason: '没有合适的可复用流程。' })
+  const targets = gaps.flatMap(g => [g, ...(g.also ?? [])])
+  // A bundle must fit on every open target. Reserve its slots before filling single-method lists.
+  const limit = 3
+  if (!whole && !parts && !specified) {
+    for (const { option } of feasibleBundles) {
+      if (targets.some(g => g.choices?.length === limit)) break
+      for (const gap of targets) {
+        gap.reason = '请选择单件方法，或选用覆盖全部目标的整包。'
+        gap.choices ??= []
+        gap.choices.push(offer(option, gap.index))
+      }
     }
   }
-  if (gaps.length) return { status: gaps.every(g => g.choices) ? 'choice' : 'unavailable', gaps }
-  const plan = studioBoardPlanSchema.parse({ name: goalText.slice(0, 120), brief: shared ?? '', nodes: parts.nodes })
-  studioLevels(plan.nodes)
-  return { status: 'ready', plan: { ...plan, delivery: studioDeliverySelection(plan) } }
+  // Check suggestions against all the selected methods, even those listed later.
+  for (const gap of targets) {
+    const { index } = gap
+    const hits = pending.get(index)
+    if (!hits) continue
+    const cards = gap.choices ?? []
+    let failure: string | undefined
+    const relevant = hits.filter(h => h.rank || h.exact || !matched.some(m => m.use === ref(h.c.item)))
+    for (const { c } of relevant) {
+      if (cards.length === limit) break
+      try { cards.push(offer(preview(c, index))) }
+      catch (error) { failure ??= (error as Error).message }
+    }
+    if (gap.choices) continue
+    const clarify = !parts && possible.length > bundles.length && !cards.length && !failure && !bundleFailure
+    if (cards.length || clarify) gap.choices = cards
+    if (cards.length) gap.reason = '请按实际成果选择 use 或改用通用能力。'
+    else if (clarify) gap.reason = '整包中的同类成果无法逐一对应，请明确各项目标。'
+    else if (failure) gap.reason = failure
+  }
+  if (bundleFailure) {
+    for (const gap of targets) gap.reason = gap.choices?.length ? join(gap.reason, bundleFailure) : bundleFailure
+  }
+  decision.extraEffects = [...summarizeEffects(targets, parts?.nodes ?? [], operations), ...new Set(extraEffects)]
+  matched.sort((a, b) => a.index - b.index)
+  gaps.sort((a, b) => a.index - b.index)
+  if (gaps.length || !parts) return { status: gaps.every(g => g.choices) ? 'choice' : 'unavailable', ...decision }
+  const { plan } = parts
+  return { status: 'ready', ...decision, plan: { ...plan, delivery: studioDeliverySelection(plan) },
+    ...(parts.bindings.size && { bindings: parts.bindings }) }
 }
