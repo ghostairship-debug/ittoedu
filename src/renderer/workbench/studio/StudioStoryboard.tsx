@@ -14,7 +14,7 @@ import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
-import { applyTimeline, resolveClip, resolveTimeline, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
+import { applyStoryboard, applyTimeline, boardRequest, resolveClip, resolveTimeline, storyboardProposal, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
 import './studio.css'
 import './studioStoryboard.css'
 
@@ -245,10 +245,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
     opposite.push({ project, time: cursor, selection })
     if (!commit(target.project, target.time, undefined, true)) setSelection(target.selection)
   }
-  function setShots(shots: StoryShot[], to: number) {
-    if (shots === story.shots) return
+  function setShots(shots: StoryShot[], to: number, ratio = story.ratio) {
+    if (shots === story.shots && ratio === story.ratio) return
     const row = storyTimeline(shots)[Math.min(to, shots.length - 1)]
-    return commit({ story: { ...story, shots }, media }, row?.start ?? 0)
+    return commit({ story: { ...story, shots, ratio }, media }, row?.start ?? 0)
   }
   function move(from: number, to: number) { setShots(moveShot(story.shots, from, to), to) }
 
@@ -580,14 +580,12 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
           onChange={e => seek(Number(e.currentTarget.value))}/>
         <time>{storyTime(total)}</time>
         <span className="story-full">整条</span>
-        {workspaceId && <StudioObjectAi tool="storyboard" scope={'timeline:' + workspaceId} label="整条分镜" buttonLabel="AI 编排分镜"
-          selectionReference={false} disabled={busy} items={story.shots.map(timelineItem)}
-          hint={`当前画幅 ${story.ratio}，总时长 ${round(total)} 秒。${timelineHint}`}
-          resolve={(changes, intent) => resolveTimeline(story.shots, changes, intent)}
+        {workspaceId && <StudioObjectAi tool="storyboard" {...storyboardProposal(story, 'timeline:' + workspaceId)} label="整条分镜" buttonLabel="AI 编排分镜"
+          selectionReference={false} disabled={busy} request={instruction => boardRequest(story, instruction)}
           summary={changes => timelineSummary(story.shots, changes)}
           apply={changes => {
-            const next = applyTimeline(story.shots, changes)
-            const reason = setShots(next, next.findIndex(item => item.id === shot.id))
+            const next = applyStoryboard(story, changes)
+            const reason = setShots(next.shots, next.shots.findIndex(item => item.id === shot.id), next.ratio)
             if (reason) throw new Error(reason)
           }}/>}
         {onInsert && <button type="button" className="story-to-draft" title="将整条分镜的时间、文件名与字幕加入对话" aria-label="分镜写入草稿"

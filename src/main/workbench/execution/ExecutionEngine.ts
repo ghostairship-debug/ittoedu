@@ -4556,7 +4556,7 @@ export class ExecutionEngine {
         notice: '机械装配用本运行内部目录。同组封存成果可直接 from。普通 file.write 相对路径仍在工作空间，用户要求交付的文件仍显式保存到目的地。' } }
         : readOnlyPrevious.length ? { assembly: { readOnlyPrevious } } : {}) }
     const changedWork = Object.fromEntries(Object.entries(currentWork).filter(([key, value]) => {
-      if (simpleProgram && !active.currentWorkFacts && (key === 'goalSource' || value === null
+      if ((simpleProgram || record.input.studioProposal) && !active.currentWorkFacts && (key === 'goalSource' || value === null
         || Array.isArray(value) && !value.length || key === 'workingNote' && Object.values(workingNote).every(v => Array.isArray(v) && !v.length))) return false
       return active.currentWorkFacts?.[key] !== hostWorkFactSignature(key, value)
     }))

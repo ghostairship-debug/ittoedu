@@ -2,7 +2,8 @@
 import { expect, it } from 'vitest'
 import { zipSync } from 'fflate'
 import { archiveStory, emptyStory, moveShot, openStoryArchive, sourceAt, storyPrompt, storyTime, storyTimeline, validateStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
-import { applyTimeline, resolveClip, resolveTimeline, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
+import { applyStoryboard, applyTimeline, resolveClip, resolveTimeline, storyboardProposal, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
+import { studioChanges } from '../../src/renderer/workbench/studio/studioProposal'
 
 function project() {
   const value = emptyStory()
@@ -64,6 +65,44 @@ it('keeps declared lengths fixed, redistributes around video limits, and rounds 
   expect(retained[1].end).toBe(3.3)
   expect(retained[0].end).toBe(first.duration)
   expect(storyTimeline(retained).at(-1)?.end).toBeCloseTo(10.15, 8)
+})
+
+it('assigns beats in playback order, excluding fixed shots even when the new order is reversed', () => {
+  const { story } = project()
+  story.shots.push({ ...story.shots[0], id: crypto.randomUUID(), start: 0, end: 1 })
+  const target = storyboardProposal(story, 'timeline:test')
+  const edit = (beats: number[]) => studioChanges(JSON.stringify({
+    intent: { order: [3, 1, 2], totalSeconds: 6.1, keep: [1], beats },
+  }), target, target)
+  const { shots } = applyStoryboard(story, edit([3, 1]))
+  expect(shots.map(s => s.id)).toEqual([2, 0, 1].map(i => story.shots[i].id))
+  expect(shots[1]).toEqual(story.shots[0])
+  expect(shots[0].end).toBe(3)
+  expect(shots[2].end).toBe(4.2)
+  expect(() => edit([1, 2, 3])).toThrow('未固定')
+})
+
+it('preserves full source intervals at fractional playback times when locking or reordering shots', () => {
+  const { story } = project()
+  story.shots = story.shots.map(shot => ({ ...shot, start: 0, end: 4, rate: 1.5, duration: 4 }))
+  const target = storyboardProposal(story, 'timeline:test')
+  const edit = (intent: object, changes?: unknown[]) => applyStoryboard(story, studioChanges(JSON.stringify({ intent, changes }), target, target))
+  expect(edit({ ratio: '9:16', keep: 'all' })).toEqual({ ...story, ratio: '9:16' })
+  expect(edit({ order: [2, 1], totalSeconds: 'keep' }).shots).toEqual([...story.shots].reverse())
+  const slower = edit({ keep: 'all' }, [{ id: 2, patch: { rate: 0.75 } }])
+  expect(slower.shots[1].end).toBe(2)
+  expect(() => edit({ keep: 'all' }, [{ id: 2, patch: { rate: 2 } }])).toThrow('无效')
+})
+
+it('applies only valid fields when a model includes a prose note and never executes the note', () => {
+  const { story } = project()
+  const target = storyboardProposal(story, 'timeline:test')
+  const notices: string[] = []
+  const reply = { changes: [{ id: 1, patch: { caption: '早安' } }], intent: '调整为竖屏' }
+  const updated = applyStoryboard(story, studioChanges(JSON.stringify(reply), target, target, m => notices.push(m)))
+  expect(notices[0]).toContain('调整为竖屏')
+  expect(updated.ratio).toBe(story.ratio)
+  expect(updated.shots[0]).toEqual({ ...story.shots[0], caption: '早安' })
 })
 
 it('rejects invalid durations, malformed links and foreign ZIP entries before replacing the current project', () => {

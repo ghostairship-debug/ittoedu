@@ -79,22 +79,29 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   expect(saveStoryDraft).not.toHaveBeenCalled()
   await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
 
-  reply = { changes: [{ id: 2, patch: { caption: '新片头', seconds: 4 } }], intent: { totalSeconds: 6, order: [2, 1] } }
+  reply = { changes: [{ id: 2, patch: { caption: '新片头', seconds: 4 } }], intent: { totalSeconds: 6, order: [2, 1], ratio: '9:16' } }
   fireEvent.click(screen.getByLabelText('AI 编排分镜'))
-  fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '近景开场，近景仍为四秒，合计六秒' } })
+  fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '整条改为 9:16 竖屏，近景开场，近景仍为四秒，合计六秒' } })
   await act(async () => { fireEvent.click(screen.getByText('发送')) })
+  const timelineRequest = JSON.stringify(send.mock.lastCall![0], (_, value) =>
+    value instanceof Blob ? 'MEDIA_BLOB' : value instanceof Map ? [...value] : value)
+  expect(timelineRequest).not.toMatch(new RegExp([video.id, video.asset, still.id, still.asset, 'MEDIA_BLOB'].join('|')))
+  expect(screen.getByText(/画幅.*16:9 → 9:16/)).toBeVisible()
   expect(screen.getByText(/总时长.*00:08.00 → 00:06.00/)).toBeVisible()
   expect(saveStoryDraft).not.toHaveBeenCalled()
   await act(async () => { fireEvent.click(screen.getByText('应用修改')) })
   expect(saveStoryDraft).toHaveBeenCalledTimes(1)
   const saved = vi.mocked(saveStoryDraft).mock.lastCall![2]
+  expect(saved.story.ratio).toBe('9:16')
   expect(saved.story.shots).toEqual([{ ...still, end: 4, caption: '新片头' }, { ...video, end: 3 }])
   expect(saved.media.get(video.asset)).toBe(project.media.get(video.asset))
   expect(screen.getByLabelText('镜头字幕')).toHaveValue('远景')
   await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
   await act(async () => { fireEvent.click(screen.getByLabelText('撤销分镜编辑')) })
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.ratio).toBe('16:9')
   expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots).toEqual([video, still])
   await act(async () => { fireEvent.click(screen.getByLabelText('重做分镜编辑')) })
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.ratio).toBe('9:16')
   expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story).toEqual(saved.story)
 
   // Select the first and third clips. All actions must leave the intervening

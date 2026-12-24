@@ -293,6 +293,7 @@ it.each(['supported', 'unsupported'] as const)('sends a Studio object proposal w
     expect(requests).toHaveLength(1)
     expect(requests[0]!.tools ?? []).toEqual([])
     expect(JSON.stringify(requests[0]!.messages)).toContain('/workflow 改标题')
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain('currentWork')
     expect(run.messages.at(-1)?.content).toContain('潮汐')
   } finally { await f.service.shutdown() }
 })
