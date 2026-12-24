@@ -216,6 +216,19 @@ it.each([
   } finally { await engine.shutdown() }
 }, 30000)
 
+it('resolves each material once when relative bound paths overlap absolute file.list matches', async () => {
+  const { host, workspaceRoot, draft, file } = await fixture()
+  const reads = vi.spyOn(host.agentFiles, 'readCurrentMaterial')
+  const lookup = await prepareWorkflowMaterials(host.agentFiles, { runId: 'bound', workspaceId: 'local', workspaceRoot,
+    permission: 'workspace', boundPaths: ['roster.xlsx', join('art', image)], signal: new AbortController().signal, items })
+  for (const item of items) {
+    const origin = { id: item.id, revision: item.revision, node: item.plan.nodes[0].id }
+    expect(lookup(origin, '日程')).toMatchObject({ kind: 'fields', workbook: file, sourceVersion: draft.binding.fileVersion })
+    expect(lookup(origin, '插画')).toMatchObject({ kind: 'image', source: join(workspaceRoot, 'art', image) })
+  }
+  expect(reads).toHaveBeenCalledTimes(2)
+})
+
 it('reuses a version on a supplement, refreshes a changed draft, and rejects ambiguous keys', async () => {
   const { host, workspaceRoot, draft } = await fixture()
   const context = { runId: 'one', workspaceId: 'local', workspaceRoot, permission: 'workspace' as const,

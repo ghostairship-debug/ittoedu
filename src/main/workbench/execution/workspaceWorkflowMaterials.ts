@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { AgentFileContext } from '../../../core/tools/AgentFileTools'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { visiblePoint } from '../../../shared/workbench/officeCellValue'
@@ -65,28 +66,37 @@ const projections = new WeakMap<AbortSignal, Map<string, Promise<ReturnType<type
 type Files = Pick<AgentFileService, 'execute' | 'readCurrentMaterial'>
 const kindOf = (file: string) => /\.xlsx$/i.test(file) ? 'fields' : /\.(?:png|jpe?g|webp)$/i.test(file) ? 'image' : undefined
 
+function collectMaterialPaths(root: string, files: readonly string[], paths = new Map<string, string>()) {
+  for (const file of files) {
+    if (!kindOf(file) || path.basename(file).startsWith('~$')) continue
+    const absolute = path.resolve(root, file)
+    paths.set(normalizeWorkspacePath(absolute), absolute)
+  }
+  return paths
+}
+
 async function inventory(files: Files, context: WorkspaceWorkflowContext) {
-  const paths = new Set(context.boundPaths)
+  const paths = collectMaterialPaths(context.workspaceRoot, context.boundPaths ?? [])
   let cursor: string | undefined
   do {
     context.signal.throwIfAborted()
     const result = await files.execute(context, 'file.list', { path: '.', query: '.', limit: 2000, cursor }, 'workflow-materials')
     const page = result.data as { matches: string[]; nextCursor?: string }
-    for (const file of page.matches) if (kindOf(file) && !path.basename(file).startsWith('~$')) paths.add(file)
+    collectMaterialPaths(context.workspaceRoot, page.matches, paths)
     cursor = page.nextCursor
   } while (cursor)
-  return [...paths]
+  return [...paths.values()]
 }
 
 /** Resolve declared slots only. Prefer explicit references and never pick an
  * arbitrary file by directory order. AgentFileService still checks each read. */
 export async function prepareWorkflowMaterials(files: Files, context: WorkspaceWorkflowContext): Promise<WorkflowMaterialLookup> {
-  const { items, signal, workspaceId, runId, fileContext } = context
+  const { items, signal, workspaceId, workspaceRoot, runId, fileContext } = context
   const key = (id: string, revision: number, node: string, slot: string) => JSON.stringify([id, revision, node, slot])
   const requests = items.flatMap(item => item.plan.nodes.flatMap(node =>
     node.materials?.map(request => ({ request, name: key(item.id, item.revision, node.id, request.slot) })) ?? []))
   if (!requests.length) return () => undefined
-  const references = fileContext?.references.map(ref => ref.path) ?? []
+  const references = [...collectMaterialPaths(workspaceRoot, fileContext?.references.map(ref => ref.path) ?? []).values()]
   const paths = requests.every(({ request }) => references.some(file => kindOf(file) === request.kind))
     ? [] : await inventory(files, context)
   const cache = projections.get(signal) ?? new Map<string, Promise<ReturnType<typeof publicSheets>>>()
