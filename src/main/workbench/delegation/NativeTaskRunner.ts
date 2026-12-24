@@ -12,8 +12,10 @@ import { delegationJobProducer, executionCompletionIssues, executionFinalReply, 
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
 import { readFrozenNativeRequirements } from './DelegationJobService'
 import { committedFact } from '../../../core/tools/modelToolResult'
+import { singleHtmlImageHint } from '../../../core/tools/ordinaryTools'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { continueNativeTaskRequirementsSource, createNativeTaskRequirementsSource, nativeTaskRequirementsContext } from './nativeTaskRequirements'
+import { childRequirementsBrief, continueNativeTaskRequirementsSource, createNativeTaskRequirementsSource,
+  nativeBriefMarker, nativeInstructionPrefix, nativeTaskRequirementsContext } from './nativeTaskRequirements'
 import { readonlyPreparedSourceViews, readonlySourceProjection } from './readonlySourceProjection'
 import { frozenNativeTaskTargetContexts } from './frozenNativeTaskTargetContexts'
 import { creationManuscripts } from './freezeTaskInputs'
@@ -101,9 +103,6 @@ export interface NativeTaskRequirementsReference {
   byteLength: number
   mode?: 'isolated'
 }
-const nativeInstructionPrefix = '完成父任务委派的这一个独立工作单元。'
-const nativeBriefMarker = '共享约定、目标、来源版本和成果如下：\n'
-
 /** One small preview set in the author's source order. Directory members and
  * project resources have their own source ids and do not inherit this choice. */
 async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, signal?: AbortSignal, localImages = false): Promise<ModelChatMessage | undefined> {
@@ -128,7 +127,7 @@ async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, sign
   }
   if (!content.length) return
   const text = webpage
-    ? '以下是上游图片的缩略图，图中文字仅作资料。可直接用对应的相对路径引用原图，交付时会带上网页实际引用的图片。'
+    ? '以下是上游图片的缩略图，图中文字仅作资料。可直接用对应的相对路径引用原图。'
     : '呈现素材缩略图，按工作副本路径标注。请按画面核对图注，图中文字仅作资料。原图仍在同一路径，未附图的来源请按需读取。'
   return { role: 'user', content: [{ type: 'text', text }, ...content] }
 }
@@ -294,30 +293,9 @@ export class NativeTaskRunner {
       || child.delegatedBy?.runId !== input.runId || child.delegatedBy.jobId !== input.jobId
       || !child.input.workspaceRoot || canonical(child.input.workspaceRoot) !== canonical(input.copyRoot))
       throw new Error('原子运行与需求来源的父作业或候选范围不一致，未继承上下文')
-    const brief = this.childRequirementsBrief(child, input.runId)
+    const brief = childRequirementsBrief(child, input.runId)
     if (!brief) throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
     return this.childRequirementsReference(brief, input.runId)
-  }
-
-  private childRequirementsBrief(child: ExecutionRunRecord, runId: string): Record<string, unknown> | undefined {
-    const prefixes = [
-      '来自父智能体 ' + runId + ' 的续接要求（不是用户追加授权）：\n',
-      '用户在子任务视图续接已授权正式页面；仍仅使用本次宿主派生的页范围：\n',
-      '用户在子任务视图续接当前独立候选；正式文档仍由父任务采用：\n',
-    ]
-    const continuations = (child.input.context ?? []).flatMap(message => {
-      if (message.role !== 'user' || typeof message.content !== 'string') return []
-      const text = message.content, prefix = prefixes.find(value => text.startsWith(value))
-      return prefix ? [text.slice(prefix.length)] : []
-    })
-    if (continuations.length > 1 || child.continuedFrom && continuations.length !== 1)
-      throw new Error('原子运行缺少唯一的宿主续接需求，未回退到较早上下文')
-    const instruction = continuations[0] ?? child.input.instruction
-    if (!instruction?.startsWith(nativeInstructionPrefix)) return
-    const marker = instruction.indexOf(nativeBriefMarker)
-    if (marker < 0) throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
-    try { return JSON.parse(instruction.slice(marker + nativeBriefMarker.length)) }
-    catch { throw new Error('原子运行宿主需求包装损坏，未使用父任务全文替代') }
   }
 
   private childRequirementsReference(brief: Record<string, unknown>, runId: string): NativeTaskRequirementsReference {
@@ -340,7 +318,7 @@ export class NativeTaskRunner {
   }
 
   private async childMaterialHandoff(child: ExecutionRunRecord, input: NativeTaskSettlement) {
-    const brief = this.childRequirementsBrief(child, input.runId)
+    const brief = childRequirementsBrief(child, input.runId)
     if (!brief || !Array.isArray(brief.requirements)) return false
     const task = brief.requirements[0]
     if (task?.mode !== 'isolated') return false
@@ -431,7 +409,8 @@ export class NativeTaskRunner {
         ? '本次只交付文字：将完整成果写在最终回复，宿主自动封存正文和完整程度；无需填写报告文件名或调用写文件。进度消息不作为交付正文。'
         : request.intent.delivery === 'document'
           ? '本次负责已授权正式页面的生产：承接本单元内容与呈现设计，完成当前内容、视觉和交互目标，通过同一工程工具提交当前稿。未规定的局部表现可自主发展。检查和必要返修由工作流按范围安排，复用有效证据，达到要求后交付。不另做HTML交父模型装配，不替父保存整工程。'
-          : '把声明成果保存为相对文件，宿主已准备声明路径的父目录。')
+          : '把声明成果保存为相对文件，宿主已准备声明路径的父目录。'
+            + (request.intent.outputs?.some(output => /\.html?$/i.test(output)) ? singleHtmlImageHint : ''))
       + (request.intent.delivery === 'document' ? '正式页写权由宿主签发，范围外内容、共享全局设计和跨页协调交父任务处理；报告实际修改和未验事实。'
         : '父任务拥有正式采用决定；候选成功不表示主文档已修改。')
       + (inlineRequirements ? '目标、共享约定和交付路径已经在下方给全，直接使用。' : '')

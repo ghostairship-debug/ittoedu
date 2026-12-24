@@ -8,6 +8,30 @@ import { projectModelDeliveryValue } from '../execution/ExecutionContextProjecti
 
 export const NATIVE_TASK_REQUIREMENTS_FILENAME = '__task_requirements.json'
 
+export const nativeInstructionPrefix = '完成父任务委派的这一个独立工作单元。'
+export const nativeBriefMarker = '共享约定、目标、来源版本和成果如下：\n'
+
+export function childRequirementsBrief(child: ExecutionRunRecord, runId: string): Record<string, unknown> | undefined {
+  const prefixes = [
+    '来自父智能体 ' + runId + ' 的续接要求（不是用户追加授权）：\n',
+    '用户在子任务视图续接已授权正式页面；仍仅使用本次宿主派生的页范围：\n',
+    '用户在子任务视图续接当前独立候选；正式文档仍由父任务采用：\n',
+  ]
+  const continuations = (child.input.context ?? []).flatMap(message => {
+    if (message.role !== 'user' || typeof message.content !== 'string') return []
+    const text = message.content, prefix = prefixes.find(value => text.startsWith(value))
+    return prefix ? [text.slice(prefix.length)] : []
+  })
+  if (continuations.length > 1 || child.continuedFrom && continuations.length !== 1)
+    throw new Error('原子运行缺少唯一的宿主续接需求，未回退到较早上下文')
+  const instruction = continuations[0] ?? child.input.instruction
+  if (!instruction?.startsWith(nativeInstructionPrefix)) return
+  const marker = instruction.indexOf(nativeBriefMarker)
+  if (marker < 0) throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
+  try { return JSON.parse(instruction.slice(marker + nativeBriefMarker.length)) }
+  catch { throw new Error('原子运行宿主需求包装损坏，未使用父任务全文替代') }
+}
+
 const scope = '以下是父任务接受时的完整原始要求及派工快照中已应用的真实用户调整，供核对与本子任务 goal 相关的业务要求，不以父模型摘要代替原文。'
   + '子任务只完成委派 goal 中的独立分工；goal/sharedBrief 继续说明局部差异与设计约定。'
   + '原文中涉及父任务或其他子任务的职责、路线与交付，不要求本子任务全部执行或接管父任务全部分工。'

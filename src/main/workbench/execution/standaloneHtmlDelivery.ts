@@ -1,0 +1,158 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { cssUrlReferences } from '../../../shared/composition/projectReferences'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import type { ModelToolCall } from '../../../shared/workbench/tools'
+import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { childRequirementsBrief } from '../delegation/nativeTaskRequirements'
+import { withGlxReaderWindow } from '../delivery/GlxReaderCheck'
+import { resourcePath } from '../documentSourceResources'
+import { inspectPosterPage, type PageRenderIssue, type PageRenderReport } from '../glx/posterAssembly'
+import { preparePortableHtml } from '../htmlImport/preparePortableHtml'
+import { captureHtmlClosure, isHtmlDirectoryImage } from '../htmlImport/readHtmlClosure'
+import { imageResultReference, inlinePageImages } from '../images/imageResultSources'
+import { pageImageReader } from './directHtml'
+import type { EffectivePageDraft } from './effectivePageDraft'
+
+/** Workflow workers also run as host-delegated children. A user's own
+ * instruction (including a workflow task) is never a source manifest. */
+function hasFrozenImageMaterial(record: ExecutionRunRecord) {
+  if (!record.delegatedBy) return false
+  try {
+    const sources = childRequirementsBrief(record, record.delegatedBy.runId)?.sources
+    return Array.isArray(sources) && sources.some(source =>
+      typeof source?.mimeType === 'string' && (source.mimeType.startsWith('image/')
+        || source.mimeType === 'application/octet-stream' && /\.(?:jpe?g|png|webp|gif)$/i.test(String(source.path ?? source.name ?? ''))))
+  } catch { return false }
+}
+
+async function standaloneHtmlSource(root: string, file: string, html: string) {
+  // captureHtmlClosure uses extractHtmlResources for discovery and rewriting.
+  const closure = await captureHtmlClosure({ html, portableData: true, readRelative: async reference => {
+    if (!isHtmlDirectoryImage(reference)) return
+    const target = path.resolve(path.dirname(file), reference)
+    if (!isInsideRoot(root, file) || !isInsideRoot(root, target) || path.isAbsolute(reference))
+      throw new Error('图片路径越出授权工作空间')
+    const relative = path.relative(root, target).split(path.sep).join('/')
+    return readFile(await resourcePath(root, relative, { rejectSymlinks: true }))
+  } })
+  const unreadable = closure.diagnostics.filter(item => item.code === 'resource-read')
+  if (unreadable.length) throw new Error('未写入单文件 HTML。' + unreadable.map(item => item.message).join('、'))
+  if (!closure.siblingFiles.size) return html
+  const bytes = await preparePortableHtml({ filename: file, text: html, closure }, [], { readerProfile: 'uncompressed' })
+  return new TextDecoder().decode(bytes)
+}
+
+/** Preflight supplies an absolute destination. The original call remains the
+ * operation identity, including for an open document or a multi-edit patch. */
+export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtmlFiles: Set<string>,
+  file: string | undefined, call: ModelToolCall, copy?: string, unresolvedRefs?: string[]) {
+  if (!file || !/\.html?$/i.test(file) || call.name !== 'file.write' && call.name !== 'file.patch') return
+  const input = call.input as { mode?: string; content?: string; inlineImages?: boolean }
+  const create = input.mode === 'create'
+  const key = normalizeWorkspacePath(file)
+  const inline = input.inlineImages === true || (input.inlineImages === undefined && !create && inlinedHtmlFiles.has(key))
+  const root = record.input.workspaceRoot
+  let inlined = false
+  const inlineHtmlImages = inline && root && !unresolvedRefs?.length ? async (filename: string, html: string) => {
+    const packed = await standaloneHtmlSource(root, filename, html)
+    inlined ||= packed !== html
+    return packed
+  } : undefined
+  // The editor already resolves result handles in the context of each edit.
+  let source = copy
+  if (create && input.content !== undefined) {
+    source ??= await inlinePageImages(input.content, pageImageReader(record.input), undefined, !!unresolvedRefs,
+      unresolvedRefs && new Set(unresolvedRefs.map(ref => imageResultReference(ref)!)))
+    inlined = source !== (copy ?? input.content)
+    if (inlineHtmlImages) source = await inlineHtmlImages(file, source)
+  }
+  return {
+    source, inlineHtmlImages, get inlined() { return inlined },
+    committed() {
+      if (inline) inlinedHtmlFiles.add(key)
+      else inlinedHtmlFiles.delete(key)
+    },
+  }
+}
+
+export function trackedHtmlDelivery(record: ExecutionRunRecord, inlinedHtmlFiles: Set<string>, file: string) {
+  return inlinedHtmlFiles.has(normalizeWorkspacePath(file)) || record.tools.some(tool => {
+    if (tool.call.name !== 'file.write' && tool.call.name !== 'file.patch' && tool.call.name !== 'file.save') return false
+    const data = tool.result?.kind === 'read' ? tool.result.data as { path?: string; pageInspection?: HtmlDeliveryReport } : undefined
+    return data?.pageInspection && sameWorkspacePath(data.path, file)
+  })
+}
+
+export interface HtmlDeliveryReport extends PageRenderReport {
+  status: 'passed' | 'failed' | 'unverified'
+  detail?: string
+}
+
+function describe(issue: PageRenderIssue) {
+  switch (issue.kind) {
+    case 'missing-required-image': return '缺少可见的必用主图'
+    case 'image-load-failed': return '图片加载失败：' + issue.target
+    case 'clipped-text': return '文字不可见或被裁切：' + issue.target
+    case 'text-overlap': return '文字明显重叠：' + issue.target + '、' + issue.other
+  }
+}
+
+/** Check the saved bytes in isolation, without opening an editor, moving the
+ * current action target, or initiating an assistant turn. */
+async function inspectDelivery(record: ExecutionRunRecord, draft: EffectivePageDraft, signal: AbortSignal,
+  mustStayInlined: boolean): Promise<HtmlDeliveryReport> {
+  const requiredImage = hasFrozenImageMaterial(record)
+  let visibleImages = 0
+  const issues: PageRenderIssue[] = []
+  const { tokens } = scanHtmlSource(draft.source)
+  const tags = tokens.filter(tag => tag.kind === 'start-tag')
+  const images = tags.filter(tag => tag.name === 'img' || tag.name === 'image')
+  const backgrounds = tokens.flatMap(token => {
+    const css = token.rawKind === 'style' ? draft.source.slice(token.span.start, token.span.end)
+      : token.attributes?.find(attr => attr.name === 'style')?.decodedValue
+    return css ? cssUrlReferences(css, true).filter(({ reference }) => !reference.startsWith('#')) : []
+  })
+  if (requiredImage && !images.length && !backgrounds.length && !tags.some(tag => tag.name === 'script'))
+    issues.push({ kind: 'missing-required-image', target: '主图' })
+  const measure = /position\s*:\s*(absolute|fixed)/i.test(draft.source) || tags.some(tag => tag.name === 'text' || tag.name === 'time'
+    || tag.attributes?.some(attr => attr.name === 'id' && /^(?:date|remaining)$|-date$/.test(attr.decodedValue ?? '')))
+  // A project's original text stays relative. The isolated reader sees a
+  // temporary copy only, and cannot resolve any remaining external URLs.
+  let linked = images.some(tag => tag.attributes?.some(attr => ['src', 'href', 'xlink:href'].includes(attr.name)
+    && attr.decodedValue && !/^data:image\//i.test(attr.decodedValue)))
+    || backgrounds.some(({ reference }) => isHtmlDirectoryImage(reference))
+  let preview = draft.source
+  if (linked && mustStayInlined) {
+    issues.push({ kind: 'image-load-failed', target: '未内嵌的相对路径图片' })
+  } else if (linked && !draft.missing.length && record.input.workspaceRoot) {
+    preview = await standaloneHtmlSource(record.input.workspaceRoot, draft.path, preview).catch(() => preview)
+    linked = preview === draft.source
+  }
+  let unverified = linked
+  const needsImage = requiredImage && !issues.length && !linked
+  if (measure || needsImage || (images.length || backgrounds.length) && !linked) {
+    const script = '(' + inspectPosterPage.toString() + ')(' + JSON.stringify({ requiredImage: needsImage }) + ')'
+    try {
+      const rendered = await withGlxReaderWindow(preview, { signal }, script, async (_, result) => result as PageRenderReport)
+      issues.push(...rendered.issues)
+      visibleImages = rendered.visibleImages
+    } catch {
+      // Keep confirmed missing images even if the browser is unavailable.
+      unverified = true
+    }
+  }
+  if (issues.length) return { status: 'failed', issues, visibleImages, detail: linked && mustStayInlined
+    ? '单文件 HTML 仍有未内嵌的相对路径图片，请通过 path 写入或开启内嵌后重新保存。' : issues.map(describe).join('。') }
+  // Missing disk references remain in the write receipt's missing[] field.
+  return unverified || draft.missing.length
+    ? { status: 'unverified', issues, visibleImages, detail: '网页已保存，未能核实渲染结果。' } : { status: 'passed', issues, visibleImages }
+}
+
+export async function inspectSavedHtml(record: ExecutionRunRecord, draft: EffectivePageDraft, signal: AbortSignal, mustStayInlined = false) {
+  if (draft.receipt?.kind !== 'read') return
+  const pageInspection = await inspectDelivery(record, draft, signal, mustStayInlined)
+  Object.assign(draft.receipt.data as object, { pageInspection })
+}

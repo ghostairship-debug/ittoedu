@@ -22,6 +22,7 @@ const job = { job: text, cancel: bool }
 export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
 export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
+export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
 const definitions = [
   { name: 'file.list', description: '列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
@@ -31,11 +32,11 @@ const definitions = [
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
     fields({ ...read, query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。文本给 content，省略 path 和 name 建未命名稿。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。', inputSchema:
+  { name: 'file.write', description: 'create 仅新建。文本给 content，省略 path 和 name 建未命名稿。' + singleHtmlImageHint + '空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
-      name: text, content: text, from: text, expectedVersion: text, prepareParent: bool }, 'mode') },
+      name: text, content: text, from: text, expectedVersion: text, prepareParent: bool, inlineImages: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:
-    fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
+    fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, inlineImages: bool, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
   { name: 'file.save', description: '保存当前稿。destination 另存，source 可指定已有成果。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
   { name: 'document.export', description: '导出当前 GLX 或将 HTML 导出为 html-offline。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
@@ -64,7 +65,7 @@ export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryTool
 /** Only the built-in conversation can hand its final reply to the host. */
 export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
   if (tool.name !== 'file.write') return tool
-  return { ...tool, description: '独立网页直接 create 指定 path，软件自动保存、检查加载并交付。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
+  return { ...tool, description: '独立网页直接 create 指定 path，软件逐件保存和检查。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.

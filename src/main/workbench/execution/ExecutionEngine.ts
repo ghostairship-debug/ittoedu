@@ -1,5 +1,6 @@
 import { executionFileContextSchema, formatExecutionFileContext, isExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
@@ -31,7 +32,8 @@ import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type 
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import { ToolError } from '../../../core/tools/ToolError'
 import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, pageImageReader } from './directHtml'
-import { imageResultReference, inlinePageImages } from '../images/imageResultSources'
+import { inlinePageImages } from '../images/imageResultSources'
+import { inspectSavedHtml, prepareHtmlDelivery, trackedHtmlDelivery } from './standaloneHtmlDelivery'
 import { pageSourceAuthority, recoverPageAssetJobs, unfinishedPageAssetTools } from './pageAssetAssembly'
 import { directOutputIssue, executionAdvancementMode as effectiveAdvancementMode, type ExecutionDocumentBinding, type ExecutionRunRecord, type ExecutionStart, type ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionEvent, type ExecutionEventInput } from '../../../shared/workbench/executionEvents'
@@ -119,9 +121,9 @@ import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
-import { inspectPage, observationChanged, pageVerdict, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
+import { inspectPage, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
-  resolveEffectivePageDraft, unresolvedPageResources, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
+  resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
@@ -238,6 +240,7 @@ interface ActiveRun {
   deliveredReplies?: Map<string, string>
   newWorkspace?: boolean
   pageDrafts: EffectivePageDraftStore
+  inlinedHtmlFiles: Set<string>
   pageWaits: PageInterval[]
   previewedPage?: boolean
   htmlBinding?: 'draft' | 'file'
@@ -3343,7 +3346,7 @@ export class ExecutionEngine {
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
-        pageDrafts: new EffectivePageDraftStore(), pageWaits: [],
+        pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu, pageAssetReceipts,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
@@ -5320,12 +5323,11 @@ export class ExecutionEngine {
               const manuscript = draft?.kind === 'html' ? draft : create?.from ? create : undefined
               const page = manuscript && await this.collectReplyPage(record.input, manuscript.content, true, undefined,
                 manuscript.from ? active.copySource?.resources : undefined)
-              const standalone = named && create && !create.from && /\.html?$/i.test(create.name ?? create.path ?? '')
-                ? await inlinePageImages(create.content, pageImageReader(record.input), undefined, !!unresolvedRefs,
-                  unresolvedRefs && new Set(unresolvedRefs.map(ref => imageResultReference(ref)!))) : undefined
               // Keep expanded image bytes out of model arguments and the conversation journal.
-              const copy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source)
-                : standalone && standalone !== create?.content ? { source: standalone } : undefined
+              const originalCopy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
+              const delivery = await prepareHtmlDelivery(record, active.inlinedHtmlFiles, filePreflight?.paths[0],
+                tool.call, originalCopy?.source, unresolvedRefs)
+              const copy = delivery?.inlined ? { ...originalCopy, source: delivery.source! } : originalCopy
               const glxDraft = name === 'file.write' && tool.origin === 'host' && record.workflow
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
               if (fileMutationNames.has(name)) {
@@ -5336,7 +5338,7 @@ export class ExecutionEngine {
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
                 assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                htmlCopyFrom, ...(named && copy && { htmlCopy: copy }),
+                htmlCopyFrom, ...(named && copy && { htmlCopy: copy }), inlineHtmlImages: delivery?.inlineHtmlImages,
                 preferHtmlAuthorSource: active.htmlBinding === 'file' || !!record.input.fileContext?.references.length
                   || (active.workspaceInput ? 'opened' : false),
                 conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
@@ -5351,7 +5353,7 @@ export class ExecutionEngine {
                 const known = active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
                   ? rewriteBasis(active, tool.requestId, openedPath) : undefined
                 const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
-                  { selection: 'select', sourcePreviewChars: SELECTION_PREVIEW_CHARS,
+                  { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
                     authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
                     htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
                 if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
@@ -5384,11 +5386,13 @@ export class ExecutionEngine {
                 }
                 tool.result = { kind: 'read', data: outcome.data }
               }
-              const data = outcome.data as { saved?: boolean; path?: string }
-              const source = outcome.savedHtml ?? copy?.source ?? standalone
-              if (data?.saved && data.path && /\.html?$/i.test(data.path) && source !== undefined)
-                await registerSavedPage(record.input.workspaceRoot, { store: active.pageDrafts, callId: tool.callId,
-                  path: data.path, source, receipt: tool.result, inlined: standalone !== undefined && !!copy, unresolvedRefs })
+              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
+              if (data?.saved || data?.status === 'applied' || data?.status === 'unchanged') delivery?.committed()
+              const source = outcome.savedHtml ?? delivery?.source
+              if (data?.saved && data.path && /\.html?$/i.test(data.path) && source !== undefined) {
+                await this.registerHtmlSave(active, tool, { path: data.path, source, inlined: delivery?.inlined, unresolvedRefs },
+                  !!create && !create.from)
+              }
               if (tool.result && filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
                 await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
             } else {
@@ -5564,12 +5568,12 @@ export class ExecutionEngine {
     const fileReceipt = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
       ? tool.result.data as { saved?: unknown; status?: unknown; dirty?: unknown; path?: unknown } : null
     const formalSave = saveFact(tool.call.name, tool.result)
-    if (active.ordinary && tool.origin !== 'host' && tool.call.name === 'file.save' && formalSave?.path && currentSave(formalSave)) {
+    if (tool.call.name === 'file.save' && formalSave?.path && currentSave(formalSave)
+      && (active.ordinary && tool.origin !== 'host' || trackedHtmlDelivery(record, active.inlinedHtmlFiles, formalSave.path))) {
       const current = await this.currentPage(formalSave.path)
       if (current && !current.dirty && current.identity.documentId === formalSave.documentId
         && current.identity.epoch === formalSave.epoch && current.identity.revision === formalSave.savedRevision)
-        await registerSavedPage(record.input.workspaceRoot, { store: active.pageDrafts, callId: tool.callId,
-          path: current.path, source: current.source, identity: current.identity, receipt: tool.result })
+        await this.registerHtmlSave(active, tool, current)
     }
     const formalExport = exportFact(tool.call.name, tool.result)
     // The journal retains the host child identity; the UI consumes the normal
@@ -6311,6 +6315,15 @@ export class ExecutionEngine {
     if (!active.stopped) await this.event(active.record, 'run-state', 'run.state', { status: 'running', label: '继续处理原作业结果' })
     return true
   }
+  private async registerHtmlSave(active: ActiveRun, tool: ExecutionToolRecord,
+    page: Omit<Parameters<typeof registerSavedPage>[1], 'store' | 'callId' | 'receipt'>, created = false) {
+    const { record } = active
+    const saved = await registerSavedPage(record.input.workspaceRoot, { ...page, store: active.pageDrafts,
+      callId: tool.callId, receipt: tool.result })
+    if (created || trackedHtmlDelivery(record, active.inlinedHtmlFiles, saved.path))
+      await inspectSavedHtml(record, saved, active.controller.signal, active.inlinedHtmlFiles.has(normalizeWorkspacePath(saved.path)))
+  }
+
   private async currentPage(file: string): Promise<CurrentPage | undefined> {
     const current = await this.options.registry.findOpenFile(file)?.drain()
     if (!current || current.binding.kind !== 'file' || !isHtmlDocument(current)) return
@@ -6358,8 +6371,7 @@ export class ExecutionEngine {
     if (saved && !active.stopped && userSteeringCount(record) === steering) {
       const source = current.model.source
       if (!active.pageDrafts.get(save.callId))
-        await registerSavedPage(record.input.workspaceRoot, { store: active.pageDrafts, callId: save.callId,
-          path: page.path, source, identity: updated.identity, receipt: save.result })
+        await this.registerHtmlSave(active, save, { path: page.path, source, identity: updated.identity })
       if (!await this.pageChanged(active, updated)) review = await createAndReviewPage((step, call) => this.executeHost(active,
         requestId + ':review:' + step, requestId, call, steering), active.controller.signal,
         { ...this.pageContext(active, requestId, save), saved: updated, source, patch: { beforeRevision: id.revision, changedText } })
@@ -6380,13 +6392,14 @@ export class ExecutionEngine {
     return review
   }
 
-  /** The write already saved the page. A paired action is also its load check. */
+  /** Every write already carries its own inspection. Only a standalone delivery
+   * (optionally with its paired action) can also finish this conversation. */
   private async inspectWrittenPage(active: ActiveRun, calls: ExecutionToolRecord[], steering: number): Promise<PageInspection | undefined> {
     const [write, check] = calls
     if (!write) return
     const file = savedFilePath(write)
     const checkedPath = (check?.call.input as { path?: string } | undefined)?.path
-    if (!file || !writtenPages(active.record).includes(file) || calls.length > 2 || check && check.call.name !== 'view.check'
+    if (!file || calls.length > 2 || check && check.call.name !== 'view.check'
       || checkedPath && path.relative(file, path.resolve(active.record.input.workspaceRoot ?? '', checkedPath))
       || !check && !active.tools.some(t => t.name === 'view.observe')) return
     const preview = check ?? await this.executeHost(active, write.callId + ':preview', write.requestId,
@@ -6416,13 +6429,14 @@ export class ExecutionEngine {
   private async finishPage(active: ActiveRun, calls: ExecutionToolRecord[], inspection: PageInspection, continuePage: boolean) {
     const { record } = active
     const { page } = inspection
-    if (active.stopped || !writtenPages(record).includes(page.path)) return false
+    const pages = writtenPages(record)
+    if (active.stopped || !pages.includes(page.path)) return false
     const verdict = pageVerdict(inspection)
     const settled = await this.settlementRecord(record)
     const draft = page.callId ? active.pageDrafts.get(page.callId) : undefined
     const issues = executionExitDecision(settled).remaining
     const changed = await this.pageChanged(active, page)
-    if (runningExecutionJobs(settled).length || !changed && (continuePage || issues.some(issue => issue.status === 'pending')
+    if (continuePage || runningExecutionJobs(settled).length || !changed && (issues.some(issue => issue.status === 'pending')
       || verdict.status === 'passed' && issues.length)) {
       settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
       return false
@@ -6439,20 +6453,23 @@ export class ExecutionEngine {
       }
       return false
     }
-    const missing = await unresolvedPageResources(record, active.pageDrafts)
+    if (pages.length !== 1) {
+      settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
+      return false
+    }
+    const pageIssues = await remainingPageProblems(record, active.pageDrafts)
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
     const stale = changed || await this.pageChanged(active, page)
     settleInspection(inspection, draft, stale ? 'stale' : verdict.status)
     const detail = stale ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
-    const passed = !stale && verdict.status === 'passed' && !missing.length
+    const passed = !stale && verdict.status === 'passed' && !pageIssues.length
     record.status = passed ? 'completed' : 'partial'
-    const resourceIssue = missing.length ? '网页缺少本地资源：' + missing.join('、') : ''
-    if (!passed) record.remainingGoal = [...new Set([stale || verdict.status !== 'passed' ? detail : '', resourceIssue,
+    if (!passed) record.remainingGoal = [...new Set([stale || verdict.status !== 'passed' ? detail : '', ...pageIssues,
       ...issues.map(issue => issue.message)].filter(Boolean))]
     await this.event(record, calls[0]!.callId + ':delivered', 'text', { label: '网页交付',
       text: (stale ? '' : (page.repairing ? '已返修并保存 ' : '已保存 ') + page.path + '。')
-        + [detail, resourceIssue].filter(Boolean).join('\n') })
+        + [detail, ...pageIssues].filter(Boolean).join('\n') })
     return true
   }
 
@@ -6915,11 +6932,11 @@ export class ExecutionEngine {
           active.steeringClosed = true
           if (await this.applySteering(active)) { active.steeringClosed = false; return true }
           if (active.stopped) return false
-          const missing = await unresolvedPageResources(record, active.pageDrafts)
-          const partial = missing.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
+          const pageIssues = await remainingPageProblems(record, active.pageDrafts)
+          const partial = pageIssues.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
-          if (missing.length) record.remainingGoal = [...record.remainingGoal ?? [], '网页缺少本地资源：' + missing.join('、')]
+          if (pageIssues.length) record.remainingGoal = [...record.remainingGoal ?? [], ...pageIssues]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
           record.status = partial ? 'partial' : 'completed'
           return false
@@ -7119,7 +7136,7 @@ export class ExecutionEngine {
                     return
                   }
                   const edits = patch.edits.map(({ current, text, range }) => ({ oldText: current, newText: text, range }))
-                  tool.call = { name: 'file.patch', input: { ...(file ? { path: file.path } : { target: edit.target }),
+                  tool.call = { name: 'file.patch', input: { ...(file ? { path: file.path, inlineImages: file.inlineImages } : { target: edit.target }),
                     expectedVersion: patch.edits[0]!.version, ...(edits.length === 1 ? edits[0] : { edits }) } }
                 }
               } catch (error) {

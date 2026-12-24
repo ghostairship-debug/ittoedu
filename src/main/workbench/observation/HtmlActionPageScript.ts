@@ -602,7 +602,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   if (document.readyState !== 'complete') diagnostics.push(`页面仍在加载：${document.readyState}`)
   for (const image of Array.from(document.images).slice(0, 24)) {
     if (image.complete && image.naturalWidth === 0 && image.getAttribute('src')) {
-      const source = image.getAttribute('src')!.slice(0, 180)
+      const src = image.getAttribute('src')!
+      const source = /^data:image\//i.test(src) ? '内嵌图片' : src.slice(0, 180)
       diagnostics.push(`图片加载失败：${source}`)
       if (observationRect(image.getBoundingClientRect(), image)) observationIssues.push({ kind: 'image-load-failed', target: image.alt.slice(0, 120) || source })
     }
