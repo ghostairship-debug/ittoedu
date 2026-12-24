@@ -52,10 +52,35 @@ function reference(ast: Syntax, ref: Identifier, target: Identifier) {
   return ast.bindingAt(ref, ref.name) === target
 }
 
+const jsx = (call: CallExpression) => /^_?(jsx(s|DEV)?|createElement)$/.test(method(call) ?? '')
+
+function tabClass(node?: AnyNode): boolean {
+  if (node?.type === 'ConditionalExpression') return tabClass(node.consequent) && tabClass(node.alternate)
+  if (node?.type === 'BinaryExpression' && node.operator === '+') return tabClass(node.left) || tabClass(node.right)
+  const text = node?.type === 'TemplateLiteral' ? node.quasis.map(part => part.value.cooked).join(' ') : string(node)
+  return /(?:^|[\s_-])tab(?:$|\s)/i.test(text ?? '')
+}
+
+// The mounted editor already knows these are tabs. For an unmounted
+// import, a keyed list of buttons alone could be products or answers.
+function tabNavigation(ast: Syntax, call: CallExpression, props?: AnyNode) {
+  if (string(field(props, 'role')) === 'tab' || tabClass(field(props, 'className'))) return true
+  for (let node = ast.parent(call); node && !isFunction(node); node = ast.parent(node)) {
+    if (node.type !== 'CallExpression' || !jsx(node)) continue
+    const [tag, group] = node.arguments
+    const role = string(field(group, 'role'))
+    if (role === 'tablist') return true
+    if (string(tag) === 'nav' || role === 'navigation') {
+      return !!field(props, 'aria-current') && ['data-go', 'data-step', 'data-page'].some(key => field(props, key))
+    }
+  }
+  return false
+}
+
 function mapFields(ast: Syntax, call: CallExpression) {
   const fn = call.arguments[0], item = isFunction(fn) && fn.params[0]
   const button = returned(fn)
-  if (!item || button?.type !== 'CallExpression' || !/^_?(jsx(s|DEV)?|createElement)$/.test(method(button) ?? '')) return
+  if (!item || button?.type !== 'CallExpression' || !jsx(button)) return
   const [tag, props, third] = button.arguments
   if (!field(props, 'onClick') || string(tag) !== 'button' && string(field(props, 'role')) !== 'tab') return
   const classic = method(button) === 'createElement'
@@ -64,7 +89,8 @@ function mapFields(ast: Syntax, call: CallExpression) {
   const children = field(props, 'children')
   const values = classic ? button.arguments.slice(2) : children?.type === 'ArrayExpression' ? children.elements : [children]
   const labels = values.map(value => fromRow(ast, value ?? undefined, item)).filter(Boolean)
-  if (labels.length === 1 && labels[0] && labels[0] !== identity) return { identity, label: labels[0] }
+  if (labels.length === 1 && labels[0] && labels[0] !== identity)
+    return { identity, label: labels[0], navigation: tabNavigation(ast, call, props) }
 }
 
 // An item projected into a flat list can be selected by its time or range.
@@ -205,7 +231,7 @@ export function collectionTabs(ast: Syntax, binding: Identifier) {
   }
   const matches = maps.map(call => mapFields(ast, call)).filter(Boolean)
   if (matches.length !== 1 || !matches[0]) return
-  const { identity, label } = matches[0]
+  const { identity, label, navigation } = matches[0]
   const rows = new Set<AnyNode>()
   for (const map of maps) {
     const fn = map.arguments[0]
@@ -231,7 +257,7 @@ export function collectionTabs(ast: Syntax, binding: Identifier) {
   }
   const resources = assetKeys(ast, binding, identity, rows)
   return {
-    identity, label, structureIssue: undefined,
+    identity, label, navigation, structureIssue: undefined,
     deleteIssue: (id: string) => pinned.has(id) ? '程序按固定标识访问此页，请先修改对应引用。' : undefined,
     duplicatePatches(id: string, copy: string) {
       const patches = duplicatePatches.slice()

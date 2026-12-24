@@ -34,8 +34,17 @@ function canEmbedPage(source: string | Uint8Array) {
 export function sameFrameInputs(a: ProjectData, b: ProjectData, path: string, pageId: string) {
   const targets = (items: { id: string; pageId: string; sourceIds?: string[] }[]) =>
     items.map(({ id, pageId, sourceIds }) => [id, pageId, sourceIds])
+  function navigation(deck: ProjectData['deck']) {
+    const owner = deck.pages.find(page => page.id === pageId)
+    const group = owner?.view?.group
+    if (!group) return [deck.pages.map(page => [page.id, page.path]), owner?.nextPageId]
+    // The frame only looks up membership and fixed targets. Relative
+    // turns are resolved against the live deck in the workspace.
+    return [...deck.pages].sort((x,y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0)
+      .map(p => p.view?.group === group ? [p.id, p.path, p.nextPageId, p.view] : [p.id, p.path])
+  }
   const inputs = ({ deck, canvas, bindings, manifest }: ProjectData) => JSON.stringify([
-    deck.pages.map(p => [p.id, p.path]), deck.pages.find(p => p.id === pageId)?.nextPageId, usesToc(deck),
+    navigation(deck), usesToc(deck),
     targets(canvas.cameras), canvas.cameras.some(c => c.follow), targets(canvas.states), bindings.publicCells, bindings.trials, manifest.media,
   ])
   if (inputs(a) !== inputs(b) || Object.keys(a.files).length !== Object.keys(b.files).length) return false

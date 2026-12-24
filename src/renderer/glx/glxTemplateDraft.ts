@@ -66,7 +66,9 @@ export function templateParts(project: ProjectData, page: Page, layout: Layout):
     cache.set(path, slots)
     if (slots.length) parts.push({ path, blockId, label, source, slots })
   }
-  add(page.path, '页底稿')
+  // A shared page is duplicated inside its program. Document-wide text
+  // slots include other pages and cannot be applied to that one new row.
+  if (!page.view) add(page.path, '页底稿')
   for (const b of project.canvas.blocks) {
     if (b.pageId === page.id && !b.global && !b.locked) add(b.path, b.name || b.path, b.id)
   }

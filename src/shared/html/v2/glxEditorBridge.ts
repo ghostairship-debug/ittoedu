@@ -13,15 +13,16 @@ import { observeDragBasis } from '../preview/dragBasis'
 import { observeGlxPassage } from './glxPassageObservation'
 import { canvasRowObserver } from './glxCanvasRows'
 import { revealSlides } from './glxRevealSlides'
-import { htmlPanelNavigation, panelTurns } from './htmlPanelNavigation'
+import { htmlPanelNavigation, htmlTabNavigation, panelTurns } from './htmlPanelNavigation'
 import { watchGlxLocators } from './glxLocators'
 import { glxGeometryPreview } from './glxGeometryPreview'
+import { glxViewThumbnail } from './glxViewThumbnail'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
  * the parsed author program, never from a message or a saved annotation. */
 export function glxEditorBridgeScript(html = '', canvasRows = false, localScript?:(src:string)=>string|undefined,
-  inline?:(content:string)=>void) {
-  const { menu, program, cursor } = previewPageRoutes(html, inline)
+  inline?:(content:string)=>void, prepared?:ReturnType<typeof previewPageRoutes>) {
+  const { menu, program, cursor } = prepared ?? previewPageRoutes(html, inline)
   // The source launcher may leave esbuild's keepNames helper in serialized functions.
   // The sandbox has no access to the bundler's outer closure.
   return String.raw`((readCursor) => {
@@ -45,7 +46,9 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
     const componentPaintStack = ${componentPaintStack.toString()};
     const readRecord = ${liveReactRecord.toString()};
     const liveTarget = (el, node) => (${liveTarget.toString()})(el, node, readRecord);
-    const panelNavigation = (${htmlPanelNavigation.toString()})(document, (${panelTurns.toString()})(document), ${JSON.stringify(menu).replaceAll('<','\\u003c')});
+    const turns = (${panelTurns.toString()})(document);
+    const panelNavigation = (${htmlPanelNavigation.toString()})(document, turns, ${JSON.stringify(menu).replaceAll('<','\\u003c')},
+      undefined, (${htmlTabNavigation.toString()})(document, turns));
     const pageControl = (${programPageControl.toString()})(${JSON.stringify(program)?.replaceAll('<','\\u003c')}, panelNavigation, readCursor);
     const watchLocators = ${watchGlxLocators.toString()};
     let locators;
@@ -219,6 +222,13 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         locators?.pause(geometry.active);
         return;
       }
+      ${prepared ? `if (m?.type === 'glx.edit.thumbnail') {
+        const port = event.ports[0];
+        if (!port) return;
+        try { port.postMessage((${glxViewThumbnail.toString()})(m.index, m.labels)) }
+        catch { port.postMessage(undefined) }
+        return;
+      }` : ''}
       if (m?.type === 'glx.edit.outline') {
         if (editable()) event.ports[0]?.postMessage(panelNavigation.read());
         return;

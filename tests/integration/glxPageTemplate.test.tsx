@@ -6,6 +6,8 @@ import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
+import { buildToc } from '../../src/core/v2/guolingProject'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { operateGlxExternal } from '../../src/main/workbench/glx/GlxExternal'
@@ -34,7 +36,9 @@ async function setup(model: Awaited<ReturnType<typeof readGlxModel>>) {
   const project = modelToProjectData(model)
   const { documentId, epoch, revision: baseRevision } = await host.createGlx(model)
   const edit: RailEdit = async (operations, changes) => {
-    await operateGlx(host, {} as Electron.BrowserWindow, { type: 'sources', documentId, epoch, baseRevision, operations, changes })
+    const scope = { documentId, epoch, baseRevision, operations }
+    await operateGlx(host, {} as Electron.BrowserWindow, changes?.length
+      ? { type: 'sources', ...scope, changes } : { type: 'project', ...scope })
   }
   async function saveAndUndo() {
     const snapshot = await host.internalAPI.read(documentId)
@@ -50,6 +54,27 @@ async function setup(model: Awaited<ReturnType<typeof readGlxModel>>) {
   }
   return { project, edit, saveAndUndo }
 }
+
+it('参考共享网页中的一页生成副本时只复制当前页，模板不列出整份网页的文字', async () => {
+  const source = '<main><section class="slide" id="sea"><h2>海</h2></section>' +
+    '<section class="slide" id="sky"><h2>天</h2></section></main>'
+  const model = createGlxModel({ title: '观察' })
+  const base = modelToProjectData(model)
+  const first = base.deck.pages[0]
+  base.files[first.path] = source
+  base.deck.pages = sharedPageImport(first, source)!
+  base.deck.toc = buildToc(base.deck.pages)
+  const { project, edit, saveAndUndo } = await setup(projectDataToGlxModel(base, model))
+  const selected = project.deck.pages[1]
+  const parts = templateParts(project, selected, '参考本页')
+  expect(parts).toEqual([])
+  const draft = templateDraft(project, selected, '参考本页', parts, {}, '观察云层')
+  await edit(draft.operations, draft.changes)
+  const saved = await saveAndUndo()
+  expect(saved.deck.pages.map(page => page.path)).toEqual([first.path, first.path, first.path])
+  expect(saved.deck.pages[2]).toMatchObject({title:'观察云层', view: { index: 2 }})
+  expect(String(saved.files[first.path]).match(/<section\b/g)).toHaveLength(3)
+})
 
 async function uiTools() {
   const { window } = new JSDOM('<!DOCTYPE html>')

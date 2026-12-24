@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { buildToc, type ProjectData } from '../../../src/core/v2/guolingProject'
 import { ProjectEditSession, type ProjectEditInput } from '../../../src/core/v2/projectEdit'
+import { sharedPageImport } from '../../../src/core/v2/sharedPageImport'
 import { GlxPageRail } from '../../../src/renderer/glx/GlxPageRail'
 import { movePages, removalImpact, removePages } from '../../../src/renderer/glx/glxPageOperations'
 import { inspectProgramRoutes } from '../../../src/shared/html/programRoutes'
@@ -189,29 +190,41 @@ it('repairs placement clicks independently, including a camera link, without los
   expect(session.snapshot().canvas.blocks[1].onClick).toMatchObject({ pageId: '2', cameraId: 'old' })
 })
 
-it('edits a confirmed program list and reconnects individual incoming actions in a single source write', async () => {
-  const { session } = setup()
-  cleanup()
-  const project = session.snapshot(), path = project.deck.pages[0].path
+it('deletes a native page and reconnects its two program actions independently in one undoable edit', async () => {
   const original = '<script>const pages=[{id:"a",title:"甲",jump:()=>go(1)},{id:"b",title:"乙"},{id:"c",title:"丙",jump:()=>go(1)}];' +
     'let at=0;function go(i){at=i}const next=()=>go(at+1),view=()=>pages[at]</script>'
-  project.files[path] = original
-  const onEdit = vi.fn(async () => {})
-  const error = vi.fn()
-  render(<GlxPageRail project={project} pageId="0" onPage={vi.fn()} onEdit={onEdit} onAdd={vi.fn()} onError={error} />)
-  const user = userEvent.setup()
-  await user.click(screen.getByLabelText('页面选项 · 开场'))
-  await user.click(screen.getByText(/程序内页 · 3 页/, { selector: 'summary' }))
-  await user.click(screen.getAllByTitle('删除内页')[1])
-  await user.selectOptions(screen.getByLabelText('内页来链 1'), 'a')
-  await user.selectOptions(screen.getByLabelText('内页来链 2'), 'c')
-  await user.click(screen.getByText('确认删除内页'))
-  expect(error).not.toHaveBeenCalled()
-  expect(onEdit).toHaveBeenCalledExactlyOnceWith([], [{ before: original, path, after: expect.any(String) }])
-  const write = onEdit.mock.calls[0] as unknown as [[], { after: string }[]]
-  const next = inspectProgramRoutes(write[1][0].after)
+  const { session, click, select, edit, onError } = setup(project => {
+    const first = project.deck.pages[0]
+    project.files[first.path] = original
+    project.deck.pages.splice(0, 1, ...sharedPageImport(first, original)!)
+    project.deck.toc = buildToc(project.deck.pages)
+  })
+  const [a, b, c] = session.snapshot().deck.pages
+  await userEvent.click(screen.getByTitle('乙'))
+  expect(screen.getByTitle('乙')).toHaveAttribute('aria-current', 'page')
+  await click('删除页面')
+  expect(screen.getAllByLabelText(/^处理来链/)).toHaveLength(2)
+  const confirm = screen.getByRole('button', { name: '确认删除' })
+  expect(confirm).toBeDisabled()
+  const choices = screen.getByLabelText<HTMLSelectElement>('处理来链 1').options
+  expect(Array.from(choices, o => o.value).filter(Boolean)).toEqual([a.id, c.id])
+  await select('处理来链 1', a.id)
+  expect(confirm).toBeDisabled()
+  await select('处理来链 2', c.id)
+  await click('确认删除')
+  expect(onError).not.toHaveBeenCalled()
+  const [first, second] = inspectProgramRoutes(original)!.fixed
+  expect(edit).toHaveBeenCalledExactlyOnceWith([{ op: 'page.remove', pageId: b.id,
+    redirect: { [first.key]: a.id, [second.key]: c.id } }])
+  const result = session.snapshot()
+  expect(result.deck.pages.filter(p => p.view).map(p => p.id)).toEqual([a.id, c.id])
+  const next = inspectProgramRoutes(result.files[a.path] as string)
   expect(next?.pages.map(p => p.id)).toEqual(['a', 'c'])
   expect(next?.fixed.map(f => f.target)).toEqual(['a', 'c'])
+  expect(session.undoDepth).toBe(1)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().deck.pages[1]).toEqual(b)
+  expect(session.snapshot().files[a.path]).toBe(original)
 })
 
 it('manages repeated chapter runs independently, moves pages into a run, creates a subchapter and toggles the reader TOC', async () => {

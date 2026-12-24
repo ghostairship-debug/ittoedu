@@ -20,6 +20,7 @@ import { captureProgramOriginal } from '../htmlImport/programOriginal'
 import { compiledNativePage } from '../htmlImport/compiledNativePage'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { independentPages } from '../../../core/v2/independentPages'
+import { sharedPageImport } from '../../../core/v2/sharedPageImport'
 import { inspectFlowHtml } from '../../../core/v2/glxFlowHtml'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import type { ImportDiagnostic } from '../../../core/htmlImport/types'
@@ -208,7 +209,8 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
  * workbook read scope. A path in a graph never grants access to local files. */
 export interface GlxWorkflowSources {
   files: Record<string, Uint8Array>
-  pages: { path: string; title?: string; designSize?: { width: number; height: number } }[]
+  pages: { path: string; title?: string; designSize?: { width: number; height: number }
+    view?: ProjectData['deck']['pages'][number]['view'] }[]
   bindings?: ProjectData['bindings']
   sourceDiagnostics?: string[]
   liveWorkbook?: { path: string; filename: string }
@@ -305,6 +307,14 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
           files.set(path, Buffer.from(html))
           pages.push({ path, title, ...(designSize && { designSize }) })
         }
+      } else if (html) {
+        const { designSize } = pages[0]
+        const views = sharedPageImport({ id: glxPageId(0), title: '首页', path: entry,
+          width: 1280, height: 720, ...designSize }, html, glxPageId)
+        if (views) {
+          pages.length = 0
+          for (const { path, title, view } of views) pages.push({ path, title, view, designSize })
+        }
       }
     }
     let bindings: ProjectData['bindings'] | undefined
@@ -354,11 +364,14 @@ export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?
   const operations: ProjectEditInput['operations'] = pages.map((page, i) => {
     const path = resolve(page.path)
     if (!/\.html?$/i.test(path)) fail('workflow-source-invalid', '页面入口需要 HTML 原件')
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(files[path])
+    // Shared views already have source-derived titles and authored navigation.
+    // Avoid decoding the same potentially large source once per view.
+    const content = page.view ? '' : new TextDecoder('utf-8', { fatal: true }).decode(files[path])
     const title = projectName.safeParse(page.title ?? pageFromHtml(content, '', i, pages.length, [], 'inline').title).data ?? '第 ' + (i + 1) + ' 页'
-    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title, ...page.designSize },
-      ...(pages.length > 1 && !connectsPages(content) && { navigation: 'linear' as const }) }
-      : { op: 'page.add', page: { id: glxPageId(i), title, path, width: 1280, height: 720, ...page.designSize } }
+    const fields = { title, ...page.designSize, ...(page.view && { view: page.view }) }
+    return i === 0 ? { op: 'page.update', pageId: 'start', patch: fields,
+      ...(pages.length > 1 && !page.view && !connectsPages(content) && { navigation: 'linear' as const }) }
+      : { op: 'page.add', page: { id: glxPageId(i), path, width: 1280, height: 720, ...fields } }
   })
   const title = destination.split(/[\\/]/).pop()!.slice(0, -4)
   const model = createGlxModel({ title, entry: resolve(pages[0].path), files })

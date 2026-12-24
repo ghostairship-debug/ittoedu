@@ -1,7 +1,8 @@
+import { changeProgramPages } from '../../core/v2/sharedPageSource'
 import { nativeFrameSource } from '../../shared/html/nativeFrameSource'
 import { inspectCollectionPages, applyCollectionPageEdit } from '../../shared/html/htmlCollectionPages'
 import { inspectDOMPages, applyDOMPageEdit } from '../../shared/html/htmlDOMPages'
-import { inspectProgramRoutes, applyProgramRouteEdit, applyProgramRouteEdits, type ProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
+import { inspectProgramRoutes, type ProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
 import type { HtmlPanel } from '../../shared/html/v2/htmlPanelNavigation'
 
 export type OutlineEntry = HtmlPanel | {
@@ -40,23 +41,6 @@ export function sectionOutline(source: string, items: readonly OutlineEntry[], s
     ...group.pages.map(p => ({ kind: 'sections' as const, title: p.title })),
     ...rest.map(i => items[i]),
   ] }
-}
-
-export function changeProgramPages(source: string, routes: ProgramRoutes, edit: ProgramRouteEdit, redirect: Record<string, string> = {}) {
-  const incoming = edit.kind === 'delete' ? routes.fixed.filter(f => f.target === edit.id && f.pageId !== edit.id) : []
-  if (incoming.some(f => !redirect[f.key])) return
-  const before = incoming.length ? applyProgramRouteEdits(source, incoming.map(f =>
-    ({ kind: 'fixed', key: f.key, target: redirect[f.key] }))) : source
-  if (!before) return
-  // Redirecting a numeric link from 9 to 10 moves subsequent source offsets.
-  // Resolve positional IDs in the redirected source before removing a row.
-  if (incoming.length && edit.kind === 'delete') {
-    const index = routes.pages.findIndex(page => page.id === edit.id)
-    const updated = inspectProgramRoutes(before)
-    if (!updated || updated.pages.length !== routes.pages.length || !updated.pages[index]) return
-    return applyProgramRouteEdit(before, { ...edit, id: updated.pages[index].id })
-  }
-  return applyProgramRouteEdit(before, edit)
 }
 
 // An outline is an observation, never the document. A structural edit must

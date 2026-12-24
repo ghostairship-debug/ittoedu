@@ -50,8 +50,15 @@ const requirement = object({ states: z.array(id), variables: z.array(variableTes
   match: z.enum(['all','any']), message: z.string().trim().min(1) })
   .refine(r => !!r.states.length || !!r.variables?.length, '请选择至少一项进入条件')
 export type PageRequirement = z.output<typeof requirement>
+// Placements in one interactive document keep independent page identities
+// and layers. The index addresses the current source, not the deck order.
+const pageView = object({
+  group: id, kind: z.enum(['program', 'menu', 'tab', 'slide', 'reveal']),
+  index: z.int().nonnegative(), key: z.string().min(1).optional(),
+})
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
+  view: pageView.optional(),
   path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets, background: pageBackground.optional(),
   transition: object({ seconds: z.number().nonnegative(), effect: z.enum(['fade', 'slide']),
     from: z.enum(['left', 'right', 'top', 'bottom']).optional(),

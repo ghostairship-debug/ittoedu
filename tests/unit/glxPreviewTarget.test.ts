@@ -4,12 +4,44 @@ import { copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
+import { applyProjectEditToSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { glxPreviewHtmlResponse, glxPreviewResponse, registerGlxPreview } from '../../src/main/workbench/glx/GlxPreviewProtocol'
 import { glxPreviewSandbox, temporaryGlxStorage } from '../../src/shared/html/v2/glxPreviewSandbox'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { block, page } from '../helpers/glxProgramSession'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
+
+it('同组页面共用一个预览，移除首张后继续使用原程序的本地试用记录', async () => {
+  const keys = ['sea', 'sun', 'moon']
+  const pages = keys.map((key, index) => ({ ...page(key, 'story.html'), view: { group: 'sea', kind: 'slide', index, key } }))
+  const h = await glxOfficeSession({
+    'story.html': '<main>' + keys.map(k => `<section class="slide" id="${k}"><h2>${k}</h2></section>`).join('') +
+      '</main><script>void localStorage.length</script>',
+    '.guoling/deck.json': JSON.stringify({ pages, toc: [{ pageIds: keys }] }),
+  })
+  const preview = async (pageId: string, editing = true) => {
+    const url = await operateGlx(h.host, { webContents: { id: 72 } } as BrowserWindow, {
+      type: 'preview', pageId, editing, documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    })
+    if (typeof url !== 'string') throw Error('预览未返回地址')
+    return url
+  }
+  const first = await preview('sun')
+  expect(await preview('sea')).toBe(first)
+  expect(await preview('moon')).toBe(first)
+  expect(glxPreviewSandbox(first)).toContain('allow-same-origin')
+  const trial = await preview('moon', false)
+  expect(trial).not.toBe(first)
+  expect(new URL(trial).host).toBe(new URL(first).host)
+  await applyProjectEditToSession(h.owner, { operationId: 'drop-first', expectedRevision: h.session.revision,
+    operations: [{ op: 'page.remove', pageId: 'sea' }] }, { actor: 'human' })
+  const next = await preview('moon')
+  expect(glxPreviewResponse(new Request(first))).toBeUndefined()
+  expect(new URL(next).host).toBe(new URL(first).host)
+  expect(await preview('sun')).toBe(next)
+  await expect(preview('sea')).rejects.toThrow('不在当前页面')
+})
 
 it('热改文字时原来的帧仍可读大图，换图和关闭后撤销旧图，试用与编辑各自隔离', async () => {
   const image = Buffer.alloc(100_000, 7)

@@ -382,9 +382,46 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
     if (!running) playback(false, beforeWrite)
     return () => checks.every(check => check())
   }
+  // A structural edit can require a new program. Carry across only dirty
+  // native settings whose unique identity and defaults still match. Do not
+  // replay DOM events, touch free-form input, or write anything to storage.
+  function settings() {
+    const fields = new Map<string, HTMLInputElement | HTMLSelectElement | null>()
+    const controls = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      'input[type=number],input[type=range],input[type=checkbox],input[type=radio],select:not([multiple])')
+    for (const field of controls) {
+      const labels = Array.from(field.labels ?? [], label => label.textContent?.trim())
+      if (!field.name && !field.id && !labels.some(Boolean)) continue
+      const defaults = field instanceof HTMLSelectElement
+        ? Array.from(field.options, o => [o.value, o.defaultSelected])
+        : [field.defaultValue,field.defaultChecked,field.min,field.max,field.step]
+      const key = JSON.stringify([field.type,field.id,field.name,labels,defaults])
+      fields.set(key, fields.has(key) ? null : field)
+    }
+    return fields
+  }
   addEventListener('message', async event => {
     if (event.source !== parent) return
     const m = event.data
+    if (m?.type === 'glx.edit.settings') {
+      const values = new Map<string,string | boolean>()
+      for (const [key, field] of settings()) {
+        if (!field || field.disabled) continue
+        const checked = field instanceof HTMLInputElement && (field.type === 'radio' || field.type === 'checkbox')
+        const before = field instanceof HTMLSelectElement
+          ? (Array.from(field.options).find(o => o.defaultSelected) ?? field.options[0])?.value
+          : checked ? field.defaultChecked : field.defaultValue
+        const value = checked ? field.checked : field.value
+        if (value !== before) values.set(key,value)
+        else if (m.restore instanceof Map && m.restore.has(key)) {
+          const next = m.restore.get(key)
+          if (checked && typeof next === 'boolean') field.checked = next
+          else if (!checked && typeof next === 'string') field.value = next
+        }
+      }
+      event.ports[0]?.postMessage(values)
+      return
+    }
     if (m?.type === 'glx.edit.control') {
       editable = m.editable
       if (preparation && m.playing) {

@@ -51,7 +51,7 @@
 .glx-page-rail svg { flex-shrink: 0; }
 .glx-rail-head, .glx-rail-head>div, .glx-rail-head label, .glx-rail-line,
 .glx-rail-actions, .glx-rail-line label, .glx-rail-name, .glx-rail-pop>div, .glx-rail-pop label,
-.glx-rail-chapter-head, .glx-rail-program>div {
+.glx-rail-chapter-head {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -153,17 +153,15 @@
 .glx-rail-pop button { padding-inline: 6px; background: var(--surface-muted); }
 .glx-rail-pop button.glx-rail-danger { background: #a93737; color: white; }
 .glx-rail-pop button.glx-rail-anchor { justify-content: flex-start; overflow-wrap: anywhere; height: auto; padding-block: 7px; }
-.glx-rail-program summary { cursor: pointer; padding: 6px; }
-.glx-rail-program>div { flex-wrap: wrap; padding-block: 3px; }
-.glx-rail-program>div[data-drop=before] { box-shadow: 0 -2px var(--accent); }
-.glx-rail-program>div[data-drop=after] { box-shadow: 0 2px var(--accent); }
-.glx-rail-program>div>span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
-.glx-rail-program label { width: 100%; }
-.glx-page-rail[data-view=strip]:has(> .glx-inner-strip) {
-  display: grid; grid-template-columns: auto minmax(0,1fr) auto; grid-template-rows: 72px auto;
-  row-gap: 1px; flex-basis: auto;
-}
-.glx-inner-strip { grid-column: 1/-1; }
+.glx-page-rail .glx-page-contents { left: 8px; right: auto; transform: none; display: grid; }
+.glx-page-rail .glx-page-contents nav { width: 100%; display: grid; gap: 4px; }
+.glx-page-contents .glx-page-groups { display: block; border: none; padding: 0; }
+.glx-page-contents nav > div { flex-wrap: wrap; gap: 2px; }
+.glx-page-contents .glx-page-groups nav > div[data-drop=before] { box-shadow: 0 -3px var(--accent); }
+.glx-page-contents .glx-page-groups nav > div[data-drop=after] { box-shadow: 0 3px var(--accent); }
+.glx-page-contents nav > div > button:first-child { flex: 1; justify-content: start; }
+.glx-page-contents nav button[aria-current=page] { color: var(--accent); }
+.glx-page-contents nav .glx-rail-text { overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 750px) {
   .glx-page-rail[data-view=strip] .glx-rail-card { width: 132px; }
   .glx-page-rail[data-view=strip] .glx-rail-tree { gap: 6px; }

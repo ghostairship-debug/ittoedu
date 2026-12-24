@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { pagePlacements } from '../../core/v2/glxSourceUsage'
 import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { blockOnPage, blocksForPage, type BackgroundScope, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
@@ -100,7 +101,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || b.path.split('/').pop())
   const readings = new Map([...new Set(blocks.map(b => b.path))].map(path => [path, glxBindingLabel(project, path)]))
   const uses = [
-    ...deck.pages.filter(p => p.path === source).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
+    ...pagePlacements(project, source, pageId).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
     ...canvas.blocks.filter(b => b.path === source).map(b => {
       const location = deck.pages.find(p => p.id === pageId && blockOnPage(b, p.id)) ?? deck.pages.find(p => blockOnPage(b, p.id))
       const n = location ? blocksForPage(project, location.id).reverse().indexOf(b) + 1 : 0

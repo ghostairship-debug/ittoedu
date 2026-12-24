@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { PageTurn } from './glxPageSessions'
 import { blocksForPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 import { mayKeepRunning } from '../../shared/html/v2/glxGesturePreview'
 import { canClickPlacement, cancelPlacementClicks, listenPlacementGestures, pausePlacementClicks, runPlacementClick } from '../../shared/workbench/glxPlacementAction'
@@ -8,7 +9,7 @@ import type { GlxTrailStep } from './glxPathCheck'
 type Command = Parameters<typeof resolveGlxNavigation>[3]
 type Props = {
   root: RefObject<HTMLElement | null>; active: boolean; paused?: boolean; revision?: number; project?: ProjectData
-  pageId?: string; stateId?: string; cameraId?: string; onPage(id: string): void
+  pageId?: string; stateId?: string; cameraId?: string; onPage(id: string, turn?: PageTurn): void
   scene(id?: string): void; camera(id?: string): void; report(issue: string): void
   setPreviewRun(run: (value: number) => number): void
 }
@@ -104,8 +105,9 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
       const input = ['mouse','pen','touch','keyboard'].includes(value.input) ? value.input as string : undefined
       const outlet = typeof value.outlet === 'string' ? value.outlet : undefined
       let issue: string | undefined
+      let commit: ((ok:boolean) => void) | undefined
       const destination = history.resolve(project, pageId, stateId, cameraId, completed ?? value, block,
-        (message: string) => { issue = message; report(message) })
+        (message: string) => { issue = message; report(message) }, done => { commit = done })
       const hop: GlxTrailStep = {
         sourceSlot: Number.isSafeInteger(value.sourceSlot) ? value.sourceSlot : undefined,
         branch: Number.isSafeInteger(value.branch) ? value.branch : undefined,
@@ -120,7 +122,13 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
       if (!destination) return
       cancelPlacementClicks(owner)
       if (destination.restart) { reset(); setPreviewRun(run => run + 1) }
-      if (destination.reset) onPage(destination.pageId)
+      const step = (completed ?? value).step
+      if (destination.reset) onPage(destination.pageId, { relative: step === 1 || step === -1 ? step : undefined, finish: ok => {
+        commit?.(ok)
+        if (!ok) setTrail(previous => previous.map(item => item === hop
+          ? { ...item, to: pageId, issue: '目标页未确认进入' } : item))
+      } })
+      else commit?.(true)
       if (destination.stateId !== undefined) scene(destination.stateId)
       if (destination.cameraId !== undefined) camera(destination.cameraId)
     }
@@ -141,5 +149,25 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
       held.current = pausePlacementClicks(owner)
     }
   }, [active, project, pageId, onPage, stateId, cameraId, history, report, scene, camera, setPreviewRun, root, reset])
-  return { trail, reset, feedback, unmanaged }
+  const canVisit = useCallback((id: string) => {
+    if (!active || !project || !pageId) return true
+    const issue = history.leaving(project, pageId, stateId).blocked(id)
+    if (issue) report(issue)
+    return !issue
+  }, [active, project, pageId, stateId, history, report])
+  function follow(id:string, arrived:boolean) {
+    if (!active || !project || !pageId) {
+      onPage(id, { follow:arrived })
+      return true
+    }
+    let commit: ((ok:boolean) => void) | undefined
+    if (!history.resolve(project, pageId, stateId, cameraId, { pageId: id }, undefined, report, done => { commit = done })) return false
+    onPage(id, { follow:arrived, finish:ok => {
+      commit?.(ok)
+      setTrail(previous => [...previous, { from:pageId, to:ok ? id : pageId, label:'网页翻页',
+        issue:ok ? undefined : '目标页未确认进入' }])
+    } })
+    return true
+  }
+  return { trail, reset, feedback, unmanaged, canVisit, follow }
 }

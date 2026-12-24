@@ -11,6 +11,8 @@ import { ProjectEditSession, type ProjectEditInput } from '../../src/core/v2/pro
 import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
 import { compiledNativePage } from '../../src/main/workbench/htmlImport/compiledNativePage'
 import { searchSource } from '../../src/renderer/glx/glxSearchSource'
+import { inlineField } from '../../src/renderer/glx/glxInlineTarget'
+import { editorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { inspectProgramRoutes } from '../../src/shared/html/programRoutes'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 
@@ -33,12 +35,13 @@ beforeAll(async () => {
       window.seen ??= []
       root.render(<div data-revision={revision} style={{height:'100vh'}}>
         {path ? <GlxSourceEditor project={project} path={path} source={project.files[path]} sourceRange={range}
+          ownerPageId={pageId} previewUrl={opts.previewUrl}
           revision={revision} onCommit={async text=>window.show(await window.write(path,text),opts)}
           onClose={()=>{}} onDirtyChange={()=>{}} /> : selected ?
           <GlxInspector {...shared} stateId={opts.stateId} selectedPages={selectedPages} selected={selected}
             onSelect={()=>{}} onOpen={()=>{}} onCamera={()=>{}} /> :
           <div style={{position:'absolute',bottom:0,width:'100%'}}><GlxPageRail {...shared}
-            onPage={()=>{}} onAdd={()=>{}} onInnerPage={(item,done)=>{window.seen.push(item.index);done?.(true)}} /></div>}
+            onPage={id=>window.seen.push(id)} onAdd={()=>{}} onInnerPage={(item,done)=>{window.seen.push(item.index);done?.(true)}} /></div>}
       </div>)
     }
   `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, write: false, outdir: 'memory', jsx: 'automatic',
@@ -201,7 +204,7 @@ it('原作中的命名状态、封面和程序数据独立保存，演示依次�
   expect(errors).toEqual([])
 },30000)
 
-it('影展程序用原有内页作缩略图，离线演示可由键盘打断且不改写原件', async () => {
+it('未展开的影展程序用原件画面作缩略图，离线演示可由键盘打断且不改写原件', async () => {
   const source = readFileSync('tests/fixtures/glx-v2/film/independent.html','utf8')
   const { page, show, choose, click, button, cold, errors } = await open(createGlxModel({
     title:'影展', files:{ 'index.html':Buffer.from(source) },
@@ -211,7 +214,8 @@ it('影展程序用原有内页作缩略图，离线演示可由键盘打断且�
   await page.locator('summary').filter({ hasText:'本页自动演示' }).click()
   await choose('演示步骤来源','program')
   await choose('演示每步时长','0.5')
-  await page.locator('summary').filter({ hasText:'程序内页 ·' }).click()
+  await button('关闭页面选项').click()
+  await button('本页内容').click()
   await click('用作缩略图 · 下季亲子占多少？报个整数试试')
   const project = await cold()
   expect(project.deck.pages[0].thumbnail).toEqual({kind:'element',id:'lab'})
@@ -234,17 +238,95 @@ const course = process.env.GUOLING_COURSE_SAMPLE
 const dice = process.env.GUOLING_DICE_SAMPLE
 const english = process.env.GUOLING_ENGLISH_SAMPLE
 
-it.runIf(course)('YOU & ME 解开单一原件后从十四个内页定位同学表，字段回写后实际翻页和封装离线保留', async () => {
+async function openProgram(title: string, source: string, count: number, kind: 'program' | 'menu' | 'tab',
+  siblings: Record<string, Uint8Array> = {}) {
+  const original = createGlxModel({ title, files:{ 'index.html':Buffer.from(source), ...siblings } })
+  const app = await open(await readGlxModel(await createGlxBytes(original)))
+  const pages = app.snapshot().deck.pages
+  expect(pages).toHaveLength(count)
+  await app.show({ pageId: pages[0].id })
+  const cards = app.page.locator('.glx-rail-page')
+  await cards.last().waitFor()
+  expect(await cards.count()).toBe(count)
+  for (const [index, entry] of pages.entries()) {
+    expect(entry).toMatchObject({ path:'index.html', view:{ kind, group:pages[0].id, index } })
+    expect(await cards.nth(index).getAttribute('title')).toBe(entry.title)
+    await cards.nth(index).click()
+  }
+  const ids = pages.map(p => p.id)
+  expect(await app.page.evaluate(() => Reflect.get(window,'seen'))).toEqual(ids)
+  return { ...app, pages, cold: async () => {
+    const result = await app.cold()
+    expect(result.deck.pages.map(p => p.id)).toEqual(ids)
+    return result
+  } }
+}
+
+it('单独加载原件编辑器时直接显示已选页面，原件重载后仍能试算', async () => {
+  const source = readFileSync('tests/fixtures/glx-v2/film/independent.html', 'utf8')
+  const { page, show, snapshot, pages, button, errors } = await openProgram('影展', source, 22, 'program')
+  const { id: pageId, path } = pages[16]
+  const preview = await renderGlxSource(snapshot(), path, { pageId, editing:true, renderOffice:async () => '', mediaUrl:s => s })
+  await page.route('https://workbench.test/preview-*', route => route.fulfill({ contentType:'text/html', body:preview }))
+  const editor = page.locator('.glx-source-editor')
+  const frame = editor.frameLocator('iframe')
+  for (const version of [1, 2]) {
+    const previewUrl = 'https://workbench.test/preview-' + version
+    await show({ pageId, path, previewUrl })
+    await editor.locator('iframe[src="' + previewUrl + '"][data-view-page-id="' + pageId + '"]').waitFor()
+    await frame.locator('section.on #ratio').waitFor()
+    expect(await frame.locator('#page').textContent()).toBe('17 / 22')
+    expect(await editor.locator('.glx-source-order').count()).toBe(0)
+    expect(await button('复制内页').count()).toBe(0)
+  }
+  await button('运行交互').click()
+  await frame.locator('#plus').press('Enter')
+  expect(await frame.locator('#ratio').inputValue()).toBe('51')
+  expect(errors).toEqual([])
+},20000)
+
+it('页面跳转脚本不改变生成文字的源文地址，点选后直接改写模板正文', async () => {
+  const source = readFileSync('tests/fixtures/glx-v2/film/internal.html', 'utf8')
+  const { page, show, snapshot, pages, cold, errors } = await openProgram('影展', source, 22, 'program')
+  const { id: pageId, path } = pages[0]
+  const preview = await renderGlxSource(snapshot(), path, { pageId, editing:true, renderOffice:async () => '', mediaUrl:s => s })
+  const previewUrl = 'https://workbench.test/preview'
+  await page.route(previewUrl, route => route.fulfill({ contentType:'text/html', body:preview }))
+  await show({ pageId, path, previewUrl })
+  const owner = page.locator('.glx-source-editor iframe[data-view-page-id="' + pageId + '"]')
+  const hit = await owner.contentFrame().locator('section:not([hidden]) h1').evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node.firstChild!)
+    const rect = range.getBoundingClientRect()
+    return { x: (rect.x + rect.width / 2) / innerWidth, y: (rect.y + rect.height / 2) / innerHeight }
+  })
+  const result = await owner.evaluate((el, point) => new Promise<unknown>(resolve => {
+    const frame = (el as HTMLIFrameElement).contentWindow!
+    function receive(event: MessageEvent) {
+      if (event.source !== frame || event.data?.request !== 27) return
+      window.removeEventListener('message', receive)
+      resolve(event.data)
+    }
+    window.addEventListener('message', receive)
+    frame.postMessage({ type:'glx.edit.activate', request:27, ...point }, '*')
+  }), hit)
+  const field = inlineField(source, editorHit.parse(result))!
+  expect(field.value).toBe('空椅子')
+  expect(source.slice(field.from, field.to)).toBe('空椅子')
+  await page.evaluate(([path, text]) => Reflect.get(window, 'write')(path, text), [path, field.replace('第一排的椅子')])
+  const saved = (await cold()).files[path] as string
+  expect(saved).toContain('<h1>第一排的椅子<br>')
+  expect(saved).not.toMatch(/gl-live-text|cw-text:|cw-sink|guoling\.pages/)
+  expect(errors).toEqual([])
+},20000)
+
+it.runIf(course)('YOU & ME 从十四张原生页定位同学表，字段回写后实际翻页和封装离线保留', async () => {
   const native = (await compiledNativePage(readFileSync(course!,'utf8')))!
   const path = 'index.html', source = native.html
   expect(native.siblings.size).toBe(16)
-  const { page, show, click, cold, errors } = await open(createGlxModel({
-    title:'互动课堂', files:{ [path]:Buffer.from(source), ...Object.fromEntries(native.siblings) },
-  }))
+  const { page, show, click, cold, pages, errors } = await openProgram('互动课堂', source, 14, 'program', Object.fromEntries(native.siblings))
   expect(inspectProgramRoutes(source)?.pages).toHaveLength(14)
-  await show({})
-  await page.getByTitle('按原程序翻页 · Classmate detective').click()
-  expect(await page.evaluate(() => Reflect.get(window,'seen'))).toEqual([10])
+  expect(pages[10].title).toBe('Classmate detective')
   const rows = searchSource(path, source, new Set()).fields
   const { from, to, innerPage } = rows.find(f => f.label === 'classmates · Peter Brown · name')!
   expect(innerPage).toEqual({ index:10 })
@@ -266,7 +348,9 @@ it.runIf(course)('YOU & ME 解开单一原件后从十四个内页定位同学�
   expect(await locate(innerPage!.index)).toBe(true)
   await page.getByRole('cell',{ name:'Peter Chen', exact:true }).waitFor()
   for (let index = 0; index < 14; index++) {
-    expect(await locate(index)).toBe(true)
+    const entry = project.deck.pages[index]
+    expect(entry).toMatchObject({ path, view:{ group:pages[0].id, kind:'program', index } })
+    expect(await locate(entry.view!.index)).toBe(true)
     const heading = page.locator('#main .scene-head .eyebrow')
     expect(await heading.isVisible()).toBe(true)
     expect(await heading.innerText()).toContain(String(index + 1).padStart(2,'0') + ' /')
@@ -285,7 +369,8 @@ it.runIf(course)('YOU & ME 解开单一原件后从十四个内页定位同学�
 
 it.runIf(dice)('和好骰子的提示从搜索结果打开原字段，冷开后同名卡片仍能显示修改', async () => {
   const path = 'index.html', source = readFileSync(dice!,'utf8')
-  const { page, show, click, cold } = await open(createGlxModel({ title:'骰子', files:{ [path]:Buffer.from(source) } }))
+  const { page, show, click, cold, pages } = await openProgram('骰子', source, 7, 'menu')
+  expect(pages[0].title).toBe('日常小别扭')
   const { from, to } = searchSource(path,source,new Set()).fields.find(f => f.label === 'source · 日常小别扭 · sub')!
   await show({ path, range:{ from,to } })
   await page.locator('.glx-program-fields [data-located] textarea').fill('先听对方说完')
@@ -297,7 +382,8 @@ it.runIf(dice)('和好骰子的提示从搜索结果打开原字段，冷开后�
 
 it.runIf(english)('Starter 英语独立页按需展开程序大脚本，修改会话标签后重开', async () => {
   const path = 'index.html', source = readFileSync(english!,'utf8')
-  const { page, show, button, click, cold } = await open(createGlxModel({ title:'问候', files:{ [path]:Buffer.from(source) } }))
+  const { page, show, button, click, cold, pages } = await openProgram('问候', source, 3, 'tab')
+  expect(pages.map(p => p.title)).toEqual(['Conversation 1', 'Conversation 2', 'Conversation 3'])
   await show({ path })
   await page.getByText('程序字段与条件').click()
   await button('编辑数据「Conversation 1」').click()
@@ -305,6 +391,7 @@ it.runIf(english)('Starter 英语独立页按需展开程序大脚本，修改�
   await click('应用')
   const project = await cold()
   expect(project.files[path]).toContain('Conversation One')
+  expect(project.deck.pages[0].title).toBe('Conversation One')
   await page.setContent((await compileDelivery(project)).html)
   await page.locator('.tab').filter({hasText:'Conversation One'}).first().waitFor()
   expect(await page.locator('.transcript-heading h2').innerText()).toBe('Conversation 1')

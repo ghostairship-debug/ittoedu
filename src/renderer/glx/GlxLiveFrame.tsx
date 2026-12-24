@@ -1,17 +1,20 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { FramePatch } from '../../shared/html/v2/glxFrameControl'
 import { mayKeepRunning } from '../../shared/html/v2/glxGesturePreview'
 import { glxPreviewSandbox, glxPreviewStorageOrigin, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { framePatches, sameFrameInputs } from './glxLiveFramePatch'
+import { useSharedPage, type SharedPage } from './glxPageSessions'
 import { GlxLocatorLayer } from './GlxLocatorLayer'
 import { clearPreviewIssues, notePreviewIssue } from './glxPreviewIssues'
 import './glxLiveFrame.css'
 
 type Projection = { source: string; project: ProjectData; revision: number }
 type Snapshot = Projection & { url?: string }
+type Settings = Map<string, string | boolean>
 type Props = Projection & {
   url: string; committed?: Projection
+  shared?: SharedPage
   path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string; stateId?: string | null
   onError(message: string): void
 }
@@ -29,15 +32,16 @@ export function liveFrameSource(frame: HTMLIFrameElement) {
  * active frame. Serialize patches against the last acknowledged projection. */
 export function GlxLiveFrame(props: Props) {
   const [run, setRun] = useState(0)
+  const settings = useRef<Settings | undefined>(undefined)
   const reload = useCallback(() => setRun(value => value + 1), [])
   const [visited, markVisited] = useState(props.active)
   if (!visited && !props.active) return null
   if (!visited) markVisited(true)
-  return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} />
+  return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} settings={settings} />
 }
 
-function Instance({ url, committed, path, pageId, stateId, active, playing, livePage, onError, reload, ...compiled }:
-  Props & { reload(): void }) {
+function Instance({ url, committed, path, pageId, stateId, active, playing, livePage, shared, onError, reload, settings, ...compiled }:
+  Props & { reload(): void; settings: RefObject<Settings | undefined> }) {
   const { source, project, revision } = committed ?? compiled
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
@@ -60,8 +64,14 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== undefined && applied.url !== url)
   // Continuing a trial uses the existing program and its local state. The
   // stale marker still excludes it from authoring and current-project routes.
-  const play = active && playing && !syncing
-  const editable = active && !playing && !stale && !syncing
+  useLayoutEffect(() => {
+    if (!ready || !settings.current) return
+    frame.current?.contentWindow?.postMessage({ type:'glx.edit.settings', restore:settings.current }, '*')
+    settings.current = undefined
+  }, [ready, settings])
+  const arrived = useSharedPage(frame, active && ready && !syncing && !stale, pageId, shared)
+  const play = active && playing && !syncing && (arrived || stale)
+  const editable = active && !playing && !stale && !syncing && arrived
   // The revised source may already have removed the old program's timer.
   const oldClock = useMemo(() => stale && mayKeepRunning(applied.source), [stale, applied.source])
   useLayoutEffect(() => {
@@ -89,6 +99,22 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
 
   useLayoutEffect(() => {
     if (!active || !ready || pending || committed && failed) return
+    // Once page structure changes, the old program no longer implements
+    // the selected card. A paused trial must not strand the author there.
+    function replaceProgram() {
+      const { port1, port2 } = new MessageChannel()
+      const stop = () => { clearTimeout(timer); port1.close() }
+      const timer = window.setTimeout(() => { stop(); reload() }, 400)
+      port1.onmessage = ({ data }) => {
+        stop()
+        if (data instanceof Map && data.size) settings.current = data
+        reload()
+      }
+      frame.current?.contentWindow?.postMessage({ type:'glx.edit.settings' }, '*', [port2])
+      return stop
+    }
+    const newProgram = shared && !playing && applied.source !== source
+    if (stale && newProgram) return replaceProgram()
     if (stale && !started.current) return reload()
     if (stale || !syncing) return
     const next = { url: committed ? undefined : url, source, project, revision }
@@ -96,6 +122,7 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
     const rejected = (reason: string) => {
       // Only a URL for this exact revision can authorize a navigation.
       if (committed) return
+      if (newProgram) return replaceProgram()
       if (started.current) fail({ revision, url, reason, uncertain })
       else reload()
     }
@@ -111,7 +138,7 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
     }
     fail(undefined)
     setApplied(next)
-  }, [active, ready, pending, stale, syncing, !!committed, failed, url, source, project, revision, applied, failure, path, pageId, reload])
+  }, [active, ready, pending, stale, syncing, !!committed, failed, url, source, project, revision, applied, failure, path, pageId, reload, playing, !!shared, settings])
 
   useLayoutEffect(() => {
     if (!pending) return
@@ -156,7 +183,7 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
   return <>
     <iframe ref={frame} className="glx-frame" title={path} sandbox={glxPreviewSandbox(src)} src={src}
       data-edit-revision={editable ? applied.revision : undefined}
-      inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
+      inert={!play} data-stale={stale || undefined} data-syncing={syncing || !arrived || undefined}
       onLoad={() => setReady(true)} />
     {editable && <GlxLocatorLayer frame={frame} />}
     {play && storageNotice && <div className="glx-frame-refresh" role="status">

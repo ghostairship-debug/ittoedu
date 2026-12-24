@@ -8,7 +8,7 @@ import './glxRecordActions.css'
 
 type List = NonNullable<EditorHit['list']>
 type Props = {
-  source: string; program?: ProgramRoutes; page: number; html: boolean; hit?: EditorHit; blocked: boolean
+  source: string; program?: ProgramRoutes; page: number; managed?: boolean; html: boolean; hit?: EditorHit; blocked: boolean
   reading?: { label: string; open(): void }
   thumbnail?: Thumbnail; onThumbnail?(value: Thumbnail | null): Promise<void>
   commit(source: string): Promise<boolean>; onStep(index: number): void
@@ -16,7 +16,7 @@ type Props = {
 }
 type Choice = { key: string; value: string | number | boolean }
 
-export function GlxRecordActions({ source, program, page, html, hit, blocked, reading, thumbnail: chosen, onThumbnail,
+export function GlxRecordActions({ source, program, page, managed, html, hit, blocked, reading, thumbnail: chosen, onThumbnail,
   commit, onStep, locate, issue }: Props) {
   const [prompt, setPrompt] = useState<{ list: List; key: string }>()
   const [compare, setCompare] = useState('')
@@ -96,7 +96,7 @@ export function GlxRecordActions({ source, program, page, html, hit, blocked, re
     const pos = step && /^@\d+$/.test(step.id) && Number(step.id.slice(1))
     locate(typeof pos === 'number' ? { from: pos, to: pos + 1 } : undefined)
   }
-  const canCopy = row?.duplicate || step && step.copyId && !program?.structureIssue && !program?.orderIssue
+  const canCopy = row?.duplicate || !managed && step && step.copyId && !program?.structureIssue && !program?.orderIssue
   return <div className="glx-record-actions">
     <div className="glx-source-fields">
       {list && <strong>记录 {list.key}</strong>}

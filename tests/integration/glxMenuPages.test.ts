@@ -25,14 +25,18 @@ function App(){
   const [playing,play]=useState(false)
   window.play=play
   const {project} = window
-  const {id:pageId,path}=project.deck.pages[0]
+  const [pageId,setPage]=useState(project.deck.pages[0].id)
+  const [visit,turn]=useState()
+  const {path,view}=project.deck.pages.find(p=>p.id===pageId)
+  const onPage=id=>{turn({id,from:pageId}); setPage(id)}
+  const shared=view && {view,visit,changed(){},refused(){document.title='refused'}}
   const source=project.files[path]
   const onError = value=>document.title=value
   return <div className="glx-workspace" style={{height:'98vh',display:'flex',flexDirection:'column'}}>
     <div className="glx-page-session"><div className="glx-surface-page" data-page-id={pageId} data-source-path={path}><div className="glx-surface-original">
-      <GlxLiveFrame {...{path,pageId,project,source,onError}} url="https://work.test/content" revision={0} active playing={playing} />
+      <GlxLiveFrame {...{path,pageId,project,source,onError,shared}} url="https://work.test/content" revision={0} active playing={playing} />
     </div></div></div>
-    <GlxPageRail {...{project,pageId,onError}} readOnly={playing} onEdit={()=>document.title='unexpected edit'} onAdd={async()=>{}} onPage={()=>{}}
+    <GlxPageRail {...{project,pageId,onError}} readOnly={playing} onEdit={()=>document.title='unexpected edit'} onAdd={async()=>{}} onPage={onPage}
       onInnerPage={target=>locateInnerPage(document.body,source,target,onError)} />
   </div>
 }
@@ -62,7 +66,9 @@ async function open(input:string|ReturnType<typeof modelToProjectData>){
   await page.addScriptTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.js'))!.text})
   const frame=page.frameLocator('iframe.glx-frame')
   await frame.locator('body').waitFor()
-  const menu=page.getByRole('navigation',{name:'网页入口'})
+  const native=!!project.deck.pages[0].view
+  if (!native) await page.getByRole('button',{name:'本页内容',exact:true}).click()
+  const menu=page.getByRole('navigation',{name:native?'本页分组':'网页入口'})
   return {page,frame,menu,errors,project}
 }
 
@@ -121,20 +127,22 @@ it.runIf(process.env.GUOLING_MENU_HTML)('真实独立 HTML 七组入口和下级
   await original.first().waitFor()
   const titles = await original.locator('.ename').allTextContents()
   expect(titles).toHaveLength(7)
-  await menu.waitFor()
-  expect(await menu.locator('button').count()).toBe(7)
-  expect(await menu.locator('button').allTextContents()).toEqual(titles)
+  const cards=page.locator('.glx-rail-page')
+  expect(await cards.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('title')))).toEqual(titles)
+  expect(await page.getByText('管理内页').count()).toBe(0)
   if (evidence) await page.screenshot({path:join(evidence,'menu.png')})
   for (const [i,title] of titles.entries()){
-    await menu.locator('button').filter({hasText:title}).click()
+    await cards.nth(i).click()
     const deck = frame.locator('[data-route=deck]')
     await deck.waitFor()
     expect(await deck.innerText()).toContain(title)
     const groups = await deck.locator('button[data-do=group] .ename').allTextContents()
     expect(groups.length).toBeGreaterThan(1)
-    const home = menu.locator('button').filter({hasText:'回到首页'})
+    await page.getByRole('button',{name:'本页分组',exact:true}).click()
+    const choices=menu.locator('div > button:first-child')
+    const home = choices.filter({hasText:'回到首页'})
     await home.waitFor()
-    expect(await menu.locator('button').count()).toBe(groups.length*2+1)
+    expect(await choices.count()).toBe(groups.length*2+1)
     const point = await deck.locator('button[data-do=group] .ename').first().evaluate(e=>{
       const bounds = e.getBoundingClientRect()
       return {x:(bounds.x+9)/innerWidth,y:(bounds.y+bounds.height/2)/innerHeight}
@@ -156,14 +164,16 @@ it.runIf(process.env.GUOLING_MENU_HTML)('真实独立 HTML 七组入口和下级
     if (!i) {
       changed = field!.replace(groups[0]+' · 校订')
       if (evidence) await page.screenshot({path:join(evidence,'sub-menu.png')})
-      await menu.locator('button').filter({hasText:'看牌'}).first().click()
+      await choices.filter({hasText:'看牌'}).first().click()
       await frame.locator('[data-route=list]').waitFor()
-      await expect.poll(()=>menu.locator('button').count()).toBe(1)
+      await expect.poll(()=>choices.count()).toBe(1)
     }
+    expect(await page.title(),title+' before home').toBe('')
     await home.click()
     await original.first().waitFor()
-    await expect.poll(()=>menu.locator('button').count()).toBe(7)
-    expect(await page.title()).toBe('')
+    await expect.poll(()=>choices.count()).toBe(0)
+    expect(await cards.count()).toBe(7)
+    expect(await page.title(),title+' after home').toBe('')
   }
   const writerCalls = await frame.locator('body').getAttribute('data-writes')
   expect(writerCalls).toBe('0')
@@ -184,7 +194,7 @@ it('切换编辑内页只显示已挂载面板，试用回到原程序游标',as
   const {page,frame,errors}=await open(`<style>article{display:none}article.current{display:grid}</style>
     <main><article data-title="第一屏" class="current">开场</article><article data-title="第二屏">收尾</article></main>
     <script>document.addEventListener('click',()=>document.body.dataset.clicked='true')</script>`)
-  const chip=page.getByRole('navigation',{name:'编辑内页'}).getByText('第二屏')
+  const chip=page.getByRole('navigation',{name:'本页内容'}).getByText('第二屏')
   await chip.click()
   await frame.getByText('收尾').waitFor()
   expect(await frame.locator('article.current').innerText()).toBe('开场')
@@ -207,10 +217,11 @@ it.runIf(process.env.GUOLING_MORE_GLX).each(['a18','a31'])('%s 跨内页定位�
   const steps=id==='a18'
   const evidence = process.env.GUOLING_MORE_EVIDENCE
   if(evidence) await mkdir(evidence,{recursive:true})
-  const rail=page.getByRole('navigation',{name:steps?'网页页签':'编辑内页'})
+  const native=!!project.deck.pages[0].view
+  const rail=native?page.locator('.glx-page-rail'):page.getByRole('navigation',{name:steps?'网页页签':'本页内容'})
   await rail.waitFor()
-  const chips=rail.locator('button')
-  const names=await chips.allTextContents()
+  const chips=rail.locator(native?'.glx-rail-page':'button')
+  const names=native?await chips.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('title'))):await chips.allTextContents()
   expect(names).toHaveLength(steps?4:7)
   const play=(value:boolean)=>page.evaluate(value=>Reflect.get(window,'play')(value),value)
   let text='',field,record,key
@@ -228,7 +239,7 @@ it.runIf(process.env.GUOLING_MORE_GLX).each(['a18','a31'])('%s 跨内页定位�
     await chips.nth(i).click()
     const current=steps?frame.locator('nav button[aria-current=step]'):frame.locator('section.slide:visible')
     await expect.poll(()=>current.getAttribute(steps?'aria-label':'data-title')).toBe(title)
-    if(!steps) expect(await frame.locator('section.slide.active').getAttribute('data-title')).toBe(names[0])
+    if(!steps && !native) expect(await frame.locator('section.slide.active').getAttribute('data-title')).toBe(names[0])
     if(i===1) {
       const label = frame.locator(steps?'main h1':'section.slide:visible p.kicker').first()
       text=(await label.innerText()).trim()
@@ -259,8 +270,8 @@ it.runIf(process.env.GUOLING_MORE_GLX).each(['a18','a31'])('%s 跨内页定位�
   }
   if(!steps){
     await play(true)
-    await expect.poll(()=>frame.locator('section.slide:visible').getAttribute('data-title')).toBe(names[0])
-    expect(await frame.locator('#pageCount').innerText()).toContain('01')
+    await expect.poll(()=>frame.locator('section.slide:visible').getAttribute('data-title')).toBe(native?names.at(-1):names[0])
+    expect(await frame.locator('#pageCount').innerText()).toContain(native?'07':'01')
   }
   expect(errors).toEqual([])
   expect(await page.title()).toBe('')

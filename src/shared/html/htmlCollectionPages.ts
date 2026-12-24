@@ -6,8 +6,17 @@ import { collectionTabs } from './htmlCollectionTabs'
 import { collectionMenus, type Menu, type MenuOwner } from './htmlCollectionMenus'
 
 type Patch = { start:number; end:number; text:string }
-type Entry = { id:string; title:string; copyId:string; deleteIssue?:string }
-export type CollectionPages = { kind:'menu'|'tab'; pages:Entry[]; start?:number; orderIssue?:string; structureIssue?:string; fixed?:Menu['fixed'] }
+type Entry = { id:string; title:string; copyId:string; deleteIssue?:string; sourceRange:{from:number;to:number} }
+export type CollectionPages = {
+  kind:'menu'|'tab'
+  pages: Entry[]
+  start?: number
+  orderIssue?: string
+  structureIssue?: string
+  fixed?: Menu['fixed']
+  /** A bare list of buttons requires confirmation from the live tab navigator. */
+  requiresMount?: boolean
+}
 type Row = { node:ObjectExpression; fields:Map<string,AnyNode> }
 type Plan = {
   collection: CollectionPages
@@ -82,6 +91,7 @@ function identify(ast:Syntax, binding:Identifier, array:ArrayExpression, records
   const next = numeric ? Math.max(...[...used].map(Number)) + 1 : 0
   if (!Number.isSafeInteger(next)) return
   const order = menu?.order ?? records.map((_,i)=>i)
+  const scriptOffset = ast.script(array).offset
   const pages = order.map(index=>{
     const record = records[index]
     const id = keyFor(record.fields.get(identity))!
@@ -90,12 +100,14 @@ function identify(ast:Syntax, binding:Identifier, array:ArrayExpression, records
       menu?.owns(row.selector,id,row.guard && 'view' in row.guard ? row.guard.view.selector : undefined))
     if (override) title = override.after
     const deleteIssue = order.length === 1 ? '请保留至少一页。' : view.deleteIssue(id)
-    return {id, title, copyId:numeric ? String(next) : fresh(id,used,'-copy'), deleteIssue}
+    const sourceRange = {from:scriptOffset+record.node.start,to:scriptOffset+record.node.end}
+    return {id, title, copyId:numeric ? String(next) : fresh(id,used,'-copy'), deleteIssue, sourceRange}
   })
   return {
-    records,menu,scriptOffset:ast.script(array).offset,identity,label,overrides,
+    records,menu,scriptOffset,identity,label,overrides,
     duplicatePatches:tabs?.duplicatePatches,
-    collection:{kind:menu ? 'menu' : 'tab',pages,structureIssue:tabs?.structureIssue,fixed:menu?.fixed},
+    collection:{kind:menu ? 'menu' : 'tab',pages,structureIssue:tabs?.structureIssue,fixed:menu?.fixed,
+      requiresMount:tabs && !tabs.navigation},
   }
 }
 
@@ -110,10 +122,8 @@ function rowsOf(array:ArrayExpression) {
   if (records.length && plain(array)) return records
 }
 
-function analyze(source:string) {
+function analyze(source:string, ast = syntax(scripts(source).inputs)) {
   const plans:Plan[] = []
-  const {inputs} = scripts(source)
-  const ast = syntax(inputs)
   const overrides = readHtmlTextOverrides(source)
   for (const node of ast.nodes) {
     if (node.type !== 'VariableDeclarator' || node.id.type !== 'Identifier' || node.init?.type !== 'ArrayExpression' ||
@@ -129,14 +139,18 @@ function analyze(source:string) {
 // A matching title alone must not turn an unrelated data array into pages.
 // Require a real navigation binding and, when mounted, the whole live group.
 let last: WeakRef<{source:string; plans:Plan[];ast:Syntax}> | undefined
-function findPlan(source:string,labels?:readonly string[],owner?:string) {
+function findPlan(source:string,labels?:readonly string[],owner?:string,syntaxTree?:Syntax) {
   let cached = last?.deref()
   if (cached?.source !== source) {
-    cached = {source,...analyze(source)}
+    cached = {source,...analyze(source,syntaxTree)}
     last = new WeakRef(cached)
   }
   const found = cached.plans.filter(({collection:{pages}})=>!labels ||
     labels.length === pages.length && pages.every((p,i)=>labelMatches(labels[i],p.title,i+1)))
+  if (!labels && found.length > 1) {
+    const navigable = found.filter(plan => !plan.collection.requiresMount)
+    if (navigable.length === 1) return navigable[0]
+  }
   if (found.length || !owner || !labels) return found.length === 1 ? found[0] : undefined
   // A child menu can include a home action and one or more companion
   // actions per child. Only the contiguous primary entries own the records.
@@ -166,8 +180,8 @@ function findPlan(source:string,labels?:readonly string[],owner?:string) {
   return found.length===1 ? found[0] : undefined
 }
 
-export function inspectCollectionPages(source:string,labels?:readonly string[],owner?:string):CollectionPages | undefined {
-  return findPlan(source,labels,owner)?.collection
+export function inspectCollectionPages(source:string,labels?:readonly string[],owner?:string,syntaxTree?:Syntax):CollectionPages | undefined {
+  return findPlan(source,labels,owner,syntaxTree)?.collection
 }
 
 function literal(text:string) {

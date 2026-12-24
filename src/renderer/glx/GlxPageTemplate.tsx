@@ -7,12 +7,13 @@ import { layouts, slotKey, templateDraft, templateParts, type Layout, type Templ
 import './GlxPageTemplate.css'
 
 type Props = {
+  copyIssue?: string
   page: Page; project: ProjectData; readOnly?: boolean; onEdit: RailEdit
   run(commit: () => Promise<void>, next?: string): void; onBack(): void
 }
 
-export function GlxPageTemplate({ page, project, readOnly, onEdit, run, onBack }: Props) {
-  const [layout, setLayout] = useState<Layout>('参考本页')
+export function GlxPageTemplate({ page, project, readOnly, onEdit, run, onBack, copyIssue }: Props) {
+  const [layout, setLayout] = useState<Layout>(copyIssue ? '封面' : '参考本页')
   const [values, setValues] = useState<Partial<Record<Layout, TemplateFields>>>({})
   const [query, setQuery] = useState('')
   const [visible, show] = useState(40)
@@ -43,9 +44,10 @@ export function GlxPageTemplate({ page, project, readOnly, onEdit, run, onBack }
       <button onClick={onBack} aria-label="返回页面选项"><ArrowLeft size={14} /></button>
       <label>版式<select aria-label="版式" value={layout}
         onChange={e => { setLayout(e.target.value as Layout); setQuery(''); show(40) }}>
-        {layouts.map(item => <option key={item}>{item}</option>)}
+        {layouts.map(item => <option key={item} disabled={item === '参考本页' && !!copyIssue}
+          title={item === '参考本页' ? copyIssue : undefined}>{item}</option>)}
       </select></label>
-      <button className="glx-template-add" disabled={!valid || readOnly} onClick={apply}>生成新页</button>
+      <button className="glx-template-add" disabled={!valid || readOnly || layout === '参考本页' && !!copyIssue} onClick={apply}>生成新页</button>
     </div>
     <label>新页名称<input value={title} onChange={e => update('title', e.target.value)} /></label>
     {!valid && <p role="alert">请为新页填写纯文字名称。</p>}

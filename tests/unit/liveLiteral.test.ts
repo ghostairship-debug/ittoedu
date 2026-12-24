@@ -130,6 +130,26 @@ describe('live render literals', () => {
       .toContain("label:'B',body:[{line:'changed'}]")
   })
 
+  it('keeps a copied component row independent when its text still matches the original', () => {
+    const html = `<script type="module">
+      const pages=[{id:"sun",cards:[{id:"A",caption:"Hello"}]},{id:"moon",cards:[{id:"B",caption:"Hello"}]}]
+      function Card({card:row}) {return ui.jsx("span",{className:"label",children:row.caption})}
+      function Page({page}) {return page.cards.map(item=>ui.jsx(Card,{card:item},item.id))}
+      const current=pages.find(item=>item.id===chosen) ?? pages[0]
+      ui.jsx(Page,{page:current})
+    </script>`
+    const target = { tag:'span', selector:'.label', index:0, text:'Hello', display:'inline', movable:true,
+      rotatable:true, translate:'none', rotate:'none', scale:'none' }
+    const guard = { react:JSON.stringify([['card','B'],['page','moon']]) }
+    const native = liveField(html, { ...target, guard }, { nativeOnly:true })
+    expect(native?.override).toBe(false)
+    expect(native?.replace('Bonjour')).toContain('{id:"A",caption:"Hello"}]},{id:"moon",cards:[{id:"B",caption:"Bonjour"}')
+    expect(liveLiteral(html, target)).toBeUndefined()
+    expect(liveLiteral(html, { ...target, guard:{react:'[["page","B"]]'} })).toBeUndefined()
+    expect(liveLiteral(html, { ...target, guard:{react:'[["card","missing"]]'} })).toBeUndefined()
+    expect(liveLiteral(html.replace('id:"A"','id:"B"'), { ...target, guard })).toBeUndefined()
+  })
+
   it('distinguishes several renders of the same host from several instances of the same component', () => {
     const html = `<script>
       function update() { host.innerHTML = '<aside class="panel">fixed</aside>' }

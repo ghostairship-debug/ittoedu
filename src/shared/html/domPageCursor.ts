@@ -25,7 +25,7 @@ function ordinal(node: AnyNode, ast: Syntax) {
   if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'const') return number(variable.init)
 }
 
-function pageSetter(ast: Syntax, count: number, selector: string) {
+export function domPageSetter(ast: Syntax, count: number, selector: string) {
   const { nodes, parent, ref, enclosing } = ast
   const lists = new Set<string>(), queries = new Set<AnyNode>()
   for (const query of nodes) {
@@ -81,7 +81,7 @@ function pageSetter(ast: Syntax, count: number, selector: string) {
         && (arg.operator === '+' || arg.operator === '-')) moves.set(call, arg.operator === '+' ? 1 : -1)
       else if (ordinal(arg,ast) !== undefined && !(ordinal(arg,ast) === 0 && enclosing(call)?.type === 'Program')) calls.push(arg)
     }
-    if (moves.size) return { cursor, parameter, moves, calls, bound: bounds.upper, fromList }
+    if (moves.size) return { cursor, parameter, moves, calls, bound: bounds.upper, fromList, fn, write }
   }
 }
 
@@ -91,7 +91,7 @@ function pageSetter(ast: Syntax, count: number, selector: string) {
 export function domPageCursor(source: string, count: number, selector: string, input?: Syntax) {
   if (!input && !source.includes('querySelectorAll')) return
   const ast = input ?? syntax(scripts(source, 'html', undefined, 'interactive').inputs)
-  const data = pageSetter(ast, count, selector)
+  const data = domPageSetter(ast, count, selector)
   if (!data) return
   const { moves, cursor, parameter, bound, calls, fromList } = data
   const { nodes, ref, parent } = ast

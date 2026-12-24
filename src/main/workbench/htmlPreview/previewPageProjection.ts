@@ -2,7 +2,7 @@ import { nativeFrameSource } from '../../../shared/html/nativeFrameSource'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { innerPageControls, programPageControl } from '../../../shared/html/preview/htmlInnerPages'
 import { revealSlides } from '../../../shared/html/v2/glxRevealSlides'
-import { htmlPanelNavigation, panelTurns } from '../../../shared/html/v2/htmlPanelNavigation'
+import { htmlPanelNavigation, htmlTabNavigation, panelTurns } from '../../../shared/html/v2/htmlPanelNavigation'
 import { previewPageRoutes } from '../../../shared/html/v2/previewPageRoutes'
 
 /** The native frame is opaque to the renderer. Only the preview transport
@@ -10,17 +10,18 @@ import { previewPageRoutes } from '../../../shared/html/v2/previewPageRoutes'
 export function previewPageProjection(source: string) {
   const native = nativeFrameSource(source)
   let html = native?.html ?? source
-  const { cursor, ...routes } = previewPageRoutes(html, next => { html = next })
-  const plan = JSON.stringify(routes).replaceAll('<', '\\u003c')
-  if (!native) return { html, setup: routes.program || routes.menu.length
+  const { cursor, program, menu } = previewPageRoutes(html, next => { html = next })
+  const plan = JSON.stringify({program,menu}).replaceAll('<', '\\u003c')
+  if (!native) return { html, setup: program || menu.length
     ? '<script>window[Symbol.for("guoling.preview.pages")]={...' + plan + ',readCursor:' + cursor + '}</script>' : '' }
   const setup = `((readCursor) => {
     const __name = fn => fn, { program, menu } = ${plan};
-    const panels = (${htmlPanelNavigation.toString()})(document, (${panelTurns.toString()})(document), menu, node => {
+    const turns = (${panelTurns.toString()})(document);
+    const panels = (${htmlPanelNavigation.toString()})(document, turns, menu, node => {
       const key = Symbol.for('guoling.preview.turn');
       window[key] = node;
       try { node.click() } finally { delete window[key] }
-    });
+    }, (${htmlTabNavigation.toString()})(document,turns));
     const control = (${programPageControl.toString()})(program, panels, readCursor);
     const pages = (${innerPageControls.toString()})(program, panels, control, (${revealSlides.toString()}));
     addEventListener('message', event => {

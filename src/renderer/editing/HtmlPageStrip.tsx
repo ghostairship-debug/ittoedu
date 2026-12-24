@@ -10,15 +10,13 @@ interface Props {
   program?: ProgramRoutes
   disabled?: boolean
   copies?: number
-  glx?: boolean
+  nested?: boolean
   onLocate(index: number): void
   onChange(after: string): Promise<void>
 }
 
-// Both hosts own their own edit transaction and history. The controls never
-// reorder the mounted DOM or maintain a second copy of the page sequence.
-export function HtmlPageStrip({ source, items: original, program, disabled, copies = 1, glx, onLocate, onChange }: Props) {
-  const [manage, setManage] = useState(false)
+export function HtmlPageStrip({ source, items: original, program, disabled, copies = 1, nested, onLocate, onChange }: Props) {
+  const [manage, setManage] = useState(!!nested)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   const [deletion, setDeletion] = useState<{ source: string; id: string; redirect: Record<string, string> }>()
@@ -34,6 +32,7 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
   const locked = !!disabled || busy
   const fixed = structure?.orderIssue
   const resizeIssue = fixed || structure?.structureIssue
+  const noun = nested ? '分组' : '内页'
   const numbered = kind === 'program' || kind === 'reveal' || kind === 'sections'
   const label = kind === 'menu' ? '网页入口' : kind === 'tab' ? '网页页签' :
     kind === 'slide' ? '编辑内页' : kind === 'reveal' ? '演示内页' :
@@ -64,20 +63,20 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
     event.preventDefault()
     event.stopPropagation()
     const box = event.currentTarget.getBoundingClientRect()
-    const after = event.clientX > box.left + box.width / 2
+    const after = nested ? event.clientY > box.top + box.height / 2 : event.clientX > box.left + box.width / 2
     if (!commit) { event.currentTarget.dataset.drop = after ? 'after' : 'before'; return }
     delete event.currentTarget.dataset.drop
     drag.current = undefined
     move(from.index, index + Number(after) - Number(from.index < index))
   }
-  return <div className={glx ? 'html-page-strip glx-inner-strip' : 'html-page-strip'}>
-    <strong>{label}</strong>
-    {pages && <button type="button" className="html-page-manage" aria-pressed={manage}
+  return <div className={nested ? 'html-page-strip glx-page-groups' : 'html-page-strip'}>
+    {!nested && <strong>{label}</strong>}
+    {!nested && pages && <button type="button" className="html-page-manage" aria-pressed={manage}
       title={manage ? '返回内页导航' : '管理内页 · 拖动排序、复制或删除'} disabled={locked}
       onClick={() => { setManage(!manage); setDeletion(undefined); setIssue('') }}>
       <ListOrdered size={15} />{manage ? '完成管理' : '管理内页'}</button>}
     {issue && <button type="button" className="html-page-warning" role="alert" onClick={() => setIssue('')}>{issue}<X size={14}/></button>}
-    <nav aria-label={label} onWheel={e => { if (!e.deltaX && !e.ctrlKey) e.currentTarget.scrollLeft += e.deltaY }}>
+    <nav aria-label={nested ? '本页分组' : label} onWheel={e => { if (!nested && !e.deltaX && !e.ctrlKey) e.currentTarget.scrollLeft += e.deltaY }}>
       {manage && resizeIssue && <span className="html-page-note">{resizeIssue}</span>}
       {items.map((item, position) => {
         const index = position - (structure?.start ?? 0)
@@ -102,15 +101,15 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
             <span className="glx-rail-text">{item.kind === 'segment' ? '段落 · ' : numbered && item.kind === kind ? position + 1 + ' · ' : ''}{item.title}</span>
           </button>
           {p && pages && (manage || kind === 'program' && !fixed) && <>
-            <button type="button" title={fixed || '前移内页 · ' + p.title} aria-label={'将第 ' + (index + 1) + ' 页前移'}
+            <button type="button" title={fixed || (nested ? '前移分组 · ' : '前移内页 · ') + p.title} aria-label={'将第 ' + (index + 1) + (nested ? ' 组前移' : ' 页前移')}
               disabled={locked || !index || !!fixed} onClick={() => move(index, index - 1)}><ArrowLeft size={13} /></button>
-            <button type="button" title={fixed || '后移内页 · ' + p.title} aria-label={'将第 ' + (index + 1) + ' 页后移'}
+            <button type="button" title={fixed || (nested ? '后移分组 · ' : '后移内页 · ') + p.title} aria-label={'将第 ' + (index + 1) + (nested ? ' 组后移' : ' 页后移')}
               disabled={locked || index === pages.length - 1 || !!fixed} onClick={() => move(index, index + 1)}><ArrowRight size={13} /></button>
           </>}
           {manage && p && pages && <>
-            <button type="button" title={copyIssue || '复制内页 · ' + p.title} aria-label={'复制内页 · ' + p.title}
+            <button type="button" title={copyIssue || '复制' + noun + ' · ' + p.title} aria-label={'复制' + noun + ' · ' + p.title}
               disabled={locked || !!copyIssue} onClick={() => void submit({ kind: 'duplicate', id: p.id })}><Copy size={13}/></button>
-            <button type="button" title={deleteIssue || '删除内页 · ' + p.title} aria-label={'删除内页 · ' + p.title}
+            <button type="button" title={deleteIssue || '删除' + noun + ' · ' + p.title} aria-label={'删除' + noun + ' · ' + p.title}
               disabled={locked || !!deleteIssue} onClick={() => setDeletion({ source, id: p.id, redirect: {} })}><Trash2 size={13}/></button>
             {removing?.id === p.id && <span className="html-page-confirm">
               {incoming.map((f, n) => <label key={f.key}>{f.label}
@@ -121,8 +120,8 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
                 </select>
               </label>)}
               <button type="button" disabled={locked || incoming.some(f => !removing.redirect[f.key])}
-                onClick={() => void submit({ kind: 'delete', id: p.id })}>确认删除内页</button>
-              <button type="button" aria-label="取消删除内页" onClick={() => setDeletion(undefined)}><X size={14}/></button>
+                onClick={() => void submit({ kind: 'delete', id: p.id })}>确认删除{noun}</button>
+              <button type="button" aria-label={'取消删除' + noun} onClick={() => setDeletion(undefined)}><X size={14}/></button>
             </span>}
           </>}
         </div>

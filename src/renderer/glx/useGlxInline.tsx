@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { directPlacementCount } from '../../core/v2/glxSourceUsage'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 import type { GlxSurfaceEmpty, GlxSurfaceProps, OpenPoint } from './GlxSurface'
@@ -500,7 +501,7 @@ export function useGlxInline(options: Options) {
         options.onAsk?.({ ...target, hint: programReference(placement, hit, project, dx, dy)?.hint })
         clearSelection()
       }} />, placement.host)
-    const sharedCount = project ? [...project.canvas.blocks, ...project.deck.pages].filter(r => r.path === path).length : 0
+    const sharedCount = project ? directPlacementCount(project, path) : 0
     const open = () => options.onOpen(path, { blockId, x: placement.x, y: placement.y,
       width: placement.frame.clientWidth, height: placement.frame.clientHeight })
     return createPortal(<>

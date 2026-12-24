@@ -14,6 +14,7 @@ type Options = {
   project?: ProjectData; root: RefObject<HTMLElement | null>; preview: boolean; paused?: boolean; runKey?: number
   pageId?: string; cameraId?: string; stateId?: string; onRoute(id?: string): void; onStop?(index: number): void
   onPage(id: string): void; camera(id?: string): void; scene(id?: string): void; report(message: string): void
+  onTurn?(id: string, step: 1 | -1): void
   begin(run: () => void): void
 }
 
@@ -26,7 +27,7 @@ function stops(project: ProjectData, route: Route) {
 
 /** Keep manual moves separate from the trial's successful navigation history. */
 export function useGlxPresenter({ project, root, preview, paused, runKey, pageId, cameraId, stateId,
-  onRoute, onStop, onPage, camera, scene, report, begin }: Options) {
+  onRoute, onStop, onPage, onTurn, camera, scene, report, begin }: Options) {
   const [session, setSession] = useState<Session>()
   const group = useRef<HTMLDivElement>(null)
   const config = useRef<PresentationKeys>({ enabled: false, mode: 'step' })
@@ -94,7 +95,7 @@ export function useGlxPresenter({ project, root, preview, paused, runKey, pageId
     if (!active) {
       const pages = project?.deck.pages ?? []
       const page = pages[pages.findIndex(item => item.id === pageId) + step]
-      if (page) onPage(page.id)
+      if (page) (onTurn ?? onPage)(page.id, step < 0 ? -1 : 1)
     } else if (!atStop) report('请先回到讲解位置。')
     else if (!byPage) step < 0 ? previous() : next()
     else if (step > 0) { if (skip >= 0) move(skip) }

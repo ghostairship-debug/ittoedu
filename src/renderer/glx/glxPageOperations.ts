@@ -1,4 +1,5 @@
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { glxSharedPageSource } from './glxSharedPageSource'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxSourceChange } from '../../shared/workbench/glxDesktop'
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
@@ -38,8 +39,8 @@ export function duplicatePages(project: ProjectData, ids: string[], title?: stri
   for (const page of project.deck.pages) {
     if (!ids.includes(page.id)) continue
     const newPageId = crypto.randomUUID()
-    const path = copyPath({ ...project, files }, page.path)
-    files[path] = ''
+    const path = page.view ? page.path : copyPath({ ...project, files }, page.path)
+    if (!page.view) files[path] = ''
     copies.push(newPageId)
     operations.push({ op: 'page.duplicate', pageId: page.id, newPageId, path },
       { op: 'page.update', pageId: newPageId, patch: { title: title ?? page.title + ' 副本' } })
@@ -50,6 +51,7 @@ export function duplicatePages(project: ProjectData, ids: string[], title?: stri
 type Incoming = {
   label: string
   target: string
+  view?: { key: string; group: string }
   next?: string
   outlet?: { pageId: string; blockId?: string; id: string }
   click?: { blockId: string } & Pick<NonNullable<ProjectData['canvas']['blocks'][number]['onClick']>, 'emphasis' | 'trigger' | 'dropBlockId'>
@@ -59,6 +61,21 @@ type Incoming = {
 }
 
 export type Redirect = string | { pageId: string; cameraId: string }
+
+export function pageRestrictions(project: ProjectData, ids: readonly string[]) {
+  const selected = new Set(ids)
+  const remaining = new Set(project.deck.pages.flatMap(p => p.view && !selected.has(p.id) ? [p.view.group] : []))
+  let copy: string | undefined, remove: string | undefined
+  for (const p of project.deck.pages) {
+    if (!p.view || !selected.has(p.id)) continue
+    const plan = glxSharedPageSource(project.files, p.path)
+    const item = plan?.pages[p.view.index]
+    const issue = !item || plan?.kind !== p.view.kind ? '原网页的页面结构已变化，请先核对源码。' : plan.orderIssue || plan.structureIssue
+    copy ??= issue || item?.copyIssue || (!item?.copyId ? '原网页中的这一页无法独立复制。' : undefined)
+    if (remaining.has(p.view.group)) remove ??= issue || item?.deleteIssue
+  }
+  return { copy, remove }
+}
 
 export function removalImpact(project: ProjectData, ids: string[]) {
   const { deck: { pages }, canvas: { blocks, cameras } } = project
@@ -73,6 +90,16 @@ export function removalImpact(project: ProjectData, ids: string[]) {
     .filter(owner => uses.some(item => item.path === owner.path)).map(owner => owner.path))
   const removedCameras = cameras.filter(c => deleted.has(c.pageId))
   const incoming: Incoming[] = []
+  for (const page of removed) {
+    const view = page.view, source = project.files[page.path]
+    if (!view || typeof source !== 'string' || !remaining.some(p => p.view?.group === view.group)) continue
+    const plan = glxSharedPageSource(project.files, page.path)
+    const row = plan?.pages[view.index]
+    if (!row || !plan) continue
+    for (const link of plan.fixed) if (link.target === row.id && link.pageId !== row.id) {
+      incoming.push({ label: link.label, target: page.id, view: { key: link.key, group: view.group } })
+    }
+  }
   for (const p of remaining) if (p.nextPageId && deleted.has(p.nextPageId)) {
     incoming.push({ label: p.title + ' · 固定跳转', target: p.nextPageId, next: p.id })
   }
@@ -186,6 +213,16 @@ export function removePages(project: ProjectData, impact: ReturnType<typeof remo
     const after = writeGlxGesture(writes.get(path)?.after ?? before, branches.length ? { ...rule, branches } : null, rule)
     writes.set(path, { path, before, after })
   }
-  for (const page of impact.removed) operations.push({ op: 'page.remove', pageId: page.id })
+  for (const page of impact.removed) {
+    const redirect: Record<string,string> = {}
+    impact.incoming.forEach((link, i) => {
+      if (link.target !== page.id || !link.view) return
+      const id = choices[i]
+      if (typeof id !== 'string' || !impact.remaining.some(p => p.id === id && p.view?.group === link.view!.group))
+        throw new Error('请选择同一网页中保留的目标页。')
+      redirect[link.view.key] = id
+    })
+    operations.push({ op: 'page.remove', pageId: page.id, ...(Object.keys(redirect).length && { redirect }) })
+  }
   return { operations, changes: [...writes.values()] }
 }

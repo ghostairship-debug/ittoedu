@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { directPlacementCount } from '../../core/v2/glxSourceUsage'
 import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, GitFork, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, Save, Search, Send, SquarePen, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../ui/DismissibleError'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
@@ -49,6 +50,7 @@ import { GlxLiveFrame } from './GlxLiveFrame'
 import { GlxBehaviorEditor, type GlxBehaviorHandle } from './GlxBehaviorEditor'
 import { useGlxInline, type GlxInlineHit } from './useGlxInline'
 import { useGlxRecentPage } from './useGlxRecentPage'
+import { pageFromView, sessionKey, usePageSessions, type PageTurn, type PageVisit, type SharedPage } from './glxPageSessions'
 import { glxInlinePoint, useGlxAiCard } from './useGlxAiCard'
 import { useGlxImageDrop } from './useGlxImageDrop'
 import { GlxSearch } from './GlxSearch'
@@ -91,15 +93,21 @@ function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: 
   return { ...preview, retry: () => { setPreview(current => ({ ...current, error: undefined })); retry(value => value + 1) } }
 }
 
-function Original({ project, active, playing, livePage, stateId, onError, savingInline, ...frame }: Frame & {
+function Original({ project, active, playing, livePage, shared, stateId, onError, savingInline, ...frame }: Frame & {
   stateId?: string | null
+  shared?: SharedPage
   savingInline: boolean
   project: ProjectData; active: boolean; playing: boolean; livePage: boolean; onError(message: string): void
 }) {
   const html = /\.html?$/i.test(frame.path)
   // Keep the URL paired with its original source. The running frame may accept
   // a committed edit before the replacement program is ready for a full load.
-  const loaded = usePreview(frame, html, active && !savingInline, project)
+  // All views of the same program share one compiled URL and storage origin.
+  // The live owner follows pageId independently of the compilation slot.
+  const owner = useRef(frame.pageId)
+  if (shared && !project.deck.pages.some(p => p.id === owner.current && p.path === frame.path &&
+    p.view?.group === shared.view.group)) owner.current = frame.pageId
+  const loaded = usePreview(shared ? { ...frame, pageId: owner.current } : frame, html, active && !savingInline, project)
   const source = loaded.project?.files[frame.path]
   if (!loaded.url) return loaded.error ? <div className="glx-preview-error" data-path={frame.path} data-block={frame.blockId}>
     <DismissibleError message={loaded.error} />
@@ -114,7 +122,7 @@ function Original({ project, active, playing, livePage, stateId, onError, saving
   return <div className="glx-live-host" data-path={frame.path} data-block={frame.blockId}
     data-saving-inline={savingInline || undefined}
     data-awaiting={awaiting && !committed || undefined}>
-    <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!} stateId={stateId}
+    <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!} stateId={stateId} shared={shared}
       committed={committed} active={active && (!awaiting || !!committed)} playing={playing} livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
     <DismissibleError className="glx-load-failure" message={loaded.error}>
       未能载入完整预览。<button type="button" onClick={loaded.retry}>重新载入预览</button>
@@ -124,7 +132,7 @@ function Original({ project, active, playing, livePage, stateId, onError, saving
 
 function Source({ frame, ...props }: ComponentProps<typeof GlxSourceEditor> & { frame: Frame }) {
   const { url, error } = usePreview(frame, true, !props.liveHost && /\.html?$/i.test(frame.path))
-  return <GlxSourceEditor {...props} previewUrl={url} buildError={error} />
+  return <GlxSourceEditor {...props} ownerPageId={frame.blockId ? undefined : frame.pageId} previewUrl={url} buildError={error} />
 }
 
 /** This tab only projects committed snapshots. The host owns History and pending saves. */
@@ -164,6 +172,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [routeId, setRouteId] = useState<string>()
   const [stopIndex, setStopIndex] = useState(0)
   const [current, setPage] = useState('')
+  const [visit, setVisit] = useState<PageVisit>()
   const [bindingSeed, setBindingSeed] = useState<GlxBindingSeed>()
   const [frameCamera, setFrameCamera] = useState<{id?: string}>()
   const [map, setMap] = useState<{ pageId: string; pages: string[]; edge?: string; routes?: boolean }>()
@@ -181,6 +190,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const pages = project?.deck.pages
   const page = pages?.find(p => p.id === current) ?? (project && entryPage(project))
   const pageId = page?.id
+  const currentPageId = useRef(pageId)
+  currentPageId.current = pageId
   const retainedNotice = useMemo(() => {
     if (!project || !page) return
     let count = 0
@@ -219,6 +230,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const dirtyCallback = useRef(onDirtyChange)
   dirtyCallback.current = onDirtyChange
   const report = useCallback((error: unknown) => setError(explain(error)), [])
+  const navigationIssue = useRef<{ message: string } | undefined>(undefined)
+  const reportNavigation = useCallback((message: string) => {
+    navigationIssue.current = { message }
+    setError(message)
+  }, [])
   const pendingHistory = useRef(new Set<string>())
   const pendingMotion = useRef<{ hit: GlxInlineHit; changes: SourceChange[] } | undefined>(undefined)
   const receive = useCallback((snapshot: DocumentSnapshot, operationId?: string) => {
@@ -406,7 +422,35 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   // Restore the matching overlay, without replaying any authored interaction.
   const heldScene = useCallback((id: string) => !preview && paused?.pageId === id ? paused.stateId : undefined,
     [preview, paused])
-  const onPage = useCallback((id: string) => {
+  useEffect(() => () => visit?.finish?.(false), [visit])
+  const onPage = useCallback((id: string, turn?: PageTurn) => {
+    const from = currentPageId.current
+    const pages = latest.current?.project.deck.pages
+    const target = pages?.find(p => p.id === id)
+    const source = turn?.relative && pages?.find(p => p.id === from)
+    const relative = source?.view && target?.view && sessionKey(source) === sessionKey(target) &&
+      target.view.index - source.view.index === turn?.relative ? turn.relative : undefined
+    const issue = navigationIssue.current
+    let done = turn?.finish
+    const finish = (ok:boolean) => {
+      if (ok && issue && navigationIssue.current === issue) {
+        navigationIssue.current = undefined
+        setError(error => error === issue.message ? '' : error)
+      }
+      const callback = done
+      done = undefined
+      callback?.(ok)
+    }
+    if (!target?.view) finish(true)
+    setVisit({ id, from, follow: turn?.follow, relative, finish })
+    // The original editor temporarily owns the live canvas frame. An
+    // in-document turn moves that ownership too, without moving the DOM.
+    if (target?.view && turn?.follow) setFocus(open => {
+      if (!open?.liveHost || open.blockId || open.ownerPageId !== from || open.path !== target.path) return open
+      const owner = pages?.find(p => p.id === from)
+      if (!owner || sessionKey(owner) !== sessionKey(target)) return open
+      return { ...open, ownerPageId:id, size:{ width:target.width, height:target.height } }
+    })
     setOpenTrigger(undefined); setFrameCamera(undefined); setMap(undefined)
     setBehaviorMode(undefined); setPicked(undefined); setPage(id); setSelectedPages([]); select([]); scene(heldScene(id)); camera(undefined)
   }, [scene, heldScene])
@@ -506,6 +550,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   useEffect(() => {
     if (active && !suspended && pageId) workbenchSelection.glxFocusChanged()
   }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, selectedPages, focus, picked])
+  const trial = useGlxTrial({ root, paused: !!paused && paused.pageId === pageId, active: active && !suspended && preview, revision: snapshot?.revision,
+    project, pageId, stateId, cameraId, onPage, camera, scene, report:reportNavigation, setPreviewRun })
+  const turnPage = useCallback((id: string, relative?: 1 | -1) => {
+    if (trial.canVisit(id)) onPage(id, { relative })
+  }, [onPage, trial.canVisit])
   useEffect(() => {
     if (!active || suspended) return
     function keydown(event: KeyboardEvent) {
@@ -528,16 +577,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         if (root.current.querySelector('.glx-presenter') ||
           event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return
         const next = pages[pages.indexOf(page) + (event.key === 'ArrowRight' ? 1 : -1)]
-        if (next) onPage(next.id)
+        if (next) turnPage(next.id, event.key === 'ArrowRight' ? 1 : -1)
       }
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [active, suspended, dialog, search, preview, map, history, drain, focus, imageBlock, pages, page, onPage, pauseRun, report])
-  const trial = useGlxTrial({ root, paused: !!paused && paused.pageId === pageId, active: active && !suspended && preview, revision: snapshot?.revision,
-    project, pageId, stateId, cameraId, onPage, camera, scene, report, setPreviewRun })
+  }, [active, suspended, dialog, search, preview, map, history, drain, focus, imageBlock, pages, page, turnPage, pauseRun, report])
 
-  const presenter = useGlxPresenter({ project, root, preview, paused: !!paused, runKey: previewRun, pageId, cameraId, stateId, onPage, camera, scene,
+  const presenter = useGlxPresenter({ project, root, preview, paused: !!paused, runKey: previewRun, pageId, cameraId, stateId, onPage, onTurn: turnPage, camera, scene,
     onRoute: setRouteId, onStop: setStopIndex, report, begin: run => afterInputs(() => {
       if (map) setReturnMap({ ...map, routes: true })
       setMap(undefined); setPaused(undefined); setFrameCamera(undefined); setPicked(undefined); setPreview(true)
@@ -545,6 +592,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }) })
 
   const officePoint = useOfficeReadingPoint(selected, pageId, stateId, cameraId, snapshot?.revision)
+  const sessions = usePageSessions(pages, page, keepPage, presenter.pages, snapshot?.epoch, previewRun)
   const sharedSource = useGlxSharedSource(project)
   const commitSource = async (path: string, source: string, expectedRevision: number, placement: GlxSourcePlacement) => {
     const edit = await sharedSource.choose(placement, path)
@@ -626,6 +674,29 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     </div> : <div className="glx-loading" role="status">正在打开工程…</div>
   const scope = scopeOf(snapshot)
   const index = pages.indexOf(page)
+  function sharedPage(item: ProjectData['deck']['pages'][number], visible: boolean): SharedPage | undefined {
+    if (!item.view) return
+    return {
+      view: item.view, visit: visible ? visit : undefined,
+      changed(index, relative) {
+        if (!visible || currentPageId.current !== item.id) return
+        const target = pageFromView(pages!, item, index, preview ? relative : undefined)
+        if (target && target.id !== item.id) {
+          const arrived = target.view?.index === index && sessionKey(target) === sessionKey(item)
+          if (!trial.follow(target.id, arrived)) onPage(item.id)
+        } else updateInnerView(n => n + 1)
+      },
+      refused(index) {
+        if (!visible || currentPageId.current !== item.id) return
+        const actual = index === undefined ? undefined : pageFromView(pages!, item, index)
+        const previous = pages!.find(p => p.id === visit?.from)
+        const other = previous && sessionKey(previous) !== sessionKey(item)
+        const fallback = other ? previous : actual ?? previous ?? pages!.find(p => sessionKey(p) === sessionKey(item) && p.view?.index === 0)
+        if (fallback && fallback.id !== item.id) onPage(fallback.id, { follow: !other })
+        reportNavigation('网页未进入“' + item.title + '”。请先在试运行中完成原网页要求的操作，再选择此页。')
+      },
+    }
+  }
   const localBlocks = blocksForPage(project, pageId)
   const ids = selected.filter(id => localBlocks.some(b => b.id === id && visibleInScene(b)))
   const writeSources = async (changes: SourceChange[], baseRevision: number, operations?: ProjectEditInput['operations']) => {
@@ -762,6 +833,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     setFrameCamera(undefined)
     if (!pausedPage || fresh) trial.reset()
     if (fresh) {
+      setVisit(undefined)
       scene(undefined)
       camera(undefined)
       setPreviewRun(run => run + 1)
@@ -916,10 +988,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         {!map && <button title="原件与镜头" aria-pressed={inspector} onClick={() => inspector ? afterInputs(() => setInspector(false)) : setInspector(true)}><PanelRight /></button>}
       </> : <>
         {presenter.remote}
-        {presenter.controls ?? <><button disabled={!previous} onClick={() => onPage(previous.id)}><ArrowLeft />上一页</button>
+        {presenter.controls ?? <><button disabled={!previous} onClick={() => turnPage(previous.id,-1)}><ArrowLeft />上一页</button>
         <span className="glx-count">{index + 1} / {pages.length}　{page.title}</span>
-        <button disabled={!next} onClick={() => onPage(next.id)}>下一页<ArrowRight /></button>
-        {page.nextPageId && <button onClick={() => onPage(page.nextPageId!)}>固定跳转</button>}</>}
+        <button disabled={!next} onClick={() => turnPage(next.id,1)}>下一页<ArrowRight /></button>
+        {page.nextPageId && <button onClick={() => turnPage(page.nextPageId!)}>固定跳转</button>}</>}
         <span className="glx-spacer" />
         {trial.feedback && <span className="glx-trial-feedback" role="status" title={trial.feedback}>{trial.feedback}</span>}
         {!presenter.controls && <button onClick={() => startRun(true)}><Play />重新运行</button>}
@@ -970,9 +1042,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       </div>}
       <div className="glx-sheet">
         <GlxMediaShelf key={JSON.stringify([scope.epoch, previewRun])} project={project}>
-        {pages.filter(item => item.id === pageId || item.id === keepPage?.id || presenter.pages.includes(item.id)).map(item => {
+        {sessions.map(item => {
           const visible = item.id === pageId
-          return <div key={item.id} className="glx-page-session" hidden={!visible}>
+          return <div key={sessionKey(item)} className="glx-page-session" hidden={!visible}>
             <GlxSurface {...viewProps} {...(visible ? surfaceInput : {})} pageId={item.id} preview={visible && preview}
               routeId={routeId} onCamera={camera} onContextInsert={setInsertPoint}
               onContextEdit={item => { viewProps.onSelect([]); inline.selectObject(item, !!item.hit.text) }}
@@ -984,7 +1056,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
                 ? <GlxMediaSlot {...scope} path={path} pageId={item.id} blockId={blockId} project={project}
                     media={snapshot.model.resources.glx?.media[path]} owner={visible}
                     playing={visible && preview && shown && active && !suspended} onError={setError} />
-                : <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project} savingInline={savingInline}
+                : <Original key={JSON.stringify([scope.epoch, previewRun, blockId ? item.id : sessionKey(item), blockId, path])}
+                  {...scope} project={project} savingInline={savingInline} shared={!blockId ? sharedPage(item, visible) : undefined}
                   stateId={visible ? stateId : paused?.stateId}
                   pageId={item.id} path={path} blockId={blockId} active={active && !suspended && (visible || !!(focus?.liveHost && focus.ownerPageId === item.id))}
                   livePage={shown && (visible && preview || paused?.pageId === item.id) || presenter.isLive(item.id, blockId)}
@@ -1005,7 +1078,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
             cells: publicReadings(project, host.path).flatMap(({ label, sheet, occurrence, cells }) =>
               cells.map(target => ({ target, sheet, occurrence, label: label + ' · ' + sheet + '!' + target }))) }}
           mode={behaviorMode} source={original} hit={hit?.hit} pages={pages} pageId={pageId} outlets={host.outlets} disabled={blocked}
-          sharedCount={[...pages, ...project.canvas.blocks].filter(p => p.path === host.path).length}
+          sharedCount={directPlacementCount(project, host.path)}
           onSource={editBehavior} onOutlet={connect} onCode={() => onOpen(host.path, undefined, placementId ?? null)} /></div>}
         {!preview && !focus && !imageBlock && !blocked && !hit && 'frame' in host && !host.locked && canClickPlacement(host.path) &&
           behaviorMode && <div className="glx-behavior-host">
@@ -1118,6 +1191,12 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           return afterInputs(() => {
             const source = project.files[path]
             if (typeof source !== 'string' || latest.current?.project.files[path] !== source) return setError('原稿已更新，请重新检索。')
+            const owner = pages.find(p => p.id === targetPage && p.path === path)
+            if (owner?.view && (!('heading' in innerPage || 'panel' in innerPage || 'disclosure' in innerPage)
+              || 'reveal' in innerPage && innerPage.reveal)) {
+              const target = pageFromView(pages, owner, innerPage.index)
+              if (target) return locate(target.id)
+            }
             locate(targetPage)
             locateRequestedPage(root.current, targetPage, path, source, innerPage, setError, () => updateInnerView(n => n + 1))
           })

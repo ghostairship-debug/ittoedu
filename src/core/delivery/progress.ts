@@ -75,8 +75,7 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
       ${variables ? ',variables:[...variables.values]' : ''}
       ${states ? ',steps:pages.map(p => [p.dataset.page,p.dataset.state])' : ''}
       ${exercises ? ',answers:captureQuestions()' : ''}})
-    function resume(data) {
-      if (!pageFor(data.pageId)) return tell('保存的页面已移除。可以清除旧进度。')
+    function restorePosition(data) {
       ${states ? `for (const [id,step] of data.steps ?? []) {
         const page = pageFor(id)
         if (!page) continue
@@ -91,8 +90,15 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
       journey.clear()
       ${variables ? 'if (data.variables) { variables.values.clear(); for (const [name,value] of data.variables) variables.api.setVariable(name,value) }' : ''}
       ${gated ? 'for (const id of data.visited ?? []) journey.visited.add(id)' : ''}
-      go(data.pageId,${cameras ? 'cameras.find(c => c.id === data.cameraId && c.pageId === data.pageId && !c.block?.hidden)' : 'undefined'},true${variables ? ',true' : ''})
-      tell('已恢复本机进度。')
+      ${cameras ? 'return cameras.find(c => c.id === data.cameraId && c.pageId === data.pageId && !c.block?.hidden)' : ''}
+    }
+    function resume(data) {
+      if (!pageFor(data.pageId)) return tell('保存的页面已移除。可以清除旧进度。')
+      busy(true)
+      go(data.pageId,undefined,true,() => restorePosition(data)).then(ok => {
+        busy(false)
+        tell(ok ? '已恢复本机进度。' : '未能恢复进度，请检查原网页的进入条件。')
+      })
     }
     function busy(value) { save.disabled = restore.disabled = clear.disabled = value }
     function unavailable() { tell('浏览器无法使用本机存储。仍可继续阅读。') }

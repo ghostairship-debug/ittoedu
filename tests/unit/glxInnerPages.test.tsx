@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
@@ -24,13 +25,26 @@ function open(source: string) {
   const path = 'index.html'
   const project = modelToProjectData(createGlxModel({ title: '原稿', files: { [path]: Buffer.from(source) } }))
   const pageId = project.deck.pages[0].id
-  const onEdit = vi.fn<RailEdit>(async () => {}), onError = vi.fn(), onPage = vi.fn()
+  const session = new ProjectEditSession(project)
+  const onEdit = vi.fn<RailEdit>(async (operations, changes) => {
+    // Independent splitting supplies a separate file batch, asserted at the
+    // callback boundary. Shared views are ordinary project operations.
+    if (!changes) session.edit({ operationId: 'edit-' + session.revision, expectedRevision: session.revision, operations })
+  })
+  const onError = vi.fn(), onPage = vi.fn()
+  function Rail() {
+    const [current, select] = useState(pageId)
+    const [snapshot, update] = useState(project)
+    return <GlxPageRail project={snapshot} pageId={current} onError={onError} onAdd={async () => {}}
+      onPage={id => { onPage(id); select(id) }}
+      onEdit={async (...args) => { await onEdit(...args); update(session.snapshot()) }}
+      onInnerPage={target => locateInnerPage(container, source, target, onError)} />
+  }
   const { container } = render(<div className="glx-workspace">
     <div className="glx-page-session"><div className="glx-surface-page" data-page-id={pageId} data-source-path={path}><div className="glx-surface-original">
       <GlxLiveFrame {...{ path, pageId, project, source, onError }} url="about:blank" revision={0} active playing={false} />
     </div></div></div>
-    <GlxPageRail {...{ project, pageId, onEdit, onError, onPage }} onAdd={async () => {}}
-      onInnerPage={target => locateInnerPage(container, source, target, onError)} />
+    <Rail />
   </div>)
   const frame = container.querySelector('iframe')!
   fireEvent.load(frame)
@@ -46,10 +60,20 @@ function open(source: string) {
     if (data?.type !== 'glx.edit.page.current') sent(data)
     window.dispatchEvent(new window.MessageEvent('message', { data, source: window.parent, ports: options?.transfer as MessagePort[] }))
   })
-  return { window, sent, onEdit, onError, onPage, container, pageId, frame, project }
+  async function expand(count: number) {
+    fireEvent.click(screen.getByTitle('页面选项'))
+    fireEvent.click(screen.getByText('展开为 ' + count + ' 个页面'))
+    await waitFor(() => expect(container.querySelectorAll('.glx-rail-page')).toHaveLength(count))
+    expect(session.snapshot().files[path]).toBe(source)
+    expect(onEdit).toHaveBeenCalledOnce()
+    expect(screen.queryByTitle('本页内容')).toBeNull()
+    expect(screen.queryByText('管理内页')).toBeNull()
+    onEdit.mockClear()
+  }
+  return { window, sent, onEdit, onError, onPage, container, pageId, frame, project, session, expand }
 }
 
-it('uses the private menu and rendered list without advancing an answer or exposing a reader setter', () => {
+it('uses the private menu and rendered list without advancing an answer or exposing a reader setter', async () => {
   const source = `<main></main><nav></nav><script>(() => {
     let pos=0; const hints=['甲','乙','丙'], tabs=['首幕','末幕'], shared=[{ x:'共用内容' }], cards=[{ name:'纸飞机' }]
     const panels=[() => shared.map(v => v.x).join(''),
@@ -73,20 +97,26 @@ it('uses the private menu and rendered list without advancing an answer or expos
   expect(fields.find(f => f.value === '共用内容')?.innerPage).toBeUndefined()
   const field = fields.find(f => f.value === '纸飞机')!
   expect(field.innerPage).toEqual({ index:1 })
-  const { window, onEdit, onError, container, pageId } = open(source)
+  const { window, onEdit, onError, container, pageId, session, expand } = open(source)
   try {
     expect(window.move).toBeUndefined()
     locateRequestedPage(container, pageId, 'index.html', source, field.innerPage!, onError)
     expect(window.document.querySelector('main')?.textContent).toBe('共用内容纸飞机')
-    fireEvent.click(screen.getByTitle('页面选项'))
-    for (const title of ['复制内页', '删除内页']) {
-      const buttons = screen.getAllByTitle(title)
-      expect(buttons).toHaveLength(2)
-      for (const button of buttons) expect(button).toBeEnabled()
+    expect(onEdit).not.toHaveBeenCalled()
+    await expand(2)
+    for (const page of ['首幕', '末幕']) {
+      fireEvent.click(screen.getByTitle(page))
+      expect(screen.getByTitle(page)).toHaveAttribute('aria-current', 'page')
+      expect(screen.getByTitle('复制页面')).toBeEnabled()
+      expect(screen.getByTitle('删除页面')).toBeEnabled()
     }
     expect(onEdit).not.toHaveBeenCalled()
-    fireEvent.click(screen.getAllByTitle('复制内页')[1])
-    const after = onEdit.mock.calls[0][1]![0].after
+    fireEvent.click(screen.getByTitle('复制页面'))
+    await waitFor(() => expect(screen.getByTitle('末幕 副本')).toHaveAttribute('aria-current', 'page'))
+    expect(onEdit).toHaveBeenCalledOnce()
+    const result = session.snapshot()
+    expect(Object.keys(result.files)).toEqual(['index.html'])
+    const after = result.files['index.html'] as string
     expect(inspectProgramRoutes(after)?.pages.map(page => page.title)).toEqual(['首幕','末幕','末幕 副本'])
     expect(onError).not.toHaveBeenCalled()
   } finally { window.close() }
@@ -101,7 +131,7 @@ it('uses source positions for the matching section, including named regions and 
     expect(fields.map(f => f.innerPage)).toMatchObject([{ heading: { title: '甲组' } }, { heading: { title: '乙组' } }])
     locateRequestedPage(container, pageId, 'index.html', source, fields[1].innerPage!, onError)
     expect(scroll).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByTitle('页面选项'))
+    fireEvent.click(screen.getByTitle('本页内容'))
     fireEvent.click(screen.getByText('定位 · 乙组'))
     expect(scroll).toHaveBeenCalledTimes(2)
     expect(sent).toHaveBeenCalledTimes(2)
@@ -180,6 +210,7 @@ it('follows the mounted tab state and scrolls its current rows without answering
   try {
     const answer = window.document.querySelector<HTMLInputElement>('#answer')!
     answer.value = '保留'
+    fireEvent.click(await screen.findByTitle('本页内容'))
     const next = await screen.findByTitle('打开原页签 · 夜晚')
     expect(screen.getByTitle('打开原页签 · 白天')).toHaveAttribute('aria-current', 'page')
     fireEvent.click(next)
@@ -227,6 +258,7 @@ it('keeps shared state and verifies the resulting visible slide, including a sil
   try {
     const input = window.document.querySelector('input')!
     input.value = '原有进度'
+    fireEvent.click(screen.getByTitle('本页内容'))
     fireEvent.click(screen.getByTitle('按原程序翻页 · 中途'))
     expect(window.document.querySelector('section:not([hidden]) h2')!.textContent).toBe('中途')
     fireEvent.click(screen.getByTitle('按原程序翻页 · 结尾'))
@@ -268,8 +300,9 @@ it('retains a common masthead and theme on printed chapters, keeping interdepend
 
 it('locates an interactive slide directly and moves it in its original program with one source edit', async () => {
   const source = readFileSync('tests/fixtures/glx-v2/film/independent.html', 'utf8')
-  const { window, sent, onEdit, onError, onPage } = open(source)
+  const { window, sent, onEdit, onError, onPage, expand, session } = open(source)
   try {
+    fireEvent.click(screen.getByTitle('本页内容'))
     fireEvent.click(screen.getByTitle('按原程序翻页 · 下季亲子占多少？报个整数试试'))
     expect(window.document.querySelector('section.on')?.id).toBe('lab')
     expect(onPage).not.toHaveBeenCalled()
@@ -279,10 +312,15 @@ it('locates an interactive slide directly and moves it in its original program w
     input.dispatchEvent(new window.Event('input'))
     fireEvent.click(screen.getByTitle('按原程序翻页 · 空椅子坐满了吗？'))
     expect(input.value).toBe('40')
-    fireEvent.click(screen.getByTitle('前移内页 · 下季亲子占多少？报个整数试试'))
+    await expand(22)
+    const lab = session.snapshot().deck.pages[16]
+    fireEvent.click(screen.getByTitle('下季亲子占多少？报个整数试试'))
+    expect(onPage).toHaveBeenCalledExactlyOnceWith(lab.id)
+    fireEvent.click(screen.getByTitle('上移页面'))
     await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
-    expect(onEdit).toHaveBeenCalledWith([], [{ path: 'index.html', before: source, after: expect.any(String) }])
-    const next = onEdit.mock.calls[0][1]![0].after
+    expect(onEdit).toHaveBeenCalledWith([{ op: 'page.move', pageId: lab.id, index: 15 }])
+    expect(session.snapshot().deck.pages[15]).toMatchObject({ id: lab.id, view: { index: 15 } })
+    const next = session.snapshot().files['index.html'] as string
     expect(next.indexOf('id="lab"')).toBeLessThan(next.indexOf('两群各半时，试算结果支持选 A'))
     const reopened = new JSDOM(next, { runScripts: 'dangerously' })
     try {
@@ -298,13 +336,20 @@ it('locates an interactive slide directly and moves it in its original program w
 
 it('uses a generated slide’s own renderer once and keeps its indexed event wiring when reordered', async () => {
   const source = readFileSync('tests/fixtures/glx-v2/film/internal.html', 'utf8')
-  const { window, sent, onEdit, onError } = open(source)
+  const { window, sent, onEdit, onError, onPage, expand, session } = open(source)
   try {
+    fireEvent.click(screen.getByTitle('本页内容'))
     fireEvent.click(screen.getByTitle('按原程序翻页 · 现场试算'))
     expect(window.document.querySelector('section:not([hidden]) #p')).not.toBeNull()
-    fireEvent.click(screen.getByTitle('前移内页 · 现场试算'))
+    await expand(22)
+    const lab = session.snapshot().deck.pages[16]
+    fireEvent.click(screen.getByTitle('现场试算'))
+    expect(onPage).toHaveBeenCalledExactlyOnceWith(lab.id)
+    fireEvent.click(screen.getByTitle('上移页面'))
     await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
-    const reopened = new JSDOM(onEdit.mock.calls[0][1]![0].after, { runScripts: 'dangerously' })
+    expect(onEdit).toHaveBeenCalledWith([{ op: 'page.move', pageId: lab.id, index: 15 }])
+    expect(session.snapshot().deck.pages[15]).toMatchObject({ id: lab.id, view: { index: 15 } })
+    const reopened = new JSDOM(session.snapshot().files['index.html'] as string, { runScripts: 'dangerously' })
     try {
       reopened.window.eval('show(15)')
       const input = reopened.window.document.querySelector<HTMLInputElement>('section:not([hidden]) #p')!
@@ -329,6 +374,7 @@ it('respects a refused turn without retrying it or using a page button to bypass
     }
     function advance(){ move(cursor+1) }</script>`)
   try {
+    fireEvent.click(screen.getByTitle('本页内容'))
     fireEvent.click(screen.getByTitle('按原程序翻页 · 出口'))
     await waitFor(() => expect(onError).toHaveBeenCalledOnce())
     expect(window.document.querySelector('main')?.textContent).toBe('入口')
@@ -353,8 +399,10 @@ it('projects Reveal leaf slides and requires the deck to resolve the same live e
       isReady: () => true, getSlidesElement: () => root, getCurrentSlide: () => current,
       getIndices: () => ({ h: 1, v: 1 }), getSlide, slide,
     })
+    fireEvent.click(screen.getByTitle('本页内容'))
     expect(screen.queryByText(/附录/)).toBeNull()
-    const button = screen.getByRole('button', { name: '3 · 下篇' })
+    expect(screen.getAllByTitle(/^按原程序翻页 · /)).toHaveLength(3)
+    const button = screen.getByTitle('按原程序翻页 · 下篇')
     fireEvent.click(button)
     await waitFor(() => expect(onError).toHaveBeenCalledOnce())
     expect(slide).not.toHaveBeenCalled()
@@ -443,6 +491,7 @@ it('scrolls to the original heading without invoking links, guessing a missing d
     const node = window.document.getElementById('walk')!
     const scroll = node.scrollIntoView = vi.fn()
     const click = vi.spyOn(node.querySelector('a')!, 'click')
+    fireEvent.click(screen.getByTitle('本页内容'))
     const button = screen.getByTitle('滚动至 · 散步 & 野餐')
     fireEvent.click(button)
     expect(scroll).toHaveBeenCalledTimes(1)

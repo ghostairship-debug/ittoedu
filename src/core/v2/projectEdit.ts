@@ -2,47 +2,21 @@ import { isDeepStrictEqual } from 'node:util'
 import { posix } from 'node:path'
 import { z } from 'zod'
 import {
-  binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id, pageChapters, pageRequirements,
+  binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id, pageRequirements,
   isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, retainPageRequirements, route, sourcePath, state, visualFrame, type ProjectData,
 } from './guolingProject'
 import { followAnchors, redirectPlacement } from './placementCopies'
-import { chapterMembers } from './chapterOperations'
+import { chapterRuns, regroupBackgrounds } from './chapterOperations'
 import { commonGroups, copiedGroups, groupPath, moveGroups, setGroupPath } from './placementGroups'
 import { assertSourcePath, pathKey } from './projectPaths'
 import { copyHtmlSource, extractHtmlSource } from './htmlLocation'
+import { updateSharedPageSources } from './sharedPageEdit'
+import { rebindSharedPages } from './sharedPageRebind'
 
 const object = z.strictObject
 const index = z.int().nonnegative()
 const size = z.number().positive()
 type Page = z.output<typeof page>
-type Deck = ProjectData['deck']
-
-function chapterRuns(toc: Deck['toc'], depth = 1): { depth: number; pageIds: string[] }[] {
-  return toc.flatMap(node => [
-    ...(node.chapter ? [{ depth, pageIds: chapterMembers(node) }] : []),
-    ...(node.children ? chapterRuns(node.children, depth + 1) : []),
-  ])
-}
-
-// A page inserted into a chapter inherits that chapter. Splitting a chapter
-// keeps its defaults on both surviving runs, and a rename keeps its members.
-function regroupBackgrounds(before: Deck, deck: Deck) {
-  if (!deck.sections?.length) return
-  const previous = new Map(before.pages.map(p => [p.id, pageChapters(p)]))
-  const current = new Map(deck.pages.map(p => [p.id, pageChapters(p)]))
-  const sections = deck.sections
-  const next = chapterRuns(deck.toc).flatMap(run => {
-    const { depth, pageIds } = run
-    const path = current.get(pageIds[0])!.slice(0, depth)
-    const retained = pageIds.filter(id => isDeepStrictEqual(previous.get(id)?.slice(0, depth), path))
-    const match = sections.find(s => s.depth === depth && (retained.length
-      ? retained.some(id => s.pageIds.includes(id))
-      : s.pageIds.every(id => pageIds.includes(id))))
-    return match ? [{ ...run, background: match.background }] : []
-  })
-  if (next.length) deck.sections = next
-  else delete deck.sections
-}
 type Block = ProjectData['canvas']['blocks'][number]
 const chapterPath = z.array(id).describe('Full chapter path, [] to ungroup.')
 const pagePatch = page.omit({ id: true, path: true, outlets: true }).extend({
@@ -60,7 +34,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('page.add'), page, index: index.optional() }),
   object({ op: z.literal('page.move'), pageId: id, index, chapterPath: chapterPath.optional() }),
   object({ op: z.literal('page.duplicate'), pageId: id, newPageId: id, path: sourcePath }),
-  object({ op: z.literal('page.remove'), pageId: id }),
+  object({ op: z.literal('page.remove'), pageId: id, redirect: z.record(z.string(), id).optional() }),
   object({ op: z.literal('page.update'), pageId: id, patch: pagePatch, showToc: z.boolean().optional(),
     mix: deckSchema.shape.mix.nullable(),
     variables: deckSchema.shape.variables.nullable(),
@@ -412,7 +386,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     }
     case 'page.duplicate': {
       const original = find(pages, op.pageId)
-      copyFile(original.path, op.path)
+      if (!original.view) copyFile(original.path, op.path)
       const localId = (key: string) => copiedPageItemId(op.newPageId, key)
       const redirectLocal = (owner: Pick<Block, 'outlets' | 'onClick'>) => {
         const links = [...(owner.outlets ?? []), ...(owner.onClick ? [owner.onClick] : [])]
@@ -422,7 +396,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
           if (link.stateId) link.stateId = localId(link.stateId)
         }
       }
-      const twin = { ...structuredClone(original), id: op.newPageId, path: op.path }
+      const twin = { ...structuredClone(original), id: op.newPageId, path: original.view ? original.path : op.path }
       delete twin.flowPosition
       if (twin.thumbnail?.kind === 'state') twin.thumbnail.id = localId(twin.thumbnail.id)
       redirectLocal(twin)
@@ -767,7 +741,7 @@ function targets(data: ProjectData, request: Request) {
       case 'page.add': return [order, file(op.page.path), chapters(op.page)]
       case 'page.move': {
         const p = byId(pages, op.pageId)
-        return [order, p, chapters(op, p)]
+        return [order, p, chapters(op, p), p?.view && source(p)]
       }
       case 'page.update': {
         const p = byId(pages, op.pageId)
@@ -915,6 +889,8 @@ export function prepareProjectEdit(current: ProjectData, revision: number, reque
   extract(draft, fileMutations, create)
   const changes: LayoutChanges = { blockIds: new Set(), pageIds: new Set(), removedInitials: new Set() }
   applyOperations(draft, operations, changes, copy)
+  updateSharedPageSources(current, draft, operations)
+  if (fileMutations.length) rebindSharedPages(current, draft)
   // A shell file outside the deck remains a valid legacy entry. Only pin an
   // implicit placement when a reorder or insertion would switch its meaning.
   const entry = pathKey(draft.manifest.entry)
@@ -972,6 +948,7 @@ export class ProjectEditSession {
     if (expectedRevision !== this.version || checked.manifest.projectId !== this.current.manifest.projectId) {
       throw new Error('project-commit-conflict')
     }
+    if (rebindSharedPages(this.current, checked)) parseProject(checked)
     return isDeepStrictEqual(checked, this.current) ? this.version : this.accept(checked)
   }
 

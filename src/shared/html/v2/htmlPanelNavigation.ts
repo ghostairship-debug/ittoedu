@@ -9,11 +9,9 @@ export interface HtmlPanel {
   owner?: string
 }
 
-/** Serialized into the editor frame. Read the actual mounted view on demand,
- * including compiled or deferred markup. Nothing here changes the author DOM. */
-export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu: MenuRoute[] = [],
-  activate: (node: HTMLElement) => void = node => node.click()) {
-  const { visible, confirmed, turn } = turns
+/** Shared by the author outline and the compact tab-only player. */
+export function htmlTabNavigation(doc:Document, turns:ReturnType<typeof panelTurns>) {
+  const { visible, confirmed } = turns
   const label = (node: Element) => (node.getAttribute('aria-label')?.trim()
     || Array.from(node.childNodes, child => child.textContent).join(' ')).trim().replace(/\s+/g, ' ').slice(0, 100)
   const selected = (node: Element) => node.matches('[aria-selected=true],[aria-current]:not([aria-current=false])')
@@ -31,6 +29,54 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
         tab.matches('button[data-go],button[data-step],button[data-page]')
       || Array.from(tab.classList).some(name => /(?:^|[-_])tab$/i.test(name))
   }
+  function entries() {
+    const rows: {node:HTMLElement;panel:HtmlPanel}[] = []
+    const scope = Array.from(doc.querySelectorAll('dialog[open],[role=dialog][aria-modal=true]')).find(visible) ?? doc
+    // An active answer, step or playback control isn't a tab. Require tab
+    // semantics, one current item, and no form submission or external links.
+    for (const group of scope.querySelectorAll('[role=tablist],nav,[role=navigation]')) {
+      if (!visible(group)) continue
+      const tabs = Array.from(group.querySelectorAll<HTMLElement>('[role=tab],button'))
+        .filter(node => node.closest('[role=tablist],nav,[role=navigation]') === group && visible(node))
+      if (tabs.filter(selected).length !== 1 || !tabs.every(tab => tabControl(group, tab))) continue
+      if (tabs.length === 1 && !group.matches('[role=tablist]') && !tabs[0].matches('[role=tab]') &&
+        !Array.from(tabs[0].classList).some(name => /(?:^|[-_])tab$/i.test(name))) continue
+      for (const node of tabs) rows.push({ node, panel: {
+        kind: 'tab', title: label(node), active: selected(node), disabled: node.matches(':disabled,[aria-disabled=true]'),
+      } })
+    }
+    return { rows, scope }
+  }
+  function read() { return entries().rows.map(row=>row.panel) }
+  async function locate(index:number,panel:HtmlPanel,activate:(node:HTMLElement)=>void = node=>node.click()) {
+    const match = () => {
+      const row = entries().rows[index]
+      return row?.panel.title === panel.title ? row : undefined
+    }
+    const row = match()
+    if (!row) return false
+    if (row.panel.active) return true
+    if (row.panel.disabled) return false
+    // Only an explicit user request to open this particular tab gets here.
+    // Let the original program own the turn and check its rendered selection.
+    activate(row.node)
+    return confirmed(() => {
+      const after = match()
+      if (!after?.panel.active) return false
+      const id = after.node.getAttribute('aria-controls')
+      const target = id && doc.getElementById(id)
+      return !id || !!target && visible(target)
+    })
+  }
+  return { label, selected, entries, read, locate }
+}
+
+/** Serialized into the editor frame. Read the actual mounted view on demand,
+ * including compiled or deferred markup. Nothing here changes the author DOM. */
+export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu: MenuRoute[] = [],
+  activate: (node: HTMLElement) => void = node => node.click(), tabs = htmlTabNavigation(doc,turns)) {
+  const { visible, confirmed, turn } = turns
+  const { label, selected } = tabs
   const heading = 'h1,h2,h3,h4,h5,h6,[role=heading]'
   type Entry = { node: HTMLElement; panel: HtmlPanel; original?: HTMLElement; views?:string[]; marker?:string }
 
@@ -149,23 +195,8 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
     return rows
   }
 
-  function entries(tabsOnly = false): Entry[] {
-    const rows: Entry[] = []
-    const scope = Array.from(doc.querySelectorAll('dialog[open],[role=dialog][aria-modal=true]')).find(visible) ?? doc
-    // An active answer, step or playback control isn't a tab. Require tab
-    // semantics, one current item, and no form submission or external links.
-    for (const group of scope.querySelectorAll('[role=tablist],nav,[role=navigation]')) {
-      if (!visible(group)) continue
-      const tabs = Array.from(group.querySelectorAll<HTMLElement>('[role=tab],button'))
-        .filter(node => node.closest('[role=tablist],nav,[role=navigation]') === group && visible(node))
-      if (tabs.filter(selected).length !== 1 || !tabs.every(tab => tabControl(group, tab))) continue
-      if (tabs.length === 1 && !group.matches('[role=tablist]') && !tabs[0].matches('[role=tab]') &&
-        !Array.from(tabs[0].classList).some(name => /(?:^|[-_])tab$/i.test(name))) continue
-      for (const node of tabs) rows.push({ node, panel: {
-        kind: 'tab', title: label(node), active: selected(node), disabled: node.matches(':disabled,[aria-disabled=true]'),
-      } })
-    }
-    if (tabsOnly) return rows
+  function entries():Entry[] {
+    const {rows,scope} = tabs.entries()
     if (!rows.length) rows.push(...menus(scope))
     if (!rows.length) {
       const deck = slides(scope)
@@ -203,8 +234,9 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
     return rows.map(row => row.panel)
   }
   async function locate(index: number, panel: HtmlPanel) {
+    if (panel.kind === 'tab') return tabs.locate(index,panel,activate)
     const match = () => {
-      const row = entries(panel.kind === 'tab')[index]
+      const row = entries()[index]
       return row && row.panel.kind === panel.kind && row.panel.title === panel.title &&
         row.panel.context === panel.context && row.panel.owner === panel.owner ? row : undefined
     }
@@ -225,22 +257,8 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
       return confirmed(()=>Array.from(parent.children).some(node=>
         views.includes(node.getAttribute('data-'+marker) ?? '') && visible(node)))
     }
-    if (panel.kind !== 'tab') {
-      row.node.scrollIntoView({ behavior: 'instant', block: panel.kind === 'segment' ? 'center' : 'start', inline: 'nearest' })
-      return true
-    }
-    if (row.panel.active) return true
-    if (row.panel.disabled) return false
-    // Only an explicit user request to open this particular tab gets here.
-    // Let the original program own the turn and check its rendered selection.
-    activate(row.node)
-    return confirmed(() => {
-      const after = match()
-      if (!after?.panel.active) return false
-      const id = after.node.getAttribute('aria-controls')
-      const target = id && doc.getElementById(id)
-      return !id || !!target && visible(target)
-    })
+    row.node.scrollIntoView({ behavior: 'instant', block: panel.kind === 'segment' ? 'center' : 'start', inline: 'nearest' })
+    return true
   }
   return { read, locate, turn, restore }
 }

@@ -157,7 +157,7 @@ export function liveField(source: string, target?: LiveTarget, options?: { nativ
   if (matches.length > 1 || sameSlot.some(row => row.before === value)) return
   const current = matches[0]
   const before = current?.before ?? value
-  const field = current ? undefined : liveLiteral(source, { tag: target.tag, selector, text: before, index })
+  const field = current ? undefined : liveLiteral(source, { tag: target.tag, selector, text: before, index, guard })
   if (!field && !current) {
     const copy = liveClone(source, target)
     if (copy) return { ...copy, value, override: false, program: { record: '程序原文', key: '文字' } }

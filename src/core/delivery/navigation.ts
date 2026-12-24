@@ -9,6 +9,7 @@ import { gestureEvidence, readerPlacements } from './placement'
 import { progressControl, readerProgress } from './progress'
 import { previewRemote, readerPresentation } from './presentation'
 import { readerPageDemo } from './pageDemo'
+import { programReader } from './programReader'
 import { mountTeacher, teacherLabels } from '../../shared/workbench/glxTeacher'
 import { mixControl } from './media'
 import { lensSource, visibleAtZoom, watchLens, webLens } from '../../shared/workbench/glxLens'
@@ -277,7 +278,8 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
   const { code, selectors, controlId } = authoredActions(project, true)
   const targets = (items: ProjectData['canvas']['states'] | ProjectData['canvas']['cameras']) =>
     JSON.stringify(items.map(({ id, pageId, sourceIds }) => ({ id, pageId, sourceIds })))
-  const next = deck.pages.find(p => p.id === pageId)?.nextPageId
+  const owner = deck.pages.find(p => p.id === pageId), next = owner?.nextPageId
+  const group = owner?.view && deck.pages.filter(p => p.view?.group === owner.view!.group)
   return `(() => {
     let inputEvent, showing
     ${canvas.cameras.some(c => c.follow) ? `
@@ -302,6 +304,7 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     }
     window.addEventListener?.('message', event => {
       if (event.source !== parent) return
+      ${group ? "if (event.data?.type === 'glx.view.owner' && owners.has(event.data.pageId)) page = event.data.pageId" : ''}
       if (event.data?.type === 'glx.pageshow') visibility(true)
       if (event.data?.type === 'glx.pagehide') visibility(false)
       ${canvas.states.length ? `if (showing && event.data?.type === 'glx.statechange')
@@ -315,7 +318,9 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     })
     ${trackLinkClick(selectors)}
     const claim = trackLinkClick(document)
-    const page = ${JSON.stringify(pageId)}, pages = ${JSON.stringify(deck.pages.map(p => p.id))}
+    ${group ? 'const owners = new Map(' + JSON.stringify(group.map(p => [p.id, p.nextPageId])) + ')' : ''}
+    let page = ${JSON.stringify(pageId)}
+    const pages = ${JSON.stringify(deck.pages.map(p => p.id))}
     const pageFor = id => pages.includes(id)
     const go = (pageId, event, site) => { if (pageFor(pageId)) send({pageId},event,site) }
     const reader = window.reader = {go, previous: () => send({step:-1}), next: () => send({step:1}),
@@ -331,7 +336,7 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
       })
     }
     ${canvas.blocks.some(b => /\.pptx$/i.test(b.path)) ? previewPpt : ''}
-    ${next ? `reader.jump = () => go(${JSON.stringify(next)})` : ''}
+    ${group ? 'reader.jump = () => go(owners.get(page))' : next ? `reader.jump = () => go(${JSON.stringify(next)})` : ''}
     ${canvas.cameras.length ? `const cameras = ${targets(canvas.cameras)}
     reader.camera = (id, event, site) => send({cameraId:${controlId('camera', 'id')}},event,site)` : ''}
     ${canvas.states.length ? `const states = ${targets(canvas.states)}
@@ -354,7 +359,12 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const { deck, canvas } = project
   const { pages } = deck
   const relative = pages.length > 1
-  const linear = deck.navigation !== 'authored'
+  const entries = pages.flatMap(page => page.view ? [{ id: page.id, ...page.view }] : [])
+  const shared = loading !== 'print' && entries.length > 0
+  // The imported application controls only its own screens. A foreign page
+  // inserted among them still needs a way in and out of that application.
+  const mixed = shared && pages.some(page => page.view?.group !== entries[0].group)
+  const linear = deck.navigation !== 'authored' || mixed
   const fixed = pages.some(page => page.nextPageId)
   const toc = usesToc(deck)
   const cameras = canvas.cameras.length > 0
@@ -390,7 +400,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const gated = loading !== 'print' && pages.some(p => p.requires)
   const variables = variableRuntime(deck, documents)
   const controls = (buttons ? '<nav>' + buttons + '</nav>' : '') +
-    (gated ? '<button id="blocked" hidden aria-live="polite" title="点击关闭" style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90vw;padding:.75em 1.2em;color:white;background:#20354a;border:0;border-radius:10px;font:16px system-ui;cursor:pointer"></button>' : '')
+    (gated || shared ? '<button id="blocked" hidden aria-live="polite" title="点击关闭" style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90vw;padding:.75em 1.2em;color:white;background:#20354a;border:0;border-radius:10px;font:16px system-ui;cursor:pointer"></button>' : '')
   const styles = (buttons ? 'nav{position:fixed;bottom:8px;right:8px;left:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;pointer-events:none}' +
     'nav>*{pointer-events:auto}nav button' + (menus ? ',summary' : '') +
     '{font:14px system-ui;cursor:pointer;border:1px solid #8391a2;border-radius:6px;padding:5px 9px;background:white;color:#132037;max-width:100%;overflow-wrap:anywhere}' +
@@ -402,16 +412,16 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const entry = pages.indexOf(entryPage(project))
   const runtime = `
     (() => {
-      const pages = [...document.querySelectorAll('[data-page]')], views = ${JSON.stringify(documents)}
+      const pages = [...document.querySelectorAll('[data-page]')]
       const __name = value => value
       const byId = id => document.getElementById(id)
       const pageFor = id => pages.find(page => page.dataset.page === id)
       let active, index, visit
       ${variables ? 'const variables = ' + variables : ''}
       const journey = (${glxJourney.toString()})(${variables ? 'variables' : ''})
+      ${gated || shared ? `const message = byId('blocked')
+      message.onclick = () => message.hidden = true` : ''}
       ${gated ? `const requirements = new Map(${JSON.stringify(pages.filter(p => p.requires).map(p => [p.id,p.requires]))})
-      const message = byId('blocked')
-      message.onclick = () => message.hidden = true
       function canVisit(id) {
         const reason = active && id !== active.dataset.page && journey.blocked(requirements.get(id),active.dataset.page)
         message.hidden = !reason
@@ -424,15 +434,22 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       let moving` : ''}
       ${sharedMedia ? globalMediaScript : ''}
       const mounted = new WeakMap(), loaded = new WeakMap()
+      function load(frame) {
+        if (!mounted.has(frame)) mounted.set(frame, mount(frame))
+        return mounted.get(frame)
+      }
+      ${shared ? `const programs = (${programReader.toString()})(pages,${JSON.stringify(entries)},load,() => active,
+        (id, arrived) => go(id, undefined, false, false, arrived ? 'arrived' : undefined))` : ''}
+      ${outlets && shared ? `const pageExits = new Map(${JSON.stringify(pages.filter(p => p.view && p.outlets?.length).map(p => [p.id,p.outlets]))})` : ''}
       // A visit owns the result, not the frame. Superseding a visit releases
       // its callers immediately, but never restarts a partially loaded program.
       function mountPage(page) {
-        for (const slot of page.querySelectorAll('template[data-frame]')) slot.replaceWith(slot.content)
+        for (const slot of page.querySelectorAll('template[data-frame]')) {
+          ${shared ? "if (slot.parentElement === page && programs.has(page.dataset.page)) continue" : ''}
+          slot.replaceWith(slot.content)
+        }
         const frames = [...page.querySelectorAll('[data-view]')]${loading === 'print' ? ".filter(frame => !frame.closest('[data-block][hidden]'))" : ''}
-        return Promise.all(frames.map(frame => {
-          if (!mounted.has(frame)) mounted.set(frame, mount(frame))
-          return mounted.get(frame)
-        })).then(results => results.every(Boolean))
+        return Promise.all(frames.map(load)).then(results => results.every(Boolean))
       }
       ${slides.length ? `const slides = ${JSON.stringify(slides)}
       const pendingSlides = new Map()
@@ -461,15 +478,16 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           if (id) notify(new CustomEvent('glx.statechange',{ detail:{id,sourceIds:states.find(s=>s.id===id)?.sourceIds} }))
         }` : ''}
       }
-      function visibility(page) {
+      function visibility(page${shared ? ', retained' : ''}) {
         ${slides.length ? 'if (pendingSlides.size) startSlides()' : ''}
-        for (const frame of page.querySelectorAll('[data-view]')) if (loaded.has(frame)) notifyFrame(frame)
+        for (const frame of page.querySelectorAll('[data-view]')) if (${shared ? 'frame !== retained && ' : ''}loaded.has(frame)) notifyFrame(frame)
       }
       ${menus ? `function closeMenus(except) {
         for (const menu of document.querySelectorAll('details[open]')) if (menu !== except) menu.open = false
       }` : ''}
       const projection = (${glxViewProjection.toString()})
       function fit() {
+        ${shared ? 'if (!active) return' : ''}
         const {x,y,w,h} = ${cameras ? `focus?.measured ?? focus?.viewport ?? (focus ? {
           x:parseFloat(focus.block.style.left), y:parseFloat(focus.block.style.top),
           w:parseFloat(focus.block.style.width), h:parseFloat(focus.block.style.height)
@@ -495,15 +513,40 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         }
         if (changed) visibility(active)` : ''}
       }
-      function go(id, camera, returning = false${progress && variables ? ', restoring = false' : ''}) {
+      function go(id, camera, returning = false${shared || progress ? ', restore' : ''}${shared ? ', turn' : ''}) {
         ${loading === 'print' ? 'return false' : ''}
-        const page = pageFor(id)
+        let page = pageFor(id)
         if (!page) throw new Error('未知页面 ' + id)
         ${gated ? 'if (!returning && !canVisit(id)) return false' : ''}
         ${present?.routes ? 'endPresentation()' : ''}
         visit?.finish(false)
-        const next = visit = {${progress && variables ? 'restoring' : ''}}
+        const next = visit = {}
         next.ready = new Promise(resolve => { next.finish = resolve })
+        ${shared ? `message.hidden = true
+        if (programs.has(id) && turn !== 'arrived' && (active || programs.origin(id) !== id)) {
+          programs.prepare(page, turn, () => visit === next).catch(() => false).then(ok => {
+            if (visit !== next) return
+            if (ok) return commit()
+            message.textContent = '原网页未能进入该页，请先完成当前步骤。 ×'
+            message.hidden = false
+            if (!active) {
+              const first = programs.origin(id)
+              if (first && first !== id) return go(first)
+              // A single copied scene can require the program's own start.
+              // Keep those controls usable without reporting arrival.
+              message.textContent = '无法直接进入所选页，请先在原网页中完成前面的步骤。 ×'
+              return commit(false)
+            }
+            next.finish(false)
+          })
+          return next.ready
+        }
+        return commit()
+        function commit(entered = true) {` : ''}
+        ${progress ? `if (restore) {
+          ${variables ? 'next.restoring = true' : ''}
+          camera = restore()
+        }` : ''}
         const pageChanged = active !== page
         ${cameras ? `if (!returning && camera === undefined)
           camera = cameras.find(c => c.pageId === id && c.initial && !c.block?.hidden)` : ''}
@@ -513,9 +556,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         ${placements ? 'if (active) player.cancelPlacementClicks(active)' : ''}
         if (active && active !== page) {
           active.hidden = true
-          visibility(active)
+          visibility(active${shared ? ', programs.frame(page)' : ''})
           ${cameras ? 'delete active.dataset.camera' : ''}
         }
+        ${shared ? 'page = programs.activate(page)' : ''}
         active = page
         ${gated ? 'if (page.dataset.state) journey.visited.add(page.dataset.state)' : ''}
         index = pages.indexOf(page)
@@ -543,9 +587,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           if (visit !== next) return
           visibility(page)
           ${progress && variables ? 'next.restoring = false' : ''}
-          next.finish(ok && visit === next)
+          next.finish(ok && visit === next${shared ? ' && entered' : ''})
         })
         return next.ready
+        ${shared ? '}' : ''}
       }
       const reader = window.reader = {go:id => go(id), ready: () => visit.ready, restart: () => location.reload(), outlet() {}}
       ${variables ? 'Object.assign(reader,variables.api)' : ''}
@@ -553,11 +598,12 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         const visit = journey.back(current(), () => true${gated ? ',item => canVisit(item.pageId)' : ''})
         if (!visit) return false
         ${states ? 'if (visit.stateId) show(states.find(s => s.id === visit.stateId))' : ''}
-        go(visit.pageId, ${cameras ? 'cameras.find(c => c.id === visit.cameraId && !c.block?.hidden)' : 'undefined'}, true)
+        ${shared ? 'const previous = active, outcome =' : ''} go(visit.pageId, ${cameras ? 'cameras.find(c => c.id === visit.cameraId && !c.block?.hidden)' : 'undefined'}, true)
+        ${shared ? 'Promise.resolve(outcome).then(ok => { if (!ok && previous === active) journey.move(visit,current()) })' : ''}
         return true
       }
-      ${relative ? `reader.previous = () => { if (index) return go(pages[index - 1].dataset.page) }
-        reader.next = () => { if (pages[index + 1]) return go(pages[index + 1].dataset.page) }` : ''}
+      ${relative ? `reader.previous = () => { if (index) return go(pages[index - 1].dataset.page${shared ? ', undefined, false, false, -1' : ''}) }
+        reader.next = () => { if (pages[index + 1]) return go(pages[index + 1].dataset.page${shared ? ', undefined, false, false, 1' : ''}) }` : ''}
       ${linear && relative ? `byId('back').onclick = reader.previous
         byId('next').onclick = reader.next` : ''}
       ${fixed ? `const destinations = ${JSON.stringify(pages.map(page => page.nextPageId && {
@@ -597,7 +643,8 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           ${scoped && states ? "state: id => reader.state(resolveId(states,frame.closest('[data-page]').dataset.page,id))," : ''}
           ${outlets ? `outlet: id => {
             if (frame.closest('[hidden]')) return
-            const target = exits.find(o => o.id === id)
+            const target = ${shared ? `(frame.parentElement?.matches('[data-page]') && programs.has(frame.parentElement.dataset.page)
+              ? pageExits.get(frame.parentElement.dataset.page) ?? [] : exits)` : 'exits'}.find(o => o.id === id)
             if (!target) return
             claim?.()
             goToTarget(target)
@@ -655,7 +702,16 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         frame.srcdoc = views[frame.dataset.view]
         return ready
       }
-      ${loading === 'print' ? `reader.prepareSheet = id => mountPage(pageFor(id))` : `
+      ${loading === 'print' ? entries.length ? `
+        const printEntries = new Map(${JSON.stringify(entries)}.map(e => [e.id,e]))
+        reader.prepareSheet = async id => {
+          const page = pageFor(id)
+          if (!await mountPage(page)) return false
+          const entry = printEntries.get(id)
+          if (!entry) return true
+          const frame = page.querySelector(':scope > iframe[data-view]')
+          return frame?.contentWindow?.[Symbol.for('guoling.pages')]?.show(entry.index,entry.key) ?? false
+        }` : `reader.prepareSheet = id => mountPage(pageFor(id))` : `
       ${present?.runtime ?? ''}
       ${demo?.script ?? ''}
       ${teacher ? `const teacher = (${mountTeacher.toString()})(document.body,${JSON.stringify(teacher)},
@@ -671,7 +727,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         })` : ''}
       ${progress ? readerProgress(project, states, cameras, !!variables) : ''}
       go(pages[${entry}].dataset.page)
-      ${loading === 'all' ? 'for (const page of pages) if (page !== active) mountPage(page)' : ''}
+      ${loading === 'all' ? `for (const page of pages) if (page !== active) {
+        ${shared ? 'if (programs.has(page.dataset.page) && !programs.frame(page)) programs.activate(page)' : ''}
+        mountPage(page)
+      }` : ''}
       addEventListener('resize', fit)
       ${buttons ? "if (window.ResizeObserver) new ResizeObserver(fit).observe(document.querySelector('nav'))" : ''}`}
     })()`

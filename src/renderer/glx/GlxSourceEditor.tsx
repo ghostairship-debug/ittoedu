@@ -8,6 +8,7 @@ import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
 import { glxPreviewSandbox, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxSourceTabs } from './GlxSourceTabs'
+import { useSharedPage } from './glxPageSessions'
 import { bindingAtPoint, chartTableField, stageReading } from './GlxBindingsHtml'
 import { GlxInlineSvgEditor, inlineGraphic } from './GlxSvgEditor'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
@@ -34,6 +35,7 @@ type SourceRange = { from: number; to: number }
 type Submission = Extract<GlxAction, { type: 'sources' | 'project' }>
 interface Props {
   path: string
+  ownerPageId?: string
   source: string
   sourceRange?: SourceRange
   revision: number
@@ -322,7 +324,7 @@ function SourceFailure({ frame, error, project, open, drafts }: {
 }
 
 const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
-  { project, source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
+  { project, source, sourceRange, revision, path, ownerPageId, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
     thumbnail, onThumbnail, active, created, absent, saving, total, navigation, submit, discard, locate, pinned, returnToPage }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
@@ -349,7 +351,10 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   const [issue, setIssue] = useState(''), [picking, setBusy] = useState(false)
   const busy = picking || saving
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const [pageIndex, setPageIndex] = useState(0)
+  const view = ownerPageId ? project?.deck.pages.find(p => p.id === ownerPageId && p.path === path)?.view : undefined
+  const managed = !!view || !!project?.deck.pages.some(p => p.view && p.path === path)
+  const [pageIndex, setPageIndex] = useState(view?.index ?? 0)
+  useLayoutEffect(() => { if (view) setPageIndex(view.index) }, [ownerPageId, view?.index])
   const previewIndex = useRef<number | null>(null)
   const composing = useRef(false)
   const request = useRef(0)
@@ -541,6 +546,23 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   // A shared original already carries its own layer and playback controller.
   // Only standalone previews need one here, after this URL has finished loading.
   const standalone = !liveHost && !!previewUrl && loadedUrl === previewUrl
+  // A live canvas keeps its current browsing context and its own controller.
+  // A separately loaded original must visit the selected view once per load.
+  const visit = useMemo(() => ownerPageId ? { id: ownerPageId } : undefined, [ownerPageId, previewUrl])
+  const arrived = useSharedPage(frame, standalone, ownerPageId ?? '', view && !liveHost ? {
+    view, visit, changed: index => setPageIndex(index),
+    refused(index) {
+      initialPick.current = undefined
+      if (index !== undefined) setPageIndex(index)
+      setIssue('原网页未切换到所选页面，已保留当前画面。')
+    },
+  } : undefined)
+  useLayoutEffect(() => {
+    if (!standalone || !arrived || !view || !initialPick.current) return
+    const point = initialPick.current
+    initialPick.current = undefined
+    if (!dirty && !playing) pick(point.x, point.y)
+  }, [standalone, arrived, view])
   useLayoutEffect(() => {
     if (standalone) frame.current?.contentWindow?.postMessage({
       type: 'glx.edit.control', playing, editable: !playing && !blocked,
@@ -817,6 +839,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
               style={{ width, height, transform: 'scale(' + scale + ')' }}
               onLoad={() => {
                 setLoadedUrl(previewUrl)
+                if (view) return
                 const point = initialPick.current
                 initialPick.current = undefined
                 if (point && !dirty && !playing) pick(point.x, point.y)
@@ -867,7 +890,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
       </div>}
       <div className="glx-source-panel">
         {!codeOpen && !selection && <small>{playing ? '当前正在运行，点击「点选编辑」可继续修改。' : dirty ? '有待应用的修改，可展开源码继续编辑。' : '点选画面中的文字、图片或公式，在这里修改。'}</small>}
-        {program && program.pages.length > 1 && <div className="glx-source-order">
+        {!managed && program && program.pages.length > 1 && <div className="glx-source-order">
           <div>{program.previewFunction ? '程序内页' : '选择调序对象'} · 共 {program.pages.length} 页</div>
           <div className="glx-source-fields">
             <select aria-label="选择程序内页" disabled={blocked} value={page} onChange={event => {
@@ -903,7 +926,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
               try { return await commit(next) }
               finally { applyingProgram.current = false }
             }} />}
-        <GlxRecordActions source={base.source} program={program} page={page} html={html} hit={hit}
+        <GlxRecordActions source={base.source} program={program} page={page} managed={managed} html={html} hit={hit}
           reading={origin && onBindings ? { label: (origin.sheet ?? origin.path) + '!' + origin.field, open: bindPickedText } : undefined}
           blocked={blocked || playing} thumbnail={thumbnail} onThumbnail={onThumbnail} commit={commit}
           issue={setIssue} onStep={index => { previewIndex.current = index; setPageIndex(index) }}

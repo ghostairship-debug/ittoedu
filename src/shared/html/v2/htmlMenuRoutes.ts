@@ -1,7 +1,9 @@
-import type { AnyNode } from 'acorn'
+import type { AnyNode, IfStatement } from 'acorn'
+import { routeSource } from '../programRouteSource'
 import { property, string, type Syntax } from '../programRouteSyntax'
 
 export type MenuRoute = { key: string; value: string; views: string[]; home?: boolean }
+const guarded = new WeakMap<MenuRoute, IfStatement>()
 
 // Reuse the route parser's lexical bindings. A repeating data attribute alone
 // can be a quiz answer or a destructive command, so require a dispatch branch
@@ -70,8 +72,44 @@ export function htmlMenuRoutes(ast: Syntax) {
     const views=values.filter((v):v is string=>!!v)
     if (views.length!==values.length) continue
     const commands=candidates.get(scope) ?? []
-    commands.push({key,value,views,...(home && {home:true})})
+    const route = {key,value,views,...(home && {home:true})}
+    if (test !== node.test) guarded.set(route, node)
+    commands.push(route)
     candidates.set(scope,commands)
   }
   return [...candidates.values()].filter(commands=>new Set(commands.flatMap(c=>c.views)).size>=2).flat()
+}
+
+// A guarded destination may disappear from the home screen while work is
+// in progress. Read the same live lock before leaving a sibling. Never call
+// the handler, getters or a guard expression to test whether it would run.
+export function instrumentMenuGuards(source: string, ast: Syntax, menu: MenuRoute[]) {
+  const write = routeSource(source, ast)
+  for (const route of menu) {
+    const node = guarded.get(route)
+    if (!node || node.test.type !== 'LogicalExpression' || ast.parent(node)?.type !== 'BlockStatement' ||
+      ast.script(node).attribute || ['globalThis','Symbol','Object'].some(name => ast.bindingAt(node, name))) continue
+    const guard = node.test.right
+    const negate = guard.type === 'UnaryExpression' && guard.operator === '!'
+    let value = negate ? guard.argument : guard
+    let read: string | undefined
+    if (value.type === 'Identifier') {
+      const id = ast.bindingAt(value, value.name)
+      const variable = id && ast.parent(id)
+      if (variable?.type !== 'VariableDeclarator' || variable.id !== id) continue
+      if (ast.enclosing(id) !== ast.enclosing(node)) read = (negate ? '!' : '!!') + value.name
+      else if (variable.init) value = variable.init
+    }
+    if (value.type === 'MemberExpression' && value.object.type === 'ThisExpression') {
+      const key = property(value.property, value.computed)
+      if (key) read = '{const d=this&&Object.getOwnPropertyDescriptor(this,' + JSON.stringify(key) +
+        ');return !d||!("value" in d)||' + (negate ? '!' : '!!') + 'd.value}'
+    }
+    if (!read) continue
+    const slot = JSON.stringify('guoling.menuGuard.' + route.key + ':' + route.value)
+    const start = ast.script(node).offset + node.end
+    const text = ';globalThis[Symbol.for(' + slot + ')]=()=>' + read + ';'
+    write.patches.push({start, end:start, text:text.replaceAll('<','\\u003c')})
+  }
+  return write.apply() ?? source
 }

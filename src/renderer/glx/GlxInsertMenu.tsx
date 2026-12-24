@@ -227,7 +227,7 @@ export function GlxInsertMenu({ project, page, disabled, onInsert, point, onMate
       {onWholePage && <button type="button" style={{ gridColumn: '1/-1' }} onClick={() => {
         menu.current?.hidePopover()
         onWholePage()
-      }}><FolderOpen />整份网页（不分页）</button>}
+      }}><FolderOpen />整份网页（保留原排版）</button>}
       {onMaterials && <button type="button" style={{ gridColumn: '1/-1' }} onClick={() => {
         menu.current?.hidePopover()
         onMaterials(anchor.current)

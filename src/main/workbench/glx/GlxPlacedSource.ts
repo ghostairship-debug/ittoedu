@@ -38,9 +38,13 @@ export function separatePlacement(project: ProjectData, path: string, blockId?: 
   const page = project.deck.pages.find(item => item.id === pageId)
   if (!page || page.path !== path) throw new Error('页底稿已改变，请重新选择。')
   const entry = entryPage(project)
-  page.path = copyView(project, path)
-  if (entry === page && project.manifest.entry === path) project.manifest.entry = page.path
-  return page.path
+  const copy = copyView(project, path)
+  for (const item of project.deck.pages) {
+    if (item !== page && !(page.view && item.view?.group === page.view.group && item.path === path)) continue
+    item.path = copy
+    if (entry === item && project.manifest.entry === path) project.manifest.entry = copy
+  }
+  return copy
 }
 
 function redirectScript(project: ProjectData, entry: string, path: string, copy: string) {
@@ -66,7 +70,7 @@ function redirectScript(project: ProjectData, entry: string, path: string, copy:
  * entry placement and the actual file written by the inline editor. */
 export function editPlacedSource(project: ProjectData, path: string, source: string, edit: GlxSourceEdit) {
   if (project.files[path] === source) return
-  const uses = sourceUsages(project, path)
+  const uses = sourceUsages(project, path, edit.pageId)
   const here = uses.find(use => use.path === edit.path && (edit.blockId
     ? use.blockId === edit.blockId && project.canvas.blocks.some(b => b.id === edit.blockId && blockOnPage(b, edit.pageId))
     : !use.blockId && use.pageId === edit.pageId))

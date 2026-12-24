@@ -206,6 +206,9 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
         source.canvas.states.some(s => s.id === id && remap.has(s.pageId)) ? newId(id) : undefined)
       if (page.background?.image) page.background.image = rename(page.background.image)
       delete page.flowPosition
+      // The receiver may already have a program called "start". Keep only
+      // the selected placements, with their original indices into this copy.
+      if (page.view) page.view.group = newId(page.view.group)
       page.id = newId(page.id)
       page.path = rename(page.path)
     }

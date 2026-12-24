@@ -326,10 +326,10 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
 
 function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
-  const { inputs, labels } = scripts(html, kind, entryHtml, 'interactive')
+  const { inputs, labels, opaque } = scripts(html, kind, entryHtml, 'interactive')
   const ast = syntax(inputs)
   const plan = analyzeRouteSyntax(ast, labels)
-  return { plan, ast, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
+  return { plan, ast, complete: !opaque.length, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
 }
 
 export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
@@ -659,8 +659,9 @@ function previewCursor(ast: Syntax, setter: string) {
 }
 
 export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string,
-  inspectMenu?:(ast:Syntax)=>void): ProgramRoutes | undefined {
+  inspectMenu?:(ast:Syntax)=>void, inspectSyntax?:(ast:Syntax, complete:boolean)=>void): ProgramRoutes | undefined {
   const source = sourcePlan(html, kind, entryHtml)
+  if (source) inspectSyntax?.(source.ast, source.complete)
   const plan = source?.plan
   if (source && !plan && !source.sections?.routes.previewFunction && html.includes('dataset')) inspectMenu?.(source.ast)
   const previewFunction = plan

@@ -6,8 +6,8 @@ import {
 import { chapterMembers, chapterOperations, usesToc, type ChapterAction } from '../../core/v2/chapterOperations'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { inspectProgramRoutes } from '../../shared/html/programRoutes'
-import { duplicatePages, movePages, removalImpact, type Page, type RailEdit } from './glxPageOperations'
-import { DeletePages, PageDetails, ProgramPages, type PageLocator } from './GlxRailActions'
+import { duplicatePages, movePages, pageRestrictions, removalImpact, type Page, type RailEdit } from './glxPageOperations'
+import { DeletePages, PageDetails, PageContents, type PageLocator } from './GlxRailActions'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
 import { PageDemoButton, PageDemoSettings } from './GlxPageDemo'
 import { TeacherSettings } from './GlxTeacher'
@@ -31,8 +31,8 @@ type View = 'strip' | 'list' | 'grid' | 'collapsed'
 type Editing = { kind: 'page' | 'section' | 'new' | 'child' | 'options'; id: string }
 type Drag = { ids: string[]; over?: string; after?: boolean }
 
-function action(Icon: LucideIcon, label: string, click: () => void, disabled = false) {
-  return <button type="button" aria-label={label} title={label} disabled={disabled} onClick={click}>
+function action(Icon: LucideIcon, label: string, click: () => void, disabled = false, reason?: string) {
+  return <button type="button" aria-label={label} title={reason || label} disabled={disabled} onClick={click}>
     <Icon size={15} aria-hidden />
   </button>
 }
@@ -76,9 +76,9 @@ export function GlxPageRail(props: Props) {
     if (deletion.project !== project || !deletion.impact.removed.some(p => p.id === page.id)) close()
   }, [page.id, deletion, project])
 
-  function choose(id: string, selected = [id]) {
+  function choose(id: string, selected = [id], direct = false) {
     close()
-    if (id !== page.id) onPage(id)
+    if (id !== page.id || direct && page.view) onPage(id)
     setIds(selected); onSelectPages?.(selected)
   }
   function select(id: string, event?: MouseEvent) {
@@ -90,7 +90,7 @@ export function GlxPageRail(props: Props) {
       choose(values.at(-1) ?? id, values.length ? values : [id])
       anchor.current = id
     } else {
-      anchor.current = id; choose(id)
+      anchor.current = id; choose(id, [id], !!event)
     }
   }
   async function run(commit: () => Promise<void>, next?: string, selected?: string[], keepOptions = false) {
@@ -119,7 +119,7 @@ export function GlxPageRail(props: Props) {
     try {
       const impact = removalImpact(project, selection)
       close()
-      if (impact.incoming.length || impact.newEntry || impact.removedCameras.length || selection.length > 1) {
+      if (impact.removed.some(p => p.view) || impact.incoming.length || impact.newEntry || impact.removedCameras.length || selection.length > 1) {
         setDeletion({ project, impact })
       } else void run(async () => {
         await onEdit([{ op: 'page.remove', pageId: selection[0] }])
@@ -247,11 +247,13 @@ export function GlxPageRail(props: Props) {
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
   const source = project.files[page.path]
-  // Strip, page options and demo settings share one parse of the current
-  // source. Changing a thumbnail or opening the menu never reparses the JS.
-  const program = useMemo(() => typeof source === 'string' && /\.html?$/i.test(page.path)
-    ? inspectProgramRoutes(source) : undefined, [page.path, source])
-  const commands = { ...props, page, ids, close, run, program }
+  // The current page and the original are separate identities. The shared
+  // view is already on the rail, so never build a second program navigator.
+  const program = useMemo(() => !page.view && typeof source === 'string' && /\.html?$/i.test(page.path)
+    ? inspectProgramRoutes(source) : undefined, [page.path, page.view, source])
+  const selection = JSON.stringify(ids)
+  const restrictions = useMemo(() => pageRestrictions(project, ids), [project, selection])
+  const commands = { ...props, page, ids, close, run, restrictions }
   const states = project.canvas.states.filter(s => s.pageId === page.id)
   const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
     <span>缩略图</span><select aria-label="缩略图代表画面" disabled={readOnly}
@@ -320,6 +322,10 @@ export function GlxPageRail(props: Props) {
         {action(ChevronLeft, '上一页', () => select(pages[index - 1].id), index === 0)}
         <span>{index + 1} / {pages.length}</span>
         {action(ChevronRight, '下一页', () => select(pages[index + 1].id), index === pages.length - 1)}
+        {!expanded && !multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
+          (!page.view || page.view.kind === 'menu' || page.view.kind === 'tab') &&
+          <PageContents key={page.id} rail={rail} source={source} program={program} page={page} readOnly={readOnly}
+            onEdit={onEdit} run={run} onInnerPage={props.onInnerPage} />}
         {!!page.demo && <PageDemoButton key={page.id} {...props} page={page} program={program} />}
       </div>
       {expanded && <label><Search size={15} /><input aria-label="搜索页面和章节" placeholder="搜索页面和章节"
@@ -339,16 +345,12 @@ export function GlxPageRail(props: Props) {
           {action(ArrowUp, '上移页面', () => move(ids, order.get(ids[0])! - 1), readOnly || ids[0] === pages[0].id)}
           {action(ArrowDown, '下移页面', () => move(ids, order.get(ids.at(-1)!)! + 2), readOnly || ids.at(-1) === pages.at(-1)!.id)}
           {action(Pencil, '重命名页面', () => rename(page.id), readOnly || multiple)}
-          {action(Copy, '复制页面', () => duplicate(ids), readOnly)}
+          {action(Copy, '复制页面', () => duplicate(ids), readOnly || !!restrictions.copy, restrictions.copy)}
           {expanded && action(Flag, '设为入口页', setEntry, readOnly || entry.id === page.id || multiple)}
-          {action(Trash2, '删除页面', () => remove(ids), readOnly || ids.length === pages.length)}
+          {action(Trash2, '删除页面', () => remove(ids), readOnly || !!restrictions.remove || ids.length === pages.length, restrictions.remove)}
         </div>
         {expanded && settings}
       </div>
-      {!multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
-        <ProgramPages key={page.id} strip rail={rail} source={source} program={program} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
-          copies={[...pages, ...project.canvas.blocks].filter(item => item.path === page.path).length}
-          onInnerPage={props.onInnerPage && (target => { switchView('strip'); props.onInnerPage?.(target) })} />}
     </>}
     {chapterMenu}
     {editing?.kind === 'page' && <div className="glx-rail-pop">
@@ -359,7 +361,7 @@ export function GlxPageRail(props: Props) {
       {nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
         chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: ids }))}
     </div>}
-    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} rail={rail} settings={<>{!expanded && settings}{representative}
+    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} settings={<>{!expanded && settings}{representative}
       {!multiple && <PageDemoSettings {...props} page={page} program={program} run={commit => void run(commit, undefined, undefined, true)} />}</>}
       reveal={() => switchView('strip')} run={(commit, next) => void run(commit, next, undefined, !next)}
       rename={() => rename(page.id)} duplicate={() => duplicate(ids)} remove={() => remove(ids)}

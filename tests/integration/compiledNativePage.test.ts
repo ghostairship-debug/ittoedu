@@ -3,6 +3,8 @@ import { expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readHtmlTextOverrides, writeHtmlTextOverrides } from '../../src/shared/html/liveEdit'
 import { applyTextPatches, matchTextPatches } from '../../src/core/tools/textPatchMatch'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { importGlxOriginal } from '../../src/main/workbench/glx/GlxInsert'
 import { compiledNativePage } from '../../src/main/workbench/htmlImport/compiledNativePage'
 import { nativeFrameSource } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
@@ -191,6 +193,32 @@ it('honors explicit whole-page import even if the only original is independently
   const cold = await fixture.reopen(opened.documentId)
   expect(cold.files[cold.deck.pages[0].path]).toContain('course-data')
 })
+
+it('keeps one living program when a whole-page import contains its own navigable views', async () => {
+  const data = example()
+  const original = data.webPrograms.content[0].program.nativeData
+  original.html = `<!doctype html><html><body><img src="cw-resource:leaf">
+    <section><h2>新叶</h2></section><section hidden><h2>落叶</h2></section>
+    <button onclick="go(n+1)">下一步</button>
+    <script>let n=0;const pages=document.querySelectorAll("section");
+    function go(i){ n=i; pages.forEach((p,j)=>{p.hidden=j!==n}) }</script></body></html>`
+  const source = wrap(data)
+  const previous = createGlxModel({ title:'旧播放器', files:{ 'index.html':Buffer.from(source) } })
+  const retained = modelToProjectData(await readGlxModel(await createGlxBytes(previous)))
+  expect(retained.deck.pages).toHaveLength(1)
+  expect(retained.files['index.html']).toBe(source)
+  const f = await htmlGlxFixture(source)
+  const opened = await importGlxOriginal(f.host, { path:f.sourcePath }, async file => file, true)
+  const cold = await f.reopen(opened.documentId)
+  const [a,b] = cold.deck.pages
+  expect(cold.deck.pages.map(p => p.title)).toEqual(['新叶','落叶'])
+  expect(a.path).toBe(b.path)
+  expect(cold.files[a.path]).not.toContain('course-data')
+  expect(Object.keys(cold.files).filter(p => p.endsWith('.svg'))).toHaveLength(1)
+  const reader = await f.offline(cold)
+  await reader.getByRole('button', { name:'下一步' }).click()
+  expect(await reader.locator('section:visible h2').innerText()).toBe('落叶')
+}, 15_000)
 
 it('keeps the complete program for ambiguous ownership, hand edits, interactions and missing media', async () => {
   const otherPage = example(), otherProgram = example(), moved = example(), missing = example(), overlay = example()

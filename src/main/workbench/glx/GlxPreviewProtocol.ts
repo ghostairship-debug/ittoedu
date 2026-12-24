@@ -40,7 +40,7 @@ export interface GlxPreviewInputs {
   images: GlxPreviewImages
 }
 interface Placement {
-  webContentsId: number; pageId?: string; path: string; blockId?: string; editing?: boolean
+  webContentsId: number; pageId?: string; group?: string; path: string; blockId?: string; editing?: boolean
 }
 interface Preview {
   owner: number
@@ -64,7 +64,9 @@ function storageOrigin(session: DocumentSession, view: Placement) {
   const owner = binding.kind === 'file' && !temporary.has(session)
     ? [process.platform === 'win32' ? binding.path.toLowerCase() : binding.path,session.glx?.key.header.fileId]
     : [documentId,epoch]
-  return createHash('sha256').update(JSON.stringify(['glx-preview',owner,view.path,view.pageId,view.blockId])).digest('hex')
+  // An imported group keeps its original page id even if the first view
+  // is moved or removed. Trial records belong to that program as a whole.
+  return createHash('sha256').update(JSON.stringify(['glx-preview',owner,view.path,view.group ?? view.pageId,view.blockId])).digest('hex')
 }
 
 function previewUrl(origin?: string, draft?: boolean) {
@@ -73,8 +75,8 @@ function previewUrl(origin?: string, draft?: boolean) {
   return htmlPreviewFileUrl(origin, (draft ? 'temporary-' : 'local-') + lease + '.html')
 }
 
-function placementKey({ webContentsId, pageId, path, blockId, editing }: Placement) {
-  return JSON.stringify([webContentsId, pageId, pageId === undefined ? path : blockId, !!editing])
+function placementKey({ webContentsId, pageId, path, blockId, editing, group }: Placement) {
+  return JSON.stringify([webContentsId, group ? [group, path] : pageId, pageId === undefined ? path : blockId, !!editing])
 }
 
 /** Only the owner can reuse the compiled content. The previous URL remains

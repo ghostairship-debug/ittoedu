@@ -29,6 +29,8 @@ import { readGlxWorkbook, savedWorkspaceProject } from '../workspaceEmbeddedRefe
 import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { compiledNativePage } from '../htmlImport/compiledNativePage'
 import { independentPages } from '../../../core/v2/independentPages'
+import { sharedPageImport } from '../../../core/v2/sharedPageImport'
+import { sharedPageSource } from '../../../core/v2/sharedPageSource'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
@@ -77,9 +79,12 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
   const markdown = /\.(?:md|markdown)$/i.test(filename)
   const { text } = decodeHtmlSource(bytes, !markdown)
   const name = path.basename(filename)
-  if (!markdown && kind === 'page' && !draft.keepTogether && !assets.size) {
+  if (!markdown && kind === 'page' && !assets.size) {
     const page = await compiledNativePage(text)
-    if (page) return { kind, name, content: encodePortableHtml(page.html), siblings: page.siblings, designSize: page.designSize }
+    // Whole-page import retains continuous layout. For a multi-view program
+    // the frame must address the living HTML, not an outer player document.
+    if (page && (!draft.keepTogether || sharedPageSource(page.html)))
+      return { kind, name, content: encodePortableHtml(page.html), siblings: page.siblings, designSize: page.designSize }
   }
   if (draft.virtual) return { kind, name, content: bytes, ...(assets.size && { siblings: assets }) }
   // Resolve precisely what the Markdown reader renders, while keeping the editable original.
@@ -153,20 +158,23 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
         name => typeof project.files[name] === 'string' ? project.files[name] : undefined)
       : undefined
     const first = project.deck.pages.indexOf(page) + (input.replaceInitial ? 0 : 1)
-    const pages = parts ?? [{ path: file, title: path.parse(source.name).name }]
+    const base = { id: input.replaceInitial ? page.id : randomUUID(), path: file,
+      title: id.safeParse(path.parse(source.name).name).data ?? '新页面', width, height, chapter, chapterPath }
+    // Physical pages own independent documents. A program keeps one adopted
+    // original even when its pages are interleaved with other originals.
+    const pages = parts?.map((part, i) => {
+      project.files[part.path] = part.html
+      return { ...base, id: i ? randomUUID() : base.id, path: part.path,
+        title: id.safeParse(part.title).data ?? '新页面' }
+    }) ?? (typeof html === 'string' ? sharedPageImport(base, html) : undefined) ?? [base]
     for (const [i, part] of pages.entries()) {
-      const title = id.safeParse(part.title).data ?? '新页面'
-      if (parts) project.files[part.path] = parts[i]!.html
       if (!i && input.replaceInitial) {
         if (page.path !== file) delete project.files[page.path]
-        page.path = project.manifest.entry = file
-        if (source.designSize) Object.assign(page, source.designSize)
-        if (parts) page.title = title
+        Object.assign(page, part)
+        project.manifest.entry = file
         continue
       }
-      operations.push({ op: 'page.add', index: first + i, page: {
-        id: randomUUID(), title, path: part.path, width, height, chapter, chapterPath,
-      } })
+      operations.push({ op: 'page.add', index: first + i, page: part })
     }
     // A standalone presentation must be navigable in the offline reader.
     // Do not replace the navigation policy of an existing authored course.

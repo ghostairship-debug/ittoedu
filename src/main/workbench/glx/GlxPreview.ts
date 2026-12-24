@@ -11,6 +11,7 @@ import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
+import { sharedPageBridge } from '../../../shared/html/v2/sharedPageBridge'
 import { observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
 import { markGlxStaticText } from '../../../shared/html/v2/glxStaticText'
 import { observeTextWriters, textWriterSetup } from '../../../shared/html/v2/glxTextWriter'
@@ -88,6 +89,8 @@ function placement(project: ProjectData, path: string, options: Pick<SourceOptio
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
   const original = project.files[path]
   const html = /\.html?$/i.test(path)
+  const { block, clickable, pageId } = placement(project, path, options)
+  const view = html && !block && project.deck.pages.find(p=>p.id === pageId && p.path === path)?.view
   const painted = options.editing && html ? observeCanvasRows(path, project.files) : undefined
   const observed = options.editing && html && typeof original === 'string'
     ? observeTextWriters(path, original, painted ?? project.files) : undefined
@@ -95,19 +98,21 @@ export async function renderGlxSource(project: ProjectData, path: string, option
   // intact until after both inline and linked writers have been instrumented.
   let entry = html
   const mark = options.editing ? (source: string) => {
-    const marked = markTextOrigins(source)
-    if (!entry) return marked
+    if (!entry) return markTextOrigins(source)
     entry = false
-    const inline = observeInlineText(marked)
+    const inline = observeInlineText(view ? source : markTextOrigins(source))
     return markGlxStaticText(observed ? observed.inline(inline) : inline)
   } : undefined
   const files = observed?.files ?? painted
   const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark, { imageUrl: options.imageUrl })
-  const { block, clickable, pageId } = placement(project, path, options)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
     if (html) {
-      content = markPreviewTriggers(sources.text(path), { path, pages: project.deck.pages })
+      // Generated text carries a source version and a writer site. Resolve
+      // both before the shared-page bridge inserts navigation calls.
+      const source = sources.text(path)
+      content = markPreviewTriggers(view && options.editing ? markTextOrigins(source) : source,
+        { path, pages: project.deck.pages })
       if (options.editing) content = prepareGesturePreview(content)
     }
     else if (/\.(?:txt|md|markdown)$/i.test(path)) content = await renderTextOriginal(sources.text(path), path)
@@ -120,10 +125,14 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     }, path), path) : ''
     const nested = clickable && content.includes('srcdoc=')
-    const script = (options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
+    const menuKeys = view && view.kind === 'menu' ? Object.fromEntries(project.deck.pages.flatMap(p=>
+      p.view?.group === view.group && p.path === path && p.view.key ? [[p.view.index,p.view.key]] : [])) : undefined
+    const shared = view ? sharedPageBridge(content,view.kind,menuKeys) : undefined
+    if (shared) content = shared.source
+    const script = (shared?.script ?? '') + (options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
       workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted, src => {
         try { return sources.text(sources.path(path,src)) } catch { return undefined }
-      }, preview => { content = preview }) : '') +
+      }, preview => { content = preview }, shared?.routes) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
       (clickable && !html ? previewPlacement(false, nested) : '')
     // The host's own bridge is already executable by the embedded browser.
@@ -151,7 +160,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
 }
 
 type PreviewOptions = Pick<SourceOptions, 'renderOffice' | 'blockId' | 'editing'> & { pageId: string; path?: string; webContentsId: number }
-type ResolvedPreview = Omit<PreviewOptions, 'pageId' | 'path'> & { path: string; pageId?: string }
+type ResolvedPreview = Omit<PreviewOptions, 'pageId' | 'path'> & { path: string; pageId?: string; group?: string }
 
 // The same slot already retains the previous HTML for URL revalidation.
 // Record reads by the real renderer (CSS, child frames, imports, workbooks
@@ -165,7 +174,8 @@ async function compilePreview(session: DocumentSession, project: ProjectData, vi
   // A new filename can affect extensionless module resolution even if the
   // previously resolved file didn't change. Page links resolve by path.
   const settings = JSON.stringify([path, clickable, previewNavigation(project, pageId),
-    project.deck.pages.map(p => [p.id, p.path]), Object.keys(project.files), project.manifest.media,
+    project.deck.pages.map(p => [p.id, p.path, view.group && p.view?.group === view.group ? p.view : undefined]),
+    Object.keys(project.files), project.manifest.media,
     project.bindings.publicCells, project.bindings.trials])
   const previous = previousGlxPreview(session, view)
   const old = previous?.inputs
@@ -199,7 +209,19 @@ export async function createGlxPreview(session: DocumentSession, snapshot: Docum
   if (blockId !== undefined && path !== target.path) throw new Error('预览原件与当前放置不一致')
   if (!Object.hasOwn(project.files, path) && !project.manifest.media?.includes(path)) throw new Error('工程中没有该预览原件')
   // An original opened from the file tree must not inherit the background page's navigation or preview slot.
-  const view = { ...options, path, pageId: path === target.path ? pageId : undefined }
+  const group = blockId === undefined && path === page?.path ? page.view?.group : undefined
+  // One running program owns all views. The renderer supplies the current
+  // owner on each visit. Keep the compiled bootstrap stable across visits.
+  let anchor = path === target.path ? pageId : undefined
+  if (group) {
+    // A partial transfer may not include the program's first screen.
+    let first = Infinity
+    for (const p of project.deck.pages) if (p.path === path && p.view?.group === group && p.view.index < first) {
+      anchor = p.id
+      first = p.view.index
+    }
+  }
+  const view = { ...options, path, group, pageId: anchor }
   const { html, inputs } = await compilePreview(session, project, view)
   const current = session.readIdentity()
   if (current.documentId !== snapshot.documentId || current.epoch !== snapshot.epoch || current.revision !== snapshot.revision)

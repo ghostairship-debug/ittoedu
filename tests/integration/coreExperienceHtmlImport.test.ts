@@ -27,8 +27,10 @@ it.each(['independent', 'shared'])('keeps an edit to the middle of a %s deck on 
   const opened = await fixture.desktop()
   const session = createGlxProjectSession(fixture.host.registry.get(opened.documentId), { actor: 'human' })
   const project = session.snapshot()
-  expect(project.deck.pages).toHaveLength(shared ? 1 : 3)
-  const page = project.deck.pages[shared ? 0 : 1]
+  expect(project.deck.pages).toHaveLength(3)
+  expect(new Set(project.deck.pages.map(p => p.path)).size).toBe(shared ? 1 : 3)
+  if (shared) expect(project.deck.pages.map(p => p.view?.index)).toEqual([0, 1, 2])
+  const page = project.deck.pages[1]
   const html = String(project.files[page.path])
   expect(html).toContain('<h2>中途</h2>')
   project.files[page.path] = html.replace('中途', '河流')

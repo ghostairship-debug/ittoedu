@@ -5,8 +5,9 @@ import { isFunction, number, property, string, syntax, type Script, type Syntax 
 import { indexedRenderers } from './programViewTable'
 import { numberFormats, replaceFormattedNumber, type FormattedNumber } from './formattedNumber'
 import { legacyConsumerId, legacyRuleScript } from './v2/legacyReplay'
+import type { LiveTarget } from './liveTarget'
 
-type Target = { tag: string; text: string; selector: string; index?: number }
+type Target = { tag: string; text: string; selector: string; index?: number; guard?: LiveTarget['guard'] }
 type Tag = {
   name: string; attrs: Map<string, string>; position?: number; rows?: Map<string, string>[]
   required?: string; uniqueHost?: boolean
@@ -21,7 +22,7 @@ type Caption = {
 }
 type Attribute = '"' | "'" | ''
 type ChildFactory = { callee: string; method: string }
-type Entry = Range & { text: string; path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; numeric?: boolean; formatted?: FormattedNumber; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string }
+type Entry = Range & { text: string; path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; numeric?: boolean; formatted?: FormattedNumber; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string; row?: { prop: string; id: string } }
 type Index = Map<string, Entry[]>
 type Scope = Map<AnyNode, AnyNode>
 type ArgumentKey = { name: string; node: AnyNode; required?: boolean }
@@ -825,6 +826,21 @@ function indexSource(html: string) {
     return found
   }
 
+  // Retain the prop name as well as the record id. Parent components may
+  // expose other ids and a duplicated record initially has identical text.
+  function jsxRow(node: AnyNode, scope: Scope, literal: AnyNode) {
+    if (node.type !== 'MemberExpression' || node.object.type !== 'Identifier') return
+    const binding = ast.bindingAt(node.object, node.object.name)
+    const param = binding && ast.parent(binding)
+    if (param?.type !== 'Property' || ast.parent(param)?.type !== 'ObjectPattern') return
+    const prop = property(param.key, param.computed), key = keyOf(node)
+    if (!prop || !key || key === 'id') return
+    const row = read(node.object, scope)
+    if (field(row, key) !== literal) return
+    const identity = field(row, 'id'), id = string(identity) ?? number(identity)
+    if (id != null) return { prop, id: String(id) }
+  }
+
   function expression(expr: AnyNode, path: Tag[], markup: boolean, args: AnyNode[] = [], attr?: Attribute, repeated = false, factory?: ChildFactory) {
     const loop = context(expr)
     let display = expr, placeholder: string | undefined
@@ -883,6 +899,7 @@ function indexSource(html: string) {
         from: from + trim, to: from + literal.end - literal.start - trim,
       }, html[from], encode, shared, encode ? attr : undefined)
       if (entry && isNumber) entry.numeric = true
+      if (entry && !markup && node !== literal) entry.row = jsxRow(node, scope, literal)
       if (entry && !markup && node === literal) {
         entry.jsxLiteral = true
         if (factory && !shared) entry.factory = factory
@@ -1395,7 +1412,16 @@ export function liveLiteral(source: string, target: Target): (Range & {
   const text = normalized(target.text)
   if (!text || !target.selector) return
   const { index, unresolved, writes } = cached(source)
-  const hits = index.get(text)?.filter(entry => matches(entry.path, target, undefined, !!entry.formatted))
+  let hits = index.get(text)?.filter(entry => matches(entry.path, target, undefined, !!entry.formatted))
+  const prop = hits?.[0]?.row?.prop
+  if (prop && hits?.every(entry => entry.row?.prop === prop) && target.guard && 'react' in target.guard) {
+    try {
+      const chain: unknown = JSON.parse(target.guard.react)
+      if (!Array.isArray(chain)) return
+      const rows = chain.filter(pair => Array.isArray(pair) && pair[0] === prop)
+      if (rows.length === 1) hits = hits.filter(entry => entry.row?.id === rows[0][1])
+    } catch { return }
+  }
   if (!hits?.length || conflicted(unresolved, hits[0], target)) return
   const { from, to, shared, quote, html, local } = hits[0]
   for (const selector of writes.keys())

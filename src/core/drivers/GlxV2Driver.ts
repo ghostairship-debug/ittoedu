@@ -8,6 +8,7 @@ import { createGlxKey, GlxError, openGlx, openGlxBytes, serializeGlx, stageGlxMe
 import type { GlxWorkspace } from '../glx/workspace'
 import { TextDriver } from './TextDriver'
 import { validateDocumentResources } from './resources'
+import { expandSingleHtmlDeck } from '../v2/sharedPageImport'
 
 const manifest = '.guoling/manifest.json'
 const text = new TextDriver()
@@ -110,6 +111,7 @@ async function loadGlxModel(container: GlxContainer, files?: ReadonlyMap<string,
   const source = new TextDecoder('utf-8', { fatal: true }).decode(files?.get(manifest) ?? await container.readEntry(manifest))
   const model: GlxModel = { kind: 'text', source, resources }
   assertModel(model)
+  expandSingleHtmlDeck(assets)
   return model
 }
 

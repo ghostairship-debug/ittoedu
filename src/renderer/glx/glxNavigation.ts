@@ -61,15 +61,22 @@ export function createGlxHistory(defaults?: ProjectData['deck']['variables']) {
     else port.postMessage(false)
     port.close()
   }
-  function resolve(project: ProjectData, pageId: string, stateId: string | null | undefined, cameraId: string | undefined,
-    command: NavigationCommand, blockId?: string, report?: (message: string) => void): Destination | undefined {
-    const { canvas, deck } = project
-    const state = canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
-    const current = { pageId, cameraId: cameraId ?? initialCamera(project, pageId, state ?? null)?.id ?? '', stateId: state?.id }
+  // A manual turn checks the same conditions as an authored jump. It must
+  // not push a history entry before the destination program accepts it.
+  function leaving(project: ProjectData, pageId: string, stateId: string | null | undefined) {
+    const state = project.canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
     if (state) history.visited.add(state.id)
     function blocked(id:string) {
-      return id === pageId ? undefined : history.blocked(deck.pages.find(p => p.id === id)?.requires,pageId)
+      return id === pageId ? undefined : history.blocked(project.deck.pages.find(p => p.id === id)?.requires,pageId)
     }
+    return { state, blocked }
+  }
+  function resolve(project: ProjectData, pageId: string, stateId: string | null | undefined, cameraId: string | undefined,
+    command: NavigationCommand, blockId?: string, report?: (message: string) => void,
+    defer?: (finish: (ok: boolean) => void) => void): Destination | undefined {
+    const { canvas, deck } = project
+    const { state, blocked } = leaving(project, pageId, stateId)
+    const current = { pageId, cameraId: cameraId ?? initialCamera(project, pageId, state ?? null)?.id ?? '', stateId: state?.id }
     let returning = false
     const target = resolveGlxNavigation(project, pageId, stateId, command, blockId, () => {
       returning = true
@@ -82,6 +89,7 @@ export function createGlxHistory(defaults?: ProjectData['deck']['variables']) {
         report?.(reason ?? '没有可返回的来处。请从作品的实际入口试走一次。')
         return
       }
+      defer?.(ok => { if (!ok) history.move(prior, current) })
       const scene = canvas.states.find(s => s.pageId === prior.pageId && s.id === prior.stateId)
       const camera = canvas.cameras.find(c => c.pageId === prior.pageId && c.id === prior.cameraId)
       const block = camera?.blockId && canvas.blocks.find(b => b.id === camera.blockId)
@@ -95,9 +103,11 @@ export function createGlxHistory(defaults?: ProjectData['deck']['variables']) {
       if (message) { report?.(message); return }
       const nextState = target.stateId ? canvas.states.find(s => s.id === target.stateId) : undefined
       const nextCamera = target.cameraId ?? (target.reset ? initialCamera(project, target.pageId, nextState)?.id ?? '' : current.cameraId)
-      history.move(current, { pageId: target.pageId, cameraId: nextCamera })
+      const next = { pageId: target.pageId, cameraId: nextCamera }
+      if (defer) defer(ok => { if (ok) history.move(current, next) })
+      else history.move(current, next)
     }
     return target
   }
-  return { resolve, clear: history.clear, variable }
+  return { resolve, clear: history.clear, variable, leaving }
 }

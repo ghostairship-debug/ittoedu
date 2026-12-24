@@ -7,6 +7,7 @@ import {
   SquarePen, Trash2, Ungroup,
 } from 'lucide-react'
 import { backgroundForPage, blockVisibleForReader, blocksForPage, cameraRoute, canDropPlacement, initialCamera, type ProjectData } from '../../core/v2/guolingProject'
+import { sessionKey } from './glxPageSessions'
 import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
 import { duplicatePlacements, followAnchors } from '../../core/v2/placementCopies'
@@ -103,7 +104,7 @@ type Gesture = { id: number; start: Point; moved: boolean } & (
 export function GlxSurface(props: GlxSurfaceProps) {
   const local = useRef(new Map<string, GlxViewport>())
   const page = props.project.deck.pages.find(p => p.id === props.pageId)
-  return page ? <SurfacePage key={page.id} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
+  return page ? <SurfacePage key={sessionKey(page)} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
 }
 
 function SurfacePage({ page, project, selected, preview, readOnly, cameraId, frameCamera, stateId, showAllLayers, onEdit, onSelect, onOpen,
@@ -197,7 +198,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   useLayoutEffect(() => {
     setMore(false); setRemoval(false); setOverlap(undefined)
     return () => context.current?.abort()
-  }, [selectionKey, preview, project, readOnly, stateId, showAllLayers])
+  }, [page.id, selectionKey, preview, project, readOnly, stateId, showAllLayers])
   // Pointer motion only changes geometry. Don't recreate iframes or media as we drag.
   const views = useMemo(() => ({
     page: renderFile(page.path, undefined, true),
@@ -288,7 +289,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     setLens(undefined)
     setHand(false)
     setSpace(false)
-  }, [cameraId, stateId, showAllLayers, preview, readOnly])
+  }, [page.id, cameraId, stateId, showAllLayers, preview, readOnly])
+  useLayoutEffect(() => { setExpanded(undefined); setHovered(undefined) }, [page.id])
   const measured = size.w > 0 && size.h > 0
   useLayoutEffect(() => {
     if (frameCamera && measured) beginFraming(frameCamera.id)

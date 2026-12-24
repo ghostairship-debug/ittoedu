@@ -4,7 +4,9 @@ import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { svgRegions } from './svgLayers'
 import { columnName, position, rangeBetween, rangeContains } from '../../shared/workbench/xlsxCoordinates'
-import { backgroundForPage, blocksForPage, blockVisibleForReader, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, entryPage, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
+import { sharedPageSource } from '../v2/sharedPageSource'
+import { sharedPageBridge } from '../../shared/html/v2/sharedPageBridge'
 import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { readerMediaPlayback, renderMedia } from './media'
 import { readerNavigation, usesToc, variableRuntime } from './navigation'
@@ -79,7 +81,23 @@ function workbookView(sheets: PublicSheets, path: string, view?: Extract<OfficeV
   return tables
 }
 
-// Frames share one compiled source, not one DOM or one JS global scope.
+// A complete unmixed program already implements its own reader. A range,
+// custom entry or per-page placement needs the same shell as a mixed deck.
+function singleReader(project: ProjectData) {
+  const { pages } = project.deck
+  if (!pages[0].view) return pages.length === 1
+  const { path, view } = pages[0]
+  const html = project.files[path]
+  if (typeof html !== 'string' || project.deck.navigation === 'linear' || entryPage(project) !== pages[0]) return false
+  for (const [i, page] of pages.entries()) {
+    if (page.view?.group !== view.group || page.path !== path || page.view.index !== i ||
+        page.requires || page.transition || page.demo || page.nextPageId || page.outlets?.length) return false
+    const background = backgroundForPage(project, page)
+    if (background.color || background.image) return false
+  }
+  return sharedPageSource(html)?.pages.length === pages.length
+}
+
 async function compose(project: ProjectData, options: DeliveryOptions, sources: ReaderSources) {
   const { manifest, deck, canvas, files } = project
   const { pages } = deck
@@ -89,8 +107,8 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   const first = backgroundForPage(project, pages[0])
-  if (!options.forceShell && !options.readerProgress && !options.presentation && !deck.teacher && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
-    !pages[0].demo && !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
+  if (!options.forceShell && !options.readerProgress && !options.presentation && !deck.teacher && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
+    !pages[0].demo && !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck) && singleReader(project)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
     // explicit outlet calls still need to return normally, even without a shell.
@@ -103,6 +121,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   }
 
   const views = new Map<string, number>()
+  const programs = new Map(pages.flatMap(p => p.view ? [[p.path, p.view.kind] as const] : []))
   const documents: string[] = []
   const elements = new Set<string>(['iframe'])
   const sharedMedia = new Set<string>()
@@ -125,7 +144,11 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
         }
         views.set(key, documents.length)
         const scoped = hasScopedReadings(sheets) && sheets.pages?.has(path)
-        documents.push(await compileHtml(html, path, sources, scoped ? await script(readerSetup + workbookScript(sheets, path)) : setup))
+        const kind = programs.get(path)
+        const keys = kind === 'menu' || kind === 'slide' ? sharedPageSource(html)?.pages.map(p => p.key) : undefined
+        const bridge = kind && sharedPageBridge(html, kind, keys)
+        const bootstrap = scoped ? await script(readerSetup + workbookScript(sheets, path)) : setup
+        documents.push(await compileHtml(bridge ? bridge.source : html, path, sources, bootstrap + (bridge ? await script(bridge.script) : '')))
       }
       const exits = outlets?.length ? ` data-outlets="${escapeHtml(JSON.stringify(outlets))}"` : ''
       // An empty iframe still creates a browsing context and a JS realm.
@@ -208,8 +231,15 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     (blocks.some(block => /\.xlsx$/i.test(block.path)) ? tableStyles : '') +
     backgroundStyles + styles +
     '</style></head><body>' + sections.join('') + controls
-  const finish = async (navigation: string) => readerOnly(shell +
-    await script(workbook + navigation + (!options.forceShell && (elements.has('video') || elements.has('audio')) ? ';' + readerMediaPlayback(project) : '')) + '</body></html>')
+  // Each original was already compiled once. Pass the documents as the
+  // navigation's views argument so esbuild only processes the reader code.
+  // Keep JSON string contents out of the HTML script end and escape states.
+  const viewData = JSON.stringify(documents).replace(/<(?=\/script|!--)/gi, '\\u003c')
+  const playback = !options.forceShell && (elements.has('video') || elements.has('audio')) ? ';' + readerMediaPlayback(project) : ''
+  const finish = async (navigation: string) => {
+    const start = await minify('function startReader(views){' + workbook + navigation + playback + '}')
+    return readerOnly(shell + '<script>(' + start + ')(' + viewData + ')</script></body></html>')
+  }
   // Keep the exact safe build for fallback. Only regenerate private navigation
   // code, never recompile authored documents, resolve media or recalculate data.
   return { safe: await finish(runtime), compact: cameras.length || states.length
