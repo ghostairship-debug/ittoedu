@@ -14,6 +14,7 @@ import type { WorkflowComposition } from '../../../shared/workbench/workflowComp
 import { prepareWorkflowTable, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
 import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
+import { compileSite, siteMethod, siteRequest, siteSave } from './dataSiteWorkflow'
 
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
@@ -60,15 +61,22 @@ export async function prepareTableEntry(run: PresetRead, files?: AgentFileServic
     return { tool: briefTool, summary: '完整资料（每张表首行为表头）\n' + brief.schema, versions: [version] }
   }
   const { summary, rows } = input
-  const pageHint = rows ? '按 JSON 原顺序、同一版式逐条排成一张可编辑 SVG，用 builtin.data-svg@1，自动设计并填表。每项需单独绘图请用通用工具。用整份 JSON 新建单个离线网页、交互小工具或应用，选 builtin.data-page@1，自动编写交互并内嵌全部原始字段。两者按用户原话制作，只需方法和文件名，不需代码或 plan。若要先筛选、脱敏或另有交付，改用通用工具。' : ''
+  const pageHint = rows ? '同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，单个离线网页或交互应用用 builtin.data-page@1，均自动读全表，只填方法和文件名。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。单页内嵌全部字段，站点搜索及筛选值写入源码。需脱敏、筛掉原始记录、逐项绘图或其他交付请用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
     description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
-    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod]),
-      targetFile: workflowFileName.optional() })
+    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod, siteMethod]),
+      targetFile: workflowFileName.optional().describe('仅用于单文件，含扩展名。多页站点省略此字段，直接生成 index.html 和相邻内页。'),
+      plan: tableWithPlan.shape.plan.describe('多页站点必填 {"name":"站名","tag":"栏目","intro":"导语","paper":"#底色","ink":"#正文色","accent":"#强调色","grid":false,"serif":true,"mark":"180×112 SVG 内部图形，用 currentColor 不画字","list":{"列名":"短标签"},"detail":{"列名":"短标签"},"back":"返回文字"}。六位色，首页和内页按需列出字段，标题及原值自动填。可加 next 或 previous 循环链接文字、search 搜索列名数组、filters 精确筛选列名到标签对象。Excel 按公式说明。'),
+      titleField: siteRequest.shape.titleField.optional(), slugField: siteRequest.shape.slugField })
       : tableWithPlan).omit({ shared: true })) as ModelToolDefinition['inputSchema'] }
   return { tool, summary: '当前完整表结构，原始行由宿主直接导入。\n' + summary, versions: [version] }
 }
 export function expandTableRequest(input: unknown, instruction: string) {
+  if (typeof input === 'object' && input && 'method' in input && input.method === siteMethod) {
+    if (!siteRequest.safeParse(input).success)
+      throw new Error('多页站点首页固定为 index.html。请传 method、titleField、plan 和可选的 slugField。其他路径请用通用工具。')
+    return { goals: [{ goal: instruction, kind: 'html', use: siteMethod }] }
+  }
   const brief = briefRequest.safeParse(input)
   if (brief.success) return { goals: [{ goal: instruction, kind: 'pptx', use: briefMethod, targetFile: brief.data.targetFile }] }
   // The studio canvas has no SVG node. Keep its file name on the preset request.
@@ -109,7 +117,7 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 }
 
 export function requestsTable(input: WorkflowComposition) {
-  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod || goal.use === svgMethod || goal.use === briefMethod)
+  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod || goal.use === svgMethod || goal.use === briefMethod || goal.use === siteMethod)
 }
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx', 'pptx']).optional() })
@@ -131,10 +139,22 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
     : { ...prepareWorkflowTable(source, instruction), instruction: workflowTableInstruction }
 }
 
+export async function readSiteTable(run: TableRun, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>) {
+  const { bytes, ...source } = await readTable(run, files, pin)
+  const { rows } = pageRows(bytes)
+  if (!rows) throw new Error('目录站点需要相同字段的记录数组。')
+  return { rows, source }
+}
+
 /** The formula author needs field references. A writer summarizing records needs values too. */
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
-  entry?: { input: unknown; versions?: string[] }) {
+  entry?: { input: unknown; callId: string; versions?: string[] }) {
   const { goals } = request
+  if (goals.length === 1 && goals[0].use === siteMethod && goals[0].kind === 'html') {
+    const { rows, source } = await readSiteTable(run, files)
+    if (source.version !== entry?.versions?.[0]) throw new Error('目录引用的原表已变更，请重新读取。')
+    return compileSite(run, siteRequest.parse(entry.input), rows, source, entry.callId)
+  }
   if (goals.length === 1 && goals[0].use === briefMethod && goals[0].kind === 'pptx') {
     const { version, source, documentId } = await readTable(run, files)
     if (version !== entry?.versions?.[0]) throw new Error('演示稿引用的资料已变更，请重新读取。')
@@ -242,7 +262,8 @@ export async function recheckTableSource(run: TableRun, callId: string, files?: 
 }
 
 export function tableSourceChanged(record: ExecutionRunRecord, snapshot: (id: string) => DocumentSnapshot) {
-  const pin = pageTableSource(record) ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
+  const pin = siteSave(record.workflow?.definition.nodes[0]) ?? pageTableSource(record)
+    ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
   if (!pin?.documentId) return false
   try { return sourceDocumentVersion(snapshot(pin.documentId)) !== pin.version }
   catch { return true }

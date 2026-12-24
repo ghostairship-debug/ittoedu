@@ -5,7 +5,8 @@ import type { WorkflowNode } from '../../../shared/workbench/workflow'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEntry } from './pdfWorkflow'
 import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
-import { prepareTableEntry } from './tableWorkflow'
+import { prepareTableEntry, readSiteTable } from './tableWorkflow'
+import { siteAssembly, siteSaveCall } from './dataSiteWorkflow'
 import { generalEntry } from './htmlCreation'
 import { briefTool } from '../office/workflowBrief'
 
@@ -43,9 +44,10 @@ export function mediaPreset(input: unknown) {
 }
 
 export function presetSaveCall(node: WorkflowNode, call: ModelToolCall) {
-  return imageSaveCall(node, call) ?? pdfSaveCall(node, call)
+  return siteSaveCall(node, call) ?? imageSaveCall(node, call) ?? pdfSaveCall(node, call)
 }
 
 export function presetAssembly(node: WorkflowNode, call: ModelToolCall, run: PresetRun, files?: AgentFileService) {
-  return imageAssembly(node, call, run, files) ?? pdfAssembly(node, call, run, files)
+  return siteAssembly(node, call, run, async pin => (await readSiteTable(run, files, pin)).rows)
+    ?? imageAssembly(node, call, run, files) ?? pdfAssembly(node, call, run, files)
 }

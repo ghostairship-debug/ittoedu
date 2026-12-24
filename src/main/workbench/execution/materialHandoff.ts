@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { pageTableSource, savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
 import { imageReference, savedImageExport } from './imageExportWorkflow'
+import { siteSave } from './dataSiteWorkflow'
 import { workflowMaterialPin } from './workspaceWorkflowMaterials'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -446,7 +447,7 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
       for (const ref of pdf?.sources ?? []) verified.set(ref.path, ref.fileVersion ?? ref.version)
     }
     if (node.kind === 'tool' && (node.call.name === 'office.create' || node.call.name === 'file.save')) {
-      const table = node.call.name === 'office.create' ? savedTable(node, output(node.id)) : pageTableSource(record)
+      const table = node.call.name === 'office.create' ? savedTable(node, output(node.id)) : siteSave(node) ?? pageTableSource(record)
       if (table?.documentId) {
         const { documentId } = table
         if (record.documentPaths?.[documentId] !== table.source) return false

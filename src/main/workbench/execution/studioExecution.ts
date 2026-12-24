@@ -14,6 +14,7 @@ import { workflowOutputValue } from './workflowExecution'
 import { savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
 import { savedImageExport } from './imageExportWorkflow'
+import { siteSave, savedSitePage } from './dataSiteWorkflow'
 
 const choicesSchema = z.array(z.strictObject({ index: z.int().nonnegative(), use: z.string().regex(/^.+@[1-9]\d*$/) }))
 export const libraryInputSchema = workflowCompositionSchema.extend({ choices: choicesSchema.optional() })
@@ -123,8 +124,20 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
   const { definition } = state
   const consumed = new Set(definition.nodes.flatMap(node => node.needs ?? []))
   const lines: string[] = []
+  let innerPages = 0
   for (const node of definition.nodes) {
     if (node.reviewFor || node.continuesFrom || state.nodes[node.id]?.status !== 'succeeded') return
+    // The index depends on all detail pages. Check their receipts before
+    // skipping consumed intermediate outputs, then report the whole site once.
+    if (siteSave(node)) {
+      const page = savedSitePage(node, workflowOutputValue(state, node.id, sources))
+      if (!page) return
+      if (page.destination === 'index.html') {
+        if (!innerPages || node.needs?.length !== innerPages) return
+        lines.push('已保存 index.html 和 ' + innerPages + ' 个独立内页')
+      } else innerPages++
+      continue
+    }
     const file = plannedWorkflowProduct(definition, node)?.file
     if (!file && consumed.has(node.id)) continue
     const result = workflowOutputValue(state, node.id, sources) as {

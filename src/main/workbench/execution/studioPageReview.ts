@@ -11,6 +11,7 @@ import { createAndReviewPage } from './htmlCreation'
 import { pageVerdict, settleInspection } from './pageDelivery'
 import { inspectSavedHtml } from './standaloneHtmlDelivery'
 import { workflowOutputValue } from './workflowExecution'
+import { siteSave } from './dataSiteWorkflow'
 
 type Context = {
   record: ExecutionRunRecord; signal: AbortSignal; store: EffectivePageDraftStore
@@ -27,11 +28,20 @@ export async function reviewStudioPages({ record, signal, store, sources, bindin
   const state = record.workflow!
   const root = record.input.workspaceRoot
   const details: string[] = [], remaining: string[] = []
+  let reviewedDetail = false
   for (const node of state.definition.nodes) {
-    const product = plannedWorkflowProduct(state.definition, node)
-    if (!product?.portableHtml || !node.needs?.length) continue
-    const id = node.needs[0], slots = bindings.get(id)
-    if (!slots || !state.definition.nodes.some(n => n.id === id && n.kind === 'worker' && n.singlePass)) continue
+    // The site has one index and a single layout shared by all detail pages.
+    // The delivery report separately checks every page's write receipt.
+    const site = siteSave(node)
+    if (site && site.destination !== 'index.html') {
+      if (reviewedDetail) continue
+      reviewedDetail = true
+    }
+    const product = site ? { file: site.destination, portableHtml: true } : plannedWorkflowProduct(state.definition, node)
+    const id = site ? node.id : node.needs?.[0]
+    if (!product?.portableHtml || !id) continue
+    const slots = bindings.get(id)
+    if (!slots || (!site && !state.definition.nodes.some(n => n.id === id && n.kind === 'worker' && n.singlePass))) continue
     const save = record.tools.find(t => t.callId === state.nodes[node.id]?.callId)
     const receipt = save?.result
     if (!save || receipt?.kind !== 'read') {

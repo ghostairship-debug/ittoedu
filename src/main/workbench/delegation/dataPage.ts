@@ -2,7 +2,7 @@ import { pageSource } from '../../../shared/html/htmlReplyCandidates'
 import type { WorkflowFields } from '../../../shared/workbench/workflowDiscovery'
 
 // Low specificity by construction. The author's ordinary styles can override any default.
-const base = `@layer base {
+export const dataPageBaseStyle = `@layer base {
   :root { --accent:#17574b; --paper:#f4f5f1; --ink:#172b2d; --muted:#516364; --line:color-mix(in srgb,var(--accent) 15%,#eee); color-scheme:light; }
   *,::before,::after { box-sizing:border-box }
   body { margin:0 auto; width:min(100% - clamp(32px,7vw,88px),1060px); padding:clamp(20px,4vw,56px) 0 40px; color:var(--ink); background:var(--paper); font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
@@ -53,7 +53,7 @@ export function dataPageAuthor(task: string, records: WorkflowFields[]) {
       // </script> in user data from closing the bootstrap script.
       const seed = JSON.stringify(JSON.stringify(records)).replaceAll('<', '\\u003c')
       const content = '<!doctype html>\n<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        + '<style>' + base + '</style>\n<script>window.DATA=JSON.parse(' + seed + ')</script>\n' + pageSource(text) + '\n</html>\n'
+        + '<style>' + dataPageBaseStyle + '</style>\n<script>window.DATA=JSON.parse(' + seed + ')</script>\n' + pageSource(text) + '\n</html>\n'
       return { content, steps: undefined }
     },
   }

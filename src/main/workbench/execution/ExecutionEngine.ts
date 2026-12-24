@@ -1615,7 +1615,7 @@ export class ExecutionEngine {
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
       const versions = active.presetVersions
       const match = media ? await media(active, this.options.files, { callId: tool.callId, versions })
-        : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, versions })
+        : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, callId: tool.callId, versions })
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
         choices && pending ? { previous: pending.decision, choices } : undefined)
