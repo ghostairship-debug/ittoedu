@@ -16,9 +16,11 @@ import { prepareWorkflowDocument } from '../office/workflowDocument'
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
 const authorId = 'table:formulas', createId = 'table:save'
+const secondAuthor = 'table:companion', secondSave = 'table:publish'
 const tableDescription = '仅在用户要求用当前 JSON 新建以下文件时直接调用。系统自动读全表及未保存的修改，按原话完成分析和制作，无需先 file.read。Word 摘要、可编辑原表与打印排版用 builtin.document@1。Excel 原表导入、公式、冻结和筛选用 builtin.table@1。'
-export const tableWorkflowHint = tableDescription + '提交单项 goals，kind 选 xlsx 或 docx，use 填对应方法。'
+export const tableWorkflowHint = tableDescription + '每个文件提交一项 goals，kind 选 xlsx 或 docx，use 填对应方法。两种文件可各做一件。'
 const quickTable = z.strictObject({ method: z.enum([method, documentMethod]), targetFile: studioTargetFileSchema.optional(),
+  companionFile: studioTargetFileSchema.optional().describe('仅在同时要求 Excel 和 Word 时，填另一种文件的输出名。两件各自基于同一份原表制作。'),
   shared: z.string().trim().optional().describe('仅补充本轮未写出的前文要求。') })
 
 // Avoid publishing the full composition schema just to select one method.
@@ -29,9 +31,14 @@ export function tableTool(history: boolean): ModelToolDefinition {
 }
 export function expandTableRequest(input: unknown, instruction: string) {
   const quick = quickTable.safeParse(input)
-  return quick.success ? { goals: [{ goal: instruction, kind: quick.data.method === method ? 'xlsx' : 'docx',
-    use: quick.data.method, targetFile: quick.data.targetFile }],
-    shared: quick.data.shared || undefined } : input
+  if (!quick.success) return input
+  const { method: use, targetFile, companionFile, shared } = quick.data
+  const goal = (key: string, file?: string) => ({
+    goal: instruction, kind: key === method ? 'xlsx' : 'docx', use: key, targetFile: file,
+  })
+  const goals = [goal(use, targetFile)]
+  if (companionFile) goals.push(goal(use === method ? documentMethod : method, companionFile))
+  return { goals, shared: shared || undefined }
 }
 
 /** The composer represents an open text file as a document, never infer selection from open tabs. */
@@ -81,26 +88,36 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
 
 /** The formula author needs field references. A writer summarizing records needs values too. */
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService) {
-  const [goal] = request.goals
-  const word = goal.use === documentMethod
-  if (request.goals.length !== 1 || (!word && goal.use !== method) || goal.kind !== (word ? 'docx' : 'xlsx'))
-    throw new Error('请为单个 Word 或 Excel 新建目标选择对应方法。')
-  const name = goal.targetFile ?? (word ? '文稿.docx' : '数据.xlsx')
+  const { goals } = request
+  if (goals.some(g => !(g.kind === 'docx' && g.use === documentMethod || g.kind === 'xlsx' && g.use === method))
+    || new Set(goals.map(g => g.kind)).size !== goals.length)
+    throw new Error('请为 Word 或 Excel 新建目标选择对应方法，每种最多一件。')
   const { bytes, ...source } = await readTable(run, files)
-  const { schema, instruction } = prepare(bytes, word, run.record.input.instruction)
-  const definition: WorkflowDefinition = { name: word ? '表格成文' : '数据制表', schemaVersion: 2, nodes: [
-    { id: authorId, kind: 'worker', label: word ? '撰写正文' : '编写公式', singlePass: true, delegation: { delivery: 'text' },
-      task: [run.record.input.instruction, request.shared, goal.goal, instruction, schema]
-        .filter((part, i, all) => part && all.indexOf(part) === i).join('\n') },
-    { id: createId, kind: 'tool', label: word ? '排版并保存文稿' : '生成工作簿', needs: [authorId], call: { name: 'office.create',
-      input: { table: { ...source, name, kind: goal.kind }, author: { $ref: { node: authorId, path: ['data'] } } } } },
-  ] }
+  const paired = goals.length === 2
+  const definition: WorkflowDefinition = {
+    name: paired ? '制表与成文' : goals[0].kind === 'docx' ? '表格成文' : '数据制表', schemaVersion: 2, nodes: [],
+  }
+  for (const [index, goal] of goals.entries()) {
+    const word = goal.kind === 'docx'
+    const name = goal.targetFile ?? (word ? '文稿.docx' : '数据.xlsx')
+    const author = index ? secondAuthor : authorId, save = index ? secondSave : createId
+    const { schema, instruction } = prepare(bytes, word, run.record.input.instruction)
+    const role = paired ? word ? '只负责 Word，按原表自行核算。仅原封不动的表用 source。增列或筛选时，直接交一张含所需列的 {"type":"table","rows":[["文字"]]}。'
+      : '只负责 Excel，另有节点制作 Word。' : undefined
+    definition.nodes.push(
+      { id: author, kind: 'worker', label: word ? '撰写正文' : '编写公式', singlePass: true, delegation: { delivery: 'text' },
+        task: [run.record.input.instruction, request.shared, goal.goal, role, instruction, schema]
+          .filter((part, i, all) => part && all.indexOf(part) === i).join('\n') },
+      { id: save, kind: 'tool', label: word ? '排版并保存文稿' : '生成工作簿', needs: [author], call: { name: 'office.create',
+        input: { table: { ...source, name, kind: goal.kind }, author: { $ref: { node: author, path: ['data'] } } } } },
+    )
+  }
   return { status: 'ready' as const, definition, bindings: undefined }
 }
 
 function tablePin(node?: WorkflowNode) {
-  if (node?.id !== createId || node.kind !== 'tool' || node.call.name !== 'office.create'
-    || node.needs?.length !== 1 || node.needs[0] !== authorId) return
+  if (!node || (node.id !== createId && node.id !== secondSave) || node.kind !== 'tool' || node.call.name !== 'office.create'
+    || node.needs?.length !== 1 || node.needs[0] !== (node.id === createId ? authorId : secondAuthor)) return
   return pinSchema.safeParse((node.call.input as { table?: unknown } | null)?.table).data
 }
 
@@ -118,8 +135,8 @@ export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, 
 /** A user can edit the data while the ordinary Office approval dialog is open. */
 export async function recheckTableSource(run: TableRun, callId: string, files?: AgentFileService) {
   const state = run.record.workflow
-  if (!state || state.nodes[createId]?.callId !== callId) return
-  const pin = tablePin(state.definition.nodes.find(n => n.id === createId))
+  if (!state) return
+  const pin = tablePin(state.definition.nodes.find(n => state.nodes[n.id]?.callId === callId))
   if (pin) await readTable(run, files, pin)
 }
 

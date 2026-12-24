@@ -11,6 +11,8 @@ import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTask
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { libraryInputSchema } from '../../src/main/workbench/execution/studioExecution'
+import { expandTableRequest } from '../../src/main/workbench/execution/tableWorkflow'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -36,6 +38,9 @@ const documentSource = JSON.stringify({ 清单: [
   { 编号: '0007', 数量: 3, 备注: 'A&B <西仓> “暂存”' },
   { 编号: '0008', 数量: 0, 备注: '=B2 & "$1" 📦' },
 ] })
+const pairRequest = { method: 'builtin.table@1', targetFile: output, companionFile: documentFile }
+const pairInstruction = '请用同一份清单做两件文件。结算.xlsx 末列用数量乘单价 12 元的公式算合计。交接.docx 标题为交接，下面附上原表。'
+const documentPlan = { blocks: [{ type: 'paragraph', heading: 'title', text: '交接' }, { source: '清单' }] }
 
 function reply(request: ModelRequest, text: string, input?: object): ModelEvent {
   const calls = input ? [{ id: request.requestId + '-workflow', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
@@ -45,15 +50,19 @@ function reply(request: ModelRequest, text: string, input?: object): ModelEvent 
       type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) }) } }
 }
 
-async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document') {
-  const instruction = mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
+type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
+
+async function run(mode: Mode) {
+  const paired = mode === 'pair' || mode === 'invalid-word'
+  const instruction = paired ? pairInstruction
+    : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
     : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
     : '请把引用的数据做成结算.xlsx，每张表可筛选，清单末列加合计，用数量乘单价的公式。'
   const root = await mkdtemp(join(tmpdir(), 'builtin-table-'))
   const workspaceRoot = join(root, 'workspace')
   await mkdir(workspaceRoot)
   const original = join(workspaceRoot, file)
-  await writeFile(original, mode === 'document' ? documentSource : source)
+  await writeFile(original, mode === 'document' || paired ? documentSource : source)
   const host = new DocumentHostService(join(root, 'documents'))
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
@@ -89,13 +98,20 @@ async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbou
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
       if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
-        yield reply(request, '', mode === 'document' ? { method: 'builtin.document@1', targetFile: documentFile } : library.length
-          ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
+        yield reply(request, '', paired ? pairRequest
+          : mode === 'document' ? { method: 'builtin.document@1', targetFile: documentFile }
+          : library.length ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
           : { method: 'builtin.table@1', targetFile: output })
+      } else if (paired && requests.length <= 3 && !request.tools?.length) {
+        // The native workers may arrive in either order.
+        const task = JSON.stringify(request.messages)
+        if (task.includes('只负责 Word')) yield reply(request, JSON.stringify(mode === 'invalid-word'
+          ? { blocks: [{ source: '不存在的表' }] } : documentPlan))
+        else if (task.includes('只负责 Excel')) yield reply(request, JSON.stringify({ 清单: { add: { 合计: '=B2*12' } } }))
+        else yield reply(request, '未指定分工。')
       } else if (requests.length === 2 && !request.tools?.length) {
         if (mode === 'replace') await writeFile(original, replacement)
-        yield reply(request, JSON.stringify(mode === 'document'
-          ? { blocks: [{ type: 'paragraph', heading: 'title', text: '交接' }, { source: '清单' }] }
+        yield reply(request, JSON.stringify(mode === 'document' ? documentPlan
           : { 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
       } else yield reply(request, '没有其他操作。')
     } },
@@ -174,10 +190,75 @@ it('saves an editable Word title and the intact referenced table from one tool-f
   expect(saves[0].result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
   expect(reports).toEqual(['已保存 ' + documentFile])
   expect(await readFile(original, 'utf8')).toBe(documentSource)
+  await checkWordFile(workspaceRoot)
+}, 25_000)
+
+async function checkWordFile(workspaceRoot: string) {
   const doc = inspectOfficeContent(await readFile(join(workspaceRoot, documentFile)), 'docx')
   if (doc.format !== 'docx') throw new Error('Expected a Word document')
   expect(doc.paragraphs[0]).toMatchObject({ text: '交接', editable: true, style: { heading: 'Title' } })
   expect(doc.tables).toEqual([[['编号', '数量', '备注'], ['0007', '3', 'A&B <西仓> “暂存”'], ['0008', '0', '=B2 & "$1" 📦']]])
+}
+
+it('uses separate Excel and Word authors for the same records and reports both saved files once', async () => {
+  const { ended, requests, runs, reports, original, workspaceRoot } = await run('pair')
+  const tool = requests[0].tools?.find(t => t.name === 'workflow')
+  expect(tool?.inputSchema.properties).toHaveProperty('companionFile')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(ended.requests).toHaveLength(1)
+  expect(requests).toHaveLength(3)
+  const tasks = requests.slice(1).map(request => {
+    expect(request.tools ?? []).toHaveLength(0)
+    return JSON.stringify(request.messages)
+  })
+  const excel = tasks.find(text => text.includes('只负责 Excel'))
+  const word = tasks.find(text => text.includes('只负责 Word'))
+  expect(excel).toContain('数量')
+  expect(excel).not.toContain('A&B <西仓>')
+  expect(word).toContain('A&B <西仓>')
+  const workers = ended.workflow!.definition.nodes.filter(node => node.kind === 'worker')
+  expect(workers).toHaveLength(2)
+  for (const worker of workers) {
+    expect(worker.singlePass).toBe(true)
+    const child = await runs.read(ended.workflow!.nodes[worker.id].childRunId!)
+    expect(child?.requests).toHaveLength(1)
+    expect(child?.tools).toHaveLength(0)
+  }
+  const saves = ended.tools.filter(t => t.origin === 'host' && t.call.name === 'office.create')
+  expect(saves).toHaveLength(2)
+  for (const save of saves) expect(save.result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
+  expect(reports).toHaveLength(1)
+  for (const file of [output, documentFile]) expect(reports[0]).toContain(file)
+  expect(await readFile(original, 'utf8')).toBe(documentSource)
+  await checkWordFile(workspaceRoot)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('清单')!
+  expect(sheet.getCell('A2').value).toBe('0007')
+  expect(sheet.getCell('B3').value).toBe(0)
+  expect(sheet.getCell('C3').value).toBe('=B2 & "$1" 📦')
+  expect(sheet.getCell('D1').value).toBe('合计')
+  expect(sheet.getCell('D2').formula).toBe('B2*12')
+  expect(sheet.getCell('D3').formula).toBe('B3*12')
+}, 25_000)
+
+it('rejects a second Excel file as a Word companion before dispatch', () => {
+  const parse = (companionFile: string) => libraryInputSchema.parse(expandTableRequest({ ...pairRequest, companionFile }, pairInstruction))
+  expect(parse(documentFile).goals).toHaveLength(2)
+  expect(() => parse('备份.xlsx')).toThrow(/扩展名/)
+})
+
+it('never reports a missing Word companion as saved when its author references an unknown table', async () => {
+  const { ended, requests, workspaceRoot, original, reports } = await run('invalid-word')
+  const tasks = requests.slice(1).map(request => JSON.stringify(request.messages))
+  expect(tasks.some(text => text.includes('只负责 Word'))).toBe(true)
+  expect(tasks.some(text => text.includes('只负责 Excel'))).toBe(true)
+  const files = await readdir(workspaceRoot)
+  expect(files).not.toContain(documentFile)
+  expect(reports.join('\n')).not.toContain(documentFile)
+  const saved = ended.tools.filter(t => t.call.name === 'office.create' && t.result?.kind === 'read')
+  expect(saved).toHaveLength(files.includes(output) ? 1 : 0)
+  expect(await readFile(original, 'utf8')).toBe(documentSource)
 }, 25_000)
 
 it('uses the one whole open JSON draft and leaves the in-memory edit and disk source intact', async () => {
