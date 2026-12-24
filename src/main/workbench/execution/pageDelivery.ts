@@ -1,11 +1,13 @@
 import type { PageFault } from '../../../core/tools/ViewActionTools'
-import { committedFact, currentSave, previewIssueFacts, saveFact } from '../../../core/tools/modelToolResult'
-import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { committedFact, currentSave, previewIssueFacts, savedFilePath, saveFact } from '../../../core/tools/modelToolResult'
+import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { PageReview } from './htmlCreation'
+import type { HtmlDeliveryReport } from './standaloneHtmlDelivery'
 import { draftMetadata, failedImages, framesOf, missingPageResources, pageIdentity, readPageFrame as read, verifyEffectiveDraftIdentity,
-  type EffectivePageDraft, type pageDeliveryTimingBreakdown } from './effectivePageDraft'
+  unresolvedPageResources, type EffectivePageDraft, type EffectivePageDraftStore, type pageDeliveryTimingBreakdown } from './effectivePageDraft'
 
 export interface PageInspection {
   page: PageReview
@@ -17,6 +19,34 @@ export interface PageInspection {
   checkedAt?: number
   observations: (ToolResult | undefined)[]
   checked?: ToolResult
+  delivery?: HtmlDeliveryReport
+}
+
+function deliveryReport(receipt?: ToolResult) {
+  return receipt?.kind === 'read' ? (receipt.data as { pageInspection?: HtmlDeliveryReport })?.pageInspection : undefined
+}
+
+/** Only a passed recheck of this file resolves a confirmed defect. */
+export function remainingPageIssues(tools: ExecutionToolRecord[]) {
+  const latest = new Map<string, string>()
+  for (const tool of tools) {
+    const patch = tool.call.name === 'file.patch' && tool.result?.kind === 'read'
+      ? tool.result.data as { saved?: boolean; path?: string } : undefined
+    const file = patch?.saved ? patch.path : savedFilePath(tool)
+    if (!file || !/\.html?$/i.test(file)) continue
+    const report = deliveryReport(tool.result)
+    const key = normalizeWorkspacePath(file)
+    if (report?.status === 'failed') latest.set(key, file + '（' + (report.detail ?? '网页检查未通过') + '）')
+    else if (report?.status === 'passed') latest.delete(key)
+  }
+  return [...latest.values()]
+}
+
+export async function remainingPageProblems(record: ExecutionRunRecord, drafts: EffectivePageDraftStore) {
+  const missing = await unresolvedPageResources(record, drafts)
+  const issues = remainingPageIssues(record.tools)
+  if (missing.length) issues.unshift('网页缺少本地资源：' + missing.join('、'))
+  return issues
 }
 
 /** A single-page review cannot stand in for other tools' receipts. */
@@ -38,7 +68,8 @@ export function inspectPage(page: PageReview, draft: EffectivePageDraft, observa
   const failures = framesOf(observations, checked).flatMap(failedImages)
   if (draft.status !== 'stale') draft.failedImages = [...new Set(failures)]
   const effectiveDraft = draftMetadata(draft)
-  return { page, source: draft.source, missing: effectiveDraft.missing, effectiveDraft,
+  const delivery = deliveryReport(draft.receipt)
+  return { page, source: draft.source, missing: effectiveDraft.missing, effectiveDraft, delivery,
     observations, checked, requiredViews }
 }
 
@@ -91,7 +122,7 @@ function blockingIssue(issue: PreviewObservationIssue) {
   }
 }
 
-export function pageVerdict({ page, source, effectiveDraft, observations, checked, missing: reported, requiredViews = 1 }: PageInspection): {
+export function pageVerdict({ page, source, effectiveDraft, observations, checked, delivery, missing: reported, requiredViews = 1 }: PageInspection): {
   status: 'passed' | 'partial' | 'failed'; detail: string; fault?: PageFault; issue?: PreviewObservationIssue; versionChanged?: true
 } {
   const frames = observations.map(read)
@@ -149,6 +180,8 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
   if (action?.application === 'unknown' || action?.dispatch === 'dispatched' && action.observation === 'failed')
     return { status: 'partial', fault: 'dispatched_unverified', detail: number + '的操作结果不明，没有重复执行。' }
   if (problem) return { status: 'failed', fault: 'confirmed_defect', ...problem }
+  if (delivery?.status === 'failed' && delivery.detail)
+    return { status: 'failed', fault: 'confirmed_defect', detail: delivery.detail }
   const fault = all.flatMap(frame => frame?.errors ?? []).find(e => e.level !== 'warning')
   const unresolved = step?.result.kind === 'error' && step.result.code.startsWith('view-check-target-')
     || step?.expectation?.status === 'unverified'

@@ -27,7 +27,8 @@ const version = z.string().min(1)
 const content = z.string()
 const paths = z.array(path).min(1)
 const workspace = { source: z.literal('workspace').optional() }
-const patchFile = { ...workspace, path, expectedVersion: version.optional() }
+const inlineImages = z.boolean().optional()
+const patchFile = { ...workspace, path, expectedVersion: version.optional(), inlineImages }
 const from = z.string().min(1).optional()
 const prepareParent = z.boolean().optional()
 // The host also creates drafts without a wire envelope during existing imports.
@@ -39,7 +40,7 @@ export function officeFileFormat(input: { kind?: string; name?: string; path?: s
   const filename = (input.name ?? input.path)?.toLowerCase()
   return officeFileKinds.find(format => format === input.kind) ?? officeFileKinds.find(format => filename?.endsWith('.' + format))
 }
-const createFile = namedFile.extend({ ...workspace, mode: z.literal('create'), name: namedFile.shape.name.optional(),
+const createFile = namedFile.extend({ ...workspace, mode: z.literal('create'), name: namedFile.shape.name.optional(), inlineImages,
   kind: z.enum([...namedFile.shape.kind.unwrap().options, ...officeFileKinds]).optional(), content: content.optional(), from })
   .superRefine((input, ctx) => {
     if (officeFileFormat(input)) {
@@ -101,6 +102,8 @@ export interface AgentFileContext {
   readOnlyRoots?: readonly string[]
   /** Prepared copy of the submitted page. Keep the model's original operation intact. */
   htmlCopy?: { source: string; notice?: string }
+  /** Pack the resolved HTML after applying patches or merging a replacement. */
+  inlineHtmlImages?: (filename: string, source: string) => Promise<string>
   draftResources?: DocumentResources
   /** Last source the author saw or supplied, before any concurrent edits were merged. */
   sourceBasis?: (filename: string, document?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>) =>

@@ -42,9 +42,9 @@ export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelTo
 export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelToolDefinition[] {
   return [...tools.filter(t => ['file.grep', 'file.patch', 'view.check'].includes(t.name)).map(t => {
     if (t.name !== 'file.patch') return t
-    const { oldText, newText, edits, range } = t.inputSchema.properties as ModelJsonObject
+    const { oldText, newText, edits, range, inlineImages } = t.inputSchema.properties as ModelJsonObject
     return { ...t, description: t.description + '已绑定当前页及版本。软件自动保存、复验并交付，省略 finish。只有用户另有未做的步骤才填 false。',
-      inputSchema: { ...t.inputSchema, properties: { oldText, newText, edits, range, finish } } }
+      inputSchema: { ...t.inputSchema, properties: { oldText, newText, edits, range, inlineImages, finish } } }
   }), generalEntry]
 }
 

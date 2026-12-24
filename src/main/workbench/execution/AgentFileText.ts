@@ -1,6 +1,6 @@
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { mapAcknowledgedRange, type SourceSplice } from '../../../core/tools/ToolReadCoverage'
-import { applyTextPatches, matchTextPatches, type FilePatch } from './textPatchMatch'
+import { applyTextPatches, matchTextPatches, type FilePatch, type LocatedEdit } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -13,7 +13,7 @@ import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
+import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecords'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
@@ -21,7 +21,6 @@ import { scopedArtifactParent } from './HostArtifactDeliveryService'
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' | 'raw' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
-type Patches = ReturnType<typeof matchTextPatches>
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
@@ -270,7 +269,16 @@ export class AgentFileText {
   }
 
   private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
-    edits?: Patches, rebased = false): Promise<AgentFileOutcome> {
+    edits?: LocatedEdit[], rebased = false): Promise<AgentFileOutcome> {
+    if (context.inlineHtmlImages) {
+      const packed = await context.inlineHtmlImages(filename, next)
+      if (packed !== next) {
+        this.assertText(filename, packed)
+        if (edits && (current.snapshot || current.source.includes(HTML_AUTHORING_DATA_ID)))
+          edits = documentSourceEdits(current.source, packed)
+        next = packed
+      }
+    }
     if (current.snapshot) {
       const snapshot = current.snapshot
       const approvedOutside = context.permission !== 'full' && !isInsideRoot(context.workspaceRoot, filename)

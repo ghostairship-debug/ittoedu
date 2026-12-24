@@ -268,22 +268,42 @@ export async function exportPosterStandalone(owner: DocumentSession, receipt: Po
 }
 
 type PageCheck = Target['locators'] & Pick<PosterReceipt, 'expected'>
+export type PageRenderIssue =
+  | { kind: 'missing-required-image' | 'image-load-failed' | 'clipped-text'; target: string }
+  | { kind: 'text-overlap'; target: string; other: string }
+type RenderCheck = { requiredImage: boolean }
+export type PageRenderReport = { issues: PageRenderIssue[]; visibleImages: number }
 
-/** Shared by the isolated desktop reader and the file:// browser check. Runs in the page. */
-export async function inspectPosterPage(locators: PageCheck, expected = locators.expected) {
+/** This function crosses the reader boundary via toString() and Playwright evaluate.
+ * Keep the DOM helpers inside it. Only the locator contract verifies a bound GLX poster. */
+export function inspectPosterPage(locators: RenderCheck): Promise<PageRenderReport>
+export function inspectPosterPage(locators: PageCheck, expected?: PageCheck['expected']): Promise<boolean>
+export async function inspectPosterPage(locators: PageCheck | RenderCheck, expected?: PageCheck['expected']) {
   await document.fonts.ready
   const definitions = 'defs,symbol,clipPath,mask,pattern,marker,foreignObject,metadata,title,desc,[hidden]'
-  function visible(node: Element, whole = true) {
-    const rect = node.getBoundingClientRect()
+  function hidden(style: CSSStyleDeclaration) {
+    return style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0
+  }
+  function clips(overflow: string) {
+    return overflow === 'hidden' || overflow === 'clip'
+  }
+  function visible(node: Element, whole = true, rect = node.getBoundingClientRect(), clipSelf = false) {
     if (!(rect.width > 0 && rect.height > 0) || node.closest(definitions)) return false
     let left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom
     for (let parent: Element | null = node; parent; parent = parent.parentElement) {
       const style = getComputedStyle(parent)
-      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false
-      if (parent === node) continue
+      if (hidden(style)) return false
+      if (style.position === 'fixed') {
+        left = Math.max(left, 0)
+        top = Math.max(top, 0)
+        right = Math.min(right, window.innerWidth)
+        bottom = Math.min(bottom, window.innerHeight)
+      }
+      // A text range can overflow its own box as well as its ancestors.
+      if (parent === node && !clipSelf) continue
       const svg = parent instanceof SVGSVGElement
-      const clipX = svg || /^(hidden|clip)$/.test(style.overflowX)
-      const clipY = svg || /^(hidden|clip)$/.test(style.overflowY)
+      const clipX = svg || clips(style.overflowX)
+      const clipY = svg || clips(style.overflowY)
       if (!clipX && !clipY) continue
       const box = parent.getBoundingClientRect()
       // DOMRects are in viewport coordinates. Client metrics are untransformed layout pixels.
@@ -302,6 +322,84 @@ export async function inspectPosterPage(locators: PageCheck, expected = locators
     return right > left && bottom > top && (!whole ||
       left === rect.left && top === rect.top && right === rect.right && bottom === rect.bottom)
   }
+  const images = document.querySelectorAll<HTMLImageElement | SVGImageElement>('img,svg image')
+  async function decoded(node: HTMLImageElement | SVGImageElement | string) {
+    const url = typeof node === 'string' ? node : node instanceof HTMLImageElement ? node.currentSrc : node.href.baseVal
+    if (!url?.startsWith('data:image/')) return false
+    const image = node instanceof HTMLImageElement ? node : new Image()
+    if (image !== node) image.src = url
+    try { await image.decode(); return true } catch { return false }
+  }
+  if ('requiredImage' in locators) {
+    const issues: PageRenderIssue[] = []
+    let visibleImages = 0
+    for (const node of images) {
+      if (node.closest(definitions)) continue
+      const src = node instanceof HTMLImageElement ? node.getAttribute('src') : node.href.baseVal
+      if (src && !src.startsWith('data:')) continue
+      if ((node instanceof HTMLImageElement && node.complete && node.naturalWidth === 0) || !await decoded(node)) {
+        const name = node.getAttribute('alt') || node.id || '内嵌图片'
+        issues.push({ kind: 'image-load-failed', target: name.slice(0, 100) })
+      } else if (visible(node, false)) visibleImages++
+    }
+    for (const node of document.querySelectorAll('*')) {
+      const background = getComputedStyle(node).backgroundImage
+      if (!background || background === 'none' || !visible(node, false)) continue
+      for (const [, url] of background.matchAll(/url\("(data:image\/[^"]+)"\)/gi)) {
+        if (await decoded(url)) visibleImages++
+        else issues.push({ kind: 'image-load-failed', target: node.id.slice(0, 100) || '背景图片' })
+      }
+    }
+    if (locators.requiredImage && !visibleImages && !issues.length) issues.push({ kind: 'missing-required-image', target: '主图' })
+
+    function hiddenPage(node: Element) {
+      for (let el: Element | null = node; el; el = el.parentElement) {
+        const style = getComputedStyle(el)
+        if (style.display === 'none' || el instanceof HTMLElement && hidden(style)) return true
+      }
+      return false
+    }
+    const groups = new Map<Element, { rect: DOMRect; text: string }[]>()
+    const keyText = 'svg text, #date, time, [id$="-date"], #remaining'
+    for (const node of document.querySelectorAll(keyText + ', h1, h2, p, span, div')) {
+      const key = node.matches(keyText)
+      if (!key && (node.childElementCount || !/^(absolute|fixed)$/.test(getComputedStyle(node).position))) continue
+      const text = node.textContent?.trim()
+      if (!text || !node.parentElement || node.parentElement.closest('[hidden],dialog:not([open]),details:not([open])')
+        || node.closest('defs,symbol,clipPath,mask,pattern,marker,[aria-hidden="true"],[role="presentation"]')) continue
+      if (key && hiddenPage(node)) continue
+      const style = getComputedStyle(node)
+      const clipSelf = node instanceof HTMLElement && (clips(style.overflowX) || clips(style.overflowY))
+      let rect = node.getBoundingClientRect()
+      if (!key || clipSelf) {
+        // The element may span the entire row even when its glyphs do not.
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        rect = range.getBoundingClientRect()
+      }
+      const target = text.slice(0, 100)
+      if (!visible(node, true, rect, clipSelf)) {
+        if (key) issues.push({ kind: 'clipped-text', target })
+        continue
+      }
+      const group = node.closest('svg') ?? node.parentElement
+      const siblings = groups.get(group) ?? []
+      for (const other of siblings) {
+        if (other.text === target) continue
+        const box = other.rect
+        const width = Math.min(rect.right, box.right) - Math.max(rect.left, box.left)
+        const height = Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top)
+        if (width > 0 && height > 0 && width * height > .6 * Math.min(rect.width * rect.height, box.width * box.height)) {
+          issues.push({ kind: 'text-overlap', target, other: other.text })
+          break
+        }
+      }
+      siblings.push({ rect, text: target })
+      groups.set(group, siblings)
+    }
+    return { issues, visibleImages }
+  }
+  if (expected === undefined) expected = locators.expected
   function reading(selector: string, value?: string) {
     const node = document.getElementById(selector.slice(1))
     const text = node?.textContent?.trim()
@@ -319,15 +417,9 @@ export async function inspectPosterPage(locators: PageCheck, expected = locators
     for (const node of svg.querySelectorAll('text'))
       if (!node.closest(definitions) && !visible(node)) return false
   } else if (!reading(locators.remaining, expected?.remaining)) return false
-  const images = document.querySelectorAll<HTMLImageElement | SVGImageElement>('img,svg image')
   if (!images.length) return false
   for (const node of images) {
-    const url = node instanceof HTMLImageElement ? node.currentSrc : node.href.baseVal
-    if (!url?.startsWith('data:image/')) return false
-    const image = node instanceof HTMLImageElement ? node : new Image()
-    if (image !== node) image.src = url
-    try { await image.decode() } catch { return false }
-    if (!visible(node, false)) return false
+    if (!await decoded(node) || !visible(node, false)) return false
   }
   return true
 }
