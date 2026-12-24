@@ -780,15 +780,40 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (receiver.name === 'Array' && memberName(callee) === 'from') return args.length === 1 && domCollection(args[0], seen)
     return receiver.name === 'document' && memberName(callee) === 'querySelectorAll' && args.length === 1
   }
+  // Follow stable aliases and simple element factories, including helpers
+  // that configure an element before returning it. A global or a record field
+  // named "dataset" may itself refer to an image and must stay a URL receiver.
+  const elementReceiver = (node: JsNode, seen = new Set<JsNode>()): boolean => {
+    if (seen.has(node)) return false
+    seen.add(node)
+    if (node.type === 'Identifier') {
+      const binding = bindingOf(node)
+      return !!binding?.initial && !binding.duplicate && !assignments.has(binding) && elementReceiver(binding.initial, seen)
+    }
+    if (node.type !== 'CallExpression') return false
+    const callee = unwrap(node.callee as JsNode)
+    if (callee.type === 'MemberExpression' && ['createElement', 'createElementNS', 'querySelector', 'getElementById', 'closest'].includes(memberName(callee) ?? ''))
+      return true
+    const fn = functionValue(callee)
+    if (!fn) return false
+    const body = fn.body as JsNode
+    const last = body.type === 'BlockStatement' ? (body.body as JsNode[]).at(-1) : undefined
+    if (last && allNodes.some(n => n.type === 'ReturnStatement' && n.start > body.start && n.start < last.start)) return false
+    const value = last?.type === 'ReturnStatement' ? last.argument as JsNode : expressionBody(fn)
+    return !!value && elementReceiver(value, seen)
+  }
   // A local container remains a data receiver when it stores a runtime answer.
   // Its contents need not be statically known: assigning input.value or a function
   // parameter does not turn the container itself into a DOM/style resource sink.
   // This fact does not propagate through indexed reads to the stored value.
-  const localContainer = (node: JsNode, seen = new Set<Binding>()): Binding | undefined => {
-    if (node.type !== 'Identifier') return undefined
+  const localContainer = (node: JsNode, seen = new Set<Binding>()): boolean => {
+    // el.dataset.action writes a data-* attribute, not a form URL. A later
+    // assignment to form.action or image.src is checked on its own receiver.
+    if (node.type === 'MemberExpression') return memberName(node) === 'dataset' && elementReceiver(node.object as JsNode)
+    if (node.type !== 'Identifier') return false
     const binding = bindingOf(node)
-    if (!binding?.initial || binding.duplicate || seen.has(binding) || assignments.has(binding)) return undefined
-    if (['ArrayExpression', 'ObjectExpression'].includes(binding.initial.type)) return binding
+    if (!binding?.initial || binding.duplicate || seen.has(binding) || assignments.has(binding)) return false
+    if (['ArrayExpression', 'ObjectExpression'].includes(binding.initial.type)) return true
     return localContainer(binding.initial, new Set(seen).add(binding))
   }
   // A tokenizer, for example, can keep its current record in a class field.

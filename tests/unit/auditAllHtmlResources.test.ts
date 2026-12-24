@@ -18,6 +18,23 @@ import { tmpdir } from 'node:os'
 const bytes = (text: string) => new TextEncoder().encode(text)
 const svg = bytes('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>')
 const extract = (html: string, files: Record<string, Uint8Array> = {}) => extractHtmlResources({ html, siblingFiles: new Map(Object.entries(files)) })
+it('packs DOM dataset metadata while retaining actual URL assignments in the same script', async () => {
+  const code = `function node(tag){const el=document.createElement(tag); el.type="button"; return el}
+    const b=node("button"); b.dataset.action="sort";
+    const label=b["dataset"]; label.action="update"; b.dataset.src="info"`
+  const text = '<script>' + code + '</script>'
+  const packed = await preparePortableHtml({ filename: 'index.html', text, bytes: bytes(text), siblingFiles: new Map() })
+  expect(new TextDecoder().decode(packed)).toContain(code)
+  const mixed = extract(`<img id="dataset"><script>${code};
+    const form=document.createElement('form'); form.action="form-endpoint";
+    window.dataset.src="named.png";
+    const refs={dataset:new Image()};refs.dataset.src="photo.png";document.body.append(refs.dataset);
+    function make(flag){if(flag)return refs;return node("button")} make(true).dataset.src="other.png";
+    let target=b.dataset; target=new Image(); target.src="cover.png"</script>`)
+  expect(mixed.diagnostics.filter(d => d.code === 'missing-relative-resource').map(d => d.reference))
+    .toEqual(expect.arrayContaining(['form-endpoint', 'named.png', 'photo.png', 'other.png', 'cover.png']))
+})
+
 it('resolves site entry scripts and styles without changing page navigation, remote bases or script literals', () => {
   const links = '<script type="module" src="/build/main.js?v=2"></script><link rel="stylesheet" href="/public/main.css">'
   const other = '<a href="/docs.html">文档</a><script src="//static.example/lib.js"></script>'
