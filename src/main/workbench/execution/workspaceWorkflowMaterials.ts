@@ -66,6 +66,13 @@ const projections = new WeakMap<AbortSignal, Map<string, Promise<ReturnType<type
 type Files = Pick<AgentFileService, 'execute' | 'readCurrentMaterial'>
 const kindOf = (file: string) => /\.xlsx$/i.test(file) ? 'fields' : /\.(?:png|jpe?g|webp)$/i.test(file) ? 'image' : undefined
 
+/** Use the same identity at selection and settlement, including relative chat pins. */
+export function workflowMaterialPin(root: string | null | undefined, context: ExecutionFileContext | undefined, source: string) {
+  const key = (file: string) => normalizeWorkspacePath(root ? path.resolve(root, file) : file)
+  const target = key(source)
+  return context?.references.find(ref => ref.scope === 'file' && key(ref.path) === target)
+}
+
 function collectMaterialPaths(root: string, files: readonly string[], paths = new Map<string, string>()) {
   for (const file of files) {
     if (!kindOf(file) || path.basename(file).startsWith('~$')) continue
@@ -113,7 +120,10 @@ export async function prepareWorkflowMaterials(files: Files, context: WorkspaceW
     if (selected.length !== 1) continue
     const file = selected[0]
     try {
-      if (!reads.has(file)) reads.set(file, files.readCurrentMaterial(context, file))
+      if (!reads.has(file)) {
+        const pin = kind === 'image' ? workflowMaterialPin(workspaceRoot, fileContext, file) : undefined
+        reads.set(file, files.readCurrentMaterial(context, file, pin))
+      }
       const { path: source, version: sourceVersion, bytes } = await reads.get(file)!
       signal.throwIfAborted()
       if (!bytes.byteLength) continue

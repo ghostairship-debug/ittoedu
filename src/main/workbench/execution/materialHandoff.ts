@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { pageTableSource, savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
+import { workflowMaterialPin } from './workspaceWorkflowMaterials'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
@@ -462,7 +463,11 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
           if (matches.length !== 1 || matches[0].version !== sourceVersion) return false
         }
         const path = source ?? workbook
-        if (path) verified.set(path, sourceVersion)
+        // The whole-file pin is the editor's base. Only after the frozen job
+        // matches the complete draft version above can it satisfy that pin.
+        const pin = source ? workflowMaterialPin(record.input.workspaceRoot, record.input.fileContext, source) : undefined
+        const base = pin?.fileVersion
+        if (path) verified.set(pin?.path ?? path, base && sourceVersion.startsWith('image-draft:' + base + ':') ? base : sourceVersion)
       }
       continue
     }

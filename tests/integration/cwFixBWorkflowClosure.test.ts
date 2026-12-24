@@ -95,14 +95,18 @@ function answer(model: ModelRequest, call?: { name: string; input: unknown }, co
 
 it.each([
   { scenario: 'publishes both isolated workers from the live workbook and frozen image with one parent request', swap: false },
+  { scenario: 'freezes the same unsaved image rotation for both authors and both standalone files', currentImage: true, swap: false },
   { scenario: 'binds a selected canvas without a coordinator and checks both actual publications', pinned: true, swap: false },
   { scenario: 'checks just the selected page and reports the other sealed candidate with a text-only connection', pinned: true, onlyPage: true, swap: false },
   { scenario: 'retains an unverified portable render even when both previews load', pinned: true, unverified: true, swap: false },
   { scenario: 'does not author or publish a worker whose image changed between worker freezes', swap: true },
-])('$scenario', async ({ swap, pinned, onlyPage, unverified }) => {
+])('$scenario', async ({ swap, pinned, onlyPage, unverified, currentImage }) => {
   const { host, root, workspaceRoot, draft, file } = await fixture()
   if (unverified) render.mockRejectedValueOnce(new Error('reader unavailable'))
   const imagePath = join(workspaceRoot, 'art', image)
+  const picture = currentImage ? await host.artifacts.bind(imagePath) : undefined
+  if (picture) host.setMediaCopyPreparer(async path => path === imagePath
+    ? [{ binding: picture, operations: [{ type: 'image.rotate', degrees: 90 }] }] : [])
   let replaced: Promise<void> | undefined
   const versions: string[] = []
   let engine!: ExecutionEngine
@@ -139,6 +143,7 @@ it.each([
       material: async () => { throw new Error('unexpected attachment') },
       authorize: source => host.agentFiles.authorizeTaskInput(access, source),
       opened: path => host.readOpenedTaskInput(path),
+      currentMedia: path => host.agentFiles.readCurrentMedia(access, path),
       disk: source => host.agentFiles.readAuthorizedFile(access, source),
     }, options)
     // Even when dispatched concurrently, the second capture reads the replacement.
@@ -192,7 +197,7 @@ it.each([
       expect(packet).not.toContain(png.toString('base64'))
       expect(seen.has(path)).toBe(false)
       seen.add(path)
-      expect(illustration).toEqual({ slot: '插画', ref: 'cw-result:image1', width: 4, height: 2 })
+      expect(illustration).toEqual({ slot: '插画', ref: 'cw-result:image1', width: picture ? 2 : 4, height: picture ? 4 : 2 })
       expect(table.keyColumn).toBe('场次')
       const content = '<!doctype html><meta charset="utf-8"><img src="' + illustration.ref
         + '"><p>' + JSON.stringify(table.records) + '</p>'
@@ -215,7 +220,8 @@ it.each([
     const started = await engine.start({ ...input, workspaceId: 'local', instruction: task,
       ...(pinned && { orchestration: 'workflow' as const, originalInstruction, ...freezeStudioSubmission(plan, originalInstruction) }),
       fileContext: { openFiles: [{ ...draft.binding, format: 'xlsx', active: true }],
-        references: [{ scope: 'file', pinned: true, ...draft.binding }] },
+        references: [{ scope: 'file', pinned: true, ...draft.binding },
+          ...(picture ? [{ scope: 'file' as const, pinned: true, ...picture, path: join('art', image) }] : [])] },
       selectionSource: { role: 'conversation', reason: 'fixture' },
       inputContext: { id: 'new', capturedAt: 1, instruction: task, context: [], attachments: [] } })
     const result = await engine.wait(started.runId)
@@ -266,6 +272,10 @@ it.each([
     for (const { targetFile } of published) {
       const html = await readFile(join(workspaceRoot, targetFile), 'utf8')
       expect(html).toContain('data:image/png;base64,')
+      if (picture) {
+        const embedded = Buffer.from(html.match(/data:image\/png;base64,([\w+/=]+)/)![1], 'base64')
+        expect([embedded.readUInt32BE(16), embedded.readUInt32BE(20)]).toEqual([2, 4])
+      }
       expect(html).not.toMatch(privateData)
       const rows = JSON.parse(html.match(/<p>(.*?)<\/p>/)![1])
       const dates = [{ 场次: '午后', 日期: '2027-04-18' }, { 场次: '清晨', 日期: '2027-04-17' }]

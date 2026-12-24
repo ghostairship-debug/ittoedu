@@ -445,6 +445,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       authorize: source => host.agentFiles.authorizeTaskInput(fileContext(runId), source),
       directory: (source, signal) => host.agentFiles.taskInputDirectory(fileContext(runId), source, signal),
       opened: filename => host.readOpenedTaskInput(filename),
+      currentMedia: filename => host.agentFiles.readCurrentMedia(fileContext(runId), filename),
       disk: source => host.agentFiles.readAuthorizedFile(fileContext(runId), source, options.jobId),
     }, options) },
     computeInputs: { freeze: (runId, sources, jobId) => freezeComputeInputs(sources,

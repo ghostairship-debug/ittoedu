@@ -600,14 +600,16 @@ export class AgentFileService implements AgentFilePort {
       return { path: filename, name: path.basename(filename), version: sourceDocumentVersion(opened),
         bytes: new TextEncoder().encode(opened.model.source) }
     }
-    if (/\.pdf$/i.test(filename)) {
-      const source = await this.filenameOrDirectory(context, filename, false)
-      context.assertActive?.()
-      const material = await this.host.readCurrentPdfMaterial(source, expected, context.assertActive)
-      context.assertActive?.()
-      return { path: source, name: path.basename(source), ...material }
-    }
-    return this.readAuthorizedFile(context, filename)
+    return await this.readCurrentMedia(context, filename, expected) ?? this.readAuthorizedFile(context, filename)
+  }
+  async readCurrentMedia(context: AgentFileContext, filename: string,
+    expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>) {
+    if (!/\.(?:pdf|png|jpe?g|webp|avif)$/i.test(filename)) return
+    const source = await this.filenameOrDirectory(context, filename, false)
+    context.assertActive?.()
+    const material = await this.host.readCurrentMediaMaterial(source, expected, context.assertActive)
+    context.assertActive?.()
+    return { path: source, name: path.basename(source), ...material }
   }
   async readAuthorizedFile(context: AgentFileContext, raw: string, jobId?: string): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }> {
     context.assertActive?.()

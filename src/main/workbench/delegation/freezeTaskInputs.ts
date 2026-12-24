@@ -46,6 +46,7 @@ export interface TaskInputFreezePorts {
   /** A directory capture keeps its own read boundary and verifies membership/identity after freezing its files. */
   directory?(source: string, signal?: AbortSignal): Promise<{ files: readonly string[]; verify(): Promise<void> } | undefined>
   opened(filename: string): Promise<DocumentSnapshot | undefined>
+  currentMedia?(filename: string): Promise<{ name: string; bytes: Uint8Array; version: string } | undefined>
   disk(source: string): Promise<{ name: string; bytes: Uint8Array; version: string }>
 }
 const encoder = new TextEncoder()
@@ -128,7 +129,8 @@ export async function freezeTaskInputs(sources: readonly string[], ports: TaskIn
           bytes: new Uint8Array(bytes), version, ...(modelRepresentation ? { modelRepresentation } : {}) })
       }
     } else {
-      const file = await ports.disk(source)
+      const media = options.sourceVersion === 'disk' ? undefined : await ports.currentMedia?.(filename)
+      const file = media ?? await ports.disk(source)
       active()
       let text: string | undefined
       if (textExtension.test(file.name)) try { text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes) } catch { /* Original bytes remain available. */ }

@@ -3,7 +3,7 @@ import { currentEmbeddedSource } from './office/embeddedWorkbook'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../shared/workbench/executionEvents'
 import { DocumentSaveFailure, type DocumentSaveFact, type DocumentSaveIdentity, type DocumentSourcePublication, type SavedCourseIdentity } from '../../shared/workbench/documentSave'
 import type { SaveReceipt } from '../../shared/workbench/toolPorts'
-import { documentDigest } from '../../core/documents/documentDigest'
+import { documentDigest, documentOperationDigest } from '../../core/documents/documentDigest'
 import { sourceFileKind } from '../../shared/workbench/sourceFileKind'
 import { analyzeHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
@@ -419,24 +419,29 @@ export class DocumentHostService {
     this.mediaCopyPreparer = prepare
   }
 
-  /** The caller authorizes this exact path first. A chat reference pins the PDF base,
+  /** The caller authorizes this exact path first. A chat reference pins the disk base,
    * while the unsaved gestures belong to the editor and must not be saved by a read. */
-  async readCurrentPdfMaterial(filename: string, expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>,
+  async readCurrentMediaMaterial(filename: string, expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>,
     assertActive?: () => void) {
+    const pdf = /\.pdf$/i.test(filename)
+    const label = pdf ? 'PDF' : '图片'
     const drafts = await this.mediaCopyPreparer?.(filename, 'file') ?? []
     assertActive?.()
-    if (drafts.length > 1) throw new Error('此 PDF 有多个打开的当前稿，请确认要使用的版本。')
+    if (drafts.length > 1) throw new Error('此' + label + '有多个打开的当前稿，请确认要使用的版本。')
     const draft = drafts[0]
     const binding = draft ? this.artifacts.resolveBinding(draft.binding) : await this.artifacts.bind(filename)
     if (canonicalKey(binding.path) !== canonicalKey(filename)
       || (expected?.fileVersion !== undefined && expected.fileVersion !== binding.fileVersion)
       || (expected?.bindingVersion !== undefined && expected.bindingVersion !== binding.bindingVersion))
-      throw new Error('引用的 PDF 位置或版本已改变，请重新选择。')
+      throw new Error('引用的' + label + '位置或版本已改变，请重新选择。')
     if (!draft?.operations.length) return { version: binding.fileVersion, bytes: await this.artifacts.read(binding) }
     const [copy] = await this.fileCoordinator.withFileAccess(() => this.artifacts.captureCopyContent(filename, 'file', drafts))
-    if (!copy) throw new Error('读取期间 PDF 位置已改变，请重新选择。')
-    // Re-encoding a PDF can change metadata. Version the editor's inputs, not its serialization.
-    return { version: `pdf-draft:${documentDigest([binding.fileVersion, draft.operations])}`, bytes: copy.bytes }
+    if (!copy) throw new Error('读取期间' + label + '位置已改变，请重新选择。')
+    // Keep the existing PDF identity. Placed image layers can contain large
+    // byte arrays, so use the operation encoder that hashes each layer in place.
+    const version = pdf ? `pdf-draft:${documentDigest([binding.fileVersion, draft.operations])}`
+      : `image-draft:${binding.fileVersion}:${documentOperationDigest(draft.operations)}`
+    return { version, bytes: copy.bytes }
   }
 
   /** The original input owner confirms its draft before Main captures an already-open source. */
