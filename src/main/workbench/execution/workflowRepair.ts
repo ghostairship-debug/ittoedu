@@ -102,6 +102,6 @@ export function repairWorkflowChecks(state: WorkflowState, input: WorkflowRepair
   }
   const definition = { ...current.definition, nodes: [...current.definition.nodes.map(node =>
     current.nodes[node.id].status === 'pending' ? redirectWorkflowDependencies(node, replacements) : node), ...additions] }
-  const next = reviseWorkflow(current, definition, input.revision, input.reason)
+  const next = reviseWorkflow({ ...current, replacements }, definition, input.revision, input.reason)
   return validateWorkflowState({ ...next, replacements, status: 'running' })
 }

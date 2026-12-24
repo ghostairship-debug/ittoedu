@@ -73,7 +73,7 @@ export class LangGraphWorkflowHost {
 
   async run(options: LangGraphWorkflowRun): Promise<LangGraphWorkflowResult> {
     const { workflow } = options
-    const definition = validateWorkflowDefinition(workflow.definition), revision = workflow.revision
+    const definition = validateWorkflowDefinition(workflow.definition, 'execution', workflow.replacements), revision = workflow.revision
     if (definition.schemaVersion !== 2 || definition.nodes.some(node => node.kind === 'agent'))
       throw new Error('LangGraph host requires schemaVersion 2; legacy agent phases retain their original scheduler')
     if (workflow.runtime && (workflow.runtime.kind !== 'langgraph' || workflow.runtime.ownerRunId !== options.checkpointOwnerRunId

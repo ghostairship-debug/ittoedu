@@ -16,6 +16,10 @@ interface WorkflowNodeBase {
   label?: string
   needs?: string[]
   when?: WorkflowCondition
+  /** V2 candidate for a delivery target, not a publication receipt. */
+  reviewFor?: string
+  /** Accepted by the host on revision, pointing to the candidate actually consumed. */
+  continuesFrom?: string
 }
 export type WorkflowNode = WorkflowNodeBase & (
   | { kind: 'agent'; task: string }

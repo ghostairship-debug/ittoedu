@@ -111,7 +111,8 @@ import type { SealedTaskModuleBindings } from '../../../shared/workbench/taskSou
 import type { ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { repairWorkflowChecks } from './workflowRepair'
 import { workflowDependencySources } from './workflowArtifacts'
-import { createWorkflow, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
+import { createWorkflow, parseWorkflowControl, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
+import { checkCandidateDispatch } from './workflowPendingTargets'
 import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
@@ -1587,7 +1588,7 @@ export class ExecutionEngine {
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: userSteeringCount(record, true) }
       return { kind: 'read', data: { status: 'running', name: definition.name } }
     }
-    const input = workflowInputSchema.parse(tool.call.input)
+    const input = parseWorkflowControl(tool.call.input, record.workflow?.replacements)
     if (input.action === 'describe') return { kind: 'read', data: {
       inputSchema: workflowAdvancedInputSchema, ...(record.workflow ? { definition: record.workflow.definition } : {}),
       notice: '这是按需展开的低层图合同；普通任务使用 plan 或 creation。图编辑不增加权限。',
@@ -1613,7 +1614,8 @@ export class ExecutionEngine {
       const target = await this.options.gateway.validateCreationPageTargets(record.runId, intent.project, paths)
       tool.effectTargets = [target]
       proposed = buildCreationWorkflow(intent, record.input.instruction)
-    } else proposed = resolveWorkflowDefinition(input, record.workflow?.definition, availableTools?.has('view.check'))
+    } else proposed = 'definition' in input ? input.definition
+      : resolveWorkflowDefinition(input, record.workflow?.definition, availableTools?.has('view.check'))
     if (proposed) {
       if (input.action === 'revise' && 'plan' in input && record.workflow) {
         // A remaining-task plan need not restate executed protocol. Keep the
@@ -1632,7 +1634,7 @@ export class ExecutionEngine {
       const previousPhase = input.action === 'start' && 'preset' in input && input.preset === 'creation'
         && record.workflow?.definition.schemaVersion === 2 && record.workflow.status === 'completed'
         && !await this.originalCreationContract(record, tool) ? record.workflow : undefined
-      const definition = validateWorkflowDefinition(proposed)
+      const definition = validateWorkflowDefinition(proposed, 'execution', record.workflow?.replacements)
       await this.validateWorkflowCapabilities(active, definition, availableTools)
       if (active.stopped) throw new Error('任务已停止；流程未修改')
       if (input.action === 'start') {
@@ -1645,7 +1647,10 @@ export class ExecutionEngine {
           this.options.gateway.allowCreationCoedit(record.runId, tool.effectTargets[0]!.documentId)
       } else if (input.action === 'revise') {
         if (!record.workflow) throw new Error('当前任务没有工作流')
-        record.workflow = reviseWorkflow(record.workflow, definition, input.revision, input.reason)
+        const settled = record.workflow.definition.nodes.some(node => node.reviewFor) ? await this.settlementRecord(record) : undefined
+        if (active.stopped) throw new Error('任务已停止；流程未修改')
+        record.workflow = reviseWorkflow(record.workflow, definition, input.revision, input.reason,
+          settled && { record: settled, controlCallId: tool.callId })
       }
     } else if (input.action === 'revise' && 'repairs' in input) {
       const before = record.workflow
@@ -1703,7 +1708,8 @@ export class ExecutionEngine {
     }
     if (record.workflow && (proposed || repaired || input.action === 'resume'))
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: reviewedSteering }
-    return { kind: 'read', data: record.workflow ? { ...workflowContextData(record, await this.workflowSources(record)),
+    return { kind: 'read', data: record.workflow ? { ...workflowContextData(record, await this.workflowSources(record), true,
+      record.workflow.definition.nodes.some(node => node.reviewFor) ? await this.settlementRecord(record) : undefined),
       ...(deliveryVersion && { deliveryVersion }),
       ...((input.action === 'status' || proposed || repaired) && !record.workflow.definition.nodes.some(node => node.label)
         ? { definition: record.workflow.definition } : {}),
@@ -1996,6 +2002,7 @@ export class ExecutionEngine {
                 call = { ...call, input: canonical }
               }
               expectedDocument ??= existingDeliveryVersion(record, definition.id, sources)
+              await checkCandidateDispatch(state, definition, call, () => this.settlementRecord(record))
               if (!mayRun()) return
               Object.assign(node, { status: 'running', runId: record.runId, startedAt: this.now(),
                 callId: `${record.runId}:workflow:${encodeURIComponent(definition.id)}:attempt:${node.attempt ?? 0}` })
@@ -2408,8 +2415,10 @@ export class ExecutionEngine {
     }
     return { ...record, tools, visualAnalyses: lineage.flatMap(run => run.visualAnalyses ?? []),
       continuationDocumentIds: currentIds,
-      currentDocuments: Object.fromEntries(snapshots.map(snapshot=>[snapshot.documentId,
-        {epoch:snapshot.epoch,revision:snapshot.revision,dirty:snapshot.dirty}])) }
+      currentDocuments: Object.fromEntries(snapshots.map(snapshot => [snapshot.documentId,
+        { epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty,
+          ...(snapshot.binding.kind === 'file' && isHtmlDocument(snapshot)
+            ? { htmlPath: snapshot.binding.path, fileVersion: 'sha256:' + snapshot.binding.version } : {}) }])) }
   }
 
   private async publishEnd(record: ExecutionRunRecord): Promise<void> {
@@ -2693,7 +2702,8 @@ export class ExecutionEngine {
         if (!acknowledgedTaskStatus && previous.status === 'interrupted' && previous.failure?.code === 'application-interrupted'
           && lastOwnTool?.call.name === TASK_FINISH && lastOwnTool.state === 'returned' && lastOwnTool.result?.kind === 'read'
           && (lastOwnTool.result.data as { status?: unknown })?.status === 'partial' && coversAdjustment(lastOwnTool)
-          && !executionCompletionIssues(settled).some(issue => issue.status === 'pending' || issue.status === 'unknown'))
+          && !executionCompletionIssues(settled).some(issue => issue.status === 'pending' || issue.status === 'unknown'
+            || issue.code === 'workflow-target-pending'))
           acknowledgedTaskStatus = 'partial'
         // Historical body-only runs had one host write and no open tool loop.
         if (!acknowledgedTaskStatus && sameCompletedContentTarget && frozen.contentOutput && settled.tools.length === 1) {
@@ -4350,7 +4360,8 @@ export class ExecutionEngine {
       // Do not add workspace metadata or ask a second model to summarize a single draft.
       return this.preparePayload(record.input.selection, record.messages, tools, { key: `conversation:${active.affinityConversationId}:main` })
     }
-    const workflowFacts = workflowContextData(record, await this.workflowSources(record))
+    const settled = await this.settlementRecord(record)
+    const workflowFacts = workflowContextData(record, await this.workflowSources(record), true, settled)
     const workflowMessage: ModelChatMessage | undefined = workflowFacts ? { role: 'user', content:
       (record.workflow?.definition.schemaVersion === 2
         ? '当前 Workflow 结果（独立子任务与机械节点的原回执投影）：软件负责派发、等待和交接。只处理结果、必要协调或重规划，不重复执行已完成节点。needsReview=true时已阻止旧图继续，先revise调整未开始节点或resume明确沿用；失败与未知回执如实保留。可按sourceId扩读。\n'
@@ -4368,7 +4379,6 @@ export class ExecutionEngine {
         && currentDocuments.find(doc => doc.documentId === page.documentId)
       active.htmlFileAtSend = observed && 'path' in observed ? observed : undefined
     }
-    const settled = await this.settlementRecord(record)
     const remaining = executionCompletionIssues(settled)
     // Persist only proved identity rebinding in the existing note before a new
     // model turn can delegate it. A reopened Session is not a fresh design task.

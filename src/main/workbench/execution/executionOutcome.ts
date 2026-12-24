@@ -11,6 +11,7 @@ import type { ActionReceiptFacts, ObservationResult } from '../../../shared/work
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { workflowArtifactSource } from './workflowArtifacts'
+import { workflowPendingTargets } from './workflowPendingTargets'
 import path from 'node:path'
 import { ordinaryToolCapability, ordinaryToolEffect, ordinaryToolRoute } from '../../../core/tools/ordinaryTools'
 import { isNativeAgentMessage } from '../../../core/tools/NativeTaskDelivery'
@@ -533,7 +534,7 @@ export interface SettledExecutionRun extends ExecutionRunRecord {
   tools: SettledExecutionTool[]
   /** Proved by the saved GLX binding for settlement and advisory document binding. */
   continuationDocumentIds?: ReadonlyMap<string, string>
-  currentDocuments?: Record<string,{epoch:string;revision:number;dirty:boolean}>
+  currentDocuments?: Record<string, { epoch: string; revision: number; dirty: boolean; htmlPath?: string; fileVersion?: string }>
 }
 function deliveryDocumentId(record: ExecutionRunRecord, documentId: string): string {
   return (record as SettledExecutionRun).continuationDocumentIds?.get(documentId) ?? documentId
@@ -663,7 +664,7 @@ export interface ExecutionCompletionIssue {
   job?: string; kind?: 'image' | 'compute' | 'delegation'
 }
 
-function viewCheckReceipt(tool: ExecutionToolRecord): ViewCheckReceipt | undefined {
+export function viewCheckReceipt(tool: ExecutionToolRecord): ViewCheckReceipt | undefined {
   if (tool.call.name !== 'view.check' || tool.state !== 'returned' || tool.result?.kind !== 'read') return undefined
   const check = (tool.result.data as { check?: ViewCheckReceipt } | null)?.check
   return Array.isArray(check?.steps) ? check : undefined
@@ -764,8 +765,8 @@ export function executionExitDecision(record:ExecutionRunRecord):{
   const remaining=executionCompletionIssues(record),warnings=executionAuditWarnings(record)
   // Known rejection, missing verification and unsaved output remain actionable
   // facts. They cannot decide that the model has exhausted the user's goal.
-  const continuable=remaining
-  return {status:remaining.length?'continue':'completed',remaining,continuable,warnings}
+  const continuable=remaining.filter(issue => issue.code !== 'workflow-target-blocked')
+  return {status:continuable.length?'continue':remaining.length?'partial':'completed',remaining,continuable,warnings}
 }
 
 /** A terminal generation failure requires explicit recovery after the Engine's policy is exhausted.
@@ -791,7 +792,8 @@ const knownJobFailure = (tool: ExecutionToolRecord, data: NonNullable<ReturnType
  * from the original receipts; a terminal failed job never becomes a successful one. */
 export function executionCompletionIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
   const currentJobs = new Set<string>()
-  const issues = unresolvedToolFailures(record).map((tool): ExecutionCompletionIssue => {
+  const unresolved = unresolvedToolFailures(record)
+  const issues = unresolved.map((tool): ExecutionCompletionIssue => {
     let receipt = tool
     let status: ExecutionCompletionIssue['status'] = unknownToolOutcome(tool) ? 'unknown'
       : tool.state !== 'returned' ? 'pending' : tool.observationFailure ? 'unverified' : 'failed'
@@ -890,6 +892,12 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
       code: 'workflow-intent-unfulfilled', message: !workflow || !executed
         ? '本次 /workflow 意图尚未由原任务的实际工作图执行证明；文字说明与普通工具调用不代替 Workflow。'
         : '本次 /workflow 的原工作图尚未完成；保留节点、Job 与未完成事实，未另建任务或重放动作。' })
+  }
+  for (const item of workflowPendingTargets(record, unresolved.length > 0)) {
+    issues.push({ name: 'workflow', status: 'unverified',
+      code: item.canContinue ? 'workflow-target-pending' : 'workflow-target-blocked',
+      message: `${item.target} 尚未确认同版保存与验证（候选 ${item.nodeId}，图修订 ${item.revision}）。`
+        + (item.canContinue ? '可由主助手用 revise 接手。' : '请先核实原操作和未完成项。') })
   }
   return issues
 }
