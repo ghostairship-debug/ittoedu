@@ -11,22 +11,26 @@ import type { ModelToolCall } from '../../../shared/workbench/tools'
 import type { WorkflowDefinition, WorkflowNode } from '../../../shared/workbench/workflow'
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import { prepareWorkflowTable, workflowTableInstruction } from '../office/workflowTable'
+import { prepareWorkflowDocument } from '../office/workflowDocument'
 
 const method = 'builtin.table@1'
+const documentMethod = 'builtin.document@1'
 const authorId = 'table:formulas', createId = 'table:save'
-const tableDescription = '引用的 JSON 记录直接制成可编辑 Excel，支持原表导入、计算列、数字格式、冻结和筛选。此任务请直接调用，系统会读取当前稿、按用户原话制表并保存，无需先列目录、读取数据或复述要求。'
-export const tableWorkflowHint = tableDescription + '制表提交单项 goals，kind=xlsx、use=builtin.table@1。'
-const quickTable = z.strictObject({ method: z.literal(method), targetFile: studioTargetFileSchema.optional(),
+const tableDescription = '仅在用户要求用当前 JSON 新建以下文件时直接调用。系统自动读全表及未保存的修改，按原话完成分析和制作，无需先 file.read。Word 摘要、可编辑原表与打印排版用 builtin.document@1。Excel 原表导入、公式、冻结和筛选用 builtin.table@1。'
+export const tableWorkflowHint = tableDescription + '提交单项 goals，kind 选 xlsx 或 docx，use 填对应方法。'
+const quickTable = z.strictObject({ method: z.enum([method, documentMethod]), targetFile: studioTargetFileSchema.optional(),
   shared: z.string().trim().optional().describe('仅补充本轮未写出的前文要求。') })
 
 // Avoid publishing the full composition schema just to select one method.
-export const tableTool: ModelToolDefinition = {
-  name: 'workflow', description: tableDescription,
-  inputSchema: z.toJSONSchema(quickTable) as ModelToolDefinition['inputSchema'],
+export function tableTool(history: boolean): ModelToolDefinition {
+  const schema = history ? quickTable : quickTable.omit({ shared: true })
+  return { name: 'workflow', description: tableDescription,
+    inputSchema: z.toJSONSchema(schema) as ModelToolDefinition['inputSchema'] }
 }
 export function expandTableRequest(input: unknown, instruction: string) {
   const quick = quickTable.safeParse(input)
-  return quick.success ? { goals: [{ goal: instruction, kind: 'xlsx', use: method, targetFile: quick.data.targetFile }],
+  return quick.success ? { goals: [{ goal: instruction, kind: quick.data.method === method ? 'xlsx' : 'docx',
+    use: quick.data.method, targetFile: quick.data.targetFile }],
     shared: quick.data.shared || undefined } : input
 }
 
@@ -53,40 +57,43 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 }
 
 export function requestsTable(input: WorkflowComposition) {
-  return input.goals.some(goal => goal.use === method)
+  return input.goals.some(goal => goal.use === method || goal.use === documentMethod)
 }
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
-  documentId: z.string().optional() })
+  documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
 async function readTable(run: TableRun, files?: AgentFileService, pin?: Pin) {
   const ref = tableReference(run.record.input, run.record.documentPaths)
   if (!ref)
-    throw new Error('请在可写工作区引用一份要制成工作簿的完整 JSON 表格。')
+    throw new Error('请在可写工作区引用一份完整 JSON 表格。')
   const source = await readPresetMaterial(run, files, ref.path)
   if ((ref.version && source.version !== ref.version) || (pin && (ref.path !== pin.source || source.version !== pin.version)))
-    throw new Error('制表期间原始数据已变更，未保存过时的工作簿。')
+    throw new Error('制作期间原始数据已变更，未保存过时的文件。')
   return { source: ref.path, version: source.version, bytes: source.bytes, ...(ref.documentId ? { documentId: ref.documentId } : {}) }
 }
 
-function table(bytes: Uint8Array) {
-  return prepareWorkflowTable(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  return word ? prepareWorkflowDocument(source)
+    : { ...prepareWorkflowTable(source, instruction), instruction: workflowTableInstruction }
 }
 
-/** The parent picks the method. The author sees column names and row ranges, never a tool catalog or a copy of the records. */
+/** The formula author needs field references. A writer summarizing records needs values too. */
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService) {
   const [goal] = request.goals
-  if (request.goals.length !== 1 || goal.use !== method || goal.kind !== 'xlsx')
-    throw new Error('表格导入仅支持单个 Excel 新建目标。')
-  const name = goal.targetFile ?? '数据.xlsx'
+  const word = goal.use === documentMethod
+  if (request.goals.length !== 1 || (!word && goal.use !== method) || goal.kind !== (word ? 'docx' : 'xlsx'))
+    throw new Error('请为单个 Word 或 Excel 新建目标选择对应方法。')
+  const name = goal.targetFile ?? (word ? '文稿.docx' : '数据.xlsx')
   const { bytes, ...source } = await readTable(run, files)
-  const { schema } = table(bytes)
-  const definition: WorkflowDefinition = { name: '数据制表', schemaVersion: 2, nodes: [
-    { id: authorId, kind: 'worker', label: '编写公式', singlePass: true, delegation: { delivery: 'text' },
-      task: [run.record.input.instruction, request.shared, goal.goal, workflowTableInstruction, schema]
+  const { schema, instruction } = prepare(bytes, word, run.record.input.instruction)
+  const definition: WorkflowDefinition = { name: word ? '表格成文' : '数据制表', schemaVersion: 2, nodes: [
+    { id: authorId, kind: 'worker', label: word ? '撰写正文' : '编写公式', singlePass: true, delegation: { delivery: 'text' },
+      task: [run.record.input.instruction, request.shared, goal.goal, instruction, schema]
         .filter((part, i, all) => part && all.indexOf(part) === i).join('\n') },
-    { id: createId, kind: 'tool', label: '生成工作簿', needs: [authorId], call: { name: 'office.create',
-      input: { table: { ...source, name }, author: { $ref: { node: authorId, path: ['data'] } } } } },
+    { id: createId, kind: 'tool', label: word ? '排版并保存文稿' : '生成工作簿', needs: [authorId], call: { name: 'office.create',
+      input: { table: { ...source, name, kind: goal.kind }, author: { $ref: { node: authorId, path: ['data'] } } } } },
   ] }
   return { status: 'ready' as const, definition, bindings: undefined }
 }
@@ -102,9 +109,9 @@ export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, 
   if (!pin) return call
   const { author } = call.input as { author?: { text?: string; nextOffset?: number; truncated?: boolean; candidateComplete?: boolean } }
   if (!author?.text || author.nextOffset !== undefined || author.truncated || author.candidateComplete === false)
-    throw new Error('未收到完整公式方案，未写入工作簿。')
+    throw new Error('未收到完整方案，未写入文件。')
   const { bytes } = await readTable(run, files, pin)
-  const { operation: _operation, ...content } = table(bytes).create(author.text)
+  const { operation: _operation, ...content } = prepare(bytes, pin.kind === 'docx').create(author.text)
   return { name: 'office.create', input: { name: pin.name, content } }
 }
 

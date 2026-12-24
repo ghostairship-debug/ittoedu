@@ -78,8 +78,25 @@ function createSheet({ name, columns, records }: Table, spec: unknown = {}): Xls
   return { name, rows, regions, fillDown, header: true, autoFilter: true }
 }
 
-/** Expose only the schema to the author. Bind formulas to the same records at assembly. */
-export function prepareWorkflowTable(source: string) {
+// A condition like “审核通过” may combine the column name with its value “通过”.
+// Show exact field values already in the request, without sampling unrelated records.
+function formulaContext({ name, columns, records }: Table, request: string) {
+  const header = `${JSON.stringify(name)} 行2–${records.length + 1}　` + columns.map((key, i) =>
+    columnName(i + 1) + ' ' + JSON.stringify(key)).join('，')
+  if (!request) return header
+  const literals = new Map<string, Set<string>>()
+  for (const row of records) for (const [key, cell] of Object.entries(row)) {
+    if (typeof cell !== 'string' || !cell.trim() || cell.length > 32 || !request.includes(cell)) continue
+    const values = literals.get(key) ?? new Set<string>()
+    if (values.size < 8) values.add(cell)
+    literals.set(key, values)
+  }
+  if (!literals.size) return header
+  return header + '\n委托中出现的原列值示例（按原值匹配）' + JSON.stringify(
+    Object.fromEntries([...literals].map(([key, values]) => [key, [...values]])))
+}
+
+export function prepareWorkflowTable(source: string, request = '') {
   const data = json(source, '数据文件')
   const input = Array.isArray(data) ? { 数据: data } : object(data, '数据文件')
   const tables: Table[] = []
@@ -89,8 +106,7 @@ export function prepareWorkflowTable(source: string) {
     tables.push(readTable(name, records))
   }
   if (!tables.length) throw new Error('数据文件没有工作表。')
-  const schema = tables.map(({ name, columns, records }) =>
-    `${JSON.stringify(name)} 行2–${records.length + 1}　` + columns.map((key, i) => columnName(i + 1) + ' ' + JSON.stringify(key)).join('，')).join('\n')
+  const schema = tables.map(table => formulaContext(table, request)).join('\n')
   function create(plan: unknown): CreateWorkbook {
     const parsed = typeof plan === 'string'
       ? json(plan.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n\s*```$/i, '$1'), '公式方案') : plan

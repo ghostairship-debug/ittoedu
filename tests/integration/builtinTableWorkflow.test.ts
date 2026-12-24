@@ -13,6 +13,7 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelEvent, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
@@ -30,6 +31,11 @@ const source = JSON.stringify({ 清单: [
   { 数量: 5, 单价: 0, 备注: '保留原值' },
 ] })
 const replacement = JSON.stringify({ 清单: [{ 单价: 20, 数量: 10, 备注: '另一批' }] })
+const documentFile = '交接.docx'
+const documentSource = JSON.stringify({ 清单: [
+  { 编号: '0007', 数量: 3, 备注: 'A&B <西仓> “暂存”' },
+  { 编号: '0008', 数量: 0, 备注: '=B2 & "$1" 📦' },
+] })
 
 function reply(request: ModelRequest, text: string, input?: object): ModelEvent {
   const calls = input ? [{ id: request.requestId + '-workflow', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
@@ -39,14 +45,15 @@ function reply(request: ModelRequest, text: string, input?: object): ModelEvent 
       type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) }) } }
 }
 
-async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide') {
-  const instruction = mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
+async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document') {
+  const instruction = mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
+    : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
     : '请把引用的数据做成结算.xlsx，每张表可筛选，清单末列加合计，用数量乘单价的公式。'
   const root = await mkdtemp(join(tmpdir(), 'builtin-table-'))
   const workspaceRoot = join(root, 'workspace')
   await mkdir(workspaceRoot)
   const original = join(workspaceRoot, file)
-  await writeFile(original, source)
+  await writeFile(original, mode === 'document' ? documentSource : source)
   const host = new DocumentHostService(join(root, 'documents'))
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
@@ -82,12 +89,14 @@ async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbou
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
       if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
-        yield reply(request, '', library.length
+        yield reply(request, '', mode === 'document' ? { method: 'builtin.document@1', targetFile: documentFile } : library.length
           ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
           : { method: 'builtin.table@1', targetFile: output })
       } else if (requests.length === 2 && !request.tools?.length) {
         if (mode === 'replace') await writeFile(original, replacement)
-        yield reply(request, JSON.stringify({ 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
+        yield reply(request, JSON.stringify(mode === 'document'
+          ? { blocks: [{ type: 'paragraph', heading: 'title', text: '交接' }, { source: '清单' }] }
+          : { 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
       } else yield reply(request, '没有其他操作。')
     } },
   })
@@ -148,6 +157,27 @@ it.each(['create', 'library'] as const)('uses one tool-free author and saves a w
   expect(sheet.getCell('D1').value).toBe('合计')
   expect(sheet.getCell('D2').formula).toBe('A2*B2')
   expect(sheet.getCell('D3').formula).toBe('A3*B3')
+}, 25_000)
+
+it('saves an editable Word title and the intact referenced table from one tool-free plan', async () => {
+  const { ended, workspaceRoot, original, requests, reports } = await run('document')
+  const tool = requests[0].tools?.find(t => t.name === 'workflow')
+  expect(JSON.stringify(tool)).toContain('builtin.document@1')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(ended.requests).toHaveLength(1)
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[1].messages)).toContain('清单')
+  expect(ended.workflow?.definition.nodes.find(node => node.kind === 'worker')).toMatchObject({ singlePass: true })
+  const saves = ended.tools.filter(t => t.origin === 'host' && t.call.name === 'office.create')
+  expect(saves).toHaveLength(1)
+  expect(saves[0].result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
+  expect(reports).toEqual(['已保存 ' + documentFile])
+  expect(await readFile(original, 'utf8')).toBe(documentSource)
+  const doc = inspectOfficeContent(await readFile(join(workspaceRoot, documentFile)), 'docx')
+  if (doc.format !== 'docx') throw new Error('Expected a Word document')
+  expect(doc.paragraphs[0]).toMatchObject({ text: '交接', editable: true, style: { heading: 'Title' } })
+  expect(doc.tables).toEqual([[['编号', '数量', '备注'], ['0007', '3', 'A&B <西仓> “暂存”'], ['0008', '0', '=B2 & "$1" 📦']]])
 }, 25_000)
 
 it('uses the one whole open JSON draft and leaves the in-memory edit and disk source intact', async () => {

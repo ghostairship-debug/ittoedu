@@ -27,7 +27,7 @@ export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true �
 const definitions = [
   { name: 'file.list', description: '列工作区文件，可传 path、query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿含未存修改。工作区文本和 Office 直接传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: '读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },

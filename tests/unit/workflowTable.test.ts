@@ -77,3 +77,13 @@ it('retains multiline Unicode text and distinguishes rounding from display forma
   expect(at('B2')).toMatchObject({ value: 1.234, display: '1.23' })
   expect(at('C2')).toMatchObject({ value: 1.23, display: '1.23', formula: 'ROUND(B2,2)' })
 })
+
+it('identifies the exact text of a condition without showing unrelated cell values', () => {
+  const source = JSON.stringify({ 回款: [
+    { 审核: '通过', 金额: 112.5, 经办人: '李澄' }, { 审核: '通过', 金额: 211 }, { 审核: '未提交', 金额: 42 },
+  ] })
+  const result = prepareWorkflowTable(source, '审核通过的记录才计入金额')
+  expect(result.schema).toContain('{"审核":["通过"]}')
+  expect(result.schema).not.toMatch(/李澄|112\.5|未提交/)
+  expect(prepareWorkflowTable(source, '只导入全部记录').schema).toEqual(prepareWorkflowTable(source).schema)
+})

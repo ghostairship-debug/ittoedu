@@ -3337,10 +3337,10 @@ export class ExecutionEngine {
       const table = canCompose && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
       const pdf = canCompose && this.options.files?.readCurrentMaterial && pdfReferences(frozen)
       const library = canCompose && await canCompose.hasEnabled(frozen.workspaceId!)
-      const methodTool = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool
+      const methodTool = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool(history.length > 0)
         : pdf ? pdfTool(library ? libraryTool : undefined, history.length > 0)
         : library ? libraryTool : undefined
-      if (methodTool) tools = [...tools, methodTool]
+      if (methodTool) tools = table ? [methodTool, ...tools] : [...tools, methodTool]
       // A resumed page can already have a partial file. Offer exclusive creation
       // under the new grant, without adding old operations to this run's journal.
       const pageAssetReceipts = newWorkspace && continuationReads.length && !attachments.length && !fileReadPaths.length
@@ -6620,7 +6620,7 @@ export class ExecutionEngine {
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
     const stale = tableSourceChanged(record, id => this.options.registry.get(id).read())
-      ? ['工作簿按制表时的原稿保存，当前稿已变化或关闭，未确认最新内容。'] : []
+      ? ['已按制作时的原稿保存，当前稿已变化或关闭，未确认最新内容。'] : []
     const remaining = [...checks?.remaining ?? [], ...stale]
     record.status = remaining.length ? 'partial' : 'completed'
     if (remaining.length) record.remainingGoal = remaining
