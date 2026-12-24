@@ -5,6 +5,7 @@ import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { GlxAction } from '../../shared/workbench/glxDesktop'
 import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
+import { glxPreviewSandbox, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxSourceTabs } from './GlxSourceTabs'
 import { bindingAtPoint, chartTableField, stageReading } from './GlxBindingsHtml'
@@ -812,7 +813,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
         <div ref={stage} className="glx-source-stage" data-locate={!playing && !blocked}>
           <div style={{ width: width * scale, height: height * scale, position: 'relative' }}>
             {liveHost ? <div ref={sharedSlot} className="glx-embedded-frame" style={{ width, height, transform: 'scale(' + scale + ')' }} />
-              : <iframe ref={frame} title="原件画面" sandbox="allow-scripts" src={previewUrl}
+              : <iframe ref={frame} title="原件画面" sandbox={glxPreviewSandbox(previewUrl)} src={previewUrl}
               style={{ width, height, transform: 'scale(' + scale + ')' }}
               onLoad={() => {
                 setLoadedUrl(previewUrl)
@@ -860,6 +861,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             </div>}
           </div>
         </div>
+        {standalone && playing && temporaryGlxStorage(previewUrl) && <small role="status">{temporaryStorageNotice}</small>}
         {pinned ? <button className="glx-source-owner" title={'返回 ' + path} onClick={returnToPage}>{path} · 返回原件</button>
           : codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
       </div>}

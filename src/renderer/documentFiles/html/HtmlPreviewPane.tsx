@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import { observedTextPatch } from '../../../shared/html/observedText'
+import { hasHtmlTextOverrides, liveField } from '../../../shared/html/liveEdit'
 import { applyStyles } from './HtmlDevelopmentService'
 import { previewSandbox } from '../../../shared/html/localForms'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../editing/inputFocus'
@@ -514,9 +515,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     appliedJsx.current = null
     const instance = new HtmlPreviewController(iframe, lease, {
       hasProgramWriter(target) {
-        if (target.report.authoring?.record.scope?.['html:frame']) return false
         const result = programFor.current(target.report)
-        return !!result.field || !!result.choices.length
+        return !!result?.field || !!result?.choices.length && target.resolved.status === 'editable'
+          && target.resolved.locator.liveText !== 'display'
       },
       onInspectionLost() { setPicked(undefined); setPickSerial(n => n + 1) },
       onTarget(target, message, probes) {
@@ -694,6 +695,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         if (reverse.patch.lineBreaks && frame.current)
           void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
         instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+          ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
+            css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
           ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
         setResponsiveNotice(null)
       } else if (forward) {
@@ -801,6 +804,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     return (report: HtmlSelectedTarget['report']) => {
       const result = results.get(report)
       if (result) return result
+      // The child has its own reader. An existing local edit also owns its
+      // value. Neither should be rebound to a program in the outer document.
+      if (report.authoring?.record.scope?.['html:frame'] || report.live && hasHtmlTextOverrides(html)
+        && liveField(html, report.live, { nativeOnly: true })?.override) return
       const choices: ProgramTextChoice[] = []
       const field = (read ??= programTextReader(html, programModules(html, committed, lease)))(report, choices)
       const value = { field, choices: field ? [] : choices }
@@ -810,7 +817,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [analysis, committed.model, lease])
   const programFor = useRef(lookupProgram)
   programFor.current = lookupProgram
-  const program = selected && dynamic && (!liveText || liveText === 'program') && selectedOverrides?.text === undefined && !lease.development?.running
+  const program = selected && dynamic && (!liveText || liveText === 'program' || liveText === 'display')
+    && selectedOverrides?.text === undefined && !lease.development?.running
     ? lookupProgram(selected.report) : undefined
   // Geometry and draft updates can rebuild the candidates for the same hit.
   // Match the data address in the same source, never the caption or object reference.
@@ -841,7 +849,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       setIssue('未能确认这处文字的当前来源，输入已保留。请重新选择文字。')
       return Promise.resolve(null)
     }
-    if (!field && program?.choices.length) {
+    if (!field && program?.choices.length && liveText !== 'display') {
       setIssue('这处文字有多个可能来源。请在工具条选择程序数据，输入已保留。')
       return Promise.resolve(null)
     }
@@ -866,6 +874,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           if (result.reload) setStale(true)
         } else {
           const result = await broker.editText(submitted, destination)
+          if (result.status === 'rejected' && result.detail) { setIssue(result.detail); return null }
           if (result.status === 'rejected') break
           revision = result.revision
         }

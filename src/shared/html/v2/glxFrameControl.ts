@@ -15,7 +15,8 @@ export type FramePatch = {
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
 /** Serialized into the author sandbox. This function must be self-contained. */
-export function installGlxFrameControl(previewReveals: boolean, createProjection: typeof import('../htmlFrameAuthoring').createHtmlProjection) {
+export function installGlxFrameControl(previewReveals: boolean, createProjection: typeof import('../htmlFrameAuthoring').createHtmlProjection,
+  scopeStyles: (sheet: HTMLStyleElement) => void) {
   let editable = true, running = true
   // The first author view must allow selecting even the last paragraph.
   // Once trial begins, freezing must preserve the actual progression instead.
@@ -206,6 +207,7 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
           sheet.id = id
           sheet.textContent = patch.after
           if (!previous) document.head.prepend(sheet)
+          scopeStyles(sheet)
         })
         continue
       }

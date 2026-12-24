@@ -391,7 +391,10 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
     for (const region of regions.reverse()) if (region.id !== HTML_AUTHORING_DATA_ID && region.id !== HTML_IMAGE_LAYOUT_ID) {
       source = source.slice(0, region.full.start) + source.slice(region.full.end)
     }
-    return cleanNestedFrames(source, [], true)
+    const clean = cleanNestedFrames(source, [], true)
+    // Older pages bundled two-sided wrapping in the removed authoring script.
+    // Keep the same paragraph layout before and after the first source edit.
+    return regions.some(region => region.id === HTML_IMAGE_LAYOUT_ID) ? clean : withParagraphLayout(clean, [])
   }
   return patchHtmlAuthoringRecords(source, analyzeHtmlAuthoringRecords(source, tokens).authoringRecords, { tokens })
 }

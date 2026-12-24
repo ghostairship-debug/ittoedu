@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { FramePatch } from '../../shared/html/v2/glxFrameControl'
 import { mayKeepRunning } from '../../shared/html/v2/glxGesturePreview'
+import { glxPreviewSandbox, glxPreviewStorageOrigin, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { framePatches, sameFrameInputs } from './glxLiveFramePatch'
 import { GlxLocatorLayer } from './GlxLocatorLayer'
 import { clearPreviewIssues, notePreviewIssue } from './glxPreviewIssues'
@@ -30,13 +31,14 @@ export function GlxLiveFrame(props: Props) {
   const [visited, markVisited] = useState(props.active)
   if (!visited && !props.active) return null
   if (!visited) markVisited(true)
-  return <Instance key={run} {...props} reload={reload} />
+  return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} />
 }
 
 function Instance({ url, source, project, revision, path, pageId, stateId, active, playing, livePage, onError, reload }:
   Props & { reload(): void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
+  const [storageNotice, showStorageNotice] = useState(() => temporaryGlxStorage(src))
   const [ready, setReady] = useState(false)
   const [applied, setApplied] = useState<Snapshot>({ url, source, project, revision })
   const [pending, send] = useState<Pending>()
@@ -137,11 +139,14 @@ function Instance({ url, source, project, revision, path, pageId, stateId, activ
   }, [onError, applied.source])
 
   return <>
-    <iframe ref={frame} className="glx-frame" title={path} sandbox="allow-scripts" src={src}
+    <iframe ref={frame} className="glx-frame" title={path} sandbox={glxPreviewSandbox(src)} src={src}
       data-edit-revision={editable ? applied.revision : undefined}
       inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
       onLoad={() => setReady(true)} />
     {editable && <GlxLocatorLayer frame={frame} />}
+    {play && storageNotice && <div className="glx-frame-refresh" role="status">
+      {temporaryStorageNotice}<button type="button" onClick={() => showStorageNotice(false)}>知道了</button>
+    </div>}
     {stale && <div className="glx-frame-refresh" role="status" title={failure.reason} onPointerDown={e => e.stopPropagation()}
       onDoubleClick={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <span>原稿已改，交付使用新稿。{failure.uncertain !== undefined ? '画面更新尚未确认，可能只更新了部分内容' :

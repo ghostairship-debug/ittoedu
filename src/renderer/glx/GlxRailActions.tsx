@@ -79,25 +79,35 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
   const thumbnails = useMemo(() => program && onThumbnail ? stepThumbnails(source, program) : [], [program, source, !!onThumbnail])
   const showHeadings = !program && !!onInnerPage
   const headings = useMemo(() => showHeadings ? readingHeadings(source) : [], [showHeadings, source])
-  const [panels, setPanels] = useState<HtmlPanel[]>([])
-  const live = !!rail && !readOnly && !!onInnerPage && !program?.previewFunction && !headings[0]?.reveal
+  // Removing the strip while a local edit is being acknowledged changes
+  // canvas zoom under the pointer. Keep this page's last outline visible,
+  // but only let the current frame's confirmed entries navigate.
+  const live = !!rail && !!onInnerPage && !program?.previewFunction && !headings[0]?.reveal
+  const version = useMemo(() => live && /<script\b/i.test(source) ? {} : undefined, [live, source, readOnly])
+  const [outline, setOutline] = useState<{ path: string; version: object; items: HtmlPanel[] }>()
+  const panels = version && outline?.path === path ? outline.items : []
+  const pending = readOnly || version !== outline?.version
   useEffect(() => {
-    setPanels([])
     const root = rail?.current?.closest<HTMLElement>('.glx-workspace')
-    if (live && root && /<script\b/i.test(source)) return observeInnerOutline(root, source, setPanels)
-  }, [live, rail, source])
+    if (version && root && !readOnly)
+      return observeInnerOutline(root, source, items => setOutline({ path, version, items }))
+  }, [version, path, rail, source, readOnly])
   const [toRemove, setRemove] = useState('')
   const [redirect, setRedirect] = useState<Record<string, string>>({})
   const from = useRef<string | undefined>(undefined)
-  if (live && panels.length > 1 && (!program || strip && panels[0].kind === 'tab')) {
+  const menu = panels[0]?.kind === 'menu'
+  const slides = panels[0]?.kind === 'slide'
+  if (live && (menu || panels.length > 1) && (!program || strip && (menu || slides || panels[0].kind === 'tab'))) {
     if (!strip) return <details className="glx-rail-program">
       <summary>网页内页与区域 · {panels.length}</summary>
-      {panels.map((panel, index) => <button key={index} className="glx-rail-anchor" type="button" disabled={panel.disabled}
+      {panels.map((panel, index) => <button key={index} className="glx-rail-anchor" type="button" disabled={pending || panel.disabled}
         onClick={() => onInnerPage?.({ index, panel })}>定位 · {panel.title}</button>)}
     </details>
-    return <InnerStrip label={panels[0].kind === 'tab' ? '网页页签' : '网页标题'}>
-      {panels.map((panel, index) => <button key={index} type="button" disabled={panel.disabled} aria-current={panel.active ? 'page' : undefined}
-        title={(panel.kind === 'tab' ? '打开原页签 · ' : '滚动至 · ') + panel.title}
+    return <InnerStrip label={menu ? '网页入口' : slides ? '编辑内页' : panels[0].kind === 'tab' ? '网页页签' : '网页标题'}>
+      {panels.map((panel, index) => <button key={index} type="button" disabled={pending || panel.disabled} aria-current={panel.active ? 'page' : undefined}
+        title={(panel.disabled ? '请先在试用中满足原网页条件，暂停后再定位 · ' :
+          panel.kind === 'slide' ? '仅切换编辑视图，试用时恢复原页 · ' :
+          panel.kind === 'menu' ? '点击原网页入口 · ' : panel.kind === 'tab' ? '打开原页签 · ' : '滚动至 · ') + panel.title}
         onClick={() => onInnerPage?.({ index, panel })}>
         <span className="glx-rail-text">{panel.kind === 'segment' && '段落 · '}{panel.title}</span>
       </button>)}

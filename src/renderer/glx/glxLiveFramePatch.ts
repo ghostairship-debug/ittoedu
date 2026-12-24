@@ -8,7 +8,7 @@ import { pathKey } from '../../core/v2/projectPaths'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { observedTextPatch } from '../../shared/html/observedText'
 import { entryStyleChanges } from '../../shared/html/developmentEntryStyles'
-import { hasLiveStyles } from '../../shared/html/liveEdit'
+import { hasHtmlTextOverrides, hasLiveStyles, readHtmlTextOverrides, writeHtmlTextOverrides } from '../../shared/html/liveEdit'
 import type { LiveTarget } from '../../shared/html/liveTarget'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
@@ -175,6 +175,33 @@ function localSheet(before: string, after: string): LocalSheet | undefined {
   if (sheet?.live && !/url\s*\(|@import/i.test(sheet.css))
     return { kind: 'local-sheet', before: sheet.expected, after: sheet.css }
 }
+
+// Restoring a display edit from the source panel has no current canvas hit.
+// Match the editor-owned records in both directions so unrelated script
+// changes never get mistaken for a caption, including on undo and redo.
+function overridePatches(before: string, after: string): Caption[] | undefined {
+  if (!hasHtmlTextOverrides(before) && !hasHtmlTextOverrides(after)) return
+  try {
+    const old = readHtmlTextOverrides(before), next = readHtmlTextOverrides(after)
+    const visible = (records: typeof old) => records.filter(row => !row.detached)
+    const previousRows = visible(old), nextRows = visible(next)
+    const from = new Map(previousRows.map(row => [row.id, row])), to = new Map(nextRows.map(row => [row.id, row]))
+    if (from.size !== previousRows.length || to.size !== nextRows.length) return
+    const patches: Caption[] = []
+    for (const id of new Set([...from.keys(), ...to.keys()])) {
+      const left = from.get(id), right = to.get(id)
+      if (left && right && left.before !== right.before) return
+      const row = (left ?? right)!
+      const previous = left?.after ?? row.before, current = right?.after ?? row.before
+      if (previous !== current) patches.push({ kind: 'caption', selector: row.selector, index: row.index,
+        guard: row.guard, before: previous, after: current })
+    }
+    if (!patches.length && JSON.stringify(old) === JSON.stringify(next)) return
+    if (writeHtmlTextOverrides(before, next) === after && writeHtmlTextOverrides(after, old) === before)
+      return patches
+  } catch { /* A hand-edited reader requires a normal source refresh. */ }
+}
+
 export function rememberLiveCaption(frame: HTMLIFrameElement, from: string, to: string, target: LiveTarget, after: string, textOnly: string) {
   if (target.index === undefined || !target.text || target.text === after) return
   const patches: (Caption | LocalSheet)[] = [{ kind: 'caption', selector: target.selector, index: target.index, guard: target.guard, before: target.text, after }]
@@ -192,6 +219,12 @@ export function framePatches(before: string, after: string, project: ProjectData
   if (before === after) return []
   const known = frame && knownPatches(frame, before, after)
   if (known) return known
+  const captions = overridePatches(before, after)
+  if (captions) {
+    if (!frame) return captions
+    rememberLivePatches(frame, before, after, captions, captions.map(patch => ({ ...patch, before: patch.after, after: patch.before })))
+    return knownPatches(frame, before, after)
+  }
   if (hasLiveStyles(before) || hasLiveStyles(after)) {
     const sheet = localSheet(before, after)
     if (sheet) {

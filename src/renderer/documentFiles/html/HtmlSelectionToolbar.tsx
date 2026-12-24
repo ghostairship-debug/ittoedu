@@ -78,7 +78,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   } }))
   return <SelectionQuickBar anchor={anchor} bounds={bounds} label="HTML 对象快捷工具条"
     selectionKey={`${committed.documentId}:${committed.epoch}:${target.report.handle}`}>
-    <QuickBarLabel>{programField ? '程序数据 · ' + programField : programChoices?.length ? '多个来源' : liveLabel ? liveLabel : editing && displayOnly
+    <QuickBarLabel>{programField ? '程序数据 · ' + programField : programChoices?.length && liveText !== 'display' ? '多个来源' : liveLabel ? liveLabel : editing && displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px' }}>
         需定位源码。未能确认位置时，<br />输入会保留为草稿。
       </span>

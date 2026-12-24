@@ -5,6 +5,8 @@ import { z } from 'zod'
 export const liveTargetSchema = z.object({
   selector: z.string().min(1).max(2048).regex(/^(?:[\p{L}\p{N}_\-.#:()> ]|\[(?:data-[a-z-]+|aria-label)="[\p{L}\p{N}_.:/@+% ，、·（）-]{0,192}"\])+$/u),
   tag: z.string(), text: z.string().optional(), index: z.int().nonnegative().optional(), isolated: z.boolean().optional(),
+  localText: z.boolean().optional(),
+  ordinal: z.boolean().optional(),
   workbookCell: z.object({
     block: z.string().min(1), page: z.string().min(1),
     address: z.string().optional(),
@@ -19,6 +21,7 @@ export const liveTargetSchema = z.object({
   guard: z.union([
     z.object({ up: z.int().positive(), path: z.array(z.int().nonnegative()), text: z.string().max(192) }),
     z.object({ react: z.string().min(1).max(1024) }),
+    z.object({ view: z.object({ selector: z.string().min(1).max(2048), text: z.string().max(192) }) }),
   ]).optional(),
   display: z.string(), movable: z.boolean(), rotatable: z.boolean(),
   translate: z.string(), rotate: z.string(), scale: z.string(),
@@ -80,7 +83,45 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
   // an additional condition for replay, never an address on its own.
   const weak = record && boundary === record && Array.from(record.attributes).find(a =>
     /^data-(v|row|item)$/.test(a.name) && /^\d+$/.test(a.value))
-  if (weak && record?.parentElement && node?.nodeType === 3) {
+  if (!record || record === vacant || weak) {
+    const react = readRecord?.(el)
+    if (react && react.length <= 1024) guard = { react }
+  }
+  // A page renderer may reuse exactly the same subtree (and captions).
+  // Observe the existing navigation state, without injecting marks in it.
+  if (!guard && (!record || record === vacant || weak) && !el.closest('nav,header,footer,[role="navigation"]')) {
+    for (const label of doc.querySelectorAll('footer [id],header [id],nav [id],[role="navigation"] [id]')) {
+      const text = label.textContent
+      if (!text || !token.test(label.id) || !/^\s*\d+\s*\/\s*\d+\s*$/.test(text) || label.contains(el)) continue
+      guard = { view: { selector: '#' + label.id, text } }
+      break
+    }
+    if (!guard) {
+      const selected = '[role="tab"][aria-selected="true"],nav [aria-current="page"],nav .active,.tab.is-active'
+      const tabs = doc.querySelectorAll(selected)
+      const text = tabs[0]?.textContent
+      if (tabs.length === 1 && text?.trim() && text.length <= 192 && !tabs[0].contains(el))
+        guard = { view: { selector: selected, text } }
+    }
+  }
+  // Some paged lists reuse the row number in every section. Prefer the
+  // unique sprite next to its heading over any editable heading or row text.
+  if (!guard && weak) {
+    const headings = doc.querySelectorAll('h1,h2,[role="heading"],.title,.heading')
+    const region = headings.length === 1 && headings[0].parentElement?.parentElement
+    if (region && region !== doc.body) for (const art of region.querySelectorAll('[class]')) {
+      if (art.textContent || art.contains(el) || art.closest('button,a,nav')) continue
+      const classes = Array.from(art.classList).filter(name => token.test(name) &&
+        !/^(?:is|has|cw|glx)-/.test(name))
+      if (!classes.some(name => /\d/.test(name))) continue
+      const key = '.' + classes.join('.')
+      if (key.length <= 2048 && doc.querySelectorAll(key).length === 1) {
+        guard = { view: { selector: key, text: '' } }
+        break
+      }
+    }
+  }
+  if (!guard && weak && record?.parentElement) {
     const owner = record.parentElement
     const peers = Array.from(owner.children).filter(other => other !== record && other.getAttribute(weak.name) === weak.value)
     if (peers.length === 1) {
@@ -99,19 +140,16 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
       }
     }
   }
-  if (node?.nodeType === 3 && (!record || record === vacant)) {
-    const react = readRecord?.(el)
-    if (react && react.length <= 1024) guard = { react }
-  }
   let includeRecord = !!boundary
-  let selector = '', unique = false
+  let selector = '', unique = false, duplicate = false
+  let rowPattern = ''
   for (let item: Element | null = el; item && item !== doc.documentElement; item = item.parentElement) {
     const tag = item.localName
     if (!token.test(tag)) return
     const classes = Array.from(item.classList).filter(name => token.test(name) &&
-      !/^(?:(?:is|has|cw|glx)-|(?:active|selected|current|disabled|hidden|open|show|visible|hover|focus|playing|correct|wrong)$)/i.test(name))
+      !/^(?:(?:is|has|cw|glx)-|(?:active|selected|current|disabled|hidden|on|off|open|show|visible|hover|focus|playing|correct|wrong)$)/i.test(name))
     const attributes = Array.from(item.attributes).filter(a =>
-      /^data-(?:(?:[a-z]+-)*(?:id|key|index|uid|uuid|value|code|slug|name)|v|do|page|action|row|item)$/.test(a.name) &&
+      /^data-(?:(?:[a-z]+-)*(?:id|key|index|uid|uuid|value|code|slug|name)|v|do|page|action|row|item|choice|option|col|column)$/.test(a.name) &&
       /^[\p{L}\p{N}_.:/@+% -]{0,192}$/u.test(a.value))
     // Never silently drop an unrepresentable record key and move the next
     // item mounted at the same address instead.
@@ -124,13 +162,21 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
     const tail = selector ? ' > ' + selector : ''
     if (part.length + tail.length > 2048) return
     let matches = doc.querySelectorAll(part + tail)
-    if (matches.length > 1 && !keys && item.parentElement &&
+    if (matches.length > 1 && !stable.length && item.parentElement &&
       Array.from(item.parentElement.children).some(s => s !== item && s.matches(part))) {
       const label = item.getAttribute('aria-label')
       const key = item !== el && label && /^[\p{L}\p{N}_.:/@+% ，、·（）-]{1,192}$/u.test(label)
         ? '[aria-label="' + label + '"]' : ''
-      part += key && doc.querySelectorAll(part + key + tail).length === 1
-        ? key : ':nth-child(' + (Array.prototype.indexOf.call(item.parentElement.children, item) + 1) + ')'
+      if (node && !duplicate) {
+        const at = Array.prototype.indexOf.call(el.childNodes, node)
+        duplicate = Array.from(matches).some(other =>
+          other !== el && other.childNodes[at]?.nodeValue === node.nodeValue)
+      }
+      if (key && doc.querySelectorAll(part + key + tail).length === 1) part += key
+      else {
+        if (item === el.parentElement) rowPattern = part
+        part += ':nth-child(' + (Array.prototype.indexOf.call(item.parentElement.children, item) + 1) + ')'
+      }
       matches = doc.querySelectorAll(part + tail)
     }
     selector = part + tail
@@ -142,10 +188,33 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
   if (!unique || selector.length > 2048) return
   // Copies often retain the same attributes as their original. Record the
   // distinct adjacent text only when it actually distinguishes these peers.
-  if (!guard && node?.nodeType === 3 && selector.includes(':nth-child(') && el.parentElement?.parentElement) {
+  if (!guard && selector.includes(':nth-child(') && el.parentElement?.parentElement) {
     const owner = el.parentElement
-    const peers = Array.from(owner.parentElement!.children).filter(other => other !== owner && other.localName === owner.localName)
-    if (peers.length) for (const [i, child] of Array.from(owner.children).entries()) {
+    const peers = Array.from(owner.parentElement!.children).filter(other =>
+      other !== owner && (rowPattern ? other.matches(rowPattern) : other.localName === owner.localName))
+    // A paged list may repeat the same position and text. Its action controls
+    // often carry the record key printed in a nearby label. Use the label in
+    // that row, not a header, an editable description or the action's state.
+    if (rowPattern && peers.length) {
+      const keys = new Set(Array.from(owner.querySelectorAll('*')).flatMap(child =>
+        Array.from(child.attributes).filter(recordKey).map(a => a.value).filter(v => v && !/^\d+$/.test(v))))
+      if (keys.size) for (const child of owner.querySelectorAll('*')) {
+        if (child === el || child.childNodes.length !== 1 || child.firstChild?.nodeType !== 3 ||
+          child.closest('button,a,input,select,textarea,[aria-live]')) continue
+        const text = child.firstChild.nodeValue
+        if (!text || text.length > 192 || !text.split(/[^\p{L}\p{N}_-]+/u).some(t => keys.has(t))) continue
+        const path: number[] = []
+        for (let p = child; p !== owner; p = p.parentElement!)
+          path.unshift(Array.prototype.indexOf.call(p.parentElement!.children, p))
+        if (!peers.every(other => {
+          const label = path.reduce<Element | undefined>((p, i) => p?.children[i], other)
+          return label?.localName === child.localName && label.textContent !== text
+        })) continue
+        guard = { up: 1, path, text }
+        break
+      }
+    }
+    if (!guard && peers.length) for (const [i, child] of Array.from(owner.children).entries()) {
       if (child === el || child.childNodes.length !== 1 || child.firstChild?.nodeType !== 3) continue
       const text = child.firstChild.nodeValue
       if (!text?.trim() || text.length > 192 || !peers.every(other =>
@@ -160,6 +229,34 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
   const rotatable = movable && !(el as HTMLElement).style?.getPropertyPriority('rotate') &&
     (!style.rotate || style.rotate === 'none' || /^[-+.\de]+deg$/i.test(style.rotate))
   const index = node?.nodeType === 3 ? Array.from(el.childNodes).filter(child => child.nodeType === 3).findIndex(child => child === node) : -1
+  // A generated id ending in a loop counter is no stronger than nth-child
+  // when every record has the same caption and no other key.
+  if (!guard && index >= 0 && /#[\w-]+-\d+(?: > |$)/.test(selector)) {
+    const peers = selector.replace(/#([\w-]+-)\d+(?= > |$)/, '[id^="$1"]')
+    duplicate ||= Array.from(doc.querySelectorAll(peers)).some(other => other !== el && other.textContent === el.textContent)
+  }
+  const localText = index >= 0 && (!duplicate || !!guard) &&
+    !el.closest('input,textarea,select,output,time,script,style,[contenteditable="true"],[aria-live]:not([aria-live="off"]),[role="timer"],[role="progressbar"]')
+  // A line or step number belongs to a sequence of sibling labels. Never
+  // infer this from the value alone (a score of 1 is not a line number).
+  let ordinal = false
+  if (localText && /^\s*0*[1-9]\d*\s*$/.test(node!.nodeValue!)) {
+    const route: number[] = []
+    for (let item = el; item.parentElement && route.length < 4; item = item.parentElement) {
+      const owner = item.parentElement
+      const siblings = Array.from(owner.children).filter(c => c.localName === item.localName)
+      const at = siblings.indexOf(item)
+      if (siblings.length > 1 && at + 1 === Number(node!.nodeValue)) {
+        const peer = at ? at - 1 : 1
+        const label = route.reduce<Element | undefined>((p, i) => p?.children[i], siblings[peer])
+        if (label?.localName === el.localName && Number(label.textContent) === peer + 1) {
+          ordinal = true
+          break
+        }
+      }
+      route.unshift(Array.prototype.indexOf.call(owner.children, item))
+    }
+  }
   const isolated = index >= 0 && !el.childElementCount &&
     Array.from(el.childNodes).every(child => child === node || child.nodeType !== 3 || !child.nodeValue?.trim())
   // Use local CSS pixels. A screen rectangle also includes the surface zoom,
@@ -197,5 +294,6 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
   return { selector, tag: el.localName, display: style.display, movable, rotatable,
     ...(workbookCell && { workbookCell }),
     translate: style.translate || 'none', rotate: style.rotate || 'none', scale: style.scale || 'none',
-    ...(index >= 0 && { index, text: node!.nodeValue ?? '', isolated, textBox, ...(guard && { guard }) }) }
+    ...(guard && { guard }),
+    ...(index >= 0 && { index, text: node!.nodeValue ?? '', isolated, textBox, localText, ...(ordinal && { ordinal }) }) }
 }

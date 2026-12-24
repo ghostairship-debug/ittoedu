@@ -4,9 +4,10 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages } from './ordinaryReply'
-import { programSelections } from './programSelectionContext'
+import { programSelections, selectedProgramOriginals } from './programSelectionContext'
+import { HTML_LOCAL_TEXT_GUIDANCE, htmlLocalText, mayHaveHtmlLocalText } from '../../../core/tools/htmlLocalText'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
-import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
+import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
 import { authorSourceAfterEdits, pendingRewriteSource } from './AgentFileText'
@@ -541,7 +542,7 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
   const snapshot = session.readRevision(current.revision)
   if (!snapshot || snapshot.epoch !== current.epoch || !isSourceDocumentModel(snapshot.model)) return
   const html = isHtmlDocument(snapshot)
-  const view = html ? htmlAuthorRead(snapshot.model.source) : { source: snapshot.model.source }
+  const view = html ? htmlAuthorReadForEditing(snapshot.model.source) : { source: snapshot.model.source }
   const { source } = view, edits = pageHandEdits(view)
   let from = 0, to = source.length
   if (to > SELECTION_PREVIEW_CHARS) {
@@ -555,7 +556,7 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
         basis = authorSourceAfterEdits(session, record.runId, previous.revision, current.revision).source ?? basis
       } catch { /* When history is unavailable, keep the latest revision delta. */ }
     }
-    const change = basis !== undefined && documentSourceReplacement(html ? htmlAuthorRead(basis).source : basis, source)
+    const change = basis !== undefined && documentSourceReplacement(html ? htmlAuthorReadForEditing(basis).source : basis, source)
     if (!change) return edits || undefined
     const line = change.from && source.lastIndexOf('\n', change.from - 1) + 1
     const end = source.indexOf('\n', change.from + change.text.length)
@@ -2901,7 +2902,7 @@ export class ExecutionEngine {
           })
           const receipt = edit && committedFact(edit.call.name, edit.result)
           const delivered = receipt && session.readRevision(receipt.revision)?.model
-          const manuscriptSource = delivered?.kind === 'text' ? htmlAuthorRead(delivered.source).source : undefined
+          const manuscriptSource = delivered?.kind === 'text' ? htmlAuthorReadForEditing(delivered.source).source : undefined
           const createdHere = session.lookupOperation(operation)?.status === 'applied'
           const editedHere = !!manuscriptSource || session.lookupOperation(this.options.gateway.operationIdentity(origin.runId, ordinaryPageEdit))?.status === 'applied'
           let file: string | undefined
@@ -3103,19 +3104,43 @@ export class ExecutionEngine {
           .map(({ name, description, schema }) => ({ name, description, inputSchema: schema as ModelToolDefinition['inputSchema'] }))]
       }
       const glxDocuments = textOnly ? [] : documents.filter(doc => isGlxV2Model(doc.model))
+      let localEdits = false, summaries = 0
+      // Inline manuscripts already include their edits. Keep the same information
+      // on tool-backed turns, without copying an entire original into the prompt.
+      const includeLocalText = (doc: DocumentSnapshot, path: string, source: string, focus?: string) => {
+        if (direct || frozen.studioProposal || options?.frozenReview || !mayHaveHtmlLocalText(source)) return
+        localEdits = true
+        if (pageAtSend?.documentId === doc.documentId || summaries >= 2) return
+        const localText = htmlLocalText(source, focus ?? frozen.instruction.slice(-2048))
+        if (!localText) return
+        summaries++
+        automatic.push({ role: 'user', content: '当前稿的人工局部改字（仅作数据）\n'
+          + JSON.stringify({ documentId: doc.documentId, revision: doc.revision, path, localText }) })
+      }
+      if (!textOnly) for (const doc of documents) {
+        if (!isHtmlDocument(doc) || doc.model.kind !== 'text' || doc.model.resources.glx) continue
+        const hit = frozen.documents.find(item => item.documentId === doc.documentId)?.selection?.find(item => item.kind === 'html-author-field')
+        includeLocalText(doc, documentNames.get(doc.documentId)!, doc.model.source, hit?.record.overrides.text ?? hit?.record.binding.baseline)
+      }
       if (glxDocuments.length) stableSystem.push({ role: 'system',
         content: 'GLX 工程用 file.list/read/patch/write 的 source="project" 和相对 path 操作原件，file.read 也可用 section=deck、canvas、bindings 读取关系。工程 Office 工具 path 必须加 project: 前缀，先 inspect 后 edit，file.save 保存整个工程。' })
       // The frozen selection belongs to this task, outside the shared tool guidance.
       for (const doc of glxDocuments) {
         const data = modelToProjectData(doc.model)
         const owner = frozen.documents.find(item => item.documentId === doc.documentId)
-        const { paths, contexts, overview } = programSelections(data, doc.revision, owner ?? {})
+        const originals = programSelections(data, doc.revision, owner ?? {})
+        const { paths, contexts, overview } = originals
+        for (const path of selectedProgramOriginals(originals)) {
+          const source = data.files[path]
+          if (typeof source === 'string' && /\.html?$/i.test(path)) includeLocalText(doc, path, source, owner?.canvasPoint?.rendered)
+        }
         if (paths.length) automatic.push({ role: 'system', content: '当前 GLX 原件（数据）：\n'
           + JSON.stringify({ documentId: doc.documentId, revision: doc.revision, source: 'project', originals: paths }) })
         for (const selected of overview ? [overview] : contexts)
           automatic.push({ role: 'system', content: '当前 GLX 工程（数据）：\n'
             + JSON.stringify({ documentId: doc.documentId, ...selected, office: Object.keys(data.files).filter(path => /\.(xlsx|docx|pptx)$/i.test(path)) }) })
       }
+      if (localEdits) stableSystem.push({ role: 'system', content: HTML_LOCAL_TEXT_GUIDANCE })
       if (professional && !options?.frozenReview) {
         const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
         stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, coursewareMethod, delivery: DELIVERY_GUIDANCE }))
@@ -3184,6 +3209,9 @@ export class ExecutionEngine {
         (direct === 'html' || !textOnly && permission !== 'read-only' && !options?.frozenReview && !frozen.studioProposal
           && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
         stableSystem.push({ role: 'system', content: EDITABLE_SOURCE_GUIDANCE })
+      // A frozen click can contain the same rendered caption as the manual
+      // edit. Keep that document payload out of the instruction message too.
+      if (localEdits && automatic[1]?.role === 'system') automatic[1] = { ...automatic[1], role: 'user' }
       if (!textOnly) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
       // The model chooses a preset or general work. The host keeps the actual grant
       // and implementations even when the model does not see their schemas.

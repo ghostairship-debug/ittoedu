@@ -97,7 +97,7 @@ export function observeInnerOutline(root: HTMLElement, source: string, show: (it
       port1.onmessage = ({ data }) => {
         port1.close()
         if (port === port1 && liveFrameSource(target)?.source === source && Array.isArray(data)
-          && data.every(item => item && typeof item.title === 'string' && ['tab', 'heading', 'segment'].includes(item.kind)))
+          && data.every(item => item && typeof item.title === 'string' && ['tab', 'menu', 'slide', 'heading', 'segment'].includes(item.kind)))
           show(data)
       }
       target.contentWindow.postMessage({ type: 'glx.edit.outline' }, { targetOrigin: '*', transfer: [port2] })
@@ -144,10 +144,11 @@ export function locateInnerPage(root: HTMLElement | null, source: string, target
     window.clearTimeout(timer)
     port1.close()
     done?.(event.data === true && liveFrameSource(frame)?.source === source)
-    if ('panel' in target && target.panel.kind === 'tab') frame.dispatchEvent(new Event('glx-outline-change'))
+    if ('panel' in target && ['tab','menu','slide'].includes(target.panel.kind)) frame.dispatchEvent(new Event('glx-outline-change'))
     if (event.data === true && liveFrameSource(frame)?.source === source) located?.()
     if (event.data === false && liveFrameSource(frame)?.source === source)
       report('disclosure' in target ? '弹窗或折叠内容已变化，请重新检索。' :
+        'panel' in target && target.panel.kind === 'menu' ? '入口已变化或当前状态不允许进入，请核对画面。' :
         'panel' in target && target.panel.kind !== 'tab' ? '当前画面没有显示这段内容。' :
         'heading' in target && !target.reveal ? '当前画面没有显示这个标题。' : '原程序没有切换到这页，请检查翻页条件。')
   }

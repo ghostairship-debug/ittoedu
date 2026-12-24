@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { literalTextMatches } from '../../../core/tools/literalTextSearch'
-import { rawPageRange, type htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
+import { literalTextMatches, sourceExcerpt } from '../../../core/tools/literalTextSearch'
+import { rawPageRange, type htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 
 type View = 'author' | 'raw'
-type SearchFile = { source: string; version: string; view?: View; author?: ReturnType<typeof htmlAuthorRead> }
+type SearchFile = { source: string; version: string; view?: View; author?: ReturnType<typeof htmlAuthorReadForEditing> }
 type Entry = { name: string; kind: 'folder' | 'file' | 'unsupported' }
 type DirectoryPosition = { directory: string; offset: number; digest?: string }
 type FilePosition = { filename: string; offset: number; line: number; lineStart: number; version?: string; edit?: number; pending?: number[] }
@@ -47,7 +47,7 @@ export class FileGrepPages {
     const query = Array.isArray(input.query) ? [...new Set(input.query)] : input.query
     const terms = typeof query === 'string' ? [query] : query
     const matches: Array<ReturnType<typeof literalTextMatches>['matches'][number] & {
-      path: string; version: string; view?: View; range?: { from: number; to: number }
+      path: string; version: string; view?: View; range?: { from: number; to: number }; embedded?: string
     }> = []
     const handEdits: Array<{
       path: string; version: string; key: string; text?: string; alt?: string
@@ -85,8 +85,9 @@ export class FileGrepPages {
         const found = literalTextMatches(file.source, query, { ...position, limit: remaining() })
         position.pending = found.pending
         for (const match of found.matches) {
-          const range = file.author && rawPageRange(file.author, { from: match.offset, to: match.offset + match.matchLength })
+          const range = file.author && !file.author.embedded && rawPageRange(file.author, { from: match.offset, to: match.offset + match.matchLength })
           matches.push({ path: position.filename, ...match, version: file.version, ...(file.view && { view: file.view }),
+            ...(file.author?.embedded && { embedded: 'course-data 内页，按唯一未转义 oldText 局改。' }),
             ...(range && range.to - range.from === match.matchLength && { range }) })
         }
         if (found.truncated) {
@@ -106,7 +107,18 @@ export class FileGrepPages {
           handEdits.push({ path: position.filename, version: file.version, key, text, alt, textRevision,
             ...(detachedText !== undefined && { detachedText, textEffect: '手改未接回，保留供恢复。' }) })
         }
-        if (i < edits.length) {
+        const local = file.author?.localRows ?? []
+        for (; i >= edits.length && i < edits.length + local.length; i++) {
+          const row = local[i - edits.length]!
+          const term = terms.find(value => row.after.includes(value))
+          if (!term) continue
+          if (!remaining()) break
+          const { excerpt } = sourceExcerpt(row.after, row.after.indexOf(term))
+          handEdits.push({ path: position.filename, version: file.version, key: row.id.slice(0, 240),
+            ...(row.detached ? { detachedText: excerpt, textEffect: '局部手改已失效，仅供恢复。' }
+              : { text: excerpt, textEffect: '人工局部显示，非程序源码。核对原文与生效条件，勿全局替换。' }) })
+        }
+        if (i < edits.length + local.length) {
           position.offset = file.source.length
           position.edit = i
           break

@@ -1,5 +1,7 @@
+import type { MenuRoute } from './htmlMenuRoutes'
+
 export interface HtmlPanel {
-  kind: 'tab' | 'segment' | 'heading'
+  kind: 'tab' | 'menu' | 'slide' | 'segment' | 'heading'
   title: string
   active?: boolean
   disabled?: boolean
@@ -8,7 +10,7 @@ export interface HtmlPanel {
 
 /** Serialized into the editor frame. Read the actual mounted view on demand,
  * including compiled or deferred markup. Nothing here changes the author DOM. */
-export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
+export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu: MenuRoute[] = []) {
   const { visible, confirmed, turn } = turns
   const label = (node: Element) => (node.getAttribute('aria-label')?.trim()
     || Array.from(node.childNodes, child => child.textContent).join(' ')).trim().replace(/\s+/g, ' ').slice(0, 100)
@@ -23,10 +25,98 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
         || doc.querySelector('base[href],base[target]') || link.matches('[download],[target]')) return false
     }
     return group.matches('[role=tablist]') || tab.matches('[role=tab]')
+      || group.matches('nav,[role=navigation]') && !!group.querySelector('[aria-current="step"]') &&
+        tab.matches('button[data-go],button[data-step],button[data-page]')
       || Array.from(tab.classList).some(name => /(?:^|[-_])tab$/i.test(name))
   }
   const heading = 'h1,h2,h3,h4,h5,h6,[role=heading]'
-  type Entry = { node: HTMLElement; panel: HtmlPanel }
+  type Entry = { node: HTMLElement; panel: HtmlPanel; views?:string[]; marker?:string }
+
+  // The original program keeps its cursor and guards. For a deck that has
+  // already mounted all its slides, isolate just the editor's view in CSS.
+  let projection: {sheet:CSSStyleSheet; target:HTMLElement; active:HTMLElement}|undefined
+  const deckSelector='section[data-title],article[data-title],section.slide,article.slide'
+  function restore() {
+    if (!projection) return
+    const {sheet} = projection
+    doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(item=>item!==sheet)
+    projection=undefined
+  }
+  function slides(scope:Document|Element): Entry[] {
+    if (!doc.adoptedStyleSheets) return []
+    const pages = Array.from(scope.querySelectorAll<HTMLElement>(deckSelector))
+    if (pages.length<2 || pages.some(p=>p.parentElement!==pages[0].parentElement || p.matches('[hidden],[inert],[aria-hidden=true]'))) return []
+    const active = pages.filter(selected)
+    if (active.length!==1) return []
+    if (projection && (projection.active!==active[0] || !pages.includes(projection.target))) restore()
+    const current = projection?.target ?? active[0]
+    if (pages.some(p=>(getComputedStyle(p).display!=='none')!==(p===current))) return []
+    return pages.map((node,i)=>({node,panel:{kind:'slide',active:node===current,
+      title:node.dataset.title || label(node.querySelector(heading) ?? node) || '第 '+(i+1)+' 页'}}))
+  }
+  function project(node:HTMLElement) {
+    restore()
+    const active=Array.from(node.parentElement!.children).find((el): el is HTMLElement =>
+      selected(el) && el instanceof HTMLElement && el.matches(deckSelector))
+    if (!active || active===node) return active===node
+    function selector(target:HTMLElement) {
+      const parts:string[]=[]
+      for(let e:Element|null=target;e?.parentElement;e=e.parentElement)
+        parts.unshift(':nth-child('+(Array.from(e.parentElement.children).indexOf(e)+1)+')')
+      return ':root>'+parts.join('>')
+    }
+    const sheet = new CSSStyleSheet()
+    const style = getComputedStyle(active)
+    sheet.replaceSync(selector(active)+'{display:none!important}'+selector(node)+'{display:'+style.display+
+      '!important;flex-direction:'+style.flexDirection+'!important;animation:none!important}')
+    projection={sheet,active,target:node}
+    doc.adoptedStyleSheets=[...doc.adoptedStyleSheets,sheet]
+    if (visible(node) && !visible(active)) return true
+    restore()
+    return false
+  }
+
+  function menus(scope: Document|Element):Entry[] {
+    if (!menu.length) return []
+    const name = (node: HTMLElement) => node.getAttribute('aria-label')?.trim() ||
+      node.innerText?.split(/\r?\n/).map(part=>part.trim()).find(part=>/[\p{L}\p{N}]/u.test(part))?.slice(0,100) || label(node)
+    const controls = Array.from(scope.querySelectorAll<HTMLButtonElement>('button'))
+      .filter(node=>!node.form && !node.closest('a,form,[role=tablist]') &&
+        !node.hasAttribute('onclick') && !node.hasAttribute('popovertarget') && visible(node))
+    const names = ['route','page','screen','view']
+    const markers = names.map(name=>'[data-'+name+']').join(',')
+    const rows:Entry[] = []
+    for (const command of menu) {
+      const nodes = controls.filter(node=>node.dataset[command.key]===command.value)
+      if (!nodes.length || !command.home && nodes.length<2) continue
+      const host = nodes[0].closest<HTMLElement>(markers)
+      const marker = host && names.find(name=>!!host.dataset[name])
+      if (!host || !marker || !nodes.every(n=>n.closest(markers)===host)) continue
+      const before = host.dataset[marker]!
+      if (command.views.includes(before)) continue
+      // Repeated commands must carry a distinct target per item. Plain
+      // choices and one-off actions never become numbered pages.
+      const identity = nodes.map(node=>JSON.stringify(Object.entries(node.dataset)
+        .filter(([key])=>!/^glx|^guoling/.test(key))))
+      if (new Set(identity).size!==nodes.length) continue
+      const labels = nodes.map(name)
+      const unique = new Set(labels).size===labels.length
+      for (const [i,node] of nodes.entries()) {
+        let title = labels[i]
+        if (!title) continue
+        if (command.home) title = '回到首页'
+        else if (!unique) {
+          const sibling = node.parentElement?.querySelector('button')
+          if (sibling && sibling!==node) title+=' · '+name(sibling)
+          else title+=' · '+(i+1)
+        }
+        const context=JSON.stringify([before,identity[i]])
+        rows.push({node,marker,views:command.views,panel:{kind:'menu',title,context,
+          disabled:node.matches(':disabled,[aria-disabled=true]')}})
+      }
+    }
+    return rows
+  }
 
   function entries(tabsOnly = false): Entry[] {
     const rows: Entry[] = []
@@ -43,6 +133,11 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
       } })
     }
     if (tabsOnly) return rows
+    if (!rows.length) rows.push(...menus(scope))
+    if (!rows.length) {
+      const deck = slides(scope)
+      if (deck.length) return deck
+    }
     if (rows.length) {
       const context = rows.filter(row => row.panel.active).map(row => row.panel.title).join(' · ')
       // Go to a visible row by scrolling. Do not play, answer, or expand it.
@@ -68,7 +163,12 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
     }
     return rows
   }
-  function read() { return entries().map(row => row.panel) }
+  let shown:WeakSet<HTMLElement>|undefined
+  function read() {
+    const rows = entries()
+    if (menu.length) shown = new WeakSet(rows.map(row=>row.node))
+    return rows.map(row => row.panel)
+  }
   async function locate(index: number, panel: HtmlPanel) {
     const match = () => {
       const row = entries(panel.kind === 'tab')[index]
@@ -77,6 +177,21 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
     }
     const row = match()
     if (!row) return false
+    if (row.panel.kind === 'slide') return project(row.node)
+    if (row.panel.kind === 'menu') {
+      if (!shown?.has(row.node) || row.panel.disabled || !row.marker || !row.views) return false
+      const {marker,views} = row
+      const before = row.node.closest('[data-'+marker+']')
+      const parent = before?.parentElement
+      if (!parent || Array.from(parent.children).some(node=>
+        views.includes(node.getAttribute('data-'+marker) ?? '') && visible(node))) return false
+      // Never replay or probe a menu command. A user chose this exact
+      // rendered control. A changed active view is the receipt.
+      shown = undefined
+      row.node.click()
+      return confirmed(()=>Array.from(parent.children).some(node=>
+        views.includes(node.getAttribute('data-'+marker) ?? '') && visible(node)))
+    }
     if (panel.kind !== 'tab') {
       row.node.scrollIntoView({ behavior: 'instant', block: panel.kind === 'segment' ? 'center' : 'start', inline: 'nearest' })
       return true
@@ -94,7 +209,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
       return !id || !!target && visible(target)
     })
   }
-  return { read, locate, turn }
+  return { read, locate, turn, restore }
 }
 
 /** The editor and a user-started offline presentation use exactly the same

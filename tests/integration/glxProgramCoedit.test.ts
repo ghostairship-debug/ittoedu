@@ -56,7 +56,8 @@ it('never applies the other half of a late patch when the selected text has chan
   const before = h.owner.read()
   expect(await h.raw('patch', { path, edits: [
     { oldText: '旧标题', newText: '不应落入' }, { oldText: '初稿', newText: '错写' },
-  ] })).toMatchObject({ kind: 'error', code: 'patch-conflict' })
+  ] })).toMatchObject({ kind: 'error', code: 'version-conflict',
+    data: { kind: 'glx-source-conflict', path, baseRevision: observed.revision, currentRevision: before.revision } })
   expect(h.owner.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth })
   expect(observed.content).toBe(source)
   expect((await h.file('read', { path })).content).toBe(source.replace('初稿', '教师定稿'))

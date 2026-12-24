@@ -10,6 +10,7 @@ import { agentFileReceipt, modelToolResult } from '../../src/core/tools/modelToo
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { legacyHtml } from '../helpers/legacyHtml'
+import { writeHtmlTextOverrides } from '../../src/shared/html/liveEdit'
 
 async function fixture(source: string) {
   const root = await mkdtemp(path.join(tmpdir(), 'grep-'))
@@ -23,6 +24,17 @@ async function fixture(source: string) {
   const grep = (query: string | string[], input = {}) => call('file.grep', { view: 'author', query, ...input })
   return { filename, call, grep }
 }
+
+it('pages display-only text beyond the author preview without minting writable source ranges', async () => {
+  const rows = Array.from({ length: 11 }, (_, i) => ({ selector: '#b' + i, index: 0, before: '按钮', after: '入口' + i, detached: i === 10 }))
+  const { grep } = await fixture(writeHtmlTextOverrides('<body></body>', rows))
+  const first = await grep('入口', { limit: 10 })
+  expect(first.handEdits).toHaveLength(10)
+  expect(first.matches).toEqual([])
+  const next = await grep('入口', { cursor: first.nextCursor })
+  expect(next.handEdits).toEqual([expect.objectContaining({ detachedText: '入口10' })])
+  expect(next.handEdits[0]).not.toHaveProperty('range')
+})
 
 it('resumes a default HTML view by its reported name without imposing that view on other directory entries', async () => {
   const { filename, call } = await fixture('<p>甲乙甲</p>')

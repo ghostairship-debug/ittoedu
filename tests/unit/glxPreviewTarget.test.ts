@@ -1,12 +1,57 @@
 // @vitest-environment node
 import type { BrowserWindow } from 'electron'
+import { copyFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
-import { glxPreviewResponse } from '../../src/main/workbench/glx/GlxPreviewProtocol'
+import { glxPreviewHtmlResponse, glxPreviewResponse, registerGlxPreview } from '../../src/main/workbench/glx/GlxPreviewProtocol'
+import { glxPreviewSandbox, temporaryGlxStorage } from '../../src/shared/html/v2/glxPreviewSandbox'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { block, page } from '../helpers/glxProgramSession'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
+
+it('原生存储按本机文件和放置隔离，内容更新仅轮换访问地址，观察窗口无权使用', async () => {
+  const html = '<script>localStorage.getItem("draft")</script>'
+  const h = await glxOfficeSession({'index.html':html})
+  const view = {webContentsId:71,path:'index.html',pageId:'start'}
+  const read = (url:string) => glxPreviewResponse(new Request(url))
+  const origin = (url:string) => new URL(url).host
+  const plain = registerGlxPreview(h.owner,view,'<p>阅读</p>')
+  expect(glxPreviewSandbox(plain)).toBe('allow-scripts')
+  const draft = registerGlxPreview(h.owner,view,html)
+  expect(temporaryGlxStorage(draft)).toBe(true)
+  expect(glxPreviewSandbox(draft)).toBe('allow-scripts allow-same-origin')
+  expect(read(draft)?.headers.get('Content-Security-Policy')).toContain('sandbox ' + glxPreviewSandbox(draft))
+  expect(read(draft)?.headers.get('Content-Security-Policy')).toContain("form-action 'none'")
+  expect(glxPreviewHtmlResponse(html,'GET').headers.get('Content-Security-Policy')).not.toContain('allow-same-origin')
+  for (const url of ['about:srcdoc',draft.replace('courseware-preview:', 'courseware-editor:'),
+    draft.replace('courseware-preview:', 'https:'),draft.replace('/file/', '/file/../file/'),draft+'?edited'])
+    expect(glxPreviewSandbox(url)).toBe('allow-scripts')
+  const path = join(h.root,'a.glx'), copy = join(h.root,'b.glx')
+  await h.host.saveGlx(h.documentId,path)
+  const after = registerGlxPreview(h.owner,view,html+'<p>变化</p>')
+  expect(after).not.toBe(draft)
+  expect(origin(after)).toBe(origin(draft))
+  expect(read(draft)).toBeUndefined()
+  await h.host.operate({type:'close',documentId:h.documentId})
+  expect(read(after)).toBeUndefined()
+  const open = async (path:string) => h.host.registry.get((await h.host.open(path)).documentId)
+  const source = await open(path)
+  const entry = registerGlxPreview(source,view,html)
+  expect(temporaryGlxStorage(entry)).toBe(false)
+  expect(origin(entry)).not.toBe(origin(draft))
+  const other = registerGlxPreview(source,{...view,blockId:'second'},'<script>indexedDB.open("tasks")</script>')
+  expect(glxPreviewSandbox(other)).toBe('allow-scripts allow-same-origin')
+  expect(origin(other)).not.toBe(origin(entry))
+  await copyFile(path,copy)
+  expect(origin(registerGlxPreview(await open(copy),view,html))).not.toBe(origin(entry))
+  await h.host.operate({type:'close',documentId:source.documentId})
+  const reopened = registerGlxPreview(await open(path),view,'<script>sessionStorage.clear()</script>')
+  expect(origin(reopened)).toBe(origin(entry))
+  expect(reopened).not.toBe(entry)
+  expect(read(entry)).toBeUndefined()
+})
 
 it('keeps the page, a placed original and unplaced files distinct through desktop preview, edit and undo', async () => {
   const h = await glxOfficeSession({

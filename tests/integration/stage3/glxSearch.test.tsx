@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { parseProject } from '../../../src/core/v2/guolingProject'
 import { prepareProjectEdit, ProjectEditSession } from '../../../src/core/v2/projectEdit'
 import { GlxSearch } from '../../../src/renderer/glx/GlxSearch'
-import { writeLiveStyle } from '../../../src/shared/html/liveEdit'
+import { writeHtmlTextOverrides, writeLiveStyle } from '../../../src/shared/html/liveEdit'
 import { notePreviewIssue } from '../../../src/renderer/glx/glxPreviewIssues'
 import { searchChanges, searchIndex, searchMatches, type GlxSearchChange } from '../../../src/renderer/glx/glxSearchIndex'
 
@@ -116,18 +116,21 @@ it('edits a source declaration once across a subset, including a shared styleshe
   expect(program[0].edit).toBeUndefined()
 })
 
-it('checks outlets per host and exports a report without mutating the work', () => {
+it('checks outlets per host and exports a report without mutating the work', async () => {
   const project = fixture()
   project.canvas.blocks[0].global = { layer: 'front', mode: 'only', pageIds: ['A'] }
-  const content = vi.fn(() => 'blob:report')
-  vi.stubGlobal('URL', { createObjectURL: content, revokeObjectURL: vi.fn() })
-  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const exportBinary = vi.fn(async (_request: { extension: string; bytes: Uint8Array }) => ({ path: 'report.json' }))
+  vi.stubGlobal('desktopAPI', { exportBinary })
   const locate = vi.fn(), edit = vi.fn()
   render(<GlxSearch open project={project} revision={1} pageId="B" initialMode="check" onClose={() => {}} onEdit={edit} onLocate={locate} />)
   fireEvent.click(screen.getByRole('button', { name: '导出清单' }))
-  expect(content).toHaveBeenCalledWith(expect.any(Blob))
-  expect(click).toHaveBeenCalledTimes(1)
-  click.mockRestore()
+  expect(await screen.findByText(/已导出至 report\.json/)).toBeTruthy()
+  expect(exportBinary).toHaveBeenCalledTimes(1)
+  const [report] = exportBinary.mock.calls[0]
+  expect(report.extension).toBe('json')
+  expect(JSON.parse(new TextDecoder().decode(report.bytes))).toMatchObject({
+    修订: 1, 当前筛选: expect.arrayContaining([expect.objectContaining({ 原件: 'shared.html', 依据: expect.stringContaining('出口「detail」') })]),
+  })
   fireEvent.click(screen.getByRole('button', { name: /出口「detail」/ }))
   expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'shared.html', pageId: 'A', blockId: 'shared' }))
   expect(edit).not.toHaveBeenCalled()
@@ -321,6 +324,22 @@ it('finds retained local edits after reopening and follows them to the right ori
   expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: html.indexOf('"selector"') }))
   fireEvent.click(screen.getByRole('button', { name: '改前值' }))
   expect(screen.getByRole('button', { name: /仅此处.*基准/ })).toBeDefined()
+})
+
+it('finds each local caption and rotation at its own source entry when a program reuses the slot', () => {
+  const project = fixture()
+  const rows = ['First', 'Second'].map((name, i) => ({ selector: '.message', index: 0,
+    before: name + ' <note>', after: name + ' amended', guard: { view: { selector: '#counter', text: (i + 1) + ' / 2' } } }))
+  let source = writeHtmlTextOverrides('<head></head><body></body>', rows)
+  for (const [i, row] of rows.entries()) source = writeLiveStyle(source, row, { rotate: (20 + i) + 'deg' })
+  project.files['A.html'] = source
+  const { entries } = searchIndex(project, false, [], 0)
+  const range = (query: string) => {
+    const [hit] = searchMatches(entries, { kind: 'manual', query, shared: false })
+    return source.slice(hit.from, hit.to)
+  }
+  expect(range('Second amended')).toContain('"after":"Second amended"')
+  expect(range('21deg')).toContain('"text":"2 / 2"')
 })
 
 it('checks referenced originals, current binding fields and actual errors of only the current preview', () => {

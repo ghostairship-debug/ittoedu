@@ -79,14 +79,14 @@ async function inlineHost(html:string, links: object[] = []) {
       if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
       else await page.addScriptTag({ content:file.text })
     }
-    const click = async (selector: string, twice = false, hoverOnly = false) => {
+    const click = async (selector: string, twice = false, hoverOnly = false, fraction = 0.5) => {
       const item = page.frameLocator('iframe').locator(selector)
       await item.waitFor()
       const bounds = (await page.locator('iframe').boundingBox())!
-      const p = await item.evaluate(el => {
+      const p = await item.evaluate((el,fraction) => {
         const r = el.getBoundingClientRect()
-        return { x:(r.x+r.width/2)/innerWidth, y:(r.y+r.height/2)/innerHeight }
-      })
+        return { x:(r.x+r.width*fraction)/innerWidth, y:(r.y+r.height/2)/innerHeight }
+      },fraction)
       const x = bounds.x + bounds.width * p.x, y = bounds.y + bounds.height * p.y
       if (hoverOnly) await page.mouse.move(x, y)
       else await page.mouse.click(x, y, { clickCount: twice ? 2 : 1 })
@@ -242,6 +242,72 @@ it('在程序当前记录上原位改字、重绘和拖动仍保留输入，修�
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 20_000)
+
+it('在内页连续改模板和记录，保留输入与缩短后的选区，不重复运行翻页操作', async () => {
+  const html = `<!doctype html><body style="margin:90px;font-size:24px"><input><output></output><main></main><script>
+    const rows=[{id:"r1",label:"Amber Hill",picture:"Amber Hill"},{id:"r2",label:"Blue Bay",picture:"Blue Bay"}]
+    const views=[]
+    views[0]=()=>"<p>首页</p>"
+    views[1]=()=>\`<div class="notes">请看表格</div><table class="trips"><thead><tr><th>目的地</th></tr></thead><tbody>
+      \${rows.map(r=>\`<tr><td>\${r.label}</td></tr>\`).join("")}</tbody></table>\`
+    let visits=0
+    function visit(index){document.querySelector("main").innerHTML=views[index]();document.querySelector("output").value=String(++visits)}
+    visit(0)
+    </script></body>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe')
+    await frame.locator('input').evaluate(el => { (el as HTMLInputElement).value = '临时答案'; Reflect.get(window,'visit')(1) })
+    const area = page.getByLabel('原位编辑文字')
+    const targets = [['.notes','说明'],['th','站点'],['tbody tr:first-child td','A']]
+    for (const [selector, value] of targets) {
+      // Select the right half of the long cell, away from the handle at
+      // the preceding row's bottom center. The new word no longer covers it.
+      await click(selector,true,false,selector.endsWith('td') ? 0.8 : 0.5)
+      await expect.poll(() => area.count(), { message: selector }).toBe(1)
+      await area.fill(value)
+      await area.press('Enter')
+      await expect.poll(() => frame.locator(selector).innerText()).toBe(value)
+      await page.locator('.glx-inline-outline[data-selected=true]').waitFor()
+      await page.getByRole('button',{name:'旋转所选元素'}).waitFor()
+    }
+    expect(await frame.locator('input').inputValue()).toBe('临时答案')
+    expect(await frame.locator('output').innerText()).toBe('2')
+    expect(await saved()).toHaveLength(3)
+    expect((await saved()).at(-1)).toContain('picture:"Amber Hill"')
+    await frame.locator('input').evaluate(() => Reflect.get(window,'visit')(1))
+    await expect.poll(() => frame.locator('td').allTextContents()).toEqual(['A','Blue Bay'])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+},20000)
+
+it('原位修改记录中的数字后重新运行原件计算并选回原字段', async () => {
+  const html = `<!doctype html><body style="margin:90px;font-size:24px"><main></main><output></output><script>
+    const entries = [{ id:'x', count:12 }, { id:'y', count:3 }]
+    document.querySelector('main').innerHTML=entries.map(x=>\`<span data-id="\${x.id}">\${x.count}</span>\`).join(' ')
+    function compute(){ document.querySelector('output').value=String(entries.reduce((sum,x)=>sum+x.count,0)) }
+    compute()
+    </script></body>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe')
+    const count = frame.locator('span[data-id=x]')
+    expect(await frame.locator('output').innerText()).toBe('15')
+    const began = await count.evaluate(() => performance.timeOrigin)
+    await click('span[data-id=x]',true)
+    const area = page.getByLabel('原位编辑文字')
+    await area.fill('32')
+    await area.press('Enter')
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    await expect.poll(() => frame.locator('output').innerText()).toBe('35')
+    expect(await count.evaluate(() => performance.timeOrigin)).not.toBe(began)
+    expect(await frame.locator('span').allTextContents()).toEqual(['32','3'])
+    await page.locator('.glx-inline-outline[data-selected=true]').waitFor()
+    await count.evaluate(() => Reflect.get(window,'compute')())
+    expect(await frame.locator('output').innerText()).toBe('35')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+},20000)
 
 it('计算结果允许直接选中但不会冒充可写文字，原作者仍能更新数值', async () => {
   const html = '<!doctype html><body style="margin:110px;font-size:24px"><output></output>' +

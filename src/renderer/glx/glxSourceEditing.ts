@@ -42,7 +42,7 @@ export const editorHit = z.object({
     descriptors: z.string() }).nullable().optional(),
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
   jsxSite: z.object({ token: z.string(), depth: z.int().positive(), key: z.string().optional() }).optional(),
-  observedText: observedTextSchema.optional(), staticRun: z.boolean().optional(),
+  observedText: observedTextSchema.optional(), staticRun: z.boolean().optional(), replacedRun: z.boolean().optional(),
   canvasRow: z.object({ file: z.int().nonnegative(), group: z.int().nonnegative(), row: z.int().nonnegative(),
     x: n, y: n, w: n.positive(), h: n.positive(), matrix: z.tuple([n,n,n,n,n,n]) }).optional(),
   programWrite: z.object({ file: z.int().nonnegative(), writer: z.int().nonnegative(), row: z.int().nonnegative(),
@@ -71,6 +71,7 @@ export type EditorHit = z.infer<typeof editorHit>
 type Structure = ReturnType<typeof inspectHtmlSource>
 export type Field = {
   override?: boolean
+  linkedNumber?: boolean
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
   program?: { record: string; key: string }
 }
@@ -324,13 +325,13 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
     })
   })
   const address = candidates?.length === 1 ? candidates[0] : undefined
-  if (address && !hit.origin && (hit.staticRun || !overwrittenText(source, address.from))) {
+  if (address && !hit.origin && !hit.replacedRun && (hit.staticRun || !overwrittenText(source, address.from))) {
     return { ...address, value: rawText,
       replace: value => source.slice(0, address.from) + escapeHtmlText(value) + source.slice(address.to) }
   }
   if (hit.staticRun) return
   const literal = liveTextField(source, hit)
-  if (literal) return literal
+  if (literal && (!literal.override || 'existing' in literal && literal.existing)) return literal
   const program = programTextField(source, [], {
     domPath: hit.path, rawText, sectionOrder: hit.pageIndex, scriptCreated: true,
     ...(hit.origin && { authoring: { record: { kind: 'text', overrides: {}, binding: {
@@ -345,7 +346,7 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
       return next
     },
   }
-  if (hit.origin) return
+  if (hit.origin || hit.replacedRun) return literal
   const leaf = hit.path.at(-1)!
   const target = { kind: 'text' as const, hit: { tag: leaf.name, rawText, id: leaf.id || undefined,
     className: leaf.className || undefined, pageIndex: hit.pageIndex } }
@@ -357,6 +358,7 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
       return next.source
     },
   }
+  return literal
 }
 
 export function liveTextField(source: string, hit: EditorHit) {

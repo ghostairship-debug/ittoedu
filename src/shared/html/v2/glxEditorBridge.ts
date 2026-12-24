@@ -1,5 +1,6 @@
 import { inspectProgramRoutes } from '../programRoutes'
 import { liveTarget, liveReactRecord } from '../liveTarget'
+import { scopeLiveStyles } from '../liveStyleScope'
 import { componentPaintStack } from '../preview/paintHit'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { createHtmlProjection } from '../htmlFrameAuthoring'
@@ -12,6 +13,7 @@ import { observeGlxPassage } from './glxPassageObservation'
 import { canvasRowObserver } from './glxCanvasRows'
 import { revealSlides } from './glxRevealSlides'
 import { htmlPanelNavigation, panelTurns } from './htmlPanelNavigation'
+import { htmlMenuRoutes, type MenuRoute } from './htmlMenuRoutes'
 import { watchGlxLocators } from './glxLocators'
 import { glxGeometryPreview } from './glxGeometryPreview'
 
@@ -19,7 +21,8 @@ import { glxGeometryPreview } from './glxGeometryPreview'
  * the parsed author program, never from a message or a saved annotation. */
 export function glxEditorBridgeScript(html = '', canvasRows = false, localScript?:(src:string)=>string|undefined,
   inline?:(content:string)=>void) {
-  const routes = html && inspectProgramRoutes(html)
+  let menu: MenuRoute[] = []
+  const routes = html && inspectProgramRoutes(html,'html',undefined,ast=>{menu=htmlMenuRoutes(ast)})
   const binding = routes && routes.previewBinding
   // This temporary link lives beside the original setter in the same scope.
   // Only the sandbox can access it. Never expose a private setter on the
@@ -66,7 +69,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
     const componentPaintStack = ${componentPaintStack.toString()};
     const readRecord = ${liveReactRecord.toString()};
     const liveTarget = (el, node) => (${liveTarget.toString()})(el, node, readRecord);
-    const panelNavigation = (${htmlPanelNavigation.toString()})(document, (${panelTurns.toString()})(document));
+    const panelNavigation = (${htmlPanelNavigation.toString()})(document, (${panelTurns.toString()})(document), ${JSON.stringify(menu).replaceAll('<','\\u003c')});
     const watchLocators = ${watchGlxLocators.toString()};
     let locators;
     const mapSrcsetUrls = ${mapSrcsetUrls.toString()};
@@ -111,7 +114,8 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         locators?.pause(false);
       }
     });
-    const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')}, doc => (${createHtmlProjection.toString()})(doc, readRecord));
+    const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')}, doc => (${createHtmlProjection.toString()})(doc, readRecord),
+      sheet => (${scopeLiveStyles.toString()})(sheet, readRecord));
     ${trialViewportScript(html,localScript)}
     (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
@@ -224,6 +228,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       const m = event.data;
       if (event.source !== parent || !document.body) return;
       if (m?.type === 'glx.edit.control' && !editable()) restoreDisclosure?.();
+      if (m?.type === 'glx.edit.control' && m.playing) panelNavigation.restore();
       if (photo && (m?.type === 'glx.edit.control' || m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.page'))
         photo.release();
       if (m?.type === 'glx.edit.geometry') {
@@ -245,7 +250,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       if (m?.type === 'glx.edit.page') {
         const receipt = event.ports[0];
         try {
-          const accepted = (!receipt || editable()) && locatePage(m);
+          const accepted = (receipt ? editable() : m.panel?.kind !== 'menu') && locatePage(m);
           if (receipt) Promise.resolve(accepted).then(result => receipt.postMessage(result), () => receipt.postMessage(false));
         } catch (error) {
           if (!receipt) throw error;
@@ -585,6 +590,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         observedText: run && (!m.hover || m.enclosed || m.region) ? globalThis.__guolingText?.lookup?.(run) : undefined,
         staticRun: run && (!m.hover || m.enclosed || m.region)
           ? route.some(s => s.copy) ? false : globalThis.__glxStaticText?.(run) : undefined,
+        replacedRun: run && !m.hover ? globalThis.__glxStaticText?.replaced?.(run) : undefined,
         jsxSite: run && (() => {
           const row = el.closest('[data-guoling-jsx-site]');
           if (!row) return;

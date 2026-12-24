@@ -10,6 +10,8 @@ import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/Html
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
+import { escapeHtmlAttribute } from '../../src/shared/html/htmlSourceEscaping'
 import { sourceElementStyleChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
 
 const identity = { documentId: 'draft', epoch: 'epoch', leaseId: 'lease', loadId: 'load', bindingVersion: 0 }
@@ -330,6 +332,62 @@ it('writes a nested image against its own <base> while undo restores both source
     baseRevision: session.read().revision, operationId: 'undo', actor: 'human', mutation: { type: 'undo' } })
   expect(child()).toBe(html)
   expect(current()).toBe(entry)
+})
+
+it('keeps the generated count live when a user edits its caption and asks the preview to recompute', async () => {
+  const source = '<main></main><script>function render(points){document.querySelector("main").innerHTML=' +
+    '`<p class="points">Points: ${points}/20</p>`}render(8)</script>'
+  const text = 'Points: 8/20'
+  const report = { ...paragraph, rawText: text, scriptCreated: true, authoring: {
+    authorKey: 'counter', record: { kind: 'text' as const, overrides: {}, binding: { kind: 'dom' as const,
+      path: [{ tag: 'main', index: 0 }, { tag: 'p', index: 0 }], baseline: text, textIndex: 0 } } },
+    live: { tag: 'p', selector: '.points', text, index: 0, display: 'block',
+      movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { edit, current } = await draft(source)
+  expect(await edit(report, { kind: 'text', value: 'Score: 9/20' }))
+    .toMatchObject({ status: 'rejected', detail: expect.stringContaining('数字') })
+  expect(current()).toBe(source)
+  expect(await edit(report, { kind: 'text', value: 'Score: 8/20' }))
+    .toMatchObject({ status: 'applied', patch: { recompute: true } })
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    window.eval('render(10)')
+    expect(window.document.querySelector('.points')?.textContent).toBe('Score: 10/20')
+  } finally { window.close() }
+})
+
+it('keeps a generated caption and its recovered draft in the selected nested srcdoc only', async () => {
+  const page = '<main></main><script>document.querySelector("main").innerHTML = "<b class=label>Echo</b>"</script>'
+  const wrap = (id: string, body: string) => '<iframe id="' + id + '" srcdoc="' + escapeHtmlAttribute(body, '"') + '"></iframe>'
+  const source = page + wrap('peer', page) + wrap('one', wrap('two', page))
+  const scope = { 'html:frame': '/id:one/id:two', 'html:sources': '[]' }
+  const authoring = { authorKey: 'card', record: { kind: 'text' as const, overrides: {}, scope,
+    binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'b', index: 0 }],
+      textIndex: 0, baseline: 'Echo' } } }
+  const report = { ...paragraph, scriptCreated: true, authoring, rawText: 'Echo', live: {
+    selector: '.label', tag: 'b', text: 'Echo', index: 0, display: 'inline',
+    movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { context, service, edit, current } = await draft(source)
+  const [resolved] = (await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease',
+    loadId: 'load', revision: 0, targets: [report] }, context())).targets
+  expect(resolved).toMatchObject({ status: 'editable', locator: { liveText: 'source' } })
+  const drafts = new HtmlTextDrafts()
+  drafts.change({ report, resolved }, source, 'new')
+  const expected = page + wrap('peer', page) + wrap('one', wrap('two', page.replace('Echo', 'new')))
+  expect(drafts.prepare(source)).toMatchObject({ ready: true, source: expected })
+  drafts.change({ report, resolved }, source, 'continued')
+  expect(await edit(report, { kind: 'text', value: 'new' })).toMatchObject({ status: 'applied',
+    patch: { live: { frame: scope['html:frame'] } } })
+  expect(current()).toBe(expected)
+  drafts.reconcile(current())
+  const next = drafts.prepare(current())
+  expect(next).toMatchObject({ ready: true,
+    source: page + wrap('peer', page) + wrap('one', wrap('two', page.replace('Echo', 'continued'))) })
+  drafts.reconcile(next.source)
+  expect(drafts.read()).toEqual([])
+  const stale = { ...report, authoring: { ...authoring, record: { ...authoring.record, scope: { 'html:frame': '/id:gone' } } } }
+  expect(await edit(stale, { kind: 'text', value: 'wrong' })).toMatchObject({ status: 'rejected' })
+  expect(current()).toBe(expected)
 })
 
 it('cuts and pastes an exact inline frame leaf and sends only its style to the live frame', async () => {

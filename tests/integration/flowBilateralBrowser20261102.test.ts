@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { Browser, Page } from 'playwright'
 import { launchTestChromium } from '../helpers/launchTestChromium'
-import { updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
+import { HTML_IMAGE_LAYOUT_ID, refreshHtmlAuthoringConsumer, updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
 import { build } from 'esbuild'
 import path from 'node:path'
 
@@ -172,6 +172,26 @@ it('observes an initially zero-height central object and replans after only its 
     expect(evidence.first.mutations).toBe(0); expect(evidence.first.notices).toContain('object'); expect(evidence.errors).toEqual([])
   } finally { release(); await page.evaluate(() => (window as any).probe?.observer.destroy()).catch(() => {}); await page.close() }
 }, 20000)
+
+it('keeps two-sided wrapping when the editor replaces a bundled layout script', async () => {
+  const page = await browser.newPage()
+  try {
+    const text = '放在中间的图片，两边都有可以编辑的文字。'.repeat(24)
+    const original = styles + '<main id="root" class="text-root"><p><img id="object" alt="" ' +
+      'style="display:block;max-width:32%;height:165px;margin:auto;--flow-bilateral:1">' + text + '</p></main>' +
+      '<script id="cw-html-authoring-consumer">oldLayout()</script>'
+    const preview = refreshHtmlAuthoringConsumer(original, undefined, { editing: true })
+    expect(preview).not.toContain('oldLayout')
+    await page.setContent(refreshHtmlAuthoringConsumer(preview, undefined, { editing: true }))
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    expect(await page.locator('#' + HTML_IMAGE_LAYOUT_ID).count()).toBe(1)
+    const result = await metrics(page)
+    expect(result.text).toEqual([text])
+    expect(result.overlap).toBe(0)
+    expect(result.left).toBeGreaterThan(0)
+    expect(result.right).toBeGreaterThan(0)
+  } finally { await page.close() }
+})
 
 it('wraps a saved native image on both sides after cold open without saved edit data', async () => {
   const page = await browser.newPage()

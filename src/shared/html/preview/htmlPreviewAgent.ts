@@ -1,5 +1,6 @@
 import { indexHtmlElements } from '../htmlSourceScanner'
-import { liveTarget } from '../liveTarget'
+import { liveTarget, liveReactRecord } from '../liveTarget'
+import { scopeLiveStyles } from '../liveStyleScope'
 import { observeHtmlSourceOrder } from '../htmlSourceOrder'
 import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagination'
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
@@ -70,7 +71,8 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
   format?: import('../generatedTextFormat').GeneratedFormat
-  live?: HtmlProjectionAddress & { restore?: boolean } }
+  liveStyle?: import('../liveStyleScope').FrameStyleChange
+  live?: HtmlProjectionAddress }
   & ({ handle: string; kind: 'text' | 'image' }
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
@@ -145,7 +147,8 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       const value = descriptor.get!.call(this)
       if (value && !suppressed && !readingPreview && this.isConnected) {
         const script = doc.currentScript
-        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap' && script?.id !== 'gl-live-reader') pageReads.add(this)
+        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap' &&
+          script?.id !== 'gl-live-reader' && script?.id !== 'gl-live-scope') pageReads.add(this)
       }
       return value
     } : descriptor.get
@@ -377,6 +380,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   // must not be mistaken for a read by the author's program.
   const reader = doc.getElementById('gl-live-text') as (Element & { glRead?: RuntimeNodeTracking['previewRead'] }) | null
   if (reader) reader.glRead = tracking.previewRead
+  const styleReader = () => doc.getElementById('gl-live-style') as (Element & { glRead?: RuntimeNodeTracking['previewRead'] }) | null
+  const savedStyles = styleReader()
+  if (savedStyles) savedStyles.glRead = tracking.previewRead
   function patchNode(message: Patch) {
     if (message.live) return projection.find(message.live)
     if (message.handle !== undefined) return nodes.get(message.handle)
@@ -508,7 +514,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const geometry = authoring.geometry(node)
     // Only a real hit needs a durable address. For a control or heading the
     // text and the frame may be different elements in the same document.
-    const live = selectedText && node.ownerDocument === doc ? liveTarget(element, node) : undefined
+    const live = selectedText && (node.ownerDocument === doc || observation?.record.scope?.['html:frame'])
+      ? liveTarget(element, node) : undefined
     const owner = geometry?.control ? element.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
       : geometry?.textBlock ? element.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
         : element.localName === 'tspan' ? element.closest('text') : element
@@ -735,6 +742,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     discoveryFrame = win.requestAnimationFrame(discoverTargets)
   }
   const stopFrameTargets = frameBridge.onTargets(message => {
+    if (message.event === 'patch-mismatch') {
+      win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+        handle: message.handle, ok: false }, '*')
+      return
+    }
     if (!editMode || !visible || !loadId) return
     if (message.event === 'selection' || message.event === 'gesture') { send(message); return }
     if (message.event === 'targets') send({ event: 'targets', targets: message.targets, ...(message.intent ? { intent: message.intent } : {}) })
@@ -1273,6 +1285,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
             node.id = 'gl-live-style'
             node.textContent = css
             if (!node.isConnected) (doc.head ?? doc.documentElement).prepend(node)
+            scopeLiveStyles(Object.assign(node, { glRead: tracking.previewRead }), liveReactRecord)
           }
         }
         for (const [node, css] of updates) node.textContent = css
@@ -1418,6 +1431,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pagination.restore({ pageIndex: message.index, perPageScroll: Math.max(0, message.scroll) })
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
+      if (message.liveStyle) {
+        frameBridge.projectStyle?.(message.liveStyle, message.handle)
+        if (!message.live) return
+      }
       if (message.format) {
         const format = message.format
         if (format.frame) { frameBridge.projectFormat?.(format); return }
@@ -1437,13 +1454,26 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         scheduleDiscovery()
         return
       }
-      if (message.live?.restore && projection.legacyReader()) {
+      if (message.live?.restore && !message.live.frame && projection.legacyReader()) {
         win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
           handle: message.handle, ok: false }, '*')
         return
       }
       if (message.live?.frame) {
-        frameBridge.project?.(message.live, message.expected, message.value)
+        // The parent owns handles for same-origin children. Check a still
+        // connected hit before its change enters the child replay history.
+        const hit = message.handle && nodes.get(message.handle)
+        if (hit && hit.isConnected && hit.ownerDocument) {
+          const local = createHtmlProjection(hit.ownerDocument)
+          const value = isImage(hit) ? hit.getAttribute('src') : hit.nodeValue
+          if (hit.ownerDocument === doc || local.find(message.live) !== hit
+            || value !== message.expected && value !== message.value || message.live.restore && local.legacyReader()) {
+            win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+              handle: message.handle, ok: false }, '*')
+            return
+          }
+        }
+        frameBridge.project?.(message.live, message.expected, message.value, message.handle)
         return
       }
       if (message.handle && frameBridge.isRemoteHandle(message.handle) && message.authoringRecords) {
@@ -1454,7 +1484,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return
       }
       const node = patchNode(message)
-      const live = message.live && (message.live.guard || !message.live.selector.includes(':nth-child(')) ? message.live : undefined
+      const live = message.live
       // Undo and redo may target a field on another page of this program.
       if (!node && live) return projection.remember(live, message.expected, message.value)
       if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords && Object.keys(message.authoringRecords).length) {
@@ -1601,6 +1631,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     paragraphInput?.resume()
     if (reader) delete reader.glRead
+    const styles = styleReader()
+    if (styles) delete styles.glRead
     tracking.destroy()
   }
 }

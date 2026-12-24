@@ -6,13 +6,14 @@ import { scanHtmlSource } from '../htmlSourceScanner'
 const capture = `<script>(() => {
   document.currentScript.remove();
   if (!document.body) return;
-  const positions = new WeakMap(), counts = new WeakMap();
+  const positions = new WeakMap(), counts = new WeakMap(), textParents = new WeakSet();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   while (walk.nextNode()) {
     const node = walk.currentNode;
     const parent = node.parentNode;
     const index = counts.get(parent) || 0;
     if (node instanceof Element) counts.set(parent, index + 1);
+    if (node instanceof Text) textParents.add(parent);
     positions.set(node, [parent, index]);
   }
   const invalidate = changes => {
@@ -37,6 +38,9 @@ const capture = `<script>(() => {
     }
     return true;
   };
+  // A script can replace the initializer with an equal value (e.g. zero
+  // votes). Retain program mapping but don't offer the dead initializer.
+  globalThis.__glxStaticText.replaced = node => !positions.has(node) && textParents.has(node.parentNode);
   globalThis.__glxStaticText.edit = (node, value) => {
     invalidate(observer.takeRecords());
     node.data = value;

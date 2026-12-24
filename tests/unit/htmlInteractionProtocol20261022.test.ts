@@ -117,6 +117,34 @@ it.each([[0, 'p'], [2, 'p'], [0, 'other']] as const)('restores only the formatte
   } finally { controller.dispose(); window.desktopAPI = original }
 })
 
+it('offers a live program writer before display fallback and refreshes a linked result without a stale label patch', async () => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const onTarget = vi.fn(), onPatchMismatch = vi.fn(), onApplied = vi.fn()
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) =>
+    type === 'html-preview.edit' ? { status: 'applied', revision: 2, patch: { recompute: true } }
+      : { revision: 1, targets: [{ handle: 'price', status: 'editable', locator: { revision: 1, liveText: 'display' } }] } })
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget, onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(),
+    onApplied, onEditSettled: vi.fn(), onPatchMismatch, hasProgramWriter: () => true,
+  })
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  try {
+    controller.setEditMode(true)
+    window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+      protocol: 1, leaseId: 'lease', loadId: 'load', seq: 1, event: 'targets', intent: 'select',
+      targets: [{ handle: 'price', kind: 'text', domPath: [], sectionOrder: null, rawText: '10', attributeName: null,
+        rect: { x: 0, y: 0, width: 100, height: 40 }, scriptCreated: true }],
+    } }))
+    await Promise.resolve()
+    expect(onTarget.mock.lastCall?.[0]?.resolved.locator.liveText).toBe('program')
+    await controller.editText('12')
+    expect(onPatchMismatch).toHaveBeenCalledOnce()
+    expect(onApplied).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.patch' }), '*')
+  } finally { controller.dispose() }
+})
+
 it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit across a passive measurement only at the same address (%s)', async action => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const onTarget = vi.fn()

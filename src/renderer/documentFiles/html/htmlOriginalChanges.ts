@@ -1,6 +1,6 @@
 import { inspectHtmlSource, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { HTML_AUTHORING_DATA_ID, analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
-import { hasHtmlTextOverrides, hasLiveStyles, liveField, liveStyles, readHtmlTextOverrides,
+import { hasHtmlTextOverrides, hasLiveStyles, liveField, liveStyleAddress, liveStyles, readHtmlTextOverrides,
   removeHtmlTextOverride, writeLiveStyle } from '../../../shared/html/liveEdit'
 import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
 import type { LiveTarget } from '../../../shared/html/liveTarget'
@@ -23,7 +23,8 @@ export type HtmlSavedChange = {
   before: string
   after: string
   text?: string
-  style?: { selector: string; field: string; patch: Record<string, string | null> }
+  sourceKey?: string
+  style?: { selector: string; guard?: LiveTarget['guard']; field: string; patch: Record<string, string | null> }
 }
 
 const styleNames: Record<string, string> = {
@@ -36,10 +37,13 @@ const styleNames: Record<string, string> = {
 // first gesture. Removing the last displacement returns control to CSS.
 function savedStyles(source: string) {
   const changes: HtmlSavedChange[] = []
-  for (const [selector, properties] of liveStyles(source)) {
+  for (const [key, properties] of liveStyles(source)) {
+    const address = liveStyleAddress(key)
+    const view = address.guard && 'view' in address.guard && address.guard.view
+    const label = view ? address.selector + ' · ' + (view.text || view.selector) : address.selector
     const add = (name: string, field: string, after: string, before = '沿用网页样式', value: string | null = null) => {
-      changes.push({ kind: '局部样式', id: selector + ':' + field, label: selector + ' · ' + field, before, after,
-        style: { selector, field, patch: { [name]: value } } })
+      changes.push({ kind: '局部样式', id: key + ':' + field, label: label + ' · ' + field, before, after, sourceKey: key + '{',
+        style: { ...address, field, patch: { [name]: value } } })
     }
     for (const [name, value] of Object.entries(properties)) {
       if (name.startsWith('--gl-') || name === 'display' && properties['--gl-auto-box']) continue
@@ -64,8 +68,9 @@ function savedStyles(source: string) {
 }
 
 export function htmlSavedChanges(source: string) {
-  const changes: HtmlSavedChange[] = readHtmlTextOverrides(source).map(row => ({
-    kind: '仅此处', id: row.id, label: row.selector + ' · 文字 ' + (row.index + 1),
+  const changes: HtmlSavedChange[] = readHtmlTextOverrides(source).map(({ id, ...row }) => ({
+    kind: '仅此处', id, label: row.selector + ' · 文字 ' + (row.index + 1),
+    sourceKey: JSON.stringify(row).slice(1, -1).replaceAll('<', '\\u003c'),
     before: row.before, after: row.after, text: row.after,
   }))
   changes.push(...savedStyles(source))

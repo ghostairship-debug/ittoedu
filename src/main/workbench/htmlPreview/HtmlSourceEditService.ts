@@ -25,36 +25,14 @@ import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
 import { sourceDocumentFormat } from '../documentSourceResources'
 import { locateJsxText } from './viteJsxText'
-import { singleNativeSource } from '../htmlImport/singleNativeSource'
+import { embeddedHtmlEdit } from '../../../shared/html/embeddedHtmlEdit'
+export { nativeFrameSource } from '../../../shared/html/nativeFrameSource'
 
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
 type SourceEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit-source' }>
 type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget }
 type Splice = { from: number; to: number; text: string }
-
-// Keep the original player, resource pool and signature intact. Its only
-// editable document lives in a JSON string, not in the outer DOM.
-export function nativeFrameSource(source: string) {
-  const page = singleNativeSource(source)
-  if (!page) return
-  const { html, body } = page
-  const encode = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
-  const raw = source.slice(body.span.start, body.span.end)
-  let literal = encode(html)
-  if (!raw.includes(literal)) {
-    // Accept alternative JSON escaping. Only the original field's actual
-    // serialized token is eligible, even when a caption occurs in a script.
-    JSON.parse(raw, (key, value, context?: { source?: string }) => {
-      if (key === 'html' && value === html && context?.source) literal = context.source
-      return value
-    })
-  }
-  const index = raw.indexOf(literal)
-  if (index < 0 || raw.indexOf(literal, index + 1) >= 0) return
-  const start = body.span.start + index
-  return { html, replace: (next: string) => source.slice(0, start) + encode(next) + source.slice(start + literal.length) }
-}
 
 /** Use the measured parent matrix even for a generated object. Only its
  * address differs from a static element. Repeated gestures compose with a
@@ -152,7 +130,7 @@ function applySplices(source: string, edits: Splice[], changes?: Array<{ from: n
 export class HtmlSourceEditService implements HtmlPreviewEditPort {
   private readonly records = new Map<string, EditRecord>()
   private readonly sources = new Map<string, { source: string; revision: number; locator: ReturnType<typeof createHtmlSourceLocator>
-    frame?: ReturnType<typeof nativeFrameSource> | null }>()
+    frames?: Map<string, ReturnType<typeof embeddedHtmlEdit>> }>()
   constructor(private readonly dependencies: HtmlSourceEditDependencies) {}
 
   private withEditAccess<T>(context: HtmlPreviewEditContext, work: () => Promise<T>): Promise<T> {
@@ -214,10 +192,11 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         ? await locateJsxText(context.rootRealPath, context.jsxMaps, { call: report.jsxCall,
           value: report.rawText, tag: report.domPath.at(-1)?.name ?? '' }) : undefined
       const framePath = report.authoring?.record.scope?.['html:frame']
-      const nested = framePath && report.live && (!chain || chain === '[]') && /\/iframe:\d+$/.test(framePath)
-        && framePath.indexOf('/iframe:') === framePath.lastIndexOf('/iframe:') && model.source.includes('course-data')
-      if (nested && retained.frame === undefined) retained.frame = nativeFrameSource(model.source) ?? null
-      const child = nested ? retained.frame : undefined
+      if (framePath && report.live && (!chain || chain === '[]') && !framePath.includes('@')) {
+        const frames = retained.frames ??= new Map()
+        if (!frames.has(framePath)) frames.set(framePath, embeddedHtmlEdit(model.source, framePath))
+      }
+      const child = framePath && (!chain || chain === '[]') ? retained.frames?.get(framePath) : undefined
       const html = child?.html ?? model.source
       // A static worksheet cell and its script snapshot are one source edit,
       // even if the current preview has not replaced the table yet.
@@ -231,7 +210,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const local = resolved.status !== 'editable' && report.scriptCreated && report.live
         && !(chain && chain !== '[]') && (!framePath || child) && !context.lease.development?.running
       const live = local && report.kind === 'text' && !report.observedText && report.live?.text === report.rawText
-        ? liveField(html, report.live) : undefined
+        ? child && report.authoring ? child.text(report.live, report.authoring) : liveField(html, report.live) : undefined
       if (resolved.status !== 'editable' && report.authoring?.record.kind === report.kind
         && (!ambiguous || invocation?.directCall || invocation?.callEdit || local)) {
         resolved = { handle: report.handle, status: 'editable', locator: { ...identity, targetKind: report.kind,
@@ -271,7 +250,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       let lineBreaks: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']['lineBreaks']
       const nested = address.authoring?.record.scope?.['html:frame']
       const child = nested && (address.liveText || address.liveImage !== undefined)
-        ? this.sources.get(request.leaseId + '\0' + request.loadId)?.frame : undefined
+        ? this.sources.get(request.leaseId + '\0' + request.loadId)?.frames?.get(nested) : undefined
       let imageUrl: string | undefined
       if (change.kind === 'image') {
         if (address.liveImage === false) return { status: 'rejected', reason: 'not-editable' }
@@ -286,6 +265,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText
           || change.kind === 'image' && address.liveImage)) {
         let updated: string | undefined
+        let recompute = false
         let format: GeneratedFormat | undefined
         const html = child?.html ?? source
         // Older files may still have a reader without a per-record handoff.
@@ -295,7 +275,14 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
             JSON.stringify(row.guard) === JSON.stringify(report.live?.guard))
         if (change.kind === 'text') {
           if (address.liveText === 'none' || report.live.text !== report.rawText) return { status: 'rejected', reason: 'not-editable' }
-          updated = liveField(html, report.live)?.replace(change.value)
+          const field = child ? child.text(report.live, address.authoring) : liveField(html, report.live)
+          recompute = !!field && 'linkedNumber' in field && field.linkedNumber === true
+          try { updated = field?.replace(change.value) }
+          catch (error) {
+            if (recompute && error instanceof Error)
+              return { status: 'rejected', reason: 'not-editable', detail: error.message }
+            throw error
+          }
         } else if (change.kind === 'image') updated = liveImage(html, { ...report.live, src: report.rawText })?.replace(imageUrl!)
         else if (change.kind === 'geometry') updated = moveLiveBox(html, report, change)
         else if (range) {
@@ -305,10 +292,12 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         } else updated = writeLiveStyle(html, report.live, change.patch)
         if (updated === undefined) return { status: 'rejected', reason: 'not-editable' }
         if (updated === html) return { status: 'unchanged', revision: snapshot.revision }
-        if (wrap && !child) {
-          updated = writeLiveStyle(updated, report.live, {}, wrap)
+        let liveStyle
+        if (wrap) updated = writeLiveStyle(updated, report.live, {}, wrap)
+        if (wrap || child && (change.kind === 'geometry' || change.kind === 'style' && !range)) {
           const before = getLiveCss(html), after = getLiveCss(updated)
-          if (before !== after) lineBreaks = { forward: { live: true, expected: before, css: after },
+          if (child && nested && before !== after) liveStyle = { frame: nested, expected: before, css: after }
+          else if (before !== after) lineBreaks = { forward: { live: true, expected: before, css: after },
             reverse: { live: true, expected: after, css: before } }
         }
         if (child) updated = child.replace(updated)
@@ -320,6 +309,8 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
           patch: { handle: request.target, kind: report.kind, value: change.kind === 'text' ? change.value : imageUrl ?? report.rawText,
             ...(format && { format }),
+            ...(recompute && { recompute }),
+            ...(liveStyle && { liveStyle }),
             ...(lineBreaks && { lineBreaks }),
             ...((change.kind === 'text' || change.kind === 'image') && { live: { selector: report.live.selector,
               index: report.live.index, guard: report.live.guard, ...(child && { frame: nested }), ...(restore && { restore }) } }) } }

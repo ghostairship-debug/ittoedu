@@ -66,10 +66,17 @@ function savedChanges(source: string, fields: SearchField[]) {
     for (const row of htmlSavedChanges(source)) {
       const owner = row.style ? 'gl-live-style' : row.kind === '仅此处' ? 'gl-live-text' : HTML_AUTHORING_DATA_ID
       const region = elements.find(e => e.id === owner)?.content
-      const needle = row.style ? row.style.selector + '{' : row.kind === '仅此处'
-        ? '"selector":' + JSON.stringify(row.id.slice(row.id.indexOf(':') + 1)).replaceAll('<', '\\u003c') + ',"index":' + row.id.split(':')[0] + ','
-        : JSON.stringify(row.id) + ':'
-      const index = region ? source.indexOf(needle, region.start) : -1
+      // Identical selectors may name independent records in a recycled panel.
+      // The display id is opaque. Locate the saved text or scoped rule itself.
+      const needle = row.sourceKey ?? JSON.stringify(row.id) + ':'
+      let index = region ? source.indexOf(needle, region.start) : -1
+      if (row.style && region) {
+        while (index >= region.start && index < region.end) {
+          const start = Math.max(region.start, source.lastIndexOf('\n', index) + 1)
+          if (/^(?:@layer gl-live\{)?(?:@media not all\{)?$/.test(source.slice(start, index))) break
+          index = source.indexOf(needle, index + 1)
+        }
+      }
       const exact = region && index >= region.start && index < region.end
       const range = exact ? { from: index, to: index + needle.length } : region && { from: region.start, to: region.end }
       const label = '原件内 · ' + row.kind + ' · ' + row.label

@@ -386,7 +386,7 @@ function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
   const { inputs, labels } = scripts(html, kind, entryHtml, 'interactive')
   const ast = syntax(inputs)
   const plan = analyzeRouteSyntax(ast, labels)
-  return { plan, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
+  return { plan, ast, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
 }
 
 export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
@@ -681,9 +681,11 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   return plans.length === 1 ? { ...plans[0], ast } : undefined
 }
 
-export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string): ProgramRoutes | undefined {
+export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string,
+  inspectMenu?:(ast:Syntax)=>void): ProgramRoutes | undefined {
   const source = sourcePlan(html, kind, entryHtml)
   const plan = source?.plan
+  if (source && !plan && !source.sections?.routes.previewFunction && html.includes('dataset')) inspectMenu?.(source.ast)
   if (!plan) return source?.sections?.routes
   return {
     previewFunction: plan.previewBinding?.name ?? (plan.cursor && previewSetter(plan.ast, plan.cursor)),

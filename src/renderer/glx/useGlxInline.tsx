@@ -142,10 +142,13 @@ export function useGlxInline(options: Options) {
       const verified = canWriteFrame(p.frame) ? await requestInlineHit(p, new AbortController().signal, hit.request) : undefined
       const result = prepareInlineEdit(edit, latest.current, verified)
       const { path, source, revision, placement } = result
-      if ('format' in result && result.format && p.source === latest.current.project?.files[path])
+      // A program can use this number in totals, timers or other controls.
+      // Let the frame load the new source so its variables also change.
+      const recalculate = edit.field.linkedNumber && edit.value !== edit.field.value
+      if (!recalculate && 'format' in result && result.format && p.source === latest.current.project?.files[path])
         rememberLivePatches(p.frame, p.source, source, [{ kind: 'caption-format', format: result.format }],
           [{ kind: 'caption-format', format: { ...result.format, reverse: true } }])
-      if (verified?.live && edit.field.override !== undefined && path === p.path && p.source === latest.current.project?.files[path])
+      if (!recalculate && verified?.live && edit.field.override !== undefined && path === p.path && p.source === latest.current.project?.files[path])
         rememberLiveCaption(p.frame, p.source, source, verified.live, edit.value, edit.field.replace(edit.value))
       if (verified && edit.program) moved.current = { placement: path === p.path ? { ...p, source } : p,
         hit: verified, program: { ...edit.program, value: edit.value } }
@@ -190,7 +193,7 @@ export function useGlxInline(options: Options) {
             }
           }).catch(() => { /* A successful edit must never be retried while restoring its selection. */ })
         } else selectHit(p, hit)
-      })
+      }, !!after.program)
     }
     return () => { gesture.current?.abort(); restoring.current?.abort() }
   }, [options.active, options.pageId, options.revision, options.readOnly, options.sourcePath])

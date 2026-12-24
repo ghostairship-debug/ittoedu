@@ -8,11 +8,12 @@ import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceT
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { mapSrcsetUrls } from './responsiveImage'
 import { liveTarget, liveReactRecord } from './liveTarget'
+import { scopeLiveStyles, type FrameStyleChange } from './liveStyleScope'
 import type { GeneratedFormat } from './generatedTextFormat'
 
 type HtmlPreviewTargetReport = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>['targets'][number]
 
-export type HtmlProjectionAddress = { selector: string; index?: number; frame?: string; guard?: import('./liveTarget').LiveTarget['guard'] }
+export type HtmlProjectionAddress = { selector: string; index?: number; frame?: string; restore?: boolean; guard?: import('./liveTarget').LiveTarget['guard'] }
 type Projection = HtmlProjectionAddress & { before: string; after: string }
 
 // The running program may still hold its original literals until a reload.
@@ -79,37 +80,49 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
     rememberFormat(format)
     return styled
   }
+  const witnesses = new WeakSet<Node>()
   const find = ({ selector, index, guard }: HtmlProjectionAddress) => {
+    if (guard && 'view' in guard) {
+      const labels = doc.querySelectorAll(guard.view.selector)
+      if (labels.length === 1) witnesses.add(labels[0])
+      if (labels.length !== 1 || labels[0].textContent !== guard.view.text) return
+    }
     const matches = doc.querySelectorAll(selector)
     if (matches.length !== 1) return
     const element = matches[0]!
     if (guard && 'react' in guard) {
       if (readRecord(element) !== guard.react) return
-    } else if (guard) {
+    } else if (guard && 'up' in guard) {
       let label: Element | null | undefined = element
       for (let i = 0; i < guard.up; i++) label = label?.parentElement
       for (const i of guard.path) label = label?.children[i]
+      if (label) witnesses.add(label)
       if (label?.textContent !== guard.text) return
     }
     if (index === undefined) return element.localName === 'img' ? element as HTMLImageElement : undefined
     return Array.from(element.childNodes).filter((node): node is Text => node.nodeType === 3)[index]
   }
   const mounted = new WeakMap<Projection, Text | HTMLImageElement>()
-  const keyOf = (address: HtmlProjectionAddress) => JSON.stringify([address.frame, address.selector, address.index, address.guard])
+  const keyOf = (address: HtmlProjectionAddress, original: string) =>
+    JSON.stringify([address.frame, address.selector, address.index, address.guard, original])
+  const displayed = (address: HtmlProjectionAddress, expected: string) => {
+    for (const [key, item] of changes)
+      if (item.after === expected && keyOf(address, item.before) === key) return item
+  }
   const reader = () => (doc.getElementById('gl-live-text') as (Element & {
     glTake?: (selector: string, index: number, expected: string, guard: HtmlProjectionAddress['guard']) => string | undefined
   }) | null)?.glTake
   const restoring = (address: HtmlProjectionAddress, expected: string, value: string) => {
-    const current = changes.get(keyOf(address))
+    const current = displayed(address, expected)
     return current?.after === expected && current.before === value
   }
   const legacyReader = () => !!doc.getElementById('gl-live-reader') && !reader()
   const remember = (address: HtmlProjectionAddress, expected: string, after: string, forward = false) => {
-    const key = keyOf(address)
     // The cold-open reader owns existing records until their first edit.
     // Transfer just this record, so undo to its actual original can retire it.
-    const before = changes.get(key)?.before ?? (!forward && address.index !== undefined
+    const before = displayed(address, expected)?.before ?? (!forward && address.index !== undefined
       ? reader()?.(address.selector, address.index, expected, address.guard) : undefined) ?? expected
+    const key = keyOf(address, before)
     if (before === after) changes.delete(key)
     else {
       const change = { ...address, before, after }
@@ -121,27 +134,28 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
   const apply = (change: Projection) => {
     const node = find(change)
     if (!node) return
-    const owner = changes.get(keyOf(change))
+    const owner = changes.get(keyOf(change, change.before)) ?? displayed(change, change.after)
     if (owner) mounted.set(owner, node)
     if (node.nodeType === 3 && node.nodeValue === change.before) node.nodeValue = change.after
     if ('getAttribute' in node && node.getAttribute('src') === change.before) node.setAttribute('src', change.after)
   }
   function attributes() {
     const keys = new Set(['id', 'src'])
-    if ([...changes.values()].some(c => c.guard && 'react' in c.guard)) {
+    if ([...changes.values()].some(c => c.guard && ('react' in c.guard || 'view' in c.guard))) {
       keys.add('class')
       keys.add('aria-selected')
+      keys.add('aria-current')
     }
     for (const item of [...changes.values(), ...formats.values()])
       for (const m of item.selector.matchAll(/\[(data-[a-z-]+|aria-label)=/g)) keys.add(m[1])
     return [...keys]
   }
   function remount(records: MutationRecord[]) {
-    const rebound = records.some(r => r.type === 'attributes' &&
-      (r.attributeName === 'id' || r.attributeName === 'aria-label' || r.attributeName?.startsWith('data-')) ||
+    // A clock replacing its own text must not re-query every edited label.
+    const rebound = records.some(r => r.type === 'attributes' && r.attributeName !== 'src' ||
+      witnesses.has(r.target) || r.target?.parentNode && witnesses.has(r.target.parentNode) ||
       Array.from(r.removedNodes).some(n => n.nodeType === 1)) ||
-      [...changes.values()].some(item => item.guard && records.some(r =>
-        r.type !== 'attributes' || r.attributeName === 'class' || r.attributeName === 'aria-selected'))
+      [...changes.values()].some(item => item.guard && 'react' in item.guard)
     // Virtual lists can reuse a node and swap only its record key. Release
     // every old address before applying the new ones, including two-way swaps.
     if (rebound) for (const item of changes.values()) {
@@ -167,6 +181,7 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
 
 export type HtmlFrameSources = Record<string, { html: string; base: string; resources?: Record<string, string> }>
 export type HtmlFrameTargetEvent = { event: 'targets' | 'edit-targets'; targets: HtmlPreviewTargetReport[]; intent?: 'select' | 'edit' }
+  | { event: 'patch-mismatch'; handle: string }
   | { event: 'selection'; handle: string; anchor: number; focus: number; word?: boolean }
   | { event: 'gesture'; handle: string; phase: 'start' | 'update' | 'end' | 'cancel'; pointerId: number; x: number; y: number; shift: boolean; alt: boolean }
 export interface HtmlFrameAuthoringBridge {
@@ -180,8 +195,9 @@ export interface HtmlFrameAuthoringBridge {
   select(handle: string | null, editable: boolean, editing?: boolean): void
   previewGeometry(authorKey: string, geometry: ComponentAuthorRecord['overrides']['geometry'] | null): void
   isRemoteHandle(handle: string): boolean
-  project?(address: HtmlProjectionAddress, expected: string, value: string): void
+  project?(address: HtmlProjectionAddress, expected: string, value: string, handle?: string): void
   projectFormat?(format: GeneratedFormat): void
+  projectStyle?(style: FrameStyleChange, handle?: string): void
   onTargets(listener: (event: HtmlFrameTargetEvent) => void): () => void
   shadowRoot(host: Element): ShadowRoot | null | undefined
   resourceReference(value: string, relativeBase?: string): string | undefined
@@ -210,7 +226,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   frameFactory: typeof createAuthoringFrameGeometry = createAuthoringFrameGeometry,
   caretFactory: typeof authoringCaretOffset = authoringCaretOffset,
   identify: typeof liveTarget = liveTarget, createProjection: typeof createHtmlProjection = createHtmlProjection,
-  readRecord: typeof liveReactRecord = liveReactRecord): HtmlFrameAuthoringBridge {
+  readRecord: typeof liveReactRecord = liveReactRecord, scopeStyles: typeof scopeLiveStyles = scopeLiveStyles): HtmlFrameAuthoringBridge {
   const win = targetDocument.defaultView as Window & typeof globalThis & { __cwHtmlFrameAuthoring?: HtmlFrameAuthoringBridge }
   const previous = win.__cwHtmlFrameAuthoring
   if (previous && !replaceExisting) return previous
@@ -528,7 +544,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   // Serialized callbacks lose the launcher's keepNames closure, including
   // when a nested document is created later from a Blob.
-  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}),(${readRecord.toString()}));})();`
+  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}),(${readRecord.toString()}),(${scopeStyles.toString()}));})();`
   // The portable bootstrap has no module loader; retain the shared srcset
   // candidate semantics here rather than splitting data URL commas.
   const mapSrcset = (srcset: string, resolve: (value: string) => string | undefined) => {
@@ -681,6 +697,29 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       frame.contentWindow?.postMessage({ protocol, type: 'hello-request' }, '*')
     }
   }
+  const through = (path: string | undefined, child: string) => path === child || path?.startsWith(child + '/')
+  // A descendant's history belongs to its route. A remount of this document
+  // must never apply it to a local element with the same selector and value.
+  let forwarded: ReturnType<typeof createProjection> | undefined
+  const sheets = new Map<string, FrameStyleChange>()
+  const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange) => {
+    forwarded ??= createProjection(doc, readRecord)
+    if (change) forwarded.remember(change, change.before, change.after, true)
+    if (format) forwarded.rememberFormat(format)
+    if (style) {
+      // A remounted frame starts with its original sheet, not the previous
+      // intermediate drag. Undoing the last change retires the projection.
+      const expected = sheets.get(style.frame)?.expected ?? style.expected
+      if (style.css === expected) sheets.delete(style.frame)
+      else sheets.set(style.frame, { ...style, expected })
+    }
+    for (const [frame, state] of children) if (state.ready && through(change?.frame ?? format?.frame ?? style?.frame, state.route))
+      frame.contentWindow?.postMessage({ protocol, type: 'project', change, format, handle, style }, '*')
+  }
+  const mismatch = (handle: string) => {
+    if (route) win.parent.postMessage({ protocol, type: 'patch-mismatch', handle }, '*')
+    else for (const listener of listeners) listener({ event: 'patch-mismatch', handle })
+  }
   const message = (event: MessageEvent) => {
     const value = event.data
     if (disposed || value?.protocol !== protocol || typeof value.type !== 'string') return
@@ -718,7 +757,29 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       }
       if (value.type === 'confirm') { applyConfirmation(value.handles, value.scanId); return }
       if (value.type === 'project') {
-        if (value.format) {
+        const destination = value.change?.frame ?? value.format?.frame ?? value.style?.frame
+        if (!route || typeof destination !== 'string') return
+        if (destination.startsWith(route + '/')) {
+          forward(value.change, value.format, value.handle, value.style)
+          return
+        }
+        if (value.style) {
+          const { frame, expected, css }: FrameStyleChange = value.style
+          if (frame !== route || typeof css !== 'string') return
+          const old = doc.getElementById('gl-live-style')
+          if (old && !(old instanceof win.HTMLStyleElement)) return mismatch(value.handle)
+          const actual = old?.textContent ?? ''
+          if (actual === css) return
+          if (actual !== expected) return mismatch(value.handle)
+          if (!css) old?.remove()
+          else {
+            const sheet = old ?? doc.createElement('style')
+            sheet.id = 'gl-live-style'
+            sheet.textContent = css
+            if (!old) (doc.head ?? doc.documentElement).prepend(sheet)
+            scopeStyles(sheet, readRecord)
+          }
+        } else if (value.format) {
           const format: GeneratedFormat = value.format
           if (!route || format.frame !== route) return
           const styled = projection.applyFormat(format)
@@ -727,8 +788,16 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         } else {
           const change: Projection = value.change
           if (!route || change?.frame !== route || typeof change.after !== 'string') return
+          // A page may have repainted while the source edit was in flight.
+          // Only an active, connected hit requires immediate confirmation.
+          // History for an unmounted scene remains pending until it returns.
+          const selected = nodes.get(value.handle)
+          if (selected?.isConnected && (selected !== projection.find(change) || change.restore && projection.legacyReader()))
+            return mismatch(value.handle)
           projection.remember(change, change.before, change.after)
           projection.apply(change)
+          if (selected?.isConnected && (selected.nodeType === 3 ? selected.nodeValue : (selected as Element).getAttribute('src')) !== change.after)
+            return mismatch(value.handle)
         }
         // Observe text and image writes only while there is an edit to replay.
         observer.observe(doc, { subtree: true, childList: true, ...(projection.active()
@@ -747,15 +816,18 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     const frame = allFrames().find(frame => frame.contentWindow === event.source)
     if (!frame) return
     if (!children.has(frame)) children.set(frame, childState(frame))
+    if (value.type === 'patch-mismatch' && remoteHandles.has(value.handle)) return mismatch(value.handle)
     if (value.type === 'hello') {
       const state = children.get(frame)!
       if (state.token !== value.token) { state.token = value.token; state.aliasesSent = false; state.deltaState = false; state.recordsVersion = undefined; state.sourcesVersion = undefined }
       state.deltaState = value.deltaState === true
       state.ready = true; sendState(frame)
-      for (const change of projection.changes.values()) if (change.frame === state.route)
+      for (const change of forwarded?.changes.values() ?? []) if (through(change.frame, state.route))
         frame.contentWindow?.postMessage({ protocol, type: 'project', change }, '*')
-      for (const format of projection.formats.values()) if (format.frame === state.route)
+      for (const format of forwarded?.formats.values() ?? []) if (through(format.frame, state.route))
         frame.contentWindow?.postMessage({ protocol, type: 'project', format, replay: true }, '*')
+      for (const style of sheets.values()) if (through(style.frame, state.route))
+        frame.contentWindow?.postMessage({ protocol, type: 'project', style }, '*')
       return
     }
     if (value.type === 'selection' && typeof value.handle === 'string'
@@ -829,16 +901,9 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     },
     previewGeometry(authorKey, geometry) { adapter?.previewGeometry(authorKey, geometry ?? null); broadcast('preview', { authorKey, geometry }); draw() },
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
-    projectFormat(format) {
-      projection.rememberFormat(format)
-      for (const [frame, state] of children) if (state.ready && state.route === format.frame)
-        frame.contentWindow?.postMessage({ protocol, type: 'project', format }, '*')
-    },
-    project(address, expected, next) {
-      projection.remember(address, expected, next, true)
-      for (const [frame, state] of children) if (state.ready && state.route === address.frame)
-        frame.contentWindow?.postMessage({ protocol, type: 'project', change: { ...address, before: expected, after: next } }, '*')
-    },
+    projectFormat(format) { forward(undefined, format) },
+    projectStyle(style, handle) { forward(undefined, undefined, handle, style) },
+    project(address, expected, next, handle) { forward({ ...address, before: expected, after: next }, undefined, handle) },
     onTargets(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     shadowRoot(host) { return roots.get(host) ?? host.shadowRoot },
     resourceReference,
@@ -868,7 +933,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
 }
 
 export function htmlFrameAuthoringBootstrapSource(): string {
-  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}),(${liveReactRecord.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
+  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}),(${liveReactRecord.toString()}),(${scopeLiveStyles.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
 }
 
 export function htmlFrameBase(tokens: readonly HtmlSourceToken[]) {

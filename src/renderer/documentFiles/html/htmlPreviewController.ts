@@ -327,7 +327,8 @@ export class HtmlPreviewController {
       handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
   }
   private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
-    if (value?.resolved.status === 'editable' && value.resolved.locator.liveText === 'none' && this.events.hasProgramWriter?.(value))
+    if (value?.resolved.status === 'editable' && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
+      && this.events.hasProgramWriter?.(value))
       value.resolved.locator.liveText = 'program'
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
@@ -535,7 +536,11 @@ export class HtmlPreviewController {
     }
     // Native style changes use the same source-to-frame patch as undo and
     // redo. A second transient record would apply the drag twice.
-    const nativeStyle = change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange)
+    // A generated child's CSS lives inside its source container. Send the
+    // child patch directly, just like a text edit, to keep the current scene.
+    const embedded = target.report.scriptCreated && locator.authoring?.record.scope?.['html:frame'] &&
+      (locator.liveText || locator.liveImage !== undefined) && !this.lease.development?.running
+    const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange))
     if (!nativeStyle) this.events.onEditing()
     this.writing++
     try {
@@ -545,6 +550,9 @@ export class HtmlPreviewController {
         if (this.revision < result.revision) this.pendingConfirmation = null
         this.revision = Math.max(this.revision, result.revision)
         if (!superseded && !nativeStyle) {
+          // Changing program data can affect several fields or calculated
+          // values. Re-run the new program instead of patching a single label.
+          if (result.patch.recompute) { this.events.onPatchMismatch(); return result }
           this.patch({ ...result.patch, expected: target.report.rawText })
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')

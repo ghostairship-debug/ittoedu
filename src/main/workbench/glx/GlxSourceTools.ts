@@ -4,14 +4,17 @@ import { blankOfficeContent } from '../office/blankOfficeContent'
 import { applyOfficeContentOffThread } from '../office/officeContentWorker'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
+import { htmlLocalText } from '../../../core/tools/htmlLocalText'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes, modelTextEnd } from '../../../core/tools/modelDeliveryBudget'
 import { parseOrdinaryProjectInput } from '../../../core/tools/ordinaryProject'
-import { applyTextPatches, matchTextPatches, type FilePatch } from '../../../core/tools/textPatchMatch'
+import { applyTextPatches, matchTextPatches, nativeFrameEdit, type FilePatch } from '../../../core/tools/textPatchMatch'
 import { readProjectSection, type ProjectData, type ProjectSessionPort } from '../../../core/v2/guolingProject'
 import { isSourcePath, pathKey, sourceIndex } from '../../../core/v2/projectPaths'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { isBinaryAsset } from './GlxV2ProjectAdapter'
 import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
+import { mergeTextOverrides } from '../../../shared/html/mergeTextOverrides'
+import { writeHtmlTextOverrides } from '../../../shared/html/liveEdit'
 
 const read = (data: unknown): ToolResult => ({ kind: 'read', data })
 const failure = (code: string, message: string): ToolResult => ({ kind: 'error', code, message })
@@ -65,17 +68,29 @@ async function change(session: ProjectSessionPort, project: ProjectData, beforeR
   if (binaryName(path) || exists && original === undefined) return failure('binary-source', '不能用文本操作替换二进制原件或媒体。')
   if ('mode' in input && !create && !input.expectedVersion && input.content !== original)
     return failure('version-required', '整份替换请传入该文件的 file.read 结果 version 作为 expectedVersion，或用 file.patch 指定原文。')
-  let content: string | undefined
-  try { content = proposedGlxSource(path, basis ?? '', input) }
-  catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
+  const html = /\.html?$/i.test(path)
+  let content: string | undefined, mergedFrame = false
+  try {
+    const frame = html && original !== undefined && ('mode' in input || prior) && nativeFrameEdit(original, basis ?? original, input)
+    mergedFrame = !!frame
+    content = frame ? applyTextPatches(original!, [frame]) : proposedGlxSource(path, basis ?? '', input)
+  } catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
   if (content === undefined) return failure('invalid-source', '文本原件需要 content。')
-  if (prior && original !== undefined && prior.source !== original && content !== original) {
-    content = mergeGlxSource(path, prior.source, original, content)
-    if (content === undefined) return { kind: 'error', code: 'version-conflict',
-      message: '原件同处已有修改或无法定位，已保留当前稿。请重新读取后再编辑。',
-      data: { kind: 'glx-source-conflict', path, baseRevision: prior.revision, currentRevision: beforeRevision } } as const
-  }
   if (/[\0\ud800-\udfff]/u.test(content)) return failure('invalid-source', '正文不能包含空字节或被截断的 Unicode 字符。')
+  try {
+    if (!mergedFrame && prior && original !== undefined && prior.source !== original && content !== original) {
+      // The reader may be absent from author input or newer in the live file.
+      // Merge native fields only. Never replay stale instance edits from AI.
+      const native = (source: string) => html ? writeHtmlTextOverrides(source, []) : source
+      content = mergeGlxSource(path, native(prior.source), native(original), native(content))
+      if (content === undefined) return { kind: 'error', code: 'version-conflict',
+        message: '原件同处已有修改或无法定位，已保留当前稿。请重新读取后再编辑。',
+        data: { kind: 'glx-source-conflict', path, baseRevision: prior.revision, currentRevision: beforeRevision } } as const
+    }
+    // The durable receipt must identify the merged source, including the
+    // hand edits in the actual head, even if they arrived after file.read.
+    if (html && original !== undefined) content = mergeTextOverrides(original, content)?.source ?? content
+  } catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
   const version = fileVersion(project, path, content)
   const revision = await session.commit({ ...project, files: { ...project.files, [path]: content } }, beforeRevision, { path, version })
   return read({ path, beforeRevision, revision, version,
@@ -162,9 +177,11 @@ export async function executeGlxSourceTool(session: ProjectSessionPort, call: Mo
   if (source === undefined) return failure('not-found', '未找到工程文件。')
   if (offset > source.length) return failure('invalid-offset', '起始位置超出文件长度。')
   if (/[\uDC00-\uDFFF]/.test(source[offset] ?? '')) return failure('invalid-offset', '起始位置不能截断字符。')
-  let end = modelTextEnd(source, offset, Math.min(source.length, offset + (limit ?? source.length)), budget)
+  const localText = !offset && /\.html?$/i.test(path) ? htmlLocalText(source) : undefined
+  const available = localText ? budget - modelJsonBytes({ localText }) : budget
+  let end = modelTextEnd(source, offset, Math.min(source.length, offset + (limit ?? source.length)), available)
   if (end === offset && offset < source.length) end = Math.min(offset + 2, source.length)
   const hasMore = end < source.length
-  return read({ path, revision, version: current, content: source.slice(offset, end), total: source.length,
+  return read({ path, revision, version: current, content: source.slice(offset, end), total: source.length, ...(localText && { localText }),
     offset, offsetUnit: 'utf-16-code-unit', complete: !offset && !hasMore, hasMore, ...(hasMore && { nextOffset: end }) })
 }

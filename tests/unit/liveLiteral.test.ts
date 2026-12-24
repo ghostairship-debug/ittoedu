@@ -205,7 +205,12 @@ describe('live source ownership', () => {
     expect(open(edited).querySelector('main')?.textContent).toBe('A & <B>Snow')
     expect(open(hit(edited, '.east')!.replace('Edited')).querySelector('main')?.textContent).toBe('EditedSnow')
     const interactive = source.replace('</script>', 'main.onclick = () => alert(ref.description)</script>')
-    expect(hit(interactive, '.east')).toBeUndefined()
+    const local = hit(interactive, '.east')!
+    expect(local.override).toBe(true)
+    const result = local.replace('Ice')
+    expect(result).toContain("description:'Snow'")
+    expect(result).toContain('alert(ref.description)')
+    expect(open(result).querySelector('main')?.textContent).toBe('IceSnow')
   })
 
   it('does not treat an unused markup example as the origin of a computed DOM value', () => {

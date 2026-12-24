@@ -4,6 +4,7 @@ import type { ComponentAuthorRecord } from '../../../shared/html/preview/contrac
 import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { liveField } from '../../../shared/html/liveEdit'
+import { embeddedHtmlEdit } from '../../../shared/html/embeddedHtmlEdit'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
@@ -17,6 +18,7 @@ export interface HtmlTextDraft {
   readonly original: string
   readonly value: string
   readonly observedText?: HtmlSelectedTarget['report']['observedText']
+  readonly program?: boolean
   readonly live?: HtmlSelectedTarget['report']['live']
   readonly issue?: string
   /** Different recovered alternatives are kept for a person to choose, never replayed together. */
@@ -31,7 +33,7 @@ const alternativeIssue = '此处有多份未应用文字稿，均已保留；请
 function sameDraft(draft: HtmlTextDraft, other: Omit<HtmlTextDraft, 'id'>) {
   return draft.from === other.from && draft.to === other.to && draft.source === other.source
     && draft.original === other.original && draft.value === other.value
-    && equalComponentValue(draft.observedText, other.observedText)
+    && draft.program === other.program && equalComponentValue(draft.observedText, other.observedText)
     && equalComponentValue(draft.authoring ?? draft.sourceAuthoring ?? null, other.authoring ?? other.sourceAuthoring ?? null)
 }
 
@@ -81,9 +83,25 @@ function mapSourceText(before: string, after: string, from: number, to: number) 
   return mapped
 }
 
+function draftField(draft: HtmlTextDraft, source: string, text = draft.original) {
+  if (!draft.live) return
+  const live = { ...draft.live, text }
+  // A new display fallback can be created for a visible caption. It does
+  // not prove that a draft already landed in this revision.
+  const existingOnly = text !== draft.original
+  const route = draft.authoring?.record.scope?.['html:frame']
+  if (!route) return liveField(source, live, { nativeOnly: existingOnly })
+  const child = embeddedHtmlEdit(source, route)
+  const field = child && draft.authoring && child.text(live, draft.authoring, existingOnly)
+  if (field) return { replace(value: string) {
+    const next = field.replace(value)
+    return next === undefined ? undefined : child.replace(next)
+  } }
+}
+
 function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<typeof readHtmlAuthoringRecords>) {
   if (draft.live) {
-    if (draft.authoring?.record.scope?.['html:frame'] || draft.live.text !== draft.original || !liveField(source, draft.live))
+    if (draft.live.text !== draft.original || !draftField(draft, source))
       throw new Error(sourceChanged)
     return { from: 0, to: 0 }
   }
@@ -215,6 +233,7 @@ export class HtmlTextDrafts {
     if (!submitting && value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
     const next: HtmlTextDraft = { id: previous?.id ?? ++this.sequence, source, ...(range ?? { from: 0, to: 0 }),
       ...(target.report.observedText && { observedText: target.report.observedText }),
+      ...(liveText === 'program' && { program: true }),
       ...(authoring && target.report.live && (liveText === 'source' || liveText === 'display') && { live: target.report.live }),
       ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
@@ -247,7 +266,7 @@ export class HtmlTextDrafts {
       this.prepared.splice(0, acknowledged + 1)
     }
     const next = distinctDrafts(drafts.flatMap(draft => {
-      if (draft.observedText) return [draft]
+      if (draft.observedText || draft.program) return [draft]
       if (draft.live && draft.source === source) return [draft]
       // Alternatives stay pending, but their addresses must follow disjoint
       // edits so they still compete with newer snapshots of the same field.
@@ -255,7 +274,7 @@ export class HtmlTextDrafts {
       // Recovery can outlive the input's successful commit. Compare against the
       // exact intended value before treating that own change as a conflict.
       if (!draft.alternative) try {
-        if (draft.live && !draft.authoring?.record.scope?.['html:frame'] && liveField(source, { ...draft.live, text: draft.value })) return []
+        if (draft.live && draftField(draft, source, draft.value)) return []
         if (draft.authoring) {
           const records = this.analysis?.source === source ? this.analysis.authoring.authoringRecords : readHtmlAuthoringRecords(source)
           const record = records[draft.authoring.authorKey]
@@ -283,7 +302,7 @@ export class HtmlTextDrafts {
     const located = withAlternatives(this.drafts.map(draft => {
       // Only the inline owner can recheck a live writer. A retained program
       // draft must never turn into a DOM override or a matching static caption.
-      if (draft.observedText) return { ...draft, issue: '请在原处确认程序文字，输入已保留。' }
+      if (draft.observedText || draft.program) return { ...draft, issue: '请在原处确认程序文字，输入已保留。' }
       try { return { ...this.draftForSave(draft, source), source, issue: undefined } }
       catch { return { ...draft, issue: sourceChanged } }
     }))
@@ -348,13 +367,12 @@ export class HtmlTextDrafts {
     }
     for (const draft of applicable) {
       if (!draft.live) continue
-      const field = liveField(result, draft.live)
-      if (!field) {
+      const updated = draftField(draft, result)?.replace(draft.value)
+      if (updated === undefined) {
         if (!retained) return { ready: false, source }
         this.publish(this.drafts.map(item => item.id === draft.id ? { ...item, issue: sourceChanged } : item))
         continue
       }
-      const updated = field.replace(draft.value)
       const edit = documentSourceReplacement(result, updated)
       if (edit) staticChanges.push({ from: edit.from, to: edit.to, inserted: edit.text.length })
       submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })

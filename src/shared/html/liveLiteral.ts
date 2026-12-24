@@ -2,19 +2,23 @@ import { parse, type AnyNode } from 'acorn'
 import { escapeHtmlAttribute, escapeHtmlText } from './htmlSourceEscaping'
 import { decodeHtmlEntities, HTML_VOID_ELEMENTS, scanHtmlSource } from './htmlSourceScanner'
 import { isFunction, number, property, string, syntax, type Script, type Syntax } from './programRouteSyntax'
+import { indexedRenderers } from './programViewTable'
+import { numberFormats, replaceFormattedNumber, type FormattedNumber } from './formattedNumber'
 import { legacyConsumerId, legacyRuleScript } from './v2/legacyReplay'
 
 type Target = { tag: string; text: string; selector: string; index?: number }
 type Tag = {
   name: string; attrs: Map<string, string>; position?: number; rows?: Map<string, string>[]
+  required?: string; uniqueHost?: boolean
   positionKey?: boolean; toggles?: Set<string>; recordClass?: boolean; idParts?: [string, string]
 }
 type Range = { from: number; to: number }
 type Attribute = '"' | "'" | ''
 type ChildFactory = { callee: string; method: string }
-type Entry = Range & { path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string }
+type Entry = Range & { text: string; path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; numeric?: boolean; formatted?: FormattedNumber; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string }
 type Index = Map<string, Entry[]>
 type Scope = Map<AnyNode, AnyNode>
+type ArgumentKey = { name: string; node: AnyNode; required?: boolean }
 
 const normalized = (text: string) => text.trim().replace(/\s+/g, ' ')
 const slot = /^\u0000(\d+)\u0000$/
@@ -133,29 +137,48 @@ function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
   // chooses a record. Keep the selection expression
   // live and follow only the requested field on that same collection.
   type Choice = { owner: AnyNode; list: AnyNode }
-  function reads(node: AnyNode, scope: Scope) {
+  const callScopes = new WeakMap<Scope, AnyNode>()
+  function reads(node: AnyNode, scope: Scope, key?: ArgumentKey) {
     const choices: Choice[] = []
     const value = read(node, scope, [], 0, choices)
     if (value) return [{ value, scope }]
     const param = binding(node), parent = param && ast.parent(param)
     const fn = parent?.type === 'AssignmentPattern' ? ast.parent(parent) : parent
-    if (param && fn?.type === 'FunctionDeclaration' && !scope.has(param)) {
+    if (param && fn && isFunction(fn) && !scope.has(param)) {
       const arg = fn.params.findIndex(p => p === param || p === parent)
       const sites = renderedCalls.get(fn)
       if (arg >= 0 && sites?.size) {
         // A reused rendering function may receive different static fragments
         // from each page. Follow only calls whose return reaches a markup sink.
-        const candidates: { value: AnyNode; scope: Scope }[] = []
+        const candidates: { value: AnyNode; scope: Scope; address?: string }[] = []
+        const computed = new Set<string>()
         for (const site of sites) {
           if (site.type !== 'CallExpression' || site.arguments.some(a => a.type === 'SpreadElement')) return []
           if (!site.arguments[arg]) {
             if (parent?.type === 'AssignmentPattern' && string(parent.right) !== '') return []
             continue
           }
-          const local = new Map(scope).set(param, site.arguments[arg])
+          // Correlate all arguments of the same call. A helper may be used
+          // both for static controls and for dynamically computed answers.
+          const local = new Map(scope)
+          fn.params.forEach((p, i) => {
+            const name = p.type === 'AssignmentPattern' ? p.left : p
+            const value = site.arguments[i] ?? (p.type === 'AssignmentPattern' ? p.right : undefined)
+            if (name.type === 'Identifier' && value) local.set(name, value)
+          })
+          const address = key && string(read(key.node, local)) || undefined
           const literal = read(node, local)
-          if (!literal || string(literal) == null) return []
-          candidates.push({ value: literal, scope: local })
+          if (!literal || string(literal) == null) {
+            if (!address) return []
+            computed.add(address)
+            continue
+          }
+          callScopes.set(local, site)
+          candidates.push({ value: literal, scope: local, address })
+        }
+        if (key && computed.size) {
+          key.required = true
+          return candidates.filter(c => c.address && !computed.has(c.address))
         }
         return candidates
       }
@@ -204,7 +227,10 @@ function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
       const key = keyOf(node)
       if (key != null) return next(node.object, [key, ...keys])
       if (!node.computed) return
-      const index = number(next(node.property, []))
+      const column = next(node.property, [])
+      const name = string(column)
+      if (name != null) return next(node.object, [name, ...keys])
+      const index = number(column)
       if (index != null && Number.isSafeInteger(index) && index >= 0) return next(node.object, [String(index), ...keys])
       return
     }
@@ -292,6 +318,20 @@ function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
     return contexts.get(loop)
   }
 
+  // A table may map its rows and its column keys independently. Join them
+  // only for the actual row[column] expression. A same-named variable from
+  // another callback or a generated row number is not a record address.
+  function cellScopes(node: AnyNode, loop?: AnyNode) {
+    if (!loop || node.type !== 'MemberExpression' || !node.computed || node.object.type !== 'Identifier' ||
+      node.property.type !== 'Identifier') return scopes(loop)
+    const outer = context(loop), vertical = map(outer), horizontal = map(loop)
+    if (!vertical || !horizontal || binding(node.object) !== vertical.param || binding(node.property) !== horizontal.param)
+      return scopes(loop)
+    const records = scopes(outer), columns = scopes(loop)
+    if (!records?.length || !columns?.length || columns.some(row => row.has(vertical.param))) return columns
+    return records.flatMap(row => columns.map(col => new Map([...row,...col])))
+  }
+
   // Accept only the string conversion and HTML entity escaping chain. Other
   // one-argument functions can translate or compute the displayed text.
   function escaped(node: AnyNode) {
@@ -303,6 +343,23 @@ function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
     if (value.type === 'BlockStatement' && value.body.length === 1 && value.body[0].type === 'ReturnStatement'
       && value.body[0].argument) value = value.body[0].argument
     const entities = new Set<string>()
+    if (value.type === 'CallExpression' && value.callee.type === 'MemberExpression'
+      && /^(replace|replaceAll)$/.test(keyOf(value.callee) ?? '')) {
+      const [pattern, convert] = value.arguments
+      const regex = pattern?.type === 'Literal' && pattern.value instanceof RegExp && pattern.value
+      // Prove every member of a fixed character class maps to the matching
+      // HTML entity. No author function or regular expression is executed.
+      if (regex && regex.flags === 'g' && /^\[(?:\\?["'&<>])+\]$/.test(regex.source) && isFunction(convert)
+        && convert.params[0]?.type === 'Identifier' && convert.body.type === 'MemberExpression'
+        && convert.body.computed && binding(convert.body.property) === convert.params[0]) {
+        for (const ch of regex.source.slice(1,-1).replaceAll('\\','')) {
+          const encoded = string(field(convert.body.object,ch))
+          if (!encoded || !/^&(?:#?\w+);$/.test(encoded) || decodeHtmlEntities(encoded) !== ch) return
+          entities.add(ch)
+        }
+        value = value.callee.object
+      }
+    }
     while (value.type === 'CallExpression' && value.callee.type === 'MemberExpression'
       && /^(replace|replaceAll)$/.test(keyOf(value.callee) ?? '') && /^&(?:#?\w+);$/.test(string(value.arguments[1]) ?? '')) {
       const [pattern, replacement] = value.arguments
@@ -318,7 +375,7 @@ function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
     if (value?.type === 'ConditionalExpression' && string(value.consequent) === '') value = value.alternate
     if (value?.type === 'Identifier' && binding(value) === fn.params[0]) return node.arguments[0]
   }
-  return { read, reads, context, scopes, escaped, reused }
+  return { read, reads, context, scopes, cellScopes, escaped, reused, callScopes }
 }
 
 // A computed image key can still select one exact entry of a static asset
@@ -377,6 +434,8 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
   }
   // Some charts render one row per own property and use that property
   // name as a CSS class. A state class by itself is never a record key.
+  const classRecords = new Map<Tag, NonNullable<ReturnType<typeof classKeys>>>()
+  const labels = new Map<Tag, AnyNode | null>()
   function classKeys(n: AnyNode) {
     if (n.type !== 'BinaryExpression' || n.operator !== '+' || n.right.type !== 'Identifier') return
     const prefix = string(n.left)
@@ -396,9 +455,9 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     if (rows?.type !== 'ObjectExpression') return
     const keys = rows.properties.flatMap(p => {
       const key = p.type === 'Property' && property(p.key, p.computed)
-      return key && /^[\p{L}_-][\p{L}\p{N}_-]*$/u.test(key) ? [key] : []
+      return key && /^[\p{L}_-][\p{L}\p{N}_-]*$/u.test(key) ? [{ key, attrs: new Map([['class', prefix + key]]) }] : []
     })
-    if (keys.length) return keys.map(key => new Map([['class', prefix + key]]))
+    if (keys.length) return { loop, collection, param: pattern.elements[1], keys }
   }
   function receiver(n: AnyNode, depth = 0): string | undefined {
     if (depth > 8) return
@@ -431,7 +490,8 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     if (!selector) return
     if (selector.startsWith('#')) return hosts.get(selector.slice(1)) ?? { name: '', attrs: new Map([['id', selector.slice(1)]]) }
     if (/^\.[\w-]+$/.test(selector)) return { name: '', attrs: new Map([['class', selector.slice(1)]]) }
-    return hosts.get('\0' + selector)
+    const mounted = hosts.get('\0' + selector)
+    return mounted && { ...mounted, uniqueHost:true }
   }
   for (const n of ast.nodes) {
     if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init?.type === 'CallExpression'
@@ -459,11 +519,14 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
       const ref = created.size > 0 && n.left.object.type === 'Identifier' && ast.bindingAt(n.left.object, n.left.object.name)
       const element = ref ? created.get(ref) : undefined
       if (element && prop) {
+        if (prop === 'ariaLabel') labels.set(element.tag, n.operator === '=' && !labels.has(element.tag) ? n.right : null)
         if (prop === 'className' || prop === 'id') {
           const key = prop === 'className' ? 'class' : prop, value = string(n.right)
           if (key === 'class') {
             const identity = n.operator === '=' ? classKeys(n.right) : undefined
-            element.tag.rows = identity
+            if (identity) classRecords.set(element.tag, identity)
+            else classRecords.delete(element.tag)
+            element.tag.rows = identity?.keys.map(k => k.attrs)
             element.tag.recordClass = !!identity
           }
           if (value && n.operator === '=') element.tag.attrs.set(key, value)
@@ -486,6 +549,8 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
       }
       const ref = created.size > 0 && n.callee.object.type === 'Identifier' && ast.bindingAt(n.callee.object, n.callee.object.name)
       const element = ref ? created.get(ref) : undefined
+      if (element && (method === 'setAttribute' || method === 'removeAttribute') && string(n.arguments[0]) === 'aria-label')
+        labels.set(element.tag, method === 'setAttribute' && !labels.has(element.tag) ? n.arguments[1] ?? null : null)
       if (element && (method === 'append' || method === 'prepend')) element.values.push(...n.arguments)
       if (element && method === 'replaceChildren') element.replaced = true
       if (method === 'replaceChildren') {
@@ -500,7 +565,9 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
   }
   // A second path identifies sharing. Further paths cannot change it.
   const visits = new Map<AnyNode, number>()
+  const renderers = indexedRenderers(ast)
   const renderedCalls = new Map<AnyNode, Set<AnyNode>>()
+  const repeatedSites = new Set<AnyNode>()
   function collect(n: AnyNode, owner?: Tag) {
     const count = visits.get(n) ?? 0
     if (count >= 2) return
@@ -525,14 +592,22 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     } else if (n.type === 'ArrayExpression') {
       for (const item of n.elements) if (item) collect(item, owner)
     } else if (n.type === 'CallExpression') {
+      if (count) repeatedSites.add(n)
       if (n.callee.type === 'MemberExpression' && keyOf(n.callee) === 'join') collect(n.callee.object, owner)
       else if (n.callee.type === 'MemberExpression' && keyOf(n.callee) === 'map' && n.arguments[0]) collect(n.arguments[0], owner)
-      else if (n.callee.type === 'MemberExpression' && n.callee.computed && n.callee.object.type === 'ArrayExpression') {
-        // A table of page renderers invoked by the current page index.
-        for (const entry of n.callee.object.elements) if (entry && (entry.type === 'Identifier' || isFunction(entry))) collect(entry, owner)
+      else if (n.callee.type === 'MemberExpression' && n.callee.computed) {
+        const table = n.callee.object.type === 'ArrayExpression' ? n.callee.object.elements : renderers(n.callee)
+        if (!table) return
+        const index = number(n.callee.property)
+        for (const entry of index === undefined ? table : [table[index]]) {
+          if (entry && (entry.type === 'Identifier' || isFunction(entry))) collect(entry, owner)
+        }
       } else {
-        const fn = declaration(n.callee)
-        if (fn?.type === 'FunctionDeclaration')
+        const decl = declaration(n.callee)
+        const statement = decl && ast.parent(decl)
+        const fn = decl?.type === 'VariableDeclarator' && statement?.type === 'VariableDeclaration' && statement.kind === 'const'
+          ? decl.init : decl
+        if (fn && isFunction(fn))
           renderedCalls.set(fn, (renderedCalls.get(fn) ?? new Set()).add(n))
         collect(n.callee, owner)
       }
@@ -542,7 +617,7 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     }
   }
   for (const sink of sinks) collect(sink.value, sink.host)
-  return { out, writes, created, renderedCalls, toggles }
+  return { out, writes, created, renderedCalls, toggles, repeatedSites, classRecords, labels }
 }
 
 // Template offsets in Acorn refer to the raw source. A CRLF or an escaped
@@ -562,10 +637,11 @@ function rawOffset(raw: string, cooked: string, at: number) {
 function indexSource(html: string) {
   const index: Index = new Map(), images: Index = new Map()
   const unresolved: Tag[][] = []
+  const captions: { path: Tag[]; prefix: string; suffix: string; left?: Range & { quote: string }; right?: Range & { quote: string } }[] = []
   const hosts = new Map<string, Tag>()
   const ast = syntax(renderScripts(html, hosts))
-  const { out, writes, created, renderedCalls, toggles } = renderOutputs(ast, hosts)
-  const { read, reads, escaped, context, scopes, reused } = records(ast, renderedCalls)
+  const { out, writes, created, renderedCalls, toggles, repeatedSites, classRecords, labels } = renderOutputs(ast, hosts)
+  const { read, reads, escaped, context, scopes, cellScopes, reused, callScopes } = records(ast, renderedCalls)
   const start = (node: AnyNode) => ast.script(node).offset + node.start
   function add(text: string, path: Tag[], range: Range, quote: string, markup: boolean, shared: boolean,
     attr?: Attribute, splittable = false) {
@@ -575,7 +651,7 @@ function indexSource(html: string) {
     const key = image ? text : normalized(text)
     if (!key || !path.length) return
     const entries = target.get(key) ?? []
-    const entry: Entry = { ...range, path: path.slice(), quote, html: markup, shared, attr, splittable }
+    const entry: Entry = { ...range, text, path: path.slice(), quote, html: markup, shared, attr, splittable }
     entries.push(entry)
     target.set(key, entries)
     return entry
@@ -625,9 +701,45 @@ function indexSource(html: string) {
   // own key. Keep correlated attributes together and reuse them for all
   // labels under the same record element.
   const bound = new Map<Tag, Tag>()
+  const slots = new Map<Tag, AnyNode[]>()
+  // Use the same Object.entries binding for both the displayed field and
+  // its class. Keep the AST references local to this indexing pass.
+  const classRows = new WeakMap<Scope, { tag: Tag; attrs: Map<string, string> }>()
+  function entryScopes(node: AnyNode, path: Tag[], loop?: AnyNode) {
+    if (loop?.type !== 'ForOfStatement' || node.type !== 'MemberExpression' || node.object.type !== 'Identifier') return
+    const param = ast.bindingAt(node.object, node.object.name)
+    if (!param) return
+    for (const tag of path) {
+      const record = classRecords.get(tag)
+      if (!record || record.loop !== loop || record.param !== param) continue
+      return record.keys.flatMap(({ key, attrs }) => {
+        const value = read(record.collection, new Map(), [key])
+        if (value?.type !== 'ObjectExpression') return []
+        const row: Scope = new Map().set(param, value)
+        classRows.set(row, { tag, attrs })
+        return [row]
+      })
+    }
+  }
+  // A rendered caption can double as a lookup key. Changing the underlying
+  // literal would also change the button's action, record identity or target.
+  function suppliesKey(path: Tag[], args: AnyNode[], scope: Scope, literal: AnyNode) {
+    return path.some(tag => {
+      for (const [name, value] of tag.attrs) {
+        if (name !== 'id' && name !== 'value' && !name.startsWith('data-')) continue
+        for (const match of value.matchAll(/\0(\d+)\0/g)) {
+          const arg = (slots.get(tag) ?? args)[+match[1]]
+          if (arg && read(escaped(arg) ?? arg, scope) === literal) return true
+        }
+      }
+      return false
+    })
+  }
   function bindPath(path: Tag[], args: AnyNode[], scope?: Scope, loop?: AnyNode) {
     if (!args.length || !scope && !loop) return path
+    const row = scope && classRows.get(scope)
     return path.map(tag => {
+      if (row?.tag === tag) return { ...tag, rows: [row.attrs] }
       if (!scope && bound.has(tag)) return bound.get(tag)!
       const keys = [...tag.attrs].filter(([key, value]) =>
         (key === 'id' || key === 'class' || key.startsWith('data-')) && slot.test(value))
@@ -635,7 +747,7 @@ function indexSource(html: string) {
       const attributes = (row: Scope) => {
         const attrs = new Map(tag.attrs)
         for (const [key, value] of keys) {
-          const arg = args[+slot.exec(value)![1]]
+          const arg = (slots.get(tag) ?? args)[+slot.exec(value)![1]]
           if (!arg) continue
           const v = read(escaped(arg) ?? arg, row)
           const keyValue = string(v) ?? number(v)
@@ -652,7 +764,7 @@ function indexSource(html: string) {
       // would make an override on such an address follow the wrong record.
       result.positionKey = keys.some(([key, value]) => {
         if (!/^(?:id|data-(?:[a-z]+-)*(?:id|key|uid|uuid|code|slug|v|row|item|value))$/.test(key)) return false
-        const slotArg = args[+slot.exec(value)![1]]
+        const slotArg = (slots.get(tag) ?? args)[+slot.exec(value)![1]]
         const arg = slotArg && (escaped(slotArg) ?? slotArg)
         if (index?.type !== 'Identifier' || arg?.type !== 'Identifier' || arg.name !== index.name) return false
         result.rows?.forEach((row, i) => row.set(key, String(i)))
@@ -663,29 +775,105 @@ function indexSource(html: string) {
     })
   }
 
+  const formats = numberFormats(ast, read, scopes)
+  function formatted(expr: AnyNode, path: Tag[], args: AnyNode[], loop?: AnyNode, prefix = '', suffix = '') {
+    let found = false
+    for (const { literal, scope, data, cell } of formats.fields(expr, loop, prefix, suffix, entryScopes(expr, path, loop))) {
+      if (suppliesKey(path, args, scope, literal)) continue
+      const concrete = bindPath(path, args, scope, loop)
+      // Composite IDs, such as a fixed prefix and a row key, must match
+      // this record exactly. A matching number alone cannot select a row.
+      let keyed = classRows.has(scope)
+      for (let i = 0; i < path.length; i++) {
+        for (const [name, raw] of path[i].attrs) {
+          if (!/^(?:id|data-(?:[a-z]+-)*(?:id|key|uid|uuid|code|slug))$/.test(name)) continue
+          const marker = /^([^\0]*)\0(\d+)\0([^\0]*)$/.exec(raw)
+          if (!marker) continue
+          const key = read((slots.get(path[i]) ?? args)[+marker[2]], scope)
+          const value = string(key) ?? number(key)
+          if (value == null) continue
+          const attrs = new Map(concrete[i].attrs).set(name, marker[1] + value + marker[3])
+          concrete[i] = { ...concrete[i], attrs, required: name, idParts: undefined }
+          keyed = true
+          break
+        }
+      }
+      if (!keyed && labels.size) {
+        for (const [i,tag] of path.entries()) {
+          const label = labels.get(tag)
+          if (!label || context(label) !== loop) continue
+          const text = formats.label(label, scope, literal)
+          if (!text) continue
+          concrete[i] = { ...concrete[i], attrs: new Map(concrete[i].attrs).set('aria-label', text), required: 'aria-label' }
+          keyed = true
+          break
+        }
+      }
+      if (!keyed && !cell) continue
+      const entry = add(data.text, concrete, { from: data.from, to: data.to }, '', true, false)
+      if (entry) { entry.formatted = data; entry.numeric = true; found = true }
+    }
+    return found
+  }
+
   function expression(expr: AnyNode, path: Tag[], markup: boolean, args: AnyNode[] = [], attr?: Attribute, repeated = false, factory?: ChildFactory) {
-    const unwrapped = markup ? escaped(expr) : undefined
-    const node = unwrapped ?? expr
     const loop = context(expr)
-    const direct = reads(node, new Map())
-    const sources = direct.length ? direct : scopes(loop)?.flatMap(scope => reads(node, scope)) ?? []
+    let display = expr, placeholder: string | undefined
+    if (loop && expr.type === 'ConditionalExpression') {
+      const other = string(expr.alternate)
+      placeholder = other ?? string(expr.consequent) ?? undefined
+      const branch = other == null ? expr.alternate : expr.consequent
+      if (placeholder !== undefined && (escaped(branch) ?? branch).type === 'MemberExpression') display = branch
+    }
+    const unwrapped = markup ? escaped(display) : undefined
+    const node = unwrapped ?? display
+    const leaf = path.at(-1)
+    let key: ArgumentKey | undefined
+    if (leaf && args.length && node.type === 'Identifier') {
+      for (const [name, value] of leaf.attrs) {
+        const marker = slot.exec(value)
+        if (!marker || name !== 'id' && !name.startsWith('data-')) continue
+        const arg = (slots.get(leaf) ?? args)[+marker[1]]
+        if (arg?.type === 'Identifier' && arg.name !== node.name) { key = { name, node: arg }; break }
+      }
+    }
+    const direct = reads(node, new Map(), key)
+    const sources = direct.length ? direct :
+      (entryScopes(node, path, loop) ?? cellScopes(node, loop))?.flatMap(scope => reads(node, scope)) ?? []
     const seen = new Set<number>()
     for (const { value: literal, scope } of sources) {
-      const text = string(literal), from = start(literal)
-      if (text == null || seen.has(from)) continue
+      // Only an actual record property has a numeric source range. A map
+      // index, computed total or placeholder must never become an input.
+      const numeric = number(literal)
+      const owner = numeric != null && ast.parent(literal)
+      const isNumber = !!owner && owner.type === 'Property' && owner.value === literal &&
+        node.type === 'MemberExpression' && !!scope.size && Number.isFinite(numeric)
+      const text = isNumber ? String(numeric) : string(literal)
+      if (text == null || placeholder !== undefined && normalized(text) === normalized(placeholder)) continue
+      const from = start(literal)
+      if (seen.has(from)) continue
       seen.add(from)
       const parameter = node.type === 'Identifier' && ast.bindingAt(node, node.name)
       const perCall = parameter && scope.has(parameter) && direct.length > 0
-      const shared = reused(literal) || (!!loop || repeated) && direct.length > 0 && !perCall
+      const site = callScopes.get(scope)
+      const shared = reused(literal) || !!args.length && suppliesKey(path, args, scope, literal)
+        || (!!loop || repeated) && direct.length > 0 && !perCall
+        || !!site && (repeatedSites.has(site) || !!context(site))
       const concrete = bindPath(path, args, shared ? undefined : scope, loop)
+      if (key?.required) {
+        if (shared) continue
+        concrete[concrete.length - 1] = { ...concrete.at(-1)!, required:key.name }
+      }
       const encode = markup && !unwrapped
       if (encode && attr === undefined && /<[a-z]/i.test(text)) {
         addMarkup(literal, concrete, shared)
         continue
       }
+      const trim = isNumber ? 0 : 1
       const entry = add(encode ? decodeHtmlEntities(text) : text, concrete, {
-        from: from + 1, to: from + literal.end - literal.start - 1,
+        from: from + trim, to: from + literal.end - literal.start - trim,
       }, html[from], encode, shared, encode ? attr : undefined)
+      if (entry && isNumber) entry.numeric = true
       if (entry && !markup && node === literal) {
         entry.jsxLiteral = true
         if (factory && !shared) entry.factory = factory
@@ -702,6 +890,8 @@ function indexSource(html: string) {
         groups.set(group, reads)
       }
     }
+    if (markup && attr === undefined && (!seen.size || sources.some(s => s.value.type === 'TemplateLiteral' && s.value.expressions.length)) &&
+      formatted(expr, path, args, loop)) return
     if (!seen.size) unresolved.push(path.slice())
   }
 
@@ -712,12 +902,24 @@ function indexSource(html: string) {
     if (expr.type === 'ConditionalExpression') {
       enclose(expr.consequent, path, args)
       enclose(expr.alternate, path, args)
+    } else if (expr.type === 'CallExpression' && expr.callee.type === 'MemberExpression' && keyOf(expr.callee) === 'join') {
+      // A row's own template can have no classes at all. Its structural
+      // anchor is the containing table or list in the surrounding template.
+      const map = expr.callee.object
+      if (map.type !== 'CallExpression' || keyOf(map.callee) !== 'map') return
+      const fn = map.arguments[0]
+      if (!isFunction(fn)) return
+      if (fn.body.type !== 'BlockStatement') enclose(fn.body, path, args)
+      else for (const stmt of fn.body.body)
+        if (stmt.type === 'ReturnStatement' && stmt.argument) enclose(stmt.argument, path, args)
     } else if (expr.type === 'BinaryExpression' && expr.operator === '+' || expr.type === 'Literal' || expr.type === 'TemplateLiteral') {
       embedded.set(expr, path.map(tag => {
         const id = tag.attrs.get('id')?.match(/^([^\0]*)\0(\d+)\0([^\0]*)$/)
         const key = id && args[+id[2]]
         if (!id || !key || !/^(id|key|uid|uuid|code|slug)$/.test(keyOf(key) ?? '')) return tag
-        return { ...tag, idParts: [id[1], id[3]] as [string, string] }
+        const owner = { ...tag, idParts: [id[1], id[3]] as [string, string] }
+        slots.set(owner, args)
+        return owner
       }))
     }
   }
@@ -811,7 +1013,9 @@ function indexSource(html: string) {
         const roles = attrs.get('class')
         if (roles?.includes('\0')) attrs.set('class', roles.replace(/\0(\d+)\0/g, (marker, i) =>
           args[+i]?.type === 'ConditionalExpression' ? branches(args[+i]) : marker))
-        path.push({ name: token.name!, position, attrs, toggles })
+        const tag = { name: token.name!, position, attrs, toggles }
+        if (args.length) slots.set(tag, args)
+        path.push(tag)
       } else if (token.kind === 'end-tag') {
         for (let p = path.length - 1; p >= 0; p--) if (path[p].name === token.name) { path.length = p; break }
         counts.length = path.length + 1
@@ -828,7 +1032,22 @@ function indexSource(html: string) {
           expression(args[+match[1]], path, true, args, undefined, repeated)
           continue
         }
-        if (trimmed.includes('\0')) { unresolved.push(path.slice()); continue }
+        if (trimmed.includes('\0')) {
+          const part = /^([^\0]*)\0(\d+)\0([^\0]*)$/.exec(trimmed)
+          if (part && args[+part[2]] &&
+            formatted(args[+part[2]], path, args, loop, decodeHtmlEntities(part[1]), decodeHtmlEntities(part[3]))) continue
+          unresolved.push(path.slice())
+          // Keep the expression in a mixed run. Its literal neighbours can
+          // have a single source even when the value changes every frame.
+          const slots = value.split(/\0\d+\0/)
+          if (!repeated && slots.length === 2 && /\p{L}/u.test(slots.join(''))) {
+            const [left, right] = slots
+            captions.push({ path: bindPath(path.slice(), args, undefined, loop), prefix: decodeHtmlEntities(left), suffix: decodeHtmlEntities(right),
+              left: left ? literal(token.span.start, token.span.start + left.length) : undefined,
+              right: right ? literal(token.span.end - right.length, token.span.end) : undefined })
+          }
+          continue
+        }
         const at = token.span.start + value.indexOf(trimmed)
         const piece = literal(at, at + trimmed.length)
         if (piece) {
@@ -888,13 +1107,14 @@ function indexSource(html: string) {
       /^(?:0\s*,\s*)?[$\w]+(?:\.[$\w]+)*$/.test(callee) ? { callee, method: name } : undefined
     for (const value of values) if (value && value.type !== 'CallExpression') expression(value, path, false, propsArgs, undefined, false, childFactory)
   }
+  const reassigned: Tag[] = []
   for (const { tag, values, replaced } of created.values()) {
     if (!tag.attrs.size || !values.length) continue
-    if (replaced) unresolved.push([tag])
+    if (replaced) { unresolved.push([tag]); reassigned.push(tag) }
     else for (const value of values) expression(value, [tag], false)
   }
   resolveShared()
-  return { index, images, unresolved, writes }
+  return { index, images, unresolved, writes, reassigned, captions }
 }
 
 // Roles with the same full ancestry may alternate fixed and computed
@@ -913,11 +1133,13 @@ function conflicted(unresolved: Tag[][], entry: Entry, target: Pick<Target, 'tag
 // The live selector may also include an outer mount point, positional pseudo
 // classes, or wrappers outside this template. Require a positive structural
 // anchor on the leaf or an ancestor, never just a tag and matching text.
-function matches(path: Tag[], target: Pick<Target, 'tag' | 'selector'>) {
+function matches(path: Tag[], target: Pick<Target, 'tag' | 'selector'>, exact?: { duplicate?: boolean }, requireKeys = false) {
   const parts = target.selector.match(/(?:\[[^\]]*\]|[^\s>\[])+/g)
   if (!parts?.length || path.at(-1)?.name !== target.tag.toLowerCase()) return false
+  if (exact && parts.length > path.length) return false
   let anchored = false
   let cursor = path.length - 1
+  let outstanding = requireKeys ? path.filter(tag => tag.required).length : 0
   for (let i = parts.length - 1; i >= 0 && cursor >= 0; i--) {
     const attributes: [string, string][] = []
     const simple = parts[i].replace(/\[([\w-]+)=["']?([^"'\]]*)["']?\]/g, (_, k, v) => {
@@ -931,28 +1153,38 @@ function matches(path: Tag[], target: Pick<Target, 'tag' | 'selector'>) {
     let found = false
     for (; cursor >= 0; cursor--) {
       const tag = path[cursor]
-      const attrs = (tag.rows ?? [tag.attrs]).find(row =>
-        (!id || row.get('id') === id || tag.idParts && id.startsWith(tag.idParts[0]) &&
+      const test = (row: Map<string, string>) =>
+        (!tag.required || tag.required === 'id' && !!id && id === row.get('id')
+          || attributes.some(([key, value]) => key === tag.required && row.get(key) === value))
+        && (!id || row.get('id') === id || !exact && tag.idParts && id.startsWith(tag.idParts[0]) &&
           id.endsWith(tag.idParts[1]) && id.length > tag.idParts[0].length + tag.idParts[1].length)
         // An extra state class toggled by this program is not a second
         // template. Still require a matching class from the actual markup.
         && classes.every(k => row.get('class')?.split(/\s+/).includes(k) || tag.toggles?.has(k) &&
           classes.some(c => row.get('class')?.split(/\s+/).includes(c)))
-        && attributes.every(([key, value]) => !row.has(key) || row.get(key) === value || slot.test(row.get(key)!)))
+        && attributes.every(([key, value]) => row.get(key) === value || !exact && (!row.has(key) || slot.test(row.get(key)!)))
+      const rows = tag.rows ?? [tag.attrs]
+      const attrs = rows.find(test)
       if (attrs && (!name || name === tag.name) && (!position || tag.position == null || tag.position === Number(position))) {
-        if (id || classes.length || attributes.some(([key, value]) => attrs.get(key) === value)) anchored = true
+        if (exact && rows.length > 1 && rows.filter(test).length > 1) exact.duplicate = true
+        // A full path from body through the one known output element is
+        // also an anchor, even when the article has no IDs or classes.
+        if (id || classes.length || attributes.some(([key, value]) => attrs.get(key) === value)
+          || tag.uniqueHost && !cursor && i === 1 && parts[0] === 'body' && parts.length === path.length + 1 &&
+            path.every((t,j) => parts[j+1].split(':')[0].toLowerCase() === t.name)) anchored = true
         found = true
+        if (requireKeys && tag.required) outstanding--
         cursor--
         break
       }
-      if (i === parts.length - 1) return false
+      if (exact || i === parts.length - 1) return false
     }
     if (!found && (id || classes.length || attributes.length)) return false
   }
-  return anchored
+  return anchored && !outstanding
 }
 
-function encode(value: string, quote: string) {
+export function encode(value: string, quote: string) {
   let encoded = JSON.stringify(value).slice(1, -1).replace(/</g, '\\u003c')
   if (quote === "'") encoded = encoded.replace(/'/g, "\\'")
   if (quote === '`') encoded = encoded.replace(/\x60|\$(?=\{)/g, c => '\\' + c)
@@ -966,6 +1198,76 @@ function cached(source: string) {
   return last
 }
 
+/** A rewrite has no live event to prove which renderer was used. Require the
+ * whole selector and the literal record key. Do not infer it from its words. */
+export function literalTextOwner(source: string) {
+  const { index, unresolved, writes } = cached(source)
+  return (selector: string) => {
+    let found: Entry | undefined
+    let uncertain = false, missing = false
+    for (const entries of index.values()) for (const entry of entries) {
+      const tag = entry.path.at(-1)!.name
+      const target = { tag, selector, index: 0 }
+      const proof: { duplicate?: boolean } = {}
+      if (!matches(entry.path, target, proof)) {
+        // A computed key can be unavailable to static inspection (e.g. a
+        // list mutated at runtime). This does not prove a record vanished.
+        if (matches(entry.path, target)) uncertain = true
+        else if (!missing && entry.path.some(node => node.rows)) {
+          // This same template still renders, but its known record set
+          // no longer contains the requested key.
+          missing = matches(entry.path.map(node => node.rows ? { ...node, rows: undefined } : node), target)
+        }
+        continue
+      }
+      if (proof.duplicate || entry.path.some(node => node.positionKey)) return null
+      if (conflicted(unresolved, entry, target) ||
+        found && (found.from !== entry.from || found.to !== entry.to || found.text !== entry.text)) return
+      for (const written of writes) if (written === tag || matches(entry.path, { tag, selector: written })) return
+      found = entry
+    }
+    if (uncertain) return
+    if (found) return { text: found.text, tag: found.path.at(-1)!.name }
+    if (missing) return null
+  }
+}
+
+export function replacedCaption(source: string, target: Target) {
+  const { reassigned, unresolved, index } = cached(source)
+  return reassigned.some(tag => matches([tag], target)) ||
+    !!target.index && index.get(normalized(target.text))?.some(e => e.firstText && conflicted(unresolved, e, target))
+}
+
+export function captionAroundNumber(source: string, target: Target) {
+  if (!/\d/.test(target.text) || !/\p{L}/u.test(target.text)) return
+  const { captions, writes } = cached(source)
+  const hits = captions.filter(c => target.text.startsWith(c.prefix) && target.text.endsWith(c.suffix) && matches(c.path, target))
+  if (hits.length !== 1) return
+  const { prefix, suffix, left, right, path } = hits[0]
+  const run = target.text.slice(prefix.length, target.text.length - suffix.length)
+  if (!/^-?\d+(?:\.\d+)?$/.test(run) || !left && !right || prefix && !left || suffix && !right) return
+  const numeric = /-?\d+(?:\.\d+)?/g
+  const initial = Array.from(target.text.matchAll(numeric))
+  const token = initial.findIndex(item => item.index === prefix.length && item[0] === run)
+  if (token < 0) return
+  for (const selector of writes)
+    if (selector === target.tag || matches(path, { tag: target.tag, selector })) return
+  return { from: (left ?? right)!.from, to: (right ?? left)!.to,
+    value: target.text, override: false, linkedNumber: true, program: { record: '程序原文', key: '文字（保留动态数字）' },
+    replace(value: string) {
+      if (value === target.text) return source
+      const numbers = Array.from(value.matchAll(numeric))
+      const at = numbers[token]?.index
+      if (at === undefined || initial.length !== numbers.length || numbers.some((item, i) => item[0] !== initial[i][0]) ||
+          !left && value.slice(0, at) !== prefix || !right && value.slice(at + run.length) !== suffix)
+        throw new Error('请保留程序生成的数字，只修改旁边的文字。')
+      let next = source
+      if (right) next = next.slice(0, right.from) + encode(escapeHtmlText(value.slice(at + run.length)), right.quote) + next.slice(right.to)
+      if (left) next = next.slice(0, left.from) + encode(escapeHtmlText(value.slice(0, at)), left.quote) + next.slice(left.to)
+      return next
+    } }
+}
+
 export function liveLiteral(source: string, target: Target): (Range & {
   replace: (value: string) => string
   replaceMarkup?: (markup: string) => string
@@ -974,12 +1276,13 @@ export function liveLiteral(source: string, target: Target): (Range & {
   positionKey?: boolean
   jsxLiteral?: boolean
   keyedClass?: boolean
+  linkedNumber?: boolean
   mount?: string
 }) | undefined {
   const text = normalized(target.text)
   if (!text || !target.selector) return
   const { index, unresolved, writes } = cached(source)
-  const hits = index.get(text)?.filter(entry => matches(entry.path, target))
+  const hits = index.get(text)?.filter(entry => matches(entry.path, target, undefined, !!entry.formatted))
   if (!hits?.length || conflicted(unresolved, hits[0], target)) return
   const { from, to, shared, quote, html, local } = hits[0]
   for (const selector of writes)
@@ -995,8 +1298,17 @@ export function liveLiteral(source: string, target: Target): (Range & {
       return keys.every(key => classes.includes(key))
     })
   }))
-  return { from, to, shared, keyedClass, mount: hits[0].mount, jsxLiteral: hits[0].jsxLiteral, positionKey: shared && hits[0].path.some(tag => tag.positionKey), replaceMarkup, factory: !shared && !local ? hits[0].factory : undefined, replace(value) {
+  return { from, to, shared, keyedClass, linkedNumber: hits[0].numeric, mount: hits[0].mount, jsxLiteral: hits[0].jsxLiteral, positionKey: shared && hits[0].path.some(tag => tag.positionKey), replaceMarkup, factory: !shared && !local ? hits[0].factory : undefined, replace(value) {
     if (shared || value === target.text) return source
+    if (hits[0].formatted) {
+      const data = hits[0].formatted
+      return replaceFormattedNumber(source, data, data.text === data.text.trim() ? value.trim() : value)
+    }
+    if (hits[0].numeric) {
+      const next = Number(value)
+      if (!Number.isFinite(next) || String(next) !== value) throw new Error('这是数值字段，请输入有效数字。')
+      return source.slice(0, from) + value + source.slice(to)
+    }
     const encoded = encode(html ? escapeHtmlText(value) : value, local ? '"' : quote)
     return source.slice(0, from) + (local ? '"' + encoded + '"' : encoded) + source.slice(to)
   } }

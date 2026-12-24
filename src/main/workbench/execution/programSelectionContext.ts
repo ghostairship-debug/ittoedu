@@ -20,6 +20,14 @@ export function programSelections(project: ProjectData, revision: number, docume
   return { paths, contexts, overview }
 }
 
+/** Prioritise a selected original or placement over its page when summarising local edits. */
+export function selectedProgramOriginals({ paths, contexts }: ReturnType<typeof programSelections>) {
+  return [...new Set([...paths, ...contexts.flatMap(selected => [
+    ...selected.blocks.filter(block => selected.selection.includes(block.id)).map(block => block.path),
+    selected.pages.find(page => page.id === selected.pageId)!.path,
+  ])])]
+}
+
 /** A selection tells the assistant which original a person is looking at.
  * It grants no rights. File and layout writes still go through the gateway. */
 export function programSelectionContext(project: ProjectData, revision: number, selected?: ExecutionDocumentReference['glxSelection']) {

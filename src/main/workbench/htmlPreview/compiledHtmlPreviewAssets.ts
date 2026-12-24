@@ -1,5 +1,6 @@
-import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { restoreSerializedResourcePool, type SerializedResourcePool } from '../../../shared/serializedResourcePool'
+import { readCompiledCourse } from '../../../shared/html/nativeFrameSource'
+
+export { readCompiledCourse }
 
 export interface CompiledHtmlPreviewAsset {
   readonly contentType: string
@@ -10,37 +11,6 @@ export interface CompiledHtmlPreviewAsset {
 export interface CompiledHtmlPreviewProjection {
   source: string
   assets: ReadonlyMap<string, CompiledHtmlPreviewAsset>
-}
-
-/** Decode the container once, without executing the embedded player. */
-export function readCompiledCourse(source: string) {
-  if (!source.includes('course-data') || !/compiled-course-v[12]/.test(source)) return
-  const tokens = scanHtmlSource(source).tokens
-  const entries = tokens.flatMap((token, index) => token.kind === 'start-tag' && token.name === 'script'
-    && token.attributes?.some(attribute => attribute.name === 'id' && attribute.decodedValue === 'course-data') ? [index] : [])
-  if (entries.length !== 1) return
-  const start = tokens[entries[0]!]!, body = tokens[entries[0]! + 1]
-  if (!start.attributes?.some(attribute => attribute.name === 'type' && attribute.decodedValue?.trim().toLowerCase() === 'application/json')
-    || body?.kind !== 'raw-text' || body.rawKind !== 'script') return
-  let data: { format?: unknown; course?: { assets?: unknown } }
-  const poolEntries = tokens.flatMap((token, index) => token.kind === 'start-tag' && token.name === 'script'
-    && token.attributes?.some(attribute => attribute.name === 'id' && attribute.decodedValue === 'course-resource-pool') ? [index] : [])
-  if (poolEntries.length > 1) return
-  let poolSpan: { start: number; end: number } | undefined
-  try {
-    let pool: SerializedResourcePool | undefined
-    if (poolEntries.length) {
-      const poolStart = tokens[poolEntries[0]!]!, poolBody = tokens[poolEntries[0]! + 1], poolEnd = tokens[poolEntries[0]! + 2]
-      if (poolBody?.kind !== 'raw-text' || poolBody.rawKind !== 'script' || poolEnd?.kind !== 'end-tag' || poolEnd.name !== 'script') return
-      pool = JSON.parse(source.slice(poolBody.span.start, poolBody.span.end))
-      poolSpan = { start: poolStart.span.start, end: poolEnd.span.end }
-    }
-    data = restoreSerializedResourcePool(JSON.parse(source.slice(body.span.start, body.span.end)), pool) as typeof data
-  }
-  catch { return }
-  if (!data || !['compiled-course-v1', 'compiled-course-v2'].includes(String(data.format)) || !data.course || !data.course.assets
-    || typeof data.course.assets !== 'object' || Array.isArray(data.course.assets)) return
-  return { tokens, data, body, poolSpan, entriesById: data.course.assets as Record<string, unknown> }
 }
 
 export function compiledPassiveAsset(original: string): CompiledHtmlPreviewAsset | undefined {

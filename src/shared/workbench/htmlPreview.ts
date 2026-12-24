@@ -168,10 +168,12 @@ export interface HtmlPreviewLease {
 export type HtmlPreviewEditOutcome =
   | { status: 'applied'; revision: number; savedRevision: number | null; dirty: true; patch: { handle: string; kind: 'text' | 'image'; value: string; rewroteResponsive?: boolean; authoringRecords?: z.infer<typeof componentAuthorRecordsSchema>; authoringAnchor?: string
       lineBreaks?: { forward: HtmlPreviewStylePatch; reverse: HtmlPreviewStylePatch }
+      liveStyle?: import('../html/liveStyleScope').FrameStyleChange
+      recompute?: boolean
       format?: import('../html/generatedTextFormat').GeneratedFormat
       live?: { selector: string; index?: number; frame?: string; restore?: boolean; guard?: import('../html/liveTarget').LiveTarget['guard'] } } }
   | { status: 'unchanged'; revision: number }
-  | { status: 'rejected'; reason: 'stale-epoch' | 'stale-revision' | 'stale-binding' | 'lease-released' | 'source-changed' | 'not-editable' | 'conflict' }
+  | { status: 'rejected'; reason: 'stale-epoch' | 'stale-revision' | 'stale-binding' | 'lease-released' | 'source-changed' | 'not-editable' | 'conflict'; detail?: string }
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease

@@ -98,27 +98,35 @@ function observeFrame<T>(frame: HTMLIFrameElement, signal: AbortSignal, message:
 
 // Reacquire a moved object from the live frame after its source patch has been
 // acknowledged. Never use the old rectangle to author the next operation.
-export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void) {
+export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void,
+  textChanged = false) {
   const observer = new MutationObserver(check)
   function check() {
     if (signal.aborted || !p.host.isConnected) return observer.disconnect()
     // Changed dependencies replace an unstarted frame. Only follow a frame in
     // this same original, then recheck the record and value with the caller.
-    if ((before.observedText || before.programWrite || before.jsxSite) && !p.frame.isConnected) {
+    if ((before.observedText || before.programWrite || before.jsxSite || textChanged && before.live) && !p.frame.isConnected) {
       const frame = p.host.querySelector<HTMLIFrameElement>('iframe.glx-frame')
       if (!frame) return
       p.frame = frame
     }
     if (!p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
-    if (!canWriteFrame(p.frame)) return
+    if (!canWriteFrame(p.frame) || p.frame.dataset.editRevision !== String(p.revision)) return
     observer.disconnect()
-    void requestInlineHit(p, signal).then(hit => {
-      if (!signal.aborted && hit && JSON.stringify(hit.box) === JSON.stringify(before.box) &&
-          hit.list?.key === before.list?.key) select(hit)
+    // A shorter label can move entirely away from the original pointer.
+    // Read its current box by path, without scrolling, clicking or navigating.
+    const address = textChanged && before.live?.isolated ? before.path : undefined
+    void requestInlineHit(address ? { ...p, candidate: undefined } : p, signal, undefined, false, address).then(hit => {
+      if (signal.aborted || !hit || JSON.stringify(hit.box) !== JSON.stringify(before.box) || hit.list?.key !== before.list?.key) return
+      if (address && hit.inline) {
+        p.x = (hit.inline.x + hit.inline.width / 2) / p.frame.clientWidth
+        p.y = (hit.inline.y + hit.inline.height / 2) / p.frame.clientHeight
+      }
+      select(hit)
     }).catch(() => { /* Selection is optional. A successful edit must never be retried here. */ })
   }
   observer.observe(p.host, { subtree: true, childList: true, attributes: true,
-    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
+    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale', 'data-edit-revision'] })
   signal.addEventListener('abort', () => observer.disconnect(), { once: true })
   check()
 }

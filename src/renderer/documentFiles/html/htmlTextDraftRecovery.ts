@@ -10,6 +10,7 @@ const key = 'html-text-drafts'
 const address = z.object({ authorKey: z.string(), record: componentAuthorRecordSchema })
 const payloadSchema = z.object({ version: z.literal(1), sources: z.array(z.string()), drafts: z.array(z.object({
   observedText: observedTextSchema.optional(),
+  program: z.boolean().optional(),
   live: liveTargetSchema.optional(),
   source: z.number().int().nonnegative(), from: z.number().int().nonnegative(), to: z.number().int().nonnegative(),
   original: z.string(), value: z.string(), authoring: address.optional(), sourceAuthoring: address.optional(), alternative: z.boolean().optional(),

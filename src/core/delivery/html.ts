@@ -475,6 +475,13 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
       const code = slice(++i)
+      // The local sheet carries per-view conditions next to each rule.
+      // A CSS minifier discards those comments and changes the source that
+      // a subsequent hot edit must match. Its writer never emits asset URLs.
+      if (css && attr('id') === 'gl-live-style' && code.startsWith('@layer gl-live{')) {
+        output += code
+        continue
+      }
       // Leave unfinished inline drafts editable even if they cannot yet run.
       output += sources && css ? await sources.stylesheet(code, owner) :
         scripts?.code.has(i - 1) ? scripts.code.get(i - 1)! :

@@ -1,4 +1,5 @@
 import { indexHtmlElements, type HtmlSourceScan } from './htmlSourceScanner'
+import { scopeReaderEnd } from './liveStyleScope'
 import type { HtmlEntryStylePatch } from '../workbench/htmlPreview'
 
 /** null means this entry needs an explicit project refresh. Only style text may differ. */
@@ -11,7 +12,7 @@ export function entryStyleChanges(before: string, after: string, prior?: HtmlSou
     // sheet. Applying/removing just this sheet preserves live program state.
     const sheet = (source: string, list: typeof previous) => {
       const node = list.find(n => source.startsWith('<style id="gl-live-style">', n.startTag.start))
-      return node ? { rest: source.slice(0, node.full.start) + source.slice(node.full.end),
+      return node ? { rest: source.slice(0, node.full.start) + source.slice(scopeReaderEnd(source, node.full.end)),
         css: source.slice(node.content.start, node.content.end).replace(/\r\n?/g, '\n') } : { rest: source, css: '' }
     }
     const a = sheet(before, previous), b = sheet(after, current)
