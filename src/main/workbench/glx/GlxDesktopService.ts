@@ -15,7 +15,7 @@ import { binding, bindingsSchema, sourcePath } from '../../../core/v2/guolingPro
 import { scheduleKeySchema } from '../../../shared/workbench/embeddedWorkbook'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
-import { glxImageExtensions, glxImportExtensions } from '../../../shared/workbench/glxDesktop'
+import { glxImageExtensions, glxImportExtensions, posterAssemblySchema } from '../../../shared/workbench/glxDesktop'
 import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbookStructureSchema'
 import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../shared/workbench/mediaFiles'
 import type { DocumentHostService } from '../DocumentHostService'
@@ -32,6 +32,7 @@ import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxMaterials, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
 import { editPlacedSource } from './GlxPlacedSource'
+import { assemblePoster } from './posterAssembly'
 
 const id = z.string().min(1)
 const scope = { documentId: id, epoch: id, baseRevision: z.int().nonnegative() }
@@ -53,6 +54,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
   z.strictObject({ type: z.literal('bind-schedule'), ...scope, path: sourcePath, bytes: z.instanceof(Uint8Array),
     source: scheduleKeySchema, targets: z.array(binding.omit({ from: true }).extend({ valueColumn: id })).min(1) }),
+  z.strictObject({ type: z.literal('assemble-poster'), ...scope, assembly: posterAssemblySchema }),
   z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(),
     edit: z.strictObject({ pageId: id, blockId: id.optional(), path: sourcePath, scope: z.enum(['one', 'all']) }).optional() }),
   z.strictObject({ type: z.literal('sources'), ...scope,
@@ -127,6 +129,8 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
   if (input.type === 'bind-schedule')
     return bindScheduleToProject(session, { ...input, expectedRevision: baseRevision }, { actor: 'human' })
+  if (input.type === 'assemble-poster')
+    return { receipt: await assemblePoster(session, input.assembly, { actor: 'human', expectedRevision: baseRevision }) }
   const renderOffice = (path: string, bytes: Uint8Array, view?: GlxOfficeView) => host.renderGlxOffice(path, bytes, view)
   if (input.type === 'preview') return createGlxPreview(session, snapshot, {
     pageId: input.pageId, path: input.path, blockId: input.blockId, editing: input.editing,

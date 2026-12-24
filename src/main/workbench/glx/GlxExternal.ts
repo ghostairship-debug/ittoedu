@@ -1,11 +1,12 @@
 import type { BrowserWindow } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { applyGuolingLinkage, commitGuolingOffice } from '../../../core/v2/guolingLinkage'
+import { applyGuolingLinkage, commitGuolingOffice, retainScheduleMembers } from '../../../core/v2/guolingLinkage'
 import { materialRevision } from '../../../core/v2/glxTransfer'
 import { isBinaryAsset, modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
+import { pathKey } from '../../../core/v2/projectPaths'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { GlxExternalCommand, GlxExternalDecision, GlxExternalResult } from '../../../shared/workbench/glxExternal'
 import type { DocumentHostService } from '../DocumentHostService'
@@ -37,9 +38,17 @@ export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot
 // Project all accepted changes on a detached draft. The live document gets
 // exactly one CAS history entry even when several linked originals change.
 async function projectLinkedFiles(previous: ProjectData, next: ProjectData, mergedBooks: MergedBooks, notices: string[]) {
-  const touched = new Set(next.bindings.links.flatMap(link => [link.from.path, link.to.path]))
+  retainScheduleMembers(previous, next)
+  // parseProject resolved each group to the actual spelling in the returned
+  // package. The same workbook may have had a different case in the local one.
+  const prior = new Map(Object.entries(previous.files).map(([path, file]) => [pathKey(path), file]))
+  const schedules = new Set(next.bindings.scheduleGroups?.map(group => group.path))
+  const touched = new Set([
+    ...next.bindings.links.flatMap(link => [link.from.path, link.to.path]),
+    ...schedules,
+  ])
   const paths = [...new Set([...touched, ...mergedBooks.keys()])].filter(path =>
-    /\.(xlsx|docx|pptx)$/i.test(path) && !isDeepStrictEqual(previous.files[path], next.files[path]))
+    /\.(xlsx|docx|pptx)$/i.test(path) && !isDeepStrictEqual(prior.get(pathKey(path)), next.files[path]))
   if (!paths.length) return next
   const { projectEmbeddedWorkbookOffThread: workbook, projectEmbeddedOfficeOffThread: office } = await import('../office/officeContentWorker.js')
   const staging: ProjectSessionPort = { revision: 0, snapshot: () => next, commit(data) { next = data; return 0 } }
@@ -51,13 +60,12 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
       // Only a merged workbook needs fresh formula caches. A plain original
       // continues to be transferred verbatim.
       const prepared = await workbook(mergedBooks.has(path) ? { ...source, delivery: true } : source)
-      const local = previous.files[path]
+      const local = prior.get(pathKey(path))
       if (!mergedBooks.has(path) && prepared.cacheMismatches?.length) {
         const selected = next.bindings.links.filter(link => link.from.path === path)
-        // Taking the original consumes only its own formulas. For keyed or
-        // mixed links, applyGuolingLinkage checks prepared and retains safe
-        // candidates alongside conflicts. Coordinate-only links need this check.
-        if (!selected.some(link => link.from.keyColumn))
+        // Schedule groups retain their members after unlinking. Let applyGuolingLinkage
+        // report missing members together with cache conflicts and safe candidates.
+        if (!selected.some(link => link.from.keyColumn) && !schedules.has(path))
           checkCaches(prepared, selected, local instanceof Uint8Array ? local : bytes)
       }
       if (!touched.has(path)) {

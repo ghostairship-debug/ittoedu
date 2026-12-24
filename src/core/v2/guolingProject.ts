@@ -159,8 +159,17 @@ const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema])
 export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1), frozen: z.record(cell, scalar).optional() })
+const scheduleField = { field: id, column: id, badge: id.optional() }
 export const bindingsSchema = object({
   links: z.array(binding),
+  scheduleGroups: z.array(object({
+    sourceId: id, path: bookPath, sheet: id, keyColumn: id, keyValue: id,
+    members: z.array(z.union([
+      object({ pageId: id, ...scheduleField }),
+      object({ path: sourcePath, ...scheduleField }),
+    ])).min(1),
+  })).refine(groups => new Set(groups.map(group => group.sourceId)).size === groups.length &&
+    new Set(groups.map(group => pathKey(group.path))).size === groups.length, 'duplicate-schedule-group').optional(),
   workbookMoves: z.array(object({ path: bookPath, edits: z.array(movement) })).optional(),
   publicCells: z.array(publishedCells).optional(),
   trials: z.array(object({
@@ -431,6 +440,7 @@ export function parseProject(input: unknown): ProjectData {
     if (destinations.has(destination)) throw new Error('ambiguous-binding-target: ' + to.field)
     destinations.add(destination)
   }
+  for (const group of bindings.scheduleGroups ?? []) group.path = file(group.path)
   const histories = new Set<string>()
   for (const item of bindings.workbookMoves ?? []) {
     item.path = file(item.path)

@@ -3,7 +3,8 @@ import type { GlxTransferRequest } from '../../core/v2/glxTransfer'
 import type { GlxImageChange } from './glxImageDisplay'
 import type { GlxExternalCommand, GlxExternalResult } from './glxExternal'
 import type { GlxDeliveryRequest, GlxDeliveryReceipt } from './glxDelivery'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { z } from 'zod'
+import { id, sourcePath, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxOfficeData } from './glxOffice'
 import type { ScheduleKey } from './embeddedWorkbook'
@@ -20,6 +21,51 @@ export type GlxImportSource = { path: string; embedded?: EmbeddedWorkbookOrigin 
   | { mediaDraft: MediaFileDraftInput }
 
 export type GlxDocumentScope = { documentId: string; epoch: string; baseRevision: number }
+
+const locator = z.string().regex(/^#[^\s#]+$/)
+const posterLocators = z.union([
+  z.strictObject({ date: locator, badge: locator }),
+  z.strictObject({ date: locator, remaining: locator }),
+])
+const original = { id, bytes: z.custom<Uint8Array>(value => value instanceof Uint8Array) }
+const targetPath = sourcePath.regex(/\.html?$/i)
+const scheduleKey = { sheet: id, keyColumn: id, keyValue: id }
+const posterTarget = { targetPath, locators: posterLocators }
+const identity = { documentId: id, epoch: id, projectId: id }
+
+/** Only the host receives the originals. The handoff describes their approved use. */
+export const posterAssemblySchema = z.strictObject({
+  candidate: z.strictObject({
+    stage: z.literal('candidate'), ...identity, ...posterTarget, ...scheduleKey,
+    expectedRevision: z.string().regex(/^r\d+$/), scheduleSourceId: id, artworkSourceId: id,
+    inputVersion: id, savedClaim: z.literal(false),
+  }),
+  page: z.strictObject({
+    ...posterTarget, title: id, width: z.number().positive(), height: z.number().positive(),
+    source: z.string(), before: z.string().optional(),
+  }),
+  materials: z.strictObject({
+    schedule: z.strictObject({ ...original, ...scheduleKey, path: sourcePath.regex(/\.xlsx$/i) }),
+    artwork: z.strictObject({ ...original, path: sourcePath.regex(/\.png$/i) }),
+  }),
+})
+export type PosterAssembly = z.infer<typeof posterAssemblySchema>
+export type PosterReceipt = Pick<PosterAssembly['candidate'],
+  'documentId' | 'epoch' | 'projectId' | 'targetPath' | 'locators' | 'sheet' | 'keyColumn' | 'keyValue'> & {
+  stage: 'receipt'
+  schedulePath: string
+  artworkPath: string
+  artworkVersion: string
+  appliedRevision: string
+  savedPath: string | null
+  savedRevision: string | null
+  linksReadable: boolean
+  targetReadable: boolean
+  expected?: { date: string; remaining?: string }
+  exportedRevision: string | null
+  exportedStandalonePath: string | null
+  openedOffline: boolean
+}
 export type GlxSourcePlacement = { pageId: string; blockId?: string; path: string }
 export type GlxSourceEdit = GlxSourcePlacement & { scope: 'one' | 'all' }
 export type GlxAction =
@@ -32,6 +78,7 @@ export type GlxAction =
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
   | { type: 'bind-schedule'; path: string; bytes: Uint8Array; source: ScheduleKey; targets: ScheduleBinding[] }
+  | { type: 'assemble-poster'; assembly: PosterAssembly }
   | { type: 'external'; command: GlxExternalCommand }
   | { type: 'transfer'; request: GlxTransferRequest }
   | { type: 'materials'; pageId: string; remove?: string[]; point?: { x: number; y: number }; libraryOnly?: boolean }
@@ -56,6 +103,7 @@ export type GlxDesktopResponse<T extends GlxDesktopRequest> =
   T extends { type: 'protection' } ? boolean :
   T extends { type: 'office' } ? GlxOfficeData :
   T extends { type: 'bind-schedule' } ? { revision: number; notices: string[] } :
+  T extends { type: 'assemble-poster' } ? { receipt: PosterReceipt } :
   T extends { type: 'external' } ? GlxExternalResult :
   T extends { type: 'deliver' } ? GlxDeliveryReceipt | null :
   T extends { type: 'import' | 'insert' | 'add-page' | 'materials' } ? DocumentSnapshot | null :

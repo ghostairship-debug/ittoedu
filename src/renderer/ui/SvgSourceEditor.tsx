@@ -61,12 +61,13 @@ function SizeField({ label, value, change }: { label: string; value: number; cha
 }
 export type SvgAction = { type: 'bind'; id: string; beforeId?: string } | { type: 'behavior' }
 
-export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef, initialPath }: {
+export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef, initialPath, resolvePreviewImage }: {
   source: string; onApply(source: string, action?: SvgAction): Promise<void>; onClose(): void
   scope?: ReactNode; onImage?(): void; bindings?: Map<string, string>; behavior?: boolean; separate?: boolean; actionLabel?: string; filename?: string
   onDirty?(dirty: boolean): void; onSave?(): Promise<unknown>
   flushRef?: Ref<{ flush(): Promise<boolean> }>
   initialPath?: number[]
+  resolvePreviewImage?(href: string): string | undefined
 }) {
   const [draft, setDraft] = useState(source)
   const [index, select] = useState(() => {
@@ -122,6 +123,13 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     frame.body.replaceChildren()
     if (!model) return
     const root = frame.importNode(model.root, true) as unknown as SVGSVGElement
+    // Only the frame's clone can contain temporary URLs. Edits always use model.doc.
+    if (resolvePreviewImage) for (const image of root.querySelectorAll('image')) {
+      const href = image.getAttributeNode('href') ?? image.getAttributeNodeNS('http://www.w3.org/1999/xlink', 'href')
+      if (!href) continue
+      const url = resolvePreviewImage(href.value)
+      if (url) href.value = url
+    }
     frame.body.append(root)
     if (!root.hasAttribute('viewBox')) {
       const w = model.size?.width ?? root.width.baseVal.value, h = model.size?.height ?? root.height.baseVal.value
@@ -130,13 +138,13 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     root.style.setProperty('width','100%','important')
     root.style.setProperty('height','100%','important')
     rendered.current = visibleLayers(root)
-  }, [model, frame])
+  }, [model, frame, resolvePreviewImage])
   useLayoutEffect(() => {
     refresh()
     const observer = new ResizeObserver(refresh)
     if (preview.current) observer.observe(preview.current)
     return () => observer.disconnect()
-  }, [index, model, frame])
+  }, [index, model, frame, resolvePreviewImage])
 
   function update(i: number, action: (node: SVGGraphicsElement) => void) {
     if (!model) return draft

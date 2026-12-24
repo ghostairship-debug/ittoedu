@@ -4,6 +4,11 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import { glxImageUsage } from '../../core/v2/glxImage'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { textTarget } from '../../core/v2/guolingLinkageTargets'
+import { pathKey } from '../../core/v2/projectPaths'
+import { bytesToBase64 } from '../../shared/base64'
+import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { htmlOwner, localReference } from '../../shared/html/v2/glxLocalReference'
 import { SvgSourceEditor, type SvgAction } from '../ui/SvgSourceEditor'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { elementAt, type EditorHit } from './glxSourceEditing'
@@ -18,6 +23,25 @@ export function inlineGraphic(tree: HtmlSourceStructure, hit: EditorHit) {
   return { ...root.address, initialPath: hit.path.slice(index + 1).map(step => step.index) }
 }
 
+export function projectImagePreview(project: ProjectData, owner: string) {
+  const paths = new Map(Object.keys(project.files).map(path => [pathKey(path), path]))
+  const urls = new Map<string, string>()
+  return (href: string) => {
+    const relative = localReference(owner, href)
+    const asset = relative && paths.get(pathKey(relative))
+    if (!asset) return
+    let url = urls.get(asset)
+    if (!url) {
+      const file = project.files[asset], mime = fileResourceMime(asset)
+      if (file === undefined || !mime.startsWith('image/')) return
+      const bytes = typeof file === 'string' ? new TextEncoder().encode(file) : file
+      url = 'data:' + mime + ';base64,' + bytesToBase64(bytes)
+      urls.set(asset, url)
+    }
+    return url
+  }
+}
+
 export function GlxInlineSvgEditor({ html, graphic, onClose, commit, onDirty, project, path, onBindings }: {
   html: string; graphic: NonNullable<ReturnType<typeof inlineGraphic>>; onClose(): void
   project?: ProjectData; path: string; onBindings?(seed: GlxBindingSeed): void
@@ -25,7 +49,7 @@ export function GlxInlineSvgEditor({ html, graphic, onClose, commit, onDirty, pr
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pending = useRef(false)
-  const [{ source, before, readings }] = useState(() => {
+  const [{ source, before, readings, resolvePreviewImage }] = useState(() => {
     // Parse as inert HTML first. Inline SVG commonly omits xmlns and allows
     // unquoted attributes that are invalid in a standalone XML document.
     const template = document.createElement('template')
@@ -35,7 +59,12 @@ export function GlxInlineSvgEditor({ html, graphic, onClose, commit, onDirty, pr
       if (to.path === path && template.content.getElementById(to.field))
         readings.set(to.field, [from.sheet ?? from.path, from.field].join('!'))
     }
-    return { source: new XMLSerializer().serializeToString(template.content.firstElementChild!), before: html, readings }
+    const root = template.content.firstElementChild!
+    // An HTML image can use or switch to xlink:href. The XML draft needs its namespace.
+    if (!root.hasAttribute('xmlns:xlink') && root.querySelector('image'))
+      root.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    const resolvePreviewImage = project && projectImagePreview(project, htmlOwner(path, scanHtmlSource(html).tokens))
+    return { source: new XMLSerializer().serializeToString(root), before: html, readings, resolvePreviewImage }
   })
   useLayoutEffect(() => {
     const el = dialog.current!
@@ -45,11 +74,15 @@ export function GlxInlineSvgEditor({ html, graphic, onClose, commit, onDirty, pr
   function close() {
     if (!pending.current || window.confirm('放弃本次尚未应用的图形修改？')) onClose()
   }
-  const merge = (svg: string) => svg === source ? html : html.slice(0, graphic.from) + svg + html.slice(graphic.to)
+  function merge(svg: string) {
+    if (svg === source) return html
+    return html.slice(0, graphic.from) + svg + html.slice(graphic.to)
+  }
   return createPortal(<dialog ref={dialog} className="glx-svg-dialog" aria-label="编辑内联图形" data-component-professional-editor=""
     onCancel={event => { event.preventDefault(); close() }}
     onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     <SvgSourceEditor source={source} initialPath={graphic.initialPath} actionLabel="应用到网页" onClose={close}
+      resolvePreviewImage={resolvePreviewImage}
       bindings={onBindings && project && Object.keys(project.files).some(p => /\.xlsx$/i.test(p)) ? readings : undefined}
       scope={<span>仅更新当前 SVG，拖动互动组时一并移动热区</span>}
       onDirty={dirty => { pending.current = dirty; onDirty?.(dirty) }}
