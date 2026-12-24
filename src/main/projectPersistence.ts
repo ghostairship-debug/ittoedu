@@ -4,6 +4,7 @@ import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { app } from 'electron'
 import type { RecentProjectEntry } from '../shared/ipcTypes'
+import type { DocumentSaveFact } from '../shared/workbench/documentSave'
 
 const MAX_RECENT_PROJECTS = 12
 const RECENT_FILE_VERSION = 1
@@ -146,6 +147,24 @@ export function listRecentProjects(): Promise<RecentProjectEntry[]> {
   return withPersistenceLock(() => readAndPruneRecentProjectsUnsafe())
 }
 
+export function forgetRecentProject(filePath: string): Promise<RecentProjectEntry[]> {
+  return withPersistenceLock(async () => {
+    const key = canonicalPath(filePath)
+    const projects = (await readRecentProjectsUnsafe()).filter(item => canonicalPath(item.path) !== key)
+    await writeRecentProjectsUnsafe(projects)
+    return projects
+  })
+}
+
+// Recent history is best-effort and must never turn a successful save into a failure.
+export function rememberRecentProject(path: string) {
+  void recordRecentProject(path).catch(error => console.error('更新最近工程列表失败', error))
+}
+
+export function rememberSavedProject(fact: DocumentSaveFact) {
+  if (fact.status === 'saved' && fact.savedBinding) rememberRecentProject(fact.savedBinding.path)
+}
+
 export function recordRecentProject(filePath: string): Promise<void> {
   return withPersistenceLock(async () => {
     const resolved = path.resolve(filePath)
@@ -157,7 +176,8 @@ export function recordRecentProject(filePath: string): Promise<void> {
       return
     }
 
-    const existing = await readAndPruneRecentProjectsUnsafe()
+    // Stat the whole list on demand only, not on every document save.
+    const existing = await readRecentProjectsUnsafe()
     const key = canonicalPath(resolved)
     const next: RecentProjectEntry[] = [
       {

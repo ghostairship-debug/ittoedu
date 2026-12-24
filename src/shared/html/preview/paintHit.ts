@@ -4,7 +4,7 @@
  */
 export function componentPaintStack(root: Element | ShadowRoot, x: number, y: number, ignore = '', shadowOf?: (element: Element) => ShadowRoot | null | undefined,
   scope?: { prepared: Map<Element | ShadowRoot, { inline: (HTMLElement | SVGElement)[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
-    linearTransform?: (element: Element) => number[] | undefined
+    linearTransform?: (element: Element) => number[] | undefined; readOnly?: boolean
     paint: Map<Element, (x: number, y: number) => boolean>; shown: Map<Element, boolean> }): Element[] {
   const doc = root.ownerDocument, win = doc.defaultView
   if (!win) return []
@@ -23,7 +23,7 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       tree.adoptedStyleSheets = [...previousSheets, rule]
       restore = () => { tree.adoptedStyleSheets = previousSheets }
       if (scope) scope.restore.push(restore)
-      const inline = [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement | SVGElement =>
+      const inline = scope?.readOnly ? [] : [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement | SVGElement =>
         (element instanceof win.HTMLElement || element instanceof win.SVGElement) && element.style.getPropertyPriority('pointer-events') === 'important'
         && element.style.pointerEvents === 'none' && !(ignore && element.closest(ignore)))
       prepared = { inline, passiveCanvases, styles: inline.map(element => element.getAttribute('style')!) }
@@ -97,9 +97,9 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     if (!(element instanceof win.HTMLElement)) return false
     const point = localPoint(element, x, y)
     if (!point) return false
-    const { px, py } = point
     let frame = false
     for (const pseudo of ['::before', '::after']) {
+      let { px, py } = point
       const css = win.getComputedStyle(element, pseudo)
       if (css.content === 'none' || css.content === 'normal' || css.display === 'none') continue
       // Print grain may set transparency on the layer or on each gradient
@@ -109,7 +109,7 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
           || !color(css.backgroundColor) && translucentGradient(css.backgroundImage))) { frame = true; continue }
       if (win.getComputedStyle(element).position === 'static') return false
       if (css.content !== '""' || css.position !== 'absolute' || css.margin !== '0px'
-        || css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'
+        || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none'
         || css.filter !== 'none' || css.backdropFilter !== 'none') return false
       // Only an outer shadow can extend past the pseudo's own box.
       if (css.boxShadow !== 'none' && !css.boxShadow.split(/,\s*(?=[a-z])/i).every(shadow => shadow.endsWith(' inset'))) return false
@@ -123,6 +123,16 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         ? -parseFloat(css.borderTopWidth) - parseFloat(css.borderBottomWidth) : parseFloat(css.paddingTop) + parseFloat(css.paddingBottom))
       // A sibling pseudo (for example a rail along the top) may paint
       // opaquely elsewhere. Only evaluate the one covering this point.
+      if (css.transform !== 'none') {
+        const matrix = new win.DOMMatrix(css.transform)
+        if (!matrix.is2D || css.transformBox === 'content-box') return false
+        const [ox, oy] = css.transformOrigin.split(' ').map(parseFloat)
+        const cx = parseFloat(css.left) + ox, cy = parseFloat(css.top) + oy
+        const local = matrix.inverse().transformPoint({ x: px - cx, y: py - cy })
+        px = cx + local.x
+        py = cy + local.y
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return false
+      }
       if (px < parseFloat(css.left) || px >= left + width + parseFloat(css.borderRightWidth)
         || py < parseFloat(css.top) || py >= top + height + parseFloat(css.borderBottomWidth)) continue
       if (css.boxShadow !== 'none' && !/^rgba\([^)]*,\s*0?\.\d+\) [^,]+ inset$/.test(css.boxShadow)) return false
@@ -191,24 +201,59 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       }
       return (x, y) => fill || stroke || border(x, y)
     }
-    if (element instanceof win.HTMLCanvasElement && element.getAttribute('aria-hidden') === 'true'
+    const photo = element instanceof win.HTMLImageElement && element.complete && element.naturalWidth && element.naturalHeight
+      && !image && !element.closest('a,button,label,[role=button],[role=link],[tabindex],[onclick],[usemap],[ismap]')
+      && !element.onclick && !element.onpointerdown && !element.onmousedown && style.cursor !== 'pointer'
+    const passive = element instanceof win.HTMLCanvasElement && element.getAttribute('aria-hidden') === 'true'
       && (prepared?.passiveCanvases?.has(element) ?? style.pointerEvents === 'none')
-      && rect.width && rect.height && style.objectFit === 'fill'
+      && style.objectFit === 'fill'
       && !['top', 'right', 'bottom', 'left'].some(side => parseFloat(style.getPropertyValue('padding-' + side))
-        || parseFloat(style.getPropertyValue('border-' + side + '-width')))) {
-      // Read just the hit pixel of a decorative overlay. Never acquire or change
-      // the author's rendering context. Keep normal box hits for ambiguous transforms.
-      for (let parent: Element | null = element; parent; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
-        const css = win.getComputedStyle(parent)
-        if (css.transform !== 'none' || css.rotate !== 'none' || css.scale !== 'none') return () => true
+        || parseFloat(style.getPropertyValue('border-' + side + '-width')))
+    if ((photo || passive) && rect.width && rect.height) {
+      // Read one source pixel, even on a large background. Don't replace the
+      // author's canvas context, or turn the clear part of a control into a hole.
+      const iw = photo ? element.naturalWidth : element.width
+      const ih = photo ? element.naturalHeight : element.height
+      const padX = parseFloat(style.paddingLeft), padY = parseFloat(style.paddingTop)
+      const cw = element.clientWidth - padX - parseFloat(style.paddingRight)
+      const ch = element.clientHeight - padY - parseFloat(style.paddingBottom)
+      if (!iw || !ih || cw <= 0 || ch <= 0) return () => true
+      const fit = style.objectFit
+      const scale = fit === 'none' ? 1 : fit === 'cover' ? Math.max(cw / iw, ch / ih)
+        : Math.min(cw / iw, ch / ih, fit === 'scale-down' ? 1 : Infinity)
+      const w = fit === 'fill' ? cw : iw * scale, h = fit === 'fill' ? ch : ih * scale
+      const [u, v, extra] = style.objectPosition.split(' ')
+      const inset = (value: string, gap: number) => value.endsWith('%') ? parseFloat(value) * gap / 100 : parseFloat(value)
+      const left = inset(u, cw - w), top = inset(v, ch - h)
+      if (extra || !Number.isFinite(left + top)) return () => true
+      const linear = scope?.linearTransform?.(element)
+      const matrix = new win.DOMMatrix(linear)
+      if (!linear) for (let parent: Element | null = element; parent; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
+        const css = win.getComputedStyle(parent), local = new win.DOMMatrix()
+        if (css.rotate !== 'none') {
+          if (!/^-?[\d.]+deg$/.test(css.rotate)) return () => true
+          local.rotateSelf(parseFloat(css.rotate))
+        }
+        const [sx, sy, sz] = css.scale === 'none' ? [1] : css.scale.split(' ').map(Number)
+        if (sz !== undefined || css.perspective !== 'none') return () => true
+        local.scaleSelf(parseFloat(css.zoom) || 1).scaleSelf(sx, sy ?? sx)
+        if (css.transform !== 'none') local.multiplySelf(new win.DOMMatrix(css.transform))
+        matrix.preMultiplySelf(local)
       }
+      if (!matrix.is2D) return () => true
+      const inverse = matrix.inverse()
+      if (!Number.isFinite(inverse.a)) return () => true
       const pixel = doc.createElement('canvas')
       pixel.width = pixel.height = 1
       const context = pixel.getContext('2d', { willReadFrequently: true })
       return (x, y) => {
         if (!context) return true
-        const col = Math.floor((x - rect.left) * element.width / rect.width)
-        const row = Math.floor((y - rect.top) * element.height / rect.height)
+        const point = inverse.transformPoint({x: x - rect.left - rect.width / 2, y: y - rect.top - rect.height / 2, w: 0})
+        const px = point.x + element.offsetWidth / 2 - element.clientLeft - padX
+        const py = point.y + element.offsetHeight / 2 - element.clientTop - padY
+        if (px < 0 || px >= cw || py < 0 || py >= ch) return border(x, y)
+        const col = Math.floor((px - left) * iw / w), row = Math.floor((py - top) * ih / h)
+        if (col < 0 || col >= iw || row < 0 || row >= ih) return false
         try {
           context.clearRect(0, 0, 1, 1)
           context.drawImage(element, col, row, 1, 1, 0, 0, 1, 1)
@@ -237,7 +282,11 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     if (elements.indexOf(element, index + 1) !== -1 && frameInterior(element)) return []
     const shadow = shadowOf?.(element) ?? element.shadowRoot
     return shadow ? [...componentPaintStack(shadow, x, y, ignore, shadowOf, scope), element] : [element]
-  }).filter(element => {
+  }).filter((element, index, stack) => {
+    // A standalone picture is still replaceable, including a clear placeholder.
+    // Skip sampling large background images if only empty ancestors lie below.
+    if (element instanceof win.HTMLImageElement && shown(element) && !stack.some((other, i) =>
+      i > index && (!other.contains(element) || Array.from(other.childNodes).some(n => n.nodeType === 3 && n.textContent?.trim())))) return true
     let test = scope?.paint.get(element)
     if (!test) { test = paintTest(element); scope?.paint.set(element, test) }
     return test(x, y)

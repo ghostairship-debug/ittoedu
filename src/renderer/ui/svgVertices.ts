@@ -1,7 +1,20 @@
 import { svgPathPoints } from '../../shared/html/svgPathPoints'
 
 type XY = { x: number; y: number }
-export type Vertex = XY & { axis?: 'x' | 'y'; apply(node: Element, x: number, y: number): void }
+export type Vertex = XY & { axis?: 'x' | 'y'; anchors?: XY[]; apply(node: Element, x: number, y: number): void }
+
+/** Called only on an explicit alignment gesture. Coordinates and threshold must use the same units. */
+export function alignVertex(point: XY, candidates: XY[], tolerance: number) {
+  const result = { ...point }
+  for (const axis of ['x', 'y'] as const) {
+    let best = tolerance
+    for (const other of candidates) {
+      const distance = Math.abs(other[axis] - point[axis])
+      if (distance < best) { result[axis] = other[axis]; best = distance }
+    }
+  }
+  return result
+}
 
 /** Keep the original path commands, relative coordinates and precision on all untouched nodes. */
 export function svgVertices(node: Element): Vertex[] {
@@ -21,10 +34,12 @@ export function svgVertices(node: Element): Vertex[] {
   const data = node.getAttribute(attr)
   if (!data || polygon && /[^0-9.+\s,eE-]/.test(data)) return []
   const points = svgPathPoints(polygon ? 'M' + data : data)
-  return points.filter(p => p.kind === 'node').map(p => ({
-    x: p.x, y: p.y, axis: p.axis,
+  // Keep existing vertex numbering stable, including on mixed line/curve paths.
+  return [...points.filter(p => p.kind === 'node'), ...points.filter(p => p.kind === 'control')].map(p => ({
+    x: p.x, y: p.y, axis: p.axis, anchors: p.anchors.length ? p.anchors : undefined,
     apply(target, x, y) {
       const next = p.move(x, y)
+      if (next !== data) target.removeAttribute('data-brace-curve')
       target.setAttribute(attr, polygon ? next.slice(1) : next)
     },
   }))

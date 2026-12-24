@@ -89,25 +89,32 @@ export function executableShape(node: JsNode): string {
   return JSON.stringify(node, (key, value: unknown) => ['start', 'end', 'raw'].includes(key) ? undefined : value)
 }
 export interface AuditedReactModules { declarations: Map<string, JsNode>; contains(node: JsNode): boolean; internalSinks: Map<JsNode, 'proven-state' | 'proven-resource'> }
-let shapes: Map<string, string> | undefined
-export function recognizeReact1927(root: JsNode): AuditedReactModules | undefined {
+const shapes = new Map<string, string>()
+export function recognizeReact1927(root: JsNode, parsedSource?: string): AuditedReactModules | undefined {
   // Module bindings cannot escape through window/globalThis as classic-script var can.
   if (root.sourceType !== 'module') return undefined
-  shapes ??= new Map(MODULE_SOURCE.map(([name, source]) => {
-    const ast = parse(`var ${source};`, { ecmaVersion: 'latest' }) as unknown as JsNode
-    return [name, executableShape((((ast.body as JsNode[])[0]).declarations as JsNode[])[0])]
-  }))
+  const names = new Set(MODULE_SOURCE.map(([name]) => name))
   const declarations = new Map<string, JsNode>()
   for (const statement of root.body as JsNode[]) if (statement.type === 'VariableDeclaration') {
     for (const node of statement.declarations as JsNode[]) {
       const name = String((node.id as JsNode).name)
-      if (!shapes.has(name)) continue
-      if (declarations.has(name) || executableShape(node) !== shapes.get(name)) return undefined
+      if (!names.has(name)) continue
+      if (declarations.has(name) || MODULE_SOURCE[declarations.size][0] !== name) return undefined
       declarations.set(name, node)
     }
   }
-  if (declarations.size !== shapes.size) return undefined
-  if ([...declarations.keys()].some((name, index) => name !== MODULE_SOURCE[index][0])) return undefined
+  if (declarations.size !== MODULE_SOURCE.length) return undefined
+  // Exact text of the whole parsed top-level declarator is sufficient. Only
+  // reparse the library and compare ASTs when a bundler changed its spelling.
+  for (const [name, source] of MODULE_SOURCE) {
+    const node = declarations.get(name)!
+    if (parsedSource?.slice(node.start, node.end) === source) continue
+    if (!shapes.has(name)) {
+      const ast = parse(`var ${source};`, { ecmaVersion: 'latest' }) as unknown as JsNode
+      shapes.set(name, executableShape((((ast.body as JsNode[])[0]).declarations as JsNode[])[0]))
+    }
+    if (executableShape(node) !== shapes.get(name)) return undefined
+  }
   const ranges = [...declarations.values()]
   const contains = (node: JsNode) => ranges.some(range => range.start <= node.start && node.end <= range.end)
   const internalSinks = new Map<JsNode, 'proven-state' | 'proven-resource'>()

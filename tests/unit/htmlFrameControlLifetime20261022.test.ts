@@ -26,9 +26,10 @@ it('keeps unchanged frame source and records out of mode, visibility and refresh
   const states = () => sent.mock.calls.map(call => call[0]).filter(value => value.type === 'state')
   expect(states().at(-1)).toMatchObject({ records: {}, sources })
   sent.mockClear()
-  bridge.setEditMode(true); bridge.setVisibility(false); bridge.setVisibility(true); bridge.refresh()
+  bridge.setEditMode(true, true); bridge.setVisibility(false); bridge.setVisibility(true); bridge.refresh()
   expect(states().length).toBeGreaterThan(0)
   for (const message of states()) {
+    expect(message.locateOnly).toBe(true)
     expect(message).not.toHaveProperty('records')
     expect(message).not.toHaveProperty('sources')
   }
@@ -43,6 +44,34 @@ it('keeps unchanged frame source and records out of mode, visibility and refresh
   bridge.setEditMode(false); bridge.setVisibility(false)
   // Persisted software bootstraps without delta support still consume full state.
   expect(states().at(-1)).toMatchObject({ records: {}, sources, editMode: false, visible: false })
+})
+
+it('draws child outlines locally and only resumes full binding for a source lookup', () => {
+  document.body.innerHTML = '<iframe></iframe>'
+  const child = document.querySelector('iframe')!.contentDocument!, view = child.defaultView as Window & typeof globalThis
+  child.open(); child.write('<p>Visible</p>'); child.close()
+  const node = child.querySelector('p')!.firstChild!
+  const queued: FrameRequestCallback[] = []
+  vi.spyOn(view, 'requestAnimationFrame').mockImplementation(fn => queued.push(fn))
+  const measure = () => new view.DOMRect(10, 10, 120, 24)
+  const makeRange = child.createRange.bind(child)
+  vi.spyOn(child, 'createRange').mockImplementation(() => Object.assign(makeRange(), { getBoundingClientRect: measure }))
+  const scan = vi.fn(() => [])
+  const bridge = installHtmlFrameAuthoring((root, options) => ({
+    ...createDomAuthoring(root, options), targets: () => [node as Text], painted: () => true, scan,
+  }), child)
+  disposers.push(() => bridge.dispose())
+  const state = (locateOnly: boolean) => {
+    view.dispatchEvent(new view.MessageEvent('message', { source: view.parent,
+      data: { protocol: 'cw-html-frame-authoring', type: 'state', route: '/child', base: 'https://example.test/',
+        observe: true, editMode: true, visible: true, locateOnly } }))
+    for (const callback of queued.splice(0)) callback(0)
+  }
+  state(true)
+  expect(child.querySelector('[data-html-preview-edit-markers]')?.childElementCount).toBe(1)
+  expect(scan).not.toHaveBeenCalled()
+  state(false)
+  expect(scan).toHaveBeenCalledOnce()
 })
 
 it('retains software replay URL until its replacement loads, then releases removed and disposed frames', async () => {

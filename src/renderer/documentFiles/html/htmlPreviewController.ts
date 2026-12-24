@@ -1,18 +1,30 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
-  type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest,
+  type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
 } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { htmlRunSpan, isTextRunStyle } from '../../../shared/html/htmlTextRunStyle'
 import { textBlockAddress } from '../../../shared/html/preview/authoringDom'
 import { equalComponentValue } from '../../../shared/componentValue'
+import type { HtmlWriterPatch, HtmlWriterRequest } from '../../../shared/html/preview/contracts'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
+type PendingSelection = {
+  handle: string
+  selection?: HtmlTargetReport['selection']
+  report: HtmlTargetReport
+  revision: number
+  bindingVersion: number
+  response?: Promise<{ revision: number; targets: HtmlPreviewResolvedTarget[] }>
+}
 export type HtmlSelectedTarget = { report: HtmlTargetReport; resolved: HtmlPreviewResolvedTarget; intent?: 'select' | 'edit' }
+type FormattedRun = { operationId: string; handle: string; elementStart: number; text: string }
+export type HtmlReloadField = HtmlTargetReport | FormattedRun
 export type HtmlPreviewGesture = Extract<import('../../../shared/workbench/htmlPreview').HtmlPreviewPageMessage, { event: 'gesture' }>
 export type HtmlImageDragOrigin = Extract<import('../../../shared/workbench/htmlPreview').HtmlPreviewPageMessage, { event: 'image-drag' }>['origin']
 type HtmlSourceChange = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>['change']
@@ -33,6 +45,7 @@ export interface HtmlPreviewControllerEvents {
   onSelection?(handle: string, selection: { anchor: number; focus: number; word?: boolean }): void
   onContentEditing?(editing: boolean): void
   beforeTargetChange?(target: HtmlSelectedTarget | null): Promise<boolean>
+  hasProgramWriter?(target: HtmlSelectedTarget): boolean
   onGesture?(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget): void
   onImageDrag?(origin: HtmlImageDragOrigin, cancelled?: boolean): void
   onImageFileDrag?(point: { x: number; y: number } | null, file?: File | null): void
@@ -43,7 +56,8 @@ export interface HtmlPreviewControllerEvents {
 function sameReloadedField(before: HtmlTargetReport, after: HtmlTargetReport): boolean {
   const left = before.authoring?.record, right = after.authoring?.record
   if (!left || !right || after.bindingStatus !== 'bound' || before.kind !== after.kind
-    || before.rawText !== after.rawText || before.scriptCreated !== after.scriptCreated) return false
+    || before.rawText !== after.rawText || before.scriptCreated !== after.scriptCreated
+    || !equalComponentValue(before.observedText, after.observedText)) return false
   // A newly formatted run moves into its own span. Another direct text node
   // may inherit the old textIndex and even have the same exact value.
   const run = before.geometry?.textBlock?.runIndex
@@ -69,12 +83,13 @@ export class HtmlPreviewController {
   private reloading = false
   private reloadFrameLoaded = false
   private selected: HtmlSelectedTarget | null = null
-  private resumeField?: HtmlTargetReport
+  private resumeField?: HtmlReloadField
+  private formattedRun?: FormattedRun
   private resumeText?: { report: HtmlTargetReport; value: string }
   private contentEditing = false
   private writing = 0
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
-  private resolvingSelection: { handle: string; selection?: HtmlTargetReport['selection'] } | null = null
+  private resolvingSelection: PendingSelection | null = null
   private requestSerial = 0
   private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
   private modeRequest: { requestId: string; enabled: boolean } | null = null
@@ -250,10 +265,12 @@ export class HtmlPreviewController {
       ...(expectedText === undefined ? {} : { expectedText }) }, '*')
   }
 
-  fieldForReload(): HtmlTargetReport | undefined {
-    if (!this.editMode || this.contentEditing || this.selected?.resolved.status !== 'editable'
-      || this.selected.report.bindingStatus !== 'bound') return
+  fieldForReload(operationId?: string): HtmlReloadField | undefined {
+    if (!this.editMode || this.contentEditing || !this.selected) return
     if (this.resolvingSelection && this.resolvingSelection.handle !== this.selected.report.handle) return
+    if (operationId && this.formattedRun?.operationId === operationId && this.formattedRun.handle === this.selected.report.handle)
+      return this.formattedRun
+    if (this.selected.resolved.status !== 'editable' || this.selected.report.bindingStatus !== 'bound') return
     return this.selected.report
   }
 
@@ -288,7 +305,7 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.restore', loadId: this.lease.loadId, index, scroll }, '*')
   }
 
-  setEditMode(enabled: boolean, resumeField?: HtmlTargetReport): void {
+  setEditMode(enabled: boolean, resumeField?: HtmlReloadField): void {
     this.resumeText = undefined
     this.resumeField = enabled ? resumeField : undefined
     const requestId = crypto.randomUUID()
@@ -298,7 +315,8 @@ export class HtmlPreviewController {
     this.requestSerial++
     this.pendingConfirmation = null
     this.select(null)
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, revision: this.revision, requestId, enabled }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, revision: this.revision, requestId, enabled,
+      locateOnly: !resumeField && !this.lease.development?.running }, '*')
   }
 
   // The component may mount after the frame is ready. Let its ordinary
@@ -317,10 +335,14 @@ export class HtmlPreviewController {
       handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
   }
   private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
+    if (value?.resolved.status === 'editable' && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
+      && this.events.hasProgramWriter?.(value))
+      value.resolved.locator.liveText = 'program'
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
-    if (value?.intent === 'edit' && value.resolved.status === 'editable') this.contentEditing = true
+    if (value?.intent === 'edit' && value.resolved.status === 'editable')
+      this.contentEditing = value.resolved.locator.liveText !== 'none' && value.resolved.locator.liveImage !== false
     this.publishSelection()
     this.events.onTarget(value, issue, probes)
     this.events.onContentEditing?.(this.contentEditing)
@@ -374,6 +396,11 @@ export class HtmlPreviewController {
 
   private async confirmTargets(scanId: string, targets: HtmlTargetReport[]): Promise<void> {
     const revision = this.revision, modeSerial = this.modeSerial
+    if (!this.resumeField && targets.every(target => target.authoring?.record.scope?.['html:frame'])) {
+      this.iframe.contentWindow?.postMessage({ type: 'html-preview.confirm-targets', loadId: this.lease.loadId, scanId,
+        handles: targets.map(target => target.handle) }, '*')
+      return
+    }
     try {
       const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
         leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets })
@@ -383,7 +410,12 @@ export class HtmlPreviewController {
         handles: response.targets.filter(target => target.status === 'editable').map(target => target.handle) }, '*')
       const prior = this.resumeField
       if (prior) {
-        const matches = targets.filter(report => sameReloadedField(prior, report))
+        const matches = targets.filter((report, index) => {
+          if (!('elementStart' in prior)) return sameReloadedField(prior, report)
+          const resolved = response.targets[index]
+          return report.kind === 'text' && report.rawText === prior.text && resolved?.status === 'editable'
+            && resolved.locator.valueSpan && resolved.locator.elementSpan.start === prior.elementStart
+        })
         if (!matches.length) return
         this.resumeField = undefined
         const report = matches[0]!
@@ -402,11 +434,20 @@ export class HtmlPreviewController {
       this.select(null, undefined, probes); return
     }
     const report = targets[0]!
-    const selection = this.resolvingSelection = { handle: report.handle, selection: report.selection }
     const revision = this.revision
+    const previous = this.resolvingSelection
+    const selection: PendingSelection = { handle: report.handle, selection: report.selection, report, revision, bindingVersion: this.bindingVersion }
+    this.resolvingSelection = selection
     try {
-      const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
-        leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+      // Both presses and the double click may arrive before the first
+      // source lookup finishes. A caret move changes only the editor intent.
+      // Every source, writer, geometry or revision change still rebinds.
+      selection.response = previous?.response && previous.revision === revision && previous.bindingVersion === this.bindingVersion
+        && previous.handle === report.handle && equalComponentValue({ ...previous.report, selection: undefined }, { ...report, selection: undefined })
+        ? previous.response
+        : window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+          leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+      const response = await selection.response
       if (!this.active || serial !== this.requestSerial) return
       if (selection.selection) report.selection = selection.selection
       if (revision !== this.revision || response.revision !== revision) {
@@ -425,7 +466,7 @@ export class HtmlPreviewController {
       if (resolved.status !== 'editable') {
         if (report.jsxCall && this.lease.development?.running) {
           this.select(next, intent === 'edit' ? '请点“改源文字”查找对应的组件源码。' : undefined)
-        } else this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
+        } else this.select(next, undefined, probes)
         return
       }
       this.select(next, undefined, probes)
@@ -440,8 +481,35 @@ export class HtmlPreviewController {
     } finally { if (this.resolvingSelection === selection) this.resolvingSelection = null }
   }
 
+  private async writerRequest(request: HtmlWriterRequest) {
+    const frame = this.iframe.contentWindow
+    if (!frame || !this.active || this.reloading) return false
+    const channel = new MessageChannel()
+    return new Promise<boolean | { value: string; writer: HtmlTargetReport['observedText'] } | null>(resolve => {
+      const timeout = setTimeout(() => resolve(false), 3000)
+      channel.port1.onmessage = ({ data }) => {
+        clearTimeout(timeout)
+        resolve(this.active && !this.reloading && frame === this.iframe.contentWindow && data)
+      }
+      frame.postMessage({ type: 'html-preview.writer', loadId: this.lease.loadId, ...request }, '*', [channel.port2])
+    }).finally(() => channel.port1.close())
+  }
+
+  // A program may replace the node or reuse it for another record while the
+  // editor is open, without changing the document revision or visible text.
+  async currentWriter({ report, resolved }: HtmlSelectedTarget) {
+    if (!report.observedText || resolved.status !== 'editable') return false
+    const data = await this.writerRequest({ handle: report.handle })
+    return this.revision === resolved.locator.revision && this.selected?.report.handle === report.handle
+      && typeof data === 'object' && data?.value === report.rawText && equalComponentValue(data.writer, report.observedText)
+  }
+
+  async patchWriter(patch: HtmlWriterPatch) { return await this.writerRequest({ patch }) === true }
+
   async editText(value: string, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> { return this.edit({ kind: 'text', value }, target) }
-  async editStyle(patch: Record<string, string | null>, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> { return this.edit({ kind: 'style', patch }, target) }
+  async editStyle(patch: Record<string, string | null>, target?: HtmlSelectedTarget, range?: HtmlTextStyleRange): Promise<HtmlPreviewEditOutcome> {
+    return this.edit({ kind: 'style', patch, ...(range && { range }) }, target)
+  }
   async editGeometry(geometry: NonNullable<NonNullable<HtmlTargetReport['authoring']>['record']['overrides']['geometry']>, target?: HtmlSelectedTarget,
     frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'geometry', geometry }, target, frame)
@@ -474,9 +542,22 @@ export class HtmlPreviewController {
       change: change.kind === 'image' ? { ...change, bytes: Uint8Array.from(change.bytes) } : change }
     // Structural image edits are projected by the committed snapshot.
     if (change.kind === 'inline-image') return window.desktopAPI.workspaceFiles!(request)
+    // A split creates a new DOM field. Its opening tag replaces the exact
+    // start of the styled text, even if identical words surround it.
+    const locator = target.resolved.locator
+    if (change.kind === 'style' && locator.valueSpan && (change.range || locator.hasTextSiblings)
+      && isTextRunStyle(change.patch)) {
+      const span = change.range ? htmlRunSpan(locator.expectedRaw, locator.valueSpan.start, change.range) : locator.valueSpan
+      if (span) this.formattedRun = { operationId: request.operationId, handle: target.report.handle, elementStart: span.start,
+        text: change.range ? target.report.rawText.slice(change.range.from, change.range.to) : target.report.rawText }
+    }
     // Native style changes use the same source-to-frame patch as undo and
     // redo. A second transient record would apply the drag twice.
-    const nativeStyle = change.kind === 'geometry' || change.kind === 'style'
+    // A generated child's CSS lives inside its source container. Send the
+    // child patch directly, just like a text edit, to keep the current scene.
+    const embedded = target.report.scriptCreated && locator.authoring?.record.scope?.['html:frame'] &&
+      (locator.liveText || locator.liveImage !== undefined) && !this.lease.development?.running
+    const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange))
     if (!nativeStyle) this.events.onEditing()
     this.writing++
     try {
@@ -486,10 +567,16 @@ export class HtmlPreviewController {
         if (this.revision < result.revision) this.pendingConfirmation = null
         this.revision = Math.max(this.revision, result.revision)
         if (!superseded && !nativeStyle) {
+          // Changing program data can affect several fields or calculated
+          // values. Re-run the new program instead of patching a single label.
+          if (result.patch.recompute) { this.events.onPatchMismatch(); return result }
           this.patch({ ...result.patch, expected: target.report.rawText })
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
           this.events.onApplied(result.revision, result.patch, target.report.rawText)
+          // Splitting a template creates new text nodes with new addresses.
+          // The frame reports the styled word directly after replacing it.
+          if (result.patch.format) return result
         }
         // A resize can remeasure the selected field while Main applies the edit.
         // Keep its latest box only when the passive report still names the
@@ -499,13 +586,30 @@ export class HtmlPreviewController {
           current.report.handle === target.report.handle && current.resolved.status === 'editable' &&
           equalComponentValue(current.resolved.locator, target.resolved.locator)))) {
           const report = { ...current.report, rawText: result.patch.value }
+          if (report.live && change.kind === 'text') report.live = { ...report.live, text: result.patch.value }
           if (frame && report.geometry && change.kind === 'geometry') {
-            const previous = report.geometry, offset = previous.sourceOffset
+            // Another gesture can start before the page has reported its
+            // post-commit layout. Advance the native CSS pivot and angle too.
+            const previous = report.geometry, offset = previous.sourceOffset, linear = previous.linear
+            const dw = frame.width - previous.frame.width, dh = frame.height - previous.frame.height
+            const { scaleX = 1, scaleY = scaleX, rotation = 0 } = change.geometry
+            const radians = rotation * Math.PI / 180, c = Math.cos(radians), s = Math.sin(radians)
+            const fx = linear?.fractionX ?? 0, fy = linear?.fractionY ?? 0
+            const ox = (linear?.originX ?? 0) + dw * fx, oy = (linear?.originY ?? 0) + dh * fy
+            const turn = (x: number, y: number, cx: number, cy: number) => ({
+              x: cx + c * scaleX * (x - cx) - s * scaleY * (y - cy),
+              y: cy + s * scaleX * (x - cx) + c * scaleY * (y - cy),
+            })
             report.geometry = { ...previous, frame, author: {},
-              ...(offset ? { sourceOffset: { ...offset, current: {
-                x: offset.current.x + (frame.width - previous.frame.width) * offset.widthDelta.x + (frame.height - previous.frame.height) * offset.heightDelta.x,
-                y: offset.current.y + (frame.width - previous.frame.width) * offset.widthDelta.y + (frame.height - previous.frame.height) * offset.heightDelta.y,
-              } } } : {}) }
+              ...(linear && { linear: { ...linear, originX: ox, originY: oy, rotation: linear.rotation + rotation,
+                scaleX: linear.scaleX * scaleX, scaleY: linear.scaleY * scaleY } }),
+              ...(offset && { sourceOffset: {
+                current: turn(offset.current.x + dw * offset.widthDelta.x + dh * offset.heightDelta.x,
+                  offset.current.y + dw * offset.widthDelta.y + dh * offset.heightDelta.y, ox, oy),
+                widthDelta: turn(offset.widthDelta.x, offset.widthDelta.y, fx, 0),
+                heightDelta: turn(offset.heightDelta.x, offset.heightDelta.y, 0, fy),
+              } }),
+            }
           }
           if (result.patch.authoringRecords && report.authoring) {
             const record = result.patch.authoringRecords[report.authoring.authorKey]

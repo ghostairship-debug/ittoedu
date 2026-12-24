@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FORMULA_SLOT, insertFormulaTemplate } from '../../shared/formulaLinear'
 import { describeDocumentMath, parseDocumentMath } from '../../shared/document/math'
 import { renderDocumentMath } from '../../shared/document/render'
-import 'katex/dist/katex.min.css'
 
 export interface LatexFormulaDraftChange {
   source: string

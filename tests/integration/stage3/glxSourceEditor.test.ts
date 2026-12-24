@@ -11,9 +11,11 @@ import { createGlxPreview, renderGlxSource } from '../../../src/main/workbench/g
 import { glxPreviewResponse } from '../../../src/main/workbench/glx/GlxPreviewProtocol'
 import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
-import { glxOfficeSession } from '../../helpers/glxOfficeSession'
+import { glxOfficeSession, roster } from '../../helpers/glxOfficeSession'
 import { editorHit, programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
-import { effectiveTextField } from '../../../src/renderer/glx/glxInlineTarget'
+import { effectiveTextField, type InlinePlacement } from '../../../src/renderer/glx/glxInlineTarget'
+import { prepareInlineEdit } from '../../../src/renderer/glx/glxInlineEdit'
+import { framePatches } from '../../../src/renderer/glx/glxLiveFramePatch'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -32,6 +34,85 @@ const host = `
   }
   createRoot(document.querySelector('main')).render(<Editor />)
 `
+
+it('从程序字段修改列表数字、布尔值，联改跳转门槛与反馈，逐笔撤销并冷开运行', async () => {
+  const source = `<main></main><p id="note"></p><script>
+const stops = [{id:'a',title:'集合'}, {id:'b',title:'成行'}]
+const groups = [{id:'blue',name:'甲班',count:18,enabled:true},{id:'red',name:'乙班',count:23,enabled:true}]
+let active=0, passengers=groups.filter(g => g.enabled).reduce((n,g) => n+g.count, 0)
+function move(i) {
+  if (!ready()) return
+  active = i
+  document.querySelector('main').textContent=stops[active].title
+}
+function forward(){ move(active+1) }
+function ready(){
+  if (passengers < 42) { note.textContent = '至少42人'; return false }
+  return true
+}
+function similar(){ return passengers < 42 }
+</script>`
+  const app = await glxOfficeSession({ 'index.html': source, '人数.xlsx': await roster() })
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
+    outdir: 'in-memory', write: false, bundle: true, platform: 'browser', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 700 } })
+    page.setDefaultTimeout(4000)
+    const view = () => ({ project: app.snapshot(), source: app.snapshot().files['index.html'] as string, revision: app.session.revision })
+    await page.exposeFunction('commit', async (next: string, revision: number) => {
+      const project = app.snapshot()
+      project.files['index.html'] = next
+      await app.session.commit(project, revision)
+      return view()
+    })
+    await page.setContent('<style>body{margin:0}main{height:100vh}</style><main></main>')
+    await page.evaluate(initial => { Object.assign(window, { initial }) }, view())
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    await page.getByText('程序字段与条件').click()
+    const apply = async () => {
+      const before = app.session.revision
+      await page.getByRole('button', { name: '应用', exact: true }).click()
+      await page.waitForFunction(() => !Reflect.get(window, 'dirty'))
+      expect(app.session.revision).toBe(before + 1)
+    }
+    const test = async (html: string) => {
+      const trial = await browser.newPage()
+      await trial.setContent(html)
+      await trial.evaluate('forward()')
+      const text = await trial.locator('body').innerText()
+      await trial.close()
+      return text
+    }
+    await page.getByRole('button', { name: '编辑数据「乙班」' }).click()
+    await page.getByRole('button', { name: '数量 · 数据联动' }).click()
+    expect(await page.evaluate(() => Reflect.get(window, 'bindingSeed'))).toEqual({
+      targetPath: 'index.html', targetField: '记录 · groups · id:"red" · count',
+    })
+    await page.getByLabel('数量', { exact: true }).fill('')
+    expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(false)
+    expect(view().source).toBe(source)
+    await page.getByLabel('数量', { exact: true }).fill('24')
+    expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(true)
+    await page.waitForFunction(() => !Reflect.get(window, 'dirty'))
+    expect(await test(view().source)).toBe('成行')
+    await page.getByRole('button', { name: '编辑数据「甲班」' }).click()
+    await page.getByLabel('enabled', { exact: true }).selectOption('false')
+    await apply()
+    expect(await test(view().source)).toBe('至少42人')
+    await page.getByLabel(/^判断条件 · ready/).fill('45')
+    await page.getByRole('button', { name: /预填为 45/ }).click()
+    await apply()
+    const saved = await app.save()
+    expect(saved.files['index.html']).toContain('function similar(){ return passengers < 42 }')
+    expect(saved.files['index.html']).toContain('if (passengers < 45)')
+    expect(await test(saved.files['index.html'] as string)).toBe('至少45人')
+    expect(await test((await app.history('undo')).files['index.html'] as string)).toBe('至少42人')
+    expect(await test((await app.history('undo')).files['index.html'] as string)).toBe('成行')
+  } finally { await browser.close() }
+}, 30_000)
 
 it('edits the selected source, drags a live button, edits CSS and both LaTeX forms in a sandbox, and flushes one GLX revision per action', async () => {
   const root = await mkdtemp(join(tmpdir(), 'glx-source-'))
@@ -102,12 +183,16 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await frame.getByText('改按钮').waitFor()
     expect(current()).toContain('>改按钮</button><p>同一句</p>')
     const box = (await page.getByTestId('glx-source-pick').boundingBox())!
+    const markers = page.locator('.glx-source-stage .glx-locators')
+    await markers.locator('path[d]').waitFor()
+    expect((await markers.boundingBox())!.width).toBeCloseTo(box.width, 1)
     const scale = box.width / 800
     const move = (x: number, y: number) => page.mouse.move(box.x + scale * x, box.y + scale * y)
     await move(90, 55)
     await page.mouse.down()
     await field.waitFor()
     await move(130, 75)
+    await expect.poll(() => frame.getByText('改按钮').evaluate(el => el.getBoundingClientRect().x)).toBeCloseTo(40, 0)
     await page.mouse.up()
     await expect.poll(() => current()).toMatch(/translate:\s*40px 20px/)
     const apply = page.getByRole('button', { name: '应用修改' })
@@ -186,6 +271,7 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     expect(current()).toContain('translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)')
     expect(current()).not.toContain('glx-resize')
     await page.getByRole('button', { name: '运行交互' }).click()
+    expect(await markers.count()).toBe(0)
     const newX = expanded.x + expanded.width * .84
     expect(newX).toBeGreaterThan(original.right)
     await move(newX, expanded.y + expanded.height / 2)
@@ -195,6 +281,7 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await frame.getByText('改按钮').click()
     expect(await frame.getByText('改按钮').getAttribute('data-active')).toBe('1')
     await page.getByRole('button', { name: '点选编辑' }).click()
+    await markers.locator('path[d]').waitFor()
     // Search twice in the same file. A collapsed pane must reopen at the
     // selected source span without replacing the running frame.
     await page.setViewportSize({ width: 370, height: 460 })
@@ -265,6 +352,145 @@ function editorPicker(page: Page) {
     }), { type: 'glx.edit.activate', ...point, request, verify })
   }
 }
+
+it('在同文原件之间插入克隆项，不把克隆项当作原文末项', async () => {
+  const path = 'index.html'
+  const source = '<!doctype html><main><article><h2>图鉴</h2><small>早</small></article>' +
+    '<script>const item=document.querySelector("article").cloneNode(true);' +
+    'item.querySelector("small").textContent="午"; document.querySelector("main").appendChild(item)</script>' +
+    '<article><h2>图鉴</h2><small>晚</small></article></main>'
+  const app = await glxOfficeSession({ [path]: source })
+  const browser = await launchTestChromium()
+  try {
+    const project = app.snapshot(), page = await browser.newPage()
+    let body = await renderGlxSource(project, path, { editing: true, renderOffice: async () => '', mediaUrl: () => '' })
+    await page.route('https://editor.test/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: route.request().url().endsWith('/preview') ? body : '<iframe width="640" height="450" sandbox="allow-scripts" src="/preview"></iframe>' }))
+    await page.goto('https://editor.test/')
+    const pick = editorPicker(page)
+    const copy = editorHit.parse(await pick('article:nth-of-type(2) h2', 1))
+    expect(copy.staticRun).toBe(false)
+    const field = effectiveTextField(path, source, project.files, copy).field!
+    project.files[path] = field.replace('午间图鉴')
+    body = await renderGlxSource(project, path, { editing: false, renderOffice: async () => '', mediaUrl: () => '' })
+    expect(body).not.toContain('__glxCopies')
+    await page.reload()
+    expect(await page.frameLocator('iframe').locator('h2').allInnerTexts()).toEqual(['图鉴','午间图鉴','图鉴'])
+  } finally { await browser.close() }
+}, 20_000)
+
+it('首屏和重置分支同文时，只提交当前文字的真实来源，保存重开后两条分支各自生效', async () => {
+  const path = 'index.html'
+  const html = `<!doctype html><body><p id="line">出发</p><button>重置</button>
+    <script>
+      const rows = [{ label: "出发" }, { label: "出发" }]
+      function say(value) { document.getElementById('line').textContent = value }
+      document.querySelector('button').onclick = () => say(rows[1].label)
+    </script>`
+  const app = await glxOfficeSession({ [path]: html })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    const frame = page.frameLocator('iframe')
+    const pick = editorPicker(page)
+    let body = ''
+    await page.route('https://editor.test/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: route.request().url().endsWith('/preview') ? body :
+        '<iframe sandbox="allow-scripts" src="/preview"></iframe>',
+    }))
+    const display = async (project = app.snapshot(), editing = true) => {
+      body = await renderGlxSource(project, path, { editing, renderOffice: async () => '', mediaUrl: () => '' })
+      if (!editing) expect(body).not.toMatch(/__glxStaticText|__guolingText/)
+      await page.goto('https://editor.test/')
+      await frame.locator('#line').waitFor()
+    }
+    async function edit(value: string, request: number) {
+      const project = app.snapshot(), pageId = project.deck.pages[0].id
+      const source = project.files[path] as string, revision = app.session.revision
+      const hit = editorHit.parse(await pick('#line', request))
+      const verified = editorHit.parse(await pick('#line', request + 1, request))
+      const { field } = effectiveTextField(path, source, project.files, hit)
+      expect(field).toBeDefined()
+      const program = field!.program && { path, ...field!.program }
+      const placement = { path, source, pageId, revision } as InlinePlacement
+      const draft = { placement, field: field!, hit, program, value, runs: [], composing: false }
+      const current = { active: true, project, pageId, revision }
+      if (hit.observedText) {
+        const invalid = { ...hit, observedText: { ...hit.observedText, invalid: true } }
+        expect(effectiveTextField(path, source, project.files, invalid).field).toBeUndefined()
+        expect(() => prepareInlineEdit(draft, current, invalid)).toThrow('当前画面')
+        const changed = { ...project, files: { [path]: source.replace('rows[1]', 'rows[0]') } }
+        expect(() => prepareInlineEdit(draft, { ...current, revision: revision + 1, project: changed })).toThrow('当前画面')
+      }
+      project.files[path] = prepareInlineEdit(draft, current, verified).source
+      await app.session.commit(project, revision)
+      return hit
+    }
+    await display()
+    expect(await edit('初次出发', 1)).toMatchObject({ staticRun: true })
+    expect(app.snapshot().files[path]).toBe(html.replace('>出发<', '>初次出发<'))
+    await display()
+    await frame.locator('button').click()
+    expect(await edit('再次出发', 3)).toMatchObject({ observedText: { record: 2 } })
+    const saved = await app.save()
+    expect(saved.files[path]).toContain('[{ label: "出发" }, { label: "再次出发" }]')
+    await display(saved, false)
+    expect(await frame.locator('#line').textContent()).toBe('初次出发')
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('再次出发')
+  } finally { await browser.close() }
+}, 20_000)
+
+it('试玩中同步记录和原文，后续重绘、撤销仍使用当前稿，不重放页面动作', async () => {
+  const path = 'index.html'
+  const html = `<!doctype html><body><p id="title">原文</p><p id="line"></p><button>0</button><script>
+    const station = { name: "东门" }
+    const next = document.querySelector("button")
+    function draw() { document.getElementById("line").textContent = station.name }
+    next.onclick = () => { next.textContent = String(Number(next.textContent) + 1); draw() }
+    draw()
+  </script>`
+  const app = await glxOfficeSession({ [path]: html })
+  const project = app.snapshot()
+  const preview = await renderGlxSource(project, path, { editing: true, renderOffice: async () => '', mediaUrl: () => '' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    await page.route('https://editor.test/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: route.request().url().endsWith('/preview') ? preview :
+        '<iframe sandbox="allow-scripts" src="/preview"></iframe>',
+    }))
+    await page.goto('https://editor.test/')
+    const pick = editorPicker(page), frame = page.frameLocator('iframe')
+    const patch = (before: string, after: string) => page.evaluate(patches => new Promise(resolve => {
+      const target = document.querySelector('iframe')!.contentWindow!
+      function receive(event: MessageEvent) {
+        if (event.source !== target || event.data?.type !== 'glx.edit.result') return
+        window.removeEventListener('message', receive)
+        resolve(event.data)
+      }
+      window.addEventListener('message', receive)
+      target.postMessage({ type: 'glx.edit.patch', request: 10, revision: 2, patches }, '*')
+    }), framePatches(before, after, project, path))
+    await frame.locator('button').click()
+    const title = html.replace('原文', '新标题')
+    expect(await patch(html, title)).toMatchObject({ ok: true })
+    expect(await pick('#title', 1)).toMatchObject({ staticRun: true, text: '新标题' })
+    const hit = editorHit.parse(await pick('#line', 2))
+    const updated = effectiveTextField(path, title, project.files, hit).field!.replace('北门')
+    expect(await patch(title, updated)).toMatchObject({ ok: true })
+    expect(await pick('#line', 3)).toMatchObject({ text: '北门', observedText: hit.observedText })
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('北门')
+    expect(await patch(updated, title)).toMatchObject({ ok: true })
+    await frame.locator('button').click()
+    expect(await frame.locator('#line').textContent()).toBe('东门')
+    expect(await frame.locator('button').textContent()).toBe('3')
+    await frame.locator('#title').evaluate(node => { (node.firstChild as Text).data = '新标题' })
+    expect(await patch(title, html)).toMatchObject({ ok: false, unchanged: true })
+    expect(await frame.locator('#title').textContent()).toBe('新标题')
+  } finally { await browser.close() }
+}, 20_000)
 
 it('edits only the observed external record despite matching placeholders, unused templates and runtime sorting', async () => {
   const html = '<!doctype html><body><h1 id="title">东门</h1><h2 id="empty"></h2><h3 id="derived">东门</h3>' +
@@ -399,15 +625,16 @@ it('commits the displayed nested React field by call site and record key after f
   const html = '<!doctype html><html><head></head><body><main><div><ul></ul><ul><li>同名</li><li>同名</li></ul></div></main>' +
     '<script type="module" src="./Cards.tsx"></script></body></html>'
   const cards = `import {React,createRoot} from './runtime.js'
-    import {people} from './records'
+    import {people,heading} from './records'
     function Cards() { return <div>
       <ul>{people.filter(p=>p.active).sort((a,b)=>a.rank-b.rank).map(row=>
         <li key={row.id} id={row.id}><b>{row.group}</b><span><strong>{row.name}</strong></span></li>)}</ul>
+      <p id="intro">名单</p><h2>{heading}</h2>
       <ul>{people.map(row=><li key={row.id}>{row.name}</li>)}</ul>
     </div> }
     createRoot(document.querySelector('main')).render(<Cards />)`
   const data = 'export const people=[{id:"a",name:"同名",group:"同名",rank:2,active:true},' +
-    '{id:"b",name:"同名",group:"同名",rank:1,active:true},{id:"c",name:"同名",group:"同名",rank:0,active:false}]'
+    '{id:"b",name:"同名",group:"同名",rank:1,active:true},{id:"c",name:"同名",group:"同名",rank:0,active:false}];export const heading="名单"'
   const app = await glxOfficeSession({ 'index.html': html, 'Cards.tsx': cards, 'records.ts': data,
     'runtime.js': runtime.outputFiles[0].text })
   const browser = await launchTestChromium()
@@ -431,6 +658,10 @@ it('commits the displayed nested React field by call site and record key after f
     const selected = await select('#b strong', 1)
     expect(selected).toMatchObject({ path: 'records.ts', record: 'id:"b"', key: 'name' })
     expect((await select('ul:last-child li:nth-child(2)', 2)).field).toBeUndefined()
+    const locate = async (selector: string, request: number) =>
+      programSourceAt('index.html', html, project.files, editorHit.parse(await pick(selector, request)))
+    expect(await locate('#intro', 3)).toEqual({ path: 'Cards.tsx', from: cards.indexOf('名单'), to: cards.indexOf('名单') + 2 })
+    expect(await locate('h2', 4)).toEqual({ path: 'records.ts', from: data.indexOf('"名单"'), to: data.indexOf('"名单"') + 4 })
     const next = selected.field!.replace('改第二条')
     expect(next).toBe(data.replace('id:"b",name:"同名"', 'id:"b",name:"改第二条"'))
     project.files[selected.path] = next
@@ -520,13 +751,21 @@ it('retains open source inputs across tabs and external updates, then applies fi
     await page.getByLabel('新文件相对路径').fill('src/data.js')
     await page.getByRole('button', { name: '新建', exact: true }).click()
     await code.fill('export const n = 7')
+    await page.getByRole('tab', { name: 'index.html' }).click()
+    const rewired = changed.replace('<link rel="stylesheet" href="src/page.css">', '<script type="module" src="src/data.js"></script>')
+    await code.fill(rewired)
+    await page.getByRole('button', { name: '入口与依赖' }).click()
+    expect(await page.getByRole('button', { name: 'src/page.css', exact: true }).count()).toBe(0)
+    await page.getByRole('button', { name: 'src/data.js', exact: true }).click()
+    expect(await code.inputValue()).toBe('export const n = 7')
+    await page.getByRole('button', { name: '入口与依赖' }).click()
     await page.getByRole('tab', { name: 'page.css' }).click()
     await code.press('Control+z')
     expect(await code.inputValue()).toBe('p {color:red}')
     await code.press('Control+y')
     expect(await code.inputValue()).toBe('p {color:blue}')
     expect(await page.evaluate(() => Reflect.get(window, 'read')())).toEqual({
-      'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7',
+      'index.html': rewired, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7',
       'src/list.js': list.replace('id:"a",name:"同名"', 'id:"a",name:"改第二项"'),
     })
     expect(app.owner.read().undoDepth).toBe(0)
@@ -543,7 +782,7 @@ it('retains open source inputs across tabs and external updates, then applies fi
     expect(await flush()).toBe(true)
     expect(app.owner.read().undoDepth).toBe(2)
     const final = app.snapshot()
-    expect(final.files).toMatchObject({ 'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7' })
+    expect(final.files).toMatchObject({ 'index.html': rewired, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7' })
     expect(final.files['src/list.js']).toContain('{id:"b",name:"同名"},{id:"a",name:"改第二项"}')
     expect(final.manifest.entry).toBe('other.html')
     expect(await app.history('undo')).toEqual(external)

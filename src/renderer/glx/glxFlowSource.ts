@@ -1,5 +1,6 @@
 import { blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
+import { svgRegions } from '../../core/delivery/svgLayers'
 import { inspectFlowHtml, type FlowItem, type Route } from '../../core/v2/glxFlowHtml'
 import { placementTriggers, writeFlow } from './glxFlowWrite'
 import type { Operations, RailChange } from './glxPageOperations'
@@ -7,7 +8,7 @@ import type { Operations, RailChange } from './glxPageOperations'
 export type FlowSource = {
   id: string; from: string; source: string; kind: 'element' | 'block' | 'outlet' | 'program'
   path: string; blockId?: string; shared: number; start?: number; selector?: string; outlet?: string
-  tag?: string; sourceSlot?: number; issue?: string; canBack?: boolean; canCamera?: boolean
+  tag?: string; sourceSlot?: number; issue?: string; canBack?: boolean; canCamera?: boolean; canState?: boolean
   computed?: string[]; parents?: string[]
 }
 type TriggerOptions = { target?: string; seconds?: number; name?: string; dropBlockId?: string; threshold?: number; waitMs?: number }
@@ -20,7 +21,7 @@ export type FlowEdge = FlowSource & TriggerOptions & {
 }
 export type FlowEdit = TriggerOptions & {
   from: string; sourceId?: string; edgeId?: string; trigger?: string; targetId?: string
-  to?: string; cameraId?: string; back?: boolean; disabled?: boolean; copy?: boolean; remove?: boolean
+  to?: string; cameraId?: string; stateId?: string; back?: boolean; disabled?: boolean; copy?: boolean; remove?: boolean
 }
 export type FlowResult = { operations: Operations; changes?: RailChange[]; sourceId?: string }
 
@@ -28,14 +29,14 @@ const names: Record<string, string> = {
   click: '单击', dblclick: '双击', 'swipe-left': '向左滑动', 'swipe-right': '向右滑动',
   'swipe-up': '向上滑动', 'swipe-down': '向下滑动', drop: '拖入', drag: '拖动', enter: '进入页面',
   time: '播放到', ended: '播放结束', animationend: '动画结束', event: '自定义事件',
-  keyboard: '键盘', program: '程序调用', outlet: '触发出口', jump: '固定跳转',
+  keyboard: '键盘', program: '程序调用', outlet: '触发出口', jump: '固定跳转', state: '进入状态',
 }
 export function flowTriggers(source: FlowSource | FlowEdge) {
   if ('trigger' in source && !source.canTrigger) return [{ value: source.trigger, label: source.triggerLabel }]
   const values = source.kind === 'block' ? placementTriggers(source.path)
-    : source.tag === 'body' ? ['swipe-left', 'swipe-right', 'swipe-up', 'swipe-down', 'enter', 'event', 'click']
+    : source.tag === 'body' ? ['swipe-left', 'swipe-right', 'swipe-up', 'swipe-down', 'enter', 'state', 'event', 'click']
     : source.kind === 'element'
-    ? ['click', 'dblclick', 'swipe-left', 'swipe-right', 'swipe-up', 'swipe-down', 'drop', 'drag', 'enter',
+    ? ['click', 'dblclick', 'swipe-left', 'swipe-right', 'swipe-up', 'swipe-down', 'drop', 'drag', 'enter', 'state',
         ...(['audio', 'video'].includes(source.tag ?? '') ? ['time', 'ended'] : []), 'animationend', 'event']
     : [source.kind === 'outlet' ? 'outlet' : 'trigger' in source ? source.trigger : 'click']
   return values.map(value => ({ value, label: names[value] ?? value }))
@@ -43,11 +44,14 @@ export function flowTriggers(source: FlowSource | FlowEdge) {
 const label = (r: Route) => (names[r.trigger] ?? r.trigger) +
   (r.target ? ' ' + r.target : r.seconds !== undefined ? ' ' + r.seconds + ' 秒' : r.name ? ' ' + r.name : '')
 
-const effects: Record<string, string> = { show: '显示', hide: '隐藏', toggle: '切换', play: '播放', pause: '暂停', animate: '动画', event: '事件' }
+const effects: Record<string, string> = { show: '显示', hide: '隐藏', toggle: '切换', play: '播放', pause: '暂停', animate: '动画', event: '事件',
+  setVariable: '设置变量', addVariable: '增减变量', clearVariable: '清除变量' }
 function branchEffect(site: Route['site']) {
   if (!site) return
-  return site.gesture.branches[site.branch].actions.flatMap(action =>
-    !action.disabled && effects[action.kind] ? [effects[action.kind] + ' ' + action.target] : []).join('、') || undefined
+  const branch = site.gesture.branches[site.branch]
+  const reads = branch.when?.filter(c => c.source === 'variable').map(c => '检查变量 ' + c.target) ?? []
+  return [...reads,...branch.actions.flatMap(action =>
+    !action.disabled && effects[action.kind] ? [effects[action.kind] + ' ' + action.target] : [])].join('、') || undefined
 }
 
 export type FlowGraph = {
@@ -80,16 +84,18 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
       const camera = control(canvas.cameras, r.cameraId)
       const state = control(canvas.states, r.stateId)
       to ??= camera?.pageId ?? state?.pageId
-      const broken = !!(r.site && !source.tag || r.cameraId && !camera || to && !pages.some(p => p.id === to)
+      const entry = trigger === 'state' && canvas.states.find(s => s.pageId === from && (s.id === name || name && s.sourceIds?.includes(name)))
+      const broken = !!(r.site && !source.tag || r.cameraId && !camera || r.stateId && !state || trigger === 'state' && !entry || to && !pages.some(p => p.id === to)
         || !to && (relative || r.stateId || r.jump))
-      const issue = r.issue || (r.cameraId && !camera ? '镜头已不存在' : to && !pages.some(p => p.id === to) ? '目标页不存在'
+      const issue = r.issue || (r.cameraId && !camera ? '镜头已不存在' : r.stateId && !state ? '目标状态已移除'
+        : trigger === 'state' && !entry ? '触发状态已移除' : to && !pages.some(p => p.id === to) ? '目标页不存在'
         : !to && !back ? relative ? '已到页序边界' : '未确认实际去向' : undefined)
       const readonly = source.kind === 'program' && !r.jump || source.kind === 'element' && !r.original && !r.site && !r.program
       const single = !r.site || r.site.gesture.branches.length === 1 && r.site.gesture.branches[0].actions.length === 1
       const simple = !readonly && !r.jump && !r.original?.constrained && !r.program
       const canMove = simple && single && !r.site?.gesture.branches[0].when?.length
       const drop = !dropBlockId && target && html.get(source.path)?.find(item => item.selector === target)?.label
-      edges.push({ ...source, id, sourceId: source.id, trigger, triggerLabel: label(drop ? { ...r, target: drop } : r),
+      edges.push({ ...source, id, sourceId: source.id, trigger, triggerLabel: label(drop ? { ...r, target: drop } : entry ? { ...r, name: entry.name } : r),
         stateId: state?.id, branch: site?.branch, action: site?.index,
         effect: emphasis ? '强调 ' + emphasis + ' 秒' : branchEffect(site) ?? state?.name,
         to, cameraId: camera?.id ?? r.cameraId, back, disabled: r.inactive || r.disabled, relative, target, seconds, name, issue, readonly, broken,
@@ -98,6 +104,8 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
         dropBlockId, canCopy: canMove, canRemove: canMove || !!r.jump,
         ...(r.program && { program: r.cameraId ? 'camera' as const : 'go' as const, shared: source.shared * (r.program.shared ?? 1),
           condition: r.program.condition, threshold: r.program.threshold, sharedThreshold: r.program.sharedThreshold, waitMs: r.program.waitMs }),
+        canState: !readonly && !r.program && !r.jump && (!r.original ||
+          !!r.original.node.attributes['data-jump'] && !r.original.node.attributes.onclick),
         canBack: simple, canCamera: simple || r.program?.method === 'camera' })
       routes.set(id, r)
     }
@@ -115,7 +123,7 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
           const drop = placements[index].find(b => b.id === action.dropBlockId)
           edge(item, { trigger: action.trigger ?? 'click', to: action.pageId,
             dropBlockId: action.dropBlockId, target: drop?.name || drop?.path.split('/').at(-1),
-            cameraId: action.cameraId, back: action.back, disabled: action.disabled }, 0, undefined, action.emphasis?.seconds)
+            cameraId: action.cameraId, stateId: action.stateId, back: action.back, disabled: action.disabled }, 0, undefined, action.emphasis?.seconds)
         }
       }
       const raw = project.files[path]
@@ -151,15 +159,19 @@ function graph(project: ProjectData, onlyPage?: string): FlowGraph {
           } else edge(item, action, n)
         }
       }
+      const regions = svgRegions(block, raw, true)
       for (const outlet of new Set([...outlets.keys(), ...(owner.outlets ?? []).map(o => o.id)])) {
         const calls = outlets.get(outlet) ?? []
+        const layer = regions.find(r => r.outlet.id === outlet)
         const item: FlowSource = { ...base, id: key('outlet', outlet), outlet, kind: 'outlet',
-          source: prefix + '出口 ' + outlet + (calls.length > 1 ? '（' + calls.length + ' 处）' : ''), start: calls[0]?.element.start }
+          source: prefix + (layer ? '图层 ' + layer.label : '出口 ' + outlet + (calls.length > 1 ? '（' + calls.length + ' 处）' : '')),
+          start: calls[0]?.element.start }
         sources.push(item)
         const link = owner.outlets?.find(o => o.id === outlet)
         if (!link) continue
-        const destination = { to: link.pageId, cameraId: link.cameraId, back: link.back, disabled: link.disabled }
-        if (!calls.length) edge(item, { ...destination, trigger: 'outlet', issue: '尚未确认程序如何触发此出口' })
+        const destination = { to: link.pageId, cameraId: link.cameraId, stateId: link.stateId, back: link.back, disabled: link.disabled }
+        if (layer) edge(item, { ...destination, trigger: 'click' })
+        else if (!calls.length) edge(item, { ...destination, trigger: 'outlet', issue: '尚未确认程序如何触发此出口' })
         calls.forEach(({ element, action }, n) => edge({ ...item, start: element.start, selector: element.selector,
           sourceSlot: element.tag ? element.slot : undefined,
           source: element.label + ' · ' + item.source }, { ...destination, trigger: action.trigger,

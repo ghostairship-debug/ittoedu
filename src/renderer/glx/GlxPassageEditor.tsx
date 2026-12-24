@@ -73,25 +73,29 @@ export function GlxPassageEditor(props:Props) {
       schedule()
       update()
     }
+    // Chromium can deliver selectionchange after the next input or the
+    // editor's post-focus selection restore. Commit keyboard navigation
+    // while its real range is still available, including backward ranges.
+    const syncSelection=(editor:EditorView,event:KeyboardEvent|InputEvent) => {
+      const sel=window.getSelection()
+      if (!event.isComposing && !s.composing && sel?.anchorNode && sel.focusNode &&
+        editor.dom.contains(sel.anchorNode) && editor.dom.contains(sel.focusNode)) {
+        const anchor=editor.posAtDOM(sel.anchorNode,sel.anchorOffset)
+        const head=editor.posAtDOM(sel.focusNode,sel.focusOffset)
+        if (anchor!==editor.state.selection.anchor || head!==editor.state.selection.head)
+          editor.dispatch(editor.state.tr.setSelection(passageSelection(editor.state.doc,anchor,head)))
+      }
+      return false
+    }
     const view:EditorView = new EditorView(root,{
       state:s.state,editable:()=>!current.current.busy,
       attributes:{role:'textbox','aria-multiline':'true','aria-label':'画内正文',spellcheck:'false'},
       dispatchTransaction(tr) { record(s,tr); reflect(s.state.apply(tr),tr.docChanged) },
       handleDOMEvents:{
         ...passageClipboard(),
-        keydown:(editor,event)=>{
-          // The browser may still have a queued selectionchange from a fast
-          // Home/End or Shift+arrow when the next command starts.
-          const sel=window.getSelection()
-          if (!event.isComposing && (event.key==='Enter' || event.ctrlKey || event.metaKey) &&
-            sel?.anchorNode && sel.focusNode && editor.dom.contains(sel.anchorNode) && editor.dom.contains(sel.focusNode)) {
-            const anchor=editor.posAtDOM(sel.anchorNode,sel.anchorOffset)
-            const head=editor.posAtDOM(sel.focusNode,sel.focusOffset)
-            if (anchor!==editor.state.selection.anchor || head!==editor.state.selection.head)
-              editor.dispatch(editor.state.tr.setSelection(passageSelection(editor.state.doc,anchor,head)))
-          }
-          return false
-        },
+        keydown:(editor,event)=>(event.key==='Enter' || event.ctrlKey || event.metaKey) && syncSelection(editor,event),
+        keyup:(editor,event)=>/^(Home|End|Arrow(Left|Right|Up|Down))$/.test(event.key) && syncSelection(editor,event),
+        beforeinput:(editor,event)=>event.inputType==='insertText' && syncSelection(editor,event),
         compositionstart:()=>{ s.composing=true; current.current.onDirty(true); update(); return false },
         compositionend:()=>{ s.composing=false; current.current.onDirty(s.source!==p.source); update(); return false },
       },
@@ -181,6 +185,9 @@ export function GlxPassageEditor(props:Props) {
     event.preventDefault()
     const view=active.current!, grip=event.currentTarget, {index}=box
     grip.setPointerCapture(event.pointerId)
+    // Expose the destination paragraphs before the first pointer move.
+    // A click still selects the paragraph without displaying a drop line.
+    drop({to:-1,top:0})
     const controller=new AbortController(), {signal}=controller
     let destination=-1
     const move=(e:globalThis.PointerEvent) => {
@@ -205,7 +212,7 @@ export function GlxPassageEditor(props:Props) {
       <div className="glx-passage-content" ref={mount}/>
       {box && <button type="button" className="glx-passage-grip" style={{top:box.top}} aria-label="选中整段或拖动排序"
         title="点选整段，拖动排序" onPointerDown={handle}><GripVertical size={16}/></button>}
-      {drag && <div className="glx-passage-line" style={{top:drag.top}} />}
+      {drag && drag.to>=0 && <div className="glx-passage-line" style={{top:drag.top}} />}
     </div>
     {box && <SelectionQuickBar label="正文编辑" anchor={box.anchor} bounds={box.bounds} suspended={busy || s.composing || !!drag}
       selectionKey={String(hit.request)}>

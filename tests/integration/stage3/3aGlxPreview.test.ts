@@ -2,8 +2,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { compileDelivery } from '../../../src/core/delivery'
+import { ReaderSources } from '../../../src/core/delivery/html'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { isAllowedHtmlPreviewFrameUrl } from '../../../src/main/security'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
@@ -90,6 +91,42 @@ it('当前稿的沙盒预览允许本地交互、相对资源、公式和选区�
   expect(isAllowedHtmlPreviewFrameUrl(updated, 17)).toBe(false)
   expect(glxPreviewResponse(new Request(updated))).toBeUndefined()
 }, 20_000)
+
+it('切页和改布局复用原件，修改真实依赖后重新生成并撤销旧预览', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-preview-reuse-'))
+  const host = new DocumentHostService(root)
+  const read = vi.spyOn(ReaderSources.prototype, 'text')
+  onTestFinished(async () => {
+    read.mockRestore()
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true })
+  })
+  const snapshot = await host.createGlx(draft())
+  const session = host.registry.get(snapshot.documentId)
+  const port = createGlxProjectSession(session, { actor: 'human' })
+  const display = (pageId: string) => createGlxPreview(session, session.read(), {
+    pageId, webContentsId: 25, editing: true, renderOffice: async () => '',
+  })
+  const first = await display('0')
+  await display('1')
+  read.mockClear()
+  expect(await display('0')).toBe(first)
+  const next = port.snapshot()
+  next.canvas.cameras[0].viewport!.x = 8
+  next.files['end.html'] = '修改另一页'
+  await port.commit(next, port.revision)
+  expect(glxPreviewResponse(new Request(first))).toBeUndefined()
+  expect(await display('0')).toBe(first)
+  expect(read).not.toHaveBeenCalledWith(entry)
+  const change = port.snapshot()
+  change.files['pages/setup.js'] = 'window.answer = 98'
+  await port.commit(change, port.revision)
+  const revised = await display('0')
+  expect(revised).not.toBe(first)
+  expect(glxPreviewResponse(new Request(first))).toBeUndefined()
+  expect(await glxPreviewResponse(new Request(revised))!.text()).toContain('window.answer%3D98')
+  expect(read).toHaveBeenCalledWith(entry)
+})
 
 it('Office 原件以渲染结果显示，视频块与 HTML 内引用都取受控地址', async () => {
   const project = modelToProjectData(draft())

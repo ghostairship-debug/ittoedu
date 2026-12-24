@@ -6,6 +6,22 @@ const bytes = (text: string) => new TextEncoder().encode(text)
 const json = bytes('[{"name":"原始数据","count":0}]')
 const script = (source: string) => `<script>${source}</script>`
 
+it('separates class records and scoped fetch definitions from real resource uses', () => {
+  const code = [
+    'class Reader { clear(){this.cur=null} next(){this.cur={data:""}} read(){this.cur.data="text"} }',
+    'const api={fetch:(url,opts)=>window.fetch(url,{...opts,signal:opts?.signal??scope.signal})}',
+  ].join(';')
+  const inspect = (extra: string) => extractHtmlResources({ html: script(code + ';' + extra), portableData: true })
+  const standalone = inspect('')
+  expect(standalone.localReferences).toEqual([])
+  expect(standalone.diagnostics).toEqual([])
+  const used = inspect('api.fetch("data.json"); class Viewer { open(){this.cur=document.createElement("object");this.cur.data="chart.svg"} }')
+  expect(used.localReferences).toEqual(['chart.svg'])
+  expect(used.diagnostics.some(issue => issue.code === 'unsupported-network-sink')).toBe(true)
+  const mixed = inspect('class Box { cur=document.querySelector("object"); clear(){this.cur={data:""}} use(){this.cur.data="other.svg"} }')
+  expect(mixed.localReferences).toEqual(['other.svg'])
+})
+
 it('captures a literal data request for offline use without changing normal script analysis', () => {
   const html = script("const label = './items.json'; fetch('./items.json').then(r => r.json())")
   const javascriptAnalysisCache: JavaScriptAnalysisCache = new Map()

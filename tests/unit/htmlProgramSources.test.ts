@@ -3,7 +3,7 @@ import { programTextField } from '../../src/renderer/documentFiles/html/htmlProg
 import { editProgramStructure } from '../../src/shared/html/programStructure'
 import { programValueLocations } from '../../src/shared/html/programDataContext'
 import { htmlProgramTextOrigin } from '../../src/core/tools/ToolTargets'
-import { programTextLookup, replaceProgramText, type ProgramTextChoice } from '../../src/shared/html/programTextBindings'
+import { programTextLookup, programTextReader, replaceProgramText, type ProgramTextChoice } from '../../src/shared/html/programTextBindings'
 import { referencedSources } from '../../src/shared/html/pageSources'
 
 const source = `const rows = [
@@ -41,11 +41,13 @@ it.each(['inline', 'module'])('writes through a direct record read, preserving t
 
 it('binds a hit to the assigned field in the right file, never just the visible words', () => {
   const file = { path: 'route.js', text: source }
-  const target = programTextField(html, [file], report(1))
+  const read = programTextReader(html, [file])
+  const target = read(report(1))
   expect(target).toMatchObject({ file, id: 's', key: 'title' })
   expect(source.slice(target!.range!.from, target!.range!.to)).toBe('"休息"')
-  expect(programTextField(html, [file], report(0))).toBeUndefined()
-  expect(programTextField(html, [file], report(2))).toBeUndefined()
+  expect(read(report(0))).toBeUndefined()
+  expect(read(report(2))).toBeUndefined()
+  expect(read({ ...report(1), rawText: '入场' })).toMatchObject({ id: 'r', key: 'title' })
   expect(programTextField(html, [file, { ...file, path: 'other.js' }], report(1))).toBeUndefined()
   expect(programTextField(html, [file, { path: 'other.js', text: source.replaceAll('休息', '远行') }], report(1))).toBeUndefined()
   const edited = editProgramStructure(target!.file.text, { kind: 'field', id: target!.id, key: target!.key, value: '茶歇' }, 'module')

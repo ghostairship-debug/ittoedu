@@ -10,6 +10,7 @@ import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import { glxMaterialUses, unusedGlxMaterials } from '../../core/v2/glxMaterialIndex'
 import { pathKey } from '../../core/v2/projectPaths'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { flowImageDimensions } from '../export/imageDimensions'
 
 export type MaterialItem = {
   path: string
@@ -17,6 +18,7 @@ export type MaterialItem = {
   kind: string
   body: string
   origin: string
+  dimensions?: string
   unavailable?: string
   fragment?: { record: LessonMaterialRecord; part: MaterialFragment }
 }
@@ -44,16 +46,29 @@ export function projectMaterials(project: ProjectData) {
   const uses = glxMaterialUses(project)
   const unused = new Set(unusedGlxMaterials(uses))
   const privateFiles = new Set(project.canvas.blocks.filter(b => !b.shared).map(b => b.path))
-  const items: MaterialItem[] = Array.from(uses.keys(), path => {
+  const backups = new Set(Object.values(project.canvas.bitmapOriginals ?? {}).filter(path => path.endsWith('.pixels.bak')))
+  const items: MaterialItem[] = Array.from(uses.keys()).filter(path => !backups.has(path)).map(path => {
     const asset = project.files[path]
+    const kind = materialType(path)
+    let dimensions: string | undefined
+    if (kind === '图片') {
+      try {
+        const size = flowImageDimensions(typeof asset === 'string' ? new TextEncoder().encode(asset) : asset, fileResourceMime(path))
+        if (size) dimensions = formatDimensions(size.width, size.height)
+      } catch { /* Leave undecodable headers to the browser preview. */ }
+    }
     return {
-      path, title: path.split('/').at(-1)!, kind: materialType(path),
+      path, title: path.split('/').at(-1)!, kind, dimensions,
       body: typeof asset === 'string' ? content(path, asset) : '', origin: path,
       unavailable: privateFiles.has(path) ? '独立副本可在原放置处复制。'
         : !canImportGlx(path) && !project.manifest.media?.includes(path) ? '依赖文件不能直接放置。' : undefined,
     }
   })
   return { items, uses, unused }
+}
+
+export function formatDimensions(width: number, height: number) {
+  return Math.round(width) + ' × ' + Math.round(height) + ' px'
 }
 
 export function lessonItems(records: LessonMaterialRecord[]): MaterialItem[] {
@@ -78,8 +93,9 @@ export function materialMatches(item: MaterialItem, query: string, kind: string,
   if (range && (seconds === undefined || (range === 'short' ? seconds > 30 :
     range === 'medium' ? seconds <= 30 || seconds > 180 : seconds <= 180))) return false
   if (!query.trim()) return true
-  const text = (item.title + ' ' + item.origin + ' ' + (office ?? item.body) + ' ' + item.kind).toLocaleLowerCase()
-  return query.toLocaleLowerCase().split(/\s+/).every(word => text.includes(word))
+  const size = item.dimensions ?? ''
+  const text = [item.title, item.origin, office ?? item.body, item.kind, size, size.replace(' × ', 'x')].join(' ').toLocaleLowerCase()
+  return query.toLocaleLowerCase().replace(/(\d)\s*[x×*]\s*(?=\d)/g, '$1x').split(/\s+/).every(word => text.includes(word))
 }
 
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"','&quot;')

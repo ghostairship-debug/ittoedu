@@ -8,11 +8,18 @@ import type { Page, RoutePlan } from './programRoutes'
  * from the renderer through a setter and a delegated data attribute. */
 export function dispatchRoutes(ast: Syntax): RoutePlan[] {
   const { nodes, ref, parent, enclosing, key, source } = ast
-  const accesses = nodes.filter(n => n.type === 'MemberExpression' && n.computed && n.object.type === 'ArrayExpression')
+  // Array indexing alone is ubiquitous in libraries. Only an invocation of
+  // a table of named renderers can have a dispatch plan.
+  const accesses = nodes.filter(n => {
+    if (n.type !== 'MemberExpression' || !n.computed || n.object.type !== 'ArrayExpression') return false
+    const call = parent(n)
+    return call?.type === 'CallExpression' && call.callee === n &&
+      n.object.elements.length >= 2 && n.object.elements.every(item => item?.type === 'Identifier')
+  })
   if (!accesses.length) return []
-  const functions = nodes.filter(isFunction)
   const calls = nodes.filter(n => n.type === 'CallExpression')
-  const declarations = nodes.filter(n => n.type === 'VariableDeclarator')
+  const declarations = new Map<string, AnyNode>()
+  const functions = new Map<string, Extract<AnyNode, { type: 'FunctionDeclaration' | 'FunctionExpression' | 'ArrowFunctionExpression' }>>()
   const assignments = nodes.filter(n => n.type === 'AssignmentExpression' && n.operator === '=')
   const assigned = new Set(nodes.flatMap(n => n.type === 'AssignmentExpression' ? [ref(n.left)]
     : n.type === 'UpdateExpression' ? [ref(n.argument)] : []))
@@ -21,7 +28,7 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
     while (node.type === 'Identifier') {
       const binding = ref(node)
       if (!binding || seen.has(binding) || assigned.has(binding)) break
-      const init = declarations.find(d => ref(d.id) === binding)?.init
+      const init = declarations.get(binding)
       if (!init) break
       seen.add(binding)
       node = init
@@ -33,20 +40,30 @@ export function dispatchRoutes(ast: Syntax): RoutePlan[] {
     const owner = parent(fn)
     if (owner?.type === 'VariableDeclarator') return ref(owner.id)
   }
+  for (const node of nodes) {
+    if (node.type === 'VariableDeclarator' && node.init) {
+      const binding = ref(node.id)
+      if (binding) declarations.set(binding, node.init)
+    }
+    if (!isFunction(node)) continue
+    const name = named(node)
+    if (name && !assigned.has(name)) functions.set(name, node)
+  }
   const definition = (target: AnyNode) => {
     const name = ref(target)
-    if (name && !assigned.has(name)) return functions.find(fn => named(fn) === name)
+    if (name) return functions.get(name)
   }
-  const delegation = routeDelegation(ast, resolve, definition, assigned)
+  let delegation: ReturnType<typeof routeDelegation> | undefined
   const plans: RoutePlan[] = []
   for (const access of accesses) {
     if (access.type !== 'MemberExpression' || access.object.type !== 'ArrayExpression') continue
     const invocation = parent(access), cursor = ref(access.property)
     if (!cursor || invocation?.type !== 'CallExpression' || invocation.callee !== access) continue
     const renderers = access.object.elements
-    if (renderers.length < 2 || !renderers.every(n => n?.type === 'Identifier' && definition(n))) continue
+    if (!renderers.every(n => n && definition(n))) continue
     const pages: Page[] = renderers.map(node => ({ id: source(node!), title: source(node!), node: node!, fields: [] }))
     if (new Set(pages.map(p => p.id)).size !== pages.length) continue
+    delegation ??= routeDelegation(ast, resolve, definition, assigned)
     const fixed: RoutePlan['fixed'] = []
     const listeners = []
     for (const write of assignments) {

@@ -21,9 +21,11 @@ export function mountHtmlShortcutHarness(container: HTMLElement, initial: Docume
     const [currentLease, setLease] = useState(lease)
     const update = (next: DocumentSnapshot) => { latest = next; flushSync(() => setCommitted(next)) }
     useEffect(() => {
+      if ((window as any).readHtmlModule) return workbenchSelection.setFallback((window as any).readHtmlModule)
       if (withCards) return workbenchSelection.register(initial.documentId, async () => latest)
     }, [])
-    ;(window as any).desktopAPI = { workspaceFiles: async (request: unknown) => {
+    const documents = (window as any).openHtmlModule && { open: (window as any).openHtmlModule, dispatch: (window as any).editHtmlModule }
+    ;(window as any).desktopAPI = { documents, workspaceFiles: async (request: unknown) => {
       const packet = await (window as any).htmlShortcutCall(request)
       update(packet.snapshot)
       return packet.response

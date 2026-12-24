@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
-import { imageAppearance, imageStyles, isGlxImage } from '../../shared/workbench/glxImageDisplay'
+import { imageAppearance, imageRaster, isGlxImage } from '../../shared/workbench/glxImageDisplay'
 
 type Block = ProjectData['canvas']['blocks'][number]
 
@@ -32,18 +32,15 @@ function painted(ctx: CanvasRenderingContext2D, source: HTMLImageElement, block:
   if (spec.opacity === 0) return false
   const r = Math.min(spec.cornerRadius, w / 2, h / 2)
   if (r && Math.hypot(Math.max(0, r - Math.min(x, 1 - x) * w), Math.max(0, r - Math.min(y, 1 - y) * h)) > r) return false
-  const { image } = imageStyles({ w, h }, spec)
-  const width = parseFloat(image.width) * w / 100, height = parseFloat(image.height) * h / 100
-  const fit = (spec.fit === 'cover' ? Math.max : Math.min)(width / source.naturalWidth, height / source.naturalHeight)
-  const dw = spec.fit === 'stretch' ? width : source.naturalWidth * fit
-  const dh = spec.fit === 'stretch' ? height : source.naturalHeight * fit
+  const { image, dw, dh, left, top, ellipse } = imageRaster({ w, h }, spec,
+    { width: source.naturalWidth, height: source.naturalHeight })
+  if (ellipse && Math.hypot(x - .5, y - .5) >= .5) return false
   ctx.resetTransform()
   ctx.clearRect(0, 0, 1, 1)
   ctx.translate(.5 + (parseFloat(image.left) / 100 - x) * w, .5 + (parseFloat(image.top) / 100 - y) * h)
   ctx.scale(spec.flipX ? -1 : 1, spec.flipY ? -1 : 1)
   ctx.rotate(spec.rotation * Math.PI / 180)
-  ctx.drawImage(source, -width / 2 + (width - dw) * (spec.focusX ?? .5),
-    -height / 2 + (height - dh) * (spec.focusY ?? .5), dw, dh)
+  ctx.drawImage(source, left, top, dw, dh)
   return ctx.getImageData(0, 0, 1, 1).data[3] !== 0
 }
 

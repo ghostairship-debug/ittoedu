@@ -1,6 +1,6 @@
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { mapAcknowledgedRange, type SourceSplice } from '../../../core/tools/ToolReadCoverage'
-import { applyTextPatches, matchTextPatches, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { applyTextPatches, matchTextPatches, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -8,7 +8,8 @@ import { readUtf8File } from '../readUtf8File'
 import type { DocumentHostService } from '../DocumentHostService'
 import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
 import { WorkspaceFilesError } from '../WorkspaceFiles'
-import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
+import { htmlAuthorRead, htmlAuthorReadForEditing, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
+import { htmlLocalText } from '../../../core/tools/htmlLocalText'
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
@@ -16,6 +17,7 @@ import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecords'
+import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 
@@ -126,17 +128,21 @@ export class AgentFileText {
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
       if (!offset && !truncated) this.rememberDiskSource(context.runId, filename, current.version, current.text)
+      const localText = html && !offset && !truncated ? htmlLocalText(current.text) : undefined
       return { data: { path: filename, text: current.text.slice(0, length), offset, total: current.total,
+        ...(localText && { localText }),
         ...(view ? { view } : html && !offset && htmlAuthorReadHint(current.text)),
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
     }
     const current = opened ? liveSource(opened) : await this.source(filename)
     if (position && !await this.matchesVersion(filename, current, position.version)) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
-    const author = view === 'author' ? htmlAuthorRead(current.source) : undefined
+    const author = view === 'author' ? htmlAuthorReadForEditing(current.source, false, current.source.slice(offset, offset + Math.min(2048, limit))) : undefined
+    const localText = html && !author && !position ? htmlLocalText(current.source) : undefined
     const text = author?.source ?? current.source
     const end = textPageEnd(text, offset, limit)
     const truncated = end < text.length
     const data = { path: filename, text: text.slice(offset, end), offset, total: text.length,
+      ...(localText && { localText }),
       ...(view ? { view, ...(!position && author?.authoring && { authoring: author.authoring }) }
         : html && !offset && htmlAuthorReadHint(text)),
       version: current.version, dirty: current.dirty, truncated } as Record<string, unknown>
@@ -153,7 +159,7 @@ export class AgentFileText {
     const file = await this.source(filename)
     if (!context || !/\.html?$/i.test(filename)) return file
     const view = requested ?? defaultView(context, !!file.snapshot) ?? 'raw'
-    const author = view === 'author' ? htmlAuthorRead(file.source) : undefined
+    const author = view === 'author' ? htmlAuthorReadForEditing(file.source) : undefined
     return { ...file, source: author?.source ?? file.source, view, author }
   }
 
@@ -194,6 +200,8 @@ export class AgentFileText {
         content = replacement.text
       }
       const base = this.authorSource(context, filename, current)
+      const frame = /\.html?$/i.test(filename) && nativeFrameEdit(current.source, base ?? current.source, { mode, content })
+      if (frame) return this.commit(context, filename, current, applyTextPatches(current.source, [frame]), operationId, [frame], base !== undefined && base !== current.source)
       if (base !== undefined && base !== current.source) {
         // The last authored version may differ from its successful commit:
         // that commit also retained the user's changes. Keep them on the next rewrite.
@@ -274,7 +282,7 @@ export class AgentFileText {
       const packed = await context.inlineHtmlImages(filename, next)
       if (packed !== next) {
         this.assertText(filename, packed)
-        if (edits && (current.snapshot || current.source.includes(HTML_AUTHORING_DATA_ID)))
+        if (edits && (current.snapshot || current.source.includes(HTML_AUTHORING_DATA_ID) || hasHtmlTextOverrides(current.source)))
           edits = documentSourceEdits(current.source, packed)
         next = packed
       }
@@ -305,7 +313,7 @@ export class AgentFileText {
       data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
         afterVersion: current.version, saved: true, dirty: false } }
     const notices = new Set<string>()
-    if (html && current.source.includes(HTML_AUTHORING_DATA_ID)) {
+    if (html && (current.source.includes(HTML_AUTHORING_DATA_ID) || hasHtmlTextOverrides(current.source))) {
       if (edits && edits.length > 1) {
         // Mirror the open-document planner. Updating one field can move the
         // software-owned playback records as well as the following literals.

@@ -1,5 +1,6 @@
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { blocksForPage } from '../../core/v2/guolingProject'
+import { selectedPassage } from '../../shared/html/v2/glxPassageText'
 import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
 
 type BehaviorFocus = {
@@ -47,7 +48,8 @@ export function glxFocusReferences(project: ProjectData, base: ExecutionDocument
     const code = project.files[path]
     const available = typeof code === 'string'
     if (!draft && (!available || from < 0 || to <= from || to > code.length ||
-      kind === 'source' && code.slice(from, to) !== text)) throw new Error('选段原文已改变，请在当前稿中重新选择。')
+      (kind === 'source' ? code.slice(from, to) : selectedPassage({ source: code, from, to })) !== text))
+      throw new Error('选段原文已改变，请在当前稿中重新选择。')
     const lineAt = (offset: number) => available && !draft ? code.slice(0, offset).split(/\r\n?|\n/).length : undefined
     const line = focus.line ?? lineAt(from), end = focus.endLine ?? lineAt(to - 1)
     const displayLabel = label([kind === 'source' ? '源码' : '正文', path, draft ? '未应用草稿' : undefined,

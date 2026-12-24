@@ -1,0 +1,82 @@
+// @vitest-environment node
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { expect, it } from 'vitest'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
+import { compileDelivery } from '../../../src/core/delivery'
+import { buildToc, parseProject } from '../../../src/core/v2/guolingProject'
+import { exerciseHtml, newExercise } from '../../../src/shared/html/v2/glxExercise'
+
+it('读者明确保存页面、状态、镜头和作答，冷开恢复不重放，拒绝其他窗口覆盖或复活已清除的进度', async () => {
+  const pages = ['home', 'quiz'].map(id => ({ id, path: id + '.html', title: id, width: 960, height: 640 }))
+  const unit = newExercise()
+  unit.kind = 'range'
+  unit.prompt = '气温多少度？'
+  Object.assign(unit.range, { lower: '20', upper: '25' })
+  const project = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'test-reading', title: '气温', entry: 'home.html' },
+    deck: { pages, toc: buildToc(pages) },
+    canvas: { blocks: [], states: [{ id: 'practice', pageId: 'quiz', name: '开始练习' }],
+      cameras: [{ id: 'zoom', pageId: 'quiz', name: '局部', viewport: { x: 0, y: 0, w: 800, h: 600 } }] },
+    bindings: { links: [] },
+    files: { 'home.html': '<h1>气温</h1>', 'quiz.html': exerciseHtml(unit) +
+      '<script>addEventListener("answer",()=>document.body.dataset.submitted="yes")</script>' },
+  })
+  expect((await compileDelivery(project)).html).not.toContain('indexedDB')
+  const { html } = await compileDelivery(project, { readerProgress: true })
+  const browser = await launchTestChromium()
+  const directory = await mkdtemp(join(tmpdir(), 'reader-progress-'))
+  const file = join(directory, 'offline.html')
+  try {
+    await writeFile(file, html)
+    const context = await browser.newContext({ offline: true })
+    context.setDefaultTimeout(3600)
+    const open = async () => {
+      const page = await context.newPage()
+      await page.goto(pathToFileURL(file).href)
+      await page.waitForSelector('#progress button:enabled', { state: 'attached' })
+      return page
+    }
+    const [first, stale] = await Promise.all([open(), open()])
+    await first.getByText('下一页').click()
+    await first.getByText('状态', { exact: true }).click()
+    await first.getByText('开始练习').click()
+    await first.getByText('镜头', { exact: true }).click()
+    await first.getByText('局部').click()
+    const exercise = first.frameLocator('section[data-page=quiz] iframe')
+    await exercise.getByRole('slider').press('ArrowRight')
+    await first.getByText('进度', { exact: true }).click()
+    await first.getByRole('button', { name: '保存进度' }).click()
+    await first.getByText('已保存到本机。').waitFor()
+    await first.close()
+    await stale.getByText('进度', { exact: true }).click()
+    await stale.getByRole('button', { name: '保存进度' }).click()
+    await stale.getByText('其他窗口已更改进度', { exact: false }).waitFor()
+    const second = await open()
+    expect(await second.locator('section:not([hidden])').getAttribute('data-page')).toBe('home')
+    await second.getByText('进度', { exact: true }).click()
+    await second.getByRole('button', { name: '恢复进度' }).click()
+    await second.locator('section[data-page=quiz][data-state=practice][data-camera=zoom]:not([hidden])').waitFor()
+    const restored = second.frameLocator('section[data-page=quiz] iframe')
+    expect(await restored.getByRole('slider').inputValue()).toBe('1')
+    expect(await restored.locator('output.reading').textContent()).toBe('1')
+    expect(await restored.locator('body').getAttribute('data-submitted')).toBeNull()
+    await stale.getByRole('button', { name: '恢复进度' }).click()
+    await stale.locator('section[data-page=quiz]:not([hidden])').waitFor()
+    await second.getByText('进度', { exact: true }).click()
+    second.once('dialog', dialog => { void dialog.accept() })
+    await second.getByRole('button', { name: '清除进度' }).click()
+    await second.getByText('已清除本机进度', { exact: false }).waitFor()
+    await stale.getByText('进度', { exact: true }).click()
+    await stale.getByRole('button', { name: '保存进度' }).click()
+    await stale.getByText('其他窗口已更改进度', { exact: false }).waitFor()
+    await stale.getByRole('button', { name: '恢复进度' }).click()
+    await stale.getByText('本机还没有保存进度', { exact: false }).waitFor()
+  } finally {
+    await browser.close()
+    await unlink(file)
+    await rmdir(directory)
+  }
+}, 30000)

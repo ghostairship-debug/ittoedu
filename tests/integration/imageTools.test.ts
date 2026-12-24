@@ -17,6 +17,45 @@ async function pixel(bytes: Uint8Array, left: number, top: number) {
 }
 
 describe('image tools use the existing media draft and byte owner', () => {
+  it('replaces only RGB matches within tolerance, preserving opacity and fully transparent pixels', async () => {
+    const original = [2, 0, 254, 255, 5, 4, 250, 120, 6, 0, 253, 255, 2, 0, 254, 0]
+    const bytes = await sharp(Buffer.from(original), { raw: { width: 4, height: 1, channels: 4 } }).png().toBuffer()
+    const color = { type: 'image.recolor', from: '#0000ff', to: '#ff0000', tolerance: 5 } as const
+    const result = await prepareMediaFileContent(bytes, [color])
+    const pixels = await sharp(result.bytes).ensureAlpha().raw().toBuffer()
+    expect([...pixels]).toEqual([255, 0, 0, 255, 255, 0, 0, 120, ...original.slice(8)])
+    await expect(prepareMediaFileContent(bytes, [{ ...color, tolerance: 0 }])).rejects.toThrow('没有可替换的像素')
+    const restore = { type: 'image.restore' } as const
+    const resize = { type: 'image.resample', width: 12, height: 8 } as const
+    const edited = await prepareMediaFileContent(bytes, [color, restore, resize])
+    expect(edited).toMatchObject({ width: 12, height: 8 })
+    expect((await pixel(edited.bytes, 0, 0))[2]).toBeGreaterThan(245)
+    const restored = await prepareMediaFileContent(bytes, [color, resize, restore])
+    expect(restored).toMatchObject({ width: 4, height: 1 })
+    expect([...await sharp(restored.bytes).raw().toBuffer()]).toEqual(original)
+    expect(mediaFileOperationSchema.safeParse({ ...resize, width: 30_000, height: 30_000 }).success).toBe(false)
+  })
+
+  it('leaves an unmatched replacement editable and keeps previous pixels and redo intact', async () => {
+    const bytes = await solid('#1655ee')
+    const binding = { path: 'test.png', fileVersion: '1', bindingVersion: 1 }
+    const base = { binding, content: await prepareMediaFileContent(bytes, []) }
+    const draft = new MediaFileDraft(base, {
+      preview: async (_, operations) => ({ binding, content: await prepareMediaFileContent(bytes, operations) }),
+      save: async () => base, reload: async () => base,
+    })
+    await draft.apply({ type: 'image.resample', width: 15, height: 10 })
+    await draft.apply({ type: 'image.rotate', degrees: 90 })
+    await draft.undo()
+    const before = draft.read()
+    await draft.apply({ type: 'image.recolor', from: '#000000', to: '#ff0000', tolerance: 0 })
+    expect(draft.read()).toMatchObject({ previewReady: true, error: expect.stringContaining('没有可替换的像素'),
+      operations: before.operations, redo: before.redo })
+    await draft.apply({ type: 'image.recolor', from: '#1655ee', to: '#ff0000', tolerance: 1 })
+    expect(await pixel(draft.read().preview.content.bytes, 0, 0)).toEqual([255, 0, 0, 255])
+    draft.dispose()
+  })
+
   it('previews, undoes, redoes, saves and cold opens composed pixels with original alpha and dimensions', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'image-tools-')); roots.push(folder)
     const file = path.join(folder, 'file.png'), original = await solid('#0055cc')

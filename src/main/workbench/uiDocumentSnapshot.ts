@@ -2,7 +2,7 @@ import { cloneDocumentResources } from '../../core/drivers/resources'
 import type { DocumentEvent, DocumentHostEvent, DocumentModel, DocumentModelUpdate, DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentFileObservation, DocumentHostRequest } from '../../shared/workbench/desktop'
 
-function uiDocumentModel(model: DocumentModel): DocumentModel {
+export function uiDocumentModel(model: DocumentModel): DocumentModel {
   // V8 recovery can return small views into one large journal buffer. Electron's
   // contextBridge copies that backing per view, so send only each resource's bytes.
   return { ...model, resources: cloneDocumentResources(model.resources) }
@@ -28,6 +28,14 @@ export function uiDocumentEvent(event: DocumentEvent): DocumentHostEvent {
 
 /** These are the document API's declared carriers, not an arbitrary JSON walk. */
 export function uiDocumentResult(input: DocumentHostRequest, result: unknown): unknown {
+  if (input.type === 'save' && input.known) {
+    const snapshot = result as DocumentSnapshot
+    if (!snapshot.dirty && snapshot.sequence !== undefined && snapshot.epoch === input.known.epoch &&
+      snapshot.documentId === input.documentId && snapshot.revision === input.known.revision) {
+      const { model, ...head } = snapshot
+      return { ...head, kind: model.kind }
+    }
+  }
   switch (input.type) {
     case 'list':
     case 'recoverable':
@@ -46,6 +54,7 @@ export function uiDocumentResult(input: DocumentHostRequest, result: unknown): u
       return { ...observation, model: observation.model ? uiDocumentModel(observation.model) : null }
     }
     case 'read-head':
+    case 'read-original-html':
     case 'inspect-course-sources':
     case 'preview-office-copy':
     case 'independent-course-copy':

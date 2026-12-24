@@ -103,7 +103,9 @@ export function mountPagination(doc: Document, sections: readonly HtmlSectionRef
   if (pages.length) authorPagination ? syncAuthorPage() : show(pageIndex)
   emit()
   return {
-    pageCount: pages.length, navigate, readView, restore,
+    // Only expose pages navigate() actually owns. Author-controlled panels
+    // have their own observed cursor and edit-only outline.
+    pageCount: authorPagination ? 0 : pages.length, navigate, readView, restore,
     destroy: () => {
       if (destroyed) return
       destroyed = true

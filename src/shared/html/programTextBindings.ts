@@ -1,8 +1,9 @@
 import type { AnyNode } from 'acorn'
 import { documentWrites, type AuthorScenePart } from './v2/documentWrites'
 import { analyzeRouteSyntax } from './programRoutes'
-import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
+import { hasLargeScript, isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 import { writeProgramValue } from './programDataRows'
+import { observedTextField, type ObservedText } from './observedText'
 import { scanHtmlSource } from './htmlSourceScanner'
 import { editProgramStructure } from './programStructure'
 import { applyDirectEdit, mapDirectEdit } from './v2/directEditFacade'
@@ -140,8 +141,8 @@ export function constantParagraph(html: string, binding: ComponentAuthorRecord['
 
 // Use the same cursor and literals as page reordering. Project direct text
 // writes only. No program creation, event dispatch or call to the renderer.
-export function routeTextBindings(html: string, module?: string) {
-  const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module')
+export function routeTextBindings(html: string, module?: string, interactive = false) {
+  const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module', undefined, interactive ? 'interactive' : 'complete')
   if (!inputs.length) return
   const ast = syntax(inputs)
   const plan = analyzeRouteSyntax(ast, labels)
@@ -186,6 +187,7 @@ export function routeTextBindings(html: string, module?: string) {
 /** A rendered string alone cannot locate program data. Resolve the real DOM
  * destination and the indexed read first, then disambiguate its records. */
 type ProgramHit = {
+  observedText?: ObservedText
   domPath: readonly { name: string; index: number }[]
   rawText?: string
   scriptCreated?: boolean
@@ -195,9 +197,9 @@ type ProgramHit = {
 type Script = { path: string; text: string }
 export type ProgramTextChoice = { file: Script; id: string; key: string; label: string }
 
-export function programTextLookup(html: string, modules: readonly Script[], purpose: 'edit' | 'describe' = 'edit') {
+export function programTextLookup(html: string, modules: readonly Script[], purpose: 'edit' | 'describe' = 'edit', interactive = false) {
   const writers = [{ path: '', text: html }, ...modules].flatMap(file => {
-    const bindings = routeTextBindings(html, file.path ? file.text : undefined)
+    const bindings = routeTextBindings(html, file.path ? file.text : undefined, interactive)
     if (!bindings) return []
     return [...bindings.destinations].map(([part, destination]) => ({
       file, tag: part.tag, key: bindings.writes.get(part)?.key, direct: bindings.records.get(part), ...destination, bindings,
@@ -261,35 +263,56 @@ export function programTextLookup(html: string, modules: readonly Script[], purp
 }
 
 export function programTextField(html: string, modules: readonly Script[], report: ProgramHit, choices?: ProgramTextChoice[]) {
-  const field = programTextLookup(html, modules)(report, choices)
-  // A direct writer with ambiguous ownership cannot fall through to an
-  // unrelated template. Only the live preview supplies scriptCreated.
-  if (field !== undefined) return field ?? undefined
-  const { domPath, rawText, sectionOrder } = report
-  const tag = domPath.at(-1)?.name
-  if (!report.scriptCreated || !tag || !rawText || modules.length) return
-  const record: ComponentAuthorRecord = report.authoring?.record ?? {
-    kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: rawText,
-      path: domPath.map(({ name, index }) => ({ tag: name, index })) },
+  return programTextReader(html, modules)(report, choices)
+}
+
+// Build the writer index only when a hit needs it. A preview retires this
+// reader with its source and modules. Each hit still resolves its own row,
+// current caption and candidates, including repeated labels.
+export function programTextReader(html: string, modules: readonly Script[]) {
+  let writers: ReturnType<typeof programTextLookup> | undefined, large: boolean | undefined
+  return (report: ProgramHit, choices?: ProgramTextChoice[]) => {
+    if (report.observedText) {
+      // A live writer supersedes path-based guesses, including when it became
+      // ambiguous or was invalidated by the program after rendering.
+      if (report.rawText === undefined) return
+      const observed = observedTextField(html, report.observedText, report.rawText)
+      if (!observed) return
+      const range = { from: observed.from, to: observed.to }
+      return { file: { path: '', text: html }, id: String(report.observedText.writer), key: '本处文字',
+        value: observed.value, range, context: [range], identity: undefined, literal: undefined, observed }
+    }
+    const field = (writers ??= programTextLookup(html, modules, 'edit', true))(report, choices)
+    // A direct writer with ambiguous ownership cannot fall through to an
+    // unrelated template. Only the live preview supplies scriptCreated.
+    if (field !== undefined) return field ?? undefined
+    const { domPath, rawText, sectionOrder } = report
+    const tag = domPath.at(-1)?.name
+    if (!report.scriptCreated || !tag || !rawText || modules.length || (large ??= hasLargeScript(html))) return
+    const record: ComponentAuthorRecord = report.authoring?.record ?? {
+      kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: rawText,
+        path: domPath.map(({ name, index }) => ({ tag: name, index })) },
+    }
+    const { binding, scope } = record
+    if (record.kind !== 'text' || binding.baseline !== rawText || binding.path.at(-1)?.tag !== tag ||
+      binding.textSlot || binding.textRevision || record.overrides.text !== undefined ||
+      scope?.['html:frame'] || scope?.['document:path']) return
+    // Require the actual observed producer (or a closed constant render and
+    // matching destination) AND a single, non-repeated, writable template.
+    const template = { kind: 'text' as const, hit: { tag, rawText, pageIndex: sectionOrder ?? undefined }, record }
+    const mapped = mapDirectEdit(html, template)
+    if (mapped.status !== 'mapped' || !('kind' in mapped) || mapped.kind === 'html-text') return
+    const range = { from: mapped.start, to: mapped.end }
+    return { file: { path: '', text: html }, id: binding.textOrigin ?? tag, key: '模板文字', value: rawText,
+      range, context: [range], identity: undefined, literal: undefined, template }
   }
-  const { binding, scope } = record
-  if (record.kind !== 'text' || binding.baseline !== rawText || binding.path.at(-1)?.tag !== tag ||
-    binding.textSlot || binding.textRevision || record.overrides.text !== undefined ||
-    scope?.['html:frame'] || scope?.['document:path']) return
-  // Require the actual observed producer (or a closed constant render and
-  // matching destination) AND a single, non-repeated, writable template.
-  const template = { kind: 'text' as const, hit: { tag, rawText, pageIndex: sectionOrder ?? undefined }, record }
-  const mapped = mapDirectEdit(html, template)
-  if (mapped.status !== 'mapped' || !('kind' in mapped) || mapped.kind === 'html-text') return
-  const range = { from: mapped.start, to: mapped.end }
-  return { file: { path: '', text: html }, id: binding.textOrigin ?? tag, key: '模板文字', value: rawText,
-    range, context: [range], identity: undefined, literal: undefined, template }
 }
 
 export type ProgramTextHit = NonNullable<ReturnType<typeof programTextField>>
 
 /** A double click and an ordinary reply edit the same scalar, including its type. */
 export function replaceProgramText(hit: ProgramTextHit, value: string) {
+  if ('observed' in hit && hit.observed) return hit.observed.replace(value)
   if ('template' in hit && hit.template) {
     const edit = applyDirectEdit(hit.file.text, hit.template, value)
     if (edit.status === 'applied' && edit.start === hit.range.from && edit.end === hit.range.to) return edit.source

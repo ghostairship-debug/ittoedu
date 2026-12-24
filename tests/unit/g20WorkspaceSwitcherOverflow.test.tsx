@@ -7,10 +7,34 @@ import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspac
 afterEach(cleanup)
 
 describe('workspace switcher with long recent history', () => {
+  it('按完整路径显示、搜索并打开同名的最近工程', async () => {
+    const openFile = vi.fn(async () => {})
+    const files = ['甲', '乙'].map(dir => ({ path: '/workspace/' + dir + '/课堂.glx', name: '课堂.glx', lastOpenedAt: 1 }))
+    const glx = vi.fn(async ({ forget }: { forget?: string }) => files.filter(f => f.path !== forget))
+    vi.stubGlobal('desktopAPI', { glx })
+    try {
+      const props = { tabs: { tabs: [] }, state: { workspace: '/workspace', recent: ['/workspace'] },
+        actions: { openFile } } as unknown as LessonWorkspaceViewProps
+      const layout = { prefs: DEFAULT_PREFS } as WorkbenchLayoutController
+      render(<WorkspaceChrome props={props} layout={layout} />)
+      expect(glx).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByLabelText('切换工作空间'))
+      fireEvent.click(screen.getByRole('button', { name: '最近工程' }))
+      await screen.findByText(files[0].path)
+      expect(screen.getAllByText('课堂.glx')).toHaveLength(2)
+      const input = screen.getByRole('searchbox', { name: '搜索最近工程' })
+      fireEvent.change(input, { target: { value: '乙' } })
+      expect(screen.queryByText(files[0].path)).toBeNull()
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(openFile).toHaveBeenCalledExactlyOnceWith({ kind: 'file', name: '课堂.glx', path: files[1].path })
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('keeps folder selection and creation in a separate accessible action area', () => {
     const openWorkspace = vi.fn(async () => {})
     const run = vi.fn(async (action: () => Promise<void>) => action())
     const props = {
+      tabs: { tabs: [] },
       state: { workspace: '/workspace/current', recent: Array.from({ length: 30 }, (_, index) => `/workspace/recent-${index}`) },
       actions: { run, openWorkspace, setMobilePane: vi.fn() },
     } as unknown as LessonWorkspaceViewProps
@@ -42,6 +66,7 @@ describe('workspace switcher with long recent history', () => {
     const removeWorkspace = vi.fn(async () => {})
     const run = vi.fn(async (action: () => Promise<void>) => action())
     const props = {
+      tabs: { tabs: [] },
       state: { workspace: '/workspace/current', recent: ['/workspace/current', '/workspace/recent-0'] },
       actions: { run, openWorkspace, removeWorkspace, setMobilePane: vi.fn() },
     } as unknown as LessonWorkspaceViewProps

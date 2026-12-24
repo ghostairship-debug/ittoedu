@@ -1,18 +1,20 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import type { GlxImageDisplay } from '../../../shared/workbench/glxImageDisplay'
 import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../quickbar/placeQuickBar'
 import './imageEditPanel.css'
 
-type Filters = Record<'brightness' | 'contrast' | 'saturation', number>
+type Filters = NonNullable<GlxImageDisplay['filters']>
 type ImageView = {
   width: number; height: number; fit: 'contain' | 'cover' | 'stretch'
   rotation: number; flipX: boolean; flipY: boolean; cornerRadius: number; opacity: number
+  focusX?: number; focusY?: number
   filters?: Filters
 }
 type ImagePatch = Partial<Omit<ImageView, 'width' | 'height' | 'filters'>> & { filters?: Partial<Filters> }
 
 /** One control gesture makes one existing owner command; local input is not a second document draft. */
-function ImageNumber({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit(value: number): void }) {
+export function ImageNumber({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit(value: number): void }) {
   const [draft, setDraft] = useState<string>()
   const commit = () => {
     if (draft === undefined) return
@@ -23,11 +25,31 @@ function ImageNumber({ label, value, min, max, onCommit }: { label: string; valu
       if (next !== value) onCommit(next)
     }
   }
-  return <label>{label}<input type="number" aria-label={label} min={min} max={max} value={draft ?? String(Math.round(value * 100) / 100)}
+  return <label>{label}<input type="number" aria-label={label} min={min} max={max} step="any" value={draft ?? String(Math.round(value * 100) / 100)}
     onChange={event => setDraft(event.target.value)}
     onBlur={commit} onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
     }} /></label>
+}
+
+function ImageFocus({ image, patch }: { image: ImageView; patch(change: ImagePatch): void }) {
+  const { fit, focusX = .5, focusY = .5 } = image
+  if (fit === 'stretch') return null
+  const preset = [focusX, focusY].every(v => [0, .5, 1].includes(v))
+  const title = fit === 'cover' ? '填充焦点' : '框内位置'
+  return <>
+    <label>{title}<select aria-label={title} value={preset ? `${focusX},${focusY}` : ''}
+      onChange={event => {
+        const [x, y] = event.target.value.split(',').map(Number)
+        patch({ focusX: x, focusY: y })
+      }}>
+      {!preset && <option value="" disabled>自定义</option>}
+      {['左上', '上方', '右上', '左侧', '居中', '右侧', '左下', '下方', '右下'].map((label, i) =>
+        <option key={label} value={`${(i % 3) / 2},${Math.floor(i / 3) / 2}`}>{label}</option>)}
+    </select></label>
+    <ImageNumber label={title + ' X（%）'} value={focusX * 100} min={0} max={100} onCommit={v => patch({ focusX: v / 100 })} />
+    <ImageNumber label={title + ' Y（%）'} value={focusY * 100} min={0} max={100} onCommit={v => patch({ focusY: v / 100 })} />
+  </>
 }
 
 /** Reuses native picture properties. Exact source fields can expose their supported subset. */
@@ -54,10 +76,23 @@ export function ImageEditControls({ image, patch, replace, resultPicker, crop, c
       <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
         <option value="contain">完整显示</option><option value="cover">填充</option><option value="stretch">拉伸</option>
       </select></label>
+      <ImageFocus image={image} patch={patch} />
       <details><summary>调整</summary>
         {image.filters && (['brightness', 'contrast', 'saturation'] as const).map((key, index) => <ImageNumber key={key}
           label={['亮度（%）', '对比度（%）', '饱和度（%）'][index]!} value={image.filters![key] * 100} min={0} max={300}
           onCommit={value => patch({ filters: { [key]: value / 100 } })} />)}
+        {image.filters && <>
+          <ImageNumber label="灰度（%）" value={(image.filters.grayscale ?? 0) * 100} min={0} max={100}
+            onCommit={value => patch({ filters: { grayscale: value / 100 } })} />
+          <ImageNumber label="模糊（px）" value={image.filters.blur ?? 0} min={0} max={30}
+            onCommit={blur => patch({ filters: { blur } })} />
+          <label>羽化形状<select aria-label="羽化形状" value={image.filters.featherShape ?? 'rectangle'}
+            onChange={event => patch({ filters: { featherShape: event.target.value as Filters['featherShape'] } })}>
+            <option value="rectangle">矩形边缘</option><option value="ellipse">椭圆</option>
+          </select></label>
+          <ImageNumber label="羽化强度（%）" value={(image.filters.feather ?? 0) * 100} min={0} max={100}
+            onCommit={value => patch({ filters: { feather: value / 100 } })} />
+        </>}
         <ImageNumber label="不透明度（%）" value={image.opacity * 100} min={0} max={100} onCommit={value => patch({ opacity: value / 100 })} />
         <ImageNumber label="圆角（px）" value={image.cornerRadius} min={0} max={image.width && image.height ? Math.min(image.width, image.height) / 2 : Math.max(200, image.cornerRadius)} onCommit={cornerRadius => patch({ cornerRadius })} />
       </details>

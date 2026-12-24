@@ -16,7 +16,7 @@ import { decimal } from './useGlxInspectorDrafts'
 import './glxBehavior.css'
 
 export interface GlxBehaviorHandle { flush(): Promise<boolean> }
-type OutletOptions = { cameraId?: string; back?: boolean; disabled?: boolean }
+type OutletOptions = { cameraId?: string; stateId?: string; back?: boolean; disabled?: boolean }
 type Props = {
   ref?: Ref<GlxBehaviorHandle>
   onDirtyChange?(dirty: boolean): void
@@ -209,6 +209,7 @@ export function GlxBehaviorEditor({
         {exits.map(id => {
           const edge = outlets?.find(item => item.id === id)
           const cameras = gestures?.cameras?.filter(camera => camera.pageId === edge?.pageId)
+          const states = gestures?.states?.filter(state => state.pageId === edge?.pageId)
           return <div key={id}>
             <label><span title={id}>{id}</span>
               {destination(`出口 ${id} 跳转到`, edge?.back ? '=back' : edge?.pageId ?? '', value => {
@@ -217,6 +218,14 @@ export function GlxBehaviorEditor({
               }, !onOutlet, target?.outlet === id || !target && exits.length === 1, true)}
             </label>
             {edge && <>
+              {edge.pageId && !!states?.length && <label>状态<select aria-label={`出口 ${id} 到达状态`} value={edge.stateId ?? ''}
+                disabled={locked || !onOutlet} onChange={e => {
+                  const stateId = e.currentTarget.value || undefined
+                  void update(() => onOutlet?.(id, edge.pageId!, { stateId, disabled: edge.disabled }))
+                }}>
+                <option value="">按页面设置</option>
+                {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select></label>}
               {edge.pageId && cameras?.length ? <label>镜头<select aria-label={`出口 ${id} 到达镜头`} value={edge.cameraId ?? ''}
                 disabled={locked || !onOutlet} onChange={e => {
                   const cameraId = e.currentTarget.value || undefined
@@ -228,7 +237,7 @@ export function GlxBehaviorEditor({
               <label className="glx-behavior-toggle"><input type="checkbox" checked={!edge.disabled}
                 aria-label={`启用出口 ${id}`} disabled={locked || !onOutlet} onChange={e => {
                   const disabled = !e.currentTarget.checked
-                  void update(() => onOutlet?.(id, edge.pageId ?? '', { back: edge.back, cameraId: edge.cameraId, disabled }))
+                  void update(() => onOutlet?.(id, edge.pageId ?? '', { back: edge.back, cameraId: edge.cameraId, stateId: edge.stateId, disabled }))
                 }}/>启用出口</label>
             </>}
           </div>

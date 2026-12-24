@@ -68,11 +68,12 @@ export function GlxPlacementBehavior({ block, project, pageId, mode, onClose, ge
   const locked = time.busy || !!time.draft.current
   const blocked = locked || missingDrop
   const cameras = project.canvas.cameras.filter(c => c.pageId === action?.pageId)
+  const states = project.canvas.states.filter(s => s.pageId === action?.pageId)
   const target = project.deck.pages.find(p => p.id === action?.pageId)
   const landing = drop(action?.dropBlockId)
   const origin = action?.trigger === 'drop' ? '拖入 ' + (landing?.name ?? landing?.path ?? '未选目标') : labels[action?.trigger ?? 'click']
   const description = [seconds === undefined ? '' : '强调 ' + seconds + ' 秒', action?.back ? '返回来处' : target?.title,
-    cameras.find(c => c.id === action?.cameraId)?.name].filter(Boolean).join(' → ')
+    states.find(s => s.id === action?.stateId)?.name, cameras.find(c => c.id === action?.cameraId)?.name].filter(Boolean).join(' → ')
   useGlxAiFocus(action ? {
     kind: mode === 'animation' ? 'motion' : 'trigger', source: block.name ?? block.path, pageId,
     blockId: block.id, path: block.path, to: action.pageId, cameraId: action.cameraId,
@@ -119,7 +120,8 @@ export function GlxPlacementBehavior({ block, project, pageId, mode, onClose, ge
   }
   function aim(value: string) {
     write({ ...action, ...choice, pageId: value === '=back' ? undefined : value || undefined,
-      back: value === '=back' || undefined, cameraId: value === action?.pageId ? action.cameraId : undefined })
+      back: value === '=back' || undefined, cameraId: value === action?.pageId ? action.cameraId : undefined,
+      stateId: value === action?.pageId ? action.stateId : undefined })
   }
   function pick(kind: 'page' | 'block') {
     stopPick()
@@ -192,8 +194,15 @@ export function GlxPlacementBehavior({ block, project, pageId, mode, onClose, ge
       <button type="button" aria-label="点选目标页" title="在页带点选目标页" aria-pressed={picking === 'page'}
         disabled={blocked} onClick={() => pick('page')}><Crosshair/></button>
     </label>
+    {!!states.length && <label>到达状态
+      <select value={action?.stateId ?? ''} disabled={blocked} onChange={e => write({ ...action,
+        stateId: e.currentTarget.value || undefined, cameraId: undefined })}>
+        <option value="">按页面设置</option>
+        {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+    </label>}
     {!!cameras.length && <label>到达镜头
-      <select value={action?.cameraId ?? ''} disabled={blocked} onChange={e => write({ ...action, cameraId: e.currentTarget.value || undefined })}>
+      <select value={action?.cameraId ?? ''} disabled={blocked} onChange={e => write({ ...action, stateId: undefined, cameraId: e.currentTarget.value || undefined })}>
         <option value="">全页</option>
         {cameras.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>

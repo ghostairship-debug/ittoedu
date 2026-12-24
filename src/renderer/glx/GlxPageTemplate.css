@@ -1,0 +1,19 @@
+.glx-rail-pop.glx-template {
+  width: min(460px,96%); max-height: min(570px,75vh);
+  grid-template-columns: minmax(0,1fr); gap: 10px;
+}
+.glx-template>div label { flex: 1; margin-inline: 8px; }
+.glx-template button.glx-template-add { color: white; background: var(--accent); padding-inline: 12px; }
+.glx-template figure { display: grid; margin: 0; gap: 7px; }
+.glx-template figcaption { color: var(--text-secondary); line-height: 1.55; }
+.glx-rail-pop.glx-template .glx-rail-preview { width: 100%; height: 154px; }
+.glx-template section { display: grid; gap: 7px; overflow: auto; max-height: 230px; }
+.glx-template section>div { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.glx-template section label { gap: 7px; min-width: 0; flex: 1; }
+.glx-template section label>span { flex: 0 0 23%; color: var(--text-secondary); }
+.glx-template textarea {
+  font: inherit; line-height: 1.5; resize: vertical; flex: 1; min-width: 0;
+  padding: 5px; color: var(--text-primary); background: var(--panel-bg);
+  border: 1px solid var(--border); border-radius: 5px;
+}
+.glx-rail-pop.glx-template>input[type=search] { width: 100%; }

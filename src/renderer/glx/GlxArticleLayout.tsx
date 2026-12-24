@@ -1,11 +1,12 @@
+import { TextBoxLayoutPanel } from '../editing/quickbar/TextBoxLayoutPanel'
 import { DismissibleError } from '../ui/DismissibleError'
 import { useMemo, useState } from 'react'
 import { Columns2, ImagePlus, ListTree, PanelsTopLeft } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { QuickBarPopoverButton } from '../editing/quickbar/SelectionQuickBar'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
-import { applyArticleMedia, articleColumns, articleKind, articleLayout, articleParagraphs, articleRef, articleWidth,
-  type ArticleFigure, type ArticleLayout, type ArticleMedia } from './glxArticleLayoutSource'
+import { applyArticleMedia, articleColumns, articleKind, articleLayout, articleParagraphs, articleRef, articleStructure, articleWidth,
+  type ArticleFigure, type ArticleLayout, type ArticleMedia, type ParagraphKind } from './glxArticleLayoutSource'
 import './GlxArticleLayout.css'
 
 interface Props {
@@ -26,7 +27,10 @@ const modes = [
 ] as const
 const kinds = { img: '图片', video: '视频', audio: '音频', iframe: '网页' }
 const widths = [['36rem', '窄幅'], ['48rem', '标准'], ['72rem', '宽幅'], ['none', '铺边']] as const
-const insertModes = { inline: '段后居中', left: '左图右文', right: '右图左文', paper: '锚在纸面', viewport: '锚在视口', sticky: '随滚动粘滞' }
+const insertModes = {
+  inline: '段后居中', wide: '宽幅', full: '通栏', left: '左图右文', right: '右图左文', both: '中央双侧环绕',
+  paragraph: '跟随段落', paper: '锚在纸面', viewport: '锚在视口', sticky: '随滚动粘滞',
+}
 type Apply = (update: () => string) => void
 
 export function GlxArticleLayout(props: Props) {
@@ -41,6 +45,7 @@ function LayoutPanel({ source, from, to, path, project, onSource, onLocate, clos
   const [issue, setIssue] = useState('')
   const [busy, setBusy] = useState(false)
   const [layout] = useState(() => articleLayout(source, from, to))
+  const [kind, setKind] = useState<ParagraphKind>(layout.paragraphKind)
   const files = useMemo(() => [...new Set([...Object.keys(project.files), ...project.manifest.media ?? []])]
     .filter(file => file !== path && (articleKind(file) || /\.vtt$/i.test(file)))
     .map(file => ({ file, value: articleRef(path, file), kind: articleKind(file) })), [project, path])
@@ -54,7 +59,7 @@ function LayoutPanel({ source, from, to, path, project, onSource, onLocate, clos
       close()
     } catch (error) { setBusy(false); setIssue(error instanceof Error ? error.message : String(error)) }
   }
-  return <div className="glx-article-layout">
+  return <div className="glx-article-layout text-box-layout">
     <div className="glx-article-layout-tabs">
       {modes.map(({ key, label, icon: Icon }) => <button type="button" key={key} aria-pressed={key === mode}
         onClick={() => { setIssue(''); setMode(key) }}><Icon size={14} />{label}</button>)}
@@ -71,7 +76,17 @@ function LayoutPanel({ source, from, to, path, project, onSource, onLocate, clos
         <MediaPanel key={selected} layout={layout} files={files} current={layout.figures[selected]} apply={apply} />
       </>}
       {mode === 'width' && <>
-        <ParagraphPanel layout={layout} apply={apply} />
+        <div className="glx-article-layout-row">
+          <label>段落类型<select value={kind} onChange={e => setKind(e.target.value as ParagraphKind)}>
+            <option value="p">普通段落</option>
+            {[1, 2, 3, 4, 5, 6].map(i => <option key={i} value={'h' + i}>标题 {i}</option>)}
+            <option value="blockquote">引用</option>
+            <option value="ul">无序列表</option><option value="ol">有序列表</option>
+            <option value="table">表格（每段一行）</option>
+          </select></label>
+          <button type="button" onClick={() => apply(() => articleStructure(layout, kind))}>转换选段</button>
+        </div>
+        <TextBoxLayoutPanel writingMode={layout.writingMode} onApply={patch => apply(() => articleParagraphs(layout, patch))} />
         <strong>{layout.columns ? '当前栏组' : '选段分栏'}</strong>
         <div className="glx-article-layout-row">{([1, 2, 3] as const).map(n =>
           <button key={n} type="button" onClick={() => apply(() => articleColumns(layout, n))}>{['单栏', '双栏', '三栏'][n - 1]}</button>)}</div>
@@ -92,38 +107,6 @@ function LayoutPanel({ source, from, to, path, project, onSource, onLocate, clos
   </div>
 }
 
-function ParagraphPanel({ layout, apply }: { layout: ArticleLayout; apply: Apply }) {
-  const [align, setAlign] = useState(''), [line, setLine] = useState('')
-  const [background, setBackground] = useState(''), [overflow, setOverflow] = useState('')
-  return <>
-    <div className="glx-article-layout-row">
-      <label>行距<select aria-label="段落行距" value={line} onChange={e => setLine(e.target.value)}>
-        <option value="">保持原值</option>{[1, 1.25, 1.5, 1.75, 2].map(v => <option key={v} value={v}>{v} 倍</option>)}
-      </select></label>
-      <label>对齐<select aria-label="段落对齐" value={align} onChange={e => setAlign(e.target.value)}>
-        <option value="">保持原值</option><option value="left">左对齐</option><option value="center">居中</option>
-        <option value="right">右对齐</option><option value="justify">两端对齐</option>
-      </select></label>
-    </div>
-    <div className="glx-article-layout-row">
-      <label>底色<select aria-label="段落底色" value={background} onChange={e => setBackground(e.target.value)}>
-        <option value="">保持原值</option><option value="transparent">无底色</option>
-        <option value="#fff4c2">浅黄</option><option value="#dff6e8">浅绿</option><option value="#e2efff">浅蓝</option>
-      </select></label>
-      <label>超出文本框<select aria-label="段落溢出" value={overflow} onChange={e => setOverflow(e.target.value)}>
-        <option value="">保持原值</option><option value="grow">随内容增高</option>
-        <option value="auto">保留框高并滚动</option><option value="hidden">保留框高并裁切</option>
-      </select></label>
-    </div>
-    <button type="button" className="secondary-button" disabled={!align && !line && !background && !overflow}
-      onClick={() => apply(() => articleParagraphs(layout, {
-        ...(align && { 'text-align': align }), ...(line && { 'line-height': line }), ...(background && { 'background-color': background }),
-        ...(overflow === 'grow' ? { height: 'auto', 'max-height': 'none', overflow: 'visible', 'overflow-wrap': 'anywhere' }
-          : overflow && { overflow }),
-      }))}>应用到选中段落</button>
-  </>
-}
-
 function MediaPanel({ layout, current, files, apply }: {
   layout: ArticleLayout; current?: ArticleFigure; apply: Apply
   files: { file: string; value: string; kind?: ArticleMedia['kind'] }[]
@@ -135,24 +118,36 @@ function MediaPanel({ layout, current, files, apply }: {
     caption: '', alt: '', track: '', x: 10, y: 10, behind: false,
   })
   const patch = (values: Partial<ArticleMedia>) => set(prev => ({ ...prev, ...values }))
-  const anchored = data.placement === 'paper' || data.placement === 'viewport'
+  const [move, setMove] = useState(false)
+  const anchored = data.placement === 'paragraph' || data.placement === 'paper' || data.placement === 'viewport'
+  const span = data.placement === 'wide' || data.placement === 'full'
+  const follows = data.placement === 'both' || data.placement === 'paragraph'
+  const elsewhere = follows && current?.anchor && (layout.from < current.anchor.content.from || layout.to > current.anchor.content.to)
   if (!choices.length && !current) return <small>先用「插入原件」加入图片、视频、音频或互动网页。</small>
   return <>
     <label>原件<select aria-label="原件" value={data.src} onChange={event => {
       const src = event.target.value
       const kind = choices.find(item => item.value === src)?.kind ?? data.kind
-      patch({ src, kind, ...(kind !== data.kind && { track: '', alt: '' }) })
+      patch({ src, kind, ...(kind !== data.kind && { track: '', alt: '', title: '' }) })
     }}>
       {current && !choices.some(item => item.value === current.data.src) && <option value={current.data.src}>保留当前原件</option>}
       {choices.map(({ file, value, kind }) => <option key={file} value={value}>{kinds[kind!]} · {file}</option>)}
     </select></label>
     <div className="glx-article-layout-row">
-      <label>摆放<select aria-label="摆放" value={data.placement} onChange={e => patch({ placement: e.target.value as ArticleMedia['placement'] })}>
+      <label>摆放<select aria-label="摆放" value={data.placement} onChange={e => {
+        const placement = e.target.value as ArticleMedia['placement']
+        patch({ placement, ...(placement === 'both' && data.width > 50 ? { width: 35 } : {}) })
+      }}>
         {Object.entries(insertModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <label>宽度 {data.width}%<input aria-label="媒体宽度" type="range" min={10} max={100} value={data.width}
-        onChange={e => patch({ width: Number(e.target.value), x: Math.min(data.x, 100 - Number(e.target.value)) })} /></label>
+      {span ? <small>仅调整此处媒体，正文宽度不变。</small> :
+        <label>宽度 {data.width}%<input aria-label="媒体宽度" type="range" min={10} max={100} value={data.width}
+          onChange={e => patch({ width: Number(e.target.value), x: Math.min(data.x, 100 - Number(e.target.value)) })} /></label>}
     </div>
+    {data.placement === 'both' && <small>选段中的文字从两侧绕过，空间不足时媒体单独占一行。</small>}
+    {elsewhere && <label className="glx-article-reattach">
+      <input type="checkbox" checked={move} onChange={e => setMove(e.target.checked)} />改为跟随当前选段
+    </label>}
     {anchored && <>
       <button type="button" className="glx-article-layout-point" aria-label="选择落点" title="点击或拖动调整位置"
         onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); position(e) }}
@@ -164,17 +159,21 @@ function MediaPanel({ layout, current, files, apply }: {
           <option value="front">在正文前</option><option value="back">在正文后</option>
         </select></div>
     </>}
-    <label>题注<input value={data.caption} disabled={current?.richCaption}
-      placeholder={current?.richCaption ? '富文本题注请在原文修改' : '显示在媒体下方'} onChange={e => patch({ caption: e.target.value })} /></label>
-    <label>{data.kind === 'img' ? '替代文字' : '媒体标题'}<input value={data.alt} placeholder="描述内容或用途"
+    {data.captionParts ? data.captionParts.map((value, i, parts) =>
+      <label key={i}>题注第 {i + 1} 段<input value={value}
+        onChange={e => patch({ captionParts: parts.map((part, j) => i === j ? e.target.value : part) })} /></label>)
+      : <label>题注<input value={data.caption} placeholder="显示在媒体下方" onChange={e => patch({ caption: e.target.value })} /></label>}
+    <label>{data.kind === 'iframe' ? '媒体标题' : '替代文字'}<input value={data.alt} placeholder="描述内容或用途"
       onChange={e => patch({ alt: e.target.value })} /></label>
+    {(data.kind === 'video' || data.kind === 'audio') && <label>媒体标题<input value={data.title ?? ''}
+      onChange={e => patch({ title: e.target.value })} /></label>}
     {(data.kind === 'video' || data.kind === 'audio') && <label>字幕<select aria-label="字幕" value={data.track}
       disabled={(current?.tracks.length ?? 0) > 1} onChange={e => patch({ track: e.target.value })}>
       <option value="">{tracks.length ? '无字幕' : '可加入 .vtt 字幕原件'}</option>
       {current?.data.track && !tracks.some(t => t.value === current.data.track) && <option value={current.data.track}>保留现有字幕</option>}
       {tracks.map(({ file, value }) => <option key={file} value={value}>{file}</option>)}
     </select></label>}
-    <button type="button" className="primary-button" onClick={() => apply(() => applyArticleMedia(layout, data, current))}>
+    <button type="button" className="primary-button" onClick={() => apply(() => applyArticleMedia(layout, data, current, !!elsewhere && move))}>
       {current ? '应用调整' : '插入' + kinds[data.kind]}</button>
   </>
 

@@ -1,20 +1,139 @@
 {
   "$defs": {
     "__schema0": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "__schema1": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "value": {
+          "$ref": "#/$defs/__schema3"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "__schema10": {
+      "enum": [
+        "==",
+        "!=",
+        ">",
+        ">=",
+        "<",
+        "<=",
+        "exists"
+      ],
+      "type": "string"
+    },
+    "__schema11": {
+      "items": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "__schema12": {
+      "type": "boolean"
+    },
+    "__schema13": {
+      "enum": [
+        "all",
+        "any"
+      ],
+      "type": "string"
+    },
+    "__schema14": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "__schema15": {
+      "additionalProperties": false,
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/__schema15"
+          },
+          "type": "array"
+        },
+        "pageIds": {
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pageIds"
+      ],
+      "type": "object"
+    },
+    "__schema2": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "__schema3": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "__schema4": {
       "additionalProperties": false,
       "properties": {
         "background": {
-          "$ref": "#/$defs/__schema4"
+          "$ref": "#/$defs/__schema7"
         },
         "chapter": {
-          "$ref": "#/$defs/__schema1"
+          "$ref": "#/$defs/__schema0"
         },
         "chapterPath": {
           "items": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema0"
           },
           "minItems": 1,
           "type": "array"
+        },
+        "demo": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": [
+                "states",
+                "program"
+              ],
+              "type": "string"
+            },
+            "seconds": {
+              "maximum": 3600,
+              "minimum": 0.5,
+              "type": "number"
+            }
+          },
+          "required": [
+            "mode",
+            "seconds"
+          ],
+          "type": "object"
         },
         "flowPosition": {
           "additionalProperties": false,
@@ -33,13 +152,13 @@
           "type": "object"
         },
         "height": {
-          "$ref": "#/$defs/__schema3"
+          "$ref": "#/$defs/__schema6"
         },
         "id": {
-          "$ref": "#/$defs/__schema1"
+          "$ref": "#/$defs/__schema0"
         },
         "nextPageId": {
-          "$ref": "#/$defs/__schema1"
+          "$ref": "#/$defs/__schema0"
         },
         "outlets": {
           "items": {
@@ -49,16 +168,19 @@
                 "type": "boolean"
               },
               "cameraId": {
-                "$ref": "#/$defs/__schema1"
+                "$ref": "#/$defs/__schema0"
               },
               "disabled": {
                 "type": "boolean"
               },
               "id": {
-                "$ref": "#/$defs/__schema1"
+                "$ref": "#/$defs/__schema0"
               },
               "pageId": {
-                "$ref": "#/$defs/__schema1"
+                "$ref": "#/$defs/__schema0"
+              },
+              "stateId": {
+                "$ref": "#/$defs/__schema0"
               }
             },
             "required": [
@@ -69,7 +191,68 @@
           "type": "array"
         },
         "path": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema5"
+        },
+        "requires": {
+          "additionalProperties": false,
+          "properties": {
+            "additional": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "deny": {
+                    "$ref": "#/$defs/__schema12"
+                  },
+                  "from": {
+                    "$ref": "#/$defs/__schema11"
+                  },
+                  "match": {
+                    "$ref": "#/$defs/__schema13"
+                  },
+                  "message": {
+                    "$ref": "#/$defs/__schema14"
+                  },
+                  "states": {
+                    "$ref": "#/$defs/__schema8"
+                  },
+                  "variables": {
+                    "$ref": "#/$defs/__schema9"
+                  }
+                },
+                "required": [
+                  "states",
+                  "match",
+                  "message"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "deny": {
+              "$ref": "#/$defs/__schema12"
+            },
+            "from": {
+              "$ref": "#/$defs/__schema11"
+            },
+            "match": {
+              "$ref": "#/$defs/__schema13"
+            },
+            "message": {
+              "$ref": "#/$defs/__schema14"
+            },
+            "states": {
+              "$ref": "#/$defs/__schema8"
+            },
+            "variables": {
+              "$ref": "#/$defs/__schema9"
+            }
+          },
+          "required": [
+            "states",
+            "match",
+            "message"
+          ],
+          "type": "object"
         },
         "thumbnail": {
           "oneOf": [
@@ -77,7 +260,7 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "kind": {
                   "const": "state",
@@ -94,7 +277,7 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "kind": {
                   "const": "step",
@@ -111,7 +294,7 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "kind": {
                   "const": "element",
@@ -138,17 +321,17 @@
                   "type": "string"
                 },
                 "host": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "id": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "kind": {
                   "const": "record",
                   "type": "string"
                 },
                 "tag": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema0"
                 },
                 "textIndex": {
                   "maximum": 9007199254740991,
@@ -168,15 +351,34 @@
           ]
         },
         "title": {
-          "$ref": "#/$defs/__schema1"
+          "$ref": "#/$defs/__schema0"
         },
         "transition": {
           "additionalProperties": false,
           "properties": {
+            "easing": {
+              "enum": [
+                "linear",
+                "ease",
+                "ease-in",
+                "ease-out",
+                "ease-in-out"
+              ],
+              "type": "string"
+            },
             "effect": {
               "enum": [
                 "fade",
                 "slide"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "enum": [
+                "left",
+                "right",
+                "top",
+                "bottom"
               ],
               "type": "string"
             },
@@ -191,8 +393,41 @@
           ],
           "type": "object"
         },
+        "view": {
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "index": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "program",
+                "menu",
+                "tab",
+                "slide",
+                "reveal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "group",
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
         "width": {
-          "$ref": "#/$defs/__schema3"
+          "$ref": "#/$defs/__schema6"
         }
       },
       "required": [
@@ -204,18 +439,14 @@
       ],
       "type": "object"
     },
-    "__schema1": {
-      "minLength": 1,
+    "__schema5": {
       "type": "string"
     },
-    "__schema2": {
-      "type": "string"
-    },
-    "__schema3": {
+    "__schema6": {
       "exclusiveMinimum": 0,
       "type": "number"
     },
-    "__schema4": {
+    "__schema7": {
       "additionalProperties": false,
       "properties": {
         "color": {
@@ -223,44 +454,68 @@
           "type": "string"
         },
         "image": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema5"
         }
       },
       "type": "object"
     },
-    "__schema5": {
-      "additionalProperties": false,
-      "properties": {
-        "chapter": {
-          "$ref": "#/$defs/__schema1"
-        },
-        "children": {
-          "items": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "type": "array"
-        },
-        "pageIds": {
-          "items": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "type": "array"
-        }
+    "__schema8": {
+      "items": {
+        "$ref": "#/$defs/__schema0"
       },
-      "required": [
-        "pageIds"
-      ],
-      "type": "object"
+      "type": "array"
+    },
+    "__schema9": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "op": {
+            "$ref": "#/$defs/__schema10"
+          },
+          "value": {
+            "$ref": "#/$defs/__schema3"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "op"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
     "background": {
-      "$ref": "#/$defs/__schema4"
+      "$ref": "#/$defs/__schema7"
     },
     "entryPageId": {
-      "$ref": "#/$defs/__schema1"
+      "$ref": "#/$defs/__schema0"
+    },
+    "mix": {
+      "additionalProperties": false,
+      "properties": {
+        "duck": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "volume": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
     },
     "navigation": {
       "enum": [
@@ -271,9 +526,60 @@
     },
     "pages": {
       "items": {
-        "$ref": "#/$defs/__schema0"
+        "$ref": "#/$defs/__schema4"
       },
       "minItems": 1,
+      "type": "array"
+    },
+    "palette": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "type": "array"
+        },
+        "font": {
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "color",
+        "font"
+      ],
+      "type": "object"
+    },
+    "sections": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "depth": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "pageIds": {
+            "items": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "depth",
+          "pageIds",
+          "background"
+        ],
+        "type": "object"
+      },
       "type": "array"
     },
     "showControls": {
@@ -282,9 +588,67 @@
     "showToc": {
       "type": "boolean"
     },
+    "teacher": {
+      "additionalProperties": false,
+      "properties": {
+        "buttons": {
+          "items": {
+            "enum": [
+              "previous",
+              "next",
+              "home",
+              "jump",
+              "back",
+              "replay",
+              "skip"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "collapsed": {
+          "type": "boolean"
+        },
+        "corner": {
+          "enum": [
+            "left",
+            "right",
+            "top"
+          ],
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "type": "array"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark",
+            "blue"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "buttons",
+        "corner",
+        "theme",
+        "collapsed"
+      ],
+      "type": "object"
+    },
     "toc": {
       "items": {
-        "$ref": "#/$defs/__schema5"
+        "$ref": "#/$defs/__schema15"
+      },
+      "type": "array"
+    },
+    "variables": {
+      "items": {
+        "$ref": "#/$defs/__schema1"
       },
       "type": "array"
     }

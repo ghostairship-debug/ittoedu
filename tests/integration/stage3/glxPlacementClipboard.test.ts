@@ -9,8 +9,12 @@ const host = `
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useGlxClipboard, finishGlxCut } from './src/renderer/glx/useGlxClipboard'
+import { projectDataToGlxModel } from './src/core/v2/glxDocumentModel'
 
-window.desktopAPI = { glx: window.commit }
+window.desktopAPI = { glx: async input => {
+  const result = await window.commit(input)
+  return { ...result, model: projectDataToGlxModel(result.project, { kind: 'text', resources: { glx: { media: {} } } }) }
+} }
 function Editor() {
   const root = useRef(null)
   const [snapshot,receive] = useState(window.initial)
@@ -57,7 +61,7 @@ it('剪贴板只接管画布。组合跨页重指，拆开落点时保留原件�
     bindings: { links: [] }, files: { 'a.html': 'A', 'b.html': 'B', 'badge.svg': '<svg/>' },
   })
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
-    bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+    bundle: true, write: false, jsx: 'automatic', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' } })
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
@@ -112,12 +116,21 @@ it('剪贴板只接管画布。组合跨页重指，拆开落点时保留原件�
     expect(after.canvas.blocks.slice(0, 2).map(b => b.pageId)).toEqual(['b', 'b'])
     expect(after.canvas.cameras[0].viewport).toEqual({ x: 30, y: 20, w: 50, h: 40 })
     await key('v')
+    await ready(4)
+    const repeated = session.snapshot()
+    const pasted = repeated.canvas.blocks.slice(after.canvas.blocks.length)
+    expect(pasted).toHaveLength(2)
+    expect(pasted[0]).toMatchObject({ pageId: 'b', anchorId: pasted[1].id, onClick: { dropBlockId: pasted[1].id } })
+    expect(pasted[0].frame.x).toBe(after.canvas.blocks[0].frame.x + 24)
+    expect(repeated.canvas.states[0].visibleBlockIds).toEqual([...after.canvas.states[0].visibleBlockIds!, ...pasted.map(b => b.id)])
+    expect(repeated.canvas.blocks.slice(0, after.canvas.blocks.length)).toEqual(after.canvas.blocks)
+    await click('全组')
     await key('x')
     await click('另稿')
     await key('v')
     await page.locator('output').waitFor()
     expect(JSON.parse(await page.locator('output').innerText())).toMatchObject({
-      documentId: 'local', epoch: 'one', baseRevision: 3, pageId: 'b', blockIds: ['badge', 'box'], cut: true,
+      documentId: 'local', epoch: 'one', baseRevision: 4, pageId: 'b', blockIds: ['badge', 'box'], cut: true,
     })
     const input = page.locator('input')
     await input.selectText()
@@ -126,12 +139,14 @@ it('剪贴板只接管画布。组合跨页重指，拆开落点时保留原件�
     await input.press('Control+v')
     expect(await input.inputValue()).toBe('plain')
     await click('已接收')
-    expect(session.revision).toBe(3)
+    expect(session.revision).toBe(4)
     await click('移走')
-    await ready(4)
+    await ready(5)
     expect(session.snapshot().canvas.blocks.some(b => b.id === 'badge')).toBe(false)
     expect(session.undo()).toBe(true)
-    expect(session.snapshot().canvas.blocks).toEqual(after.canvas.blocks)
+    expect(session.snapshot().canvas).toEqual(repeated.canvas)
+    expect(session.undo()).toBe(true)
+    expect(session.snapshot().canvas).toEqual(after.canvas)
     expect(session.undo()).toBe(true)
     expect(session.snapshot().canvas.blocks[0].pageId).toBe('a')
   } finally { await browser.close() }

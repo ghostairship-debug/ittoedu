@@ -70,7 +70,7 @@ export function useGlxSharedSource(project?: ProjectData) {
   const { ask, prompt } = useGlxSharedEdit(project?.manifest.projectId ?? '', 0)
   async function choose(placement: GlxSourcePlacement, path: string): Promise<GlxSourceEdit> {
     if (!project) throw new Error('工程已关闭。')
-    const uses = sourceUsages(project, path)
+    const uses = sourceUsages(project, path, placement.pageId)
     if (uses.length < 2) return { ...placement, scope: 'all' }
     const scope = await ask({
       key: JSON.stringify([placement.pageId, placement.blockId, placement.path, path]),

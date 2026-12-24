@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { legacyHtml } from '../helpers/legacyHtml'
+import { expectMountedParagraphImage } from '../helpers/htmlParagraphLayout'
 import { afterEach, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -112,7 +113,7 @@ it('preserves a standalone business script with the same id and keeps damaged au
   expect(patchHtmlAuthoringRecords(source, {})).toBe(source)
   const centered = source + '<p><img style="--flow-bilateral:1"></p>'
   const placed = updateHtmlParagraphLayout(centered)
-  expect(placed).toContain('layout.mount(img)')
+  expectMountedParagraphImage(placed)
   expect(analyzeHtmlAuthoringRecords(placed).source).toBe(centered)
   expect(inspectHtmlSource(placed).data[0]?.value).toEqual({ price: 3 })
   expect(refreshHtmlAuthoringConsumer(placed)).toBe(placed)

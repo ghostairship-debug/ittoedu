@@ -5,6 +5,7 @@ import { basename, extname, join } from 'node:path'
 import { Zip, ZipDeflate, ZipPassThrough, unzipSync } from 'fflate'
 import { assertSourcePath, sourceIndex } from '../../../core/v2/projectPaths'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { checkoutDependencies } from './glxExternalDependencies'
 import { projectDocumentSchemas } from '../../../core/v2/guolingProject'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
@@ -12,6 +13,7 @@ import type { GlxExternalCommand, GlxExternalResult } from '../../../shared/work
 import type { DocumentHostService } from '../DocumentHostService'
 import { compareExternal, decodeExternalFile } from './GlxExternal'
 import { externalSessions, installExternalSession, type ExternalState } from './glxExternalSession'
+import { persistExternal, retainedMedia } from './glxExternalHistory'
 import { originals, originalBytes, type Originals } from './glxExternalMerge'
 
 async function* projectArchive(owner: DocumentSession, files: Originals, media: Record<string, MediaBlobRef>) {
@@ -33,7 +35,8 @@ async function* projectArchive(owner: DocumentSession, files: Originals, media: 
     const { streamGlxMedia } = await import('../media/glxMedia.js')
     const item = new ZipPassThrough(path)
     zip.add(item)
-    for await (const chunk of streamGlxMedia(owner, ref)) {
+    const chunksOfMedia = owner.glx?.mediaSource(ref) ? streamGlxMedia(owner, ref) : retainedMedia(owner, ref)
+    for await (const chunk of chunksOfMedia) {
       item.push(chunk, false)
       yield* chunks.splice(0)
     }
@@ -107,24 +110,37 @@ function readVersion(owner: DocumentSession, snapshot: DocumentSnapshot, version
 export async function externalFiles(window: BrowserWindow, host: DocumentHostService, owner: DocumentSession,
   snapshot: DocumentSnapshot, command: GlxExternalCommand, state?: ExternalState): Promise<Partial<GlxExternalResult>> {
   const live = modelToProjectData(snapshot.model)
-  const sourcePath = state ? state.info.sourcePath : ('sourcePath' in command ? command.sourcePath : undefined)
+  const bundleEntry = command.action === 'checkout' && command.dependencies ? command.sourcePath : state?.info.bundleEntry
+  if (bundleEntry) assertSourcePath(bundleEntry)
+  const sourcePath = state ? state.info.sourcePath : (!bundleEntry && 'sourcePath' in command ? command.sourcePath : undefined)
   if (sourcePath) assertSourcePath(sourcePath)
-  const version = 'version' in command ? command.version ?? 'current' : state?.info.version ?? 'saved'
+  const version = command.action === 'checkout' ? command.version ?? 'current'
+    : command.action === 'link' ? command.version ?? 'saved' : state?.info.version ?? 'saved'
   if (command.action === 'baseline' || command.action === 'checkout') {
     const model = command.action === 'checkout' ? readVersion(owner, snapshot, version) : undefined
-    const files = model ? originals(modelToProjectData(model), sourcePath) : state?.initial
+    const project = model && (model === snapshot.model ? live : modelToProjectData(model))
+    if (bundleEntry && project && !Object.hasOwn(project.files, bundleEntry)) throw new Error('所选版本不含这份原件。')
+    const scope = project && bundleEntry && command.action === 'checkout'
+      ? checkoutDependencies(project, bundleEntry, command.additionalFiles) : undefined
+    const files = !project ? state?.initial : scope ? Object.fromEntries(Object.entries(project.files).filter(([path]) => scope.has(path)))
+      : originals(project, sourcePath)
     if (!files || sourcePath && !Object.hasOwn(files, sourcePath)) throw new Error('没有这份原件的可用基稿。')
     const { dialog } = await import('electron')
     const choice = await dialog.showSaveDialog(window, {
-      title: sourcePath ? '取出原件' : '取出可维护工程',
-      defaultPath: sourcePath ? basename(sourcePath) : live.manifest.title + '-工程.zip',
+      title: sourcePath ? '取出原件' : bundleEntry ? '取出原件与依赖' : '取出可维护工程',
+      defaultPath: sourcePath ? basename(sourcePath) : bundleEntry ? basename(bundleEntry) + '-原件.zip' : live.manifest.title + '-工程.zip',
       filters: [{ name: sourcePath ? '原件' : '工程 ZIP', extensions: [sourcePath ? extname(sourcePath).slice(1) || '*' : 'zip'] }],
     })
     if (choice.canceled || !choice.filePath) return { cancelled: true }
-    const media = sourcePath ? undefined : model?.resources.glx?.media ?? state?.media
+    const allMedia = model?.resources.glx?.media ?? state?.media
+    const media = sourcePath ? undefined : scope ? Object.fromEntries(Object.entries(allMedia ?? {}).filter(([path]) => scope.has(path))) : allMedia
     await writeExternalFiles(owner, files, choice.filePath, sourcePath, media)
-    if (command.action === 'checkout') installExternalSession(owner, { version, origin: choice.filePath, sourcePath,
-      revision: version === 'current' || !snapshot.dirty ? snapshot.revision : undefined, linked: false }, files, media)
+    if (command.action === 'checkout') {
+      const checkout = installExternalSession(owner, { version, origin: choice.filePath, sourcePath, bundleEntry,
+        revision: version === 'current' || !snapshot.dirty ? snapshot.revision : undefined, linked: false }, files, media)
+      const warning = await persistExternal(owner, checkout)
+      if (warning) return { path: choice.filePath, message: '已取出。' + warning }
+    }
     return { path: choice.filePath, message: '已取出，工程内的原件仍可继续编辑。' }
   }
   if (sourcePath && (command.action === 'link' || command.action === 'retarget') && !Object.hasOwn(live.files, sourcePath))
@@ -136,14 +152,17 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
     const other = host.registry.get(command.upstream.documentId)
     if (other === owner || !other.glx || other.readIdentity().epoch !== command.upstream.epoch) throw new Error('请选择仍打开的其他工程。')
     const project = modelToProjectData(other.read().model)
-    upstream = { ...command.upstream, projectId: project.manifest.projectId }
+    const { binding } = other.readIdentity()
+    upstream = { ...command.upstream, projectId: project.manifest.projectId, filename: binding.kind === 'file' ? binding.path : undefined }
     filename = project.manifest.title + ' / ' + upstream.sourcePath
   }
   if (command.action === 'retarget' || command.action === 'review') upstream = undefined
   if (upstream && sourcePath) {
-    const other = host.registry.get(upstream.documentId)
+    const other = upstream.filename ? host.registry.findOpenFile(upstream.filename)
+      : host.registry.has(upstream.documentId) ? host.registry.get(upstream.documentId) : undefined
+    if (!other?.glx || other === owner) throw new Error('请先打开原来的来源工程，当前稿已保留。')
     const current = await other.drain()
-    if (current.epoch !== upstream.epoch) throw new Error('来源工程已重新打开，请核对工作簿后重连。')
+    if (!upstream.filename && current.epoch !== upstream.epoch) throw new Error('来源工程已重新打开，请核对工作簿后重连。')
     const project = modelToProjectData(readVersion(other, current, command.action === 'link' ? version : 'saved'))
     if (project.manifest.projectId !== upstream.projectId || !Object.hasOwn(project.files, upstream.sourcePath)
       || extname(sourcePath).toLowerCase() !== extname(upstream.sourcePath).toLowerCase()) throw new Error('所选上游原件已变化或格式不同。')
@@ -159,13 +178,13 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
       filename = choice.filePaths[0]
     }
     if (!filename) throw new Error('请选择回件。')
-    const result = await readExternalFiles(filename, sourcePath, directory, snapshot.model.resources.glx?.media)
+    const result = await readExternalFiles(filename, sourcePath, directory, { ...state?.media, ...snapshot.model.resources.glx?.media })
     incoming = result.incoming
     warnings = result.warnings
   }
   const replaced = command.action === 'retarget' ? state : undefined
   if (state && command.action === 'review' && (state.pending || state.info.linked))
-    state = installExternalSession(owner, { sourcePath, linked: false, origin: filename!, version }, state.initial, state.media)
+    state = installExternalSession(owner, { sourcePath, bundleEntry, linked: false, origin: filename!, version }, state.initial, state.media)
   if (!state || replaced) {
     const linked = command.action === 'link' || command.action === 'retarget'
     state = installExternalSession(owner, { sourcePath, linked, origin: filename!, version }, undefined, undefined, upstream)
@@ -174,9 +193,11 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
   const review = compareExternal(state, snapshot, incoming)
   if (replaced) {
     replaced.stop?.()
+    await persistExternal(owner, replaced, true)
     if (replaced.pending) replaced.info.linked = false
     else externalSessions(owner).delete(replaced.info.sessionId)
+    if (replaced.pending) await persistExternal(owner, replaced)
   }
-  if (!review.items.length && !state.base && state.info.linked) state.base = state.initial = incoming
+  await persistExternal(owner, state)
   return { review, message: [state.info.message, ...warnings].join('。') }
 }

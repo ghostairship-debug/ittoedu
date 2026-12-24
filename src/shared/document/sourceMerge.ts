@@ -158,7 +158,7 @@ export function sequenceSourceEdits<T>(baseCharacters: readonly T[], nextCharact
     .map(edit => ({ from: edit.from, to: edit.to, text: nextCharacters.slice(edit.nextFrom, edit.nextTo) }))
 }
 
-function splitsSurrogate(source: string, offset: number) {
+export function splitsSurrogate(source: string, offset: number) {
   return offset > 0 && source.charCodeAt(offset - 1) >= 0xD800 && source.charCodeAt(offset - 1) <= 0xDBFF
     && source.charCodeAt(offset) >= 0xDC00 && source.charCodeAt(offset) <= 0xDFFF
 }
@@ -167,9 +167,17 @@ function splitsSurrogate(source: string, offset: number) {
 export function documentSourceReplacement(base: string, next: string): SourceEdit | undefined {
   if (base === next) return
   let from = 0, to = base.length, finish = next.length
-  while (from < to && from < finish && base[from] === next[from]) from++
+  // Let the engine compare long stretches of unchanged source (including
+  // embedded media). Only walk individual code units at the two boundaries.
+  const block = 32768
+  while (from + block <= Math.min(to, finish) && base.slice(from, from + block) === next.slice(from, from + block)) from += block
+  while (from < to && from < finish && base.charCodeAt(from) === next.charCodeAt(from)) from++
   if (splitsSurrogate(base, from) || splitsSurrogate(next, from)) from--
-  while (to > from && finish > from && base[to - 1] === next[finish - 1]) { to--; finish-- }
+  while (Math.min(to, finish) - from >= block && base.slice(to - block, to) === next.slice(finish - block, finish)) {
+    to -= block
+    finish -= block
+  }
+  while (to > from && finish > from && base.charCodeAt(to - 1) === next.charCodeAt(finish - 1)) { to--; finish-- }
   if (splitsSurrogate(base, to) || splitsSurrogate(next, finish)) { to++; finish++ }
   return { from, to, text: next.slice(from, finish) }
 }

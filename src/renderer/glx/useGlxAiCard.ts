@@ -7,7 +7,8 @@ import { captureSelection, workbenchSelection } from '../workbench/SelectionCont
 import { glxFieldReference } from '../workbench/regions/glxRegionTargets'
 import { elementCardKey, elementCards } from '../workbench/elementCards/elementCardController'
 import type { GlxInlineHit } from './glxInlineTarget'
-import { surfaceLocalPoint } from './glxSurfaceGeometry'
+import { surfaceLocalPoint, surfacePointProjection } from './glxSurfaceGeometry'
+import './glxPinnedReference.css'
 
 interface Options {
   documentId: string
@@ -56,19 +57,74 @@ function hitCaption(picked: GlxInlineHit, project?: ProjectData) {
   return address.length < 480 ? caption.slice(0, 511 - address.length) + '\n' + address : caption.slice(0, 512)
 }
 
+// Keep display geometry local to this workspace. Only the actual click and
+// its bounded description are part of the existing reference protocol.
+type Point = { surfaceId: string; stateId?: string | null; revision: number; x: number; y: number; rendered?: string }
+const pointKey = (p: Point) => JSON.stringify([p.surfaceId, p.stateId, p.revision, p.x, p.y, p.rendered])
+const boxes = new WeakMap<HTMLElement, Map<string, { x: number; y: number; w: number; h: number; blockId?: string }>>()
+function activeState(root: HTMLElement | null, surfaceId: string, project?: ProjectData) {
+  return root?.dataset.stateId || project?.canvas.states.find(s => s.pageId === surfaceId && s.initial)?.id || null
+}
+
 /** The outline has already been scaled and rotated by its placement. Measure
  * its center in page coordinates and keep the caption on that revision only. */
 export function glxInlinePoint(root: HTMLElement | null, picked: GlxInlineHit, project?: ProjectData) {
   const page = pageIn(root)
-  const outline = page && [...page.querySelectorAll<HTMLElement>('.glx-inline-outline')].find(node =>
+  const outline = page && [...page.querySelectorAll<HTMLElement>('.glx-inline-outline:not(.glx-inline-hover)')].find(node =>
     visible(node) && node.closest<HTMLElement>('.glx-surface-block')?.dataset.blockId === picked.blockId)
   if (!page?.dataset.pageId || !outline) return
   const box = outline.getBoundingClientRect()
   const spot = picked.spot ?? { x: .5, y: .5 }
   const local = surfaceLocalPoint(page, { clientX: box.left + box.width * spot.x, clientY: box.top + box.height * spot.y })
-  return { surfaceId: page.dataset.pageId, revision: picked.revision,
+  const point = { surfaceId: page.dataset.pageId, revision: picked.revision, stateId: activeState(root, page.dataset.pageId, project),
     x: Math.round(local.x * page.offsetWidth), y: Math.round(local.y * page.offsetHeight),
     rendered: hitCaption(picked, project) }
+  if (root) {
+    const map = boxes.get(root) ?? new Map()
+    const projectPoint = surfacePointProjection(page)
+    const center = projectPoint({ clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 })
+    const zoom = Number(page.closest<HTMLElement>('.glx-surface-world')?.dataset.zoom || 1)
+    const w = box.width / zoom, h = box.height / zoom
+    const key = pointKey(point)
+    map.delete(key)
+    map.set(key, { x: center.x * page.offsetWidth - w / 2, y: center.y * page.offsetHeight - h / 2, w, h, blockId: picked.blockId })
+    if (map.size > 32) map.delete(map.keys().next().value)
+    boxes.set(root, map)
+  }
+  return point
+}
+
+function showPins(root: HTMLElement, snapshot: DocumentSnapshot, project?: ProjectData) {
+  const pin = workbenchSelection.getPinned(snapshot.documentId)
+  if (!pin || pin.epoch !== snapshot.epoch || pin.revision !== snapshot.revision) return
+  const page = pageIn(root), id = page?.dataset.pageId
+  if (!page || !id) return
+  const stateId = activeState(root, id, project)
+  const blocks = new Set<string>()
+  const markers: HTMLElement[] = []
+  for (const point of pin.pinnedPoints ?? []) {
+    if (point.surfaceId !== id || point.stateId !== stateId || point.epoch !== snapshot.epoch || point.revision !== snapshot.revision) continue
+    const box = boxes.get(root)?.get(pointKey(point))
+    const marker = document.createElement('div')
+    marker.className = 'glx-reference-pin'
+    marker.setAttribute('aria-hidden', 'true')
+    const { x, y, w, h } = box ?? { x: point.x - 7, y: point.y - 7, w: 14, h: 14 }
+    Object.assign(marker.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
+    if (box?.blockId) blocks.add(box.blockId)
+    page.append(marker)
+    markers.push(marker)
+  }
+  const framed: HTMLElement[] = []
+  for (const target of pin.targets) {
+    if (target.kind !== 'course-instance' || target.surfaceId !== id || blocks.has(target.instanceId) ||
+      target.stateId && target.stateId !== stateId) continue
+    const node = [...page.querySelectorAll<HTMLElement>('.glx-surface-block')].find(el => el.dataset.blockId === target.instanceId)
+    if (node) { node.dataset.referencePinned = 'true'; framed.push(node) }
+  }
+  return () => {
+    for (const marker of markers) marker.remove()
+    for (const node of framed) delete node.dataset.referencePinned
+  }
 }
 function measure(page: HTMLElement, targets: readonly ExecutionSelectionTarget[]) {
   const blocks = [...page.querySelectorAll<HTMLElement>('.glx-surface-block[data-block-id]')]
@@ -87,6 +143,13 @@ function measure(page: HTMLElement, targets: readonly ExecutionSelectionTarget[]
 /** Keep sub-element hit geometry relative to the live placement, independently of the conversation draft. */
 export function useGlxAiCard({ documentId, project, snapshot, root, active, onPage, select }: Options) {
   const anchors = useRef(new Map<string, DOMRect | null>())
+  useLayoutEffect(() => {
+    if (!active || !snapshot || !root.current) return
+    const host = root.current
+    let clear = showPins(host, snapshot, project)
+    const release = workbenchSelection.subscribe(() => { clear?.(); clear = showPins(host, snapshot, project) })
+    return () => { release(); clear?.() }
+  })
   useLayoutEffect(() => {
     elementCards.setReferenceView(documentId, project && snapshot?.documentId === documentId ? { snapshot, project } : undefined)
   }, [documentId, project, snapshot])

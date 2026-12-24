@@ -271,8 +271,8 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       ...blocksForPage(project, page.id).map(b => add(page.id, b.path, b.id))])
     const backgrounds = new Map<string, string>()
     const backgroundUrls: Record<string, string> = Object.create(null)
-    for (const page of deck.pages) {
-      const { image } = backgroundForPage(project, page)
+    for (const image of [...deck.pages.map(page => backgroundForPage(project, page).image),
+      ...project.canvas.states.map(s => s.background?.image)]) {
       if (!image || backgroundUrls[image]) continue
       const address = `/_observation/${token}/image/${randomUUID()}`
       backgrounds.set(address, image)

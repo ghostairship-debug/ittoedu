@@ -7,6 +7,23 @@
   border-radius: 6px;
 }
 .glx-presenter:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }
+.glx-actions .glx-remote summary { padding: 6px 8px; cursor: pointer; }
+.glx-actions .glx-remote > div {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  position: absolute;
+  right: 10px;
+  z-index: 60;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 16px #0002;
+  border-radius: 8px;
+  width: min(280px, 90%);
+}
+.glx-actions .glx-remote small { font-size: 12px; color: var(--text-secondary); }
+.glx-actions .glx-remote button { border-color: var(--border); }
 .glx-presenter strong {
   max-width: min(16vw, 170px);
   white-space: nowrap;

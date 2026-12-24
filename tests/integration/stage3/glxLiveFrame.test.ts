@@ -20,14 +20,25 @@ vi.mock('electron', () => ({ app: {} }))
 const host = `
   import { createRoot } from 'react-dom/client'
   import { GlxLiveFrame } from './src/renderer/glx/GlxLiveFrame'
+  import { previewIssues } from './src/renderer/glx/glxPreviewIssues'
   import { useGlxRecentPage } from './src/renderer/glx/useGlxRecentPage'
   const root = createRoot(document.querySelector('main'))
   function View({away, ...data}) {
     const recent = useGlxRecentPage(away ? 'other' : 'p', data.playing, 'one')
-    return <section hidden={away}>{(!away || recent === 'p') && <GlxLiveFrame path="index.html"
+    window.issues = () => previewIssues(document.querySelector('main'), data.project.files)
+    return <section className="glx-live-host" data-path="index.html" hidden={away}>{(!away || recent === 'p') && <GlxLiveFrame path="index.html"
       pageId="p" active={!away} onError={console.error} {...data} />}</section>
   }
-  window.show = data => root.render(<View {...data} />)
+  window.show = data => {
+    root.render(<View {...data} />)
+    window.commit = ({revision, source, script}) => {
+      const files = {...data.project.files, 'index.html': source}
+      if (script) files['app.js'] = script
+      root.render(<View {...data} committed={{revision, source, project:{...data.project,files}}} />)
+    }
+  }
+  window.receipts = []
+  addEventListener('message', e => {if (e.data?.type === 'glx.edit.result') window.receipts.push(e.data.revision)})
 `
 const source = `<!doctype html><style>
   .motion{animation:pulse 25s infinite} @keyframes pulse{50%{opacity:.5}}
@@ -63,6 +74,10 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await page.setContent('<main style="position:relative"></main><style>iframe{width:600px;height:400px}</style>')
   await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
   const frame = page.frameLocator('iframe')
+  const commit = (revision: number, source: string, script?: string) =>
+    page.evaluate(value => Reflect.get(window, 'commit')(value), { revision, source, script })
+  const receipts = (revision: number) => page.evaluate(n =>
+    Reflect.get(window, 'receipts').filter((value: number) => value === n).length, revision)
   const show = async (revision: number, html: string, playing = false, script = 'window.started=1', away = false, livePage = true) => {
     const project: ProjectData = {
       manifest: { schemaVersion: 2, projectId: 'test', title: '试运行', entry: 'index.html', exportPolicy: 'safe' },
@@ -83,6 +98,12 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await show(1, source, true)
   await frame.getByText('打开').click()
   await frame.locator('input').fill('未提交')
+  const issues = () => page.evaluate(() => Reflect.get(window, 'issues')().map((row: { value: string }) => row.value))
+  await page.evaluate(() => window.postMessage({ type: 'glx.edit.previewIssue', message: '外部报错' }, '*'))
+  await frame.locator('input').evaluate(() => {
+    for (let i = 0; i < 2; i++) setTimeout(() => { throw new Error('当前预览绘制失败') }, 0)
+  })
+  await expect.poll(issues).toEqual([expect.stringContaining('当前预览绘制失败')])
   await show(1, source)
   await expect.poll(states).toEqual(['paused', 'paused'])
   const position = (selector: string) => frame.locator(selector).evaluate(el => {
@@ -110,13 +131,23 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   const amended = source.replace('标题', '新稿').replace('25s', '12s').replace('display:none', 'display:none;translate:8px')
     .replace('data-jump="p"', 'data-jump="elsewhere"')
   const second = amended.replace('data-key="b">同名', 'data-key="b">第二条')
-  for (const [revision, html, title] of [[2, amended, '新稿'], [3, second, '新稿'], [4, source, '标题'], [5, second, '新稿']] as const) {
+  // No revision-2 preview URL exists yet. The same frame must already be
+  // showing the change, editable at the new revision, and safe to edit again.
+  await commit(2, amended)
+  await page.locator('iframe[data-edit-revision="2"]').waitFor()
+  expect(await frame.locator('h2').textContent()).toBe('新稿')
+  await commit(3, second)
+  await page.locator('iframe[data-edit-revision="3"]').waitFor()
+  expect(await frame.locator('li').first().textContent()).toBe('第二条')
+  for (const [revision, html, title] of [[3, second, '新稿'], [4, source, '标题'], [5, second, '新稿']] as const) {
     await show(revision, html)
     await expect.poll(() => frame.locator('h2').textContent()).toBe(title)
+    expect(await issues()).toEqual([])
     await expect.poll(() => frame.locator('li').allTextContents()).toEqual([html === second ? '第二条' : '同名', '同名'])
     await expect.poll(() => frame.locator('.motion').first().evaluate(el => getComputedStyle(el).animationDuration))
       .toBe(html === source ? '25s' : '12s')
   }
+  expect(await receipts(3)).toBe(1)
   expect(await frame.locator('#detail').evaluate(el => getComputedStyle(el).translate)).toBe('8px')
   expect(await frame.locator('h2').getAttribute('data-jump')).toBe('elsewhere')
   expect(await hit(3, 1)).toMatchObject({ type: 'glx.edit.miss', request: 3 })
@@ -172,30 +203,38 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await expect.poll(() => frame.locator('article [aria-label="立方"] math mn').textContent()).toBe('3')
   await show(16, formatted)
   await expect.poll(() => frame.locator('article p').count()).toBe(2)
-  await show(17, formatted, false, 'window.started=2')
+  const linked = formatted.replace('新稿', '关联改稿')
+  await commit(17, linked, 'window.started=2')
+  await page.locator('iframe[data-syncing]:not([data-edit-revision])').waitFor()
+  expect(await frame.locator('h2').textContent()).toBe('新稿')
+  await show(17, linked, false, 'window.started=2')
   await page.locator('iframe[data-stale]').waitFor()
   const notice = page.getByRole('status')
   expect(await notice.innerText()).toContain('继续运行会保留旧画面')
   expect(await notice.innerText()).toContain('交付使用新稿')
   expect(await notice.innerText()).toContain('旧程序仍可能运行')
   expect(await frame.locator('input').inputValue()).toBe('未提交')
-  await show(17, formatted, true, 'window.started=2')
+  await show(17, linked, true, 'window.started=2')
   await page.locator('iframe[data-stale]:not([inert])').waitFor()
   expect(await notice.innerText()).toContain('正在试玩旧画面')
   await frame.getByText('显示图片').click()
   await expect.poll(() => frame.locator('#later').count()).toBe(2)
   expect(await frame.locator('body').evaluate(() => Reflect.get(window, 'started'))).toBe(1)
   expect(await visits()).toEqual(['glx.pageshow', 'glx.pagehide', 'glx.pageshow'])
-  await show(17, formatted, false, 'window.started=2')
+  await show(17, linked, false, 'window.started=2')
   await page.locator('iframe[data-stale][inert]').waitFor()
   await show(18, formatted)
   await page.locator('iframe:not([data-stale]):not([data-syncing])').waitFor()
   expect(await notice.count()).toBe(0)
   expect(await frame.locator('input').inputValue()).toBe('未提交')
   await frame.locator('h2').evaluate(el => { el.textContent = '程序改过' })
+  await commit(19, formatted.replace('新稿', '更新'))
+  await expect.poll(() => receipts(19)).toBe(1)
+  expect(await notice.count()).toBe(0)
   await show(19, formatted.replace('新稿', '更新'))
   await page.locator('iframe[data-stale]').waitFor()
   expect(await notice.innerText()).toContain('画面更新尚未确认')
+  expect(await receipts(19)).toBe(1)
   expect(await frame.locator('h2').textContent()).toBe('程序改过')
   expect(loads).toBe(1)
   await page.getByRole('button', { name: '重载此处' }).click()

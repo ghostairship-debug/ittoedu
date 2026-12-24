@@ -7,17 +7,23 @@ import {
   SquarePen, Trash2, Ungroup,
 } from 'lucide-react'
 import { backgroundForPage, blockVisibleForReader, blocksForPage, cameraRoute, canDropPlacement, initialCamera, type ProjectData } from '../../core/v2/guolingProject'
+import { sessionKey } from './glxPageSessions'
 import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
 import { duplicatePlacements, followAnchors } from '../../core/v2/placementCopies'
+import { commonGroups, groupPath, groupSelection } from '../../core/v2/placementGroups'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { useImageHit, useProjectBackground } from './glxSurfaceImages'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { fitLens, GlxCameraFrames, lensRect } from './GlxCameraFrames'
+import { visibleAtZoom } from '../../shared/workbench/glxLens'
+import { useWebLens } from './glxWebLens'
 import { inScene, pageScene } from './useGlxScene'
+import { contextFrame, contextTarget } from './glxContextTarget'
+import type { InlineMember } from './glxInlineSelection'
 import {
-  alignBlocks, bounds, changes, distributeBlocks, dragBlocks, fromScreen, localPoint, moveLayers, projectedBlock,
+  alignBlocks, bounds, changes, distributeBlocks, dragBlocks, fromScreen, layerKey, localPoint, moveLayers, projectedBlock,
   rotate, screenRect, toScreen, translate, turn,
   units, visualBounds, visualFrame, type Guide,
 } from './glxSurfaceGeometry'
@@ -52,6 +58,7 @@ export interface GlxSurfaceProps {
   onAsk?: (ids: string[]) => void
   onBehavior?: (id: string, mode: 'action' | 'animation') => void
   onContextInsert?: (point: Point & ScreenPoint) => void
+  onContextEdit?: (item: InlineMember) => void
   onCamera?: (id?: string) => void
   routeId?: string
   hiddenBlockIds?: string[]
@@ -82,26 +89,27 @@ const blockName = (b: Block) => b.name || b.path + ' · ' + b.id
 
 // A placement that is entirely under another frame cannot be reached on the canvas.
 // It remains available through the inspector. Equal z follows DOM order.
-function enclosed(visible: Block[], rect: Rect) {
-  return visible.filter((b, i) => !b.locked && (b.opacity !== 0 || b.onClick || b.outlets?.length) && contains(rect, visualFrame(b)) &&
+function enclosed(visible: Block[], rect: Rect, scope?: Set<string>) {
+  return visible.filter((b, i) => (!scope || scope.has(b.id)) && !b.locked &&
+    (b.opacity !== 0 || b.onClick || b.outlets?.length) && contains(rect, visualFrame(b)) &&
     !visible.some((other, j) => j > i && !other.rotation && other.opacity !== 0 && contains(other.frame, visualFrame(b))))
 }
 
 type Gesture = { id: number; start: Point; moved: boolean } & (
   | { kind: 'pan'; pan: Point }
-  | { kind: 'box'; anchor: Point; keep: string[] }
-  | { kind: 'transform'; items: Block[]; moving?: Set<string>; edge?: string; toggle?: string; edit: GlxSurfaceProps['onEdit'] }
+  | { kind: 'box'; anchor: Point; keep: string[]; scope?: Set<string> }
+  | { kind: 'transform'; items: Block[]; guideTargets?: Rect[]; edge?: string; toggle?: string; edit: GlxSurfaceProps['onEdit'] }
 )
 
 export function GlxSurface(props: GlxSurfaceProps) {
   const local = useRef(new Map<string, GlxViewport>())
   const page = props.project.deck.pages.find(p => p.id === props.pageId)
-  return page ? <SurfacePage key={page.id} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
+  return page ? <SurfacePage key={sessionKey(page)} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
 }
 
 function SurfacePage({ page, project, selected, preview, readOnly, cameraId, frameCamera, stateId, showAllLayers, onEdit, onSelect, onOpen,
   onOriginalPointer, onOriginalDoubleClick, onOriginalHover, onOriginalLeave, onOriginalWheel,
-  onAsk, onBehavior, onContextInsert, onCamera, routeId, hiddenBlockIds, shownBlockIds, onError, renderFile, store, backgroundUrl }:
+  onAsk, onBehavior, onContextInsert, onContextEdit, onCamera, routeId, hiddenBlockIds, shownBlockIds, onError, renderFile, store, backgroundUrl }:
   GlxSurfaceProps & { page: Page; store: Map<string, GlxViewport> }) {
   const viewport = useRef<HTMLDivElement>(null)
   const world = useRef<HTMLDivElement>(null)
@@ -140,7 +148,10 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   const [removal, setRemoval] = useState(false)
   const [hovered, setHovered] = useState<string>()
   const [guides, setGuides] = useState<Guide[]>([])
-  const [overlap, setOverlap] = useState<{ x: number; y: number; blocks: Block[] }>()
+  const [overlap, setOverlap] = useState<Point & {
+    blocks: Block[]; target?: Block; info?: OpenPoint; member?: InlineMember; point: Point & ScreenPoint
+  }>()
+  const context = useRef<AbortController | undefined>(undefined)
   const [marquee, setMarquee] = useState<Rect>()
   const [draft, setDraft] = useState<Map<string, Block>>()
   const [pending, setPending] = useState(false)
@@ -149,34 +160,45 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
   // Keep the DOM order stable when only the layer order changes. Re-appending an iframe reloads it.
   const order = new Map(blocks.map((b, index) => [b.id, index + 1]))
   const imageHit = useImageHit(blocks, project.files, preview, viewport)
-  const background = backgroundForPage(project, page)
+  const background = backgroundForPage(project, page, state)
   const url = useProjectBackground(backgroundUrl ? undefined : background.image, project.files)
   const image = backgroundUrl ?? url
-  const visible = useMemo(() => blocks.filter(b => preview
+  const activeBlocks = useMemo(() => blocks.filter(b => preview
     ? !hiddenBlockIds?.includes(b.id) && (shownBlockIds?.includes(b.id) || blockVisibleForReader(b, state))
-    : !b.hidden && inScene(state, b)),
-  [blocks, state, preview, hiddenBlockIds, shownBlockIds])
-  const editable = visible.filter(b => !b.locked)
-  const cameraTarget = camera?.blockId && visible.find(b => b.id === camera.blockId)
-  const focus = camera?.viewport ?? (cameraTarget ? visualFrame(cameraTarget) : undefined)
+    : !b.hidden && (showAllLayers || inScene(state, b))),
+  [blocks, state, preview, hiddenBlockIds, shownBlockIds, showAllLayers])
+  const cameraTarget = activeBlocks.find(b => b.id === camera?.blockId)
+  const webTarget = useWebLens(viewport, camera, cameraTarget)
+  const focus = webTarget ?? camera?.viewport ?? (cameraTarget ? visualFrame(cameraTarget) : undefined)
   const target = framing?.base ?? focus ?? pageRect
   const margin = focus ? 0 : 24
   const fit = Math.min(Math.max(1, size.w - margin * 2) / target.w, Math.max(1, size.h - margin * 2) / target.h)
   const projection = glxViewProjection(target, size, framing?.rotation ?? (focus && camera?.rotation), manualZoom ?? fit, pan)
   const { left, top, zoom, rotation } = projection
+  const level = zoom / Math.min(Math.max(1,size.w-2*margin)/page.width, Math.max(1,size.h-2*margin)/page.height)
+  const visible = useMemo(() => preview && activeBlocks.some(b => b.zoomBand)
+    ? activeBlocks.filter(b => visibleAtZoom(b.zoomBand,level)) : activeBlocks, [preview,activeBlocks,level])
+  const editable = visible.filter(b => !b.locked)
   const chosen = editable.filter(b => selected.includes(b.id))
+  const groupScope = commonGroups(chosen)
+  function inGroup(b: Block) {
+    if (!groupScope.length) return true
+    const path = groupPath(b)
+    return layerKey(b) === layerKey(chosen[0]) && groupScope.every((id, i) => path[i] === id)
+  }
   const behaviorTarget = chosen.length === 1 && selected.length === 1 && canClickPlacement(chosen[0].path) ? chosen[0] : undefined
-  const groups = [...new Set(chosen.flatMap(b => b.groupId ? [b.groupId] : []))]
-  const inOneGroup = groups.length === 1 && chosen.every(b => b.groupId)
-  const siblings = inOneGroup ? editable.filter(b => b.groupId === groups[0]) : []
-  const insideGroup = siblings.length > chosen.length
+  const { dissolve: groups, complete: inOneGroup, expand: siblings } = groupSelection(chosen, editable)
+  const insideGroup = siblings.length > 0
   const chosenFrames = chosen.map(b => draft?.get(b.id) ?? b)
   const selection = chosenFrames.length ? bounds(chosenFrames) : undefined
   const outline = chosenFrames.length ? visualBounds(chosenFrames) : undefined
   const selectionAngle = rotation + (chosenFrames.length === 1 ? chosenFrames[0].rotation ?? 0 : 0)
   const projected = selection && screenRect(projection, selection)
   const selectionKey = JSON.stringify(selected)
-  useLayoutEffect(() => { setMore(false); setRemoval(false); setOverlap(undefined) }, [selectionKey, preview, project])
+  useLayoutEffect(() => {
+    setMore(false); setRemoval(false); setOverlap(undefined)
+    return () => context.current?.abort()
+  }, [page.id, selectionKey, preview, project, readOnly, stateId, showAllLayers])
   // Pointer motion only changes geometry. Don't recreate iframes or media as we drag.
   const views = useMemo(() => ({
     page: renderFile(page.path, undefined, true),
@@ -267,7 +289,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     setLens(undefined)
     setHand(false)
     setSpace(false)
-  }, [cameraId, stateId, showAllLayers, preview, readOnly])
+  }, [page.id, cameraId, stateId, showAllLayers, preview, readOnly])
+  useLayoutEffect(() => { setExpanded(undefined); setHovered(undefined) }, [page.id])
   const measured = size.w > 0 && size.h > 0
   useLayoutEffect(() => {
     if (frameCamera && measured) beginFraming(frameCamera.id)
@@ -325,13 +348,14 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     })
   }
 
-  function locate(p: Point) {
-    const block = candidates(p)[0]
+  function locate(p: Point, block = candidates(p)[0]) {
     if (block?.locked || (!block && !contains(pageRect, { ...p, w: 0, h: 0 }))) return
     const rect = block?.frame ?? pageRect
     const scale = block && blockScale(block)
     const { x, y } = block ? localPoint(block, p) : { x: p.x / rect.w, y: p.y / rect.h }
-    const info: OpenPoint = { x, y, width: scale?.width ?? rect.w, height: scale?.height ?? rect.h,
+    const view = block?.webView
+    const info: OpenPoint = { x: view ? (x + (view.zoom - 1) * view.x) / view.zoom : x,
+      y: view ? (y + (view.zoom - 1) * view.y) / view.zoom : y, width: scale?.width ?? rect.w, height: scale?.height ?? rect.h,
       ...(block && { blockId: block.id }) }
     const path = block?.path ?? page.path
     const edge = block && Math.min(Math.min(x, 1 - x) * rect.w, Math.min(y, 1 - y) * rect.h)
@@ -353,16 +377,32 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     if (preview || readOnly || hand || framing || pending || isControl(event)) return
     const location = point(event)
     const hits = candidates(location)
-    if (!hits.length && onContextInsert && !(event.target as Element).closest('.glx-surface-selection')) {
-      event.preventDefault()
-      onContextInsert({ ...location, clientX: event.clientX, clientY: event.clientY })
-      return
-    }
-    const blocks = hits.filter(b => !b.locked)
-    if (blocks.length < 2) return
+    const blocks = hits.length ? hits.filter(b => !b.locked) :
+      (event.target as Element).closest('.glx-surface-selection') ? chosen : []
+    if (hits.length && !blocks.length) return
     event.preventDefault()
-    const rect = event.currentTarget.getBoundingClientRect()
-    setOverlap({ x: event.clientX - rect.left, y: event.clientY - rect.top, blocks })
+    context.current?.abort()
+    onOriginalLeave?.()
+    const controller = context.current = new AbortController()
+    const view = event.currentTarget, rect = view.getBoundingClientRect()
+    const { clientX, clientY } = event
+    const insertion = { ...location, clientX, clientY }
+    const target = blocks.find(b => chosen.includes(b)) ?? blocks[0]
+    const hit = locate(location, target)
+    function open(member?: InlineMember) {
+      if (controller.signal.aborted) return
+      if (!target && !member) {
+        setOverlap(undefined)
+        onContextInsert?.(insertion)
+        return
+      }
+      view.focus({ preventScroll: true })
+      setOverlap({ x: clientX - rect.left, y: clientY - rect.top, blocks, target, info: hit?.info, member, point: insertion })
+    }
+    const frame = onContextEdit && hit && html(hit.path) && contextFrame(view, target?.id)
+    if (frame && hit) void contextTarget(frame, page.id, hit.path, target?.id, controller.signal, { clientX, clientY })
+      .then(open).catch(() => open())
+    else open()
   }
 
   useLayoutEffect(() => {
@@ -446,6 +486,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
       return
     }
     waiting.current = null
+    context.current?.abort()
     setOverlap(undefined)
     onOriginalLeave?.()
     const view = event.currentTarget
@@ -460,13 +501,17 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     const blockId = block?.id
     if (block?.locked) return
     const boxStart = () => {
-      gesture.current = { ...start, kind: 'box', anchor: toScreen(projection, anchor), keep: additive ? selected : [] }
+      // Pressing blank space clears the visible selection before release.
+      // Keep its group scope for this gesture, including delayed iframe misses.
+      gesture.current = { ...start, kind: 'box', anchor: toScreen(projection, anchor), keep: additive ? selected : [],
+        scope: groupScope.length ? new Set(ids(editable.filter(inGroup))) : undefined }
     }
     // Shift selects placements. Ctrl/Meta can extend an inner selection in the
     // page or in the HTML placement whose content is already selected.
     const innerAdd = additive && !event.shiftKey && (!blockId || !!view.querySelector(
       '[data-block-id="' + CSS.escape(blockId) + '"] .glx-inline-outline[data-selected=true]'))
-    if (!panning && (!additive || innerAdd) && !event.altKey && !edge && !moveSelection && !readOnly && onOriginalPointer) {
+    if (!panning && (!additive || innerAdd) && !event.altKey && !edge && !moveSelection && !readOnly &&
+      (!groupScope.length || blockId) && onOriginalPointer) {
       const hit = locate(anchor)
       if (hit?.inside) {
         if (unavailable(hit.info)) return
@@ -534,7 +579,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
       const { x, y } = action.anchor
       const rect = { x: x + Math.min(dx, 0), y: y + Math.min(dy, 0), w: Math.abs(dx), h: Math.abs(dy) }
       setMarquee(finish ? undefined : rect)
-      if (finish) onSelect([...new Set([...action.keep, ...ids(enclosed(visible.map(b => projectedBlock(projection, b)), rect))])])
+      if (finish) onSelect([...new Set([...action.keep,
+        ...ids(enclosed(visible.map(b => projectedBlock(projection, b)), rect, action.scope))])])
     } else {
       const { items, edge } = action
       let next: Block[]
@@ -547,12 +593,15 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
         const degrees = ((angle * 180 / Math.PI + 540) % 360) - 180
         next = rotate(items, event.shiftKey ? Math.round(degrees / 15) * 15 : degrees)
       } else {
-        const moving = action.moving ??= new Set(ids([...items, ...followAnchors(blocks, items)]))
-        const targets = [pageRect, ...visible.filter(b => !moving.has(b.id)).map(visualFrame)]
+        const showGuides = !finish && !event.altKey
+        if (showGuides && !action.guideTargets) {
+          const moving = new Set(ids([...items, ...followAnchors(blocks, items)]))
+          action.guideTargets = [pageRect, ...visible.filter(b => !moving.has(b.id)).map(visualFrame)]
+        }
         const offset = turn({ x: dx / zoom, y: dy / zoom }, -rotation)
-        const result = dragBlocks(items, offset, edge, targets, event.altKey ? 0 : 4 / zoom, !!event.shiftKey)
+        const result = dragBlocks(items, offset, edge, action.guideTargets ?? [], showGuides ? 4 / zoom : 0, !!event.shiftKey)
         next = result.blocks
-        setGuides(finish ? [] : result.guides)
+        setGuides(result.guides)
       }
       setDraft(new Map([...next, ...followAnchors(blocks, next)].map(b => [b.id, b])))
       // Keep the edit bound to the revision at pointer-down.
@@ -597,6 +646,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     const modified = event.ctrlKey || event.metaKey
     const step = event.shiftKey ? 10 : 1
     if (key === 'escape') {
+      context.current?.abort()
       if (overlap) setOverlap(undefined)
       else if (removal) setRemoval(false)
       else if (more) setMore(false)
@@ -609,7 +659,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
       setSpace(true)
       onOriginalLeave?.()
     } else if (pending || gesture.current || framing || removal) return
-    else if (modified && key === 'a') onSelect(ids(editable))
+    else if (modified && key === 'a') onSelect(ids(editable.filter(inGroup)))
     else if (readOnly) return
     else if (modified && key === 'd' && chosen.length) void duplicate()
     else if (modified && key === 'g') event.shiftKey ? ungroup() : group()
@@ -639,6 +689,50 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     {button('置于顶层', <BringToFront />, layer('front'))}
     {button('置于底层', <SendToBack />, layer('back'))}
   </>
+  function contextMenu() {
+    if (!overlap || preview || readOnly || framing) return
+    const { target, blocks: hits, member, info } = overlap
+    const items = target ? chosen.includes(target) ? chosen : [target] : []
+    const action = (label: string, run: () => void, key = label) =>
+      <button type="button" key={key} onClick={() => { setOverlap(undefined); run() }}>{label}</button>
+    const order = (direction: 'front' | 'back' | 'up' | 'down') => {
+      onSelect(ids(items))
+      void commit(moveLayers(canvas.blocks, items, direction, blocks))
+    }
+    const hidden = blocks.filter(b => b.hidden && (showAllLayers || inScene(state, b)))
+    return <div className="glx-surface-overlap" role="group" aria-label="对象快捷操作"
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return
+        setOverlap(undefined)
+        viewport.current?.focus({ preventScroll: true })
+      }}
+      style={{ left: Math.max(4, Math.min(overlap.x, size.w - 210)),
+        top: Math.max(4, Math.min(overlap.y, size.h - 330)) }}>
+      {hits.length > 1 && <>
+        <strong>选择重叠对象</strong>
+        {hits.map(b => action(b.name || b.path, () => {
+          onSelect([b.id])
+          viewport.current?.focus({ preventScroll: true })
+        }, 'layer:' + b.id))}
+      </>}
+      <strong>{items.length > 1 ? '选中 ' + items.length + ' 项' : target?.name || '当前对象'}</strong>
+      {member && onContextEdit && action(member.hit.text ? '原位改字' : '选中此处', () => onContextEdit(member))}
+      {!target && onContextInsert && action('在此插入', () => onContextInsert(overlap.point))}
+      {action('编辑原件', () => onOpen(target?.path ?? page.path, info))}
+      {items.length > 0 && <>
+        {onAsk && action('AI 局部修改', () => onAsk(ids(items)))}
+        {action('置于顶层', () => order('front'))}
+        {action('上移一层', () => order('up'))}
+        {action('下移一层', () => order('down'))}
+        {action('置于底层', () => order('back'))}
+        {action('编辑时隐藏', () => void commit(items.map(b =>
+          ({ op: 'block.update', blockId: b.id, patch: { hidden: true } }))))}
+      </>}
+      {hidden.map(b => action('找回 ' + (b.name || b.path), () =>
+        void commit([{ op: 'block.update', blockId: b.id, patch: { hidden: false } }])
+          .then(ok => { if (ok) onSelect([b.id]) }), 'show:' + b.id))}
+    </div>
+  }
   const visibleOutline = outline && visualBounds(chosenFrames.map(b => projectedBlock(projection, b)))
   const toolbar = visibleOutline && {
     left: visibleOutline.x + visibleOutline.w / 2,
@@ -673,7 +767,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
               style={{ ...box(b.frame), zIndex: order.get(b.id), opacity: transparentTarget ? undefined : b.opacity,
                 transform: b.rotation ? 'rotate(' + b.rotation + 'deg)' : undefined }} hidden={!visible.includes(original)}>
               <div className="glx-surface-original" inert={!preview && !innerEdit(b.path)} style={scale}
-                data-scale-x={scale && b.frame.w / scale.width} data-scale-y={scale && b.frame.h / scale.height}>
+                data-scale-x={scale && b.frame.w * (b.webView?.zoom ?? 1) / scale.width}
+                data-scale-y={scale && b.frame.h * (b.webView?.zoom ?? 1) / scale.height}>
                 {views.blocks.get(b.id)}
               </div>
             </div>
@@ -687,7 +782,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
       </div>}
       {framing && <GlxCameraFrames key={framing.key} tools={tools} page={{ id: page.id, w: page.width, h: page.height }}
         cameras={cameras} initialId={framing.id} hand={hand} pending={pending} onEdit={onEdit} save={commit}
-        selected={outline} blocks={blocks} visible={visible} screen={{ ...size, ...projection }}
+        selected={outline} chosen={chosen} blocks={blocks} visible={visible} screen={{ ...size, ...projection }}
         route={cameraRoute(project, routeId)} onEnter={onCamera && enterCamera} onGuides={setGuides}
         fit={(rect, angle) => setView(fitLens(target, rect, size, rotation, angle))} exit={finishFraming} />}
       {!preview && !framing && projected && <div className="glx-surface-selection" style={{ ...box(projected),
@@ -744,7 +839,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
             {button('编辑时隐藏', <EyeOff />, batch({ hidden: true }))}
             {button('移出画布', <Trash2 />, remove)}
           </> : <>
-            <span>{chosen.length} 项{selected.length > chosen.length && ' · 跳过 ' + (selected.length - chosen.length)}</span>
+            <span>{chosen.length} 项{groupScope.length > 0 && ' · 组内框选'}{selected.length > chosen.length && ' · 跳过 ' + (selected.length - chosen.length)}</span>
             {insideGroup && button('选择整组 (Esc)', '选择整组 · Esc', () => onSelect(ids(siblings)))}
             {chosen.length === 1 && button('编辑原件', <SquarePen />, () => onOpen(chosen[0].path))}
             {onBehavior && behaviorTarget && <>
@@ -763,15 +858,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
             {button('更多选区操作', <Ellipsis />, () => setMore(true))}
           </>}
         </div>}
-      {overlap && <div className="glx-surface-overlap" style={{ left: Math.min(overlap.x, size.w - 198),
-        top: Math.min(overlap.y, size.h - 168) }}>
-        <strong>选择重叠对象</strong>
-        {overlap.blocks.map(b => <button key={b.id} type="button" onClick={() => {
-          setOverlap(undefined)
-          onSelect([b.id])
-          viewport.current?.focus({ preventScroll: true })
-        }}>{b.name || b.path}</button>)}
-      </div>}
+      {contextMenu()}
       <div className="glx-surface-tools">
         {preview && <>
           <button type="button" className="glx-trial-pan" aria-label="平移画布" title="拖动这里或按方向键平移画面"
@@ -799,7 +886,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
           <i />
           {framing ? <div className="glx-camera-tools" ref={setTools} /> :
             readOnly ? <span role="status">生成中 · 只读预览</span> : selection ?
-            <span>{chosen.length} 项 · Shift 限轴或等比 · Alt 暂停吸附</span> :
+            <span>{chosen.length} 项 · Shift 限轴或等比 · Alt 隐藏辅助线</span> :
             <span>{onOriginalPointer ? '双击改字 · 拖边缘移动整件 · 空白处框选' : '拖动框选 · 双击编辑原件'}</span>}
         </>}
         {!framing && <span className="glx-surface-size">{Math.round(selection && !preview ? selection.w : target.w)} × {Math.round(selection && !preview ? selection.h : target.h)}</span>}

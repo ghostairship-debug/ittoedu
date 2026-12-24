@@ -2,8 +2,11 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Poin
 import { createPortal } from 'react-dom'
 import { Camera, Check, Expand, Focus, RefreshCw, RotateCw, Route, Scan, ScanLine } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { fromScreen, resize, screenRect, snapRect, toScreen, turn, visualFrame, type Guide, type Projection } from './glxSurfaceGeometry'
+import { alignmentGuides, fromScreen, resize, screenRect, toScreen, turn, visualFrame, type Guide, type Projection } from './glxSurfaceGeometry'
 import type { GlxSurfaceProps, GlxViewport } from './GlxSurface'
+import { webLens } from '../../shared/workbench/glxLens'
+import { insertStop } from './glxRouteEdit'
+import { blankHit, inlinePlacement, requestInlineHit } from './glxInlineTarget'
 import './GlxCameraFrames.css'
 
 type Lens = ProjectData['canvas']['cameras'][number]
@@ -13,7 +16,7 @@ type Size = Pick<Rect, 'w' | 'h'>
 type Point = Pick<Rect, 'x' | 'y'>
 type Screen = Size & Projection
 type Shot = { viewport: Rect; rotation?: number }
-type Destination = Shot | { blockId: string }
+type Destination = (Shot | { blockId: string }) & { follow?: Lens['follow'] }
 type Edit = GlxSurfaceProps['onEdit']
 export const newCameraTiming = { seconds: .4, easing: 'ease-in-out' } as const
 type Drag = {
@@ -26,6 +29,7 @@ interface Props {
   blocks: Block[]
   visible: Block[]
   selected?: Rect
+  chosen?: Block[]
   cameras: Lens[]
   initialId?: string
   screen: Screen
@@ -41,6 +45,7 @@ interface Props {
 }
 
 export function lensRect(lens: Lens | undefined, blocks: Block[]): Rect | undefined {
+  if (lens?.follow) return webLens(lens.follow.rect,lens.follow.factor,blocks.find(b => b.id === lens.blockId))
   if (!lens || lens.viewport) return lens?.viewport
   const block = blocks.find(item => item.id === lens.blockId)
   if (!block) return
@@ -70,17 +75,25 @@ function enclosing(rects: Rect[]): Rect {
 const edges = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se']
 const sides = ['n', 's', 'w', 'e']
 
-export function GlxCameraFrames({ tools, page, selected, visible, blocks, cameras, screen, hand,
+export function GlxCameraFrames({ tools, page, selected, chosen, visible, blocks, cameras, screen, hand,
   initialId, save, onEdit, fit, exit, pending, route, onEnter, onGuides }: Props) {
   const arrow = useId()
   const [current, select] = useState(initialId)
   const [paths, setPaths] = useState(true)
   const [drawing, setDrawing] = useState(false)
+  const [pick, setPick] = useState('')
+  const [notice, tell] = useState('')
+  const [factor, adjust] = useState(2)
+  const resolving = useRef<AbortController | null>(null)
   const [draft, setDraft] = useState<Shot>()
   const layer = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const { zoom, rotation } = screen
   const camera = cameras.find(c => c.id === current) ?? cameras[0]
+  useLayoutEffect(() => {
+    if (camera?.follow) adjust(camera.follow.factor)
+  }, [camera?.id, camera?.follow?.factor])
+  useLayoutEffect(() => () => resolving.current?.abort(), [pick, factor, camera?.id])
   const area = lensRect(camera, blocks)
   function place(rect: Rect, angle = 0) {
     const { x, y, w, h } = screenRect(screen, rect)
@@ -117,7 +130,7 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
     if (event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
-    if (drag.current || drawing) { cancel(); setDrawing(false) }
+    if (drag.current || drawing || pick) { cancel(); setDrawing(false); setPick(''); tell('') }
     else exit()
   }
   async function create(target: Destination, edit = onEdit) {
@@ -134,8 +147,64 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
     if (!id) return create(patch, edit)
     return save([{ op: 'camera.update', cameraId: id, patch }], edit)
   }
+  async function pickWeb(point: {clientX:number; clientY:number}, signal:AbortSignal) {
+    const host = layer.current?.parentElement
+    if (!host) return
+    const destinations: (Block | undefined)[] = [...visible].reverse()
+    destinations.push(undefined)
+    for (const block of destinations) {
+      if (block && !/\.html?$/i.test(block.path)) continue
+      const placement = inlinePlacement(host,block?.id,point,'','',0)
+      if (!placement) continue
+      const hit = await requestInlineHit(placement,signal)
+      if (!layer.current || signal.aborted) return
+      if (!hit || blankHit(placement.frame,hit)) continue
+      const selector = hit.liveBox?.selector ?? hit.live?.selector
+      const {x,y,width:w,height:h} = hit.rect
+      if (!w || !h || pick !== 'fixed' && !selector) break
+      const rect = {x,y,w,h}
+      const viewport = webLens(rect,factor,block)
+      const target = pick === 'fixed' ? {viewport} : {
+        ...(block ? {blockId:block.id} : {viewport}), follow:{selector:selector!,rect,factor},
+      }
+      if (pick === 'replace') await update(target)
+      else await create(target)
+      setPick('')
+      fit(viewport)
+      return
+    }
+    tell('请点选网页内可见的标题、图片或其他对象。')
+  }
+  function endpoint(block: Block) { return block.name || block.path.split('/').at(-1)! }
+  async function connect(direction:string) {
+    if (!chosen || chosen.length !== 2) return
+    const ops: Parameters<Edit>[0] = []
+    const endpoints = direction === 'reverse' ? [...chosen].reverse() : chosen
+    const legs = endpoints.map(block => {
+      const link = cameras.find(c => c.blockId === block.id && !c.follow)
+      const cameraId = link?.id ?? crypto.randomUUID()
+      const label = endpoint(block)
+      if (!link) ops.push({op:'camera.add',camera:{id:cameraId,pageId:page.id,blockId:block.id,name:label,...newCameraTiming}})
+      return {cameraId,label}
+    })
+    if (direction === 'round') legs.push(legs[0])
+    const stops = [...route?.stops ?? []]
+    const addition = stops.at(-1)?.cameraId === legs[0].cameraId ? legs.slice(1) : legs
+    ops.push({op:'route.set',id:route?.id ?? crypto.randomUUID(),route:{
+      name:route?.name ?? '画布路线', initial:route ? route.initial : true, stops:[...stops,...addition],
+    }})
+    if (await save(ops)) { setPaths(true); select(legs[0].cameraId) }
+  }
   function down(event: PointerEvent<HTMLDivElement>) {
     if (hand || pending || drag.current || event.button !== 0) return
+    if (pick) {
+      event.preventDefault()
+      event.stopPropagation()
+      resolving.current?.abort()
+      const {signal} = resolving.current = new AbortController()
+      void pickWeb({clientX:event.clientX, clientY:event.clientY},signal).catch(e => {if (!signal.aborted) tell(String(e))})
+      return
+    }
     const node = event.target as HTMLElement
     const id = node.closest<HTMLElement>('[data-camera-id]')?.dataset.cameraId
     const frame = frames.find(entry => entry.item.id === id)
@@ -147,7 +216,7 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
     const edge = node.closest('[data-camera-rotate]') ? 'rotate' : node.dataset.cameraResize
     if (!drawing && frame) {
       select(frame.item.id)
-      if (frame.item.blockId && edge !== 'rotate') return
+      if ((frame.item.blockId || frame.item.follow) && edge !== 'rotate') return
     }
     const bounds = host.getBoundingClientRect()
     const start = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
@@ -182,10 +251,9 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
       next = { viewport: resize(box, delta, edge, angle, event.shiftKey), rotation: angle }
     } else {
       const viewport = { ...box, x: box.x + delta.x, y: box.y + delta.y }
-      const snap = event.altKey ? { x: 0, y: 0, guides: [] } : snapRect(rotatedBounds(viewport, angle),
-        [{ x: 0, y: 0, w: page.w, h: page.h }, ...visible.map(visualFrame)], 4 / zoom)
-      onGuides(end ? [] : snap.guides)
-      next = { viewport: { ...viewport, x: viewport.x + snap.x, y: viewport.y + snap.y }, rotation: angle }
+      onGuides(end || event.altKey ? [] : alignmentGuides(rotatedBounds(viewport, angle),
+        [{ x: 0, y: 0, w: page.w, h: page.h }, ...visible.map(visualFrame)], 4 / zoom))
+      next = { viewport, rotation: angle }
     }
     setDraft(next)
     if (!end) return
@@ -207,7 +275,7 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
   }
 
   return <>
-    <div className="glx-camera-layer" ref={layer} tabIndex={-1} data-draw={drawing && !hand} data-hand={hand}
+    <div className="glx-camera-layer" ref={layer} tabIndex={-1} data-draw={(drawing || !!pick) && !hand} data-hand={hand}
       onPointerDown={down} onPointerMove={event => move(event)} onPointerUp={event => move(event, true)}
       onPointerCancel={cancel} onLostPointerCapture={event => { if (drag.current?.pointerId === event.pointerId) cancel() }}
       onKeyDown={escape}>
@@ -226,10 +294,10 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
       {frames.map(({ item, order, label, box, angle }) => {
         const active = item.id === camera?.id
         if (!active && !paths) return null
-        const free = !item.blockId
+        const free = !item.blockId && !item.follow
         return <div key={item.id} className="glx-camera-frame" style={box} data-camera-id={item.id}
           data-active={active} data-fixed={free}>
-          <span className="glx-camera-label" title={item.name + (free ? ' · 拖动取景框' : ' · 跟随放置') + (label ? ' · ' + label : '')}
+          <span className="glx-camera-label" title={item.name + (free ? ' · 拖动取景框' : item.follow ? ' · 跟随网页' : ' · 跟随放置') + (label ? ' · ' + label : '')}
             style={{ top: box.top > 29 ? -26 : 8, left: Math.max(8, 6 - box.left),
               maxWidth: Math.max(32, Math.min(186, box.width - 16)) }}>
             {order}　{label || item.name}{angle !== 0 && ' · ' + angle + '°'}{item.initial && ' · 首镜头'}{!free && ' · 跟随'}
@@ -245,7 +313,8 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
       })}
       {draft && drawing && <div className="glx-camera-drawing" style={place(draft.viewport, draft.rotation)} />}
       {drawing && !draft && <span className="glx-camera-tip">拖框创建镜头 · Esc 取消</span>}
-      {!drawing && !camera && <span className="glx-camera-tip">平移或缩放后存下当前视口，也可直接框选</span>}
+      {pick && <span className="glx-camera-tip">{notice || '点选网页内的文字或图片 · Esc 取消'}</span>}
+      {!drawing && !pick && !camera && <span className="glx-camera-tip">平移或缩放后存下当前视口，也可直接框选</span>}
     </div>
     {tools && createPortal(<div className="glx-camera-bar" onKeyDown={escape}>
       <button type="button" onClick={exit} aria-label="结束取景" title="结束取景，回到原视野 (Esc)"><Check />结束取景</button>
@@ -254,6 +323,7 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
           const item = cameras.find(c => c.id === e.target.value)
           select(item?.id)
           setDrawing(false)
+          setPick('')
           const rect = lensRect(item, blocks)
           if (rect) fit(rect, item?.rotation)
         }}>
@@ -262,21 +332,57 @@ export function GlxCameraFrames({ tools, page, selected, visible, blocks, camera
       </select>
       {camera && onEnter && <button type="button" disabled={pending} aria-label="展开此镜头" title="在此镜头内编辑"
         onClick={() => onEnter(camera.id)}><Expand /><span>展开</span></button>}
+      {camera && <button type="button" disabled={pending} aria-pressed={!!camera.initial}
+        title={camera.initial ? '取消本页首镜头' : '设为本页首镜头'}
+        onClick={()=>void save([{op:'camera.update',cameraId:camera.id,patch:{initial:!camera.initial}}])}>
+        {camera.initial ? '已设首镜' : '设为首镜'}
+      </button>}
+      {camera && route && <select aria-label="插入当前镜头" title={'加入路线 · '+route.name} value="" disabled={pending}
+        onChange={e=>void save(insertStop(route,Number(e.currentTarget.value),{cameraId:camera.id}))}>
+        <option value="" disabled>插入路线</option>
+        <option value="0">设为第一站</option>
+        {route.stops.map((stop,i)=><option key={i} value={i+1}>第 {i+1} 站后 · {stop.label ||
+          cameras.find(c=>c.id===stop.cameraId)?.name || '其他页面'}</option>)}
+      </select>}
       <button type="button" disabled={pending} aria-label="当前视口存为镜头" title="当前视口存为镜头"
         onClick={() => void create(capture())}><Camera /><span>存为镜头</span></button>
       <button type="button" disabled={pending} aria-label="框选取景" aria-pressed={drawing} title="在画布上框选新镜头"
-        onClick={() => { setDrawing(!drawing); layer.current?.focus({ preventScroll: true }) }}><ScanLine /><span>框选</span></button>
+        onClick={() => { setPick(''); setDrawing(!drawing); layer.current?.focus({ preventScroll: true }) }}><ScanLine /><span>框选</span></button>
+      <select aria-label="网页近景" disabled={pending || hand} value={pick} onChange={event => {
+        setPick(event.currentTarget.value); setDrawing(false); tell(''); layer.current?.focus({preventScroll:true})
+      }}>
+        <option value="">网页近景</option>
+        <option value="fixed">点选固定近景</option>
+        <option value="follow">点选跟随近景</option>
+        {camera && <option value="replace">重新对准此镜头</option>}
+      </select>
+      <select aria-label="近景取景范围" title="以点选对象的宽高为基准预留空间" disabled={pending} value={factor}
+        onChange={e => adjust(Number(e.currentTarget.value))}>
+        {[1,1.5,2,3,4].map(n => <option key={n} value={n}>留幅 {n}×</option>)}
+      </select>
+      {camera?.follow && <button disabled={pending} onClick={() => {
+        const follow = {...camera.follow!, factor}
+        void update(camera.blockId ? {blockId:camera.blockId,follow} : {viewport:webLens(follow.rect,factor),follow})
+      }}>更新留幅</button>}
+      {chosen?.length === 2 && <select value="" aria-label="连接所选对象" disabled={pending}
+        onChange={e => void connect(e.currentTarget.value)}>
+        <option value="" disabled>连接所选对象</option>
+        <option value="forward">{endpoint(chosen[0])} → {endpoint(chosen[1])}</option>
+        <option value="reverse">{endpoint(chosen[1])} → {endpoint(chosen[0])}</option>
+        <option value="round">往返 · {endpoint(chosen[0])} ↔ {endpoint(chosen[1])}</option>
+      </select>}
       {camera && <button type="button" disabled={pending} aria-label="用当前视口更新镜头"
         title={camera.blockId ? '改为固定取景，使用当前视口' : '用当前视口更新镜头'}
         onClick={() => void update(capture())}><RefreshCw /><span>更新</span></button>}
       <label title="固定取景或跟随放置"><Focus />
-        <select aria-label="取景跟随目标" value={camera?.blockId ?? ''} disabled={pending}
+        <select aria-label="取景跟随目标" value={camera?.follow ? '@web' : camera?.blockId ?? ''} disabled={pending}
           onChange={e => {
             setDrawing(false)
             if (e.target.value) void update({ blockId: e.target.value })
             else if (area) void update({ viewport: area })
           }}>
           <option value="">{camera ? '固定取景' : '跟随放置'}</option>
+          {camera?.follow && <option value="@web" disabled>跟随网页 · {camera.follow.factor}×</option>}
           {blocks.map(b => <option key={b.id} value={b.id}>{'跟随 · ' + (b.name || b.path) + (visible.includes(b) ? '' : '（隐藏）')}</option>)}
         </select>
       </label>

@@ -738,10 +738,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string; status?: string }>()
     void Promise.all(documents.map(async reference => {
       try {
-        const snapshot = await documentsAPI.read(reference.documentId)
+        // A save updates the reference badge, not the selected HTML field.
+        // Only excerpts and named project placements need the full model.
+        const needsModel = reference.selection?.some(target =>
+          target.kind === 'markdown-range' || target.kind === 'course-instance' || target.kind === 'course-surface')
+        const snapshot = !needsModel && documentsAPI.readHead
+          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId)
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).at(-1) || '已绑定文档' : snapshot.binding.suggestedName
         const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined
-        return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference), details: { path, location: documentReferenceLocation(reference, snapshot) },
+        return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference),
+          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
       } catch { return { id: reference.documentId, name: documentNames[reference.documentId] ?? '原文档', identity: referenceIdentity(reference), issue: '原文档尚未打开' } }
     })).then(entries => { if (!disposed) {
@@ -1720,9 +1726,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   contextualHandler.current = request => {
     if (!activeRef.current || busy || submittingRef.current) throw new Error('助手尚未就绪，请稍后再发送。')
     if (request.draftOnly) {
-      const added = splitComposerReferences([selectionReference(request.selection, true)])
-        .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'
-          || request.selection.targets.some(selected => selected.kind === 'course-surface' && selected.surfaceId === target.surfaceId)))
+      let added: ExecutionDocumentReference[]
+      if ('htmlLocation' in request) {
+        const { documentId, epoch } = request.htmlLocation
+        const matches = (ref: ExecutionDocumentReference) => ref.documentId === documentId && ref.epoch === epoch
+        // A visible location supplies no new write grant. Retain an existing
+        // restricted pin, otherwise inherit the current document's scope.
+        const pins = documentsRef.current.filter(ref => ref.pinned && matches(ref))
+        const current = currentDocuments.find(matches)
+        added = pins.length ? pins : [wholeDocumentReference({ ...request.htmlLocation, writable: current?.writable ?? [] })]
+      } else {
+        added = splitComposerReferences([selectionReference(request.selection, true)])
+          .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'
+            || request.selection.targets.some(selected => selected.kind === 'course-surface' && selected.surfaceId === target.surfaceId)))
+      }
       const refs = pinReferences(documentsRef.current, added)
       pinDraftContext(activeRef.current.conversationId, refs)
       if (request.instruction) {
@@ -1770,11 +1787,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await captureDocuments(true, false)
       if (!stillOwned()) return
       if (!captured.length) throw new Error('当前没有打开的文档，原引用仍保留。')
-      if (requireSelection && !captured.some(value => glxFocusLabel(value) || value.selection?.length || value.glxSelection?.blockIds.length)) throw new Error('当前没有有效选区，原引用仍保留。')
       const split = splitComposerReferences(captured)
       const added = wholeDocument ? captured.map(wholeDocumentReference)
         : requireSelection && captured.some(glxFocusLabel) ? captured.filter(glxFocusLabel)
-        : requireSelection ? split.filter(reference => reference.selection?.some(target => target.kind !== 'course-surface'))
+        : requireSelection ? automaticComposerReferences(captured).filter(reference => reference.canvasPoint?.rendered ||
+          reference.selection?.some(target => target.kind !== 'course-surface'))
         : split.filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface')
       if (!added.length) throw new Error('当前没有有效选区，原引用仍保留。')
       const base = documentsRef.current.filter(reference => !captured.some(value => value.documentId === reference.documentId

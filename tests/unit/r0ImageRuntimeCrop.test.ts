@@ -28,7 +28,8 @@ async function readPixels(frame: Locator) {
     const start = (y * pixels.width + x) * 4
     return [...pixels.data.slice(start, start + 3)]
   }
-  return { top: rgb(120, 15), left: rgb(8, 120), right: rgb(232, 120), bottom: rgb(120, 225) }
+  return { top: rgb(120, 15), left: rgb(8, 120), right: rgb(232, 120), bottom: rgb(120, 225),
+    center: rgb(120, 120), corner: rgb(25, 25) }
 }
 
 it('keeps the cropped pixels, contain margins and edits in GLX preview and delivery across a manual replacement', async () => {
@@ -61,7 +62,7 @@ it('keeps the cropped pixels, contain margins and edits in GLX preview and deliv
   onTestFinished(() => browser.close())
   const preview = await browser.newPage({ viewport: { width: 240, height: 240 }, deviceScaleFactor: 1 })
   const reader = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 })
-  const check = async (left: number[], right: number[]) => {
+  const frames = async () => {
     const snapshot = session.read()
     const project = modelToProjectData(snapshot.model)
     const block = project.canvas.blocks[0]
@@ -73,7 +74,11 @@ it('keeps the cropped pixels, contain margins and edits in GLX preview and deliv
     await reader.setContent(new TextDecoder().decode(delivery.bytes))
     const delivered = reader.locator('[data-block="picture"]')
     expect(await delivered.boundingBox()).toEqual({ x: 480, y: 240, width: 240, height: 240 })
-    for (const frame of [preview.locator('body'), delivered]) {
+    expect(session.read().revision).toBe(snapshot.revision)
+    return [preview.locator('body'), delivered]
+  }
+  const check = async (left: number[], right: number[]) => {
+    for (const frame of await frames()) {
       const appearance = await frame.locator('img').evaluate(async (image: HTMLImageElement) => {
         await image.decode()
         return { fit: image.style.objectFit, filter: image.style.filter, radius: image.parentElement!.style.borderRadius }
@@ -81,9 +86,8 @@ it('keeps the cropped pixels, contain margins and edits in GLX preview and deliv
       expect(appearance).toMatchObject({ fit: 'contain', radius: '12px' })
       expect(appearance.filter).toContain('brightness(1.2)')
       // The yellow quarter must stay outside the frame, including after mirroring.
-      expect(await readPixels(frame)).toEqual({ top: white, left, right, bottom: white })
+      expect(await readPixels(frame)).toMatchObject({ top: white, left, right, bottom: white })
     }
-    expect(session.read().revision).toBe(snapshot.revision)
   }
 
   const crop = { left: .25, top: 0, right: 0, bottom: 0 }
@@ -104,5 +108,34 @@ it('keeps the cropped pixels, contain margins and edits in GLX preview and deliv
   const { files } = modelToProjectData(session.read().model)
   expect(files[photo.path]).toBe(picture('blue'))
   expect(files[replaced.path]).toBe(picture('lime'))
+  await check(red, green)
+
+  await apply({ kind: 'display', patch: { fit: 'cover', focusX: .37, focusY: .625,
+    safeAreas: [{ label: '仅限编辑器的辅助线', x: .1, y: .1, width: .8, height: .8 }],
+    filters: { grayscale: 1, blur: 2, feather: .6 } } })
+  for (const shape of ['rectangle', 'ellipse']) {
+    if (shape === 'ellipse') await apply({ kind: 'display', patch: { filters: { featherShape: 'ellipse' } } })
+    for (const frame of await frames()) {
+      expect(await frame.innerHTML()).not.toContain('仅限编辑器的辅助线')
+      const image = frame.locator('img')
+      const css = await image.evaluate(async (node: HTMLImageElement) => {
+        await node.decode()
+        return { focus: node.style.objectPosition, filter: node.style.filter }
+      })
+      expect(css.focus).toBe('37% 62.5%')
+      expect(css.filter).toContain('brightness(1.2) contrast(1) saturate(1) grayscale(1) blur(2px)')
+      const { center, corner, right } = await readPixels(frame)
+      expect(Math.max(...center) - Math.min(...center)).toBeLessThan(3)
+      expect(center[0]).toBeLessThan(220)
+      expect(right[0]).toBeGreaterThan(center[0])
+      if (shape === 'ellipse') expect(corner).toEqual(white)
+      else expect(corner[0]).toBeLessThan(250)
+    }
+  }
+  const reset = await apply({ kind: 'display', patch: { fit: 'contain', safeAreas: [],
+    filters: { grayscale: 0, blur: 0, feather: 0 } } })
+  expect(reset.image?.filters).toEqual(display.filters)
+  expect(reset.image?.safeAreas).toBeUndefined()
+  expect(reset.path).toBe(replaced.path)
   await check(red, green)
 }, 30_000)

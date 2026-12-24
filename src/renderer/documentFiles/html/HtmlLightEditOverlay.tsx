@@ -24,6 +24,8 @@ export interface HtmlLightEditOverlayProps {
 
 export function HtmlLightEditOverlay({ target, committed, position, value, onValue, onText, onImage, onStyle, onClose, lease }: HtmlLightEditOverlayProps) {
   const overlay = useRef<HTMLDivElement>(null)
+  const textEditable = target.report.kind === 'text' && target.resolved.status === 'editable' && target.resolved.locator.liveText !== 'none'
+  const imageEditable = target.report.kind === 'image' && target.resolved.status === 'editable' && target.resolved.locator.liveImage !== false
   const [placed, setPlaced] = useState(position)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState<string | null>(null)
@@ -33,7 +35,7 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
   const [choosing, setChoosing] = useState(false)
   const imageSelection = useRef(0)
   const imageResults = window.desktopAPI?.imageResults
-  const canChoose = target.resolved.status === 'editable' && window.desktopAPI?.execution && imageResults?.choices && imageResults.readChoice
+  const canChoose = imageEditable && window.desktopAPI?.execution && imageResults?.choices && imageResults.readChoice
   useLayoutEffect(() => {
     if (target.report.kind !== 'image') return
     setChoosing(false)
@@ -41,7 +43,7 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
     // A file dialog or a full-size image read can outlive both the hit and its preview.
     return () => { imageSelection.current++ }
   }, [directory, committed.documentId, committed.epoch, committed.revision, lease?.leaseId, lease?.loadId,
-    target.report.kind, target.report.handle, target.report.rawText, target.resolved.status])
+    target.report.kind, target.report.handle, target.report.rawText, target.resolved.status, imageEditable])
   useLayoutEffect(() => {
     const element = overlay.current
     if (!element) return
@@ -98,14 +100,14 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
       event.preventDefault(); event.stopPropagation(); onClose()
     }}
     className={`html-preview-light-edit${target.report.kind === 'image' ? ' image-edit-panel' : ''}`} style={{ left: placed.left, top: placed.top }}>
-    {target.report.kind === 'image' ? <ImageEditControls replace={target.resolved.status === 'editable' && !busy ? () => { void submit() } : undefined}
+    {target.report.kind === 'image' ? <ImageEditControls replace={imageEditable && !busy ? () => { void submit() } : undefined}
       resultPicker={canChoose && <button type="button" aria-expanded={choosing} disabled={busy} onClick={() => setChoosing(!choosing)}>从图片成果选择</button>}
       close={onClose}>
       {choosing && canChoose && <HtmlImageResults directory={directory} busy={busy} choose={item => { void submit(item) }} />}
-      <p>换图保留原有 HTML 布局和尺寸属性。</p>
+      {imageEditable && <p>换图保留原有 HTML 布局和尺寸属性。</p>}
     </ImageEditControls> : <div className="html-preview-light-edit__heading">编辑文字</div>}
-    {target.resolved.status !== 'editable' && <p>这个位置暂时无法定位，请重新选择要修改的文字或图片。</p>}
-    {target.report.kind === 'text' && target.resolved.status === 'editable' && <textarea aria-label="HTML 文字" value={value} disabled={busy}
+    {!imageEditable && !textEditable && <p>可以将画面位置引用到 AI 草稿。</p>}
+    {textEditable && <textarea aria-label="HTML 文字" value={value} disabled={busy}
       onChange={event => onValue(event.target.value)} rows={Math.min(8, Math.max(2, value.split('\n').length))} />}
     {onStyle && target.resolved.status === 'editable' && <details className="html-preview-light-edit__properties">
       <summary>文字与尺寸属性</summary>
@@ -121,8 +123,8 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
       }}>应用属性</button>
     </details>}
     <div className="html-preview-light-edit__actions">
-      {target.report.kind === 'text' && target.resolved.status === 'editable' && <button type="button" disabled={busy || (target.report.kind === 'text' && value === target.report.rawText)} onClick={() => void submit()}>
-        {target.report.kind === 'text' ? '应用' : '选择图片'}
+      {textEditable && <button type="button" disabled={busy || value === target.report.rawText} onClick={() => void submit()}>
+        应用
       </button>}
       <HtmlTargetAiButton target={target} committed={committed} lease={lease} />
       {target.report.kind === 'text' && <button type="button" disabled={busy} onClick={onClose}>关闭</button>}

@@ -181,7 +181,7 @@ export interface DocumentStateTransition {
   disposition: DocumentDisposition
   binding?: DocumentBinding
   modelChange?: DocumentAcceptedChange
-  savedModel?: { model: DocumentModel } | { clear: true }
+  savedModel?: { model: DocumentModel } | { clear: true } | { current: true }
   history?: DocumentHistoryAction
   operation?: DurableDocumentState['operations'][number]
   stoppedRuns?: string[]

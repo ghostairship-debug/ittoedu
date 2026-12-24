@@ -4,6 +4,7 @@ import { pageSources } from '../../../shared/html/pageSources'
 import { editProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
 import { replaceProgramText, type ProgramTextHit } from '../../../shared/html/programTextBindings'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { commitHtmlSource } from './commitHtmlSource'
 
@@ -28,6 +29,15 @@ export async function commitProgramEdit(entry: DocumentSnapshot, lease: HtmlPrev
     : editProgramStructure(file.text, edit, file.path ? 'module' : 'html', file.entryHtml)
   if (next === undefined) throw new Error('这处改动无法定位到当前网页，原稿已保留。')
   if (!file.path) {
+    if ('field' in edit && 'observed' in edit.field && entry.model.source.includes(HTML_AUTHORING_DATA_ID)) {
+      // This was a verified program field in this exact page, not a rewrite
+      // of the page. Keep unrelated legacy data under its existing owner.
+      const previous = analyzeHtmlAuthoringRecords(entry.model.source)
+      if (file.text !== previous.source) throw new Error('网页已经变化，请刷新预览后继续。')
+      const source = patchHtmlAuthoringRecords(next + (previous.legacyData()?.text ?? ''), previous.authoringRecords)
+      await commitHtmlSource(entry, source, undefined, undefined, inline)
+      return {}
+    }
     const rewrite = reconcileHtmlRewrite(entry.model.source, next)
     await commitHtmlSource(entry, rewrite.source, undefined, undefined, inline)
     return { notice: rewrite.notice }

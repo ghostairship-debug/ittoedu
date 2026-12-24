@@ -17,10 +17,15 @@ const block = z.number().int().min(2).max(160)
 // A painted mask is one gesture, even when it contains several disjoint areas.
 const rectangles = z.array(rectangle).min(1)
 export const maxPlacedImageBytes = 24 * 1024 * 1024
+export const maxEditedImagePixels = 64_000_000
 export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('glb.move'), node: z.number().int().nonnegative(),
     translation: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]) }).strict(),
   z.object({ type: z.literal('image.crop'), rectangle }).strict(),
+  z.strictObject({ type: z.literal('image.recolor'), from: color, to: color, tolerance: z.int().min(0).max(255) }),
+  z.strictObject({ type: z.literal('image.resample'), width: z.int().positive(), height: z.int().positive() })
+    .refine(op => op.width * op.height <= maxEditedImagePixels, '重采样后图片超过 6400 万像素，请缩小尺寸。'),
+  z.strictObject({ type: z.literal('image.restore') }),
   z.object({ type: z.literal('image.rotate'), degrees: quarterTurn }).strict(),
   z.object({ type: z.literal('image.flip'), direction: z.enum(['horizontal', 'vertical']) }).strict(),
   z.object({ type: z.literal('image.adjust'), brightness: adjustment, saturation: adjustment, contrast: adjustment,

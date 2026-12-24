@@ -1,5 +1,7 @@
-import { changesMetaUrl, isMetaUrl } from '../../shared/html/modules/moduleMetadata'
-import { parseHtmlStartTag, readHtmlRawText } from '../../shared/html/htmlSourceScanner'
+import { isMetaUrl } from '../../shared/html/modules/moduleMetadata'
+import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { isHtmlTextReader } from '../../shared/html/liveTextReader'
 import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
@@ -8,7 +10,7 @@ import { parseSourceSyntax, typeOnlyModuleReference } from '../../shared/html/mo
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { decodeCssReference, imageSetStringStarts } from '../../shared/composition/projectReferences'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
-import { analyzeJavaScriptClosure, CSS_RESOURCE_PROPERTIES, nonResourceStyle } from './javascriptClosureProof'
+import { analyzeJavaScriptClosure, CSS_RESOURCE_PROPERTIES, LOCAL_MEDIA_RESOLVER_PREFIX, nonResourceStyle } from './javascriptClosureProof'
 import type { RemoteReference as Remote } from './types'
 import type {
   ExtractedResource,
@@ -59,7 +61,6 @@ type Sink = {
   closedDirectories?: ReadonlySet<string>
   javascriptSerial?: number
 }
-type Flags = { url: boolean; remote: boolean }
 type DataHit = {
   kind: 'media' | 'non-base64' | 'unsupported' | 'invalid'
   mime: string
@@ -125,14 +126,19 @@ function addResource(sink: Sink, bytes: Uint8Array, mediaType: string, origin: E
   return key
 }
 
-function decodeBase64(payload: string): Uint8Array | null {
-  const compact = payload.replace(/[\t\n\f\r ]/g, '')
-  if (compact.length % 4 === 1 || (compact && !/^[A-Za-z0-9+/]*={0,2}$/.test(compact))) return null
+const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+// parseDataUri has already limited the payload to the base64 alphabet,
+// padding and optional HTML whitespace. Validate the last quantum directly
+// instead of encoding the entire decoded file again to check its pad bits.
+function decodeBase64(payload: string, allowWhitespace: boolean): Uint8Array | null {
+  const compact = allowWhitespace ? payload.replace(/[\t\n\f\r ]/g, '') : payload
   const pad = compact.indexOf('=')
-  if (pad !== -1 && (!/^={1,2}$/.test(compact.slice(pad)) || compact.length % 4 !== 0)) return null
-  const buffer = Buffer.from(compact, 'base64')
-  if (buffer.toString('base64').replace(/=+$/, '') !== compact.replace(/=+$/, '')) return null
-  return new Uint8Array(buffer)
+  if (pad !== -1 && (compact.length % 4 || compact.length - pad > 2 || !/^={1,2}$/.test(compact.slice(pad)))) return null
+  const end = pad === -1 ? compact.length : pad
+  const tail = end % 4
+  if (tail === 1 || tail && (base64Alphabet.indexOf(compact[end - 1]) & (tail === 2 ? 15 : 3))) return null
+  return Buffer.from(compact, 'base64')
 }
 
 function parseDataUri(text: string, index: number, allowWhitespace: boolean): DataHit | null {
@@ -173,14 +179,12 @@ function parseDataUri(text: string, index: number, allowWhitespace: boolean): Da
     return { kind: 'non-base64', mime, end: j, text: text.slice(index, j) }
   }
   const dataStart = j
-  while (j < text.length) {
-    const ch = text[j]
-    if (/[A-Za-z0-9+/=]/.test(ch) || (allowWhitespace && /[\t\n\f\r ]/.test(ch))) { j++; continue }
-    break
-  }
+  const end = allowWhitespace ? /[^A-Za-z0-9+/=\t\n\f\r ]/g : /[^A-Za-z0-9+/=]/g
+  end.lastIndex = j
+  j = end.exec(text)?.index ?? text.length
   while (j > dataStart && /[\t\n\f\r ]/.test(text[j - 1])) j--
   const uriText = text.slice(index, j)
-  const bytes = decodeBase64(text.slice(dataStart, j))
+  const bytes = decodeBase64(text.slice(dataStart, j), allowWhitespace)
   if (!bytes) return { kind: 'invalid', mime, end: j, text: uriText }
   if (!/^(image|audio|video|font)\//.test(mime)) return { kind: 'unsupported', mime, end: j, text: uriText }
   return { kind: 'media', mime, bytes, end: j, text: uriText }
@@ -300,8 +304,10 @@ function rewriteRelative(reference: string, context: Context, baseDir: string, s
 }
 
 function rewriteSingleUrl(rawUrl: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, allowWhitespace: boolean, usage: Usage = 'unknown'): { value: string; changed: boolean } {
-  const lead = rawUrl.match(/^[\t\n\f\r ]*/)?.[0] ?? ''
-  const trail = rawUrl.match(/[\t\n\f\r ]*$/)?.[0] ?? ''
+  let start = 0, end = rawUrl.length
+  while (start < end && /[\t\n\f\r ]/.test(rawUrl[start])) start++
+  while (end > start && /[\t\n\f\r ]/.test(rawUrl[end - 1])) end--
+  const lead = rawUrl.slice(0, start), trail = rawUrl.slice(end)
   const core = rawUrl.slice(lead.length, rawUrl.length - trail.length)
   if (!core || core.startsWith('#')) return { value: rawUrl, changed: false }
   if (/^https?:\/\//i.test(baseDir) && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(core)) {
@@ -341,35 +347,16 @@ function rewriteSingleUrl(rawUrl: string, context: Context, baseDir: string, sin
   return relative.changed ? { value: lead + relative.value + trail, changed: true } : { value: rawUrl, changed: false }
 }
 
-function folded(text: string): string {
-  const lower = text.toLowerCase()
-  return lower.length === text.length ? lower : text
-}
-
-function indexOfUrl(lower: string, from: number): number {
-  let index = from
-  while ((index = lower.indexOf('url', index)) !== -1) {
-    const prev = index > 0 ? lower[index - 1] : ''
-    if (prev && /[a-z0-9_\-%]/.test(prev)) { index += 3; continue }
-    let j = index + 3
-    while (j < lower.length && /[\t\n\f\r ]/.test(lower[j])) j++
-    if (lower[j] === '(') return index
-    index += 3
+// Search once for the next delimiter, even in multi-megabyte data URLs.
+// A backslash protects the next character from terminating a quoted string.
+function quotedEnd(text: string, from: number, quote: string): number {
+  const boundary = quote === '"' ? /["\\]/g : /['\\]/g
+  boundary.lastIndex = from
+  while (boundary.test(text)) {
+    if (text[boundary.lastIndex - 1] === quote) return boundary.lastIndex - 1
+    boundary.lastIndex++
   }
-  return -1
-}
-
-function findNext(text: string, lower: string, from: number, flags: Flags): number {
-  let best = -1
-  const consider = (index: number) => { if (index !== -1 && (best === -1 || index < best)) best = index }
-  consider(lower.indexOf('data:', from))
-  if (flags.url) consider(indexOfUrl(lower, from))
-  if (flags.remote) {
-    consider(lower.indexOf('http://', from))
-    consider(lower.indexOf('https://', from))
-    consider(text.indexOf('//', from))
-  }
-  return best
+  return text.length
 }
 
 function readUrlCall(text: string, index: number): { inner: string; quote: '"' | "'" | ''; end: number } | null {
@@ -382,18 +369,21 @@ function readUrlCall(text: string, index: number): { inner: string; quote: '"' |
   if (text[j] === '"' || text[j] === "'") { quote = text[j] as '"' | "'"; j++ }
   const innerStart = j
   if (quote) {
-    while (j < text.length && text[j] !== quote) j += text[j] === '\\' ? 2 : 1
+    j = quotedEnd(text, j, quote)
     const innerEnd = j
     if (text[j] === quote) j++
     while (j < text.length && /[\t\n\f\r ]/.test(text[j])) j++
     if (text[j] === ')') j++
     return { inner: text.slice(innerStart, innerEnd), quote, end: j }
   }
-  while (j < text.length && text[j] !== ')' && !/[\t\n\f\r ]/.test(text[j])) {
+  const boundary = /[)\\\t\n\f\r ]/g
+  while (j < text.length) {
+    boundary.lastIndex = j
+    j = boundary.exec(text)?.index ?? text.length
     if (text[j] === '\\') {
       const escape = /^\\(?:[\da-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f])/i.exec(text.slice(j))
       j += escape?.[0].length ?? 1
-    } else j++
+    } else break
   }
   const innerEnd = j
   while (j < text.length && /[\t\n\f\r ]/.test(text[j])) j++
@@ -422,19 +412,19 @@ function readRemote(text: string, index: number): { url: string; end: number } |
   return match ? { url: match[0], end: index + match[0].length } : null
 }
 
-function rewriteEmbedded(text: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, flags: Flags, allowWhitespace: boolean): string {
-  if (!/data:|url\s*\(|https?:\/\/|\/\//i.test(text)) return text
-  const lower = folded(text)
+function rewriteEmbedded(text: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, includeLinks: boolean): string {
+  const token = includeLinks ? /data:|(?<![a-z0-9_%-])url(?=[\t\n\f\r ]*\()|(?:https?:)?\/\//gi : /data:/gi
   const parts: string[] = []
   let cursor = 0
   let i = 0
   let changed = false
   while (i < text.length) {
-    const next = findNext(text, lower, i, flags)
-    if (next < 0) break
-    const head = lower.slice(next, next + 5)
+    token.lastIndex = i
+    const match = token.exec(text)
+    if (!match) break
+    const next = match.index, head = match[0].toLowerCase()
     if (head === 'data:') {
-      const hit = parseDataUri(text, next, allowWhitespace)
+      const hit = parseDataUri(text, next, false)
       if (!hit) { i = next + 5; continue }
       const applied = dataUriReplacement(hit, context, sink)
       if (applied.changed) {
@@ -445,7 +435,7 @@ function rewriteEmbedded(text: string, context: Context, baseDir: string, sink: 
       i = hit.end
       continue
     }
-    if (flags.url && lower.startsWith('url', next)) {
+    if (head === 'url') {
       const call = readUrlCall(text, next)
       if (!call) { i = next + 3; continue }
       const inner = rewriteSingleUrl(call.inner, context, baseDir, sink, siblings, Boolean(call.quote))
@@ -457,7 +447,7 @@ function rewriteEmbedded(text: string, context: Context, baseDir: string, sink: 
       i = call.end > next ? call.end : next + 3
       continue
     }
-    const remote = flags.remote ? readRemote(text, next) : null
+    const remote = readRemote(text, next)
     if (remote) {
       sink.remoteReferences.push({ url: remote.url, context, usage: context === 'css-url' ? 'image' : 'unknown' })
       i = remote.end
@@ -521,26 +511,17 @@ export function wrapCssImport(source: string, value: string): string | undefined
 }
 
 function rewriteCss(css: string, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, propertyHint?: string): string {
-  const lower = folded(css)
+  const token = /\/\*|["']|(?<![a-z0-9_%-])url(?=[\t\n\f\r ]*\()|@import|data:/gi
   const parts: string[] = []
   let cursor = 0
   let i = 0
   let changed = false
-  const imageSetStrings = imageSetStringStarts(css)
-  const nextAt = (from: number) => {
-    let best = -1
-    const consider = (index: number) => { if (index !== -1 && (best === -1 || index < best)) best = index }
-    consider(css.indexOf('/*', from))
-    consider(css.indexOf('"', from))
-    consider(css.indexOf("'", from))
-    consider(indexOfUrl(lower, from))
-    consider(lower.indexOf('@import', from))
-    consider(lower.indexOf('data:', from))
-    return best
-  }
+  const imageSetStrings = /image-set\(/i.test(css) ? imageSetStringStarts(css) : undefined
   while (i < css.length) {
-    const next = nextAt(i)
-    if (next < 0) break
+    token.lastIndex = i
+    const hitToken = token.exec(css)
+    if (!hitToken) break
+    const next = hitToken.index, head = hitToken[0].toLowerCase()
     if (css.startsWith('/*', next)) {
       const end = css.indexOf('*/', next + 2)
       i = end === -1 ? css.length : end + 2
@@ -548,14 +529,13 @@ function rewriteCss(css: string, baseDir: string, sink: Sink, siblings: Map<stri
     }
     const quote = css[next]
     if (quote === '"' || quote === "'") {
-      let j = next + 1
-      while (j < css.length && css[j] !== quote) j += css[j] === '\\' ? 2 : 1
+      let j = quotedEnd(css, next + 1, quote)
       const closed = j < css.length
       if (closed) j++
       const inner = css.slice(next + 1, closed ? j - 1 : j)
-      const rewritten = imageSetStrings.has(next)
+      const rewritten = imageSetStrings?.has(next)
         ? rewriteSingleUrl(inner, 'css-url', baseDir, sink, siblings, false, 'image').value
-        : rewriteEmbedded(inner, 'css-url', baseDir, sink, siblings, { url: false, remote: false }, false)
+        : rewriteEmbedded(inner, 'css-url', baseDir, sink, siblings, false)
       if (rewritten !== inner) {
         changed = true
         parts.push(css.slice(cursor, next), quote + rewritten + (closed ? quote : ''))
@@ -564,7 +544,7 @@ function rewriteCss(css: string, baseDir: string, sink: Sink, siblings: Map<stri
       i = j
       continue
     }
-    if (lower.startsWith('@import', next)) {
+    if (head === '@import') {
       const match = /^@import\s+(?:url\(\s*(['"]?)([^)'"\s]+)\1\s*\)|(['"])([^'"]+)\3)\s*([^;]*);/i.exec(css.slice(next))
       if (!match) { addDiagnostic(sink, 'warning', 'unsupported-css-import', '无法解析 CSS @import'); i = next + 7; continue }
       const reference = match[2] ?? match[4]
@@ -594,7 +574,7 @@ function rewriteCss(css: string, baseDir: string, sink: Sink, siblings: Map<stri
       i = next + match[0].length
       continue
     }
-    if (lower.startsWith('url', next)) {
+    if (head === 'url') {
       const call = readUrlCall(css, next)
       if (!call) { i = next + 3; continue }
       const inner = rewriteSingleUrl(decodeCssReference(call.inner), 'css-url', baseDir, sink, siblings, Boolean(call.quote), cssUrlUsage(css, next, propertyHint))
@@ -674,19 +654,21 @@ function collectModule(reference: string, baseDir: string, sink: Sink, siblings:
 }
 
 type JavaScriptAnalysis = {
-  root: JavaScriptNode; inertPolyfills: Set<JavaScriptNode>; closureProof: ReturnType<typeof analyzeJavaScriptClosure>
-  bindings?: { constants: Map<string, string>; declarations: Map<string, number>; ambiguous: Set<string>;
-    identifiers: Set<string>; mutableMetaUrl: boolean; mediaDeclarators: JavaScriptNode[] }
+  root: JavaScriptNode; closureProof: ReturnType<typeof analyzeJavaScriptClosure>
+  constants?: Map<string, string>
 }
 /** This cache contains no filenames, bytes, permission decisions or rewritten URLs. */
 export type JavaScriptAnalysisCache = Map<'script' | 'module' | 'typed', Map<string, JavaScriptAnalysis>>
 
-function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本', typed = false): string {
+function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本', typed = false,
+  inline?: { at: number; ranges: NonNullable<ExtractHtmlResourcesResult['textRanges']> }): string {
   type Node = JavaScriptNode
+  let acornSource: string | undefined = code
   // Retain offsets into the author's source. Only the delivery compiler emits JS.
   const syntax = (body: string): Node => {
     try { return parse(body, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as Node }
     catch (error) {
+      acornSource = undefined
       if (typed) {
         const program = parseSourceSyntax(body)
         if (program) return program
@@ -717,14 +699,14 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
             && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
         }
       }
-      analysis = { root, inertPolyfills, closureProof: analyzeJavaScriptClosure(root, inertPolyfills) }
+      analysis = { root, closureProof: analyzeJavaScriptClosure(root, inertPolyfills, acornSource) }
       cache?.set(code, analysis)
     }
   } catch (error) {
     addDiagnostic(sink, 'error', 'script-parse', `${scriptLabel} 无法解析: ${String(error)}；请修正该脚本的语法后重试`)
     return code
   }
-  const { root, inertPolyfills, closureProof } = analysis
+  const { root, closureProof } = analysis
   const preserveScript = closureProof.frameworkError || closureProof.capabilityErrors.length > 0
   const outputSink = sink
   if (preserveScript) {
@@ -754,9 +736,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   }
   // Resolve only unambiguous top-level const strings. A shadow, reassignment or
   // non-literal initializer makes a sink unknown and therefore a clear failure.
-  const retainedBindings = analysis.bindings
-  const constants = retainedBindings?.constants ?? new Map<string, string>()
-  if (!retainedBindings) for (const statement of root.body as Node[]) if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
+  const { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators } = closureProof.names
+  const constants = analysis.constants ?? new Map<string, string>()
+  if (!analysis.constants) for (const statement of root.body as Node[]) if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
     for (const declarator of statement.declarations as Node[]) {
       const id = declarator.id as Node, initial = declarator.init as Node | undefined
       if (id.type === 'Identifier' && initial) {
@@ -765,52 +747,15 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       }
     }
   }
-  const declarations = retainedBindings?.declarations ?? new Map<string, number>()
-  const ambiguous = retainedBindings?.ambiguous ?? new Set<string>()
-  let mutableMetaUrl = retainedBindings?.mutableMetaUrl ?? false
-  const identifiers = retainedBindings?.identifiers ?? new Set<string>(), dynamicUrls = new Map<string, string>()
-  const mediaDeclarators = retainedBindings?.mediaDeclarators ?? []
-  sink.javascriptSerial = (sink.javascriptSerial ?? 0) + 1
-  let dynamicResolver = `__cwLocalMedia${sink.javascriptSerial}_0`
-  const patternNames = (pattern: Node | undefined): string[] => {
-    if (!pattern) return []
-    if (pattern.type === 'Identifier') return [String(pattern.name)]
-    if (pattern.type === 'AssignmentPattern') return patternNames(pattern.left as Node)
-    if (pattern.type === 'RestElement') return patternNames(pattern.argument as Node)
-    if (pattern.type === 'ArrayPattern') return (pattern.elements as Array<Node | null>).flatMap(item => patternNames(item ?? undefined))
-    if (pattern.type === 'ObjectPattern') return (pattern.properties as Node[]).flatMap(item =>
-      patternNames((item.type === 'RestElement' ? item.argument : item.value) as Node))
-    return []
-  }
-  const scanBindings = (node: Node): void => {
-    if (node.type === 'Identifier') identifiers.add(String(node.name))
-    if (node.type === 'VariableDeclarator') mediaDeclarators.push(node)
-    if (node.type === 'VariableDeclarator') for (const name of patternNames(node.id as Node))
-      declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    if (node.type === 'AssignmentExpression') for (const name of patternNames(node.left as Node)) ambiguous.add(name)
-    if (node.type === 'UpdateExpression') for (const name of patternNames(node.argument as Node)) ambiguous.add(name)
-    if (['FunctionDeclaration', 'FunctionExpression', 'ClassDeclaration', 'ClassExpression'].includes(node.type))
-      for (const name of patternNames(node.id as Node | undefined)) declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    if (node.type === 'ImportDeclaration') for (const specifier of node.specifiers as Node[])
-      for (const name of patternNames(specifier.local as Node)) declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    mutableMetaUrl ||= changesMetaUrl(node)
-    if (['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type))
-      for (const param of node.params as Node[]) for (const name of patternNames(param)) ambiguous.add(name)
-    if (node.type === 'CatchClause') for (const name of patternNames(node.param as Node | undefined)) ambiguous.add(name)
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) {
-        for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') scanBindings(child as Node)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') scanBindings(value as Node)
-    }
-  }
-  if (!retainedBindings) {
-    scanBindings(root)
+  if (!analysis.constants) {
     for (const name of constants.keys()) if (declarations.get(name) !== 1 || ambiguous.has(name)) constants.delete(name)
-    // Name bindings are pure syntax facts. DOM usage, directories, resources and
-    // rewritten URLs below remain specific to each real consumer.
-    analysis.bindings = { constants, declarations, ambiguous, identifiers, mutableMetaUrl, mediaDeclarators }
+    analysis.constants = constants
   }
-  for (let index = 1; identifiers.has(dynamicResolver); index++) dynamicResolver = `__cwLocalMedia${sink.javascriptSerial}_${index}`
+  const dynamicUrls = new Map<string, string>()
+  sink.javascriptSerial = (sink.javascriptSerial ?? 0) + 1
+  const resolverBase = `${LOCAL_MEDIA_RESOLVER_PREFIX}${sink.javascriptSerial}_`
+  let dynamicResolver = resolverBase + '0'
+  for (let index = 1; resolverNames.has(dynamicResolver); index++) dynamicResolver = resolverBase + index
   const isDocumentCreateElement = (call: Node): boolean => {
     if (call.type !== 'CallExpression') return false
     const callee = call.callee as Node
@@ -954,7 +899,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   const rewriteUrl = (url: string, name: string, usage: Usage): string => {
     if (!url.trim() || url.trim().startsWith('#')) return url
     if (name === 'srcset') return rewriteSrcset(url, baseDir, sink, siblings, usage)
-    if (/^data:/i.test(url.trim())) return rewriteEmbedded(url, 'js-string', baseDir, sink, siblings, { url: true, remote: true }, false)
+    if (/^data:/i.test(url.trim())) return rewriteEmbedded(url, 'js-string', baseDir, sink, siblings, true)
     return rewriteSingleUrl(url, 'js-string', baseDir, sink, siblings, false, usage).value
   }
   const moduleMediaUrl = (value: Node): boolean => {
@@ -995,15 +940,46 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     }
     writeString(value, rewriteUrl(url, name, usage))
   }
-  const visit = (node: Node, withinInertPolyfill = false) => {
-    if (handled.has(node)) return
-    moduleMediaUrl(node)
+  const visit = (node: Node) => {
+    if (node.type === 'NewExpression' || node.type === 'MemberExpression') moduleMediaUrl(node)
     // An authored HTML image template can name an actual local directory while
     // its filename comes from a callback or dataset. Capture only that explicit
     // media directory; do not infer arbitrary strings or execute the program.
     if (node.type === 'TemplateLiteral') {
       const expressions = node.expressions as Node[], quasis = node.quasis as Array<Node & { value: { cooked: string | null } }>
-      const template = quasis.map((part, index) => (part.value.cooked ?? '') + (index < expressions.length ? `__cw_media_${index}__` : '')).join('')
+      const hole = (index: number) => `__cw_media_${index}__`
+      const template = quasis.map((part, index) => (part.value.cooked ?? '') + (index < expressions.length ? hole(index) : '')).join('')
+      // An output assignment can start or end with a caption next to a
+      // computed value. Only project literal portions of text nodes, never
+      // the interpolation, markup, an attribute, or a URL template.
+      const parent = closureProof.parentOf(node)
+      const display = inline && parent?.type === 'AssignmentExpression' && parent.operator === '=' &&
+        parent.right === node && ['innerHTML', 'outerHTML', 'innerText', 'textContent'].includes(memberName(parent.left as Node) ?? '')
+      if (inline && expressions.length && (display || template.includes('<') && template.includes('>'))) {
+        const { tokens, diagnostics } = scanHtmlSource(template)
+        let part = 0, offset = 0
+        if (!diagnostics.length) for (const token of tokens) {
+          if (token.kind !== 'text') continue
+          const { start, end } = token.span
+          if (template[start - 1] !== '>' && !(display && start === 0)) continue
+          if (template[end] !== '<' && !(display && end === template.length)) continue
+          while (part < quasis.length && offset < end) {
+            const literal = quasis[part], cooked = literal.value.cooked ?? ''
+            const limit = offset + cooked.length
+            const left = Math.max(start, offset), right = Math.min(end, limit)
+            if ((display || left === start && right === end) && left < right && right - left <= 1024 &&
+                cooked === code.slice(literal.start, literal.end)) {
+              const text = template.slice(left, right)
+              if (text.trim() && isPlainRecordText(text)) {
+                const at = inline.at + literal.start - offset
+                inline.ranges.push({ start: at + left, end: at + right })
+              }
+            }
+            if (limit >= end) break
+            offset = limit + hole(part++).length
+          }
+        }
+      }
       if (template.includes('<img')) {
         const inspectTemplate = (element: DefaultTreeAdapterTypes.Node): void => {
           if ('tagName' in element && element.tagName === 'img') {
@@ -1128,8 +1104,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const callee = node.callee as Node | undefined
       const name = callee?.type === 'Identifier' ? String(callee.name) : callee ? memberName(callee) : null
       if (name && ['fetch', 'importScripts', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'XMLHttpRequest', 'sendBeacon'].includes(name)) {
-        const modulepreloadPolyfill = name === 'fetch' && withinInertPolyfill
-        if (name === 'fetch' && !modulepreloadPolyfill && callee && captureFetch(node, callee)) capturedFetch.add(callee)
+        const modulepreloadPolyfill = name === 'fetch' && closureProof.inInert(node)
+        if (name === 'fetch' && !modulepreloadPolyfill && callee && (closureProof.forwardsFetch(callee) || captureFetch(node, callee))) capturedFetch.add(callee)
         else if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
       }
       if (node.type === 'NewExpression' && name === 'Audio' && (node.arguments as Node[])[0]) urlSink((node.arguments as Node[])[0], 'Audio', declarations.has('Audio') ? 'unknown' : 'media')
@@ -1148,17 +1124,27 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
         if (name === 'insertAdjacentHTML' && args[1]) embeddedSink(args[1], 'html', name)
       }
     }
-    if (handled.has(node)) return
-    const childInInertPolyfill = withinInertPolyfill || inertPolyfills.has(node)
-    for (const key of Object.keys(node)) {
-      if (key === 'parent') continue
-      const value = node[key]
-      if (Array.isArray(value)) {
-        for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') visit(child as Node, childInInertPolyfill)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') visit(value as Node, childInInertPolyfill)
+  }
+  // A rewrite owns its whole subtree. Propagate that fact in the lexical
+  // index's preorder instead of recursively discovering the same children.
+  for (const node of closureProof.nodes) {
+    if (handled.size) {
+      if (handled.has(node)) continue
+      if (handled.has(closureProof.parentOf(node)!)) { handled.add(node); continue }
+    }
+    switch (node.type) {
+      case 'MemberExpression':
+        if (sourceType === 'module') visit(node)
+        break
+      case 'Program': case 'AssignmentExpression': case 'CallExpression': case 'NewExpression':
+      case 'TemplateLiteral': case 'ImportDeclaration': case 'ImportExpression':
+      case 'ExportAllDeclaration': case 'ExportNamedDeclaration': visit(node)
     }
   }
-  visit(root)
+  if (inline) for (const slot of closureProof.unusedDisplayText()) {
+    if (slot.end - slot.start > 1024 || !isPlainRecordText(code.slice(slot.start + 1, slot.end - 1))) continue
+    inline.ranges.push({ start: inline.at + slot.start + 1, end: inline.at + slot.end - 1 })
+  }
   if (closureProof.networkCalls.some(node => !capturedFetch.has(node))) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   if (dynamicUrls.size) {
     const insertion = (root.body as Node[]).find(statement => !statement.directive)?.start ?? code.length
@@ -1330,7 +1316,12 @@ function keptStyleAttributes(attrs: ParsedAttr[]): ParsedAttr[] {
   return attrs.filter(attribute => ['media', 'title', 'id', 'class', 'nonce'].includes(attribute.name)).map(attribute => ({ ...attribute }))
 }
 
-function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false): string {
+/** Preserve JS quoting, template syntax, HTML tokenizer state and URL-shaped
+ * strings. Only ranges excluded by the dependency analysis can vary. */
+export const isPlainRecordText = (text: string) => !/[\r\n\u2028\u2029\x00\\<>`${}/:]/.test(text)
+
+function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false,
+  ranges?: ExtractHtmlResourcesResult['textRanges']): string {
   const priorFetchBase = sink.fetchBase
   if (!embedded && priorFetchBase !== undefined) sink.fetchBase = baseDir
   // HTML's first base applies to references before it too. Parse only markup,
@@ -1378,7 +1369,9 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     }
     if ('childNodes' in node) node.childNodes.forEach(metadata)
   }
-  metadata(parseHtml(html))
+  // Embedded assets are often much larger than the DOM used for ID and
+  // import-map lookup. Reuse the editor's raw-text-aware parse here.
+  metadata(parseHtmlSourceDocument(html))
   const parts: string[] = []
   let i = 0
   let mediaParent: string | null = null
@@ -1577,9 +1570,10 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       }
       if (!inlined && !src?.hasValue) {
         const baseKind = javascriptKind(attributeBy(tag.attrs, 'type')?.hasValue ? attributeBy(tag.attrs, 'type')!.rawValue : null)
-        body = neutralizeScriptClose(baseKind === 'other'
+        body = neutralizeScriptClose(baseKind === 'other' || isHtmlTextReader(html, tagStart, raw.closeEnd)
           ? body
-          : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`))
+          : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`, false,
+            ranges && { at: tag.end, ranges }))
       }
       const start = tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, false) : html.slice(tagStart, tag.end)
       parts.push(start, body)
@@ -1612,7 +1606,10 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   sink.javascriptAnalysisCache = input.javascriptAnalysisCache
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
-  const html = transformHtml(projectSiteEntry(input.html), sink, siblings)
-  return { html, ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
+  const site = projectSiteEntry(input.html)
+  const ranges: ExtractHtmlResourcesResult['textRanges'] = input.collectTextRanges && site === input.html ? [] : undefined
+  const html = transformHtml(site, sink, siblings, '', false, ranges)
+  ranges?.sort((a, b) => a.start - b.start)
+  return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }
 }

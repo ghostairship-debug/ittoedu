@@ -11,7 +11,9 @@ import type { LessonMaterialRecord } from '../../shared/materialExtraction'
 import { LessonMaterialBrowser } from '../lessonMaterials/LessonMaterialBrowser'
 import { extractLessonMaterialOffice, importLessonMaterialPdf } from '../lessonMaterials/lessonMaterialPdfImport'
 import { GlxMaterialPreview } from './GlxMaterialPreview'
-import { lessonItems, materialMatches, materialPlacements, officeMaterialText, playable, prepareFragments, projectMaterials } from './glxMaterials'
+import { dispatchRevealInExplorer } from '../workbench/revealInExplorer'
+import { MATERIALS } from './glxImageTransfer'
+import { formatDimensions, lessonItems, materialMatches, materialPlacements, officeMaterialText, playable, prepareFragments, projectMaterials } from './glxMaterials'
 import './glxMaterials.css'
 
 type Props = {
@@ -41,6 +43,7 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
   const [checked, check] = useState<string[]>([])
   const [confirm, review] = useState<string[]>()
   const [lengths, measure] = useState<Record<string,number|null>>({})
+  const [imageSizes, noteSize] = useState<Record<string, string>>({})
   const [bodies, indexOffice] = useState<Record<string,string|null>>({})
   const [lessons, list] = useState<LessonWorkspace[]>([]), [lesson, choose] = useState('')
   const [records, load] = useState<LessonMaterialRecord[]>([])
@@ -55,8 +58,11 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
     return item && { lessonId:lesson, rootPath:item.identity.normalizedDirectory }
   }, [lessons, lesson])
   const external = tab === 'lesson', cleaning = tab === 'unused'
-  const rows = useMemo(() => external ? lessonItems(records) : cleaning ? items.filter(i => unused.has(i.path)) : items,
-    [external, cleaning, records, items, unused])
+  const rows = useMemo(() => {
+    const list = external ? lessonItems(records) : cleaning ? items.filter(i => unused.has(i.path)) : items
+    return list.map(row => Object.hasOwn(imageSizes, row.path) && imageSizes[row.path]
+      ? { ...row, dimensions: imageSizes[row.path] } : row)
+  }, [external, cleaning, records, items, unused, imageSizes])
   const sourceOf = (item: typeof rows[number]) => item.fragment?.record.title ?? (item.path.includes('/') ? item.path.split('/')[0] : '工程根目录')
   const matchingSource = rows.filter(item => !origin || sourceOf(item) === origin)
   const searchingOffice = !external && query.trim() && !duration && (!kind || kind === 'Office')
@@ -69,6 +75,10 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
   const picked = checked.length ? rows.filter(row => checked.includes(row.path)) : active ? [active] : []
   const unavailable = picked.find(row => row.unavailable)?.unavailable
   const measuring = duration && rows.find(row => playable(row) && !Object.hasOwn(lengths, row.path))
+  // The common image formats only need a header read. Ask the browser for
+  // the rest (e.g. AVIF) one at a time, never fetching unseen lesson files.
+  const probe = !external && rows.find(row => row.kind === '图片' && row !== active && !row.dimensions
+    && !Object.hasOwn(imageSizes, row.path) && project.files[row.path])
   const measured = useCallback((path:string, seconds:number|null) => measure(previous =>
     previous[path] === seconds ? previous : { ...previous, [path]:seconds }), [])
 
@@ -78,7 +88,11 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
     else el.open = true
     return () => el.close?.()
   }, [])
-  useEffect(() => { measure({}); indexOffice({}); review(undefined) }, [snapshot.revision])
+  useEffect(() => { measure({}); noteSize({}); indexOffice({}); review(undefined) }, [snapshot.revision])
+  function imageSize(path: string, width: number, height: number) {
+    const dimensions = width && height ? formatDimensions(width, height) : ''
+    noteSize(previous => previous[path] === dimensions ? previous : { ...previous, [path]: dimensions })
+  }
   // Inspect one original at a time, only while a text search can match Office.
   useEffect(() => {
     if (!reading || !api?.glx) return
@@ -129,7 +143,7 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
   }
   function local(libraryOnly:boolean, remove?:string[]) {
     void run(async () => {
-      const result = await track(api!.glx!({ type:'materials', ...scope, point, libraryOnly, remove }))
+      const result = await track(api!.glx!({ type:'materials', ...scope, stateId, point, libraryOnly, remove }))
       if (!result) return
       receive(result)
       check([]); review(undefined)
@@ -140,11 +154,14 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
       const next = modelToProjectData(result.model)
       if (!libraryOnly) {
         const before = new Set(project.canvas.blocks.map(b => b.id))
-        select(next.canvas.blocks.filter(b => !before.has(b.id)).map(b => b.id))
+        const ids = next.canvas.blocks.filter(b => !before.has(b.id)).map(b => b.id)
+        if (result.skipped?.length) onSelect(ids)
+        else select(ids)
       } else {
         const added = [...Object.keys(next.files), ...next.manifest.media ?? []].filter(path => !uses.has(path))
         reset('project'); inspect(added[0] ?? ''); notify('已加入 ' + added.length + ' 份原件与依赖。')
       }
+      if (result.skipped?.length) warn('已加入可用素材，未加入 ' + result.skipped.join('；'))
     })
   }
   function insert(libraryOnly = false) {
@@ -196,7 +213,7 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
         <button disabled={busy} className="glx-m-danger" onClick={() => local(false,confirm)}>确认清理</button></div>
     </div> : <>
       <div className="glx-m-tools">
-        <label><Search/><input aria-label="搜索素材" placeholder="搜索名称、来源或正文" value={query} onChange={e => search(e.currentTarget.value)}/></label>
+        <label><Search/><input aria-label="搜索素材" placeholder="搜索名称、来源、尺寸或正文" value={query} onChange={e => search(e.currentTarget.value)}/></label>
         <select aria-label="素材类型" value={kind} onChange={e => filter(e.currentTarget.value)}>
           <option value="">全部类型</option>
           {[...new Set(rows.map(i => i.kind))].map(k => <option key={k}>{k}</option>)}
@@ -222,10 +239,22 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
             <input type="checkbox" aria-label={'选择 ' + row.title} checked={checked.includes(row.path)} disabled={busy} onChange={e => {
               check(e.currentTarget.checked ? [...checked, row.path] : checked.filter(p => p !== row.path)); inspect(row.path)
             }}/>
-            <button type="button" aria-pressed={active === row} onClick={() => inspect(row.path)}>
+            <button type="button" aria-pressed={active === row} onClick={() => inspect(row.path)}
+              draggable={!external && !busy && !row.unavailable}
+              onDragStart={event => {
+                const group = checked.includes(row.path) ? picked : [row]
+                const issue = group.find(item => item.unavailable)?.unavailable
+                if (external || busy || issue) { event.preventDefault(); if (issue) warn(issue); return }
+                event.dataTransfer.effectAllowed = 'copy'
+                event.dataTransfer.setData(MATERIALS, JSON.stringify({ documentId: snapshot.documentId,
+                  epoch: snapshot.epoch, revision: snapshot.revision, paths: group.map(item => item.path) }))
+                // Wait for Chromium to capture the drag before releasing the
+                // modal, otherwise it cancels or never reaches the canvas.
+                setTimeout(onClose, 0)
+              }}>
               <span>{row.kind}</span>
               <strong>{row.title}</strong>
-              <small>{row.origin}</small>
+              <small title={row.origin}>{row.dimensions && row.dimensions + ' · '}{row.origin}</small>
               <em>{playable(row) && Object.hasOwn(lengths, row.path) ? clock(lengths[row.path]) : external ? '' : unused.has(row.path) ? '未用' : (uses.get(row.path)?.length ?? 0) + ' 处'}</em>
             </button>
           </div>)}
@@ -233,11 +262,19 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
         <aside aria-label="素材预览">
           {active && <>
             <div className="glx-m-view">
-              <GlxMaterialPreview key={active.path + snapshot.revision} scope={scope} measured={measured}
+              <GlxMaterialPreview key={active.path + snapshot.revision} scope={scope} measured={measured} imageSize={imageSize}
                 target={target} item={active} asset={project.files[active.path]}/>
             </div>
-            <strong>{active.title}</strong><small>{active.origin}{playable(active) && ' · ' + clock(lengths[active.path])}</small>
-            {external ? <small>插入后将保留出处，片段可独立再编辑。</small> : <>
+            <strong>{active.title}</strong><small>{active.dimensions && active.dimensions + ' · '}{active.origin}{playable(active) && ' · ' + clock(lengths[active.path])}</small>
+            {external ? <>
+              {target && active.fragment && <button disabled={busy} onClick={() => {
+                const path = target.rootPath.replace(/[\\/]$/, '') + '/' + active.fragment!.record.sourcePath
+                onClose()
+                dispatchRevealInExplorer({ kind: 'file', path, open: true })
+              }}><LocateFixed/>打开课例原件</button>}
+              <small>插入后将保留出处，片段可独立再编辑。</small>
+            </> : <>
+              {!active.unavailable && <small>将左侧条目拖到画布，可直接指定落点。</small>}
               <h4>使用位置</h4>
               {locations.map((place, i) => place.pageId
                 ? <button disabled={busy} key={i} onClick={() => { onClose(); onLocate(place.pageId!, place.blockId) }}>
@@ -249,6 +286,8 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
         </aside>
       </div>
       {measuring && <GlxMaterialPreview key={'probe-' + measuring.path} measure scope={scope} measured={measured} item={measuring}/>}
+      {probe && <GlxMaterialPreview key={'image-' + probe.path + snapshot.revision} measure scope={scope} measured={measured}
+        item={probe} asset={project.files[probe.path]} imageSize={imageSize}/>}
       <footer>
         {!external && !cleaning && <>
           <button disabled={busy} onClick={() => local(false)}><FilePlus2/>从本地放入</button>

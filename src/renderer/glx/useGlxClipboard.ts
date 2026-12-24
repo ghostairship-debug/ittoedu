@@ -1,11 +1,13 @@
 import { createElement as el, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
+import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { duplicatePlacements } from '../../core/v2/placementCopies'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { isEditorTextInputEvent } from '../editing/inputFocus'
+import { prepareArtwork } from './GlxInsertMenu'
 import { surfaceLocalPoint, surfaceRotation, turn, visualBounds } from './glxSurfaceGeometry'
 
 type Block = ProjectData['canvas']['blocks'][number]
@@ -30,18 +32,26 @@ type Props = {
 // placements, source files and all incoming relations in the author document
 // until a successful move. Never reconstruct a cut command from pasted text.
 const mime = 'application/x-guoling-placements'
-type Ticket = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number; transferred?: boolean }
+type Copy = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number }
+type Ticket = Copy & { transferred?: boolean; destination?: Copy }
 let copied: Ticket | undefined
 const delivery = new EventTarget()
 
 /** The receiving project has committed its own history entry. Only the author
  * of the source project may now choose to remove the original placements. */
-export function finishGlxCut(source: GlxClipboardSource) {
+export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClipboardSource, 'cut'> & Pick<Copy, 'title' | 'placements'>) {
   const prior = copied?.source
   if (!copied || !prior?.cut || !source.cut || prior.documentId !== source.documentId || prior.epoch !== source.epoch ||
     prior.baseRevision !== source.baseRevision || prior.pageId !== source.pageId ||
     prior.blockIds.length !== source.blockIds.length || prior.blockIds.some(id => !source.blockIds.includes(id))) return
-  copied = { ...copied, transferred: true }
+  // The original ticket owns the optional deletion only. Once a transfer has
+  // committed, further Ctrl+V operations copy the independent received set.
+  let destination: Copy | undefined
+  if (received?.blockIds.length) {
+    const { title, placements, ...source } = received
+    destination = { token: copied.token, title, placements, source, count: 0 }
+  }
+  copied = { ...copied, transferred: true, destination }
   delivery.dispatchEvent(new Event('complete'))
 }
 
@@ -60,8 +70,21 @@ function keepReason(project: ProjectData, snapshot: DocumentSnapshot, source: Gl
   if (route) return '路线「' + route.name + '」仍需分步展开原件。'
 }
 
-function clipboardBatch(project: ProjectData, pageId: string, stateId: string | undefined, ticket: Ticket,
+function clipboardBatch(project: ProjectData, page: ProjectData['deck']['pages'][number], stateId: string | undefined, ticket: Ticket | string,
   area: HTMLElement, point?: { x: number; y: number }) {
+  const pageId = page.id
+  const operations: ProjectEditInput['operations'] = []
+  function placed(ids: string[], reveal: boolean, changes?: Array<{ path: string; after: string }>) {
+    const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
+    if (reveal && shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id,
+      patch: { visibleBlockIds: [...shown.visibleBlockIds, ...ids] } })
+    return { operations, ids, changes }
+  }
+  if (typeof ticket === 'string') {
+    const { block, path, source } = prepareArtwork(project, page, '文字', point, ticket)
+    operations.push({ op: 'block.place', block })
+    return placed([block.id], true, [{ path, after: source }])
+  }
   const { source } = ticket
   const selected = new Set(source.blockIds)
   const originals = project.canvas.blocks.filter(b => selected.has(b.id))
@@ -85,7 +108,6 @@ function clipboardBatch(project: ProjectData, pageId: string, stateId: string | 
     }
   }
 
-  const page = project.deck.pages.find(p => p.id === pageId)!
   const bounds = visualBounds(originals)
   const step = 24 * (ticket.count + (crossPage ? 0 : 1))
   const offset = turn({ x: step, y: step }, -surfaceRotation(area))
@@ -97,7 +119,6 @@ function clipboardBatch(project: ProjectData, pageId: string, stateId: string | 
     offset.x += page.width / 2 - cx
     offset.y += page.height / 2 - cy
   }
-  const operations: ProjectEditInput['operations'] = []
   let ids = source.blockIds
   if (source.cut) {
     for (const b of originals) operations.push({ op: 'block.move', blockId: b.id,
@@ -107,10 +128,7 @@ function clipboardBatch(project: ProjectData, pageId: string, stateId: string | 
     operations.push({ ...op, ...(crossPage && { pageId }) })
     ids = op.copies.map(item => item.newBlockId)
   }
-  const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
-  if (crossPage && shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id,
-    patch: { visibleBlockIds: [...shown.visibleBlockIds, ...ids] } })
-  return { operations, ids }
+  return placed(ids, crossPage)
 }
 
 export function useGlxClipboard(props: Props) {
@@ -121,7 +139,7 @@ export function useGlxClipboard(props: Props) {
   const live = useRef(props)
   const pending = useRef(false)
   const at = useRef<{ pageId: string; x: number; y: number } | undefined>(undefined)
-  useLayoutEffect(() => { at.current = undefined }, [pageId, snapshot?.epoch])
+  useLayoutEffect(() => { at.current = undefined }, [active, pageId, stateId, snapshot?.epoch])
   useLayoutEffect(() => {
     const receiveTransfer = () => {
       if (copied?.source.cut && copied.source.documentId === snapshot?.documentId) setNotice({ ticket: copied })
@@ -144,7 +162,7 @@ export function useGlxClipboard(props: Props) {
       !isEditorTextInputEvent(event) && !viewport.closest('[data-framing=true],[hidden],[inert]') &&
       !viewport.parentElement?.querySelector('.glx-surface-removal')
     const remember = (event: PointerEvent) => {
-      if (!copied || event.button !== 0) return
+      if (event.button !== 0) return
       const p = surfaceLocalPoint(area, event)
       at.current = { pageId: page.id, x: p.x * page.width, y: p.y * page.height }
     }
@@ -164,31 +182,45 @@ export function useGlxClipboard(props: Props) {
       setNotice(cut ? { ticket: copied } : undefined)
     }
     const paste = async (event: ClipboardEvent) => {
-      const ticket = copied
-      if (!owns(event) || !ticket || ticket.transferred || event.clipboardData?.getData(mime) !== ticket.token) return
+      const data = event.clipboardData
+      if (!owns(event) || !data || data.files?.length) return
+      const token = data.getData(mime)
+      const payload: Ticket | string | undefined = token ? copied?.destination ?? copied : data.getData('text/plain')
+      if (!payload || (typeof payload === 'string' ? !payload.trim() : payload.transferred || payload.token !== token)) return
       event.preventDefault()
       event.stopPropagation()
       if (pending.current) return
-      const { source } = ticket
+      const ticket = typeof payload === 'string' ? undefined : payload
       const current = () => live.current.active && live.current.pageId === page.id && live.current.snapshot?.epoch === epoch
       try {
-        if (source.documentId !== documentId) {
+        const source = ticket?.source
+        if (source && source.documentId !== documentId) {
           onTransfer({ ...source, blockIds: [...source.blockIds] })
           return
         }
-        if (source.epoch !== epoch) throw new Error('原稿已重新打开，请重新选取原对象。')
+        if (source && source.epoch !== epoch) throw new Error('原稿已重新打开，请重新选取原对象。')
         const point = at.current?.pageId === page.id ? at.current : undefined
-        const { operations, ids } = clipboardBatch(project, page.id, stateId, ticket, area, point)
+        const { operations, ids, changes } = clipboardBatch(project, page, stateId, payload, area, point)
         pending.current = true
-        const result = await track(window.desktopAPI.glx!({ type: 'project', documentId, epoch, baseRevision: revision, operations }))
+        const scope = { documentId, epoch, baseRevision: revision, operations }
+        const result = await track(window.desktopAPI.glx!(changes
+          ? { type: 'sources', ...scope, changes } : { type: 'project', ...scope }))
         receive(result)
-        if (ticket === copied && source.cut) copied = undefined
-        ticket.count++
+        if (ticket === copied && source?.cut) {
+          // Only the first successful paste moves. Subsequent pastes copy the
+          // committed placements, including any new page, anchor and frame.
+          const moved = modelToProjectData(result.model).canvas.blocks.filter(b => ids.includes(b.id))
+          copied = { token, count: 0, title: page.title, placements: JSON.stringify(moved),
+            source: { documentId, epoch, baseRevision: result.revision, pageId: page.id, blockIds: ids } }
+        } else if (ticket) ticket.count++
         at.current = undefined
         setNotice(undefined)
         if (current()) { onError(''); onSelect(ids) }
       } catch (error) {
-        if (current()) setNotice({ ticket, error: error instanceof Error ? error.message : String(error) })
+        if (!current()) return
+        const message = error instanceof Error ? error.message : String(error)
+        if (ticket && ticket === copied) setNotice({ ticket, error: message })
+        else onError(message)
       } finally { pending.current = false }
     }
     viewport.addEventListener('pointerdown', remember)
@@ -209,7 +241,7 @@ export function useGlxClipboard(props: Props) {
   const locate = onLocate && project.deck.pages.some(p => p.id === source.pageId)
   const keep = ticket.transferred && keepReason(project, snapshot, source)
   const dismiss = () => {
-    if (ticket === copied && source.cut) copied = undefined
+    if (ticket === copied && source.cut) copied = ticket.destination
     setNotice(undefined)
     surface.querySelector<HTMLElement>('.glx-surface-viewport')?.focus({ preventScroll: true })
   }

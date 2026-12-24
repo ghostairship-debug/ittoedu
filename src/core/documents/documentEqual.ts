@@ -8,6 +8,7 @@ export function documentEqual(left: unknown, right: unknown): boolean {
     if (!leftBytes || !rightBytes) return false
     const a = left as Uint8Array, b = right as Uint8Array
     if (a.byteLength !== b.byteLength) return false
+    if (typeof Buffer !== 'undefined') return Buffer.compare(a, b) === 0
     for (let index = 0; index < a.byteLength; index++) if (a[index] !== b[index]) return false
     return true
   }

@@ -3,6 +3,7 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { MediaBlobRef } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
+import { trackGain } from '../../shared/html/v2/glxMediaMix'
 
 type Props = GlxDocumentScope & {
   path: string; pageId: string; blockId?: string; project: ProjectData; media?: MediaBlobRef
@@ -12,6 +13,7 @@ type File = ProjectData['files'][string] | undefined
 type Player = {
   path: string; source: string; mediaId: string; original: File; captions: File; global: boolean
   clock?: number
+  track?: string; audible?: boolean; gain?: number; muted?: boolean
   slot?: HTMLDivElement; frame?: HTMLIFrameElement; playing: boolean
   pending?: string; onError: Props['onError']
 }
@@ -28,9 +30,10 @@ function sameFile(a: File, b: File) {
 
 function control(player: Player, playing: boolean, seek?: number) {
   player.playing = playing
+  if (!playing) player.audible = false
   if (!player.frame) return
   player.frame.inert = !playing
-  player.frame.contentWindow?.postMessage({ type: 'glx.media.control', playing, seek }, '*')
+  player.frame.contentWindow?.postMessage({ type: 'glx.media.control', playing, seek, gain:player.gain, muted:player.muted }, '*')
 }
 
 /** A shelf belongs to one desktop document run. Only a visible placement
@@ -38,17 +41,30 @@ function control(player: Player, playing: boolean, seek?: number) {
  * between React-owned slots; it does not replay the user's play gesture. */
 function createShelf() {
   const players = new Map<string, Player>()
+  let mix: ProjectData['deck']['mix']
+  function balance() {
+    const speaking = [...players.values()].some(p => p.track === 'voice' && p.playing && p.audible)
+    for (const p of players.values()) {
+      const gain = trackGain(mix ?? {}, p.track === 'background', speaking)
+      const muted = !!mix?.muted
+      if (p.gain === gain && p.muted === muted) continue
+      p.gain = gain
+      p.muted = muted
+      p.frame?.contentWindow?.postMessage({ type:'glx.media.mix', gain, muted }, '*')
+    }
+  }
   const parking = { current: null as HTMLDivElement | null }
   function discard(id: string) {
     players.get(id)?.frame?.remove()
     players.delete(id)
+    balance()
   }
   function leave(id: string, slot: HTMLDivElement, unmount: boolean) {
     const player = players.get(id)
     if (player?.slot !== slot) return
     if (!player.global) {
       if (unmount) discard(id)
-      else if (player.playing) control(player, false)
+      else if (player.playing) { control(player, false); balance() }
       return
     }
     player.slot = undefined
@@ -56,7 +72,7 @@ function createShelf() {
     if (player.frame && parking.current?.isConnected) parking.current.moveBefore(player.frame, null)
     // A neighbouring eligible page takes ownership in this same commit.
     queueMicrotask(() => {
-      if (!player.slot && players.get(id) === player && player.playing) control(player, false)
+      if (!player.slot && players.get(id) === player && player.playing) { control(player, false); balance() }
     })
   }
   function show(id: string, slot: HTMLDivElement, props: Props) {
@@ -74,15 +90,17 @@ function createShelf() {
       const clock = prior !== undefined && prior >= (block?.clip?.start ?? 0) && prior < (block?.clip?.end ?? Infinity)
         ? prior : undefined
       discard(id)
-      player = { path, source, mediaId, clock, original, captions, global: false, playing, onError }
+      player = { path, source, mediaId, clock, original, captions, global: false, playing, onError, track:block?.media?.track }
       players.set(id, player)
+      mix = project.deck?.mix
+      balance()
     }
     player.slot = slot
     player.global = !!block?.global
     player.onError = onError
     if (player.frame) {
       if (player.frame.parentElement !== slot) slot.moveBefore(player.frame, null)
-      if (player.playing !== playing) control(player, playing)
+      if (player.playing !== playing) { control(player, playing); balance() }
       return
     }
     player.playing = playing
@@ -111,6 +129,8 @@ function createShelf() {
       })
   }
   function prune(project: ProjectData) {
+    mix = project.deck?.mix
+    balance()
     for (const [id, player] of players) {
       if (player.slot) continue
       const block = project.canvas.blocks.find(b => b.id === id)
@@ -123,6 +143,10 @@ function createShelf() {
     for (const player of players.values()) {
       if (!player.frame || player.frame.contentWindow !== event.source) continue
       if (type === 'glx.media.metadata' && Number.isFinite(event.data.currentTime)) player.clock = event.data.currentTime
+      if (type === 'glx.media.metadata' && player.track === 'voice' && player.audible !== !!event.data.audible) {
+        player.audible = !!event.data.audible
+        balance()
+      }
       if (type === 'glx.edit.mediaBlocked' && player.playing)
         player.onError('媒体未能自动继续，请在画面中手动播放。')
     }

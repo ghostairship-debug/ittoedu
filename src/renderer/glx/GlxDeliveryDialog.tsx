@@ -6,7 +6,9 @@ import { blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolin
 import { GlxReachability, type GlxTrailStep } from './GlxReachability'
 import { GlxDeliveryRange, useDeliveryRange } from './GlxDeliveryRange'
 import { GlxDeliveryPrint, GlxPrintPreview, type PrintOptions, type PrintPreview } from './GlxDeliveryPrint'
+import { GlxDeliveryChanges } from './GlxDeliveryChanges'
 import { isSourcePath } from '../../core/v2/projectPaths'
+import { hasReaderExercise } from '../../core/delivery/progress'
 import type { GlxDeliveryReceipt, GlxDeliveryRequest, GlxPrintRequest } from '../../shared/workbench/glxDelivery'
 import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared/workbench/portableOffice'
 import './GlxDeliveryDialog.css'
@@ -58,6 +60,9 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const [chosen, setSource] = useState<string>()
   const sourcePath = chosen ?? (activePath && sources.includes(activePath) ? activePath : sources[0]) ?? ''
   const [enhanced, setEnhanced] = useState(false)
+  const [preloadPages, setPreloadPages] = useState(false)
+  const [readerProgress, setReaderProgress] = useState(false)
+  const [presentation, setPresentation] = useState(false)
   const [preventCopy, setPreventCopy] = useState(true)
   const [visible, setVisible] = useState('')
   const [invisible, setInvisible] = useState('')
@@ -69,11 +74,17 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
   const form = useRef<HTMLFormElement>(null)
-  const [paperMode, setPaperMode] = useState(false)
+  const [paperMode, setPaperMode] = useState<'pdf' | 'pptx' | 'docx'>()
   const [paper, setPaper] = useState<PrintOptions>({ paper: 'A4', landscape: true, fit: 'contain' })
   const [pdfPreview, setPdfPreview] = useState<PrintPreview>()
-  const print = mode === 'reader' && paperMode
+  const print = mode === 'reader' && !!paperMode
+  const flow = paperMode === 'docx'
   const range = useDeliveryRange(open && mode === 'reader' && !result ? draft : undefined, print)
+  const multiplePages = (range.projected?.deck.pages.length ?? 0) > 1
+  const canResume = multiplePages || !!range.projected && (!!range.projected.canvas.states.length ||
+    !!range.projected.canvas.cameras.length || hasReaderExercise(range.projected))
+  const routes = range.projected?.canvas.routes?.some(route => route.stops.length)
+  const canPresent = multiplePages || routes
   useEffect(() => { setPdfPreview(undefined) }, [revision, open])
 
   useEffect(() => {
@@ -122,7 +133,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const stale = preview && revision !== undefined && preview.revision !== revision
   const mismatch = confirmation.length > 0 && confirmation !== password
   const noProtection = enhanced && !preventCopy && !visible.trim() && !invisible.trim()
-  const missingCamera = !!paper.cameraId && !range.projected?.canvas.cameras.some(camera => camera.id === paper.cameraId)
+  const missingCamera = !flow && !!paper.cameraId && !range.projected?.canvas.cameras.some(camera => camera.id === paper.cameraId)
   const invalid = mode === 'project' ? locked && (!password || password !== confirmation)
     : mode === 'copy' ? !canCopy || !!selected.length && (!preview || stale)
     : mode === 'embed' ? !canEmbed || !selected.length || !preview || stale
@@ -141,7 +152,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   ]) : []
   const locate = (action: () => void) => { onClose(); action() }
 
-  async function submit(event: FormEvent, output: GlxPrintRequest['output'] = 'pdf') {
+  async function submit(event: FormEvent, output: GlxPrintRequest['output'] = paperMode ?? 'pdf') {
     event.preventDefault()
     if (inFlight.current || invalid || result) return
     inFlight.current = true
@@ -165,10 +176,12 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
         if (copy) { setSelected([]); setResult({ path: copy.path, copy }) }
         return
       }
-      const selection = range.scope ? { scope: range.scope } : {}
+      const selection = { ...(range.scope && { scope: range.scope }), ...(!print && multiplePages && preloadPages && { preloadPages }),
+        ...(!print && canResume && readerProgress && { readerProgress }),
+        ...(!print && canPresent && presentation && { presentation }) }
       const request: GlxDeliveryRequest = mode === 'project' ? { type: mode, passphrase: locked ? password : null }
         : mode === 'original' ? { type: mode, sourcePath }
-        : print ? { type: 'print', output, ...selection, ...paper }
+        : print ? { type: 'print', output, ...selection, ...paper, ...(flow && { cameraId: undefined, fit: 'contain' as const }) }
         : enhanced ? { type: mode, profile: 'enhanced', ...selection, protection: { preventCopy,
             ...(visible.trim() && { visibleWatermark: visible.trim() }),
             ...(invisible.trim() && { invisibleWatermark: invisible.trim() }) } }
@@ -248,17 +261,28 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
         {mode === 'reader' && <>
           {draft && !offlineOnly && <>
             <div className="glx-delivery__options" role="radiogroup" aria-label="交付格式">
-              <label><input type="radio" name="format" checked={!print} onChange={() => setPaperMode(false)} />离线网页</label>
-              <label><input type="radio" name="format" checked={print} onChange={() => setPaperMode(true)} />打印 / PDF</label>
+              <label><input type="radio" name="format" checked={!print} onChange={() => setPaperMode(undefined)} />离线网页</label>
+              <label><input type="radio" name="format" checked={paperMode === 'pdf'} onChange={() => setPaperMode('pdf')} />打印 / PDF</label>
+              <label><input type="radio" name="format" checked={paperMode === 'pptx'} onChange={() => setPaperMode('pptx')} />演示文稿 PPTX</label>
+              <label><input type="radio" name="format" checked={flow} onChange={() => setPaperMode('docx')} />讲义 DOCX</label>
             </div>
             <GlxDeliveryRange range={range} project={draft} pageId={pageId} activePath={activePath} selectedPages={selectedPages}
               print={print} onLocate={onLocate && ((id, block) => locate(() => onLocate(id, block)))} />
           </>}
-          {print ? <GlxDeliveryPrint project={range.projected} options={paper} change={setPaper} /> : <>
+          {range.projected && <GlxDeliveryChanges project={range.projected} format={paperMode ?? 'reader'}
+            cameraId={print && !flow ? paper.cameraId : undefined}
+            onLocate={onLocate && range.kind !== 'program' ? (id, block) => locate(() => onLocate(id, block)) : undefined} />}
+          {print ? <GlxDeliveryPrint project={range.projected} format={paperMode} options={paper} change={setPaper} /> : <>
           {range.projected && <GlxReachability delivery project={range.projected} pageId={pageId} trail={range.scope ? undefined : trail}
             onLocate={onRoute && range.kind !== 'program' ? (id, edge, block) => locate(() => onRoute(id, range.scope ? undefined : edge, block)) : undefined}
             onTry={onTry && !range.scope ? id => locate(() => onTry(id)) : undefined} />}
           <p>用浏览器打开，保留交互和已开放的试算。含媒体时请一并交付配套文件夹，或另存为 ZIP 网页包。外部资源可能需要联网。</p>
+          {multiplePages && <label><input type="checkbox" checked={preloadPages} onChange={event => setPreloadPages(event.target.checked)} />
+            打开时加载所有页面（适用于需要跨页后台脚本的作品，启动会变慢）</label>}
+          {canResume && <label><input type="checkbox" checked={readerProgress} onChange={event => setReaderProgress(event.target.checked)} />
+            允许读者在本机保存进度（页面、状态、镜头和互动题选择）</label>}
+          {canPresent && <label><input type="checkbox" checked={presentation} onChange={event => setPresentation(event.target.checked)} />
+            {routes ? '提供讲解路线与翻页笔设置（可逐步展开）' : '提供翻页笔设置（可自定义翻页键）'}</label>}
           <div className="glx-delivery__options" role="radiogroup" aria-label="网页保护">
             <label><input type="radio" name="profile" checked={!enhanced} onChange={() => setEnhanced(false)} />安全档</label>
             <label><input type="radio" name="profile" checked={enhanced} onChange={() => setEnhanced(true)} />增强档</label>
@@ -315,6 +339,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
               <label>
                 <input type="checkbox" checked={selected.includes(group.id)}
                   onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} />
+                {group.refresh && '按来源更新下列文字并嵌入 · '}
                 {group.kind === 'embedded' ? '复用已有原件' : '收录完整原件'} · {group.source}
                 {group.embedded && ' · ' + group.embedded.assetId}
               </label>
@@ -356,7 +381,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
       <footer className="modal__actions">
         {result ? <button type="button" className="primary-button" autoFocus onClick={onClose}>完成</button> : <>
           <button type="button" className="secondary-button" disabled={pending} onClick={onClose}>取消</button>
-          {print && <>
+          {print && paperMode === 'pdf' && <>
             {!pdfPreview && <button type="button" className="secondary-button" disabled={pending || invalid}
               onClick={event => void submit(event, 'preview')}>分页预览</button>}
             <button type="button" className="secondary-button" disabled={pending || invalid}
@@ -364,7 +389,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
           </>}
           <button type="submit" className="primary-button" disabled={pending || invalid}>
             {mode === 'embed' ? pending ? '正在嵌入…' : '将所选外链嵌入当前稿'
-              : pending ? '正在交付…' : print ? '导出 PDF' : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
+              : pending ? '正在交付…' : print ? '导出 ' + paperMode.toUpperCase() : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
           </button>
         </>}
       </footer>

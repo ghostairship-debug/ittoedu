@@ -108,6 +108,8 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
 type TextSpan = { start: number; end: number; current: string | number; encode(value: string | number): string }
 type ReadingSpan = TextSpan & { key: string }
 
+export const programReadingKey = (record: string, field: string) => '记录 · ' + record + ' · ' + field
+
 /** Address JSON rows by their own keys. Keep top-level field names readable
  * by existing projects. Reject collisions instead of falling back to order. */
 export function recordReadings(path: string, source: string): ReadingSpan[] {
@@ -159,7 +161,7 @@ export function recordReadings(path: string, source: string): ReadingSpan[] {
     for (const record of textRecordDeclarations(ast)) {
       for (const [name, { span, value }] of record.fields) {
         if (span.subtract || span.term) continue
-        add({ key: '记录 · ' + record.id + ' · ' + name, ...span, current: value,
+        add({ key: programReadingKey(record.id, name), ...span, current: value,
           encode: next => JSON.stringify(next).replace(/</g, '\\u003c') })
       }
     }

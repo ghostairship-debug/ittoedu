@@ -5,7 +5,7 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ProgramStructureEdit } from '../../shared/html/programStructure'
 import './programRoutePanel.css'
 
@@ -19,6 +19,9 @@ export type ProgramSection = {
   activeStateId?: string | null
   listAddress?: string
   readings?: () => ProgramReading[]
+  binding?(id: string, key: string): { origin?: string; open(): void } | undefined
+  stage?(edit: ProgramStructureEdit, accepted: () => void): () => void
+  target?: { row: string; field: string }
   change(edit: ProgramStructureEdit): Promise<boolean>
 } & ({ routes: ProgramRoutes; list?: undefined } | { list: ProgramDataRows; routes?: undefined })
 
@@ -57,6 +60,14 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
   source: ProgramSection; draft?: Draft; setDraft(next?: Draft): void
 }) {
   const [selected, select] = useState<string>()
+  const targetField = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (source.target && !draft) select(source.target.row)
+  }, [source.target])
+  useLayoutEffect(() => {
+    if (source.target && source.target.row === selected)
+      targetField.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [source.target, selected])
   const [remove, setRemove] = useState<Removal>()
   const [busy, setBusy] = useState(false)
   const dragging = useRef<string | undefined>(undefined)
@@ -91,6 +102,15 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
     const from = ids.indexOf(String(active.id)), to = ids.indexOf(String(over.id))
     if (from >= 0 && to >= 0) void write({ kind: 'order', ids: arrayMove(ids, from, to), ...(list && { group: list.key }) })
   }
+  // Let a containing document save the very same proposal as the field's
+  // Apply button. Invalid or stale inputs never supply a proposal.
+  let pendingEdit: ProgramStructureEdit | undefined
+  useLayoutEffect(() => {
+    if (pendingEdit) return source.stage?.(pendingEdit, () => {
+      setDraft(undefined)
+      if (list) select(undefined)
+    })
+  })
   // Only the changed control owns an unapplied suggestion. A source revision
   // never inherits its offsets or silently adopts a same-named target.
   function control(id: string, label: string, initial: string, edit: (value: string) => ProgramStructureEdit | undefined,
@@ -106,6 +126,7 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
       if (fields?.some(field => typeof field.value === 'number' && !Number.isFinite(field.value))) proposal = undefined
       else proposal.feedback = fields
     }
+    if (proposal) pendingEdit = proposal
     const destination = area && proposal?.kind === 'field' && 'group' in proposal && typeof proposal.value === 'number'
       ? area.origin + (proposal.value - Number(initial)) : undefined
     const update = (value: string, next = changes) => {
@@ -126,7 +147,8 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
     }
     const suggested = Object.keys(suggestions).length
     const refreshing = Object.keys(suggestions).some(key => changes?.[key]?.prefilled)
-    return <div key={id} className="program-route__control">
+    const match = source.target?.row === selected && id === 'field:' + source.target?.field
+    return <div key={id} ref={match ? targetField : undefined} className="program-route__control" data-located={match || undefined}>
       <label title={caption === label ? undefined : label}><span>{caption}</span>
         {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
         {input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,
@@ -229,6 +251,13 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
             : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />,
           fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined,
           undefined, 'area' in field ? field.area : undefined)
+          const binding = source.binding?.(current.id, key)
+          if (binding) return <div key={key} className="program-route__control">
+            {binding.origin ? <span>{fieldLabel(key)} · {String(value)}</span> : literal}
+            <button type="button" className="secondary-button" disabled={!!draft} onClick={binding.open}
+              aria-label={fieldLabel(key) + ' · ' + (binding.origin ? '查看来源' : '数据联动')}>
+              {binding.origin ? '来源 · ' + binding.origin : '数据联动'}</button>
+          </div>
           if (!list || !choices.length && !reading) return literal
           return <div key={key} className="program-route__control">
             {literal}
@@ -259,10 +288,13 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
   </section>
 }
 
-export function ProgramStructureEditors({ sources, blocked, onIssue }: Access & { sources: ProgramSection[] }) {
+export function ProgramStructureEditors({ sources, blocked, onIssue, onPending }: Access & {
+  sources: ProgramSection[]; onPending?(pending: boolean): void
+}) {
   // A source change can move the whole array or remove the only mappable
   // route. Keep unapplied input outside the controls that disappear with it.
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>())
+  useLayoutEffect(() => { onPending?.(drafts.size > 0) }, [onPending, drafts.size])
   const change = (key: string, next?: Draft) => setDrafts(previous => {
     const result = new Map(previous)
     if (next) result.set(key, next)
@@ -279,6 +311,7 @@ export function ProgramStructureEditors({ sources, blocked, onIssue }: Access & 
         <button type="button" className="secondary-button" onClick={() => change(key)}>放弃这次修改</button>
       </div>)}
     {sources.map(source => <ProgramRouteEditor key={source.key} source={source}
-      blocked={blocked} onIssue={onIssue} draft={drafts.get(source.key)} setDraft={next => change(source.key, next)} />)}
+      blocked={blocked || !!onPending && drafts.size > 0 && !drafts.has(source.key)} onIssue={onIssue}
+      draft={drafts.get(source.key)} setDraft={next => change(source.key, next)} />)}
   </>
 }

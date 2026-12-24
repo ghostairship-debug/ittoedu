@@ -33,6 +33,11 @@ it('reuses the last HTML disk model without reanalyzing unchanged source, while 
       model: { kind: 'text', source }, baseSource: source })
   }
   expect(capture).toHaveBeenCalledTimes(1)
+  if (opened.binding.kind === 'file') {
+    const poll = await host.observeFile(opened.documentId, opened.binding.version)
+    expect(poll.model).toBeNull()
+    expect(poll).not.toHaveProperty('baseSource')
+  }
   expect(host.registry.get(opened.documentId).read()).toMatchObject({ dirty: true, model: { source: '<p>Unsaved edit</p>' } })
   await fs.writeFile(filename, '<p>External edit</p>')
   expect(await host.observeFile(opened.documentId)).toMatchObject({ model: { source: '<p>External edit</p>' } })

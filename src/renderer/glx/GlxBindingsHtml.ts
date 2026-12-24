@@ -1,7 +1,10 @@
 import { nanoid } from 'nanoid'
+import { publicReadings } from '../../core/delivery/workbook'
+import { chartSettings } from './glxDataFigure'
+import { workbookTarget } from './glxWorkbookTarget'
 import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { externalTextField, listFieldsAt, programSourceAt, type EditorHit, type Field } from './glxSourceEditing'
+import { externalTextField, listFieldsAt, observedField, programSourceAt, type EditorHit, type Field } from './glxSourceEditing'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
@@ -33,8 +36,22 @@ export function bindingAtPoint(project: ProjectData, path: string, hit: EditorHi
   const target = direct ?? (related.length === 1 ? related[0] : undefined)
   if (target) return { targetPath: path, targetField: target.to.field }
   const html = project.files[path]
-  if (typeof html === 'string' && hit.text && (hit.list || hit.programWrite || hit.jsxSite)) {
-    const local = !hit.programWrite && !hit.jsxSite && listFieldsAt(html, hit)?.text
+  if (typeof html === 'string' && project.bindings.publicCells?.length) {
+    const figure = hit.readingIds?.length && chartSettings(html)?.value
+    const ids = hit.readingIds?.filter(id => /^reading-[A-Z]+[0-9]+$/.test(id))
+    const source = figure && figure.sheet && ids?.length === 1
+      ? { sheet: figure.sheet, occurrence: figure.occurrence ?? 0, cell: ids[0].slice(8) } : workbookTarget(html, hit)
+    if (source) {
+      const reading = source.cell
+      const book = publicReadings(project, path).find(row => row.name === source.sheet && row.occurrence === source.occurrence)
+      const item = book?.publicCells.find(row => row.cells.some(cell => (row.aliases?.[cell] ?? cell) === reading))
+      const cell = item?.cells.find(key => (item.aliases?.[key] ?? key) === reading)
+      if (item && cell) return { mode: 'publicCells', sourcePath: item.path, sheet: item.sheet, range: cell,
+        targetPath: path, index: project.bindings.publicCells!.indexOf(item) }
+    }
+  }
+  if (typeof html === 'string' && hit.text && (hit.observedText || hit.list || hit.programWrite || hit.jsxSite)) {
+    const local = hit.observedText ? observedField(html, hit) : !hit.programWrite && !hit.jsxSite && listFieldsAt(html, hit)?.text
     const actual = local ? undefined : externalTextField(path, html, project.files, hit)
     if (actual?.issue) return
     const point = actual?.field ? { path: actual.path, ...actual.field }
@@ -62,7 +79,7 @@ export function connectedReading(project: ProjectData, path: string, hit: Editor
     const leaf = hit.path.at(-1)
     // A cross-file seed can only come from the exact span match above.
     const own = leaf?.id === link.to.field || link.to.path !== path ||
-      !!(hit.list || hit.programWrite || hit.jsxSite) && link.to.field.startsWith('记录 · ')
+      !!(hit.observedText || hit.list || hit.programWrite || hit.jsxSite) && link.to.field.startsWith('记录 · ')
     return { seed, label: (link.from.sheet ?? link.from.path) + '!' + link.from.field,
       redirect: own && !!hit.text && String(actual.current).trim() === hit.text.trim() }
   } catch { return }

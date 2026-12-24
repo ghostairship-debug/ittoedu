@@ -3,7 +3,10 @@ import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { parseProject } from '../../../src/core/v2/guolingProject'
+import { prepareProjectEdit, ProjectEditSession } from '../../../src/core/v2/projectEdit'
 import { GlxSearch } from '../../../src/renderer/glx/GlxSearch'
+import { writeHtmlTextOverrides, writeLiveStyle } from '../../../src/shared/html/liveEdit'
+import { notePreviewIssue } from '../../../src/renderer/glx/glxPreviewIssues'
 import { searchChanges, searchIndex, searchMatches, type GlxSearchChange } from '../../../src/renderer/glx/glxSearchIndex'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -28,6 +31,28 @@ function fixture() {
     }, bindings: { links: [] },
   })
 }
+
+it('lists page text without a query and distinguishes a single repeated label from a same-text batch', async () => {
+  const project = fixture(), edit = vi.fn()
+  project.files['A.html'] = '<div><p> 春天 </p><p>春天</p><strong>春天</strong><p>夏天</p></div>'
+  project.files['B.html'] = '<p>春天</p>'
+  render(<GlxSearch open project={project} revision={1} pageId="A" onClose={() => {}} onEdit={edit} onLocate={() => {}} />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('正文')
+  fireEvent.change(screen.getByLabelText('查找范围'), { target: { value: 'page' } })
+  expect(screen.getByText(/同文 2\/3/)).toBeVisible()
+  fireEvent.click(screen.getAllByLabelText(/选择 A.html/)[1])
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '秋天' } })
+  click('替换所选')
+  expect(edit.mock.calls[0][0]).toMatchObject([{ path: 'A.html',
+    after: '<div><p> 春天 </p><p>秋天</p><strong>春天</strong><p>夏天</p></div>' }])
+  await screen.findByText(/已修改 1 份原件/)
+  fireEvent.click(screen.getAllByLabelText(/选择 A.html/)[0])
+  click('全选同文 3')
+  click('替换所选')
+  expect(edit.mock.calls[1][0]).toMatchObject([{ path: 'A.html',
+    after: '<div><p> 秋天 </p><p>秋天</p><strong>秋天</strong><p>夏天</p></div>' }])
+})
 
 it('selects an individual occurrence and another page in one batch and finds the previous text without writing the script', async () => {
   const edit = vi.fn(), locate = vi.fn()
@@ -91,18 +116,21 @@ it('edits a source declaration once across a subset, including a shared styleshe
   expect(program[0].edit).toBeUndefined()
 })
 
-it('checks outlets per host and exports a report without mutating the work', () => {
+it('checks outlets per host and exports a report without mutating the work', async () => {
   const project = fixture()
   project.canvas.blocks[0].global = { layer: 'front', mode: 'only', pageIds: ['A'] }
-  const content = vi.fn(() => 'blob:report')
-  vi.stubGlobal('URL', { createObjectURL: content, revokeObjectURL: vi.fn() })
-  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const exportBinary = vi.fn(async (_request: { extension: string; bytes: Uint8Array }) => ({ path: 'report.json' }))
+  vi.stubGlobal('desktopAPI', { exportBinary })
   const locate = vi.fn(), edit = vi.fn()
   render(<GlxSearch open project={project} revision={1} pageId="B" initialMode="check" onClose={() => {}} onEdit={edit} onLocate={locate} />)
   fireEvent.click(screen.getByRole('button', { name: '导出清单' }))
-  expect(content).toHaveBeenCalledWith(expect.any(Blob))
-  expect(click).toHaveBeenCalledTimes(1)
-  click.mockRestore()
+  expect(await screen.findByText(/已导出至 report\.json/)).toBeTruthy()
+  expect(exportBinary).toHaveBeenCalledTimes(1)
+  const [report] = exportBinary.mock.calls[0]
+  expect(report.extension).toBe('json')
+  expect(JSON.parse(new TextDecoder().decode(report.bytes))).toMatchObject({
+    修订: 1, 当前筛选: expect.arrayContaining([expect.objectContaining({ 原件: 'shared.html', 依据: expect.stringContaining('出口「detail」') })]),
+  })
   fireEvent.click(screen.getByRole('button', { name: /出口「detail」/ }))
   expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'shared.html', pageId: 'A', blockId: 'shared' }))
   expect(edit).not.toHaveBeenCalled()
@@ -127,6 +155,60 @@ it('combines page and CSS colors in one transaction and forwards the current tex
   ])
   fireEvent.click(button('搜索工作空间文件'))
   expect(work).toHaveBeenCalledWith('#aaa')
+})
+
+it('保存工程色板与字体，跨页替换勾选的步骤、背景与共用层并一次撤销', async () => {
+  const source = fixture()
+  source.deck.pages.push(page('D'))
+  source.deck.toc[0].pageIds.push('D')
+  for (const p of source.deck.pages) source.files[p.path] = '<p style="color:#369">页面</p>'
+  source.files['shared.html'] = '<b style="color:#369">共用</b>'
+  source.deck.pages[0].background = { color: '#369' }
+  source.canvas.states.push({ id: 'first', pageId: 'B', name: '起', initial: true, background: { color: '#369' } })
+  const session = new ProjectEditSession(source)
+  function Harness() {
+    const [project, save] = useState(() => session.snapshot())
+    return <GlxSearch open project={project} revision={session.revision} pageId="A" selectedPages={['A', 'B']}
+      onClose={vi.fn()} onLocate={vi.fn()} onEdit={async (changes, expectedRevision, operations) => {
+        const next = operations ? prepareProjectEdit(project, expectedRevision,
+          { operationId: 'project-' + expectedRevision, expectedRevision, operations }).next : session.snapshot()
+        for (const change of changes) next.files[change.path] = change.after
+        session.commit(next, expectedRevision)
+        save(session.snapshot())
+      }}/>
+  }
+  render(<Harness/>)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  click('字体')
+  enter('替换为', 'Georgia')
+  click('加入工程字体')
+  await screen.findByRole('button', { name: '替换为 Georgia' })
+  click('颜色')
+  enter('替换为', '#dd1177')
+  click('加入工程色板')
+  await screen.findByRole('button', { name: '替换为 #dd1177' })
+  enter('查找范围', 'chosen')
+  enter('替换为', '')
+  click('#369')
+  expect(screen.queryByLabelText(/选择 D.html/)).toBeNull()
+  expect(screen.getByLabelText(/选择 shared.html/)).toBeDisabled()
+  fireEvent.click(screen.getByLabelText('允许修改共用原件'))
+  click('全选颜色 5')
+  click('替换为 #dd1177')
+  expect(screen.getByLabelText('替换为')).toHaveValue('#dd1177')
+  click('替换所选')
+  expect(await screen.findByRole('status')).toHaveTextContent('已修改 3 份原件、2 处背景')
+  const result = session.snapshot()
+  expect(result.deck.palette).toEqual({ color: ['#dd1177'], font: ['Georgia'] })
+  expect(result.deck.pages[0].background?.color).toBe('#dd1177')
+  expect(result.canvas.states[0].background?.color).toBe('#dd1177')
+  expect(result.files['D.html']).toBe(source.files['D.html'])
+  expect(result.files['shared.html']).toContain('#dd1177')
+  session.undo()
+  expect(session.snapshot().files).toEqual(source.files)
+  expect(session.snapshot().canvas.states).toEqual(source.canvas.states)
+  expect(session.snapshot().deck.pages).toEqual(source.deck.pages)
 })
 
 it('propagates placement restrictions through reverse order, nested styles, duplicate references and cycles', () => {
@@ -214,6 +296,73 @@ it('distinguishes human changes from agent edits and keeps a verified location a
   expect(screen.queryByText(/其他改写/)).toBeNull()
   fireEvent.click(screen.getAllByRole('button', { name: /本次打开期间.*A.html/ })[0])
   expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: expect.any(Number) }))
+})
+
+it('finds a saved placement adjustment without crediting other placements of its original', () => {
+  const project = fixture()
+  const block = project.canvas.blocks.find(item => item.id === 'locked')!
+  block.adjusted = { x: 130 }
+  block.frame.x = 100 / 3
+  project.canvas.blocks.push({ ...block, id: 'elsewhere', pageId: 'A', adjusted: undefined })
+  const { entries } = searchIndex(project, false, [], 0)
+  const [hit] = searchMatches(entries, { query: '横坐标', kind: 'manual', shared: false })
+  expect(hit?.places.map(p => p.pageId)).toEqual(['B'])
+  expect(hit?.value).toBe('locked.html · 130 → 33.33')
+  expect(block.frame.x).toBe(100 / 3)
+})
+
+it('finds retained local edits after reopening and follows them to the right original', () => {
+  const project = fixture(), locate = vi.fn()
+  const text = '<script type="application/json" id="gl-live-text">[{"selector":"#s","index":0,"before":"基准","after":"替换后"}]</script>'
+  const html = writeLiveStyle('<head></head>\n<p id="s">基准</p>' + text, { selector: '#s' }, { rotate: '14deg' })
+  project.files['A.html'] = html
+  render(<GlxSearch open project={project} revision={0} pageId="A" onClose={vi.fn()} onEdit={vi.fn()} onLocate={locate} />)
+  fireEvent.click(screen.getByRole('button', { name: '手改' }))
+  fireEvent.click(screen.getByRole('button', { name: /局部样式.*14deg/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: html.indexOf('#s{') }))
+  fireEvent.click(screen.getByRole('button', { name: /仅此处.*替换后/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: html.indexOf('"selector"') }))
+  fireEvent.click(screen.getByRole('button', { name: '改前值' }))
+  expect(screen.getByRole('button', { name: /仅此处.*基准/ })).toBeDefined()
+})
+
+it('finds each local caption and rotation at its own source entry when a program reuses the slot', () => {
+  const project = fixture()
+  const rows = ['First', 'Second'].map((name, i) => ({ selector: '.message', index: 0,
+    before: name + ' <note>', after: name + ' amended', guard: { view: { selector: '#counter', text: (i + 1) + ' / 2' } } }))
+  let source = writeHtmlTextOverrides('<head></head><body></body>', rows)
+  for (const [i, row] of rows.entries()) source = writeLiveStyle(source, row, { rotate: (20 + i) + 'deg' })
+  project.files['A.html'] = source
+  const { entries } = searchIndex(project, false, [], 0)
+  const range = (query: string) => {
+    const [hit] = searchMatches(entries, { kind: 'manual', query, shared: false })
+    return source.slice(hit.from, hit.to)
+  }
+  expect(range('Second amended')).toContain('"after":"Second amended"')
+  expect(range('21deg')).toContain('"text":"2 / 2"')
+})
+
+it('checks referenced originals, current binding fields and actual errors of only the current preview', () => {
+  const project = fixture(), locate = vi.fn()
+  const source = '<p>内容</p>\n<img src="img/missing.png"><script src="https://example.org/index.js"></script>'
+  project.files['A.html'] = source
+  project.files['cells.xlsx'] = new Uint8Array()
+  project.bindings.links.push({ id: 'bind', from: { path: 'cells.xlsx', sheet: '读数', field: 'C1' }, to: { path: 'A.html', field: 'count' } })
+  const preview = document.createElement('div')
+  preview.innerHTML = '<div class="glx-live-host" data-path="A.html"><iframe class="glx-frame"></iframe></div>'
+  const frame = preview.querySelector('iframe')!
+  for (let i = 0; i < 2; i++) notePreviewIssue(frame, source, '绘制失败')
+  const ui = () => <GlxSearch open initialMode="check" project={{ ...project }} revision={1} pageId="A"
+    previewRoot={{ current: preview }} onClose={vi.fn()} onEdit={vi.fn()} onLocate={locate} />
+  const app = render(ui())
+  expect(screen.getAllByText(/绘制失败/)).toHaveLength(1)
+  expect(screen.getByText(/联动字段失配/)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: /missing.png.*第 2 行/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: source.indexOf('src=') }))
+  expect(screen.queryByText(/example.org/)).toBeNull()
+  project.files['A.html'] = '<p id="count">0</p>'
+  app.rerender(ui())
+  expect(screen.queryByText(/绘制失败|联动字段失配|missing.png/)).toBeNull()
 })
 
 it('only includes an initially hidden occurrence in a bulk edit after explicit selection', async () => {

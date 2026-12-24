@@ -94,6 +94,8 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open'), path: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('read'), documentId: id }).strict(),
   z.object({ type: z.literal('read-head'), documentId: id }).strict(),
+  z.strictObject({ type: z.literal('read-original-html'), documentId: id, epoch: id, revision: z.number().int().nonnegative(),
+    path: z.string().min(1).optional() }),
   z.object({ type: z.literal('reveal'), documentId: id }).strict(),
   z.object({ type: z.literal('rename'), documentId: id, epoch: id, name: z.string().trim().min(1).max(200).refine(value => !/[\\/:*?"<>|]/.test(value) && value !== '.' && value !== '..') }).strict(),
   z.object({ type: z.literal('read-authoring-drafts'), documentId: id }).strict(),
@@ -102,7 +104,8 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('clear-authoring-drafts'), documentId: id }).strict(),
   z.object({ type: z.literal('dispatch'), operation, sourceChangeHints }).strict(),
   z.object({ type: z.literal('lookup'), documentId: id, operationId: id }).strict(),
-  z.object({ type: z.literal('save'), documentId: id, path: z.string().min(1).max(32767).optional() }).strict(),
+  z.object({ type: z.literal('save'), documentId: id, path: z.string().min(1).max(32767).optional(),
+    known: z.strictObject({ epoch: id, revision: z.int().nonnegative() }).optional() }).strict(),
   z.object({ type: z.literal('save-dialog'), documentId: id, saveAs: z.boolean().optional(), suggestedDirectory: saveDirectoryContextSchema.optional() }).strict(),
   z.strictObject({ type: z.literal('inspect-course-sources'), documentId: id, epoch: id }),
   z.strictObject({ type: z.literal('preview-office-copy'), documentId: id, epoch: id,
@@ -128,6 +131,7 @@ export interface DocumentHostAPI {
   open(path: string): Promise<DocumentSnapshot>
   read(documentId: string): Promise<DocumentSnapshot>
   readHead?(documentId: string): Promise<DocumentSnapshotHead>
+  readOriginalHtml?(documentId: string, epoch: string, revision: number, path?: string): Promise<string | undefined>
   rename?(documentId: string, epoch: string, name: string): Promise<DocumentSnapshot>
   reveal?(documentId: string): Promise<void>
   readAuthoringDrafts(documentId: string): Promise<AuthoringDraftRecovery | null>
@@ -137,6 +141,8 @@ export interface DocumentHostAPI {
   dispatch(operation: DocumentOperation, options?: DocumentDispatchOptions): Promise<DocumentOperationResult>
   lookup(documentId: string, operationId: string): Promise<DocumentOperationResult | null>
   save(documentId: string, path?: string): Promise<DocumentSnapshot>
+  /** The caller already holds this revision. A concurrent edit still returns the full current document. */
+  saveKnownRevision?(documentId: string, epoch: string, revision: number): Promise<DocumentSnapshot | DocumentSnapshotHead>
   saveWithDialog(documentId: string, saveAs?: boolean, suggestedDirectory?: SaveDirectoryContext): Promise<DocumentSnapshot | null>
   inspectCourseSources?(documentId: string, epoch: string): Promise<{ projectId: string; revision: number; internal: WorkspaceEmbeddedSource[] }>
   previewOfficeCopy?(documentId: string, epoch: string, directory?: string): Promise<PortableOfficePreview>

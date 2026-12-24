@@ -2,9 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
+import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { projectSiteEntry } from '../../../core/htmlImport/siteEntry'
+import { htmlSaveAnalysis } from '../htmlImport/htmlSaveAnalysis'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
@@ -26,6 +27,7 @@ import { htmlPreviewResponse } from './htmlPreviewResponse'
 import { sourceDocumentFormat } from '../documentSourceResources'
 import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { projectCompiledHtmlPreviewAssets, type CompiledHtmlPreviewAsset } from './compiledHtmlPreviewAssets'
+import { previewPageProjection } from './previewPageProjection'
 import {
   createDraftHtmlPreviewResources, createHtmlPreviewResourceCollector, htmlPreviewContentType, normalizeCssPreviewMediaReferences,
   normalizeHtmlPreviewMediaReferences, resolveHtmlPreviewResource,
@@ -53,6 +55,7 @@ export interface HtmlPreviewEditContext {
   snapshot: DocumentSnapshot
   /** Source bytes actually served by this lease; never a child-supplied filesystem path. */
   frameSources?: HtmlFrameSources
+  readOpenedSource?: HtmlPreviewServiceOptions['readOpenedSource']
   jsxMaps?: ViteJsxMaps
 }
 
@@ -150,14 +153,23 @@ function ownerMatchesFrame(owner: PreviewNetworkDocumentOwner | null, frame: Htm
 
 function notFound(method: string): Response { return htmlPreviewResponse('Not found', { status: 404, method }) }
 
-function injectEarlyPreviewAgent(source: string, script: string): string {
+export function injectEarlyPreviewAgent(source: string, script: string, observe: boolean): string {
+  // Author scripts must retain the same ordinals as in the document. Install
+  // the preview-only frame bridge and writer lookup after instrumenting them.
+  const author = refreshHtmlAuthoringConsumer(source, undefined, { editing: true })
+  // The writer instrumentation wraps assignments such as title.textContent,
+  // obscuring the program's original page table and guard.
+  const pages = previewPageProjection(author)
+  const observed = observe && !pages.native ? observeInlineText(pages.html) : pages.html
+  const page = decorateHtmlFrameAuthoring(observed)
+  const setup = observed === pages.html ? '' : `<script>${observedTextSetup}</script>`
   // Run before authored scripts so the agent can distinguish static DOM nodes
   // from nodes later created or replaced by page code. Doctype must stay first.
-  let offset = source.charCodeAt(0) === 0xfeff ? 1 : 0
-  const { tokens } = scanHtmlSource(source)
+  let offset = page.charCodeAt(0) === 0xfeff ? 1 : 0
+  const { tokens } = scanHtmlSource(page)
   for (const token of tokens) {
     if (token.span.end <= offset) continue
-    if (token.kind === 'text' && /^\s*$/.test(source.slice(token.span.start, token.span.end))) {
+    if (token.kind === 'text' && /^\s*$/.test(page.slice(token.span.start, token.span.end))) {
       offset = token.span.end
       continue
     }
@@ -165,8 +177,7 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
     if (token.kind === 'doctype') offset = token.span.end
     break
   }
-  const page = markTextOrigins(refreshHtmlAuthoringConsumer(source, () => tokens, { editing: true }))
-  return `${page.slice(0, offset)}${script}${page.slice(offset)}`
+  return `${page.slice(0, offset)}${script}${setup}${pages.setup}${page.slice(offset)}`
 }
 
 export class HtmlPreviewService implements HtmlPreviewHost {
@@ -289,7 +300,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           const document = await this.options.readOpenedSource!(filename)
           if (document) openedDocuments.set(filename, document)
           return document
-        }, files: openedSources })
+        }, files: openedSources }, htmlSaveAnalysis(binding.path))
       collectResources = source => collect(source, rootRealPath)
       readLocalFiles = collect.localFiles
     } else {
@@ -501,7 +512,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!snapshot) { this.removeLease(lease); return null }
     return { lease: lease.public, tabId: lease.tabId, rootRealPath: lease.rootRealPath,
       entryRealPath: lease.entryRealPath, bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '', snapshot,
-      frameSources: { ...lease.frameSources }, jsxMaps: lease.jsxMaps }
+      frameSources: { ...lease.frameSources }, jsxMaps: lease.jsxMaps,
+      readOpenedSource: this.options.readOpenedSource?.bind(this.options) }
   }
 
   /** An action session must start from the exact source revision that created its frame.
@@ -648,7 +660,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         const entry = development ? await developmentEntry(development, assets.source) : projectSiteEntry(assets.source)
         const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
         projected = { source, resourceUrls, assets: assets.assets,
-          body: script ? injectEarlyPreviewAgent(decorateHtmlFrameAuthoring(normalized), script) : normalized }
+          body: script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized }
         lease.entryProjection = projected
       }
       lease.embeddedAssets = projected.assets
@@ -676,8 +688,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if (bytes && contentType.startsWith('text/html') && this.options.agentBundlePath) {
         try {
           const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-          // Keep the original external file untouched. A later nested edit may
-          // retain these exact bytes in the entry's existing software wrapper.
+          // A local edit can fork this exact source into the selected iframe's
+          // native srcdoc. Never materialize the instrumented preview bytes.
           lease.frameSources[target.relativePath] = { html: source, base: target.relativePath }
           bytes = new TextEncoder().encode(decorateHtmlFrameAuthoring(source))
         } catch { /* Unsupported encodings keep their original response bytes. */ }

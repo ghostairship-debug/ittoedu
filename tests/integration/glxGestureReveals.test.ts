@@ -29,6 +29,49 @@ const replay: GlxGesture = { selector: '#again', trigger: { kind: 'click' }, bra
   { kind: 'animate', target: 'rise', element: '#replay' },
 ] }] }
 
+it('shows initial entrance destinations without advancing their clocks or firing completion callbacks', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline:true, reducedMotion:'no-preference' })
+  const source = `<style>
+    @keyframes arrival {from{opacity:.25;transform:translateY(40px) scale(.9)}to{opacity:1;transform:none}}
+    article{animation:arrival 10s linear 8s both}
+    aside{animation:arrival 10s linear 8s infinite both}
+    footer{animation:arrival 10s linear 8s reverse both}
+  </style><body><article>开场说明</article><aside>循环</aside><footer>淡出</footer></body>`
+  await page.setContent(source)
+  await page.addScriptTag({content:glxEditorBridgeScript(source)})
+  const result = await page.evaluate(async () => {
+    const control = (playing:boolean) => dispatchEvent(new MessageEvent('message',{ source:window,
+      data:{type:'glx.edit.control',playing,editable:!playing} }))
+    const article = document.querySelector('article')!
+    const animation = article.getAnimations()[0]
+    const events:string[] = []
+    for (const event of ['animationstart','animationend','animationcancel']) article.addEventListener(event,()=>events.push(event))
+    void animation.finished.then(()=>events.push('finished'))
+    const opacity = (selector:string) => Number(getComputedStyle(document.querySelector(selector)!).opacity)
+    control(false)
+    await animation.ready
+    const initial = { opacity:opacity('article'), atRest:article.getBoundingClientRect().y === article.offsetTop,
+      loop:opacity('aside'), exit:opacity('footer'), events:[...events] }
+    const time = animation.currentTime
+    control(false)
+    control(true)
+    const restored = { opacity:opacity('article'), time:animation.currentTime === time, easing:animation.effect?.getTiming().easing }
+    animation.currentTime = 13000
+    control(false)
+    await animation.ready
+    const halfway = opacity('article')
+    control(true)
+    return {initial,restored,events,halfway,playing:animation.playState}
+  })
+  expect(result.initial).toEqual({opacity:1,atRest:true,loop:.25,exit:1,events:[]})
+  expect(result.restored).toEqual({opacity:.25,time:true,easing:'linear'})
+  expect(result.events.filter(e => e !== 'animationstart')).toEqual([])
+  expect(result.halfway).toBeCloseTo(.625,1)
+  expect(result.playing).toBe('running')
+})
+
 it('binds actual scoped effects, rejects hidden sources and restores authored click groups including an older handler', () => {
   const source = writeGlxGesture(html, click)
   expect(readGlxGestures(source)).toEqual([click])

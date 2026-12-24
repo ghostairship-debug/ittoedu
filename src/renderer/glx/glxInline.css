@@ -22,8 +22,8 @@
 .glx-program-arrow svg { display: block; overflow: visible; }
 .glx-inline-outline[data-moving=true] {
   background: rgb(11 150 133 / 14%);
-  outline-style: dashed;
 }
+.glx-inline-outline[data-moving=true]:not([data-selected]) { outline-style: dashed; }
 textarea.glx-inline-input {
   display: block;
   pointer-events: auto;
@@ -48,9 +48,35 @@ textarea.glx-inline-input {
 .glx-inline-outline.glx-inline-hover {
   background: transparent;
   outline-width: 1px;
-  outline-offset: 0;
+  outline-style: dashed;
+  outline-offset: 1px;
 }
-.glx-inline-hover[data-overlap=true] { outline-style: dashed; }
+.glx-source-stage svg.glx-locators,
+.glx-locators {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  fill: none;
+  stroke: rgb(8 125 112 / 42%);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.glx-surface:is([data-preview=true], [data-readonly=true], [data-framing=true]) .glx-locators,
+.glx-surface-block:is([data-locked=true], [data-transparent-target=true]) .glx-locators,
+.glx-source-stage[data-locate=false] .glx-locators,
+.visual-region-capturing :is(.glx-locators, .glx-source-outline, .glx-resize-handle, .glx-resize-guide) { display: none; }
+.glx-surface[data-preview=false]:not([data-readonly=true], [data-framing=true])
+  .glx-surface-block:not([data-selected=true], [data-locked=true], [data-inner-edit=true], [data-transparent-target=true]) {
+  outline: 1px dashed rgb(8 125 112 / 42%);
+}
+.glx-surface[data-preview=false]:not([data-readonly=true], [data-framing=true])
+  .glx-surface-block[data-hover=true]:not([data-selected=true], [data-locked=true]) {
+  outline: 1px dashed #0b9685;
+}
+.visual-region-capturing .glx-surface-block { outline: none !important; }
 .glx-inline-resize {
   position: absolute;
   transform-origin: 0 0;

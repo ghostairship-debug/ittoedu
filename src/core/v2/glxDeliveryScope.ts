@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { backgroundForPage, blockOnPage, buildToc, entryPage, id, parseProject, sourcePath, type ProjectData } from './guolingProject'
+import { backgroundForPage, blockOnPage, buildToc, entryPage, id, parseProject, retainPageRequirements, sourcePath, type ProjectData } from './guolingProject'
 import { deliveryFiles } from './glxDeliveryFiles'
 import { projectDeliveryRoutes } from './glxDeliveryRoutes'
 
@@ -61,8 +61,19 @@ function select(project: ProjectData, input: DeliveryScope) {
     ...(scope.programPath ? { navigation: 'authored' as const, showControls: false, showToc: false } : project.deck),
     entryPageId: entry.id, pages, toc: buildToc(pages),
   }
+  // An export contains only the requested pages. Materialize their chapter
+  // defaults so excluded sections do not pull their pictures into the file.
+  if (deck.sections) {
+    for (const page of pages) page.background = backgroundForPage(project, page)
+    delete deck.sections
+  }
   if (deck.background?.image && pages.every(p => p.background?.image))
     deck.background = { color: deck.background.color }
+  if (deck.teacher?.pages) {
+    const enabled = deck.teacher.pages.filter(key => ids.has(key))
+    if (enabled.length) deck.teacher = { ...deck.teacher, pages: enabled }
+    else delete deck.teacher
+  }
   const draft: ProjectData = {
     manifest: { ...project.manifest, entry: entry.path, ...(scope.programPath && { title: entry.title }) },
     deck, files: { ...project.files },
@@ -71,6 +82,14 @@ function select(project: ProjectData, input: DeliveryScope) {
       states: scope.programPath ? [] : canvas.states.filter(s => ids.has(s.pageId)),
     },
     bindings: { links: [] },
+  }
+  retainPageRequirements(pages, draft.canvas.states)
+  if (!scope.programPath && canvas.routes?.length) {
+    const cameras = new Set(draft.canvas.cameras.map(camera => camera.id))
+    draft.canvas.routes = canvas.routes.flatMap(route => {
+      const stops = route.stops.filter(stop => cameras.has(stop.cameraId))
+      return stops.length ? [{ ...route, stops }] : []
+    })
   }
   return { scope, draft, ids }
 }
@@ -130,6 +149,7 @@ export function projectDelivery(project: ProjectData, scope?: DeliveryScope, opt
     if (image) needed.add(image)
   }
   for (const block of draft.canvas.blocks) if (block.captions) needed.add(block.captions)
+  for (const state of draft.canvas.states) if (state.background?.image) needed.add(state.background.image)
   draft.files = Object.fromEntries(Object.entries(draft.files).filter(([path]) => needed.has(path)))
   if (draft.manifest.media) draft.manifest.media = draft.manifest.media.filter(path => needed.has(path))
   return parseProject(draft)

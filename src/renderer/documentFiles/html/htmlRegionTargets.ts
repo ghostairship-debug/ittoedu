@@ -1,7 +1,7 @@
 import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { applyElementDragToSource, proveHitTransformChain } from '../../../shared/html/v2/directEditFacade'
-import { parseHtmlStartTag } from '../../../shared/html/htmlSourceScanner'
+import { dragStylePatch, visualTranslation } from '../../../shared/html/v2/dragHitSync'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { HtmlPreviewController } from './htmlPreviewController'
 import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
@@ -83,13 +83,13 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
       ?? hits[0])
   if (!picked?.node || !picked.probe.drag) return
   const { node, probe } = picked
-  const { authorKey, parentToViewport } = picked.probe.drag
+  const { authorKey, parentToViewport, basis } = picked.probe.drag
   const inverse = invertMatrix(parentToViewport)
   const inline = document.createElement('span').style
   inline.cssText = node.attributes.style ?? ''
   const computed = probe.styles.find(([name]) => name === 'translate')?.[1] ?? 'none'
   const selector = probeSelector(probe)
-  const options = { computedTranslate: computed, computedDisplay: probe.styles.find(([name]) => name === 'display')?.[1] }
+  const options = { computedTranslate: computed, computedDisplay: probe.styles.find(([name]) => name === 'display')?.[1], basis }
   const source = owner.analysis.source
   const proof = proveHitTransformChain(source, selector, options)
   const needsHit = probe.receiver || ['button', 'a', 'input', 'select', 'textarea', 'summary', 'canvas', 'g'].includes(node.name)
@@ -118,11 +118,11 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
         if (proof.start !== node.address?.from) throw new Error('拖动目标已变化，请重新拾取。')
         const result = applyElementDragToSource(source, selector, { dx: x, dy: y }, options)
         if (!result.applied) throw new Error(result.reason)
-        const tag = parseHtmlStartTag(result.source, proof.start)
-        css.cssText = tag?.attributes.find(attr => attr.name === 'style')?.decodedValue ?? ''
-        if (!css.translate) throw new Error('无法保留元素原有位移，请在源码中调整。')
-        return { translate: css.translate + (proof.important ? ' !important' : ''),
-          ...(proof.inlineBox && { display: 'inline-block' }) }
+        return result.patch
+      }
+      if (basis && node.address) {
+        const visual = visualTranslation(source, node.address.from, options)
+        if (visual?.provable) return dragStylePatch(visual, x, y, basis)
       }
       css.translate = [offset(axes[0], x), offset(axes[1], y), ...axes.slice(2)].join(' ')
       if (!css.translate) throw new Error('无法保留元素原有位移，请在源码中调整。')

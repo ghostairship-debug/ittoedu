@@ -2,7 +2,11 @@ import type { GlxAction, GlxBranch, GlxCondition, GlxGesture, GlxTrigger } from 
 import { nativeListeners } from './glxGestureEvents'
 
 // These expressions are the original's executable source. No copy of the rules is put in the project.
-export const js = (value: string | boolean | number) => JSON.stringify(value).replaceAll('<', '\\u003c')
+export const js = (value: string | boolean | number | null) => JSON.stringify(value).replaceAll('<', '\\u003c')
+function variableValue(value: GlxAction['value']) {
+  if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) throw new Error('请填写有效的变量值。')
+  return js(value)
+}
 const required = (s?: string) => {
   if (!s?.trim()) throw new Error('请补全触发或动作目标。')
   return s
@@ -15,7 +19,7 @@ export function triggerValue(trigger: GlxTrigger) {
   switch (trigger.kind) {
     case 'swipe': return required(trigger.direction)
     case 'drop': return trigger.target ?? ''
-    case 'event': return required(trigger.name)
+    case 'state': case 'event': return required(trigger.name)
     case 'animationend': return trigger.name ?? ''
     case 'time': return seconds(trigger.seconds)
     default: return undefined
@@ -24,6 +28,10 @@ export function triggerValue(trigger: GlxTrigger) {
 
 function predicate(condition: GlxCondition) {
   const { source, target, op, value, sheet, occurrence } = condition
+  if (source === 'variable') {
+    if (op === 'exists' && typeof value !== 'boolean') throw new Error('请选择变量是否存在。')
+    return `await window.reader.testVariable(${js(required(target).trim())}, ${js(op)}, ${variableValue(value)})`
+  }
   const node = 'document.querySelector(' + js(required(target)) + ')'
   if (occurrence !== undefined && (!Number.isSafeInteger(occurrence) || occurrence < 0)) throw new Error('工作表序号无效。')
   const input = source === 'cell' ? `window.workbook?.sheet(${js(required(sheet))}, ${occurrence ?? 0})?.cell(${js(target)})`
@@ -40,11 +48,18 @@ function actionCall(action: GlxAction, site = ''): string {
   if (action.kind === 'back') return `window.reader.back(event${site})`
   const arg = js(required(action.target)), target = 'document.querySelector(' + arg + ')'
   switch (action.kind) {
+    // A resumed visit redraws its visible DOM without counting the arrival twice.
+    case 'clearVariable': return `!event.glxRestore && window.reader.clearVariable(${js(action.target!.trim())})`
+    case 'setVariable':
+    case 'addVariable':
+      if (action.kind === 'addVariable' && typeof action.value !== 'number') throw new Error('请填写增加的数值。')
+      return `!event.glxRestore && window.reader.${action.kind}(${js(action.target!.trim())}, ${variableValue(action.value)})`
     case 'pptStep':
       if (!Number.isSafeInteger(action.step) || !action.step || action.step < 1) throw new Error('请点选有效的 PPT 放映步骤。')
       return `window.reader.pptStep(${arg}, ${action.step}).then(confirmPptStep)`
     case 'page': return `window.reader.go(${arg}, event${site})`
     case 'camera': return `window.reader.camera(${arg}, event${site})`
+    case 'state': return `window.reader.state(${arg}, event${site})`
     case 'outlet': return `window.reader.outlet(${arg}, event${site})`
     case 'event': return `element.dispatchEvent(new CustomEvent(${arg}, { bubbles: true, detail }))`
     case 'hide': return target + '.hidden = true'
@@ -52,6 +67,7 @@ function actionCall(action: GlxAction, site = ''): string {
     case 'toggle': return target + '.toggleAttribute("hidden")'
     case 'play': return target + '.play()'
     case 'pause': return target + '.pause()'
+    case 'togglePlayback': return '(media => media.paused ? media.play() : media.pause())(' + target + ')'
     case 'animate': return `animate(${arg}${action.element ? ', document.querySelector(' + js(action.element) + ')' : ''})`
     default: throw new Error('无法识别这项动作。')
   }

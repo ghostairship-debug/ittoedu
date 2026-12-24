@@ -29,6 +29,7 @@ import { validateWorkflowDefinition } from '../../../src/main/workbench/executio
 import { bindGlxWorkflowNode, settleWorkflowTool, workflowContextData } from '../../../src/main/workbench/execution/workflowExecution'
 import type { WorkflowNodeState } from '../../../src/shared/workbench/workflow'
 import { externalSessions } from '../../../src/main/workbench/glx/glxExternalSession'
+import { openReadings } from '../../helpers/glxOfficeSession'
 
 const create = '潮汐.glx', offline = '潮汐.html'
 const html = ['<h1>涨潮</h1>', '<h1>落潮</h1><button onclick="this.textContent=42">测量</button>']
@@ -123,11 +124,12 @@ it('runs the default GLX workflow through the engine and resumes after project.e
     })
     const { window } = new JSDOM(result, { runScripts: 'dangerously' })
     try {
-      const frames = [...window.document.querySelectorAll('iframe')]
-      expect(frames).toHaveLength(2)
+      const frames = window.document.getElementsByTagName('iframe')
+      expect(frames).toHaveLength(1)
       expect(frames[0].srcdoc).toContain('涨潮')
-      expect(frames[1].srcdoc).toContain('落潮')
       window.document.querySelector<HTMLButtonElement>('#next')!.click()
+      expect(frames).toHaveLength(2)
+      expect(frames[1].srcdoc).toContain('落潮')
       expect(window.document.querySelector<HTMLElement>('section:not([hidden])')?.dataset.page).toBe('page-2')
     } finally { window.close() }
     expect(result).not.toMatch(/source-guoling\.|domTextOverrides/)
@@ -245,6 +247,7 @@ it('resumes a sealed creation after reopening the workspace without replaying fi
     expect(result.tools.map(tool => tool.call.name)).toEqual(['workflow', 'project.edit', 'file.save', 'document.export'])
     const { window } = new JSDOM(await readFile(path.join(dir, offline), 'utf8'), { runScripts: 'dangerously' })
     try {
+      window.document.querySelector<HTMLButtonElement>('#next')!.click()
       expect(window.document.querySelector<HTMLIFrameElement>('[data-page="page-2"] iframe')?.srcdoc).toContain('落潮')
     } finally { window.close() }
   } finally {
@@ -339,6 +342,7 @@ it('keeps the authorized relative source tree, workbook read scope and script na
     const slides = await prepareGlxWorkflowCreation({ ...input, manuscript: { pagesFrom: '稿.md' } }, resolve)
     expect(modelToProjectData(slides.model).files['index.html']).toContain('data-jump="page-2"')
     expect(slides.operations).toMatchObject([{ patch: { title: '水位' } }, { page: { title: '时间' } }])
+    expect(slides.operations[0]).not.toHaveProperty('navigation')
     await host.tools.stop(runId)
     await expect(resolve({ from: 'app/index.html' })).rejects.toThrow()
   } finally {
@@ -349,7 +353,7 @@ it('keeps the authorized relative source tree, workbook read scope and script na
 
 it('links a saved workspace workbook only on explicit live workflow creation, reusing its original session', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'glx-workflow-link-'))
-  const host = new DocumentHostService(path.join(dir, 'host'))
+  let host = new DocumentHostService(path.join(dir, 'host'))
   let opened: string | undefined
   try {
     const from = '外部表.xlsx'
@@ -369,11 +373,30 @@ it('links a saved workspace workbook only on explicit live workflow creation, re
     expect(context?.results).toMatchObject({ [record.workflow!.definition.nodes[0].id]: { output: {
       linkedWorkbook: { sessionId: session.info.sessionId, path: 'originals/' + from, version: 'saved' },
     } } })
+    await host.registry.close(opened)
+    opened = undefined
+    host = new DocumentHostService(path.join(dir, 'host'))
+    opened = (await host.open(path.join(dir, create))).documentId
+    const owner = host.registry.get(opened)
+    // No workflow replay, external dialog, explicit refresh or followSource call.
+    await expect.poll(() => externalSessions(owner).get(session.info.sessionId)?.info.linked).toBe(true)
+    const reading = async () => (await openReadings(modelToProjectData(owner.read().model))).sheet('涨潮').cell('A1')
+    expect(await reading()).toBe(1)
+    const before = owner.readIdentity().revision
+    await writeFile(path.join(dir, from), await createXlsx({ operation: 'create', format: 'xlsx',
+      sheets: [{ name: '涨潮', rows: [[26]] }] }))
+    await expect.poll(() => owner.readIdentity().revision, { timeout: 6000 }).toBeGreaterThan(before)
+    expect(await reading()).toBe(26)
+    await host.saveGlx(opened)
+    await host.registry.close(opened)
+    opened = (await host.open(path.join(dir, create))).documentId
+    const persisted = modelToProjectData(host.registry.get(opened).read().model)
+    expect((await openReadings(persisted)).sheet('涨潮').cell('A1')).toBe(26)
   } finally {
-    if (opened) await host.registry.close(opened)
+    if (opened) await host.operate({ type: 'close', documentId: opened, discardDirty: true })
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
-})
+}, 20000)
 
 it('settles the public project.edit receipt and blocks delivery on missing or mismatched evidence', () => {
   const receipt = { operationId: 'op', beforeRevision: 2, revision: 3, overlaps: [], outOfBounds: [] }

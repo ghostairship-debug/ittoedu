@@ -8,7 +8,7 @@ import type { DocumentKind, DocumentResources } from '../../shared/workbench/doc
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 import type { AuthorizedProjectRead } from './workspaceEmbeddedReferences'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
-import { readDocumentFileVersion } from './documentJournal'
+import { documentFileStamp, readDocumentFileVersion } from './documentJournal'
 import { markdownReferences } from './documentSourceResources'
 import { documentOperationDigest } from '../../core/documents/documentDigest'
 import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
@@ -219,15 +219,14 @@ export class WorkspaceFiles {
   }
 
   /** The document writer calls this only after an acknowledged atomic save. */
-  async acknowledgeDocumentSave(filename: string, kind: DocumentKind, expectedVersion: string | null): Promise<boolean> {
+  async acknowledgeDocumentSave(filename: string, kind: DocumentKind, expectedVersion: string | null, verifiedStamp?: string): Promise<boolean> {
     if (!expectedVersion) return false
     const known = [...this.entries.values()].filter(entry => entry.kind === 'file' && this.pathKey(entry.resolvedPath) === this.pathKey(filename))
     if (!known.length) return false
     try {
-      const [resolvedPath, stat, version] = await Promise.all([
-        fs.realpath(filename), fs.lstat(filename, { bigint: true }), readDocumentFileVersion(filename, kind),
-      ])
-      if (!stat.isFile() || stat.isSymbolicLink() || version !== expectedVersion) return false
+      const [resolvedPath, stat] = await Promise.all([fs.realpath(filename), fs.lstat(filename, { bigint: true })])
+      if (!stat.isFile() || stat.isSymbolicLink()) return false
+      if (verifiedStamp ? documentFileStamp(stat) !== verifiedStamp : await readDocumentFileVersion(filename, kind) !== expectedVersion) return false
       const identity = this.fileIdentity(stat)
       for (const entry of known) {
         if (this.pathKey(entry.resolvedPath) !== this.pathKey(resolvedPath)) continue

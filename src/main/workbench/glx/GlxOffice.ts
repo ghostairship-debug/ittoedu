@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { freezeTrial } from '../../../core/delivery/workbook'
+import { freezeWorkbookReadings } from './GlxFrozenReadings'
 import { workbookSheetHtml, workbookViewHtml, type OfficeRenderer } from '../../../core/office/linkage'
 import { afterEdits } from '../../../core/office/linkage/office'
 import { officeContentSchemas, officeEditOperation } from '../../../core/tools/OfficeContentTools'
@@ -64,7 +65,8 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
   const { signal, writable = true, expectedRevision, expectedVersion } = options
   signal?.throwIfAborted()
   const freeze = name === 'office.inspect' && options.nativeEditor
-    ? z.strictObject({ path: z.string().min(1), freezeTrial: z.string().min(1) }).safeParse(input).data : undefined
+    ? z.union([z.strictObject({ path: z.string().min(1), freezeTrial: z.string().min(1) }),
+      z.strictObject({ path: z.string().min(1), freezeWorkbook: z.literal(true) })]).safeParse(input).data : undefined
   const read = name === 'office.inspect' ? officeContentSchemas[name].parse(freeze ? { path: freeze.path } : input) : undefined
   const nativeEdit = name === 'office.edit' && options.nativeEditor ? nativeOfficeEdit.safeParse(input).data : undefined
   const write = read ? undefined : nativeEdit ?? officeContentSchemas[name === 'office.deepEdit' ? name : officeEditOperation(input)].parse(input)
@@ -101,7 +103,8 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
   }
   const data: GlxOfficeResult['data'] = { path, revision, writable, binding: { path, fileVersion, bindingVersion: 1 } }
   if (freeze) {
-    data.frozenTrial = await freezeTrial(base, path, freeze.freezeTrial, {
+    if ('freezeWorkbook' in freeze) data.frozenWorkbook = await freezeWorkbookReadings(base, path)
+    else data.frozenTrial = await freezeTrial(base, path, freeze.freezeTrial, {
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     })
     return { data }

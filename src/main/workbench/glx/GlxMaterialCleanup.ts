@@ -3,6 +3,7 @@ import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { glxMaterialUses, unusedGlxMaterials } from '../../../core/v2/glxMaterialIndex'
+import { forgetBitmapOriginal } from '../../../core/v2/glxImage'
 import { parseProject } from '../../../core/v2/guolingProject'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
@@ -20,6 +21,7 @@ export async function removeGlxMaterials(session: DocumentSession, paths: string
     const media = { ...model.resources.glx.media }
     for (const path of new Set(paths)) {
       if (!unused.has(path)) throw new Error('不能清理仍有引用或已变更的素材：' + path)
+      forgetBitmapOriginal(project, path)
       delete project.files[path]
       delete media[path]
     }

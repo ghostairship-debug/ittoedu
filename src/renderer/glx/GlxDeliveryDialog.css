@@ -107,6 +107,17 @@
   gap: 12px 24px;
 }
 
+.glx-delivery__changes {
+  max-height: 14rem;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-edge);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.glx-delivery__changes summary { cursor: pointer; font-weight: 600; }
+.glx-delivery__changes > div { margin-top: 12px; }
+
 .glx-delivery input:is([type="radio"],[type="checkbox"]) {
   accent-color: var(--accent);
   margin: 0;

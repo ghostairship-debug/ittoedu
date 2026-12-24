@@ -16,9 +16,10 @@ export function htmlInlineImageStyle(side: 'left' | 'right' | 'both'): Record<st
 
 /** Also embedded in the saved HTML. The paragraph stays the only text owner.
  * Without the space or the script the original image occupies its own line. */
-export function layoutHtmlParagraphImage(image: HTMLImageElement, dom: ReturnType<typeof createFlowBilateralDom>, lane: number) {
+export function layoutHtmlParagraphImage(image: HTMLElement, dom: ReturnType<typeof createFlowBilateralDom>, lane: number) {
   const parent = image.parentElement
-  if (!parent || parent.localName !== 'p' || image.style.getPropertyValue('--flow-bilateral').trim() !== '1') return
+  const figure = image.localName === 'figure' && parent?.matches('div.reading-anchor')
+  if (!parent || (!figure && parent.localName !== 'p') || image.style.getPropertyValue('--flow-bilateral').trim() !== '1') return
   const key = Symbol.for('flow-bilateral-layout')
   const paragraph = parent as HTMLElement & { [key]?: HtmlParagraphLayout }
   paragraph[key]?.destroy()
@@ -26,6 +27,9 @@ export function layoutHtmlParagraphImage(image: HTMLImageElement, dom: ReturnTyp
   const win = paragraph.ownerDocument.defaultView!
   const relative = win.getComputedStyle(paragraph).position === 'static'
   let wide = false
+  let fallback = ''
+  const layoutKey = () => [paragraph.clientWidth, image.offsetWidth, image.offsetHeight,
+    win.getComputedStyle(paragraph).font, paragraph.textContent].join('|')
   const position = (on: boolean) => {
     wide = on
     const style = (node: HTMLElement, values: Partial<Pick<CSSStyleDeclaration, 'position' | 'minHeight' | 'left' | 'top'>>) => {
@@ -38,17 +42,32 @@ export function layoutHtmlParagraphImage(image: HTMLImageElement, dom: ReturnTyp
       : { position: 'static', left: '', top: '' })
   }
   const apply = (gaps: Parameters<typeof dom.applyFlowBilateralDomGaps>[1]) => {
-    dom.applyFlowBilateralDomGaps(paragraph, gaps)
-    paragraph.normalize()
+    const split = () => {
+      dom.applyFlowBilateralDomGaps(paragraph, gaps)
+      paragraph.normalize()
+    }
+    const preserve = Reflect.get(win, Symbol.for('flow-bilateral-split'))
+    if (preserve) preserve(paragraph, split)
+    else split()
   }
   const observe = () => dom.observeFlowBilateralLayout(paragraph, {
     beforeMeasure() {
       if (image.parentElement !== paragraph) { paragraph[key]?.destroy(); return }
-      position(image.offsetWidth > 0 && paragraph.clientWidth - image.offsetWidth >= lane * 2)
+      // Keep the in-flow fallback on the observer tick caused by our own
+      // style changes. Retry only when the available space or content changes.
+      if (fallback && fallback === layoutKey()) return
+      fallback = ''
+      // Article cards can be narrower than the whole reading area. Leave at
+      // least eight full-width glyphs and the solver's gutter in each lane.
+      const minimum = figure ? Math.min(lane, 8 * parseFloat(win.getComputedStyle(paragraph).fontSize) + 20) : lane
+      position(image.offsetWidth > 0 && paragraph.clientWidth - image.offsetWidth >= minimum * 2)
     },
-    textRoots: () => wide ? [paragraph] : [],
+    // A caption is part of the exclusion, never a paragraph that avoids itself.
+    textRoots: () => !wide ? [] : figure
+      ? [...paragraph.querySelectorAll<HTMLElement>(':scope > :is(p,h1,h2,h3,h4,h5,h6,blockquote)')]
+      : [paragraph],
     apply,
-    error() { position(false) },
+    error() { position(false); apply([]); fallback = layoutKey() },
   })
   let layout = observe()
   paragraph[key] = {
@@ -83,7 +102,7 @@ function createHtmlImageLayout(mount: typeof layoutHtmlParagraphImage, dom: Retu
   function textRun(node: Text) {
     if (!gap(node.previousSibling) && !gap(node.nextSibling)) return
     const root = node.parentElement?.closest('p')
-    const layout = of(root ?? null)
+    const layout = of(root ?? null) ?? of(node.parentElement?.closest('.reading-anchor') ?? null)
     if (!layout) return
     let first: Node = node, last: Node = node
     while (gap(first.previousSibling) || first.previousSibling?.nodeType === 3) first = first.previousSibling!
@@ -100,7 +119,11 @@ function createHtmlImageLayout(mount: typeof layoutHtmlParagraphImage, dom: Retu
     range.setEnd(fragments.at(-1)!, fragments.at(-1)!.length)
     return { fragments, offset, text, range, layout }
   }
-  return { gap, of, textRun, mount: (image: HTMLImageElement) => mount(image, dom, lane) }
+  return { gap, of, textRun, mount(image: HTMLElement) {
+    const layout = mount(image, dom, lane)
+    // Both author surfaces resolve the same live fragments back to a source run.
+    if (layout) return Object.assign(layout, { textRun, gap })
+  } }
 }
 
 export const htmlImageLayout = createHtmlImageLayout(layoutHtmlParagraphImage, createFlowBilateralDom(), FLOW_TEXT_LANE_WITH_GAP_PX)

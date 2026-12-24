@@ -77,11 +77,11 @@ it('M22 keeps the chosen font and local line spacing across reselection and bold
   expect(readStyle()['font-family']).toContain('Microsoft YaHei')
 })
 
-it('M22 omits unavailable text controls, blocks formatting during composition and preserves rejected input', async () => {
+it('M22 offers formatting on static text without geometry, blocks it during composition and preserves rejected input', async () => {
   const { draw, readStyle, onStyle } = inlineText(true)
   const before = readStyle(), ui = render(draw(false))
-  expect(screen.queryByRole('combobox', { name: '字体' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '加粗' })).toBeNull()
+  expect(screen.getByRole('combobox', { name: '字体' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '加粗' })).toBeEnabled()
   ui.rerender(draw(true, true))
   expect(screen.getByRole('button', { name: '加粗' })).toBeDisabled()
   expect(onStyle).not.toHaveBeenCalled()

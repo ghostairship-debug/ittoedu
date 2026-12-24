@@ -3,7 +3,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionDocumentReference } from '../../src/shared/workbench/executionDesktop'
 import { captureSelection, SelectionContextController } from '../../src/renderer/workbench/SelectionContextController'
-import { documentScopeOptions, mergeAutomaticReferences, singleHtmlTextReference, pinReferences, referenceIdentity, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
+import { documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, singleHtmlTextReference, pinReferences, referenceIdentity, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
 
 const reference = (surfaceId: string, instanceIds: string[] = []): ExecutionDocumentReference => ({ documentId: 'project', epoch: 'epoch', revision: 2,
   writable: [{ kind: 'document' }], selection: instanceIds.length ? instanceIds.map(instanceId => ({ kind: 'course-instance', surfaceId, instanceId })) : [{ kind: 'course-surface', surfaceId }] })
@@ -21,6 +21,21 @@ describe('current automatic context and independent pins', () => {
     expect(previous).toEqual({ ...fixed, canvasPoint: undefined })
     expect(current?.canvasPoint).toBeUndefined()
     expect(fixed.canvasPoint).toEqual(point)
+  })
+  it('keeps the precise inline click and state through a page switch and later clicks on the same page', () => {
+    const point = { surfaceId: 'A', stateId: 'guess', revision: 2, epoch: 'epoch', x: 113, y: 44, rendered: '原稿文字 · 邻文' }
+    const [page] = splitComposerReferences([{ ...reference('A'), canvasPoint: point }])
+    const pin = { ...page!, pinned: true }
+    const away = mergeAutomaticReferences([pin], splitComposerReferences([reference('B')]))
+    expect(away[0]?.canvasPoint).toEqual(point)
+    const back = mergeAutomaticReferences(away, splitComposerReferences([{ ...reference('A'), canvasPoint: { ...point, x: 230 } }]))
+    expect(back[0]?.canvasPoint).toEqual(point)
+  })
+  it('uses the displayed text without exposing a generated DOM key in pinned HTML labels', () => {
+    expect(documentReferenceLocation({ ...reference('root'), selection: [{
+      kind: 'html-author-field', field: 'text', authorKey: 'dom-generated',
+      record: { kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: '桥梁', path: [{ tag: 'h1', index: 1 }] } },
+    }] })).toBe('所选文字「桥梁」')
   })
   it('names separate program fields and keeps one copy of their document grant when pinned', () => {
     const selected = reference('root')

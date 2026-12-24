@@ -1,6 +1,7 @@
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import type { DocumentModel } from '../../shared/workbench/document'
 import type { ImageInsertionFrame } from '../../shared/workbench/imageResultsDesktop'
+import type { MediaFileOperation } from '../../shared/workbench/mediaFiles'
 import { imageAppearance, isGlxImage, type GlxImageChange } from '../../shared/workbench/glxImageDisplay'
 import { modelToProjectData, projectDataToGlxModel } from './glxDocumentModel'
 import { blocksForPage, id as validName, parseProject, type ProjectData } from './guolingProject'
@@ -14,6 +15,8 @@ export function glxImageUsage(project: ProjectData, path: string) {
   const direct = project.canvas.blocks.filter(block => block.path === path)
   const file = path.split('/').pop()!, encoded = encodeURIComponent(file)
   let indirect = Number(project.deck.background?.image === path)
+  indirect += project.deck.sections?.filter(s => s.background.image === path).length ?? 0
+  indirect += project.canvas.states.filter(s => s.background?.image === path).length
   for (const page of project.deck.pages)
     indirect += Number(page.path === path) + Number(page.background?.image === path)
   for (const [name, source] of Object.entries(project.files)) {
@@ -99,6 +102,10 @@ export function prepareGlxImageDisplay(
   } else {
     const patch = change.patch
     const next = { ...before, ...patch, filters: { ...before.filters, ...patch.filters } }
+    for (const key of ['grayscale', 'blur', 'feather'] as const)
+      if (patch.filters?.[key] === 0) delete next.filters[key]
+    if (patch.filters?.featherShape === 'rectangle' || patch.filters?.feather === 0) delete next.filters.featherShape
+    if (patch.safeAreas?.length === 0) delete next.safeAreas
     const turns = (((next.rotation - before.rotation) / 90) % 4 + 4) % 4
     next.rotation = (next.rotation % 360 + 360) % 360
     let edges = { ...before.crop }
@@ -122,19 +129,55 @@ export function prepareGlxImageDisplay(
   return projectDataToGlxModel(parseProject(data), model)
 }
 
+/** Preview and save must use the same bytes, including after undoing a
+ * restoration. Only the project can supply a previous original. */
+export function bitmapEditSource(project: ProjectData, path: string, operations: readonly MediaFileOperation[]) {
+  const original = project.canvas.bitmapOriginals?.[path]
+  const restore = operations.some(op => op.type === 'image.restore')
+  const bytes = project.files[restore && original ? original : path]
+  if (!(bytes instanceof Uint8Array)) throw new Error('当前位图原件已不存在。')
+  return bytes
+}
+
+export function forgetBitmapOriginal(data: ProjectData, path: string) {
+  const originals = data.canvas.bitmapOriginals
+  const backup = originals?.[path]
+  if (!originals || !backup) return
+  delete originals[path]
+  if (!Object.keys(originals).length) delete data.canvas.bitmapOriginals
+  if (/^files\/[\da-f-]{36}\.pixels\.bak$/i.test(backup) && !Object.values(originals).includes(backup))
+    delete data.files[backup]
+}
+
 /** An edited bitmap stays in its original format and location unless the author
  * explicitly splits this placement. Write both changes in one project edit. */
 export function prepareGlxBitmap(model: DocumentModel, pageId: string, blockId: string, all: boolean,
-  bytes: Uint8Array, copyId: string) {
+  bytes: Uint8Array, copyId: string, restoring = false) {
   const data = modelToProjectData(model)
   const block = editableImage(data, pageId, blockId)
-  if (!(data.files[block.path] instanceof Uint8Array)) throw new Error('当前图片不是位图。')
+  const source = block.path, before = data.files[source]
+  if (!(before instanceof Uint8Array)) throw new Error('当前图片不是位图。')
   if (all && data.canvas.blocks.some(other => other.path === block.path && other.locked))
     throw new Error('共享图片有锁定的放置，请仅修改此处。')
   if (!all) {
     const path = 'files/' + copyId + block.path.slice(block.path.lastIndexOf('.'))
     if (Object.hasOwn(data.files, path)) throw new Error('图片副本已存在。')
     block.path = path
+  }
+  if (restoring) {
+    forgetBitmapOriginal(data, block.path)
+  } else {
+    // A split can reuse the untouched asset directly. Only overwriting that
+    // asset requires a backup, shared by all copies descended from it.
+    const originals = data.canvas.bitmapOriginals ??= {}
+    if (!all) originals[block.path] = originals[source] ?? source
+    else if (!originals[source]) {
+      const backup = 'files/' + copyId + '.pixels.bak'
+      if (Object.hasOwn(data.files, backup)) throw new Error('图片原件备份已存在。')
+      data.files[backup] = before
+      for (const [path, original] of Object.entries(originals)) if (original === source) originals[path] = backup
+      originals[source] = backup
+    }
   }
   data.files[block.path] = bytes
   return projectDataToGlxModel(parseProject(data), model)

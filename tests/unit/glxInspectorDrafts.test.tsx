@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { createRef } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { PropertyDraftRecovery } from '../../src/shared/workbench/desktop'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseProject } from '../../src/core/v2/guolingProject'
 import { GlxInspector, type GlxInspectorHandle, type GlxInspectorProps } from '../../src/renderer/glx/GlxInspector'
 
 afterEach(cleanup)
 
-function open() {
+function open(recovery?: GlxInspectorProps['recovery']) {
   const project = parseProject({
     manifest: { schemaVersion: 2, projectId: 'sample', entry: 'index.html', title: '检查器' },
     deck: { pages: ['one', 'two'].map(id => ({ id, title: id, path: 'index.html', width: 960, height: 540 })),
@@ -19,14 +20,21 @@ function open() {
     bindings: { links: [] },
   })
   const ref = createRef<GlxInspectorHandle>(), dirty = vi.fn(), error = vi.fn(), locate = vi.fn()
+  const materials = vi.fn()
   const edit = vi.fn<GlxInspectorProps['onEdit']>(async () => {})
   const view = (pageId: string) => <GlxInspector ref={ref} project={project} pageId={pageId} selected={[pageId + '-block']}
     onSelect={vi.fn()} onEdit={edit} onOpen={vi.fn()} onCamera={vi.fn()} onState={vi.fn()}
-    onDirtyChange={dirty} onError={error} onLocate={locate} />
+    recovery={recovery} onDirtyChange={dirty} onError={error} onLocate={locate} onMaterials={materials} />
   const mounted = render(view('one'))
-  return { edit, dirty, error, locate, project, page: (id: string) => mounted.rerender(view(id)),
+  return { edit, dirty, error, locate, project, materials, unmount: mounted.unmount, page: (id: string) => mounted.rerender(view(id)),
     width: () => screen.getByLabelText<HTMLInputElement>('对象宽'), flush: () => ref.current!.flush() }
 }
+
+it('opens the material library without passing the inspector click as canvas coordinates', () => {
+  const h = open()
+  fireEvent.click(screen.getByRole('button', { name: '打开素材库' }))
+  expect(h.materials).toHaveBeenCalledExactlyOnceWith()
+})
 
 it('shares the receipt for blur, page selection, save and close, retaining newer typing', async () => {
   const h = open()
@@ -130,4 +138,47 @@ it('blocks save during composition and commits only the completed camera name', 
   await act(async () => { expect(await h.flush()).toBe(true) })
   expect(h.edit).toHaveBeenCalledExactlyOnceWith([{ op: 'camera.add',
     camera: { id: expect.any(String), name: '镜头细节', pageId: 'one', blockId: 'one-block', seconds: .4, easing: 'ease-in-out' } }])
+})
+
+it('restores only touched values in their placement after interruption and never auto-applies them', async () => {
+  type Owner = NonNullable<GlxInspectorProps['recovery']>
+  const unrelated: PropertyDraftRecovery = { bindingKey: 'another', label: '其他插件', raw: 'x', composing: false, kind: 'text' }
+  let stored: PropertyDraftRecovery[] = []
+  const claim = vi.fn(async () => {})
+  const write = vi.fn<Owner['api']['writeAuthoringDrafts']>(async (_, value) => { stored = value.properties! })
+  const owner: Owner = { documentId: 'first', epoch: 'e1', api: {
+    async readAuthoringDrafts() {
+      const properties = [...stored, unrelated]
+      return { advanced: [], properties, recoveryRecords: properties.map((value, i) => ({
+        kind: 'properties', ownerDocumentId: 'first', id: 'r' + i, digest: 'd' + i, value,
+      })) }
+    },
+    writeAuthoringDrafts: write, claimAuthoringDrafts: claim,
+  } }
+  const before = open(owner)
+  fireEvent.change(before.width(), { target: { value: '-' } })
+  await waitFor(() => expect(stored).toHaveLength(1))
+  expect(JSON.parse(stored[0].raw)).toEqual([['w', '-']])
+  before.unmount()
+  const after = open({ ...owner, documentId: 'reopened', epoch: 'e2' })
+  await screen.findByText(/已恢复上次位置与尺寸/)
+  expect(after.width().value).toBe('-')
+  expect(claim).toHaveBeenCalledWith('reopened', 'e2', [{ id: 'r0', digest: 'd0' }])
+  after.page('two')
+  expect(after.width().value).toBe('255')
+  await act(async () => { fireEvent.change(screen.getByLabelText('读者初始显示'), { target: { value: 'hide' } }) })
+  expect(after.edit).toHaveBeenCalledExactlyOnceWith([{ op: 'block.update', blockId: 'two-block', patch: { initiallyHidden: true } }])
+  expect(after.error).not.toHaveBeenCalled()
+  expect(await after.flush()).toBe(false)
+  expect(JSON.parse(stored[0].bindingKey).slice(0, 2)).toEqual(['reopened', 'e2'])
+  fireEvent.change(after.width(), { target: { value: '315' } })
+  await act(async () => { fireEvent.click(screen.getByLabelText('应用位置和尺寸')) })
+  expect(after.edit).toHaveBeenLastCalledWith([{ op: 'block.resize', blockId: 'two-block', w: 315, h: 145 }])
+  after.project.canvas.blocks[0].frame.h = 156
+  after.page('one')
+  expect(after.width().value).toBe('-')
+  fireEvent.change(after.width(), { target: { value: '410' } })
+  await act(async () => { expect(await after.flush()).toBe(true) })
+  expect(after.edit).toHaveBeenLastCalledWith([{ op: 'block.resize', blockId: 'one-block', w: 410, h: 156 }])
+  expect(write).toHaveBeenLastCalledWith('reopened', { properties: [], retainedRecords: [{ id: 'r1', digest: 'd1' }] }, 'e2')
 })

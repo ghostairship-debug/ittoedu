@@ -124,3 +124,33 @@ it('keeps every draft and sends no partial hint plan when one field conflicts', 
   expect(drafts.read()).toHaveLength(3)
   expect(hints).toEqual([])
 })
+
+it('saves independent fields when the recovery owner has retained a conflicting program input', () => {
+  const drafts = pending()
+  const changed = source.replace('<p>Second before</p>', '<p>Teacher changed this</p>')
+  const hints: Array<{ from: number; to: number; inserted: number }> = []
+  const next = drafts.prepare(changed, hints, true)
+  expect(next.ready).toBe(true)
+  expect(next.source).toContain('<p>First after 中😀</p><p>Teacher changed this</p><p>Static after &amp; &lt;value&gt;</p>')
+  expect(sourceEditsFromChanges(changed, next.source, hints)).toBeDefined()
+  drafts.reconcile(next.source)
+  expect(drafts.read().map(draft => draft.value)).toEqual(['Second after'])
+})
+
+it('re-proves recovered rendered literals before save and refuses a changed source', () => {
+  const page = '<main></main><script>document.querySelector("main").innerHTML=`<p class="caption">First before</p>`</script>'
+  const draft = { from: 0, to: 0, source: '', authoring: { authorKey: 'first', record: records.first },
+    original: 'First before', value: 'New first', live: { tag: 'p', selector: '.caption', text: 'First before', index: 0,
+      display: 'block', movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const drafts = new HtmlTextDrafts()
+  drafts.restore([draft])
+  const changed = page.replace('First before', 'Teacher change')
+  expect(drafts.prepare(changed, [], true)).toEqual({ ready: true, source: changed })
+  expect(drafts.read()).toHaveLength(1)
+  const hints: Array<{ from: number; to: number; inserted: number }> = []
+  const next = drafts.prepare(page, hints, true)
+  expect(next).toEqual({ ready: true, source: page.replace('First before', 'New first') })
+  expect(sourceEditsFromChanges(page, next.source, hints)).toBeDefined()
+  drafts.reconcile(next.source)
+  expect(drafts.read()).toHaveLength(0)
+})

@@ -103,7 +103,8 @@ export function parseHtmlStartTag(source: string, index: number): HtmlStartTag |
         quote = source[j] as '"' | "'"
         j += 1
         const valueStart = j
-        while (j < source.length && source[j] !== quote) j += 1
+        const close = source.indexOf(quote, j)
+        j = close < 0 ? source.length : close
         valueSpan = { start: valueStart, end: j }
         decodedValue = decodeHtmlEntities(source.slice(valueStart, j))
         if (source[j] === quote) j += 1
@@ -324,8 +325,12 @@ export function indexHtmlElements(source: string, tokens?: readonly HtmlSourceTo
   let main: number | null = null
   let sections: HtmlSectionRef[] = []
   let sectionsAmbiguous = false
-  if (body !== null) {
-    const bodyChildren = childrenOf(body)
+  // The body start tag is optional. Its implicit parent has no source
+  // address, but the actual section and main tags still do. Consumers
+  // needing a literal body (such as a container split) still see null.
+  const container = body ?? roots.find(i => elements[i].name === 'html')
+  {
+    const bodyChildren = container === undefined ? roots : childrenOf(container)
     const directSections = bodyChildren.filter(index => elements[index]!.name === 'section')
     const mains = bodyChildren.filter(index => elements[index]!.name === 'main')
     if (directSections.length > 0) {

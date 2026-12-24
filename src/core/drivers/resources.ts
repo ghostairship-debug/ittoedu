@@ -1,4 +1,5 @@
 import type { DocumentResources, MediaBlobRef } from '../../shared/workbench/document'
+import { documentEqual } from '../documents/documentEqual'
 import { assertSafeArchivePath } from './codecs/archivePath'
 
 export const emptyDocumentResources = (): DocumentResources => ({ assets: {}, components: {} })
@@ -80,7 +81,7 @@ function mapDocumentResources(resources: DocumentResources, copy: (bytes: Uint8A
 /** Session-owned snapshots may share unchanged bytes; callers must never receive these aliases. */
 export function retainDocumentResourceBytes(resources: DocumentResources, previous: DocumentResources): DocumentResources {
   const retain = (bytes: Uint8Array, prior?: Uint8Array): Uint8Array => {
-    if (prior === bytes || prior?.length === bytes.length && bytes.every((value, index) => value === prior[index])) return prior!
+    if (prior && documentEqual(prior, bytes)) return prior
     return Uint8Array.from(bytes)
   }
   const assets: DocumentResources['assets'] = Object.create(null)

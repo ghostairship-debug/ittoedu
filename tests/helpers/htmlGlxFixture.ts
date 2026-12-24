@@ -14,7 +14,7 @@ import { launchTestChromium } from './launchTestChromium'
 import { closeTestDocuments } from './closeTestDocuments'
 
 /** An ordinary author document and an independent host for the saved file. */
-export async function htmlGlxFixture(html: string) {
+export async function htmlGlxFixture(html: string, attachments?: ReadonlyMap<string, Uint8Array>) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-to-glx-'))
   const host = new DocumentHostService(path.join(root, 'journal'))
   const cold = new DocumentHostService(path.join(root, 'cold'))
@@ -30,7 +30,8 @@ export async function htmlGlxFixture(html: string) {
   const sourcePath = file('entry.html')
   await fs.mkdir(workspace)
   await fs.writeFile(sourcePath, html)
-  await host.tools.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { workspaceRoot: workspace, permission: 'workspace' } })
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { workspaceRoot: workspace, permission: 'workspace' } },
+    attachments && (async () => attachments))
   const resolve = resolveGlxWorkflowSources(host.tools, runId)
   const desktop = () => importGlxOriginal(host, { path: sourcePath }, async filename => {
     expect(filename).toBe(sourcePath)

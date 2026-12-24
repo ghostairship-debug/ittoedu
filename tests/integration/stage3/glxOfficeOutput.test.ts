@@ -1,0 +1,112 @@
+// @vitest-environment node
+import sharp from 'sharp'
+import { expect, it } from 'vitest'
+import { compileDelivery } from '../../../src/core/delivery'
+import { projectDelivery } from '../../../src/core/v2/glxDeliveryScope'
+import { glxOfficeOutput } from '../../../src/main/workbench/glx/GlxOfficeOutput'
+import { glxPrintPlan, glxPrintScript } from '../../../src/main/workbench/glx/GlxPrint'
+import { descendants, NS, OfficePackage, textOf } from '../../../src/main/workbench/office/officePackage'
+import { inspectPptx } from '../../../src/main/workbench/office/pptxContent'
+import { glxObservationFixture } from '../../helpers/glxObservationFixture'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
+
+it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
+  const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
+  const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {
+    Object.assign(deck.pages[0]!, { width: 640, height: 360 })
+    files['first.html'] = `<style>@keyframes enter{from{opacity:0}to{opacity:1}}h1{animation:enter 5s both}</style>
+      <body style="margin:0;color:#ff0000"><h1>旧标题</h1>
+      <script>document.querySelector('h1').textContent='当前标题'</script>
+      <img width="24" height="24" src="data:image/png;base64,${image.toString('base64')}">
+      <table><tr><td>图表</td><td>数字 42</td></tr></table><p hidden>隐藏文字</p>
+      <div style="position:absolute;left:410px;top:100px">镜头之外</div>
+      <div style="margin-top:500px">滚动正文</div></body>`
+    files['second.html'] = '<h1>第二页</h1>'
+    canvas.cameras = [{ id: 'detail', name: '局部', pageId: 'first', viewport: { x: 0, y: 0, w: 350, h: 200 } }]
+  })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    for (const output of ['pptx', 'docx'] as const) {
+      const slide = output === 'pptx'
+      const scope = projectDelivery(project, { pageIds: slide ? ['first'] : ['second', 'first'] }, { print: true })
+      const plan = glxPrintPlan(scope, { type: 'print', output, cameraId: slide ? 'detail' : undefined,
+        paper: 'A3', landscape: slide, fit: 'contain' })
+      await page.setContent((await compileDelivery(scope, { forceShell: true })).html)
+      await page.evaluate(glxPrintScript(plan))
+      const result = await glxOfficeOutput(plan, output, {
+        read: script => page.evaluate(script),
+        capture: async (width, height) => {
+          const background = await page.screenshot({ clip: { x: 0, y: 0, width, height } })
+          // Extracted red text must not be duplicated in the background.
+          const channels = (await sharp(background).stats()).channels
+          expect(channels[1]!.min).toBeGreaterThan(200)
+          return background
+        },
+      })
+      const pkg = new OfficePackage(result.bytes)
+      if (slide) {
+        expect(inspectPptx(pkg).slides).toHaveLength(1)
+        const xml = pkg.xml('ppt/slides/slide1.xml')
+        const text = textOf(xml, NS.drawing)
+        expect(text).toContain('当前标题')
+        expect(text).not.toMatch(/旧标题|隐藏文字|镜头之外|滚动正文|第二页/)
+        expect(descendants(xml, NS.slide, 'pic')).toHaveLength(1)
+      } else {
+        const xml = pkg.xml('word/document.xml')
+        expect(textOf(xml, NS.word)).toMatch(/第二页.*当前标题.*数字 42.*镜头之外.*滚动正文/)
+        expect(textOf(xml, NS.word)).not.toMatch(/隐藏文字|旧标题/)
+        expect(descendants(xml, NS.word, 'tbl')).toHaveLength(1)
+        expect(descendants(xml, NS.word, 'drawing')).toHaveLength(1)
+        expect(descendants(xml, NS.word, 'pgSz')[0]!.getAttribute('w:orient')).toBe('portrait')
+      }
+    }
+  } finally { await browser.close() }
+}, 15000)
+
+it('preserves rotated HTML runs, cropped photos and whole media as separate PowerPoint objects', async () => {
+  const photo = await sharp({ create: { width: 150, height: 80, channels: 3, background: '#00ff00' } }).png().toBuffer()
+  const { project } = glxObservationFixture('图文展示', ['first'], ({ deck, files, canvas }) => {
+    Object.assign(deck.pages[0]!, { width: 800, height: 450 })
+    files['first.html'] = `<div style="position:absolute;top:20px;left:60px;width:60px;height:80px;overflow:hidden">
+      <img alt="裁取局部" width="100" height="80" style="object-fit:cover;border-radius:16px" src="data:image/png;base64,${photo.toString('base64')}"></div>
+      <iframe sandbox style="position:absolute;left:405px;top:310px;width:300px;height:100px;border:0"
+        srcdoc="<p>被遮住</p><div style='position:fixed;inset:0;background:white;padding:20px'>欢迎进入</div>"></iframe>
+      <video width="200" height="120" style="position:absolute;top:130px;left:30px" title="整段" src="data:video/mp4;base64,AAAAIGZ0eXBpc29t"></video>
+      <audio controls style="position:absolute;top:300px;left:20px" title="节选" data-clip-start="1" src="data:audio/mpeg;base64,SUQz"></audio>`
+    files['card.html'] = `<body style="display:grid;place-items:center;height:100vh;margin:0">
+      <strong style="rotate:8deg;text-shadow:1px 2px 3px #0004;text-transform:uppercase">hello</strong></body>`
+    canvas.blocks = [{ id: 'card', pageId: 'first', path: 'card.html', shared: false,
+      rotation: 12, frame: { x: 350, y: 120, w: 260, h: 140, z: 1 } }]
+  })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
+    await page.setContent((await compileDelivery(project, { forceShell: true })).html)
+    await page.evaluate(glxPrintScript(plan))
+    const result = await glxOfficeOutput(plan, 'pptx', {
+      read: script => page.evaluate(script),
+      readFrame: (indices, script) => indices.reduce((frame, i) => frame.childFrames()[i]!, page.mainFrame()).evaluate(script),
+      capture: (width, height) => page.screenshot({ clip: { x: 0, y: 0, width, height } }),
+    })
+    const pkg = new OfficePackage(result.bytes)
+    const xml = pkg.xml('ppt/slides/slide1.xml')
+    expect(textOf(xml, NS.drawing)).toContain('HELLO')
+    expect(textOf(xml, NS.drawing)).toContain('欢迎进入')
+    expect(textOf(xml, NS.drawing)).not.toContain('被遮住')
+    const transform = descendants(xml, NS.drawing, 'xfrm').find(t => t.hasAttribute('rot'))
+    expect(Number(transform?.getAttribute('rot')) / 60000).toBeCloseTo(20, 2)
+    expect(descendants(xml, NS.drawing, 'outerShdw')).toHaveLength(1)
+    expect(descendants(xml, NS.slide, 'pic')).toHaveLength(2)
+    const crop = Object.entries(pkg.parts).find(([name]) => /^ppt\/media\/image-1-\d+\.png$/.test(name))
+    const info = await sharp(crop![1]).metadata()
+    expect(info.width! / info.height!).toBeCloseTo(.75, 1)
+    expect((await sharp(crop![1]).stats()).isOpaque).toBe(false)
+    expect(descendants(xml, NS.drawing, 'videoFile')).toHaveLength(1)
+    expect(descendants(xml, NS.drawing, 'audioFile')).toHaveLength(0)
+    expect(Object.keys(pkg.parts).filter(key => /\.mp[34]$/.test(key))).toHaveLength(1)
+    expect(result.warnings.join()).toMatch(/节选.*剪辑/)
+    expect(result.warnings.join()).toContain('已嵌入 1 项')
+  } finally { await browser.close() }
+}, 15000)

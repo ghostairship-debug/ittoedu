@@ -1,4 +1,6 @@
 import { indexHtmlElements } from '../htmlSourceScanner'
+import { liveTarget, liveReactRecord } from '../liveTarget'
+import { scopeLiveStyles } from '../liveStyleScope'
 import { observeHtmlSourceOrder } from '../htmlSourceOrder'
 import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagination'
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
@@ -7,7 +9,7 @@ import { vueCallSite } from './vueCallSite'
 import {
   HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema, componentAuthorRecordSchema, componentAuthorRecordsSchema,
   type ComponentAuthorRecord, type ComponentAuthorGeometry, type PageTextOverrides, type HtmlPreviewTargetReport,
-  type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch,
+  type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch, type HtmlWriterRequest,
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
@@ -15,14 +17,21 @@ import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring, type PreviewTranslations } from './authoringDom'
 import { createNestedDomAuthoring } from './nestedAuthoringDom'
-import { installHtmlFrameAuthoring } from '../htmlFrameAuthoring'
+import { createHtmlProjection, installHtmlFrameAuthoring, type HtmlProjectionAddress } from '../htmlFrameAuthoring'
 import { installAuthoringInputArbitration, authoringCaretOffset } from './ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from './authoringFrame'
+import { htmlPanelNavigation, panelTurns } from '../v2/htmlPanelNavigation'
+import type { previewPageRoutes } from '../v2/previewPageRoutes'
+import { revealSlides } from '../v2/glxRevealSlides'
+import { innerPageControls, programPageControl, type InnerAction } from './htmlInnerPages'
 
 /** React 19 dev builds retain the JSX call stack on host fibers. Only report
  * the caller within this frame; no local file or write instruction comes from the page. */
 function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsxCall'] {
   try {
+    const writer = Reflect.get(text, Symbol.for('guoling.dom.call'))
+    if (writer && element.childNodes.length === 1 && element.firstChild === text)
+      return { url: writer.url, line: writer.line, column: writer.column, domWrite: true, child: 0, count: 1 }
     const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'))
     if (!key) return vueCallSite(element, text)
     const fiber = Reflect.get(element, key)
@@ -64,12 +73,15 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
 }
 
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
-type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord> }
+type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
+  format?: import('../generatedTextFormat').GeneratedFormat
+  liveStyle?: import('../liveStyleScope').FrameStyleChange
+  live?: HtmlProjectionAddress }
   & ({ handle: string; kind: 'text' | 'image' }
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
 type Restore = { type: 'html-preview.restore'; loadId: string; index: number; scroll: number }
-type EditMode = { type: 'html-preview.edit-mode'; loadId: string; revision: number; requestId: string; enabled: boolean }
+type EditMode = { type: 'html-preview.edit-mode'; loadId: string; revision: number; requestId: string; enabled: boolean; locateOnly?: boolean }
 type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string; revision: number }
@@ -83,7 +95,8 @@ type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPat
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
-type Command = Init | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
+type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles | InnerAction
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -138,7 +151,8 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       const value = descriptor.get!.call(this)
       if (value && !suppressed && !readingPreview && this.isConnected) {
         const script = doc.currentScript
-        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap') pageReads.add(this)
+        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap' &&
+          script?.id !== 'gl-live-reader' && script?.id !== 'gl-live-scope') pageReads.add(this)
       }
       return value
     } : descriptor.get
@@ -199,10 +213,30 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       })
     }
     method(win.Element.prototype, 'replaceChildren', self => mark(self))
-    method(win.Element.prototype, 'insertAdjacentHTML', (self, args) => {
-      const position = String(args[0]).toLowerCase()
-      mark(position === 'beforebegin' || position === 'afterend' ? (self as Element).parentNode : self)
-    })
+    // Replacing an icon or inserting a badge leaves the original caption
+    // beside it intact. Only the nodes in the inserted interval are new.
+    for (const name of ['outerHTML', 'insertAdjacentHTML'] as const) {
+      const owner = win.Element.prototype, slot = name === 'outerHTML' ? 'set' : 'value'
+      const descriptor = Object.getOwnPropertyDescriptor(owner, name), native = descriptor?.[slot]
+      if (!descriptor?.configurable || typeof native !== 'function') continue
+      Object.defineProperty(owner, name, { ...descriptor, [slot]: function (this: Element, ...args: unknown[]) {
+        if (suppressed) return Reflect.apply(native, this, args)
+        const position = name === 'outerHTML' ? 'replace' : String(args[0]).toLowerCase()
+        const inside = position === 'afterbegin' || position === 'beforeend'
+        const parent = inside ? this : this.parentNode
+        const before = inside ? (position === 'afterbegin' ? null : this.lastChild)
+          : position === 'afterend' ? this : this.previousSibling
+        const after = inside ? (position === 'beforeend' ? null : this.firstChild)
+          : position === 'beforebegin' ? this : this.nextSibling
+        const result = Reflect.apply(native, this, args)
+        for (let child = before ? before.nextSibling : parent?.firstChild; child && child !== after; child = child.nextSibling) {
+          mark(child)
+          if (capturing && child instanceof win.Element) inserted.add(child)
+        }
+        return result
+      } })
+      restores.push(() => Object.defineProperty(owner, name, descriptor))
+    }
     method(win.Element.prototype, 'setAttribute', (self, args) => {
       if (self instanceof win.HTMLImageElement && ['src', 'srcset', 'sizes'].includes(String(args[0]).toLowerCase())) mark(self)
     })
@@ -216,7 +250,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       if (!suppressed && self instanceof win.Element) markup.record(self)
       return self
     }, true)
-    setter(win.Element.prototype, 'outerHTML', self => (self as Element).parentNode)
+    if (win.ShadowRoot) setter(win.ShadowRoot.prototype, 'innerHTML', self => self, true)
     setter(win.HTMLElement.prototype, 'innerText', self => self, true)
     setter(win.HTMLImageElement.prototype, 'src', self => self)
     method(win.Document.prototype, 'write', () => { documentWritten = true })
@@ -259,12 +293,21 @@ type SourceChildren = (parent: Element | Document) => Element[] | HTMLCollection
 
 function pathFor(element: Element, children: SourceChildren, classes: WeakMap<Node, string>): HtmlPreviewTargetReport['domPath'] {
   const path: HtmlPreviewTargetReport['domPath'] = []
-  for (let current: Element | null = element; current; current = current.parentElement) {
+  for (let current: Element | null = element; current;) {
+    const root = current.parentNode
+    if (root?.nodeType === 11 && 'host' in root) {
+      const shadow = root as ShadowRoot
+      path.unshift({ name: '#shadow-root', index: 0 },
+        { name: current.localName, index: Array.prototype.indexOf.call(shadow.children, current) })
+      current = shadow.host
+      continue
+    }
     const parent: Element | Document = current.parentElement ?? current.ownerDocument
     const original = Array.prototype.indexOf.call(children(parent), current) as number
     const index = original >= 0 ? original : Array.prototype.indexOf.call(parent.children, current) as number
     const originalClass = classes.get(current)
     path.unshift({ name: current.localName, index, ...(originalClass !== undefined && { originalClass }) })
+    current = current.parentElement
   }
   return path
 }
@@ -336,7 +379,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return element?.isConnected ? element : undefined
   }
+  const projection = createHtmlProjection(doc)
+  // A saved display override can remount between edits. Its own comparison
+  // must not be mistaken for a read by the author's program.
+  const reader = doc.getElementById('gl-live-text') as (Element & { glRead?: RuntimeNodeTracking['previewRead'] }) | null
+  if (reader) reader.glRead = tracking.previewRead
+  const styleReader = () => doc.getElementById('gl-live-style') as (Element & { glRead?: RuntimeNodeTracking['previewRead'] }) | null
+  const savedStyles = styleReader()
+  if (savedStyles) savedStyles.glRead = tracking.previewRead
   function patchNode(message: Patch) {
+    if (message.live) return projection.find(message.live)
     if (message.handle !== undefined) return nodes.get(message.handle)
     const element = sourceElement(message.domPath, true)
     const node = element?.firstChild
@@ -351,6 +403,26 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const frameWindow = win as Window & { __cwHtmlFrameAuthoring?: ReturnType<typeof installHtmlFrameAuthoring> }
   const ownsFrameBridge = !frameWindow.__cwHtmlFrameAuthoring
   const frameBridge = installHtmlFrameAuthoring(createDomAuthoring, doc)
+  const plan = Reflect.get(win, Symbol.for('guoling.preview.pages')) as
+    (Omit<ReturnType<typeof previewPageRoutes>, 'cursor'> & { native?: boolean; readCursor?: () => number }) | undefined
+  let turning: HTMLElement | undefined
+  const panels = htmlPanelNavigation(doc, panelTurns(doc), plan?.menu, node => {
+    // Let this one requested click reach the authored handler. All pointer
+    // gestures on the canvas still belong to the editor.
+    turning = node
+    try { node.click() } finally { turning = undefined }
+  })
+  const pages = innerPageControls(plan?.program, panels, programPageControl(plan?.program, panels, plan?.readCursor), revealSlides)
+  function nativePage() {
+    if (!plan?.native) return
+    const shown = Array.from(doc.querySelectorAll('iframe')).filter(frame => frame.getBoundingClientRect().width &&
+      frame.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false)
+    if (shown.length === 1) return shown[0].contentWindow
+  }
+  function restorePage() {
+    pages.restore()
+    nativePage()?.postMessage({ type: 'html-preview.native-pages', restore: true }, '*')
+  }
   const authorWindow = win as Window & { __cwHtmlAuthoringRecords?: Record<string, ComponentAuthorRecord>;
     __cwHtmlAuthoringConsumer?: ReturnType<typeof createNestedDomAuthoring> | ReturnType<typeof createDomAuthoring>;
     __cwPageTextOverrides?: PageTextOverrides }
@@ -368,7 +440,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     ? previousConsumer : undefined
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
-  const authoring = inheritedConsumer ?? createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
+  const authoring = inheritedConsumer ?? tracking.previewRead(() => createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
     records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
@@ -377,7 +449,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     originalText: node => authorWindow.__cwPageTextOverrides?.originalText(node),
     claimText: (node, text) => authorWindow.__cwPageTextOverrides?.setLocalText(node, text),
     onDocumentsChanged: () => queueMicrotask(() => { if (!disposed) { syncDocuments(); scheduleDiscovery() } }),
-  })
+  }))
   // Mutation delivery can run between the canonical records and the patch
   // receipt. Its own reads do not mean the page cached an old value.
   authoring.setObservationScope?.(tracking.withoutTracking)
@@ -426,6 +498,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const paragraphFloat = (image: HTMLImageElement) => image.ownerDocument === doc && image.parentElement?.localName === 'p'
     && ['left', 'right'].includes(win.getComputedStyle(image).cssFloat)
+  const view = win as Window & { __guolingText?: {
+    lookup(node: Text, roots: () => Node[]): HtmlPreviewTargetReport['observedText']
+    patch(writer: number, record: number, field: number, before: string, after: string): (() => boolean) | undefined
+  } }
+  const observed = (node: PreviewNode) => {
+    if (!isText(node) || node.ownerDocument !== doc) return
+    const observedText = view.__guolingText?.lookup?.(node, () => authoring.roots())
+    if (observedText) return { observedText }
+  }
   const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
     const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
@@ -439,6 +520,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // or style when the image itself lives in the HTML.
       const observation = authoring.describe(first)
       return { handle: handleOf(first), kind: 'text', rawText: run.text, attributeName: null,
+        ...(selectedText && observation?.record.overrides.text === undefined && observed(first)),
         ...(observation && { bindingStatus: observation.bindingStatus,
           authoring: { authorKey: observation.authorKey, record: observation.record } }),
         domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
@@ -454,6 +536,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     })
     const observation = authoring.describe(node)
     const geometry = authoring.geometry(node)
+    // Only a real hit needs a durable address. For a control or heading the
+    // text and the frame may be different elements in the same document.
+    const live = selectedText && (node.ownerDocument === doc || observation?.record.scope?.['html:frame'])
+      ? liveTarget(element, node) : undefined
+    const owner = geometry?.control ? element.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
+      : geometry?.textBlock ? element.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
+        : element.localName === 'tspan' ? element.closest('text') : element
+    const liveBox = live && geometry && owner ? owner === element ? live : liveTarget(owner) : undefined
     const textStyle = authoring.textStyle(node)
     const jsxCall = selectedText && node.ownerDocument === doc && isText(node)
       && observation?.record.overrides.text === undefined && jsxCallSite(element, node)
@@ -463,6 +553,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         jsxCall.reactKey = scope['react:key:' + depth]
     }
     return { handle: handleOf(node), kind: isText(node) ? 'text' : 'image',
+      ...(live && { live }), ...(liveBox && { liveBox }),
+      ...(selectedText && observation?.record.overrides.text === undefined && observed(node)),
       ...(jsxCall && { jsxCall }),
       domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
@@ -476,6 +568,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   })
   let visible = true
   let scanSerial = 0
+  let locateOnly = false
   let scanId = ''
   let discoveryFrame = 0
   let discoveryDirty = true, discoveryFull = true
@@ -558,7 +651,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       cardReports()
       if (!editMode || !visible) return []
       const documents = authoring.documents()
-      return [...confirmed].flatMap(handle => {
+      return [...candidates].flatMap(handle => {
         if (handle === selected) return [] // The host draws the selection and its handles.
         const node = nodes.get(handle)
         if (!node?.isConnected || !documents.includes(node.ownerDocument!)) return []
@@ -589,10 +682,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (!mark) { mark = doc.createElement('div'); markerByHandle.set(handle, mark); markerContent!.appendChild(mark) }
         mark.dataset.htmlPreviewEditTarget = handle
         mark.dataset.state = state
-        mark.dataset.editable = 'true'
-        const label = state === 'hovered' ? isText(nodes.get(handle)) ? '文字 · 点此编辑' : '图形 · 点此选中' : ''
+        const label = state === 'hovered' ? isText(nodes.get(handle)) ? '文字 · 点此选中' : '图形 · 点此选中' : ''
         if (mark.textContent !== label) mark.textContent = label
-        const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px ${active ? 'solid' : 'dashed'} ${active ? '#2563eb' : 'rgba(37,99,235,.22)'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
+        const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px dashed ${active ? '#2563eb' : 'rgba(37,99,235,.22)'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
         if (mark.getAttribute('style') !== style) mark.setAttribute('style', style)
       }
       for (const [handle, mark] of markerByHandle) if (!shown.has(handle)) { mark.remove(); markerByHandle.delete(handle) }
@@ -638,6 +730,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (!node.isConnected) continue
         if (node === markers || markers?.contains(node)) continue
         if (isText(node) && !editableText(node)) continue
+        // A dashed outline only promises that the user can select the node.
+        // Avoid resolving and measuring every program field on every scroll.
+        if (locateOnly) {
+          candidates.add(handleOf(isText(node) ? paragraphTextRun(node)?.fragments[0] ?? node : node))
+          continue
+        }
         const observation = report(node)
         if (!observation || observation.rect.x + observation.rect.width <= 0 || observation.rect.y + observation.rect.height <= 0
           || observation.rect.x >= win.innerWidth || observation.rect.y >= win.innerHeight) continue
@@ -668,6 +766,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     discoveryFrame = win.requestAnimationFrame(discoverTargets)
   }
   const stopFrameTargets = frameBridge.onTargets(message => {
+    if (message.event === 'patch-mismatch') {
+      win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+        handle: message.handle, ok: false }, '*')
+      return
+    }
     if (!editMode || !visible || !loadId) return
     if (message.event === 'selection' || message.event === 'gesture') { send(message); return }
     if (message.event === 'targets') send({ event: 'targets', targets: message.targets, ...(message.intent ? { intent: message.intent } : {}) })
@@ -710,6 +813,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     send({ event: 'inspection-lost' })
   }
   const observer = new MutationObserver(records => {
+    if (projection.active()) tracking.withoutTracking(() => projection.remount(records))
     // Keep the first value, even after several page switches. A script can
     // add a class to an existing section without creating a different page.
     for (const record of records) if (record.attributeName === 'class' && !tracking.sourceClasses.has(record.target))
@@ -786,7 +890,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const targetReportAt = (event: MouseEvent) => tracking.previewRead(() => {
     const target = pickTarget(event)
-    if (isImage(target) || isDrawing(target)) return report(target)
+    if (isImage(target) || isDrawing(target)) return report(target, true)
     const text = target
     const value = text && report(text, true)
     const local = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
@@ -824,6 +928,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       }, paragraphTarget, layers))
   }
   const onClick = (event: MouseEvent) => {
+    if (turning && event.target === turning && !event.isTrusted) return
     if (!visible || !loadId || event.button !== 0) return
     if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
     tracking.previewRead(() => authoring.refresh())
@@ -858,7 +963,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const target = targetReportAt(event)
     if (target?.kind === 'text') send({ event: 'targets', targets: [target], intent: 'edit' })
   }
-  inputOptions.editing = () => inputWindow.__cwHtmlPreviewInputOwner === inputOptions && !disposed && visible && Boolean(loadId) && editMode
+  inputOptions.editing = event => !(turning && (!event || event.target === turning && !event.isTrusted)) &&
+    inputWindow.__cwHtmlPreviewInputOwner === inputOptions && !disposed && visible && Boolean(loadId) && editMode
   inputOptions.select = (_point, event) => onClick(event as MouseEvent)
   inputOptions.edit = (_point, event) => onDoubleClick(event as MouseEvent)
   const contentEditing: NonNullable<PreviewInputOwner['options']['contentEditing']> = (point, event) => {
@@ -938,7 +1044,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (!mouse || down.defaultPrevented || mouse.defaultPrevented || tracking.receivedGesture(mouse)
         || event.defaultPrevented || editingHandle || tracking.isRuntimeNode(node)) { finishPreviewDrag(); return }
       if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 3) return
-      const target = report(node)
+      const target = report(node, true)
       if (!target?.authoring || !target.geometry || target.geometry.control) { finishPreviewDrag(); return }
       press.started = true
       doc.documentElement.setPointerCapture(event.pointerId)
@@ -968,7 +1074,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return { handle, movable: document && target && handle !== editingHandle && !!authoring.geometry(target) }
     })
     if (document) setCursor(document, movable ? 'move' : handle === editingHandle ? 'text' : 'default')
-    const next = handle && confirmed.has(handle) ? handle : null
+    const next = handle && candidates.has(handle) ? handle : null
     if (hovered !== next) { hovered = next; drawMarkers() }
   }
   inputOptions.hover = point => {
@@ -979,7 +1085,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   type ChildDocument = { root: Element; observer: MutationObserver; view: Window | null; inputOwner: PreviewInputOwner['options'] }
   const childDocuments = new Map<Document, ChildDocument>()
   const childLoaded = (event: Event) => {
-    if (isNode(event.target) && (event.target as Element).localName === 'iframe') { syncDocuments(); scheduleDiscovery() }
+    if (isNode(event.target) && (event.target as Element).localName === 'iframe') {
+      syncDocuments(); scheduleDiscovery()
+      if (editMode && plan?.native) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
+    }
   }
   const detachChild = (document: Document, entry: ChildDocument) => {
     entry.observer.disconnect()
@@ -1115,6 +1224,36 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.inner') {
+      const port = event.ports[0]
+      if (!port) return
+      if (!visible || !editMode) return port.postMessage(false)
+      try {
+        if (plan?.native) {
+          const child = nativePage()
+          if (!child) return port.postMessage(false)
+          child.postMessage({ type: 'html-preview.native-pages', target: message.target }, '*', [port])
+        } else if (!message.target) port.postMessage(pages.read())
+        else Promise.resolve(pages.locate(message.target)).then(ok => {
+          if (ok) scheduleDiscovery()
+          port.postMessage(ok)
+        }, () => port.postMessage(false))
+      } catch { port.postMessage(false) }
+      return
+    }
+    if (message.type === 'html-preview.writer') {
+      if ('patch' in message) {
+        const { writer, record, field, before, after } = message.patch
+        const verify = view.__guolingText?.patch?.(writer, record, field, before, after)
+        if (verify) win.requestAnimationFrame(() => event.ports[0]?.postMessage(verify()))
+        else event.ports[0]?.postMessage(false)
+        return
+      }
+      const node = nodes.get(message.handle)
+      const hit = isText(node) && node.isConnected && report(node, true)
+      event.ports[0]?.postMessage(hit && hit.observedText ? { value: hit.rawText, writer: hit.observedText } : null)
+      return
+    }
     if (message.type === 'html-preview.animation') {
       const value = visible || message.action === 'resume' ? elementPreview.control(message) : undefined
       event.ports[0]?.postMessage(value)
@@ -1148,6 +1287,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         updates.set(matches[0]!, style.css)
       }
       const elements = new Map<Element, string | null>()
+      let liveSheet: { node: HTMLStyleElement; css: string } | undefined
       for (const patch of message.inline ?? []) {
         if ('domPath' in patch) {
           let owner = doc
@@ -1165,6 +1305,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
           continue
         }
         const { expected, css } = patch
+        if (patch.live) {
+          const node = sheets.find(item => item.id === 'gl-live-style')
+          if ((node?.textContent ?? '') !== expected) return reject()
+          liveSheet = { node: node ?? doc.createElement('style'), css }
+          continue
+        }
         const matches = sheets.filter(node => !node.hasAttribute('data-vite-dev-id') && node.textContent === expected)
         const node = matches[0]
         if (matches.length !== 1 || !node?.sheet || node.sheet.disabled || tracking.isRuntimeNode(node)
@@ -1178,10 +1324,27 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         updates.set(node, css)
       }
       tracking.withoutTracking(() => {
+        if (liveSheet) {
+          const { node, css } = liveSheet
+          if (!css) node.remove()
+          else {
+            node.id = 'gl-live-style'
+            node.textContent = css
+            if (!node.isConnected) (doc.head ?? doc.documentElement).prepend(node)
+            scopeLiveStyles(Object.assign(node, { glRead: tracking.previewRead }), liveReactRecord)
+          }
+        }
         for (const [node, css] of updates) node.textContent = css
         for (const [node, style] of elements) {
+          const running = new Set(node.getAnimations?.())
           if (style === null) node.removeAttribute('style')
           else node.setAttribute('style', style)
+          // A committed move must replace the drag preview immediately.
+          // Keep existing motion, including hover and author-paused animations.
+          for (const item of node.getAnimations?.() ?? []) {
+            if (!running.has(item) && 'transitionProperty' in item
+              && /^(left|top|right|bottom|translate|scale|rotate|width|height)$/.test(String(item.transitionProperty))) item.cancel()
+          }
         }
       })
       event.ports[0]?.postMessage(true)
@@ -1268,20 +1431,23 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.edit-mode' && typeof message.enabled === 'boolean'
       && typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 256) {
       const previousMode = editMode
+      const previousLocateOnly = locateOnly
       try {
         finishPreviewDrag()
         editMode = message.enabled
+        locateOnly = message.locateOnly === true
         measuredRevision = message.revision
-        if (!editMode) resetCursors()
+        if (!editMode) { resetCursors(); restorePage() }
         suppressInputText()
         selected = null; editingHandle = null; hovered = null; confirmed.clear()
         if (editMode) discoverTargets()
         else { scanId = ''; if (discoveryFrame) win.cancelAnimationFrame(discoveryFrame); discoveryFrame = 0; drawMarkers() }
-        frameBridge.setEditMode(editMode)
+        frameBridge.setEditMode(editMode, locateOnly)
         send({ event: 'edit-mode-ready', requestId: message.requestId, enabled: editMode })
       } catch (error) {
         editMode = previousMode
-        try { frameBridge.setEditMode(previousMode) } catch { /* Report the original preparation failure, not a second rollback error. */ }
+        locateOnly = previousLocateOnly
+        try { frameBridge.setEditMode(previousMode, previousLocateOnly) } catch { /* Report the original preparation failure, not a second rollback error. */ }
         send({ event: 'edit-mode-error', requestId: message.requestId, enabled: message.enabled,
           message: error instanceof Error ? error.message : '预览编辑未能准备完成，可重试或在源码中继续。' })
       }
@@ -1313,6 +1479,51 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pagination.restore({ pageIndex: message.index, perPageScroll: Math.max(0, message.scroll) })
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
+      if (message.liveStyle) {
+        frameBridge.projectStyle?.(message.liveStyle, message.handle)
+        if (!message.live) return
+      }
+      if (message.format) {
+        const format = message.format
+        if (format.frame) { frameBridge.projectFormat?.(format); return }
+        let styled: Text | null | undefined
+        tracking.withoutTracking(() => { styled = projection.applyFormat(format) })
+        if (styled === null) return
+        const value = styled && report(styled, true)
+        if (!value) {
+          win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+            handle: message.handle, ok: false }, '*')
+          return
+        }
+        if (selected === message.handle || !selected) {
+          selected = value.handle
+          send({ event: 'targets', targets: [value], intent: 'select' })
+        }
+        scheduleDiscovery()
+        return
+      }
+      if (message.live?.restore && !message.live.frame && projection.legacyReader()) {
+        win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+          handle: message.handle, ok: false }, '*')
+        return
+      }
+      if (message.live?.frame) {
+        // The parent owns handles for same-origin children. Check a still
+        // connected hit before its change enters the child replay history.
+        const hit = message.handle && nodes.get(message.handle)
+        if (hit && hit.isConnected && hit.ownerDocument) {
+          const local = createHtmlProjection(hit.ownerDocument)
+          const value = isImage(hit) ? hit.getAttribute('src') : hit.nodeValue
+          if (hit.ownerDocument === doc || local.find(message.live) !== hit
+            || value !== message.expected && value !== message.value || message.live.restore && local.legacyReader()) {
+            win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+              handle: message.handle, ok: false }, '*')
+            return
+          }
+        }
+        frameBridge.project?.(message.live, message.expected, message.value, message.handle)
+        return
+      }
       if (message.handle && frameBridge.isRemoteHandle(message.handle) && message.authoringRecords) {
         const parsed = componentAuthorRecordsSchema.safeParse(message.authoringRecords)
         if (!parsed.success) return
@@ -1321,6 +1532,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return
       }
       const node = patchNode(message)
+      const live = message.live
+      // Undo and redo may target a field on another page of this program.
+      if (!node && live) return projection.remember(live, message.expected, message.value)
       if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords && Object.keys(message.authoringRecords).length) {
         // Nested records own the projection, including the entry-relative image
         // base. A raw patch here would resolve replacement URLs in the child.
@@ -1339,7 +1553,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // their responsive-attribute checks below.
       const textAlreadyApplied = message.kind === 'text' && node?.nodeType === Node.TEXT_NODE && current === message.value
       if (!node?.isConnected || current === null || !textAlreadyApplied && current !== message.expected
-        || isText(node) && message.expected !== message.value && tracking.readByPage(node)) {
+        || isText(node) && message.expected !== message.value && tracking.readByPage(node)
+          && !(live && projection.restoring(live, message.expected, message.value))) {
         win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
           handle: message.handle, ok: false }, '*')
         return
@@ -1369,6 +1584,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         }
       }
       tracking.withoutTracking(() => {
+      if (live) projection.remember(live, message.expected, message.value)
       if (typeof message.authoringAnchor === 'string' && message.authoringAnchor) {
         const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
         if (element && element.getAttribute('data-cw-author-key') !== message.authoringAnchor) element.setAttribute('data-cw-author-key', message.authoringAnchor)
@@ -1427,6 +1643,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     win.removeEventListener('pointerdown', dragImage)
     win.removeEventListener('pointerup', endImageDrag)
     win.removeEventListener('pointercancel', endImageDrag)
+    restorePage()
     if (frameWindow.__cwHtmlFrameAuthoring === frameBridge) {
       if (ownsFrameBridge) frameBridge.dispose(); else frameBridge.setEditMode(false)
     }
@@ -1462,6 +1679,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (authorWindow.__cwHtmlAuthoringConsumer === authoring) delete authorWindow.__cwHtmlAuthoringConsumer
     }
     paragraphInput?.resume()
+    if (reader) delete reader.glRead
+    const styles = styleReader()
+    if (styles) delete styles.glRead
     tracking.destroy()
   }
 }

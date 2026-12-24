@@ -4,6 +4,7 @@ import { glxWorkflowCreateSchema, workflowTaskIdentity } from '../../src/core/to
 import { inlineProgramStart, resolveWorkflowDefinition, workflowInputSchema } from '../../src/core/tools/WorkflowTools'
 import { createWorkflow, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { bindPresentationNavigation, pageFromHtml } from '../../src/shared/html/presentationScriptPages'
+import { independentPages } from '../../src/core/v2/independentPages'
 
 const create = '讲演/雨量.glx'
 const start = (html: string | string[]) => ({ action: 'start', program: { create, html, finish: true } })
@@ -39,19 +40,22 @@ it('uses one host batch for independent HTML pages including an interactive midd
   for (const invalid of [[], ['  '], ['<h1>雨量</h1>', '']]) expect(inlineProgramStart.safeParse(start(invalid)).success).toBe(false)
 })
 
+function resolvedSlides(html: string) {
+  const request = manuscript(html)
+  expect(request).toEqual({ content: html })
+  return 'content' in request && independentPages('index.html', request.content, ['index.html'], () => undefined)?.map(page => page.html)
+}
+
 it('keeps the authored shell, responsive styles, nested sections and media on each independent slide', () => {
   const open = '<!doctype html><html><head><style>@media(max-width:600px){h1{font-size:2rem}}</style></head><body><div class="reveal"><main class="slides">'
   const close = '</main></div></body></html>'
   const first = '<section><h1>封面</h1><section>同一页内部区域</section></section>'
   const shared = '<style>img{max-width:100%}</style>'
   const last = '<section><h1>图例</h1><img src="水量.png"><svg><path id="dot"/><use href="#dot"/></svg></section>'
-  expect(manuscript(open + first + shared + last + close)).toEqual({
-    slides: [open + first + shared + close, open + shared + last + close],
-  })
+  expect(resolvedSlides(open + first + shared + last + close)).toEqual([open + first + shared + close, open + shared + last + close])
   const breaks = '<style>article{break-after:page;display:grid}</style>'
-  expect(manuscript(breaks + '<article>开场</article><article>收束</article>')).toEqual({
-    slides: [breaks + '<article>开场</article>', breaks + '<article>收束</article>'],
-  })
+  expect(resolvedSlides(breaks + '<article>开场</article><article>收束</article>')).toEqual(
+    [breaks + '<article>开场</article>', breaks + '<article>收束</article>'])
 })
 
 it('names the four rain lesson pages from the leading styled title rather than a later card or exercise', () => {
@@ -104,5 +108,5 @@ it.each([
   '<main class="slides"><section>第一栏</section><section hidden>侧栏</section></main>',
   '<aside>目录</aside><main class="slides"><section>甲</section><section>乙</section></main>',
 ])('leaves continuous or interdependent content in one program (%#)', html => {
-  expect(manuscript(html)).toEqual({ content: html })
+  expect(resolvedSlides(html)).toBeUndefined()
 })

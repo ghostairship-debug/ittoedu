@@ -1,24 +1,19 @@
 import type { ComponentAuthorRecord } from './preview/contracts'
 import { resourceContentSha256 } from '../resourceContent'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from './htmlSourceScanner'
-import { isFunction, property, scripts, syntax, type Syntax } from './programRouteSyntax'
+import { isFunction, property, syntax, type Syntax } from './programRouteSyntax'
+import { authoredTextScripts, textSinkRegions } from './observedTextSources'
 import { constantHtmlRender } from './programTextBindings'
+import { splice } from './programRouteSource'
 import { matchesLiteralText } from './htmlSourceLocator'
 
 // Both the producer adapter and the emitted comments are software, so
 // the author view and the next edit always see the original program.
 export function textOriginRegions(source: string) {
   if (!source.includes('cw-html-authoring-records')) return []
-  const spans = []
+  const spans = textSinkRegions(source)
   const stamp = /<!--cw-text:t\d+-[a-f0-9]{64}-\d+-->/g
   for (const m of source.matchAll(stamp)) spans.push({ start: m.index, end: m.index + m[0].length })
-  // Leave the actual callee in place. Only remove a complete pair of our
-  // delimiters around it, never arbitrary text between two comment marks.
-  const call = /\/\*cw-sink\*\/\(\((?:(?!\/\*cw-end\*\/)[\s\S])*?\)\.bind\(null,\/\*cw-end\*\/([\p{ID_Continue}$]+)\/\*cw-sink\*\/,\[[^/]*\]\)\)\/\*cw-end\*\//gu
-  for (const m of source.matchAll(call)) {
-    const start = m.index + m[0].indexOf('/*cw-end*/') + '/*cw-end*/'.length
-    spans.push({ start: m.index, end: start }, { start: start + m[1]!.length, end: m.index + m[0].length })
-  }
   return spans.sort((a, b) => a.start - b.start)
 }
 
@@ -26,10 +21,7 @@ export function textOriginRegions(source: string) {
 // actually create the marked node before its origin appears in a hit record.
 function* leaves(source: string, observed: boolean) {
   if (!source.includes('innerHTML')) return
-  const software = new Set(scanHtmlSource(source).tokens.filter(t => t.name === 'script' && t.kind === 'start-tag'
-    && t.attributes?.some(a => a.name === 'id' && ['cw-html-authoring-consumer', 'cw-html-frame-bootstrap'].includes(a.decodedValue ?? '')))
-    .map(t => t.span.end))
-  const inputs = scripts(source).inputs.filter(input => !software.has(input.offset))
+  const inputs = authoredTextScripts(source)
   for (const [index, script] of inputs.entries()) {
     if (script.attribute || !script.code.includes('</')) continue
     const ast = syntax([script])
@@ -146,11 +138,10 @@ export function markTextOrigins(source: string, records?: Record<string, Compone
     inserts.push({ at: start, text: '/*cw-sink*/((' + renderOrigin.toString() + ').bind(null,/*cw-end*/' })
     inserts.push({ at: end, text: '/*cw-sink*/,' + args + '))/*cw-end*/' })
   }
-  for (const { at, text } of inserts.sort((a, b) => b.at - a.at)) {
-    source = source.slice(0, at) + text + source.slice(at)
-    changes?.push({ from: at, to: at, inserted: text.length })
-  }
-  return source
+  const patches = inserts.map(({ at, text }) => ({ start: at, end: at, text }))
+  const marked = splice(source, patches)!
+  if (changes) for (const { start, end, text } of patches) changes.push({ from: start, to: end, inserted: text.length })
+  return marked
 }
 
 /** Return a source field, never a candidate with an optional destination. */

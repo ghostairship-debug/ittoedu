@@ -5,6 +5,7 @@ import { ElementChangeTracker } from '../../src/main/workbench/execution/Element
 import { ExecutionChangeReviewService } from '../../src/main/workbench/review/ExecutionChangeReviewService'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import { block, programSession } from '../helpers/glxProgramSession'
+import { isolateInScene } from '../../src/renderer/glx/glxSceneEdits'
 import { roster } from '../helpers/glxOfficeSession'
 
 async function setup() {
@@ -52,6 +53,74 @@ it('L04 uses every accepted field on a multi-selection, leaves human edits in pl
     expect(b!.outlets).toEqual([{ id: 'manual', pageId: 'start' }])
     expect(await tracker.revert('turn', 'redo')).toMatchObject({ status: 'applied' })
     expect(h.snapshot()).toEqual(hand)
+  } finally { tracker.dispose() }
+})
+
+it('L04 restores an isolated step, nested layer fields and its initial choice while preserving later manual values', async () => {
+  const h = await setup()
+  const step = { id: 'first', pageId: 'start', name: '展示', initial: true, background: { color: '#eee' } }
+  expect(await h.project([
+    { op: 'state.add', state: step },
+    { op: 'state.add', state: { id: 'other', pageId: 'start', name: '另一页' } },
+    { op: 'block.place', block: block('c', 'b.html') },
+  ])).toMatchObject({ kind: 'read' })
+  const project = h.snapshot()
+  const { id, operations } = isolateInScene(project, step, project.canvas.blocks[0]!)
+  expect(await h.project(operations)).toMatchObject({ kind: 'read' })
+  const copy = h.snapshot().canvas.blocks.find(item => item.id === id)!
+  const tracker = new ElementChangeTracker('step', h.documentId, [
+    { kind: 'course-instance', surfaceId: 'start', stateId: 'first', instanceId: id },
+  ], h.owner, h.owner.read())
+  tracker.bindRun(h.runId)
+  try {
+    expect(await h.project([
+      { op: 'block.move', blockId: id, x: 200, y: 300 },
+      { op: 'block.update', blockId: id, patch: { rotation: 27, opacity: 0.7, groupId: 'outer', subgroups: ['inner'] } },
+      { op: 'state.update', stateId: 'first', patch: { initial: false, visibleBlockIds: [id, 'c'], background: { color: '#ff0' } } },
+      { op: 'state.update', stateId: 'other', patch: { initial: true } },
+    ])).toMatchObject({ kind: 'read' })
+    tracker.finish()
+    const hand = h.snapshot(), live = hand.canvas.blocks.find(item => item.id === id)!
+    live.frame.x = 411
+    live.opacity = 0.45
+    live.subgroups = ['human']
+    hand.canvas.states[0]!.visibleBlockIds = [id]
+    hand.files[copy.path] = '<p>后续手改</p>'
+    await h.session.commit(hand, h.session.revision)
+    expect(await tracker.revert('step', 'undo')).toMatchObject({ status: 'applied' })
+    const reverted = h.snapshot()
+    expect(reverted.canvas.states[0]).toMatchObject({ initial: true, visibleBlockIds: [id, 'b'], background: { color: '#eee' } })
+    expect(reverted.canvas.states[1]!.initial).toBeUndefined()
+    const item = reverted.canvas.blocks.find(item => item.id === id)!
+    expect(item).toMatchObject({ frame: { x: 411, y: 40 }, opacity: 0.45, groupId: 'outer', subgroups: ['human'], stepSourceId: 'a' })
+    expect(item.rotation).toBeUndefined()
+    expect(reverted.files[copy.path]).toBe('<p>后续手改</p>')
+    expect(await tracker.revert('step', 'redo')).toMatchObject({ status: 'applied' })
+    expect(h.snapshot()).toEqual(hand)
+  } finally { tracker.dispose() }
+})
+
+it('L04 never hides a new private step copy that the author edited after isolation', async () => {
+  const h = await setup()
+  const step = { id: 'one', pageId: 'start', name: '第一步' }
+  await h.project([{ op: 'state.add', state: step }])
+  const project = h.snapshot()
+  const { id, operations } = isolateInScene(project, step, project.canvas.blocks[0]!)
+  const tracker = new ElementChangeTracker('step', h.documentId, [
+    { kind: 'course-surface', surfaceId: 'start', stateId: 'one' },
+  ], h.owner, h.owner.read())
+  tracker.bindRun(h.runId)
+  try {
+    expect(await h.project([...operations, { op: 'state.update', stateId: 'one', patch: { background: { color: '#aaa' } } }]))
+      .toMatchObject({ kind: 'read' })
+    tracker.finish()
+    const hand = h.snapshot()
+    hand.canvas.blocks.find(item => item.id === id)!.frame.y = 77
+    await h.session.commit(hand, h.session.revision)
+    expect(await tracker.revert('step', 'undo')).toMatchObject({ status: 'applied',
+      change: { fields: expect.arrayContaining(['跳过 步骤 第一步 显隐 a']) } })
+    expect(h.snapshot().canvas.states[0]).toEqual({ ...step, visibleBlockIds: [id, 'b'] })
+    expect(h.snapshot().canvas.blocks.find(item => item.id === id)!.frame.y).toBe(77)
   } finally { tracker.dispose() }
 })
 

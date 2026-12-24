@@ -7,6 +7,62 @@ export type OfficePlacement = ProjectData['canvas']['blocks'][number]
 export type OfficeRange = NonNullable<OfficePlacement['officeView']>
 export type OfficeAction = 'replace' | 'add' | 'whole'
 type Slides = Extract<OfficeContentInspection, { format: 'pptx' }>['slides']
+type Deck = Extract<OfficeContentInspection, { format: 'pptx' }>
+
+export function canExpandPresentation(project: ProjectData, pageId: string, original?: OfficePlacement) {
+  const page = project.deck.pages[0]
+  if (!original || original.global || original.locked || !original.shared || original.officeView ||
+      original.pageId !== pageId || project.deck.pages.length !== 1 || page.id !== pageId ||
+      blocksForPage(project, pageId).length !== 1) return false
+  const { x, y, w, h } = original.frame
+  return x === 0 && y === 0 && w === page.width && h === page.height
+}
+
+/** Each page has an editable HTML background and a view of one slide part.
+ * Keep one PPTX package, so native edits, themes and bindings remain shared. */
+export function officeSlidePages(project: ProjectData, path: string, pageId: string, deck: Deck,
+  views: OfficeRange[], original?: OfficePlacement) {
+  const index = project.deck.pages.findIndex(page => page.id === pageId)
+  if (index < 0 || !project.files[path]) throw new Error('原件或目标页已移除，请重新打开。')
+  if (!views.length) throw new Error('请先选择要放置的幻灯片。')
+  if (project.canvas.blocks.some(b => b.path === path && !b.shared))
+    throw new Error('此处是独立副本。请从共享演示文稿插入页面，以保留各页与同一原件的关联。')
+  const { width, height, chapter, chapterPath } = project.deck.pages[index]
+  const ratio = Math.min(width / deck.width, height / deck.height)
+  const w = deck.width * ratio, h = deck.height * ratio
+  const slides = new Map(deck.slides.map(slide => [slide.part, slide]))
+  const expand = original?.path === path && canExpandPresentation(project, pageId, original)
+  const sources: { path: string; after: string }[] = []
+  const operations: ProjectEditInput['operations'] = []
+  let first: { pageId: string; ids: string[] } | undefined
+  for (const view of views) {
+    const slide = view.format === 'pptx' && slides.get(view.slidePart)
+    if (!slide) throw new Error('请在更新后的原件中重新选择幻灯片。')
+    const heading = slide.shapes.find(shape => shape.text.trim())?.text
+      .replace(/[\x00-\x1f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 45)
+    const title = '第 ' + ((slide.sourceIndex ?? slide.index) + 1) + ' 张' + (heading ? ' · ' + heading : '')
+    if (expand && original && !first) {
+      first = { pageId, ids: [original.id] }
+      operations.push({ op: 'block.update', blockId: original.id, patch: { officeView: view } })
+      continue
+    }
+    const next = crypto.randomUUID(), id = crypto.randomUUID()
+    const file = 'pages/slide-' + next + '.html'
+    operations.push({ op: 'page.add', index: index + 1 + sources.length,
+      page: { id: next, title, path: file, width, height, chapter, chapterPath } })
+    sources.push({ path: file, after: '<!doctype html><meta charset="utf-8">' })
+    operations.push({ op: 'block.place', block: { id, path, pageId: next, name: title, shared: true, officeView: view,
+      frame: { x: (width - w) / 2, y: (height - h) / 2, w, h, z: 1 } } })
+    first ??= { pageId: next, ids: [id] }
+  }
+  // A standalone imported presentation has no cross-page controls. Keep
+  // authored routes of existing multi-page decks and offer the new pages via the TOC.
+  if (sources.length && project.deck.navigation === 'authored') {
+    if (project.deck.pages.length === 1) operations.push({ op: 'page.update', pageId, patch: {}, navigation: 'linear' })
+    else if (!project.deck.showToc) operations.push({ op: 'page.update', pageId, patch: {}, showToc: true })
+  }
+  return { operations, sources, ...first! }
+}
 
 export function selectedSlides(text: string, slides: Slides): OfficeRange[] {
   const pages = new Set<string>()
