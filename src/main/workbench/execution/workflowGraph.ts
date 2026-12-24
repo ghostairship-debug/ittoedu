@@ -1,5 +1,6 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
+import { materialHandoffSchema } from '../../../shared/workbench/studioMaterials'
 import { workflowProductFormat, workflowProductSchema, workflowProductValidatedOnSave, workflowWorkerExecutorSchema } from '../../../core/tools/WorkflowIntent'
 import { workflowArtifactSource } from './workflowArtifacts'
 import { creationHostReferences, validateCreationHostNode } from './creationWorkflow'
@@ -88,7 +89,9 @@ export function validateWorkflowDefinition(value: unknown, purpose: 'execution' 
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass', 'materialHandoff'])
+    if (own(node, 'materialHandoff') && (node.kind !== 'worker' || node.executor || !materialHandoffSchema.safeParse(node.materialHandoff).success))
+      fail('invalid native worker material handoff')
     identity(node.id, 'node.id')
     if (own(node, 'label')) string(node.label, 'node.label')
     if (own(node, 'product') && node.kind !== 'worker') fail('Only a worker can declare a product contract')

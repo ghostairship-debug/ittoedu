@@ -34,7 +34,7 @@ export async function delegationTextImages(root: string, entry: string, text: st
     const name = path.relative(root, path.resolve(base, relative)).split(path.sep).join('/')
     if (fileResourceMime(name).startsWith('image/')) images.set(name, bytes)
   }
-  return { images, diagnostics: closure.diagnostics }
+  return { images, diagnostics: closure.diagnostics, siblingFiles: closure.siblingFiles }
 }
 
 /** Follow actual supported relative consumers from declared entries, never enumerate the workspace. */

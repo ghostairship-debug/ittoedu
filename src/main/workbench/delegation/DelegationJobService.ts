@@ -4,6 +4,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { waitForHostWork } from '../../../shared/workbench/jobWait'
 import { pageSource } from '../../../shared/html/htmlReplyCandidates'
+import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { CodexDelegationRunner, type DelegationEvent, type DelegationExecutionResult } from './CodexDelegationRunner'
 import { AcpDelegationRunner } from './AcpDelegationRunner'
@@ -11,7 +12,7 @@ import { isAcpExternalAgentId } from '../../../shared/workbench/acp'
 import type { AcpWorkerExecutor, AcpWorkerSessionReceipt } from '../../../shared/workbench/acp'
 import { LocalToolRunner, type PreparedLocalCommand } from './LocalToolRunner'
 import type { ReadonlyTaskRunner } from './ReadonlyTaskRunner'
-import type { NativeTaskRunner, NativeTaskRequest } from './NativeTaskRunner'
+import type { NativeTaskRunner, NativeTaskRequest, NativeTaskRequirementsReference } from './NativeTaskRunner'
 import type { LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent, PreparedTaskSource, FrozenReviewGrant, FrozenReviewIdentity } from '../../../shared/workbench/toolPorts'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { delegationArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -22,6 +23,8 @@ import { NativeTaskCapacity } from './NativeTaskCapacity'
 import { SnapshotCaptureMetrics, type SnapshotCapturePerformance } from './snapshotCaptureMetrics'
 import { FrozenSnapshotFiles, linkFrozenFile } from './frozenSnapshotFiles'
 import { nativeTaskRequirementsContext } from './nativeTaskRequirements'
+import { materialDeclaration } from '../execution/materialHandoff'
+import { hasMaterialFilePlaceholder, hasMaterialPlaceholder, materialScriptGlobals } from '../images/imageResultSources'
 import { creationManuscripts } from './freezeTaskInputs'
 import type { AcpDelegationIntent, NativeCollaborationPeer, NativeDelegationMessage, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
 import { captureNativeTaskTargetReceipt, nativeTaskTargetReceiptContexts } from './frozenNativeTaskTargetContexts'
@@ -60,6 +63,7 @@ export interface DelegationJobArtifact {
   moduleBindings?: SealedTaskModuleBindings
 }
 export interface DelegationJobSnapshot {
+  materialReceipt?: DelegationExecutionResult['materialReceipt']
   /** Host operation that admitted this job. User-initiated resumes use resumedFrom. */
   originOperationId?: string
   /** Actual host snapshot work, separate from model waiting and root settlement. */
@@ -115,6 +119,7 @@ export interface DelegationJobSnapshot {
 }
 export interface DelegationJobLog { entries: readonly { cursor: number; time: number; kind: DelegationEvent['kind'] | 'system'; message: string }[]; nextCursor: number }
 type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?: string; copyRoot: string; expectedArtifacts: readonly string[];
+  materialHandoff?: true
   logs: DelegationJobLog['entries']; nextLogCursor: number; nativeIntent?: NativeDelegationIntent;
   acpIntent?: AcpDelegationIntent; executorReceipt?: DelegationExecutionResult;
   executorSealed?: { artifacts: DelegationJobArtifact[]; diagnostics: string[] };
@@ -155,6 +160,32 @@ export class DelegationJobError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'DelegationJobError' }
 }
 
+/** Continuation and interrupted settlement read the same original bytes, without reacquiring the job lock. */
+export async function readFrozenNativeRequirements(root: string, reference: NativeTaskRequirementsReference,
+  signal?: AbortSignal): Promise<PreparedTaskSource> {
+  const parts = artifactName(reference.path).split('/')
+  let filename = root
+  for (let index = 0; index < parts.length; index++) {
+    filename = path.join(filename, parts[index]!)
+    const stat = await fs.lstat(filename)
+    if (stat.isSymbolicLink() || (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()))
+      throw new DelegationJobError('resume-requirements-invalid', '原冻结需求路径包含链接或不是普通文件，未继承上下文')
+  }
+  if (!inside(root, await fs.realpath(filename)))
+    throw new DelegationJobError('resume-requirements-invalid', '原冻结需求离开所属候选空间，未继承上下文')
+  signal?.throwIfAborted()
+  const before = await fs.stat(filename), bytes = await fs.readFile(filename, { signal }), after = await fs.lstat(filename)
+  if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs
+    || bytes.byteLength !== reference.byteLength || 'sha256:' + digest(bytes) !== reference.version)
+    throw new DelegationJobError('resume-requirements-changed', '原冻结需求缺失或已变化，未使用父任务全文替代')
+  const source: PreparedTaskSource = { source: reference.source, name: reference.path, version: reference.version,
+    mimeType: 'application/json', bytes: new Uint8Array(bytes) }
+  if (nativeTaskRequirementsContext(source).mode !== reference.mode)
+    throw new DelegationJobError('resume-requirements-invalid', '原冻结需求模式与宿主引用不一致，未继承上下文')
+  signal?.throwIfAborted()
+  return source
+}
+
 /** Durable parent-owned receipt. A ready artifact is still only a candidate until the parent reviews it. */
 export class DelegationJobService {
   private readonly directory: string
@@ -172,7 +203,7 @@ export class DelegationJobService {
   private readonly userResumePreparations = new Map<string, { text: string; work: Promise<DelegationJobSnapshot> }>()
   private readonly localRunner: LocalToolRunner
   private readonly readonlyRunner?: ReadonlyTaskRunner
-  private readonly nativeRunner?: Pick<NativeTaskRunner, 'run' | 'message' | 'available'> & Partial<Pick<NativeTaskRunner, 'related' | 'userMessage' | 'context' | 'requirements' | 'requirementsReference' | 'settleExisting'>>
+  private readonly nativeRunner?: Pick<NativeTaskRunner, 'run' | 'message' | 'available'> & Partial<Pick<NativeTaskRunner, 'related' | 'userMessage' | 'context' | 'requirements' | 'requirementsReference' | 'prepareMaterials' | 'settleExisting'>>
   private readonly maxConcurrentNativePerRun: number
   private readonly nativeCapacity = new NativeTaskCapacity()
   private readonly jobHeads = new Map<string, JobHead>()
@@ -185,7 +216,7 @@ export class DelegationJobService {
   constructor(options: { directory: string; copyRootBase: string; runner?: Pick<CodexDelegationRunner, 'run'>;
     acpRunner?: Pick<AcpDelegationRunner, 'run' | 'availability'>;
     localRunner?: LocalToolRunner; readonlyRunner?: ReadonlyTaskRunner;
-    nativeRunner?: Pick<NativeTaskRunner, 'run' | 'message' | 'available'> & Partial<Pick<NativeTaskRunner, 'related' | 'userMessage' | 'context' | 'requirements' | 'requirementsReference' | 'settleExisting'>>; now?: () => Date;
+    nativeRunner?: Pick<NativeTaskRunner, 'run' | 'message' | 'available'> & Partial<Pick<NativeTaskRunner, 'related' | 'userMessage' | 'context' | 'requirements' | 'requirementsReference' | 'prepareMaterials' | 'settleExisting'>>; now?: () => Date;
     maxConcurrentNativePerRun?: number }) {
     if (!path.isAbsolute(options.directory) || !path.isAbsolute(options.copyRootBase)) throw new Error('委派作业目录和副本授权根必须为绝对路径')
     this.directory = path.resolve(options.directory)
@@ -332,7 +363,7 @@ export class DelegationJobService {
     const { version: _version, taskId: _taskId, copyRoot: _copyRoot, expectedArtifacts: _expected,
       logs: _logs, nextLogCursor: _nextCursor, nativeIntent: _intent, acpIntent: _acpIntent,
       executorReceipt: _executorReceipt, executorSealed: _executorSealed, pendingNativeMessages: _pending,
-      frozenModuleBindings: _frozenModuleBindings, ...view } = job
+      materialHandoff: _materialHandoff, frozenModuleBindings: _frozenModuleBindings, ...view } = job
     const delivery = _intent?.delivery ?? _acpIntent?.delivery
     return structuredClone({ ...view, ...(_taskId?.startsWith('tool:') ? { originOperationId: _taskId } : {}),
       ...(job.nativeTargets ? { targetContext: job.nativeTargets.contexts[0] } : {}),
@@ -716,27 +747,7 @@ export class DelegationJobService {
       childRunId: previous.childRunId, copyRoot: previous.copyRoot })
     signal.throwIfAborted()
     if (!reference) return undefined // Proven ordinary preparation failure; no isolated child existed.
-    const root = await this.scopedCopy(previous.copyRoot), parts = artifactName(reference.path).split('/')
-    let filename = root
-    for (let index = 0; index < parts.length; index++) {
-      filename = path.join(filename, parts[index]!)
-      const stat = await fs.lstat(filename)
-      if (stat.isSymbolicLink() || (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()))
-        throw new DelegationJobError('resume-requirements-invalid', '原冻结需求路径包含链接或不是普通文件，未继承上下文')
-    }
-    if (!inside(root, await fs.realpath(filename)))
-      throw new DelegationJobError('resume-requirements-invalid', '原冻结需求离开所属候选空间，未继承上下文')
-    signal.throwIfAborted()
-    const before = await fs.stat(filename), bytes = await fs.readFile(filename, { signal }), after = await fs.lstat(filename)
-    if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs
-      || bytes.byteLength !== reference.byteLength || 'sha256:' + digest(bytes) !== reference.version)
-      throw new DelegationJobError('resume-requirements-changed', '原冻结需求缺失或已变化，未使用父任务全文替代')
-    const source: PreparedTaskSource = { source: reference.source, name: reference.path, version: reference.version,
-      mimeType: 'application/json', bytes: new Uint8Array(bytes) }
-    if (nativeTaskRequirementsContext(source).mode !== reference.mode)
-      throw new DelegationJobError('resume-requirements-invalid', '原冻结需求模式与宿主引用不一致，未继承上下文')
-    signal.throwIfAborted()
-    return source
+    return readFrozenNativeRequirements(await this.scopedCopy(previous.copyRoot), reference, signal)
   }
 
   private async nativeTask(input: TaskIdentity & TaskSourcePreparation & { permission: 'read-only' | 'workspace' | 'full'; intent: NativeDelegationIntent; frozenReview?: FrozenReviewGrant },
@@ -771,6 +782,7 @@ export class DelegationJobService {
     } }) : undefined
     let requirements: PreparedTaskSource | undefined
     let acceptedRequirements: PreparedTaskSource | undefined
+    let materialAuthor: NativeTaskRequest['materialAuthor']
     let acceptedSources: readonly PreparedTaskSource[] | undefined
     let sources: readonly PreparedTaskSource[] = []
     let nativeTargets: NativeTaskTargetReceipt | undefined
@@ -806,11 +818,20 @@ export class DelegationJobService {
       // The host source was appended last; preserve its actual relocated path separately
       // so a caller-supplied source name can never select worker isolation.
       acceptedRequirements = requirements ? sources.at(-1) : undefined
+      if (isolated && acceptedRequirements && materialDeclaration(acceptedRequirements)) {
+        if (!this.nativeRunner!.prepareMaterials) throw new Error('无法核验原生材料交接')
+        const view = await this.nativeRunner!.prepareMaterials({ runId: input.runId, intent: input.intent,
+          sources, requirements: acceptedRequirements, resumeRunId: from?.childRunId })
+        sources = view.sources
+        acceptedRequirements = view.requirements
+        materialAuthor = view.author
+      }
       const targetSource = sources.find(source => source.source.startsWith('task-target:'))
       const targetContext = targetSource ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(targetSource.bytes)) as unknown : undefined
       nativeTargets = documentDelivery && targetSource ? captureNativeTaskTargetReceipt({ ownerRunId: input.runId,
         document: input.documentGrant!, paths: [...new Set([input.intent.target!.path, ...(input.intent.target!.paths ?? [])])], sources }) : undefined
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
+        if (materialAuthor) job.materialHandoff = true
         const declaration = taskTargetDeclaration(targetContext)
         job.target = declaration ? { ...input.intent.target, ...declaration } : input.intent.target; job.role = input.intent.role
         if (nativeTargets) { job.nativeTargets = nativeTargets; delete job.targetContext }
@@ -873,7 +894,7 @@ export class DelegationJobService {
       return actual
     }, async (active, onEvent, actual) => {
       const peers = (await this.collaborationPeers(input.runId)).filter(peer => peer.job !== input.jobId)
-      const request: NativeTaskRequest = { ...input, sources, requirements: acceptedRequirements, nativeTargets,
+      const request: NativeTaskRequest = { ...input, sources, requirements: acceptedRequirements, nativeTargets, materialAuthor,
         copyRoot: actual, resumeRunId, userInitiatedResume, peers }
       return this.nativeRunner!.run(request, { signal: active.controller.signal, onEvent,
         onPrepared: async record => { if (active.native) active.native.childRunId = record.runId;
@@ -1225,7 +1246,7 @@ export class DelegationJobService {
     })
   }
 
-  private async snapshotArtifact(jobId: string, copyRoot: string, name: string, allowEmpty = false, frozenSource = false): Promise<DelegationJobArtifact> {
+  private async readArtifactSnapshot(jobId: string, copyRoot: string, name: string, allowEmpty = false, frozenSource = false) {
     const active = this.active.get(jobId), metrics = active?.snapshotMetrics
     let bytes: Uint8Array, source: string
     try {
@@ -1258,7 +1279,13 @@ export class DelegationJobService {
         throw new DelegationJobError('artifact-missing', `未找到${allowEmpty ? '成果依赖' : '声明成果'}文件“${name}”，无法封存。outputs 必须填写子任务实际保存的相对文件路径；可检查或续接原子任务补全。`)
       throw error
     }
-    return this.snapshotArtifactBytes(jobId, name, bytes, frozenSource ? source : undefined)
+    return { name, bytes, frozenFile: frozenSource ? source : undefined }
+  }
+
+  private rejectPlaceholder(result: DelegationExecutionResult, name: string): never {
+    result.candidateComplete = false
+    result.status = 'failed'
+    throw new DelegationJobError('material-placeholder', name + ' 图片占位符尚未装配，未封存网页')
   }
 
   private async snapshotArtifactBytes(jobId: string, name: string, bytes: Uint8Array, frozenFile?: string): Promise<DelegationJobArtifact> {
@@ -1308,20 +1335,29 @@ export class DelegationJobService {
       result.candidateComplete = result.textDelivery.complete
       const entry = artifactName(expectedArtifacts[0]!)
       const text = result.candidateComplete && /\.html?$/i.test(entry) ? pageSource(result.textDelivery.text) : result.textDelivery.text
-      artifacts.push(await this.snapshotArtifactBytes(jobId, entry, new TextEncoder().encode(text)))
+      let closure: Awaited<ReturnType<typeof delegationTextImages>> | undefined
       if (!this.active.get(jobId)?.frozenReview && /\.(?:html?|md|markdown)$/i.test(entry)) {
         try {
-          const closure = await delegationTextImages(await this.scopedCopy(copyRoot), entry, text, signal)
+          closure = await delegationTextImages(await this.scopedCopy(copyRoot), entry, text, signal)
           for (const diagnostic of closure.diagnostics) diagnostics.push(`${entry}：${diagnostic.message}`)
-          for (const [name, bytes] of closure.images) {
-            signal.throwIfAborted()
-            try { artifacts.push(await this.snapshotArtifactBytes(jobId, artifactName(name), bytes)) }
-            catch (error) { diagnostics.push(`${name}：图片未能封存（${error instanceof Error ? error.message : String(error)}）`) }
-          }
         } catch (error) {
           signal.throwIfAborted()
           diagnostics.push(`${entry}：未能读取正文图片（${error instanceof Error ? error.message : String(error)}），已保留正文`)
         }
+      }
+      if (result.materialReceipt) {
+        const files = closure?.siblingFiles
+        const globals = materialScriptGlobals(text, files, files?.keys())
+        if (hasMaterialPlaceholder(text, 'html', globals)) this.rejectPlaceholder(result, entry)
+        if (files) for (const [name, bytes] of files)
+          if (hasMaterialFilePlaceholder(name, bytes, globals)) this.rejectPlaceholder(result, name)
+      }
+      const bytes = result.materialReceipt?.cw04Handoff ? encodePortableHtml(text) : new TextEncoder().encode(text)
+      artifacts.push(await this.snapshotArtifactBytes(jobId, entry, bytes))
+      if (closure) for (const [name, bytes] of closure.images) {
+        signal.throwIfAborted()
+        try { artifacts.push(await this.snapshotArtifactBytes(jobId, artifactName(name), bytes)) }
+        catch (error) { diagnostics.push(`${name}：图片未能封存（${error instanceof Error ? error.message : String(error)}）`) }
       }
     } else if (!result.documentDelivery) {
       const frozenBindings = (await this.load(jobId))?.frozenModuleBindings?.entries ?? []
@@ -1331,16 +1367,31 @@ export class DelegationJobService {
         frozen ? filename => frozen.read(filename, signal) : undefined)
       const closure = await (metrics ? metrics.measure('dependencyAnalysis', captureClosure) : captureClosure())
       diagnostics.push(...closure.diagnostics)
+      // Validate the entire material closure before sealing any of its captured bytes.
+      const pending = new Map<string, Uint8Array>()
       for (const name of closure.names) {
         if (signal.aborted) break
         // A mechanical snapshot preserves exact source bytes, including legal empty
         // styles/resources. Production declarations still require nonempty results.
-        try { artifacts.push(await this.snapshotArtifact(jobId, copyRoot, name,
-          executionKind === 'snapshot' || !expectedArtifacts.includes(name), executionKind === 'snapshot')) }
+        try {
+          const { bytes, frozenFile } = await this.readArtifactSnapshot(jobId, copyRoot, name,
+            executionKind === 'snapshot' || !expectedArtifacts.includes(name), executionKind === 'snapshot')
+          if (result.materialReceipt) pending.set(name, bytes)
+          else artifacts.push(await this.snapshotArtifactBytes(jobId, name, bytes, frozenFile))
+        }
         catch (error) {
           if (expectedArtifacts.includes(name)) throw error
           diagnostics.push(`${name}：成果依赖未能封存（${error instanceof Error ? error.message : String(error)}）；原入口及其他可用文件已保留`)
         }
+      }
+      const globals = materialScriptGlobals('', pending, pending.keys())
+      for (const [name, bytes] of pending) {
+        signal.throwIfAborted()
+        if (hasMaterialFilePlaceholder(name, bytes, globals)) this.rejectPlaceholder(result, name)
+      }
+      for (const [name, bytes] of pending) {
+        signal.throwIfAborted()
+        artifacts.push(await this.snapshotArtifactBytes(jobId, name, bytes))
       }
       for (const artifact of artifacts) {
         const original = frozenBindings.find(entry => entry.name === artifact.name)
@@ -1390,6 +1441,7 @@ export class DelegationJobService {
         if (job.stopped || this.stoppedRuns.has(job.runId) || await this.operationCancelled(job.runId, job.jobId)) active.controller.abort()
         result = await this.nativeRunner!.settleExisting!({ runId: job.runId, jobId: job.jobId,
           childRunId: job.childRunId!, copyRoot: job.copyRoot, delivery: job.nativeIntent?.delivery,
+          materialHandoff: job.materialHandoff, scopedCopy: () => this.scopedCopy(job.copyRoot),
           ...(job.nativeTargets ? { nativeTargets: job.nativeTargets } : {}),
           ...(job.frozenReview ? { frozenReview: job.frozenReview } : {}),
           ...(!job.resumedFrom && job.taskId ? { taskId: job.taskId } : {}), stopped: active.controller.signal.aborted })
@@ -1428,6 +1480,7 @@ export class DelegationJobService {
     if (result.configuredSpeed) job.configuredSpeed = result.configuredSpeed
     job.actualModel = result.actualModel; job.connectionId = result.connectionId; job.usage = result.usage
     job.requestId = result.requestId; job.candidateComplete = result.candidateComplete
+    if (result.materialReceipt) job.materialReceipt = structuredClone(result.materialReceipt)
     if (result.childRunId !== undefined) job.childRunId = result.childRunId
     job.exitCode = result.exitCode
     if (job.nativeIntent?.delivery === 'text' || job.acpIntent?.delivery === 'text') {

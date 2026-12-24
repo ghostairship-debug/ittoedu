@@ -38,9 +38,12 @@ const keyOf = (node: JsNode): string | undefined => node.type === 'Identifier' ?
   : node.type === 'Literal' && (typeof node.value === 'string' || typeof node.value === 'number') ? String(node.value) : undefined
 const unwrap = (node: JsNode): JsNode => node.type === 'SequenceExpression' ? (node.expressions as JsNode[]).at(-1)! : node
 
-export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set()): JavaScriptClosureProof {
+/** Lexical identities and all uses, shared by closure analysis and result-image consumers. */
+export function indexJavaScriptReferences(root: JsNode) {
   const program: Scope = { functionScope: true, bindings: new Map() }
   const scopes = new Map<JsNode, Scope>(), parents = new Map<JsNode, JsNode>()
+  const importSpecifiers = new Set(['ImportSpecifier', 'ImportDefaultSpecifier', 'ImportNamespaceSpecifier'])
+  const blockScopes = new Set(['BlockStatement', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement'])
   const bind = (id: JsNode, declaration: JsNode, scope: Scope, initial?: JsNode) => {
     if (id.type !== 'Identifier') {
       if (id.type === 'ArrayPattern') for (const child of id.elements as Array<JsNode | null>) { if (child) bind(child, declaration, scope) }
@@ -55,12 +58,28 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   const index = (node: JsNode, scope: Scope, parent?: JsNode) => {
     if (parent) parents.set(node, parent)
-    if (node.type === 'FunctionDeclaration' && node.id) bind(node.id as JsNode, node, scope)
+    if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) bind(node.id as JsNode, node, scope)
+    if (importSpecifiers.has(node.type)) bind(node.local as JsNode, node, scope)
     if (FUNCTIONS.has(node.type)) {
+      const paramScope: Scope = { parent: scope, functionScope: true, bindings: new Map() }
+      const params = node.params as JsNode[]
+      for (const param of params) bind(param, param, paramScope)
+      if (node.type === 'FunctionExpression' && node.id) bind(node.id as JsNode, node, paramScope)
+      const hasDefault = (entry: JsNode): boolean => entry.type === 'AssignmentPattern' || children(entry).some(hasDefault)
+      const bodyScope: Scope = params.some(hasDefault) ? { parent: paramScope, functionScope: true, bindings: new Map() } : paramScope
+      scopes.set(node, bodyScope)
+      for (const child of children(node)) {
+        index(child, params.includes(child) || child === node.id ? paramScope : bodyScope, node)
+      }
+      return
+    } else if (node.type === 'ClassExpression' && node.id) {
+      // A named class expression only shadows the outer name inside the class.
+      scope = { parent: scope, functionScope: false, bindings: new Map() }
+      bind(node.id as JsNode, node, scope)
+    } else if (node.type === 'StaticBlock') {
+      // Even var declarations stay local to a class static block.
       scope = { parent: scope, functionScope: true, bindings: new Map() }
-      for (const param of node.params as JsNode[]) bind(param, param, scope)
-      if (node.type === 'FunctionExpression' && node.id) bind(node.id as JsNode, node, scope)
-    } else if (node.type === 'BlockStatement' || node.type === 'CatchClause') {
+    } else if (blockScopes.has(node.type)) {
       scope = { parent: scope, functionScope: false, bindings: new Map() }
       if (node.type === 'CatchClause' && node.param) bind(node.param as JsNode, node, scope)
     }
@@ -70,7 +89,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       if (parent?.kind === 'var') while (!owner.functionScope && owner.parent) owner = owner.parent
       bind(node.id as JsNode, node, owner, node.init as JsNode | undefined)
     }
-    for (const child of children(node)) index(child, scope, node)
+    // The discriminant is evaluated before entering the scope shared by all cases.
+    for (const child of children(node)) index(child, node.type === 'SwitchStatement' && child === node.discriminant ? scope.parent! : scope, node)
   }
   index(root, program)
   const resolvedBindings = new Map<JsNode, Binding | null>()
@@ -109,6 +129,9 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if ((owner.type === 'VariableDeclarator' && owner.id === pattern) || (FUNCTIONS.has(owner.type) && (owner.params as JsNode[]).includes(pattern)) || (owner.type === 'CatchClause' && owner.param === pattern)) return false
     if ((parent.type === 'MemberExpression' && parent.property === node && !parent.computed)
       || (parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand)
+      || ((parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') && parent.key === node && !parent.computed)
+      || ((parent.type === 'ClassDeclaration' || parent.type === 'ClassExpression') && parent.id === node)
+      || importSpecifiers.has(parent.type)
       || (parent.type === 'VariableDeclarator' && parent.id === node)
       || (FUNCTIONS.has(parent.type) && (parent.id === node || (parent.params as JsNode[]).includes(node)))) return false
     return true
@@ -136,6 +159,11 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (references) references.push(node); else referencesByBinding.set(binding, [node])
   }
   const referencesOf = (binding: Binding): readonly JsNode[] => referencesByBinding.get(binding) ?? []
+  return { program, parents, bindingOf, topStatement, isReference, allNodes, referencesOf }
+}
+
+export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set()): JavaScriptClosureProof {
+  const { program, parents, bindingOf, topStatement, isReference, allNodes, referencesOf } = indexJavaScriptReferences(root)
   const audited = recognizeReact1927(root)
   const libraryBindings = new Set<Binding>()
   if (audited) for (const declaration of audited.declarations.values()) {
@@ -694,11 +722,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     return localContainer(binding.initial, new Set(seen).add(binding))
   }
   const dataReceiver = (node: JsNode): boolean => !!localContainer(node)
-  // The local data binding index above does not include module specifiers.
   const conversions = new Set(['String', 'Number', 'Boolean', 'BigInt'])
-  for (const statement of root.body as JsNode[]) if (statement.type === 'ImportDeclaration') {
-    for (const specifier of statement.specifiers as JsNode[]) conversions.delete(String((specifier.local as JsNode).name))
-  }
   // These consumers use the value immediately. They cannot pass a method or a DOM receiver
   // through the indexed read. A surrounding URL, style or network sink still checks its input.
   const scalarRead = (node: JsNode, parent: JsNode): boolean => {

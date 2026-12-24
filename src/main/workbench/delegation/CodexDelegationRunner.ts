@@ -36,6 +36,7 @@ export interface DelegationVerification {
 
 /** One runner receipt; local work must not inherit the CLI's model/account claims. */
 export interface DelegationExecutionResult {
+  materialReceipt?: import('../execution/materialHandoff').MaterialReceipt
   acpSession?: import('../../../shared/workbench/acp').AcpWorkerSessionReceipt
   documentDelivery?: import('../../../shared/workbench/toolPorts').NativeDocumentDelivery
   taskId: string

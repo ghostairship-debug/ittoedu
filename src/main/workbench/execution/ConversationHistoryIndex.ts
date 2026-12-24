@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { validHomePath, type ConversationRecord } from '../../../shared/workbench/conversations'
 import type { InputContext } from '../../../shared/workbench/attachments'
+import { isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { contextMessageId } from './ExecutionContextProjection'
 import { executionFinalReply } from './executionOutcome'
@@ -81,9 +82,11 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     if (message.runId && !cache.has(message.runId)) cache.set(message.runId, await readRun(message.runId).catch(() => null))
     const run = message.runId ? cache.get(message.runId) : null
     let index = -1
+    let visibleText = message.text
     if (run?.input.conversationId === conversation.conversationId) {
       if (message.role === 'user') {
         const adjustment = run.steering?.find(value => value.submissionId === message.messageId)
+        if (!adjustment) visibleText = studioModelInstruction(run, message.text)
         index = adjustment ? adjustment.messageIndex ?? -1 : run.initialUserMessageIndex ?? run.initialPayload?.userText?.messageIndex ?? run.initialPayload?.explicitAttachments[0]?.messageIndex ?? -1
       }
       else {
@@ -96,20 +99,23 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
           }
         }
       }
+    } else if (message.role === 'user' && isStudioInstruction(message.text)) {
+      // Without the matching run we cannot separate the private brief from the submitted plan.
+      visibleText = '历史画布运行不可回读，未再次发送原始简报。'
     }
     const original = index >= 0 ? run?.messages[index] : null
     if (!run || !original || original.role !== message.role) {
-      entries.push({ message: { role: message.role, content: message.text + (message.attachmentIds.length ? '\n历史附件原始运行不可回读；未再次发送或声称已读。' : '') },
+      entries.push({ message: { role: message.role, content: visibleText + (message.attachmentIds.length ? '\n历史附件原始运行不可回读；未再次发送或声称已读。' : '') },
         provenance: { kind: 'history', id: message.messageId } })
       continue
     }
     if (Array.isArray(original.content) && original.content.some(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url')) hasImages = true
     // A later turn never makes an earlier user constraint less authoritative.
-    const sourceId = contextMessageId(run.runId, index), maxChars = message.role === 'user' ? message.text.length : 8000
+    const sourceId = contextMessageId(run.runId, index), maxChars = message.role === 'user' ? visibleText.length : 8000
     const attachments = message.role === 'user' ? run.initialPayload?.explicitAttachments ?? [] : []
-    const text = message.role === 'user' ? message.text : excerpt(message.text)
+    const text = message.role === 'user' ? visibleText : excerpt(visibleText)
     const continuity = lastRunEntry.get(run.runId) === position ? {
-      workingNote: run.workingNote, contentSummary: run.compacted?.summary,
+      workingNote: run.workingNote && studioModelNote(run, run.workingNote), contentSummary: run.compacted?.summary,
       summaryThroughMessage: run.compacted?.summaryThroughMessage,
       completedOperations: (run.tools ?? []).flatMap(tool => {
         if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return []
@@ -130,7 +136,7 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     } : undefined
     const historySourceIds = continuity?.completedOperations.flatMap(item => 'sourceId' in item && item.sourceId ? [item.sourceId] : []) ?? []
     entries.push({ message: { role: message.role, content: JSON.stringify({ sourceId, text,
-      characters: message.text.length, truncated: message.text.length > maxChars, attachmentCount: attachments.length,
+      characters: visibleText.length, truncated: visibleText.length > maxChars, attachmentCount: attachments.length,
       attachmentNames: attachments.slice(0, 8).map(item => item.name), attachmentsTruncated: attachments.length > 8,
       ...(continuity ? { continuity } : {}),
       notice: '历史索引。原消息、分页文本和所选图片用 file.read 传 source=history 和 sourceId 回读。原附件来源用 file.list 传 source=material 查看。仅当前显式输入自动发送原件。' }) },
