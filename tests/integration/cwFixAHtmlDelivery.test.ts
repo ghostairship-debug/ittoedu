@@ -23,6 +23,7 @@ import type { ModelRequest, ModelSelection } from '../../src/shared/workbench/mo
 // As in CW08, run the production extractor without the tsx worker bootstrap.
 vi.mock('../../src/main/workbench/htmlImport/htmlResourceAnalysis', async () => ({
   analyzeHtmlResources: (await import('../../src/core/htmlImport/extractHtmlResources')).extractHtmlResources,
+  prepareHtmlResourceAnalysis: () => {},
 }))
 
 const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
