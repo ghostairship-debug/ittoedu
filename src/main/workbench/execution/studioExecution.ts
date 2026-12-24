@@ -12,15 +12,16 @@ import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { workflowOutputValue } from './workflowExecution'
 
 const choicesSchema = z.array(z.strictObject({ index: z.int().nonnegative(), use: z.string().regex(/^.+@[1-9]\d*$/) }))
+export const libraryInputSchema = workflowCompositionSchema.extend({ choices: choicesSchema.optional() })
 
 /** The host separates choices from the original goals before resolving a supplement. */
 export const libraryTool: ModelToolDefinition = {
   name: 'workflow',
   description: '用已启用的工作流新建成果或做分析。一次提交各件目标 goal 和类型 kind。补选时保留原 goals 和 shared，核对 extraEffects，只在 choices 中提交缺口的 index 和所选版本 use。宿主保留匹配结果并复核来源。没有合适流程可直接做。修改或导出现有作品请用原工具。',
-  inputSchema: z.toJSONSchema(workflowCompositionSchema.extend({ choices: choicesSchema.optional() })) as ModelToolDefinition['inputSchema'],
+  inputSchema: z.toJSONSchema(libraryInputSchema) as ModelToolDefinition['inputSchema'],
 }
 
-type Discovery = Exclude<CompositionResult, { status: 'ready' }>
+export type Discovery = Exclude<CompositionResult, { status: 'ready' }>
 type Supplement = { previous: Discovery; choices: z.infer<typeof choicesSchema> }
 // A receipt can be rechecked even after a successful compilation. It never
 // stores an executable graph or a grant. Dropping the receipt ends its lifetime.
