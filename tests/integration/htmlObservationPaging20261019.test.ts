@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, onTestFinished } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
@@ -90,6 +90,36 @@ it('reads live text and controls without capturing pixels until a visual observa
   const visual = await f.service.observe('run', { detail: 'overview' })
   expect(visual.image?.resourceId).toBeTruthy()
   expect(f.counts()).toMatchObject({ observes: 2, captures: 1 })
+})
+
+it('permits a redundant HTML path only for the same active document and live first-step handle', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'html-handle-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  const file = join(root, 'index.html')
+  await writeFile(file, '<button>Needle 0</button>')
+  await writeFile(join(root, 'other.html'), '<button>Needle 0</button>')
+  let f: ReturnType<typeof fixture>
+  host.tools.configureHostServices({
+    viewActionElements: (run, handle) => f.service.viewActionElements(run, handle),
+    htmlActions: { execute: (run, doc, action) => {
+      f ??= fixture(3, 0, doc)
+      return f.service.executeDocumentAction(run, doc, action)
+    }, readResource: (run, resourceId) => f.service.readResource(run, resourceId) },
+  })
+  await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  onTestFinished(async () => { await host.tools.stop('run'); await rm(root, { recursive: true, force: true }) })
+  const before = await host.tools.executeOrdinary('run', 'observe', { name: 'view.observe',
+    input: { path: 'index.html', detail: 'state', query: 'Needle' } })
+  if (before.kind !== 'read') throw new Error('Expected preview')
+  const { handle } = (before.data as HtmlActionObservation).elements[0]!
+  const check = (id: string, path: string) => host.tools.executeOrdinary('run', id, { name: 'view.check',
+    input: { path, detail: 'state', steps: [{ action: 'click', target: { handle } }] } })
+  const stale = { data: { check: { status: 'unverified', fault: 'not_dispatched', initial: { code: 'observation-stale' } } } }
+  expect(await check('wrong-page', 'other.html')).toMatchObject(stale)
+  expect(f!.counts()).toEqual({ observes: 1, captures: 0, actions: 0 })
+  expect(await check('same', 'index.html')).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified' } } })
+  expect(await check('retired', file)).toMatchObject(stale)
+  expect(f!.counts()).toEqual({ observes: 2, captures: 0, actions: 1 })
 })
 
 it('compares the first handle click with its complete capture and continues only on a new match', async () => {

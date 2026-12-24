@@ -153,4 +153,19 @@ it('references only a matching overview still in the submitted window and keeps 
   expect(JSON.stringify(restored)).toContain('run:preview:1')
   expect((await projection.project(originals, { ...input, reuseFrom: 1 }))[1]).toEqual(restored)
   expect(originals).toEqual(raw)
+
+  // A check may return the same pixels as an earlier high-detail observation.
+  // Only its automatic image is redundant. New handles and explicit reads stay.
+  const checked = capture('after check')
+  const followUp = [originals[3], checked, capture('inspect again', viewport, 'high')]
+  const request = { runId: 'detail', originals: followUp }
+  const firstDetail = await projection.project(followUp.slice(0, 1), request)
+  const next = await projection.project(followUp, request)
+  expect(next[0]).toBe(firstDetail[0])
+  expect(next[0]).toBe(followUp[0])
+  expect(next[1].content).toEqual([{ type: 'text', text: 'after check' },
+    { type: 'text', text: expect.stringMatching(/run:detail:0.*run:detail:1/) }])
+  expect(next[2]).toBe(followUp[2])
+  expect(await sizeOf((await projection.project(followUp, { ...request, reuseFrom: 1 }))[1])).toMatchObject(viewport)
+  expect(await projection.project(followUp, request)).toEqual(next)
 })

@@ -137,7 +137,7 @@ it('projects the verified HTML worker on the real first request and expands conn
   }
 })
 
-it('keeps the existing focus for non-HTML, single-pass, Office, formal page, review, resume and legacy inputs', () => {
+it('keeps the existing focus for non-HTML, single-pass, Office, formal page, review, resume and legacy inputs', async () => {
   const parent = langGraphHostRecord(tmpdir(), [{ id: 'a', kind: 'worker', task: intent.goal }])
   const runner = new NativeTaskRunner({ engine: () => undefined })
   const request: NativeTaskRequest = { runId: parent.runId, jobId: 'job', taskId: 'task', permission: 'workspace',
@@ -146,25 +146,25 @@ it('keeps the existing focus for non-HTML, single-pass, Office, formal page, rev
     return createNativeTaskRequirementsSource(parent, { current: { id: 'a', task: intent.goal, ...current },
       context: { mode: 'isolated', capabilityProfile } })
   }
-  function profile(change: Partial<NativeTaskRequest>) {
-    const input = runner['input'](parent, { ...request, requirements: source(), ...change },
-      change.resumeRunId ? parent : undefined).input
+  async function profile(change: Partial<NativeTaskRequest>) {
+    const { input } = await runner['input'](parent, { ...request, requirements: source(), ...change },
+      change.resumeRunId ? parent : undefined)
     expect(input.initialToolProfile).toBeUndefined()
     return executionContextToolProfile(input)
   }
   expect(executionContextToolProfile(parent.input)).toBe('general')
-  expect(profile({ requirements: undefined })).toBe('general')
-  expect(profile({ intent: { goal: intent.goal, outputs: ['notes.md'] } })).toBe('general')
-  expect(profile({ intent: { goal: intent.goal, outputs: ['page.html', 'notes.md'] } })).toBe('general')
-  expect(profile({ requirements: source('office') })).toBe('office')
-  expect(profile({ resumeRunId: 'previous' })).toBe('general')
+  expect(await profile({ requirements: undefined })).toBe('general')
+  expect(await profile({ intent: { goal: intent.goal, outputs: ['notes.md'] } })).toBe('general')
+  expect(await profile({ intent: { goal: intent.goal, outputs: ['page.html', 'notes.md'] } })).toBe('general')
+  expect(await profile({ requirements: source('office') })).toBe('office')
+  expect(await profile({ resumeRunId: 'previous' })).toBe('general')
   const text = { goal: intent.goal, delivery: 'text' as const }
-  expect(profile({ intent: text, requirements: source('general', { textProduct: 'page.html' }) })).toBe('general')
-  expect(profile({ intent: text, requirements: source('general', { singlePass: true, textProduct: 'page.html' }) })).toBe('general')
+  expect(await profile({ intent: text, requirements: source('general', { textProduct: 'page.html' }) })).toBe('general')
+  expect(await profile({ intent: text, requirements: source('general', { singlePass: true, textProduct: 'page.html' }) })).toBe('general')
   const { snapshot } = glxObservationFixture('候选')
-  expect(profile({ intent: text, permission: 'read-only', requirements: source('general', { textProduct: 'page.html' }),
+  expect(await profile({ intent: text, permission: 'read-only', requirements: source('general', { textProduct: 'page.html' }),
     frozenReview: { candidateId: 'review', sourceJob: 'original', scopes: [{ path: 'page.html', version: 'v1', locationId: 'start', snapshot }] } })).toBe('general')
-  expect(profile({ intent: { goal: intent.goal, delivery: 'document', target: { path: 'start.html' } }, requirements: source('glx'),
+  expect(await profile({ intent: { goal: intent.goal, delivery: 'document', target: { path: 'start.html' } }, requirements: source('glx'),
     documentGrant: { documentId: 'document', revision: 0, epoch: 'epoch', parentLease: 'lease',
       target: { kind: 'course-surface', surfaceId: 'start' } } })).toBe('glx-page')
 })

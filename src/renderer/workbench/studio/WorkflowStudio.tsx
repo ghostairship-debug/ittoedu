@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
 import { PanelRight, Copy, Download, Ellipsis, FilePlus2, Hand, ListPlus, MessageSquarePlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X, Library, Scan, BookmarkPlus } from 'lucide-react'
-import { acceptsStudioInput, compileStudioPlan, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
+import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
   studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, studioSinglePass,
   type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
@@ -216,13 +216,17 @@ export default function WorkflowStudio(props: Props) {
     // The draft suffix and delivery selection belong to the reviewed run, not the reusable board.
     const comparable = submitted && (!plan.brief || submitted.brief === plan.brief || submitted.brief.startsWith(plan.brief + '\n'))
       && JSON.stringify(studioPlanSchema.parse({ ...submitted, brief: plan.brief, delivery: undefined })) === JSON.stringify(studioPlanSchema.parse(plan)) ? submitted : plan
-    matches = !!props.workflow && JSON.stringify(compileStudioPlan(comparable)) === JSON.stringify(props.workflow.definition)
+    // A bound graph contains the host's authorized input projection. Match its
+    // original review from this run without reconstructing sources in the UI.
+    matches = !!props.workflow && (comparable.nodes.some(n => n.materials)
+      ? comparable === submitted && props.workflow.revision === 1 && comparable.nodes.every(n => props.workflow!.nodes[n.id])
+      : JSON.stringify(compileStudioPlan(comparable)) === JSON.stringify(props.workflow.definition))
   } catch { /* Draft can be incomplete. */ }
   const state = matches ? props.workflow : undefined
   const publication = node && state?.nodes[node.id + ':save']
   const confirm = () => {
     try {
-      compileStudioPlan(finalPlan)
+      freezeStudioSubmission(finalPlan, studioInstruction(finalPlan))
       if (review) { setConfirmation(null); props.onRun(finalPlan) }
       else { setDelivery(studioDeliverySelection(plan)); setConfirmation('review'); setError('') }
     } catch (e) { fail(e) }
@@ -275,7 +279,7 @@ export default function WorkflowStudio(props: Props) {
     }}>
       {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
     {(node.kind === 'worker' || node.kind === 'html') && <label>执行方式<select
-      disabled={!studioSinglePass({ ...node, singlePass: true }, plan.nodes)}
+      disabled={!!node.materials || !studioSinglePass({ ...node, singlePass: true }, plan.nodes)}
       value={studioSinglePass(node, plan.nodes) ? 'direct' : 'agent'}
       onChange={e => updateNode({ singlePass: e.target.value === 'direct' ? true : undefined })}>
       <option value="direct">直接生成</option><option value="agent">自主使用工具</option>

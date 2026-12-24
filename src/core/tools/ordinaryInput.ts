@@ -4,7 +4,7 @@ import { documentExportInputSchema, fileSaveInputSchema } from './DocumentDelive
 import { hostArtifactSaveSchema } from './HostArtifactTools'
 import { viewCheckInputSchema } from './ViewActionTools'
 import { viewObserveInputSchema } from '../../shared/workbench/viewObservation'
-import { computeRunSchema, localRunSchema, jobCancelSchema } from './ordinaryJobs'
+import { computeRunSchema, localRunSchema, parseJobCancellation } from './ordinaryJobs'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 import { webReadSchemas } from './WebReadInput'
@@ -49,8 +49,7 @@ export function parseOrdinaryInput(name: string, input: unknown) {
   if (ordinaryExternalCall(name, input)) return input
   switch (name) {
     case 'compute.run': case 'local.run':
-      if ('cancel' in input || 'job' in input) return jobCancelSchema.parse(input)
-      return (name === 'compute.run' ? computeRunSchema : localRunSchema).parse(input)
+      return parseJobCancellation(input) ?? (name === 'compute.run' ? computeRunSchema : localRunSchema).parse(input)
     case 'file.save': return ('source' in input ? hostArtifactSaveSchema : fileSaveInputSchema).parse(input)
     case 'document.export': return documentExportInputSchema.parse(input)
     case 'view.check': return viewCheckInputSchema.parse(input)
@@ -65,6 +64,16 @@ export function parseOrdinaryInput(name: string, input: unknown) {
         throw new Error('该操作需要文件路径或来源')
       }
       if (name !== 'file.write' && name !== 'file.patch' && 'source' in input && input.source !== 'workspace') return input
+      if (name === 'file.read' || name === 'file.list') {
+        const parsed = agentFileSchemas[name].safeParse(input)
+        if (parsed.success) return parsed.data
+        const unknown = parsed.error.issues.find(issue => issue.code === 'unrecognized_keys')
+        if (!unknown) throw parsed.error
+        const usage = name === 'file.list'
+          ? '可传 path、query、limit、cursor，重新列目录请省略 cursor。'
+          : '直接传 path 读取当前稿或 Office 文件。文本续读用 cursor=nextCursor 或 offset、limit。'
+        throw new Error(`工作区 ${name} 不支持 ${unknown.keys.join('、')}。${usage}`)
+      }
       return agentFileSchemas[name].parse(input)
   }
 }

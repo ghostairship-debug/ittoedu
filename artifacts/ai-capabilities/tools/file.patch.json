@@ -42,6 +42,9 @@
       "expectedVersion": {
         "type": "string"
       },
+      "inlineImages": {
+        "type": "boolean"
+      },
       "newText": {
         "type": "string"
       },

@@ -103,8 +103,7 @@ function describe(issue: PageRenderIssue) {
 /** Check the saved bytes in isolation, without opening an editor, moving the
  * current action target, or initiating an assistant turn. */
 async function inspectDelivery(record: ExecutionRunRecord, draft: EffectivePageDraft, signal: AbortSignal,
-  mustStayInlined: boolean): Promise<HtmlDeliveryReport> {
-  const requiredImage = hasFrozenImageMaterial(record)
+  mustStayInlined: boolean, requiredImage: boolean): Promise<HtmlDeliveryReport> {
   let visibleImages = 0
   const issues: PageRenderIssue[] = []
   const { tokens } = scanHtmlSource(draft.source)
@@ -151,8 +150,9 @@ async function inspectDelivery(record: ExecutionRunRecord, draft: EffectivePageD
     ? { status: 'unverified', issues, visibleImages, detail: '网页已保存，未能核实渲染结果。' } : { status: 'passed', issues, visibleImages }
 }
 
-export async function inspectSavedHtml(record: ExecutionRunRecord, draft: EffectivePageDraft, signal: AbortSignal, mustStayInlined = false) {
+export async function inspectSavedHtml(record: ExecutionRunRecord, draft: EffectivePageDraft, signal: AbortSignal, mustStayInlined = false,
+  requiredImage = hasFrozenImageMaterial(record)) {
   if (draft.receipt?.kind !== 'read') return
-  const pageInspection = await inspectDelivery(record, draft, signal, mustStayInlined)
+  const pageInspection = await inspectDelivery(record, draft, signal, mustStayInlined, requiredImage)
   Object.assign(draft.receipt.data as object, { pageInspection })
 }

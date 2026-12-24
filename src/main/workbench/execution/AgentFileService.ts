@@ -593,7 +593,7 @@ export class AgentFileService implements AgentFilePort {
    * Explicit disk inputs and already delivered attachments keep their own versions. */
   async readCurrentMaterial(context: AgentFileContext, raw: string) {
     const filename = await this.authorizeTaskInput(context, raw)
-    const opened = await this.host.readOpenedSource(filename)
+    const opened = await this.host.readOpenedSource(filename, { refresh: true, assertActive: context.assertActive })
     context.assertActive?.()
     if (opened && isSourceDocumentModel(opened.model)) {
       return { path: filename, name: path.basename(filename), version: sourceDocumentVersion(opened),

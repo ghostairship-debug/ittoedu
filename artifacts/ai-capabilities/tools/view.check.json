@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "预览点击、输入，每次 1 至 12 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。expect.text 只匹配完整文字。",
+  "description": "预览点击、输入，每次 1 至 12 步。只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 匹配完整文字。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -128,6 +128,11 @@
                           "maxLength": 80,
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "within": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -244,6 +249,11 @@
                         },
                         "role": {
                           "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "within": {
+                          "maxLength": 300,
                           "minLength": 1,
                           "type": "string"
                         }

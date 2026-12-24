@@ -1,4 +1,4 @@
-import { freezeStudioPlan, studioPlanSchema, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
+import { freezeStudioSubmission, studioPlanSchema, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { executionPermissionModeSchema } from '../../../shared/workbench/executionPermission'
 import { executionFileContextSchema } from '../../../shared/workbench/fileContext'
 import { createHash, randomUUID } from 'node:crypto'
@@ -84,17 +84,17 @@ export class ExecutionSubmissionStore {
         || parseExecutionCommand(record.text).instruction !== record.start.instruction
         || record.start.inputContext && record.start.inputContext.instruction !== record.start.instruction))
       throw new Error('Workflow 提交的冻结意图与原始目标不一致')
-    // Only a reviewed canvas may supply a precompiled graph. Ordinary /workflow
-    // submissions acquire their graph in the run journal after acceptance.
-    if ((record.start.workflow !== undefined) !== (record.studioPlan !== undefined))
+    // Only a reviewed canvas supplies a graph or a pinned plan awaiting material lookup.
+    const { workflow, pendingStudioPlan } = record.start
+    if ((workflow !== undefined || pendingStudioPlan !== undefined) !== (record.studioPlan !== undefined))
       throw new Error('画布或原始执行图缺失，未启动任务')
     if (record.studioPlan !== undefined) {
       const plan = studioPlanSchema.parse(record.studioPlan)
       const permission = executionPermissionModeSchema.parse(record.permission)
       if (record.start.permission !== permission || permission === 'read-only' && studioRequiresWrite(plan))
         throw new Error('工作流画布与冻结权限不一致，未启动任务')
-      const expected = freezeStudioPlan(plan, record.text, record.mode)
-      if (record.orchestration !== 'workflow' || JSON.stringify(expected) !== JSON.stringify(record.start.workflow))
+      const expected = freezeStudioSubmission(plan, record.text, record.mode)
+      if (record.orchestration !== 'workflow' || JSON.stringify(expected) !== JSON.stringify({ workflow, pendingStudioPlan }))
         throw new Error('画布与原始执行图不一致，未启动任务')
     }
     if (record.contentOutput) record.contentOutput = restored ? restoreStoredContentOutput(record.contentOutput) : executionContentOutputSchema.parse(record.contentOutput)

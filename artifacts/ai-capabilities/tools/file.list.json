@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。",
+  "description": "列工作区文件，可传 path、query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

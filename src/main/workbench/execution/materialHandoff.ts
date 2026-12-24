@@ -6,6 +6,7 @@ import { pageSource } from '../../../shared/html/htmlReplyCandidates'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { WorkflowNode } from '../../../shared/workbench/workflow'
+import { studioMaterialViews } from '../../../shared/workbench/studioPlan'
 import { materialBindingSchema, materialHandoffSchema, materialSources, type ConsumedMaterialRecord,
   type MaterialBinding, type MaterialHandoff } from '../../../shared/workbench/studioMaterials'
 import type { DelegationJobSnapshot } from '../delegation/DelegationJobService'
@@ -272,7 +273,9 @@ export type MaterialAuthor = {
 
 type MaterialTask = { singlePass?: true; text: string; sharedBrief?: string; textProduct?: string; skills?: readonly string[]
   advisory?: { workflow?: unknown } }
-type MaterialWorkflow = { modelDelivery?: unknown; current?: { inputs?: { materialHandoff?: unknown; provided?: { materials?: unknown } } } }
+type MaterialWorkflow = { modelDelivery?: unknown; current?: { inputs?: {
+  dependencies?: Record<string, unknown>; materialHandoff?: unknown; provided?: { materials?: unknown }
+} } }
 function workflowInputs(task?: Pick<MaterialTask, 'advisory'>) {
   return (task?.advisory?.workflow as MaterialWorkflow | undefined)?.current?.inputs
 }
@@ -431,7 +434,7 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
     const inputs = node.inputs as { materials?: unknown } | undefined
     if (bound || inputs?.materials) {
       if (!bound?.length || node.materialHandoff || record.workflow!.nodes[node.id]?.status !== 'succeeded'
-        || !isDeepStrictEqual(inputs?.materials, bound.map(({ source, workbook, ...view }) => view))) return false
+        || !isDeepStrictEqual(inputs?.materials, studioMaterialViews(bound, node.singlePass))) return false
       const result = output(node.id) as { kind?: string; data?: WorkerInputs & { snapshot?: WorkerInputs } } | undefined
       const frozen = result?.kind === 'read' ? (result.data?.snapshot ?? result.data)?.inputs : undefined
       for (const { source, workbook, sourceVersion } of bound) {

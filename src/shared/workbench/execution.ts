@@ -48,6 +48,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   originalInstruction?: string
   /** Optional validated orchestration data. It never grants tools, files or document targets. */
   workflow?: import('./workflow').WorkflowDefinition
+  /** A reviewed board with declared slots. Only the run host can resolve current sources. */
+  pendingStudioPlan?: import('./studioPlan').StudioPlan
   conversationId: string
   taskId: string
   instruction: string
@@ -105,7 +107,7 @@ export function directOutputIssue(input: ExecutionSendInput | ExecutionStart): s
   if (input.directOutput === undefined) return
   if (input.permission === 'read-only') return '只读模式下不能新建网页或改写正文。请先切换修改权限。'
   const start = 'instruction' in input
-  if (input.orchestration || (start ? input.workflow || input.studioProposal : input.studioPlan || input.mode === 'adjust'))
+  if (input.orchestration || (start ? input.workflow || input.pendingStudioPlan || input.studioProposal : input.studioPlan || input.mode === 'adjust'))
     return '新建网页和正文改写需要独立提交，不能作为工作流、画布建议或当前任务的调整。'
   if (input.materials || input.fileContext || input.webAuthorization)
     return '本次操作无法读取工作区引用、课程材料或使用网页授权。请移除这些引用，或作为普通任务发送。'

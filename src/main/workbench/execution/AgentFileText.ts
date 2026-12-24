@@ -96,9 +96,10 @@ export class AgentFileText {
     return this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
   }
 
-  private async source(filename: string): Promise<Source> {
+  private async source(filename: string, read?: AgentFileContext): Promise<Source> {
     if (sourceFileKind(filename) === 'glx-v2') throw new Error('果铃工程须通过正式文档工具读取，不能按普通 UTF-8 源文处理')
-    const snapshot = await this.host.readOpenedSource(filename)
+    // Writers already hold the exclusive file lock and compare their own read basis.
+    const snapshot = await this.host.readOpenedSource(filename, read && { refresh: true, assertActive: read.assertActive })
     if (snapshot) return liveSource(snapshot)
     const current = await readUtf8File(filename)
     return { source: current.text, version: current.version, dirty: false }
@@ -117,7 +118,8 @@ export class AgentFileText {
       || view && view !== position.view)) throw new Error('文件分页不属于本次读取')
     view ??= position?.view
     const offset = position?.offset ?? requestedOffset ?? 0
-    const opened = await this.host.readOpenedSource(filename)
+    // Resume an existing session revision without polling the disk for every page.
+    const opened = await this.host.readOpenedSource(filename, { refresh: !position, assertActive: context.assertActive })
     if (!position && !view && html) view = defaultView(context, !!opened)
     if (!opened && view !== 'author') {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
@@ -156,7 +158,7 @@ export class AgentFileText {
   }
 
   async searchable(filename: string, context?: AgentFileContext, requested?: Page['view']) {
-    const file = await this.source(filename)
+    const file = await this.source(filename, context)
     if (!context || !/\.html?$/i.test(filename)) return file
     const view = requested ?? defaultView(context, !!file.snapshot) ?? 'raw'
     const author = view === 'author' ? htmlAuthorReadForEditing(file.source) : undefined

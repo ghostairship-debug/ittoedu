@@ -372,7 +372,7 @@ export class HtmlActionService {
     input: Omit<HtmlObservationInput, 'cursor'> = {}): HtmlPageObservation {
     const query = input.query?.trim() ?? '', search = query.toLocaleLowerCase()
     const detail = input.detail ?? 'overview'
-    const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.text, ...element.textRuns ?? [], element.value ?? '']
+    const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.within ?? '', element.text, ...element.textRuns ?? [], element.value ?? '']
       .some(value => value.toLocaleLowerCase().includes(search))) : snapshot.elements
     const offset = input.offset ?? 0, limit = input.limit ?? (detail === 'full' ? Math.max(1, elements.length) : session.observationPageSize)
     const page = elements.slice(offset, offset + limit)

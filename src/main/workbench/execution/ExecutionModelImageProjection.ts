@@ -127,13 +127,17 @@ export class ExecutionModelImageProjection {
       const content: ModelJsonObject[] = []
       for (const part of message.content) {
         input.signal?.throwIfAborted()
-        // high is the existing full-detail request. image.preview original and
-        // historical file.read explicitly select it; do not shrink a requested detail.
-        if (!isImage(part) || part.image_url.detail === 'high') { content.push(part as ModelJsonObject); continue }
-        // A low-detail preview is for the overall layout. Preserve the original
-        // viewport and handles, and keep the full-resolution read address.
+        if (!isImage(part)) { content.push(part as ModelJsonObject); continue }
         const position = this.positions.get(part.image_url)
         const overview = this.overviews.get(part.image_url)
+        // A full-detail host capture can satisfy a later identical overview
+        // in this window. Never fold, resize or cache it as an automatic preview.
+        if (part.image_url.detail === 'high') {
+          if (position && overview && index >= (input.reuseFrom ?? 0))
+            seen.set(overview.key, { key: overview.key, position })
+          content.push(part as unknown as ModelJsonObject)
+          continue
+        }
         let capture: Capture | undefined
         if (position && overview && part.image_url.detail !== 'low' && index >= (input.reuseFrom ?? 0)) {
           const same = seen.get(overview.key)

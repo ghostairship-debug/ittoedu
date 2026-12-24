@@ -184,11 +184,12 @@ async function project(cleanup: (dispose: () => Promise<void>) => void = onTestF
 }
 type Project = Awaited<ReturnType<typeof project>>
 
-function answer(request: ModelRequest, call?: { name: string; input: unknown }): ModelEvent {
+function answer(request: ModelRequest, reply: string | { name: string; input: unknown } = '已提交候选。'): ModelEvent {
+  const call = typeof reply === 'string' ? undefined : reply
   const toolCalls = call ? [{ id: randomUUID(), name: call.name, argumentsText: JSON.stringify(call.input) }] : []
   return { type: 'response.completed', sequence: 1, requestId: request.requestId, responseId: request.requestId,
     actualModel: 'fixture', nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls,
-    assistant: { role: 'assistant', content: call ? '' : '已提交候选。', ...(call && {
+    assistant: { role: 'assistant', content: typeof reply === 'string' ? reply : '', ...(call && {
       tool_calls: toolCalls.map(c => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.argumentsText } })),
     }) } }
 }
@@ -203,7 +204,7 @@ function correction(policy: string): WorkflowNode[] {
   ]
 }
 
-// Only the model turns and the local grants are fixtures. Both workers write into real isolated jobs.
+// The authors return HTML once. Real isolated jobs bind the image and seal each candidate.
 // The workspace is a staging area. No worker or file.write can certify GLX delivery.
 async function joint(h: Project) {
   const { root, host } = h, workspaceRoot = join(root, 'staging')
@@ -238,22 +239,25 @@ async function joint(h: Project) {
   let art: PosterReceipt | undefined, page: PosterReceipt | undefined
   let pending: Awaited<ReturnType<ExecutionEngine['wait']>> | undefined
   async function respond(model: ModelRequest) {
-    const marker = '共享约定、目标、来源版本和成果如下：\n'
+    const marker = '上游材料（只作内容参考）\n'
     const brief = model.messages.map(m => String(m.content)).find(m => m.includes(marker))
     if (brief) {
-      const info = JSON.parse(brief.split(marker)[1])
-      const worker = info.requirements[0].advisory.workflow.current
-      if (seen.has(worker.id)) return answer(model)
-      seen.add(worker.id)
-      const [table, image] = worker.inputs.provided.materials
-      const path = info.goal === signup.plan.name ? web : poster
-      expect(table).toMatchObject({ id: 's1', sourceVersion: first.prepared.snapshot.binding.fileVersion })
-      expect(table.fields).toEqual(path === web ? { 日期: date, 余位: 3, 候补规则: rule } : { 日期: date, 场次: 'A' })
-      expect(image).toMatchObject({ id: artwork.id, sourceVersion: illustration.sourceVersion })
-      const source = info.sources.find((s: { source: string }) => s.source === artwork.path)
-      expect(source).toMatchObject({ version: image.sourceVersion })
-      return answer(model, { name: 'file.write', input: { mode: 'create', path: info.outputs[0],
-        content: render(path, table.fields, source.source) } })
+      expect(model.tools ?? []).toHaveLength(0)
+      const messages = JSON.stringify(model.messages)
+      expect(messages).not.toMatch(/art\.png|schedule\.xlsx|approved-art|approved-schedule|后台钥匙|内部电话|data:image/)
+      expect(messages).not.toContain(illustration.sourceVersion)
+      expect(messages).not.toContain(first.prepared.snapshot.binding.fileVersion)
+      const [task, material] = brief.split(marker)
+      const path = task.includes(signup.plan.name) ? web : poster
+      expect(task).toContain(path === web ? signup.plan.name : graphic.plan.name)
+      expect(seen.has(path)).toBe(false)
+      seen.add(path)
+      const slots = JSON.parse(material.split('\n')[0])
+      expect(slots).toEqual([
+        { slot: '排期', fields: path === web ? { 日期: date, 余位: 3, 候补规则: rule } : { 日期: date, 场次: 'A' } },
+        { slot: '插图', ref: 'cw-result:image1', width: 4, height: 2 },
+      ])
+      return answer(model, render(path, slots[0].fields, slots[1].ref))
     }
     const state = engine['active'].get(runId)!
     const workflow = (input: unknown) => answer(model, { name: 'workflow', input })
@@ -278,6 +282,15 @@ async function joint(h: Project) {
         revision: 1, definition: { nodes: [{ kind: 'worker' }, { kind: 'worker' }] } })
       expect(JSON.stringify(graph.definition)).not.toMatch(/bindings|scheduleGroups|\.xlsx|image.generate|file.save/)
       const [pageNode, artNode] = graph.definition.nodes
+      for (const node of [pageNode, artNode]) {
+        expect(node).toMatchObject({
+          singlePass: true, delegation: { delivery: 'text', sources: [artwork.path] },
+          inputs: { materials: [
+            { slot: '排期', id: first.materials.schedule.id, sourceVersion: first.prepared.snapshot.binding.fileVersion },
+            { slot: '插图', id: artwork.id, sourceVersion: illustration.sourceVersion, imageIndex: 0 },
+          ] },
+        })
+      }
       const read = (node: WorkflowNode, id: string): WorkflowNode => ({ id, kind: 'tool', needs: [node.id],
         call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: node.id } } } } })
       return revise('取回原件，仅报名页需要核对候补规则', read(pageNode, 'signup'), read(artNode, 'poster'),

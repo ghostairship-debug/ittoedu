@@ -419,9 +419,10 @@ export class DocumentHostService {
   }
 
   /** The original input owner confirms its draft before Main captures an already-open source. */
-  async readOpenedSource(filename: string): Promise<DocumentSnapshot | undefined> {
+  async readOpenedSource(filename: string, options?: { refresh: boolean; assertActive?: () => void }): Promise<DocumentSnapshot | undefined> {
     const snapshot = await this.readOpenedTaskInput(filename)
-    return snapshot && !snapshot.model.resources.glx && isSourceDocumentModel(snapshot.model) ? snapshot : undefined
+    if (!snapshot || snapshot.model.resources.glx || !isSourceDocumentModel(snapshot.model)) return
+    return options?.refresh ? this.refreshCleanSource(snapshot, options.assertActive) : snapshot
   }
 
   /** Authorization precedes this lookup; the current document remains usable when its disk path is absent. */
@@ -691,10 +692,15 @@ export class DocumentHostService {
     const current = await this.registry.get(documentId).drain()
     if (current.epoch !== epoch || current.binding.kind !== 'file' || binding.kind !== 'file'
       || current.binding.bindingVersion !== binding.bindingVersion) throw new Error('网页位置已改变，请重新观察')
-    if (current.dirty || current.saving) return current
-    const disk = await this.observeFile(documentId, current.binding.version)
-    if (!disk.model || disk.version === current.binding.version && !disk.dependenciesChanged) return current
-    if (await this.inputs.read(current)) throw new Error('网页仍有未处理的手工输入，已保留当前稿，请先核对修改')
+    return this.refreshCleanSource(current, assertActive)
+  }
+
+  private async refreshCleanSource(current: DocumentSnapshot, assertActive?: () => void): Promise<DocumentSnapshot> {
+    const { documentId, epoch, binding } = current
+    if (current.dirty || current.saving || binding.kind !== 'file') return current
+    const disk = await this.observeFile(documentId, binding.version)
+    if (!disk.model || disk.version === binding.version && !disk.dependenciesChanged) return current
+    if (await this.inputs.read(current)) throw new Error('文档仍有未处理的手工输入，已保留当前稿，请先核对修改')
     return this.reconcileFile({ documentId, epoch, baseRevision: current.revision, bindingVersion: binding.bindingVersion,
       version: disk.version, choice: 'disk' }, assertActive)
   }

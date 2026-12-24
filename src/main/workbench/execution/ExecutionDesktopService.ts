@@ -1,4 +1,4 @@
-import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
+import { freezeStudioSubmission, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { prepareWorkflowMaterials } from './workspaceWorkflowMaterials'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
@@ -769,7 +769,7 @@ export class ExecutionDesktopService {
     const studioProposal = current.element?.documentId.startsWith('studio:') && !input.documents.length && !input.fileContext
     if (studioProposal && (input.permission !== 'read-only' || input.orchestration || input.studioPlan))
       throw refused('请在画布中核对修改建议，运行流程需从工作流画布发起。')
-    const workflow = input.studioPlan ? freezeStudioPlan(input.studioPlan, input.text, input.mode) : undefined
+    const studio = input.studioPlan && freezeStudioSubmission(input.studioPlan, input.text, input.mode)
     const instruction = input.orchestration === 'workflow' ? parseExecutionCommand(input.text).instruction : input.text
     const attachments = [...input.attachments ?? []]
     // Main owns the permission level: read-only tasks receive no writable scope whatever the renderer sent.
@@ -963,7 +963,7 @@ export class ExecutionDesktopService {
         ...(pinned ? { capabilityProfile: 'general' as const } : {}),
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         ...(input.directOutput ? { directOutput: input.directOutput } : {}),
-        ...(workflow ? { workflow } : {}),
+        ...studio,
         nativeConcurrencyLimit, speechSelection,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
         ...(contentOutput ? { contentOutput: structuredClone(contentOutput) } : {}),
@@ -1146,7 +1146,7 @@ export class ExecutionDesktopService {
       await this.engine.settleDocumentBindings()
     }
     if (input.studioPlan) {
-      try { freezeStudioPlan(input.studioPlan, input.text, input.mode) }
+      try { freezeStudioSubmission(input.studioPlan, input.text, input.mode) }
       catch { throw refused('工作流画布与提交不一致，请检查节点和连线后从画布重新运行。') }
     }
     const existing = await this.submissions.read(input.submissionId)

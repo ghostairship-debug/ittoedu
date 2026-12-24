@@ -101,8 +101,9 @@ import type { WorkflowComposition } from '../../../shared/workbench/workflowComp
 import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
-import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, studioDeliveryReport, type Discovery } from './studioExecution'
+import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
 import { studioMaterialsSettled } from './materialHandoff'
+import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck } from '../../../core/tools/creationSceneLinks'
 import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTaskIdentity, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
@@ -123,7 +124,7 @@ import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
-import { inspectPage, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
+import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
@@ -149,6 +150,7 @@ interface EditProjectionPort {
 }
 export interface ExecutionEngineOptions {
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
+    & Partial<Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'list'>>
   workflowMaterials?: (context: { workspaceId: string; runId: string }) => WorkflowMaterialLookup
   prepareWorkflowMaterials?: (context: WorkspaceWorkflowContext) => Promise<WorkflowMaterialLookup>
   checkProgramLayout?: ProgramLayoutCheck
@@ -257,6 +259,7 @@ interface ActiveRun {
   ordinary: boolean
   pendingWorkflowDiscovery?: { request: WorkflowComposition; decision: Discovery }
   studioBindings?: ReadonlyMap<string, WorkflowMaterialInput[]>
+  fixedStudio?: boolean
   editingProgram?: boolean
   // Opaque native envelopes can be much larger than the tokens they represent.
   lastInput?: { estimated: number; reported: number }
@@ -2036,6 +2039,9 @@ export class ExecutionEngine {
               expectedDocument ??= existingDeliveryVersion(record, definition.id, sources)
               await checkCandidateDispatch(state, definition, call, () => this.settlementRecord(record))
               if (!mayRun()) return
+              if (definition.kind === 'worker' && definition.singlePass && active.studioBindings?.has(definition.id))
+                await this.event(record, 'studio:author:' + definition.id, 'run.state', { status: 'running',
+                  label: '正在生成' + (definition.label || definition.product?.file || '网页') })
               Object.assign(node, { status: 'running', runId: record.runId, startedAt: this.now(),
                 callId: `${record.runId}:workflow:${encodeURIComponent(definition.id)}:attempt:${node.attempt ?? 0}` })
               // Journal the exact identity before admitting a side effect to the existing gateway.
@@ -2606,6 +2612,9 @@ export class ExecutionEngine {
     options?.signal?.throwIfAborted()
     if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
     const frozen = structuredClone(input)
+    if (frozen.pendingStudioPlan && (frozen.workflow || frozen.orchestration !== 'workflow' || options?.delegatedBy
+      || frozen.permission === 'read-only'))
+      throw new Error('请从工作流画布提交已选方法和当前素材。')
     if (!options?.delegatedBy || continuation) delete frozen.initialToolProfile
     if (options?.frozenReview && (continuation || !options.delegatedBy || frozen.permission !== 'read-only'
       || frozen.documents.length || frozen.workflow || frozen.contentOutput || options.documentGrant || options.userInitiatedCandidate))
@@ -2676,12 +2685,14 @@ export class ExecutionEngine {
     // A connection without function calls can still discuss the supplied material.
     // Never route a writable turn by matching words or filenames in the message.
     const singlePass = options?.delegatedBy && !options.frozenReview && !continuation ? options.singlePass : undefined
+    const fixedStudio = !continuation?.sameTask && frozen.pendingStudioPlan?.nodes.every(node =>
+      node.kind === 'html' && !!node.materials && !node.needs.length)
     const textOnly = !!singlePass || frozen.selection.connection.capabilities.tools === 'unsupported'
       && desktop && !!frozen.inputContext && !frozen.directOutput && !frozen.studioProposal
       && !frozen.workflow && !frozen.orchestration && !frozen.skills?.length
     const workspaceInput = desktop && frozen.workspaceRoot && this.options.files && (ordinary || manuscript || submitted)
       ? previousPage ?? {} : undefined
-    if (!textOnly && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
+    if (!fixedStudio && !textOnly && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
     // Queue/adjust submissions may carry an older fact string. Always rebuild it from the run journal.
     if (continuation) {
       const previous = await this.read(continuation.runId)
@@ -2818,6 +2829,10 @@ export class ExecutionEngine {
       // alongside the selected fields. Preserve those grants and handle identities.
       const single = frozen.documents.length === 1 ? frozen.documents[0] : undefined
       const inheritedWorkflow = continuation?.sameTask ? verifiedLineage?.at(-1)?.workflow : undefined
+      if (frozen.pendingStudioPlan && continuation?.sameTask) {
+        if (!inheritedWorkflow) throw new Error('原工作流尚未绑定素材，请从画布重新提交。')
+        delete frozen.pendingStudioPlan
+      }
       const studioSource = { input: frozen, workflow: inheritedWorkflow }
       const ordinaryRequest = userSubmission && !inheritedWorkflow && !frozen.directOutput && !frozen.workflow
         && !frozen.orchestration && !frozen.studioProposal && !frozen.fileContext?.officeCard
@@ -2885,6 +2900,23 @@ export class ExecutionEngine {
       if (continuationReads.length) await this.options.gateway.authorizeContinuationReads(runId, continuationReads)
       // DocumentSession.drain above includes unsaved human edits. No disk snapshot or active-tab lookup is used.
       const references = [], permission = recordedPermissionMode(frozen.permission)
+      let studioBindings: ActiveRun['studioBindings']
+      if (frozen.pendingStudioPlan) {
+        const { workspaceId, workspaceRoot, fileContext, pendingStudioPlan } = frozen
+        const library = this.options.workflowLibrary
+        if (!workspaceId || !workspaceRoot || !library) throw new Error('请在原工作区重新选择工作流和素材。')
+        const items = (await (library.list?.(workspaceId) ?? library.enabled(workspaceId))).filter(item =>
+          pendingStudioPlan.nodes.some(node => node.materials && node.origin?.id === item.id && node.origin.revision === item.revision))
+        const lookup = this.options.prepareWorkflowMaterials
+          ? await this.options.prepareWorkflowMaterials({ workspaceId, workspaceRoot, fileContext, items, runId,
+            signal: preparationSignal, permission, boundPaths: fileReadPaths, readOnlyRoots,
+            assertActive: () => preparationSignal.throwIfAborted() })
+          : this.options.workflowMaterials?.({ workspaceId, runId })
+        const pinned = resolvePinnedStudioPlan(pendingStudioPlan, items, lookup)
+        frozen.workflow = validateWorkflowDefinition(pinned.definition)
+        studioBindings = pinned.bindings
+        delete frozen.pendingStudioPlan
+      }
       const outsideDocuments = new Set<string>(), documentNames = new Map<string, string>()
       const documentPaths: Record<string, string> = {}
       const documentBindings: Record<string, ExecutionDocumentBinding> = {}
@@ -3082,6 +3114,7 @@ export class ExecutionEngine {
       const modelAttachments = direct === 'html' ? attachments.filter(item => item.delivery !== 'source') : attachments
       if (direct === 'text' && typeof contentOutput?.text !== 'string') throw new Error('无法读取选中的文字，请重新选择。')
       const automatic: ModelChatMessage[] = textOnly ? [
+        ...(singlePass ? frozen.context ?? [] : []),
         ...(suppliedHistory ? priorMessages : history.map(item => item.message)),
         ...(pageAtSend ? [{ role: 'user' as const, content: manuscript!.material }]
           : references.length ? [{ role: 'user' as const, content: JSON.stringify(references) }] : []),
@@ -3392,7 +3425,7 @@ export class ExecutionEngine {
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
-        pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
+        studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu, pageAssetReceipts,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
@@ -6237,7 +6270,7 @@ export class ExecutionEngine {
         const frame = htmlActionModelMessage({ toolCallId: tool.providerCallId, detail,
           toolName: tool.call.name as Parameters<typeof htmlActionModelMessage>[0]['toolName'],
           target: observation.title, observation, bytes: image.bytes })
-        if (detail !== 'high') active.modelImages.markOverview(frame,
+        active.modelImages.markOverview(frame,
           observation.source === 'isolated-html-preview' ? observation.viewport ?? observation.observationScope?.viewport : undefined)
         ;(record.imageContextSources ??= {})[record.messages.length] = [source]
         record.messages.push(frame)
@@ -6487,7 +6520,7 @@ export class ExecutionEngine {
       settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
       return false
     }
-    if (!changed && page.identity && verdict.status === 'failed' && !page.repairing) {
+    if (!changed && page.identity && verdict.status === 'failed' && !page.repairing && mayRepeatPageCheck(inspection)) {
       settleInspection(inspection, draft, verdict.status)
       page.repairing = verdict.detail
       active.pageReview = page
@@ -6554,12 +6587,20 @@ export class ExecutionEngine {
     if (!active.ordinary && !(record.input.workflow && isStudioInstruction(record.input.originalInstruction ?? record.input.instruction))) return false
     const sources = await this.workflowSources(record)
     if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources), active.studioBindings)) return false
-    const report = studioDeliveryReport(record.workflow, sources)
+    const report = studioDeliveryReport(record.workflow, sources, active.fixedStudio)
     if (!report || executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
+    const checks = active.studioBindings?.size ? await reviewStudioPages({
+      record, sources, signal: active.controller.signal, bindings: active.studioBindings, store: active.pageDrafts,
+      started: file => this.event(record, 'studio:review:' + file, 'run.state', { status: 'running', label: '已保存，正在检查 ' + file }),
+      context: save => this.pageContext(active, save.requestId, save),
+      preview: (save, id, call) => this.executeHost(active, save.callId + ':' + id, save.requestId, call, 0),
+    }) : undefined
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    record.status = 'completed'
-    await this.event(record, record.runId + ':studio', 'text', { label: '工作流交付', text: report })
+    record.status = checks?.remaining.length ? 'partial' : 'completed'
+    if (checks?.remaining.length) record.remainingGoal = checks.remaining
+    await this.event(record, record.runId + ':studio', 'text', { label: '工作流交付',
+      text: checks?.details.length ? [report, ...checks.details].join('\n\n') : report })
     return true
   }
   private async handoffSavedProgram(active: ActiveRun): Promise<boolean> {
@@ -6654,6 +6695,14 @@ export class ExecutionEngine {
         await this.applySteering(active)
         if (active.stopped) return false
         if (record.workflow?.status === 'completed' && (await this.handoffStudio(active) || await this.handoffSavedProgram(active))) return false
+        if (active.fixedStudio && record.workflow && !record.steering?.length) {
+          const remaining = Object.values(record.workflow.nodes).flatMap(node => node.error ?? node.reason ?? [])
+          record.status = 'partial'
+          record.remainingGoal = remaining.length ? remaining : ['尚未核实全部材料和交付回执，请检查工作流中的未完成项。']
+          await this.event(record, 'studio-incomplete', 'run.state', { status: 'partial', label: '工作流未全部完成',
+            text: record.remainingGoal.join('\n') })
+          return false
+        }
         if (await this.finishProgramEdit(active)) return false
         if (record.workflow?.status === 'paused') {
           record.status = 'partial'

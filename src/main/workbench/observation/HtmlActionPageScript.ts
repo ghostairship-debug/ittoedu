@@ -13,6 +13,8 @@ export interface HtmlPageElement {
   tag: string
   role: string
   label: string
+  /** Exact name of the enclosing group, for otherwise identical controls. */
+  within?: string
   text: string
   /** Separate rendered runs when a single element surrounds another control. */
   textRuns?: string[]
@@ -228,10 +230,11 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
       ? element.value : ''
     return JSON.stringify([nodeId(element), element.localName, element.getAttribute('id'), element.getAttribute('name'),
-      element.getAttribute('role'), element.getAttribute('type'), label.slice(0, 180), value])
+      element.getAttribute('role'), element.getAttribute('type'), label.slice(0, 180), value, groupName(element)])
   }
   const stableIdentity = (element: Element): string => JSON.stringify([element.localName, element.id, element.getAttribute('name'),
-    element.getAttribute('role'), element.getAttribute('type'), element.getAttribute('aria-label'), element.getAttribute('title'), element.getAttribute('placeholder')])
+    element.getAttribute('role'), element.getAttribute('type'), element.getAttribute('aria-label'), element.getAttribute('title'), element.getAttribute('placeholder'),
+    groupName(element)])
   // Root overflow clips the viewport. In HTML, a visible root propagates the
   // body's overflow to that same viewport, even when absolute children leave
   // the body's own box empty. Ordinary overflow containers still clip normally.
@@ -288,6 +291,33 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       if (/(hidden|clip|scroll|auto)/.test(style.overflowY)) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom) }
     }
     return right > left && bottom > top ? { left, top, right, bottom } : null
+  }
+  const isEditingHost = (element: Element) => element instanceof HTMLElement && element.isContentEditable
+    && !(element.parentElement instanceof HTMLElement && element.parentElement.isContentEditable)
+  // Native rules delegate clicks through the document; their live target marker
+  // owns its visible text even inside a focusable playback viewport.
+  const isNativeClickTarget = (element: Element) => element.hasAttribute('data-guoling-node-click')
+  const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label'].includes(element.localName)
+    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element) || isNativeClickTarget(element)
+  // Use the markup's group, not a coincidentally close label or card index.
+  // Recompute at dispatch so a reused DOM button under a new heading is stale.
+  const groupSelector = 'article,section,fieldset,li,tr,dialog,[role="group"],[role="region"],[role="listitem"],[role="row"],[aria-labelledby],[aria-label]'
+  const groupNames = new Map<Element, string | undefined>()
+  function groupName(control: Element) {
+    if (!isControl(control)) return
+    const group = control.parentElement?.closest(groupSelector)
+    if (!group) return
+    if (groupNames.has(group)) return groupNames.get(group)
+    let name = explicitName(group)
+    if (!name) {
+      const headings = Array.from(group.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,th,[role="heading"]'))
+        .filter(h => h.parentElement?.closest(groupSelector) === group && !h.closest('[hidden],[aria-hidden="true" i]')
+          && observationRect(h.getBoundingClientRect(), h))
+      if (headings.length === 1) name = referencedName(headings[0]!)
+    }
+    const result = name && name.length <= 300 ? normalizedText(name) : undefined
+    groupNames.set(group, result)
+    return result
   }
   if (input.type !== 'observe') {
     const element = resolve(input.path)
@@ -363,13 +393,6 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     candidates.push(element)
     if (element.shadowRoot) roots.push(element.shadowRoot)
   }
-  const isEditingHost = (element: Element) => element instanceof HTMLElement && element.isContentEditable
-    && !(element.parentElement instanceof HTMLElement && element.parentElement.isContentEditable)
-  // Native rules delegate clicks through the document; their live target marker
-  // owns its visible text even inside a focusable playback viewport.
-  const isNativeClickTarget = (element: Element) => element.hasAttribute('data-guoling-node-click')
-  const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label'].includes(element.localName)
-    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element) || isNativeClickTarget(element)
   const actionRole = /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|menuitemradio|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|treeitem)$/
   // Focusable wrappers and live status regions also own text but are not actions.
   const interactiveControl = (element: Element, role: string) =>
@@ -382,16 +405,16 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   // This is intentionally separate from action preparation and its fingerprint.
   // Chromium can return nonempty boxes for a collapsed details body. Its
   // ::details-content hides direct text and all children except the first summary.
-  const hiddenDetailsContent = (node: Node) => {
+  function hiddenDetailsContent(node: Node) {
     const owner = node.parentElement
     return owner?.localName === 'details' && !owner.hasAttribute('open')
       && owner.querySelector(':scope > summary') !== node
       && getComputedStyle(owner, '::details-content').contentVisibility === 'hidden'
   }
-  const observationRect = (rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>, element: Element) => {
+  function observationRect(rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>, element: Element) {
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top)
     let right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom)
-    if (input.clip) {
+    if (input.type === 'observe' && input.clip) {
       left = Math.max(left, input.clip.x); top = Math.max(top, input.clip.y)
       right = Math.min(right, input.clip.x + input.clip.width); bottom = Math.min(bottom, input.clip.y + input.clip.height)
     }
@@ -574,7 +597,9 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
         visibleFraction: Math.round(100 * visibleFraction) / 100, ...(scrollableClip(element, box, rect) && { scrollable: true }) })
     }
     matchedElements += 1
+    const within = interactive ? groupName(element) : undefined
     elements.push({ path: pathOf(element), nodeId: nodeId(element), fingerprint: fingerprint(element, name), tag, role, label,
+      ...(within && { within }),
       text, ...(textRuns && { textRuns }), interactive, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),
       rect: { x: rect.left, y: rect.top, width, height } })

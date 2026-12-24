@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { executeViewCheck, type ViewCheckInput } from '../../src/core/tools/ViewActionTools'
 import { pageCheckFacts, pageDraftPreview } from '../../src/main/workbench/execution/htmlCreation'
-import { pageVerdict } from '../../src/main/workbench/execution/pageDelivery'
+import { mayRepeatPageCheck, pageVerdict } from '../../src/main/workbench/execution/pageDelivery'
 import { slicePageFault } from '../../src/main/workbench/execution/pageFaultSlicer'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
@@ -90,6 +90,35 @@ it('does not guess between equivalent buttons, retaining candidates in the model
   expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', fault: 'not_dispatched' })
 })
 
+it('keeps successful loading separate from a missed target and an unverified transition', async () => {
+  expect(pageVerdict(inspect())).toMatchObject({ status: 'passed', interaction: 'not_requested' })
+  expect(pageVerdict({ ...inspect(), delivery: { status: 'unverified', visibleImages: 0, issues: [] } }))
+    .toMatchObject({ status: 'passed', interaction: 'not_requested', detail: expect.stringContaining('独立文件的渲染结果尚未核实') })
+  const absent = action([], [])
+  expect(pageVerdict(inspect(await absent.result))).toMatchObject({ status: 'partial', interaction: 'not_dispatched' })
+  expect(absent.act).not.toHaveBeenCalled()
+  const result = action([item('a')], [item('t', 'output', '未通过')], { text: '通过' })
+  const inspection = inspect(await result.result)
+  expect(pageVerdict(inspection)).toMatchObject({
+    status: 'partial', interaction: 'expectation_mismatch', fault: 'dispatched_unverified' })
+  expect(mayRepeatPageCheck(inspection)).toBe(false)
+  // A separate rendering fault cannot authorize another click.
+  const broken = { ...inspection, observations: [frame({ errors: [{ level: 'error', message: '脚本错误' }] })] }
+  expect(pageVerdict(broken)).toMatchObject({ status: 'failed', interaction: 'expectation_mismatch', fault: 'confirmed_defect' })
+  expect(mayRepeatPageCheck(broken)).toBe(false)
+  expect(result.act).toHaveBeenCalledOnce()
+})
+
+it('does not repeat an earlier unverified click when a later target is absent', async () => {
+  const act = vi.fn(async () => frame({ actionReceipt: receipt, elements: [] }))
+  const checked = await executeViewCheck({ steps: [
+    { action: 'click', target: { label: '红布' } }, { action: 'click', target: { label: '下一步' } },
+  ] }, async () => frame({ elements: [item('a')] }), act, () => null)
+  expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', interaction: 'not_dispatched' })
+  expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
+  expect(act).toHaveBeenCalledOnce()
+})
+
 it('distinguishes a confirmed obstruction from missing and unknown actions', async () => {
   for (const [why, fault] of [['covered-element', 'confirmed_defect'], ['stale-element', 'not_dispatched'], ['timeout', 'dispatched_unverified']]) {
     const checked = await executeViewCheck({ steps: [{ action: 'click', target: { label: '红布' } }] },
@@ -97,7 +126,8 @@ it('distinguishes a confirmed obstruction from missing and unknown actions', asy
         data: { actionReceipt: { ...receipt, application: why === 'timeout' ? 'unknown' : 'not_applied',
           observation: 'not_requested', reason: why, trustedInputDispatched: why === 'timeout' } } }), () => null)
     expect(checked).toMatchObject({ data: { check: { fault } } })
-    expect(pageVerdict(inspect(checked))).toMatchObject({ status: why === 'covered-element' ? 'failed' : 'partial', fault })
+    expect(pageVerdict(inspect(checked))).toMatchObject({ status: why === 'covered-element' ? 'failed' : 'partial', fault, interaction: fault })
+    expect(mayRepeatPageCheck(inspect(checked))).toBe(why !== 'timeout')
   }
 })
 
@@ -112,7 +142,7 @@ it.each([['未通过', '通过', 'status'], ['00:02', '00:02', 'timer'], ['00:02
 it('requires the passenger observation even when the same final score is visible', async () => {
   const score = item('score', 'output', '3/3')
   const { result } = action([item('a')], [score, item('passenger', 'span', '载客航行')], { text: '载客航行' })
-  expect(pageVerdict(inspect(await result)).status).toBe('passed')
+  expect(pageVerdict(inspect(await result))).toMatchObject({ status: 'passed', interaction: 'passed' })
 })
 
 it('does not turn stale evidence or an absent checker target into a repair', async () => {

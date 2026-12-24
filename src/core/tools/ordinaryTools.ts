@@ -18,15 +18,16 @@ const read = { ...location, ...origin, ...page, view: choice('author', 'raw'), v
 const edit = { oldText: text, newText: text, range: fields({ from: number, to: number }, 'from', 'to') }
 const dimensions = { width: number, height: number }
 const preview = { ...location, viewport: fields(dimensions, 'width', 'height'), purpose: choice('required', 'diagnostic') }
-const job = { job: text, cancel: bool }
+const job = { job: text, cancel: { type: 'boolean', const: true } }
+export const jobUsage = '查进度用 file.read({source:"jobs",job})。仅取消时单独传 job 和 cancel=true。'
 export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
 export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
 const definitions = [
-  { name: 'file.list', description: '列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。', inputSchema:
+  { name: 'file.list', description: '列工作区文件，可传 path、query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿含未存修改。detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。project 用相对路径或 section 查结构。full、refresh 仅用于 source=project 按 path 读工程文件。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: '读当前稿含未存修改。工作区文本和 Office 直接传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
@@ -43,15 +44,15 @@ const definitions = [
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
       options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
-  { name: 'view.observe', description: '观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。', inputSchema:
+  { name: 'view.observe', description: '看布局用默认或 low，detail=state 查状态不截图，errors 读网页错误。high 取全部元素，截图可能较大。', inputSchema:
     fields({ ...preview, ...page, query: text, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
-  { name: 'view.check', description: `预览点击、输入，每次 1 至 ${MAX_VIEW_CHECK_STEPS} 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。expect.text 只匹配完整文字。`, inputSchema:
+  { name: 'view.check', description: `预览点击、输入，每次 1 至 ${MAX_VIEW_CHECK_STEPS} 步。只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 匹配完整文字。`, inputSchema:
     fields({ ...preview, detail: choice('state'), steps: viewCheckSteps }, 'steps') },
-  { name: 'compute.run', description: '在受管环境运行 Python 代码或脚本。sources 填工作区文件路径，不接受 target 句柄。工程内文件路径填 projectSources。用 job 和 cancel 停止原作业。', inputSchema:
+  { name: 'compute.run', description: '运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。' + jobUsage, inputSchema:
     fields({ ...job, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,
       inputArgs: bool, outputNames: strings }) },
-  { name: 'local.run', description: '调用本机程序，参数逐项提供，需独立命令授权。可取消原作业。', inputSchema:
+  { name: 'local.run', description: '调用本机程序，参数逐项提供，需独立命令授权。' + jobUsage, inputSchema:
     fields({ ...job, command: text, args: strings, cwd: text, stdin: text, sources: strings, sourceVersion: choice('current', 'disk'), outputs: strings, timeoutMs: number }) },
   { name: 'ask_user', description: '需要用户作决定时提问，开放回答传空选项。', inputSchema:
     fields({ question: text, options: array(fields({ label: text, description: text, value: choice('automatic', 'stepwise') }, 'label')),

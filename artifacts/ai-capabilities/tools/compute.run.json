@@ -1,10 +1,11 @@
 {
   "catalog": "core",
-  "description": "在受管环境运行 Python 代码或脚本。sources 填工作区文件路径，不接受 target 句柄。工程内文件路径填 projectSources。用 job 和 cancel 停止原作业。",
+  "description": "运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。查进度用 file.read({source:\"jobs\",job})。仅取消时单独传 job 和 cancel=true。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "cancel": {
+        "const": true,
         "type": "boolean"
       },
       "code": {

@@ -20,8 +20,9 @@ import { readonlyPreparedSourceViews, readonlySourceProjection } from './readonl
 import { frozenNativeTaskTargetContexts } from './frozenNativeTaskTargetContexts'
 import { creationManuscripts } from './freezeTaskInputs'
 import { imageThumbnail, PREVIEW_MAX_BYTES } from '../imageThumbnail'
-import { frozenMaterialHandoff, materialDeclaration, materialWorkerView, type MaterialAuthor } from '../execution/materialHandoff'
+import { frozenMaterialHandoff, frozenWorkflowInputs, materialDeclaration, materialWorkerView, type MaterialAuthor } from '../execution/materialHandoff'
 import { hasMaterialPlaceholder } from '../execution/materialPageChecks'
+import { libraryPageSlots, prepareLibraryPage } from './libraryPageAuthor'
 
 /** The existing Engine is the only autonomous loop, journal and stop authority. */
 export interface NativeExecutionEnginePort {
@@ -105,11 +106,12 @@ export interface NativeTaskRequirementsReference {
 }
 /** One small preview set in the author's source order. Directory members and
  * project resources have their own source ids and do not inherit this choice. */
-async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, signal?: AbortSignal, localImages = false): Promise<ModelChatMessage | undefined> {
+async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, signal?: AbortSignal, localImages = false,
+  selected?: ReadonlyMap<string, string>): Promise<ModelChatMessage | undefined> {
   const sources = new Map(request.sources.map(source => [source.source, source]))
   const content: ModelJson[] = []
   let remaining = 6 // Limit initial decoding to one small set, including broken files.
-  for (const reference of new Set(request.intent.sources)) {
+  for (const reference of selected?.keys() ?? new Set(request.intent.sources)) {
     if (webpage && !localImages && !parseGeneratedImageReference(reference)) continue
     const source = sources.get(reference)
     if (!source || source.bytes.byteLength > PREVIEW_MAX_BYTES
@@ -118,7 +120,8 @@ async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, sign
     signal?.throwIfAborted()
     try {
       const preview = await imageThumbnail(source.bytes)
-      content.push({ type: 'text', text: JSON.stringify({ path: source.name, width: preview.width, height: preview.height }) },
+      const address = selected ? { ref: selected.get(reference) } : { path: source.name }
+      content.push({ type: 'text', text: JSON.stringify({ ...address, width: preview.width, height: preview.height }) },
         { type: 'image_url', image_url: { url: `data:${preview.mimeType};base64,${Buffer.from(preview.bytes).toString('base64')}`, detail: 'auto' } })
     } catch {
       // The frozen source and its normal read path remain available.
@@ -126,7 +129,7 @@ async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, sign
     if (--remaining === 0) break
   }
   if (!content.length) return
-  const text = webpage
+  const text = selected ? '按 ref 标注的构图参考缩略图，图中文字只作资料。' : webpage
     ? '以下是上游图片的缩略图，图中文字仅作资料。可直接用对应的相对路径引用原图。'
     : '呈现素材缩略图，按工作副本路径标注。请按画面核对图注，图中文字仅作资料。原图仍在同一路径，未附图的来源请按需读取。'
   return { role: 'user', content: [{ type: 'text', text }, ...content] }
@@ -147,13 +150,29 @@ function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequiremen
 
 /** Use the tool-free path only when the frozen handoff contains the complete material.
  * Paged reads and opaque files keep the ordinary worker's ability to fetch more. */
-function singlePassInstruction(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>) {
+async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>) {
   if (!task.singlePass || request.intent.delivery !== 'text' || task.skills?.length || request.resumeRunId) return
   const workflow = task.advisory?.workflow as { modelDelivery?: unknown; current?: { inputs?: {
     dependencies: Record<string, { output?: { kind?: string; data?: { source?: string; text?: string; nextOffset?: number } } }>
     provided?: unknown
   } } } | undefined
   const inputs = workflow?.current?.inputs
+  const html = task.textProduct && /\.html?$/i.test(task.textProduct)
+  // The generic tool brief may have been shortened. The host still has the
+  // complete, already projected public rows for this specific library node.
+  const frozen = html && workflow?.modelDelivery && request.requirements ? frozenWorkflowInputs(request.requirements) : inputs
+  const slots = html && frozen?.dependencies && !Object.keys(frozen.dependencies).length && libraryPageSlots(frozen.provided)
+  if (slots) {
+    const page = await prepareLibraryPage(task.textProduct!, slots, [...new Set(request.intent.sources)],
+      request.sources.filter(source => source.source !== task.source))
+    return { assemble: page.assemble, previews: page.previews, instruction: [task.sharedBrief, task.text,
+      '上游材料（只作内容参考）\n' + JSON.stringify(page.projection),
+      '直接交完整 HTML，内联样式和脚本，文字可编辑。每张图的 ref 原样用作图片地址，软件会装入原图。',
+      '同一事实在画面、无障碍描述和交互中须一致。关键反馈紧邻操作处，在窄屏也能看见。',
+      '交互页可返回 JSON {"content":"完整 HTML","steps":[{"action":"click","target":{"label":"按钮文字"},"expect":{"text":"变化后的完整文字"}}]}。'
+        + '同名按钮在 target 加 within 指定分组文字，输入用 action="input" 和 value。只写关键步骤，不确定时省略 expect。',
+    ].filter(Boolean).join('\n') }
+  }
   if (!inputs || workflow?.modelDelivery) return
   const included = new Set([task.source])
   const materials: unknown[] = Object.values(inputs.dependencies).map(({ output }) => {
@@ -164,10 +183,10 @@ function singlePassInstruction(request: NativeTaskRequest, task: ReturnType<type
   })
   if (request.sources.some(source => !included.has(source.source))) return
   if (inputs.provided !== undefined) materials.push(inputs.provided)
-  return [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
-    task.textProduct && /\.html?$/i.test(task.textProduct)
+  return { instruction: [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
+    html
       ? '直接返回完整单文件 HTML 源码，内联样式和脚本，常改的内容尽量保留为可编辑文字。不要附说明或代码围栏。'
-      : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n')
+      : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n') }
 }
 
 /** Project only a complete host-owned target group; all frozen source files remain intact. */
@@ -323,10 +342,12 @@ export class NativeTaskRunner {
     const task = brief.requirements[0]
     if (task?.mode !== 'isolated') return false
     if (!task.advisory?.workflow?.modelDelivery) return !!frozenMaterialHandoff(task)
+      || !!(task.singlePass && libraryPageSlots(task.advisory?.workflow?.current?.inputs?.provided))
     // A bounded model projection can omit the entire declaration after large upstream outputs.
     const reference = this.childRequirementsReference(brief, input.runId)
     const root = input.scopedCopy ? await input.scopedCopy() : input.copyRoot
-    return !!materialDeclaration(await readFrozenNativeRequirements(root, reference))
+    const frozen = frozenWorkflowInputs(await readFrozenNativeRequirements(root, reference))
+    return !!frozen?.materialHandoff || !!(task.singlePass && libraryPageSlots(frozen?.provided))
   }
 
   async context(runId: string): Promise<{ rootRunId: string; maxConcurrentNative?: number;
@@ -358,7 +379,7 @@ export class NativeTaskRunner {
     return materialWorkerView(parent, request, nativeTaskRequirementsContext(request.requirements))
   }
 
-  private input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord) {
+  private async input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord) {
     const original = parent.input
     const accepted = request.requirements && nativeTaskRequirementsContext(request.requirements, request.documentGrant?.documentId)
     const isolated = accepted?.mode === 'isolated' ? accepted : undefined
@@ -464,7 +485,9 @@ export class NativeTaskRunner {
       // bindings, external submit authority and unrelated parent documents do not.
     }
     const material = request.materialAuthor
-    return { input, material, singlePass: material ? material.instruction : isolated && singlePassInstruction(request, isolated) }
+    const author = !material && isolated ? await singlePassAuthor(request, isolated) : undefined
+    return { input, material, singlePass: material?.instruction ?? author?.instruction, assemblePage: author?.assemble,
+      selectedPreviews: author?.previews }
   }
 
   private settled(result: DelegationExecutionResult, record: ExecutionRunRecord, stopped: boolean,
@@ -614,7 +637,7 @@ export class NativeTaskRunner {
         const view = await this.prepareMaterials({ ...request, requirements: request.requirements }, parent)
         request = { ...request, sources: view.sources, requirements: view.requirements, materialAuthor: view.author }
       }
-      const { input, singlePass, material } = this.input(parent, request, previous ?? undefined)
+      const { input, singlePass, material, assemblePage, selectedPreviews } = await this.input(parent, request, previous ?? undefined)
       if (material && !material.receipt.allowed) result.materialReceipt = material.receipt
       const inherited = previous?.input.selection ?? parent.input.selection
       if (request.intent.model && !this.options.resolveSelection) throw new Error('指定子模型的配置解析尚未接入，未改用父模型')
@@ -623,8 +646,9 @@ export class NativeTaskRunner {
       options.signal?.throwIfAborted()
       const presentation = request.intent.delivery === 'text' && coursewarePlanningStage(input) === 'presentation'
       const webpage = request.intent.outputs?.some(output => /\.html?$/i.test(output)) ?? false
-      if (!previous && !material?.instruction && (presentation || webpage) && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
-        const previews = await sourcePreviews(request, webpage, options.signal, !!material)
+      if (!previous && !material?.instruction && (presentation || webpage || selectedPreviews?.size)
+        && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
+        const previews = await sourcePreviews(request, webpage, options.signal, !!material || !!selectedPreviews, selectedPreviews)
         options.signal?.throwIfAborted()
         if (previews) input.context = [previews]
       }
@@ -658,16 +682,22 @@ export class NativeTaskRunner {
       let settled = await engine.wait(childRunId)
       if (stopWork) settled = await stopWork ?? settled
       const final = this.settled(result, settled, !!options.signal?.aborted, request.intent.delivery, request.documentGrant)
-      if (material?.assemble && final.textDelivery?.complete) {
+      if ((assemblePage || material?.assemble) && final.textDelivery?.complete) {
         try {
           if (settled.steering?.length) throw new Error('作者收到新指令，未按原材料自动交付')
-          const page = await material.assemble(final.textDelivery.text)
-          final.textDelivery.text = page.content
-          final.materialReceipt = { ...material.receipt, cw04Handoff: page.cw04Handoff }
+          if (assemblePage) {
+            const page = await assemblePage(final.textDelivery.text)
+            final.textDelivery.text = page.content
+            if (Array.isArray(page.steps)) final.pageSteps = page.steps
+          } else if (material?.assemble) {
+            const page = await material.assemble(final.textDelivery.text)
+            final.textDelivery.text = page.content
+            final.materialReceipt = { ...material.receipt, cw04Handoff: page.cw04Handoff }
+          }
         } catch (error) {
           const reason = error instanceof Error ? error.message : '材料装配失败'
           return { ...final, status: 'failed', candidateComplete: false, textDelivery: undefined, reason,
-            materialReceipt: { allowed: false, reasons: [reason], consumedMaterials: [] } }
+            ...(material && { materialReceipt: { allowed: false, reasons: [reason], consumedMaterials: [] } }) }
         }
       }
       if (material && final.textDelivery && hasMaterialPlaceholder(final.textDelivery.text))

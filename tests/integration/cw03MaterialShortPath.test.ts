@@ -697,7 +697,7 @@ it('keeps the raw brief away from an unbound single-pass sibling without droppin
     if (node.kind !== 'worker') throw new Error('expected worker')
     const parent = { runId: 'parent', workflow, input: { instruction: studioInstruction(plan), selection, documents: [] } } as unknown as ExecutionRunRecord
     const requirements = createNativeTaskRequirementsSource(parent, isolatedWorkflowHandoff(parent, node, new Map()))
-    const { input, singlePass } = (runner as any).input(parent, { runId: 'parent', jobId: 'writer', taskId: 'intro',
+    const { input, singlePass } = await (runner as any).input(parent, { runId: 'parent', jobId: 'writer', taskId: 'intro',
       requirements, sources: [requirements], intent: { delivery: 'text', goal: node.task } })
     expect(singlePass).toContain('写简介')
     expect(singlePass).toContain('使用短句')

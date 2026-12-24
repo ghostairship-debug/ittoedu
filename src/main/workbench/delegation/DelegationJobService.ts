@@ -64,6 +64,7 @@ export interface DelegationJobArtifact {
 }
 export interface DelegationJobSnapshot {
   materialReceipt?: DelegationExecutionResult['materialReceipt']
+  pageSteps?: DelegationExecutionResult['pageSteps']
   /** Explicit workflow inputs as frozen for this worker, without the source bytes. */
   inputs?: readonly Pick<PreparedTaskSource, 'source' | 'version'>[]
   /** Host operation that admitted this job. User-initiated resumes use resumedFrom. */
@@ -1488,6 +1489,7 @@ export class DelegationJobService {
     job.actualModel = result.actualModel; job.connectionId = result.connectionId; job.usage = result.usage
     job.requestId = result.requestId; job.candidateComplete = result.candidateComplete
     if (result.materialReceipt) job.materialReceipt = structuredClone(result.materialReceipt)
+    if (result.pageSteps?.length) job.pageSteps = structuredClone(result.pageSteps)
     if (result.childRunId !== undefined) job.childRunId = result.childRunId
     job.exitCode = result.exitCode
     if (job.nativeIntent?.delivery === 'text' || job.acpIntent?.delivery === 'text') {

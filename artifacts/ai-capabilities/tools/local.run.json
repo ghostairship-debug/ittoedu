@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "调用本机程序，参数逐项提供，需独立命令授权。可取消原作业。",
+  "description": "调用本机程序，参数逐项提供，需独立命令授权。查进度用 file.read({source:\"jobs\",job})。仅取消时单独传 job 和 cancel=true。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -11,6 +11,7 @@
         "type": "array"
       },
       "cancel": {
+        "const": true,
         "type": "boolean"
       },
       "command": {

@@ -3,11 +3,12 @@ import { z } from 'zod'
 import { plannedWorkflowProduct } from '../../../core/tools/WorkflowIntent'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import { compileStudioPlan } from '../../../shared/workbench/studioPlan'
+import { compileStudioPlan, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { composeWorkflows, workflowCompositionSchema, type CompositionResult, type WorkflowComposition,
   type WorkflowRecheck } from '../../../shared/workbench/workflowComposition'
-import type { WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
+import { bindWorkflowMaterials, type WorkflowMaterialInput, type WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
+import type { WorkflowLibraryItem } from '../../../shared/workbench/workflowLibrary'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { workflowOutputValue } from './workflowExecution'
 
@@ -95,9 +96,27 @@ export async function resolveLibraryWorkflow(library: Pick<WorkflowLibraryStore,
   return { ...result, definition: compileStudioPlan(result.plan, result.bindings) }
 }
 
+/** The user already chose the exact library nodes. Keep their canvas IDs,
+ * edits and delivery selection instead of rediscovering methods from text. */
+export function resolvePinnedStudioPlan(plan: StudioPlan, items: WorkflowLibraryItem[], lookup?: WorkflowMaterialLookup) {
+  const bindings = new Map<string, WorkflowMaterialInput[]>()
+  const shared = new Map<string, NonNullable<ReturnType<WorkflowMaterialLookup>>>()
+  const contents = new Map<string, string>()
+  for (const node of plan.nodes) {
+    if (!node.materials) continue
+    const { origin } = node
+    const source = origin && items.find(item => item.id === origin.id && item.revision === origin.revision)
+      ?.plan.nodes.find(candidate => candidate.id === origin.node)
+    if (source?.kind !== node.kind || !isDeepStrictEqual(source.materials, node.materials))
+      throw new Error('「' + node.label + '」的流程版本或素材要求已改变，请从流程库重新选择。')
+    bindings.set(node.id, bindWorkflowMaterials(node, lookup, shared, contents, []))
+  }
+  return { bindings, definition: compileStudioPlan(plan, bindings) }
+}
+
 /** No model round solely to recite a sealed result. An unfinished terminal
  * report or an open-ended research task still needs the original assistant. */
-export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
+export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<string, ExecutionRunRecord>, explicitSelection = false) {
   const { definition } = state
   const consumed = new Set(definition.nodes.flatMap(node => node.needs ?? []))
   const lines: string[] = []
@@ -106,10 +125,15 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
     const file = plannedWorkflowProduct(definition, node)?.file
     if (!file && consumed.has(node.id)) continue
     const result = workflowOutputValue(state, node.id, sources) as {
-      kind?: string; data?: { status?: string; text?: string; nextOffset?: number; truncated?: boolean }
+      kind?: string; data?: { status?: string; text?: string; nextOffset?: number; truncated?: boolean
+        snapshot?: { candidateComplete?: boolean; artifacts?: { name: string }[] } }
     } | undefined
     if (result?.kind !== 'read') return
     if (file && result.data?.status === 'written') lines.push('已保存 ' + file)
+    else if (explicitSelection && node.kind === 'worker' && node.singlePass && node.product
+      && result.data?.status === 'ready' && result.data.snapshot?.candidateComplete === true
+      && result.data.snapshot.artifacts?.some(a => a.name === node.product!.file))
+      lines.push('已生成候选 ' + (node.label || node.product.file) + '，未保存到工作区。')
     else if (node.kind === 'worker' && !node.product && result.data?.text?.trim()
       && result.data.nextOffset === undefined && !result.data.truncated) lines.push(result.data.text)
     else return

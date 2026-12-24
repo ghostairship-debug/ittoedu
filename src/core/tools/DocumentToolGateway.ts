@@ -1289,6 +1289,24 @@ export class DocumentToolGateway implements ToolGateway {
       throw new ToolError('observation-stale', '当前预览不是本检查范围的原候选；请重新观察明确范围，旧句柄不能跨候选使用')
   }
 
+  /** Check a redundant path without opening, refreshing or retargeting the active preview. */
+  private async currentHtmlObservationPath(runId: string, path: string): Promise<boolean> {
+    const run = this.run(runId)
+    if (!run.currentHtmlDocumentId || run.currentObservationCarrier !== 'html' || run.grant.frozenReview) return false
+    const session = this.registry.get(run.currentHtmlDocumentId)
+    const binding = session.readIdentity().binding
+    if (binding.kind !== 'file') return false
+    const resolved = path === binding.path ? path
+      : await this.options.resolveFilePath?.(path, run.grant.fileAccess, runId).catch(() => undefined)
+    if (!resolved || run.currentObservationCarrier !== 'html' || run.currentHtmlDocumentId !== session.documentId
+      || this.registry.findOpenFile(resolved) !== session) return false
+    // A project page takes precedence over an equally named workspace file in view.observe.
+    return !run.grant.documents.some(({ documentId, glxSelection }) => {
+      const owner = this.registry.get(documentId)
+      return owner.glx && glxObservationTarget(owner.read(), { path, pageId: glxSelection?.pageId })
+    })
+  }
+
   private async invokeViewAction(runId: string, operationId: string, name: ViewActionToolName, input: unknown,
     authorityOperationId = operationId): Promise<ToolResult> {
     const run = this.run(runId)
@@ -2656,7 +2674,8 @@ export class DocumentToolGateway implements ToolGateway {
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
         handle => this.hostTools.viewActionElements(runId, handle),
-        (before, after) => this.hostTools.sameViewControl(runId, before, after)))
+        (before, after) => this.hostTools.sameViewControl(runId, before, after),
+        path => this.currentHtmlObservationPath(runId, path)))
     }
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)

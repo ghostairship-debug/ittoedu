@@ -275,7 +275,7 @@ export type ObservationResult = {
   originalImage?: ObservationImageResource
   /** Only a persistent interactive observation supplies handles. */
   generation?: number
-  elements?: readonly { handle: string; tag: string; role: string; label: string; text: string; textRuns?: string[]; editable: boolean; interactive?: boolean; value?: string;
+  elements?: readonly { handle: string; tag: string; role: string; label: string; within?: string; text: string; textRuns?: string[]; editable: boolean; interactive?: boolean; value?: string;
     rect: { x: number; y: number; width: number; height: number } }[]
   reason?: string
 }

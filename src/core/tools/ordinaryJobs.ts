@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { DelegationReadInput, HostJobRef, HostToolCoordinator } from './HostToolServices'
 import { computeArtifactSource, delegationArtifactSource, hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifactTools'
+import { jobUsage } from './ordinaryTools'
 
 const id = z.string().min(1)
 const strings = z.array(id).optional()
@@ -17,6 +18,12 @@ export const localRunSchema = z.strictObject({
   timeoutMs: z.number().int().positive().optional(),
 })
 export const jobCancelSchema = z.strictObject({ job: id, cancel: z.literal(true) })
+export function parseJobCancellation(input: unknown) {
+  if (!input || typeof input !== 'object' || !('job' in input || 'cancel' in input)) return
+  const result = jobCancelSchema.safeParse(input)
+  if (!result.success) throw new Error('作业参数不匹配，启动时请省略 job 和 cancel。' + jobUsage)
+  return result.data
+}
 const jobs = z.strictObject({ source: z.literal('jobs'), query: z.string().optional(), offset, limit })
 const jobRead = z.strictObject({ source: z.literal('jobs'), job: id, after: offset, limit,
   waitMs: z.number().int().min(0).max(30_000).optional(), detail: z.literal('diagnostic').optional() })
@@ -83,8 +90,9 @@ export async function ordinaryJobCall(host: HostToolCoordinator, runId: string, 
     return host.jobStatus(runId, { ...ref, detail })
   }
   if (name !== 'compute.run' && name !== 'local.run') throw new Error('不支持的作业操作')
-  if (input && typeof input === 'object' && ('job' in input || 'cancel' in input)) {
-    const ref = jobRef(jobCancelSchema.parse(input).job)
+  const cancellation = parseJobCancellation(input)
+  if (cancellation) {
+    const ref = jobRef(cancellation.job)
     if (ref.kind !== (name === 'compute.run' ? 'compute' : 'delegation')) throw new Error('作业与执行环境不匹配')
     if (name === 'local.run') {
       const current = await host.jobStatus(runId, ref)

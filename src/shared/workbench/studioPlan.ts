@@ -47,9 +47,9 @@ export const studioLabels: Record<StudioKind, string> = {
 export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
 export const isStudioFile = (kind: StudioKind) => studioFileKinds.some(fileKind => kind === fileKind)
 
-/** File and image inputs need the worker's tools to read the actual upstream artifact. */
+/** Bound slots are provided by the host. Unresolved upstream files still need a reader. */
 export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
-  if (node.materials) return false
+  if (node.materials) return node.kind === 'html' && !node.needs.length
   if (node.materialHandoff) return node.kind === 'html' && node.materialHandoff.allowed && !node.needs.length
   return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
     && !nodes.some(n => node.needs.includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
@@ -115,8 +115,7 @@ export function studioTask(node: StudioNode, index: number) {
   return { task: url.href, label }
 }
 
-/** Only a reviewed delivery can publish a file. Its name carries no grant. */
-export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<string, WorkflowMaterialInput[]>): WorkflowDefinition {
+function prepareStudioPlan(value: StudioPlan) {
   const plan = studioPlanSchema.parse(value)
   studioLevels(plan.nodes)
   if (!plan.name.trim()) throw new Error('请为流程命名')
@@ -126,6 +125,22 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
   const destinations = plan.nodes.map((node, index) => delivery?.nodes.includes(node.id)
     ? studioDeliveryName(node, index, delivery.key) : undefined)
   if (!distinctStudioTargets(destinations)) throw new Error('交付文件名重复，请为各件成果指定不同的文件名。')
+  return { plan, delivery, destinations }
+}
+
+/** Keep paths out of the author's context. Two slots can share one frozen image. */
+export function studioMaterialViews(bound: WorkflowMaterialInput[], singlePass?: boolean) {
+  const images = new Map<string, number>()
+  return bound.map(({ source, workbook, ...view }) => {
+    if (!singlePass || !source) return view
+    if (!images.has(source)) images.set(source, images.size)
+    return { ...view, imageIndex: images.get(source)! }
+  })
+}
+
+/** Only a reviewed delivery can publish a file. Its name carries no grant. */
+export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<string, WorkflowMaterialInput[]>): WorkflowDefinition {
+  const { plan, delivery, destinations } = prepareStudioPlan(value)
   const saves: WorkflowNode[] = []
   // Only workers bound to the workbook can project the shared brief against its private cells.
   const materialPlan = plan.nodes.some(node => node.materialHandoff)
@@ -163,7 +178,7 @@ export function compileStudioPlan(value: StudioPlan, bindings?: ReadonlyMap<stri
     // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
     return { ...common, kind: 'worker', task: !delivery && !singlePass && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(shared ? { shared } : {}),
-      ...(bound && { inputs: { materials: bound.map(({ source, workbook, ...view }) => view) } }),
+      ...(bound && { inputs: { materials: studioMaterialViews(bound, singlePass) } }),
       ...(materials ? { materialHandoff: materials } : {}),
       ...(singlePass ? { singlePass: true } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
@@ -217,4 +232,19 @@ export function freezeStudioPlan(plan: StudioPlan, text: string, mode?: string):
 /** The host requires write authority for image tools and all delegated workers. */
 export function studioRequiresWrite(plan: StudioPlan): boolean {
   return plan.nodes.some(node => !isStudioSource(node.kind))
+}
+
+/** A reviewed canvas freezes requests, never a guessed path, value or grant.
+ * Keep previously compilable boards paired with their original graph. */
+export function freezeStudioSubmission(plan: StudioPlan, text: string, mode?: string) {
+  if (!plan.nodes.some(node => node.materials)) return { workflow: freezeStudioPlan(plan, text, mode) }
+  const { plan: pendingStudioPlan } = prepareStudioPlan(plan)
+  if (mode === 'adjust' || text !== studioInstruction(pendingStudioPlan))
+    throw new Error('画布内容与提交不一致，请从画布重新运行')
+  pendingStudioPlan.nodes.forEach((node, index) => {
+    studioTask(node, index)
+    if (node.materials && (node.kind !== 'html' || !node.origin || node.materialHandoff))
+      throw new Error('请从流程库重新选择「' + node.label + '」的素材来源和版本。')
+  })
+  return { pendingStudioPlan }
 }

@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。",
+  "description": "看布局用默认或 low，detail=state 查状态不截图，errors 读网页错误。high 取全部元素，截图可能较大。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

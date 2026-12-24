@@ -8,6 +8,7 @@ import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow
 const handle = z.string().min(1).max(256)
 const label = z.string().trim().min(1).max(300)
 const namedElement = z.strictObject({ label, role: z.string().trim().min(1).max(80).optional() })
+const namedTarget = namedElement.extend({ within: label.optional() })
 const value = z.string().max(8192)
 const pageExpectations = [z.strictObject({ text: label }), namedElement.extend({ value: value.optional() })] as const
 function steps<T extends z.ZodType, E extends z.ZodType>(target: T, expectation: E) {
@@ -23,13 +24,13 @@ function wireSteps(schema: z.ZodType) {
   return items as ModelJsonObject
 }
 // A newly authored page has no previous handle or GLX navigation identity.
-export const pageCheckSteps = wireSteps(steps(namedElement, z.union(pageExpectations)))
+export const pageCheckSteps = wireSteps(steps(namedTarget, z.union(pageExpectations)))
 const detail = z.literal('state').optional()
 const checkFields = {
   detail,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
-  steps: steps(z.union([z.strictObject({ handle }), namedElement]),
+  steps: steps(z.union([z.strictObject({ handle }), namedTarget]),
     z.union([...pageExpectations, z.strictObject({ locationId: label, stateId: label.nullable().optional() })])),
 }
 export const viewCheckSteps = wireSteps(checkFields.steps)
@@ -39,8 +40,8 @@ export const viewCheckInputSchema = z.union([
   z.object(checkFields).strict(),
 ]).superRefine((input, ctx) => {
   for (const [index, step] of input.steps.entries()) {
-    if ('handle' in step.target && (index !== 0 || 'target' in input || 'path' in input || input.viewport))
-      ctx.addIssue({ code: 'custom', path: ['steps', index, 'target'], message: '仅首步可沿用上一观察的 handle；新目标、尺寸或后续步骤请使用 label 和可选 role。' })
+    if ('handle' in step.target && (index !== 0 || 'target' in input || 'project' in input || input.viewport))
+      ctx.addIssue({ code: 'custom', path: ['steps', index, 'target'], message: '首步沿用当前观察请只传 handle。切换目标、尺寸或后续步骤请用 label，可加 role 和所在分组 within。' })
   }
 })
 export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
@@ -76,8 +77,8 @@ export interface ViewCheckStepResult {
   result: ToolResult
   before?: CheckIdentity
   viewport?: ObservationViewport
-  target?: { label: string; role?: string }
-  candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'rect'>[]
+  target?: z.infer<typeof namedTarget>
+  candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'within' | 'rect'>[]
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
     reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
 }
@@ -103,27 +104,29 @@ const interactive = (e: ObservedElement) => e.interactive ?? (e.editable ||
   /^(button|a|input|select|textarea|summary)$/.test(e.tag) ||
   /^(button|link|checkbox|combobox|menuitem|option|radio|slider|switch|tab|textbox)$/.test(e.role))
 
-function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedElement>, action: Step['action']) {
-  const named = elements.filter(e => sameLabel(e, target))
+function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedTarget>, action: Step['action']) {
+  const named = elements.filter(e => sameLabel(e, target) && (!target.within || normalized(e.within ?? '') === normalized(target.within)))
   const controls = named.filter(e => interactive(e) && (action === 'click' || e.editable))
   // Custom delegated click targets can be ordinary elements. Only fall back
   // to these when there is no actionable exact match.
   return controls.length ? controls : named
 }
 
-/** Suggest only names the next step can actually resolve. Repeated labels
- * need a handle, and cutting a label to fit would describe another target. */
+/** Suggest only names the next step can actually resolve. Without a unique
+ * group, repeated labels still need a handle. */
 export function viewCheckTargets(elements: readonly ObservedElement[]) {
   const unique = new Map<string, ObservedElement | null>()
   for (const element of elements) {
     if (!element.label) continue
-    const key = JSON.stringify([normalized(element.label), element.role || element.tag])
+    const base = JSON.stringify([normalized(element.label), element.role || element.tag])
+    if (element.within) unique.set(base, null)
+    const key = element.within ? base + normalized(element.within) : base
     unique.set(key, unique.has(key) ? null : element)
   }
   const rank = (e: ObservedElement) => Number(interactive(e))
   return [...unique.values()].filter(e => e !== null).sort((a, b) => rank(b) - rank(a)).slice(0, 24)
     .flatMap(e => {
-      const target = namedElement.safeParse({ label: e.label, role: e.role || e.tag })
+      const target = namedTarget.safeParse({ label: e.label, role: e.role || e.tag, ...(e.within && { within: e.within }) })
       return target.success ? [target.data] : []
     })
 }
@@ -193,7 +196,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state' }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
-  sameControl?: (before: string, after: string) => boolean | undefined): Promise<ToolResult> {
+  sameControl?: (before: string, after: string) => boolean | undefined,
+  currentHtmlPath?: (path: string) => Promise<boolean>): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
@@ -207,7 +211,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     return { kind: 'read', data: { ...data, ...(receipt ? { actionReceipt: receipt } : {}), check }, ...(current?.images ? { images: current.images } : {}) }
   }
-  if (!('handle' in steps[0]!.target)) {
+  const first = steps[0]!.target
+  if (!('handle' in first)) {
     check.initial = await observe(target)
     if (check.initial.kind !== 'read') return finish()
     current = check.initial
@@ -217,7 +222,16 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     const tool = step.action === 'input' ? 'view.input' : 'view.click'
     const wanted = step.target
     // Resolve before dispatch consumes the handle, using its complete capture even for paged observations.
-    const elements = 'handle' in wanted ? handleElements?.(wanted.handle) : undefined
+    // A repeated path may only confirm the active preview. Re-observing here
+    // would invalidate the very handle that disambiguated the action.
+    let elements: ObservationResult['elements']
+    if ('handle' in wanted) {
+      if (!('path' in input) || await currentHtmlPath?.(input.path)) elements = handleElements?.(wanted.handle)
+      if ('path' in input && !elements?.some(e => e.handle === wanted.handle)) {
+        check.initial = { kind: 'error', code: 'observation-stale', message: '路径或句柄与当前 HTML 观察不一致，未执行动作。请重新观察目标页面。' }
+        return finish()
+      }
+    }
     const observed: CheckObservation | undefined = elements ? { elements, identity: currentIdentity() ?? undefined } : observationData(current)
     const matching = 'handle' in wanted ? [] : actionMatches(visibleElements(observed), wanted, step.action)
     const targetAmbiguous = matching.length > 1 || matching.length === 1 && !!observed && incompleteFrameCoverage(observed)
@@ -226,15 +240,17 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     const before = identity ? { documentId: identity.documentId, epoch: identity.epoch,
       revision: identity.revision, locationId: identity.locationId, stateId: identity.stateId } : undefined
     const selected = 'handle' in wanted ? elements?.find(e => e.handle === wanted.handle) : matching.length === 1 ? matching[0] : undefined
-    const target = selected ? { label: selected.label, role: selected.role || selected.tag } : 'label' in wanted ? wanted : undefined
+    const target = selected ? { label: selected.label, role: selected.role || selected.tag,
+      ...(selected.within && { within: selected.within }) } : 'label' in wanted ? wanted : undefined
     const viewport = observed?.observationScope?.viewport ?? observed?.viewport ?? observed?.coverage?.viewport
     const stepIdentity = { ...(before ? { before } : {}), ...(target ? { target } : {}), ...(viewport ? { viewport } : {}) }
     if (!handle) {
       receipt = undefined
-      const candidates = matching.slice(0, 12).map(e => ({ handle: e.handle, role: e.role || e.tag, label: e.label, rect: e.rect }))
+      const candidates = matching.slice(0, 12).map(e => ({ handle: e.handle, role: e.role || e.tag, label: e.label,
+        ...(e.within && { within: e.within }), rect: e.rect }))
       check.steps.push({ index, tool, ...stepIdentity, ...(targetAmbiguous && { candidates }),
         result: { kind: 'error', code: targetAmbiguous ? 'view-check-target-ambiguous' : 'view-check-target-missing',
-        message: targetAmbiguous ? '当前观察不能唯一确定目标；请使用定向观察或已确认的句柄。' : '当前观察没有对应目标；本步动作未发出。' } })
+        message: targetAmbiguous ? '当前观察无法唯一定位目标。可用候选的 within 区分同名控件，或在首步直接传已确认的 handle。' : '当前观察没有对应目标；本步动作未发出。' } })
       return finish()
     }
     const result = await act(index, tool, { handle, ...(input.detail ? { detail: input.detail } : {}),

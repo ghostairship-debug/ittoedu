@@ -63,6 +63,39 @@ function actionOf(result?: ToolResult) {
   if (result?.kind === 'read' || result?.kind === 'error') return (result.data as ReturnType<typeof read> | undefined)?.actionReceipt
 }
 
+export type PageInteraction = PageFault | 'not_requested' | 'expectation_mismatch' | 'passed'
+
+const sent = (action: ReturnType<typeof actionOf>) => action?.trustedInputDispatched
+  ?? (action?.dispatch === 'dispatched' && action.application !== 'not_applied')
+
+/** A loaded page can be usable even when a check could not identify or verify a control. */
+function interactionStatus(page: PageReview, checked?: ToolResult): PageInteraction {
+  if (!checked && page.steps === undefined) return 'not_requested'
+  const check = read(checked)?.check
+  const step = check?.steps.at(-1)
+  const action = actionOf(checked) ?? actionOf(step?.result)
+  if (action?.application === 'unknown' || action?.dispatch === 'dispatched' && action.observation === 'failed')
+    return 'dispatched_unverified'
+  if (step?.result.kind === 'error' && step.result.code.startsWith('view-check-target-')) return 'not_dispatched'
+  if (action?.application === 'applied' && (step?.expectation?.reason === 'text-not-observed'
+    || step?.expectation?.reason === 'label-not-observed')) return 'expectation_mismatch'
+  if (step?.expectation?.status !== 'unverified') {
+    if (check?.status === 'passed' && step) return 'passed'
+    if (check?.status === 'failed' && (!check.fault || check.fault === 'confirmed_defect')) return 'confirmed_defect'
+  }
+  return check?.fault === 'dispatched_unverified' || sent(action) ? 'dispatched_unverified' : 'not_dispatched'
+}
+
+/** Rechecking a repaired page starts at step 1, including any earlier unverified actions. */
+export function mayRepeatPageCheck({ page, checked }: PageInspection) {
+  const status = interactionStatus(page, checked)
+  if (status === 'dispatched_unverified' || status === 'expectation_mismatch') return false
+  return !read(checked)?.check?.steps.some(step => {
+    const action = actionOf(step.result)
+    return sent(action) && !step.expectation && action?.goal === 'unverified'
+  })
+}
+
 export function inspectPage(page: PageReview, draft: EffectivePageDraft, observations: PageInspection['observations'],
   checked?: ToolResult, requiredViews: 1 | 2 = 1): PageInspection {
   const failures = framesOf(observations, checked).flatMap(failedImages)
@@ -123,7 +156,8 @@ function blockingIssue(issue: PreviewObservationIssue) {
 }
 
 export function pageVerdict({ page, source, effectiveDraft, observations, checked, delivery, missing: reported, requiredViews = 1 }: PageInspection): {
-  status: 'passed' | 'partial' | 'failed'; detail: string; fault?: PageFault; issue?: PreviewObservationIssue; versionChanged?: true
+  status: 'passed' | 'partial' | 'failed'; interaction: PageInteraction
+  detail: string; fault?: PageFault; issue?: PreviewObservationIssue; versionChanged?: true
 } {
   const frames = observations.map(read)
   const last = read(checked)
@@ -131,6 +165,7 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
   const steps = check?.steps ?? []
   const step = steps.at(-1)
   const action = actionOf(checked) ?? actionOf(step?.result)
+  const interaction = interactionStatus(page, checked)
   const number = step ? '第 ' + (step.index + 1) + ' 步' : '交互'
   const draft = { ...page, source }
   // Each load is independent. Only frames on the action path can contain
@@ -148,9 +183,8 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
       || verifyEffectiveDraftIdentity(draft, effectiveDraft) === 'stale')
     || observations.some(result => observationChanged(draft, result)) || observationChanged(draft, checked)
     || steps.some(s => s.expectation?.reason === 'version-changed')) {
-    const sent = check?.fault === 'dispatched_unverified' || actions.some(a =>
-      a?.trustedInputDispatched ?? (a?.dispatch === 'dispatched' && a.application !== 'not_applied'))
-    return { status: 'partial', versionChanged: true, fault: sent ? 'dispatched_unverified' : 'not_dispatched',
+    const fault = check?.fault === 'dispatched_unverified' || actions.some(sent) ? 'dispatched_unverified' : 'not_dispatched'
+    return { status: 'partial', versionChanged: true, fault, interaction: interaction === 'not_requested' ? interaction : fault,
       detail: '检查期间页面版本已变，已保留当前稿，结果未验。' }
   }
   const target = step?.target?.label
@@ -171,32 +205,32 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
       const size = frame.viewport ?? frame.observationScope?.viewport
       const evidence = { issue, detail: (size ? size.width + '×' + size.height + ' ' : '') + detail + '。' }
       if ('target' in issue && (issue.target === next?.target?.label || issue.target === target))
-        return { status: 'failed', fault: 'confirmed_defect', ...evidence }
+        return { status: 'failed', fault: 'confirmed_defect', interaction, ...evidence }
       problem ??= evidence
     }
   }
   if (actions.some(a => a?.reason === 'covered-element'))
-    return { status: 'failed', fault: 'confirmed_defect', detail: '交互目标被遮挡，无法完成操作。' }
+    return { status: 'failed', fault: 'confirmed_defect', interaction: 'confirmed_defect', detail: '交互目标被遮挡，无法完成操作。' }
   if (action?.application === 'unknown' || action?.dispatch === 'dispatched' && action.observation === 'failed')
-    return { status: 'partial', fault: 'dispatched_unverified', detail: number + '的操作结果不明，没有重复执行。' }
-  if (problem) return { status: 'failed', fault: 'confirmed_defect', ...problem }
+    return { status: 'partial', fault: 'dispatched_unverified', interaction, detail: number + '的操作结果不明，没有重复执行。' }
+  if (problem) return { status: 'failed', fault: 'confirmed_defect', interaction, ...problem }
   if (delivery?.status === 'failed' && delivery.detail)
-    return { status: 'failed', fault: 'confirmed_defect', detail: delivery.detail }
+    return { status: 'failed', fault: 'confirmed_defect', interaction, detail: delivery.detail }
   const fault = all.flatMap(frame => frame?.errors ?? []).find(e => e.level !== 'warning')
-  const unresolved = step?.result.kind === 'error' && step.result.code.startsWith('view-check-target-')
-    || step?.expectation?.status === 'unverified'
-  if (missing?.length || fault || check?.status === 'failed' && !unresolved && (!check.fault || check.fault === 'confirmed_defect'))
-    return { status: 'failed', fault: 'confirmed_defect', detail: missing?.length ? '缺少资源：' + missing.join('、')
+  if (missing?.length || fault || interaction === 'confirmed_defect')
+    return { status: 'failed', fault: 'confirmed_defect', interaction, detail: missing?.length ? '缺少资源：' + missing.join('、')
       : fault ? '运行错误：' + fault.message : number + '未达到预期结果。' } as const
   if (!pageIdentity(page.identity) || effectiveDraft && (effectiveDraft.status !== 'verified' || !pageIdentity(effectiveDraft.identity))
     || frames.length < requiredViews || frames.some(frame => !pageIdentity(frame?.identity) || frame?.readyState !== 'complete')
     || check?.status === 'passed' && all.some(frame => !pageIdentity(frame?.identity)))
-    return { status: 'partial', detail: '未确认当前版本加载完成，已保留当前稿，结果未验。' } as const
-  if ((page.steps !== undefined || checked) && check?.status !== 'passed') {
+    return { status: 'partial', interaction, detail: '未确认当前版本加载完成，已保留当前稿，结果未验。' } as const
+  if (interaction !== 'not_requested' && interaction !== 'passed') {
     const why = step?.result.kind === 'error' ? step.result.message
       : step?.expectation?.reason === 'text-not-observed' ? '未匹配预期文字' : '未确认预期结果'
-    return { status: 'partial', fault: check?.fault ?? (action?.dispatch === 'dispatched' ? 'dispatched_unverified' : 'not_dispatched'),
+    return { status: 'partial', interaction, fault: interaction === 'expectation_mismatch' ? 'dispatched_unverified' : interaction,
       detail: '可先试用。' + number + '未核实，' + why + '。' }
   }
-  return { status: 'passed', detail: '网页预览加载成功。' + (check ? '本次交互检查通过。' : '未测试交互。') } as const
+  const preview = '网页预览加载成功。' + (interaction === 'passed' ? '本次交互检查通过。' : '未测试交互。')
+  return { status: 'passed', interaction,
+    detail: preview + (delivery?.status === 'unverified' ? '独立文件的渲染结果尚未核实。' : '') }
 }

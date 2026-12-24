@@ -9,7 +9,7 @@ const publicField = text.refine(name => name !== '$ref' && name !== '$artifact',
   '图引用保留键 $ref 和 $artifact 不能作为公开字段名。')
 export const materialRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({ slot: text, kind: z.literal('fields'), fields: z.array(publicField).min(1), keyColumn: publicField.optional() }),
-  z.strictObject({ slot: text, kind: z.literal('image') }),
+  z.strictObject({ slot: text, kind: z.literal('image'), preview: z.literal(true).optional() }),
 ])
 
 export type WorkflowFields = Record<string, string | number | boolean | null>
@@ -25,7 +25,7 @@ export type WorkflowMaterialLookup = (origin: Origin, slot: string) => Material 
 export type WorkflowMaterialInput = {
   slot: string; id: string; sourceVersion: string; fields?: WorkflowFields; records?: WorkflowFields[]; keyColumn?: string
   /** Host-only. Only the image source is a delegation input. */
-  source?: string; workbook?: string
+  source?: string; workbook?: string; preview?: true
 }
 
 export function workflowDigest(value: unknown) {
@@ -65,7 +65,8 @@ export function bindWorkflowMaterials(node: StudioNode, lookup: WorkflowMaterial
     pins.push(JSON.stringify([slot, id, sourceVersion, authorizationId, digest]))
     if (source.kind === 'image') {
       if (!source.source) throw new Error('缺少「' + slot + '」的图片引用。')
-      return { slot, id, sourceVersion, source: source.source }
+      return { slot, id, sourceVersion, source: source.source,
+        ...(request.kind === 'image' && request.preview && { preview: true as const }) }
     }
     if (request.kind !== 'fields' || current.kind !== 'fields') throw new Error('素材类型不一致。')
     const project = (row: WorkflowFields, names: string[]) => Object.fromEntries(names.map(name => {

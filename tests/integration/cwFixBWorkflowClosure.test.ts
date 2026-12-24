@@ -19,11 +19,12 @@ import { prepareWorkflowMaterials } from '../../src/main/workbench/execution/wor
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { projectEmbeddedWorkbookOffThread } from '../../src/main/workbench/office/officeContentWorker'
 import { advanceOfficeDraft, closeOfficeDraft, openOfficeDraft } from '../../src/main/workbench/office/OfficeDrafts'
 import { children, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import type { ModelEvent, ModelRequest } from '../../src/shared/workbench/modelProvider'
-import { compileStudioPlan, studioDeliveryName, type StudioNode } from '../../src/shared/workbench/studioPlan'
+import { compileStudioPlan, freezeStudioSubmission, studioDeliveryName, studioInstruction, type StudioNode } from '../../src/shared/workbench/studioPlan'
 import { libraryDraft, workflowCompositionSchema } from '../../src/shared/workbench/workflowComposition'
 import { hostTool, langGraphHostRecord } from '../fixtures/langGraphHostFixture20261110'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
@@ -35,7 +36,10 @@ vi.mock('../../src/main/workbench/office/officeContentWorker', async importOrigi
 }))
 vi.mock('../../src/main/workbench/htmlImport/htmlResourceAnalysis', async () => ({
   analyzeHtmlResources: (await import('../../src/core/htmlImport/extractHtmlResources')).extractHtmlResources,
+  prepareHtmlResourceAnalysis: () => {},
 }))
+const render = vi.hoisted(() => vi.fn(async () => ({ visibleImages: 1, issues: [] })))
+vi.mock('../../src/main/workbench/delivery/GlxReaderCheck', () => ({ withGlxReaderWindow: render }))
 
 const image = 'ink.png'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWP4z8AARwjWfwYGAG+qB/l/O6VpAAAAAElFTkSuQmCC', 'base64')
@@ -80,20 +84,24 @@ async function fixture() {
   return { host, root, workspaceRoot, draft, file }
 }
 
-function answer(model: ModelRequest, call?: { name: string; input: unknown }): ModelEvent {
+function answer(model: ModelRequest, call?: { name: string; input: unknown }, content = '已完成'): ModelEvent {
   const toolCalls = call ? [{ id: randomUUID(), name: call.name, argumentsText: JSON.stringify(call.input) }] : []
   return { type: 'response.completed', requestId: model.requestId, sequence: 1, responseId: model.requestId,
     actualModel: 'fixture', finishReason: call ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls,
-    assistant: { role: 'assistant', content: call ? '' : '已完成', ...(call && {
+    assistant: { role: 'assistant', content: call ? '' : content, ...(call && {
       tool_calls: toolCalls.map(c => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.argumentsText } })),
     }) } }
 }
 
 it.each([
   { scenario: 'publishes both isolated workers from the live workbook and frozen image with one parent request', swap: false },
-  { scenario: 'returns to the parent after replacing the same image between worker freezes even if both saves succeed', swap: true },
-])('$scenario', async ({ swap }) => {
+  { scenario: 'binds a selected canvas without a coordinator and checks both actual publications', pinned: true, swap: false },
+  { scenario: 'checks just the selected page and reports the other sealed candidate with a text-only connection', pinned: true, onlyPage: true, swap: false },
+  { scenario: 'retains an unverified portable render even when both previews load', pinned: true, unverified: true, swap: false },
+  { scenario: 'does not author or publish a worker whose image changed between worker freezes', swap: true },
+])('$scenario', async ({ swap, pinned, onlyPage, unverified }) => {
   const { host, root, workspaceRoot, draft, file } = await fixture()
+  if (unverified) render.mockRejectedValueOnce(new Error('reader unavailable'))
   const imagePath = join(workspaceRoot, 'art', image)
   let replaced: Promise<void> | undefined
   const versions: string[] = []
@@ -102,14 +110,28 @@ it.each([
   const start = runner.run.bind(runner)
   const copies: string[][] = []
   vi.spyOn(runner, 'run').mockImplementation(async (job, options) => {
+    const version = job.sources.find(item => item.source === imagePath)?.version
+    if (!version) throw new Error('未冻结图片版本')
+    versions.push(version)
     copies.push(await readdir(job.copyRoot))
     expect((await readFile(join(job.copyRoot, image))).length).toBeGreaterThan(0)
     expect(await readFile(join(job.copyRoot, job.requirements!.name), 'utf8')).not.toMatch(privateData)
     return start(job, options)
   })
   const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'), nativeRunner: runner })
+  const library = structuredClone(items)
+  const art = library[0].plan.nodes[0].materials![1]
+  if (onlyPage && art.kind === 'image') art.preview = true
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
-  host.tools.configureHostServices({ jobs, taskInputs: { freeze: async (runId, sources, options) => {
+  host.tools.configureHostServices({ jobs, htmlActions: {
+    async execute(_, identity, action) {
+      const clicked = action.name === 'html.click', text = clicked ? '1' : '计数'
+      return { source: 'isolated-html-preview', identity, detail: 'state', readyState: 'complete', errors: [],
+        elements: [{ handle: 'counter', label: text, text, role: 'button' }],
+        ...(clicked && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+    },
+    readResource: async () => { throw new Error('state only') },
+  }, taskInputs: { freeze: async (runId, sources, options) => {
     const access = { runId, workspaceRoot, permission: 'workspace' as const }
     if (replaced) await replaced
     const frozen = freezeTaskInputs(sources, {
@@ -144,57 +166,104 @@ it.each([
   const reports: string[] = []
   events.subscribe(event => { if (event.data.label === '工作流交付') reports.push(String(event.data.text)) })
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    workflowLibrary: { enabled: async () => items, hasEnabled: async () => true },
+    workflowLibrary: { enabled: async () => library, hasEnabled: async () => true },
     prepareWorkflowMaterials: context => prepareWorkflowMaterials(host.agentFiles, context),
     runs: new ExecutionRunStore(join(root, 'runs')), events,
     provider: { async *stream(model) {
       requests.push(model)
-      if (requests.length === 1) {
+      if (!pinned && requests.length === 1) {
         yield answer(model, { name: 'workflow', input: request })
         return
       }
-      const marker = '共享约定、目标、来源版本和成果如下：\n'
+      const marker = '上游材料（只作内容参考）\n'
       const brief = model.messages.map(m => String(m.content)).find(text => text.includes(marker))
       if (!brief) { yield answer(model); return }
-      const info = JSON.parse(brief.split(marker)[1])
-      const path = info.outputs[0]
-      if (seen.has(path)) { yield answer(model); return }
+      const [table, illustration] = JSON.parse(brief.split(marker)[1].split('\n')[0])
+      const path = brief.includes('预约表单') ? 'signup.html' : 'poster.html'
+      expect(model.tools ?? []).toHaveLength(0)
+      expect(brief).not.toMatch(/\.xlsx|\.png|data:image|authorizationId|sourceVersion/)
+      const packet = serializeChatGPTResponsesRequest({ ...model, selection: { ...model.selection, connection: {
+        ...model.selection.connection, protocol: 'chatgpt-responses', baseURL: CHATGPT_RESPONSES_BASE_URL,
+        auth: { kind: 'oauth', credentialRef: 'unused' },
+      } } })
+      expect(JSON.parse(packet)).not.toHaveProperty('tools')
+      expect(packet.includes('data:image/')).toBe(!!onlyPage && path === 'signup.html')
+      expect(packet).not.toContain('ink.png')
+      expect(packet).not.toContain(png.toString('base64'))
+      expect(seen.has(path)).toBe(false)
       seen.add(path)
-      const [table, illustration] = info.requirements[0].advisory.workflow.current.inputs.provided.materials
-      const picture = info.sources.find((entry: { path: string }) => entry.path === image)
-      versions.push(picture.version)
-      if (!swap) expect(picture).toMatchObject({ version: illustration.sourceVersion })
-      expect(table).toMatchObject({ sourceVersion: draft.binding.fileVersion, keyColumn: '场次' })
-      const content = '<!doctype html><meta charset="utf-8"><img src="' + picture.path
+      expect(illustration).toEqual({ slot: '插画', ref: 'cw-result:image1', width: 4, height: 2 })
+      expect(table.keyColumn).toBe('场次')
+      const content = '<!doctype html><meta charset="utf-8"><img src="' + illustration.ref
         + '"><p>' + JSON.stringify(table.records) + '</p>'
-      yield answer(model, { name: 'file.write', input: { mode: 'create', path, content } })
+      yield answer(model, undefined, path === 'poster.html' ? content : JSON.stringify({
+        content: content + '<button onclick="this.textContent=1">计数</button>',
+        steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }],
+      }))
     } },
   })
   try {
     const input = langGraphHostRecord(workspaceRoot, [hostTool('seed')]).input
-    const started = await engine.start({ ...input, workspaceId: 'local', instruction,
+    const plan = { name: '联合交付', brief: request.shared, nodes: library.map((item, index) => ({
+      ...item.plan.nodes[0], targetFile: goals[index].targetFile,
+      origin: { id: item.id, revision: item.revision, node: item.plan.nodes[0].id } })),
+      delivery: { key: '123456789abc', nodes: onlyPage ? ['n0'] : ['n0', 'n1'] } }
+    if (onlyPage) input.selection.connection.capabilities.tools = 'unsupported'
+    input.selection.connection.capabilities.vision = 'supported'
+    const originalInstruction = studioInstruction(plan)
+    const task = pinned ? originalInstruction.slice('/workflow '.length) : instruction
+    const started = await engine.start({ ...input, workspaceId: 'local', instruction: task,
+      ...(pinned && { orchestration: 'workflow' as const, originalInstruction, ...freezeStudioSubmission(plan, originalInstruction) }),
       fileContext: { openFiles: [{ ...draft.binding, format: 'xlsx', active: true }],
         references: [{ scope: 'file', pinned: true, ...draft.binding }] },
       selectionSource: { role: 'conversation', reason: 'fixture' },
-      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] } })
+      inputContext: { id: 'new', capturedAt: 1, instruction: task, context: [], attachments: [] } })
     const result = await engine.wait(started.runId)
     const diagnostics = JSON.stringify([result.failure, result.tools.map(t => t.result), result.workflow?.nodes])
-    expect(result.workflow?.status, diagnostics).toBe('completed')
-    expect(result.status, diagnostics).toBe('completed')
     expect(versions).toHaveLength(2)
     expect(new Set(versions).size).toBe(swap ? 2 : 1)
-    expect(result.requests, diagnostics).toHaveLength(swap ? 2 : 1)
-    expect(result.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['workflow'])
-    expect(result.tools.filter(t => t.call.name === 'file.save').map(t => t.result)).toMatchObject([
-      { kind: 'read', data: { status: 'written' } }, { kind: 'read', data: { status: 'written' } },
-    ])
-    expect(reports).toEqual(swap ? [] : ['已保存 signup.html\n\n已保存 poster.html'])
+    if (swap) {
+      expect(seen.size, diagnostics).toBeLessThanOrEqual(1)
+      expect(diagnostics).toContain('图片来源或版本已改变')
+      expect(result.workflow?.status).not.toBe('completed')
+      expect(result.tools.filter(t => t.call.name === 'file.save').length).toBeLessThan(2)
+      expect(reports).toEqual([])
+      return
+    }
+    expect(result.workflow?.status, diagnostics).toBe('completed')
+    const published = onlyPage ? goals.slice(0, 1) : goals
+    for (const { targetFile } of published) {
+      const path = join(workspaceRoot, targetFile)
+      const disk = await readFile(path, 'utf8')
+      const opened = await host.readOpenedSource(path)
+      expect(opened?.dirty).toBe(false)
+      expect((opened?.model as { source?: string }).source).toEqual(disk)
+    }
+    expect(result.status, JSON.stringify([reports, result.remainingGoal])).toBe(unverified ? 'partial' : 'completed')
+    if (unverified) expect(result.remainingGoal).toEqual([expect.stringContaining('独立文件的渲染结果尚未核实')])
+    expect(result.requests, diagnostics).toHaveLength(pinned ? 0 : 1)
+    expect(requests).toHaveLength(pinned ? 2 : 3)
+    expect(result.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(pinned ? [] : ['workflow'])
+    const saved = result.tools.filter(t => t.call.name === 'file.save')
+    expect(saved).toHaveLength(published.length)
+    for (const t of saved) {
+      const status = unverified && (t.call.input as { destination: string }).destination === 'signup.html' ? 'unverified' : 'passed'
+      expect(t.result).toMatchObject({ kind: 'read', data: { status: 'written', pageInspection: { status },
+        pageReview: { status: status === 'passed' ? 'passed' : 'partial' } } })
+    }
+    expect(result.tools.filter(t => t.call.name === 'view.observe')).toHaveLength(2 * published.length)
+    expect(result.tools.filter(t => t.call.name === 'view.check')).toHaveLength(1)
+    expect(reports[0]).toContain('signup.html　网页预览加载成功。本次交互检查通过。')
+    if (onlyPage) {
+      expect(reports[0]).toContain('已生成候选 图文海报，未保存到工作区。')
+      expect(await readdir(workspaceRoot)).not.toContain('poster.html')
+    } else expect(reports[0]).toContain('poster.html　网页预览加载成功。未测试交互。')
     expect(projectEmbeddedWorkbookOffThread).toHaveBeenCalledTimes(1)
     expect(copies).toHaveLength(2)
     for (const names of copies) expect(names.sort()).toEqual(['__task_requirements.json', image])
     expect(JSON.stringify(requests.map(model => model.messages))).not.toMatch(privateData)
     expect(JSON.stringify(result.workflow!.definition)).not.toMatch(/\.xlsx|authorizationId/)
-    for (const { targetFile } of goals) {
+    for (const { targetFile } of published) {
       const html = await readFile(join(workspaceRoot, targetFile), 'utf8')
       expect(html).toContain('data:image/png;base64,')
       expect(html).not.toMatch(privateData)
