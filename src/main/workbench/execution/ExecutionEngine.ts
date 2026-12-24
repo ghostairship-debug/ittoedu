@@ -102,6 +102,7 @@ import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../sha
 import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
+import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableReference, tableSourceChanged, tableTool, tableWorkflowHint } from './tableWorkflow'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
@@ -1587,20 +1588,22 @@ export class ExecutionEngine {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
-      const { choices, ...request } = libraryInputSchema.parse(tool.call.input)
+      const { choices, ...request } = libraryInputSchema.parse(expandTableRequest(tool.call.input, instruction))
       const pending = active.pendingWorkflowDiscovery
       if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
       const { workspaceRoot, fileContext } = record.input
       const { signal } = active.controller
       // Prepare and compose against one catalog revision, including on a supplement.
-      const items = this.options.prepareWorkflowMaterials && workspaceRoot
+      const table = !choices && requestsTable(request)
+      const items = !table && this.options.prepareWorkflowMaterials && workspaceRoot
         ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
       const lookup = items ? await this.options.prepareWorkflowMaterials!({
         workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext, items, signal,
         permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
         assertActive: () => signal.throwIfAborted(),
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
-      const match = await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
+      const match = table ? await compileTableWorkflow(request, active, this.options.files)
+        : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
         choices && pending ? { previous: pending.decision, choices } : undefined)
       if (match.status !== 'ready') {
@@ -1997,6 +2000,8 @@ export class ExecutionEngine {
               } else if (definition.kind === 'tool') call = { name: definition.call.name,
                 input: resolveWorkflowInput(definition.call.input, resolve) }
               else throw new Error('LangGraph 不执行旧主助手阶段')
+              if (active.ordinary && call.name === 'office.create')
+                call = await composeTableCall(definition, call, active, this.options.files)
               if (record.taskContinuedFrom && call.name === 'artifact.save' && plannedWorkflowProduct(state.definition, definition)) call.name = 'file.save'
               const glx = await bindGlxWorkflowNode(record, definition.id, call, sources, this.options.gateway,
                 async (binding, documentId) => {
@@ -3322,10 +3327,13 @@ export class ExecutionEngine {
       // The model chooses a preset or general work. The host keeps the actual grant
       // and implementations even when the model does not see their schemas.
       const check = tools.find(t => t.name === 'view.check')
-      const library = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
-        && permission !== 'read-only' && !options?.delegatedBy && !scoped.length
-        && await this.options.workflowLibrary?.hasEnabled(frozen.workspaceId)
-      if (library) tools = [...tools, libraryTool]
+      const canCompose = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
+        && permission !== 'read-only' && !options?.delegatedBy && !scoped.length && this.options.workflowLibrary
+      const table = canCompose && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
+      const library = canCompose && await canCompose.hasEnabled(frozen.workspaceId!)
+      const methodTool = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool
+        : library ? libraryTool : undefined
+      if (methodTool) tools = [...tools, methodTool]
       // A resumed page can already have a partial file. Offer exclusive creation
       // under the new grant, without adding old operations to this run's journal.
       const pageAssetReceipts = newWorkspace && continuationReads.length && !attachments.length && !fileReadPaths.length
@@ -3335,7 +3343,7 @@ export class ExecutionEngine {
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
-      if (library) pageMenu?.push(libraryTool)
+      if (methodTool) pageMenu?.push(methodTool)
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       const modelInstruction = singlePass ?? studioModelInstruction(studioSource)
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
@@ -5480,6 +5488,10 @@ export class ExecutionEngine {
               if (officeMutation && filePreflight?.paths)
                 await this.options.changeReview?.prepareFileMutation({ runId: record.runId, callId: tool.callId,
                   name: tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
+              if (tool.origin === 'host' && tool.call.name === 'office.create' && active.ordinary) {
+                await recheckTableSource(active, tool.callId, this.options.files)
+                assertDispatchActive()
+              }
               tool.result = glxFiles && tool.origin === 'host' && tool.hostExpectedDocument
                 ? await this.options.gateway.executeWorkflowSlides(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, glxFiles)
                 : webSource ? await this.options.gateway.executeWebOpen(record.runId, tool.callId, tool.call, webSource)
@@ -6597,10 +6609,13 @@ export class ExecutionEngine {
     }) : undefined
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    record.status = checks?.remaining.length ? 'partial' : 'completed'
-    if (checks?.remaining.length) record.remainingGoal = checks.remaining
+    const stale = tableSourceChanged(record, id => this.options.registry.get(id).read())
+      ? ['工作簿按制表时的原稿保存，当前稿已变化或关闭，未确认最新内容。'] : []
+    const remaining = [...checks?.remaining ?? [], ...stale]
+    record.status = remaining.length ? 'partial' : 'completed'
+    if (remaining.length) record.remainingGoal = remaining
     await this.event(record, record.runId + ':studio', 'text', { label: '工作流交付',
-      text: checks?.details.length ? [report, ...checks.details].join('\n\n') : report })
+      text: [report, ...checks?.details ?? [], ...stale].join('\n\n') })
     return true
   }
   private async handoffSavedProgram(active: ActiveRun): Promise<boolean> {

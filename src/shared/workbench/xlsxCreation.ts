@@ -11,6 +11,11 @@ const dataBar = z.object({
   range, minimum: z.number().finite().optional(), maximum: z.number().finite().optional(),
 }).refine(bar => bar.minimum === undefined || bar.maximum === undefined || bar.minimum < bar.maximum, '数据条的上限应大于下限。')
 
+export function validateSheetName(allSheets: readonly { name: string }[], name: string, previous?: string) {
+  if (!name.trim() || name.length > 31 || /[\\/?*\[\]:\x00-\x1f]/.test(name) || name.startsWith("'") || name.endsWith("'")) throw new Error('工作表名须为 1—31 个字符，不能包含 \\ / ? * [ ] : 或首尾单引号。')
+  if (allSheets.some(sheet => sheet.name !== previous && sheet.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error(`工作表名称已存在：${name}`)
+}
+
 export function xlsxBarBound(range: string, bound: 'MIN' | 'MAX') {
   const absolute = range.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')
   return `${bound}(0,${absolute})`
@@ -30,6 +35,7 @@ export const xlsxCreate = z.object({
     dataBars: z.array(dataBar).optional().describe('同单位的数值用原生数据条比较，如 [{"range":"D6:E10"}]。每个区域共用含零的动态刻度，保留数值与公式。固定刻度可指定 minimum、maximum，比例用 0 和 1。'),
     columnWidths: z.array(z.number().positive()).optional().describe('省略时按内容和公式结果定宽。'),
     header: z.boolean().optional(),
+    autoFilter: z.boolean().optional().describe('以首行为表头，为整张表启用筛选。'),
     regions: z.array(region).optional().describe('按 A1 区域标注用途，如 [{"range":"B3","role":"input"},{"range":"C3:D3","role":"output"}]。'),
   })).min(1),
 })

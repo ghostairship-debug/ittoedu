@@ -9,7 +9,7 @@ import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudio
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { arrange, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, template, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
+import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
 import { WorkflowShelf } from './WorkflowShelf'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
@@ -39,7 +39,10 @@ interface Props {
   runningPlan?: StudioPlan
   usage?: ReactNode
 }
-function restore(key: string) {
+function restore(key: string): { data: StudioCollection; blocked: boolean; text?: string } {
+  const empty = (blocked: boolean) => ({
+    data: { active: 'local', items: [{ id: 'local', board: blankBoard() }] }, blocked,
+  })
   try {
     const text = localStorage.getItem(key)
     if (text) {
@@ -49,9 +52,9 @@ function restore(key: string) {
       return { data, blocked: false, text }
     }
   } catch {
-    return { data: { active: 'local', items: [{ id: 'local', board: template('blank') }] }, blocked: true }
+    return empty(true)
   }
-  return { data: { active: 'example', items: [{ id: 'example', board: template('research') }] }, blocked: false }
+  return empty(false)
 }
 
 export default function WorkflowStudio(props: Props) {
@@ -351,15 +354,8 @@ export default function WorkflowStudio(props: Props) {
           { id: 'board', priority: 4, content: <select aria-label="选择工作流" value={data.active} onChange={e => switchTo(e.target.value)}>
           {data.items.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.board.plan.name || '未命名'}</option>)}
         </select> },
-          { id: 'new', priority: 2, content: <select value="" aria-label="从模板新建" onChange={e => {
-            const value = e.target.value as Parameters<typeof template>[0]
-            if (value) create(template(value))
-          }}>
-          <option value="">新建工作流</option>
-          <option value="blank">空白画布</option><option value="research">并行调研</option><option value="story">网页、演示与讲义</option>
-          <option value="app">轻应用开发与复核</option><option value="report">调研、报告与演示</option>
-          <option value="visual">多图变体</option><option value="data">数据分析</option>
-        </select> },
+          { id: 'new', priority: 2, content: <button type="button" onClick={() => create(blankBoard())}>
+            <FilePlus2 size={16}/>新建工作流</button> },
           ...(surface?.offlineDelivery ? [{ id: 'offline', priority: 2, content: <button type="button"
             aria-label="导出离线网页" onClick={surface.offlineDelivery.open}><Download size={16}/>
             <span title={'将「' + surface.offlineDelivery.name + '」当前稿导出为离线网页，无需模型'}>导出离线网页</span></button> }] : []),

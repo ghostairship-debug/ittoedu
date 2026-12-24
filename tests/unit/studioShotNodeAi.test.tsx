@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
 import type { ComponentProps } from 'react'
 import type { StudioObjectAi } from '../../src/renderer/workbench/studio/StudioObjectAi'
 import { StudioStoryboard } from '../../src/renderer/workbench/studio/StudioStoryboard'
@@ -24,6 +25,7 @@ function apply(patch: Record<string, string | boolean | number>) {
 
 it('edits the selected node as one local step without executing it or consuming the conversation draft', () => {
   const props = { workspaceId: 'alpha', draft: '仅本次运行', route: 'test', onClose: vi.fn(), onRun: vi.fn() }
+  restoreLegacyBoard(props.workspaceId)
   const view = render(<WorkflowStudio {...props}/>)
   fireEvent.click(screen.getByText('核对与汇总'))
   const before = current().items[0]

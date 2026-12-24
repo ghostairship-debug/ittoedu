@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { savedTable } from './tableWorkflow'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
@@ -428,6 +429,15 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
   const covered: { source: string; sourceVersion: string }[] = []
   const verified = new Map<string, string>()
   for (const node of record.workflow!.definition.nodes) {
+    if (node.kind === 'tool' && node.call.name === 'office.create') {
+      const table = savedTable(node, output(node.id))
+      if (table?.documentId) {
+        const { documentId } = table
+        if (record.documentPaths?.[documentId] !== table.source) return false
+        const documents = record.input.documents.map(doc => doc.documentId === documentId ? { ...doc, pinned: false } : doc)
+        record = { ...record, input: { ...record.input, documents } }
+      } else if (table) verified.set(table.source, table.version)
+    }
     if (node.kind !== 'worker') continue
     const delegation = node.delegation as { sources?: unknown } | undefined
     const bound = bindings?.get(node.id)

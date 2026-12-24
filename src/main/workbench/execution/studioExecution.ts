@@ -11,6 +11,7 @@ import { bindWorkflowMaterials, type WorkflowMaterialInput, type WorkflowMateria
 import type { WorkflowLibraryItem } from '../../../shared/workbench/workflowLibrary'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { workflowOutputValue } from './workflowExecution'
+import { savedTable } from './tableWorkflow'
 
 const choicesSchema = z.array(z.strictObject({ index: z.int().nonnegative(), use: z.string().regex(/^.+@[1-9]\d*$/) }))
 export const libraryInputSchema = workflowCompositionSchema.extend({ choices: choicesSchema.optional() })
@@ -129,7 +130,9 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
         snapshot?: { candidateComplete?: boolean; artifacts?: { name: string }[] } }
     } | undefined
     if (result?.kind !== 'read') return
-    if (file && result.data?.status === 'written') lines.push('已保存 ' + file)
+    const table = savedTable(node, result)
+    if (table) lines.push('已保存 ' + table.name, ...table.issues)
+    else if (file && result.data?.status === 'written') lines.push('已保存 ' + file)
     else if (explicitSelection && node.kind === 'worker' && node.singlePass && node.product
       && result.data?.status === 'ready' && result.data.snapshot?.candidateComplete === true
       && result.data.snapshot.artifacts?.some(a => a.name === node.product!.file))

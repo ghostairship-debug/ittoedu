@@ -1,0 +1,198 @@
+// @vitest-environment node
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import ExcelJS from 'exceljs'
+import { expect, it, onTestFinished } from 'vitest'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
+import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import type { ModelEvent, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { mediaDeliveries } from '../helpers/glxMediaResources'
+
+const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1,
+  provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
+  auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
+  capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
+const file = 'data.json'
+const output = '结算.xlsx'
+const source = JSON.stringify({ 清单: [
+  { 数量: 3, 单价: 8.5, 备注: 'SAMPLE_VISIBLE_ONLY_IN_WORKBOOK' },
+  { 数量: 5, 单价: 0, 备注: '保留原值' },
+] })
+const replacement = JSON.stringify({ 清单: [{ 单价: 20, 数量: 10, 备注: '另一批' }] })
+
+function reply(request: ModelRequest, text: string, input?: object): ModelEvent {
+  const calls = input ? [{ id: request.requestId + '-workflow', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
+  return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId,
+    actualModel: selection.model, finishReason: input ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls: calls,
+    assistant: { role: 'assistant', content: text, ...(input && { tool_calls: calls.map(call => ({ id: call.id,
+      type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) }) } }
+}
+
+async function run(mode: 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide') {
+  const instruction = mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
+    : '请把引用的数据做成结算.xlsx，每张表可筛选，清单末列加合计，用数量乘单价的公式。'
+  const root = await mkdtemp(join(tmpdir(), 'builtin-table-'))
+  const workspaceRoot = join(root, 'workspace')
+  await mkdir(workspaceRoot)
+  const original = join(workspaceRoot, file)
+  await writeFile(original, source)
+  const host = new DocumentHostService(join(root, 'documents'))
+  const runs = new ExecutionRunStore(join(root, 'runs'))
+  const events = new ExecutionEventStore({ directory: join(root, 'events') })
+  const reports: string[] = []
+  events.subscribe(event => { if (event.data.label === '工作流交付') reports.push(String(event.data.text)) })
+  const library = mode === 'library' ? [{ ...libraryDraft({ name: '已有流程', brief: '', nodes: [
+    { id: 'n1', kind: 'html', label: '简报', task: '生成简报', needs: [] },
+  ] }), id: 'existing', enabled: true, updatedAt: 1, revision: 1 }] : []
+  let engine!: ExecutionEngine
+  const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  host.tools.configureHostServices({
+    jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }), artifacts: mediaDeliveries(host),
+    delegation: {
+      availability: () => ({ ready: false, reason: 'fixture' }), nativeAvailable: () => delegation.nativeAvailable(),
+      startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
+      readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args),
+      cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: id => delegation.cancelRun(id),
+    },
+    office: { execute: async ({ grant, operationId, name, input, assertActive, signal }) => {
+      const access = grant.fileAccess!
+      const { data } = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
+        permission: access.permission, boundPaths: Object.values(access.boundPaths ?? {}), assertActive, signal }, name, input, operationId)
+      return { kind: 'read', data }
+    } },
+  })
+  const requests: ModelRequest[] = []
+  engine = new ExecutionEngine({
+    registry: host.registry, gateway: host.tools, files: host.agentFiles, runs, events,
+    workflowLibrary: { enabled: async () => library, hasEnabled: async () => library.length > 0 },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+    provider: { async *stream(request) {
+      requests.push(structuredClone(request))
+      if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
+        yield reply(request, '', library.length
+          ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
+          : { method: 'builtin.table@1', targetFile: output })
+      } else if (requests.length === 2 && !request.tools?.length) {
+        if (mode === 'replace') await writeFile(original, replacement)
+        yield reply(request, JSON.stringify({ 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
+      } else yield reply(request, '没有其他操作。')
+    } },
+  })
+  onTestFinished(async () => {
+    await engine.shutdown()
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const opened = mode === 'dirty' || mode === 'selection' ? await host.internalAPI.open(original) : undefined
+  if (opened) {
+    const edit = await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: 'human-edit', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: replacement } } })
+    expect(edit.status).toBe('applied')
+  }
+  const current = opened && await host.internalAPI.read(opened.documentId)
+  const started = await engine.start({
+    conversationId: 'ordinary', taskId: 'table', instruction, workspaceRoot, workspaceId: 'local',
+    boundReadPaths: current ? [original] : [],
+    documents: current ? [{ documentId: current.documentId, epoch: current.epoch, revision: current.revision, pinned: true,
+      writable: [{ kind: 'document' }], selection: mode === 'selection' ? [{ kind: 'markdown-range', from: 0, to: 4 }] : [] }] : [],
+    permission: mode === 'read-only' ? 'read-only' : 'workspace', selection,
+    selectionSource: { role: 'conversation', reason: 'fixture' },
+    fileContext: { openFiles: [], references: current || mode === 'unbound' ? [] : [{ path: file, scope: 'file', pinned: true }] },
+    inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] },
+  })
+  const ended = await engine.wait(started.runId)
+  return { ended, workspaceRoot, original, requests, runs, reports, draft: current && await host.internalAPI.read(current.documentId) }
+}
+
+it.each(['create', 'library'] as const)('uses one tool-free author and saves a workbook via %s chat', async mode => {
+  const { ended, workspaceRoot, original, requests, runs, reports } = await run(mode)
+  const tool = requests[0].tools?.find(t => t.name === 'workflow')
+  expect(JSON.stringify(tool)).toContain('builtin.table@1')
+  expect(tool?.inputSchema.required).toEqual([mode === 'library' ? 'goals' : 'method'])
+  expect(ended.status, JSON.stringify({ failure: ended.failure, nodes: ended.workflow?.nodes,
+    errors: ended.tools.filter(t => t.result?.kind === 'error').map(t => t.result) })).toBe('completed')
+  expect(ended.requests).toHaveLength(1)
+  expect(requests).toHaveLength(2)
+  expect(reports).toEqual(['已保存 ' + output])
+  const worker = ended.workflow?.definition.nodes.find(node => node.kind === 'worker')
+  expect(worker).toMatchObject({ singlePass: true })
+  const child = await runs.read(ended.workflow!.nodes[worker!.id].childRunId!)
+  expect(child?.requests).toHaveLength(1)
+  expect(child?.tools).toHaveLength(0)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  const author = JSON.stringify(requests[1].messages)
+  for (const field of ['清单', '数量', '单价', '备注', '合计']) expect(author).toContain(field)
+  expect(author).not.toContain('SAMPLE_VISIBLE_ONLY_IN_WORKBOOK')
+  const saves = ended.tools.filter(t => t.origin === 'host' && t.call.name === 'office.create')
+  expect(saves).toHaveLength(1)
+  expect(saves[0].result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
+  expect(await readFile(original, 'utf8')).toBe(source)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('清单')!
+  expect(sheet.autoFilter).toBe('A1:D3')
+  expect(sheet.getCell('C2').value).toBe('SAMPLE_VISIBLE_ONLY_IN_WORKBOOK')
+  expect(sheet.getCell('D1').value).toBe('合计')
+  expect(sheet.getCell('D2').formula).toBe('A2*B2')
+  expect(sheet.getCell('D3').formula).toBe('A3*B3')
+}, 25_000)
+
+it('uses the one whole open JSON draft and leaves the in-memory edit and disk source intact', async () => {
+  const { ended, requests, original, workspaceRoot, draft } = await run('dirty')
+  expect(JSON.stringify(requests[0].tools)).toContain('builtin.table@1')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[1].messages)).not.toMatch(/另一批|SAMPLE_VISIBLE_ONLY_IN_WORKBOOK/)
+  expect(await readFile(original, 'utf8')).toBe(source)
+  expect(draft).toMatchObject({ dirty: true, model: { source: replacement } })
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('清单')!
+  expect(sheet.getCell('A1').value).toBe('单价')
+  expect(sheet.getCell('C2').value).toBe('另一批')
+  expect(sheet.getCell('D2').formula).toBe('A2*B2')
+  expect(sheet.rowCount).toBe(2)
+}, 25_000)
+
+it('saves a useful workbook but surfaces the actual formula error in the delivery receipt', async () => {
+  const { ended, requests, reports, workspaceRoot } = await run('divide')
+  expect(ended.status).toBe('completed')
+  expect(requests).toHaveLength(2)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('清单')!
+  expect(sheet.getCell('D3').value).toMatchObject({ formula: 'A3/B3', result: { error: '#DIV/0!' } })
+  expect(reports).toHaveLength(1)
+  expect(reports[0]).toContain(output)
+  expect(reports[0]).toContain('公式')
+  expect(reports[0]).toContain('D3')
+}, 25_000)
+
+it('does not apply a late formula plan to a replaced source', async () => {
+  const { ended, workspaceRoot, original } = await run('replace')
+  expect(await readFile(original, 'utf8')).toBe(replacement)
+  expect(ended.tools.some(t => t.call.name === 'office.create' && t.result?.kind === 'read')).toBe(false)
+  expect(await readdir(workspaceRoot)).not.toContain(output)
+}, 25_000)
+
+it.each(['read-only', 'unbound', 'selection'] as const)('offers no extra preset in %s chat', async mode => {
+  const { ended, requests } = await run(mode)
+  expect(ended.status).toBe('completed')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].tools?.some(tool => tool.name === 'workflow')).toBe(false)
+  expect(JSON.stringify(requests[0])).not.toContain('builtin.table@1')
+})

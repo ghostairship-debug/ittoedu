@@ -133,6 +133,8 @@ export interface AgentFileOutcome {
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
 }
 export interface AgentFileService {
+  /** Read the authorized working copy, including unsaved source edits, for a selected preset. */
+  readCurrentMaterial?(context: AgentFileContext, raw: string): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }>
   /** Capture local dependencies of the submitted page, before a separate draft can be written. */
   pageResources?(context: AgentFileContext, page: DocumentSnapshot): Promise<DocumentResources | undefined>
   /** Resolve a page member through its current text owner, without publishing it. */

@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const load = file => require(path.resolve(process.cwd(), file + '.ts'))
 const { compileWorkflowPlan } = load('src/core/tools/WorkflowIntent')
-const { template } = load('src/renderer/workbench/studio/board')
+const { legacyBoard } = load('tests/fixtures/legacyStudioBoards')
 const { studioDeliverySelection, compileStudioPlan } = load('src/shared/workbench/studioPlan')
 const { langGraphHostRecord } = load('tests/fixtures/langGraphHostFixture20261110')
 const execution = file => load('src/main/workbench/execution/' + file)
@@ -54,7 +54,7 @@ async function main() {
   assert.equal(calls.filter(x => x === '核查').length, 1)
   assert.deepEqual(reads.sort(), ['演示', '简报'])
   assert.deepEqual(saves.sort(), ['演示.pptx', '简报.docx'])
-  const { plan } = template('app'), delivery = studioDeliverySelection(plan)
+  const { plan } = legacyBoard('app'), delivery = studioDeliverySelection(plan)
   const html = plan.nodes.find(x => x.kind === 'html')
   const saveCount = selection => compileStudioPlan({ ...plan, delivery: selection }).nodes
     .filter(x => x.call?.name === 'file.save').length

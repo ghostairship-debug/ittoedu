@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { WorkflowLibraryAPI, WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { compileStudioPlan, freezeStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
-import { connect, readBoard, removeSelection, researchPlan, template } from '../../src/renderer/workbench/studio/board'
+import { blankBoard, connect, readBoard, removeSelection, researchPlan } from '../../src/renderer/workbench/studio/board'
+import { legacyBoard, restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
 
@@ -21,10 +22,10 @@ it('keeps old Studio submissions replayable and binds publication only to this r
   ])
   const reviewed = { ...plan, delivery: studioDeliverySelection(plan)! }
   expect(() => freezeStudioPlan(reviewed, original)).toThrow('不一致')
-  expect(() => readBoard({ ...template('blank'), plan: reviewed })).toThrow()
+  expect(() => readBoard({ ...blankBoard(), plan: reviewed })).toThrow()
   expect(() => compileStudioPlan({ ...reviewed, delivery: { ...reviewed.delivery, nodes: ['n2'] } })).toThrow('交付选择')
   for (const [kind, count] of [['story', 3], ['report', 2], ['data', 1], ['app', 1]] as const) {
-    const board = template(kind).plan, run = { ...board, delivery: studioDeliverySelection(board) }
+    const board = legacyBoard(kind).plan, run = { ...board, delivery: studioDeliverySelection(board) }
     const graph = validateWorkflowDefinition(freezeStudioPlan(run, studioInstruction(run)))
     expect(graph.nodes.filter(node => plannedWorkflowProduct(graph, node))).toHaveLength(count)
   }
@@ -32,8 +33,8 @@ it('keeps old Studio submissions replayable and binds publication only to this r
 
 it('keeps the app deliverable ahead of its review and respects an explicit candidate-only run', () => {
   const onRun = vi.fn<(plan: StudioPlan) => void>()
+  restoreLegacyBoard('app-review', 'app')
   render(<WorkflowStudio workspaceId="app-review" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
-  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'app' } })
   fireEvent.click(screen.getByText('运行流程'))
   const html = screen.getByRole('checkbox', { name: /\.html$/ })
   expect(html).toBeChecked()
@@ -61,8 +62,8 @@ it('saves and reconnects a selected fragment without sending its example or libr
   }
   window.desktopAPI = { ...original, workflowLibrary: api }
   const onRun = vi.fn<(plan: StudioPlan) => void>()
+  restoreLegacyBoard('fragments', 'app')
   render(<WorkflowStudio workspaceId="fragments" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
-  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'app' } })
   expect(api.list).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('开发应用', { selector: '.studio-node-body strong' }), { shiftKey: true })
   fireEvent.click(screen.getByText('存为片段 · 1'))
@@ -73,7 +74,7 @@ it('saves and reconnects a selected fragment without sending its example or libr
   await screen.findByText('开发应用 · 第 1 版')
   expect(entries[0]).toMatchObject({ enabled: true, aliases: ['私有别名'], inputs: [{ label: '交互设计' }] })
   fireEvent.click(screen.getByLabelText('关闭流程库'))
-  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'blank' } })
+  fireEvent.click(screen.getByRole('button', { name: '新建工作流' }))
   fireEvent.click(screen.getByText('添加第一个节点'))
   fireEvent.click(screen.getByRole('button', { name: '分析与写作' }))
   fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '确定用途' } })
@@ -102,8 +103,8 @@ it('saves and reconnects a selected fragment without sending its example or libr
 it('offers leaf files at review, shows the saved receipt and chooses a fresh name on another run', () => {
   const onRun = vi.fn<(plan: StudioPlan) => void>()
   const props = { workspaceId: 'delivery', draft: '', route: 'test', onClose: vi.fn(), onRun }
+  restoreLegacyBoard(props.workspaceId, 'story')
   const view = render(<WorkflowStudio {...props}/>)
-  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'story' } })
   fireEvent.click(screen.getByText('运行流程'))
   const word = screen.getByRole('checkbox', { name: /\.docx$/ })
   expect(word).toBeChecked()
@@ -125,7 +126,7 @@ it('offers leaf files at review, shows the saved receipt and chooses a fresh nam
 
 it('validates actual host graphs, compiles independent searches and a result-consuming join', () => {
   for (const name of ['research','visual','data','story','app','report'] as const) {
-    const plan = template(name).plan
+    const plan = legacyBoard(name).plan
     expect(validateWorkflowDefinition(compileStudioPlan(plan))).toMatchObject({ schemaVersion: 2 })
   }
   const mixed = researchPlan(['https://example.com/news', 'exhibition'])
@@ -147,7 +148,7 @@ it('validates actual host graphs, compiles independent searches and a result-con
 })
 
 it('only uses a resolved result from a preceding image and never accepts arbitrary handles', () => {
-  const board = template('visual'), graph = compileStudioPlan(board.plan)
+  const board = legacyBoard('visual'), graph = compileStudioPlan(board.plan)
   const second = graph.nodes[1]
   if (second.kind !== 'tool') throw new Error('expected image tool')
   expect(second.call.name).toBe('image.edit')
@@ -163,8 +164,8 @@ it('only uses a resolved result from a preceding image and never accepts arbitra
 
 it('gives HTML only the first result of each directly connected image in connection order', () => {
   const onRun = vi.fn<(plan: StudioPlan) => void>()
+  restoreLegacyBoard('html-images', 'visual')
   render(<WorkflowStudio workspaceId="html-images" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
-  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'visual' } })
   fireEvent.click(screen.getByText('添加节点'))
   fireEvent.click(screen.getByRole('button', { name: '交互网页' }))
   fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '用两张配图制作网页' } })
@@ -186,6 +187,7 @@ it('gives HTML only the first result of each directly connected image in connect
 
 it('keeps drafts isolated by workspace, persists edits and requires explicit review before sending', () => {
   const props = { workspaceId: 'alpha', draft: '自己的草稿', route: 'test', onClose: vi.fn(), onRun: vi.fn() }
+  restoreLegacyBoard(props.workspaceId)
   const view = render(<WorkflowStudio {...props}/>)
   fireEvent.change(screen.getByLabelText('流程名称'), { target: { value: '甲的研究' } })
   fireEvent.click(screen.getByTitle('撤销'))
@@ -193,7 +195,10 @@ it('keeps drafts isolated by workspace, persists edits and requires explicit rev
   fireEvent.click(screen.getByTitle('重做'))
   view.unmount()
   const next = render(<WorkflowStudio {...props} workspaceId="beta"/>)
-  expect(screen.getByLabelText('流程名称')).toHaveValue('并行调研')
+  expect(screen.getByLabelText('流程名称')).toHaveValue('新工作流')
+  expect(screen.getByText('添加第一个节点')).toBeVisible()
+  expect(screen.getByText('运行流程')).toBeDisabled()
+  expect(screen.queryByLabelText('从模板新建')).toBeNull()
   next.unmount()
   render(<WorkflowStudio {...props}/>)
   expect(screen.getByLabelText('流程名称')).toHaveValue('甲的研究')
@@ -207,6 +212,7 @@ it('keeps drafts isolated by workspace, persists edits and requires explicit rev
 
 it('keeps studio edits across conversations without carrying over a pending submission', () => {
   const props = { workspaceId: 'alpha', draft: '甲', route: 'test', onClose: vi.fn(), onRun: vi.fn() }
+  restoreLegacyBoard(props.workspaceId)
   const view = render(<WorkflowStudio {...props} conversationId="first"/>)
   fireEvent.click(screen.getByText('检索 1'))
   fireEvent.change(screen.getByLabelText('节点名称'), { target: { value: '已编辑节点' } })
@@ -228,8 +234,9 @@ it('keeps studio edits across conversations without carrying over a pending subm
   expect(props.onRun).not.toHaveBeenCalled()
 })
 
-it('keeps the initial graph stable after reopening and does not overwrite another window', () => {
+it('keeps a legacy graph stable after reopening and does not overwrite another window', () => {
   const props = { workspaceId: 'alpha', draft: '', route: 'test', onClose: vi.fn(), onRun: vi.fn(), readOnly: true }
+  restoreLegacyBoard(props.workspaceId)
   const initial = render(<WorkflowStudio {...props}/>)
   const key = 'guoling.studio.v1:alpha'
   const first = localStorage.getItem(key)

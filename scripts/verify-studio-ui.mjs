@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { require } from 'tsx/cjs/api'
+
+const { legacyBoard } = require('../tests/fixtures/legacyStudioBoards.ts', import.meta.url)
 
 const parent = new URL('../output/studio-ui/', import.meta.url)
 await mkdir(parent, { recursive: true })
@@ -196,12 +199,15 @@ try {
   await button('节点属性').click()
   await inspector.getByLabel('流程名称').waitFor()
   await shot('board')
-  await studio.getByLabel('从模板新建').selectOption('report')
+  await studio.getByText('添加第一个节点').waitFor()
+  await studio.locator('input[type=file][accept=".json"]').setInputFiles({
+    name: '旧调研工作流.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacyBoard('report'))),
+  })
   await studio.getByText('研究简报', { exact: true }).first().waitFor()
   await shot('report')
   await button('批量调研').click()
   await studio.getByPlaceholder('例如，比较多个市场或研究问题').fill('课题 A\n课题 B\n课题 C')
-  await button('新建工作流').click()
+  await studio.getByRole('dialog', { name: '批量调研' }).getByRole('button', { name: '新建工作流' }).click()
   await inspector.getByLabel('流程名称').fill('分组研究')
   const first = studio.locator('.studio-node-body').first()
   const rect = await first.boundingBox()

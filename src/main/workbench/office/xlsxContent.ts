@@ -16,7 +16,7 @@ import { transferXlsxRange } from './xlsxRangeTransfer'
 import { inspectXlsxCharts } from './xlsxChartInspection'
 import { addXlsxChart } from './xlsxChartWriter'
 import { composeXlsxSheet, sizeXlsxSheet } from './xlsxComposition'
-import type { XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
+import { validateSheetName, type XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
 import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 import { xlsxFormulaReader } from './xlsxFormulaReader'
 import { isXlsxTime, isXlsxTimeFormat, xlsxTimeFormat, xlsxTimeSerial } from '../../../shared/workbench/xlsxTime'
@@ -260,10 +260,6 @@ export function xlsxStylePart(pkg: OfficePackage): string | undefined {
   if (!pkg.parts[relation]) return undefined
   const style = descendants(pkg.xml(relation), NS.relationship, 'Relationship').find(node => node.getAttribute('Type')?.endsWith('/styles'))
   return style ? pkg.relationships(main).get(style.getAttribute('Id') ?? '') : undefined
-}
-function validateSheetName(allSheets: Sheet[], name: string, previous?: string) {
-  if (!name.trim() || name.length > 31 || /[\\/?*\[\]:\x00-\x1f]/.test(name) || name.startsWith("'") || name.endsWith("'")) throw new Error('工作表名须为 1—31 个字符，不能包含 \\ / ? * [ ] : 或首尾单引号。')
-  if (allSheets.some(sheet => sheet.name !== previous && sheet.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error(`工作表名称已存在：${name}`)
 }
 function assertWorkbookStructureEditable(pkg: OfficePackage) {
   const protection = descendants(pkg.xml(pkg.main()), NS.sheet, 'workbookProtection')[0]

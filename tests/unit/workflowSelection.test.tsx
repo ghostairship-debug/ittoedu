@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
 import type { StudioObjectAi } from '../../src/renderer/workbench/studio/StudioObjectAi'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { studioDraftReferences } from '../../src/renderer/workbench/studioDraftReferences'
@@ -13,6 +14,7 @@ vi.mock('../../src/renderer/workbench/studio/StudioObjectAi', async load => ({
 const props = { workspaceId: 'selection', route: 'test', draft: '', onInsert: vi.fn(), onRun: vi.fn(), onClose: vi.fn() }
 const board = () => readBoard(JSON.parse(localStorage.getItem('guoling.studio.v1:selection')!).items[0].board)
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(screen.getByLabelText('工作流画布'), { key, ctrlKey })
+beforeEach(() => restoreLegacyBoard(props.workspaceId))
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks() })
 
 it('references and edits the whole selection, keeping the graph and unselected tasks intact', () => {

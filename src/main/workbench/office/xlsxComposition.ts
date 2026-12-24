@@ -123,7 +123,8 @@ export function sizeXlsxSheet(input: XlsxCreationSheet, { parse, display }: Layo
     const formatted = numeric && cell.numberFormat ? display(value, cell.numberFormat, false, formula) : undefined
     const sizes = lineWidths(formatted ?? String(value ?? ''), size, bold)
     let required = 0
-    for (const width of sizes) required = Math.max(required, Math.ceil(width + 3))
+    const padding = input.autoFilter && row === 1 ? 6 : 3
+    for (const width of sizes) required = Math.max(required, Math.ceil(width + padding))
     if (!input.columnWidths?.[column - 1] && end === column) {
       const minimum = role === 'input' ? 17 : role === 'output' ? 21 : role && formula ? 18 : role ? 10 : 0
       const width = Math.max(minimum, Math.min(numeric ? 255 : 42, required))
@@ -170,6 +171,9 @@ export function composeXlsxSheet(sheet: Worksheet, input: XlsxCreationSheet, too
   const designed = !!input.regions?.length
   if (input.header && input.rows.length) sheet.views = [{ state: 'frozen', ySplit: 1, showGridLines: !designed }]
   else if (designed) sheet.views = [{ state: 'normal', showGridLines: false }]
+  if (input.autoFilter && sheet.columnCount && input.rows.length) {
+    sheet.autoFilter = { from: 'A1', to: { row: input.rows.length, column: sheet.columnCount } }
+  }
   for (const line of cells.values()) for (const cell of line.values()) {
     const { row, column, end, role } = cell
     const target = sheet.getCell(row, column)
