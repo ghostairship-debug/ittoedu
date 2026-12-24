@@ -7,6 +7,7 @@ import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import type { prepareGlxReader } from '../glx/GlxDelivery'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
 import type { DocumentDeliveryServicePort, ExportFormat, ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { DocumentDeliveryOperationStore, type DeliveryOperationRecord } from './DocumentDeliveryOperationStore'
@@ -22,6 +23,7 @@ export interface DocumentDeliveryServiceOptions {
     withFileLease<T>(documentId: string, work: (read: () => DocumentSnapshot) => Promise<T>): Promise<T>
   }
   operations: DocumentDeliveryOperationStore
+  workspaceRoot?(runId: string): string | null | undefined
   /** Main enforces the frozen access profile here, including ask approval. */
   authorize(input: { runId: string; documentId: string; operation: 'save' | 'export' }): Promise<void>
   /** Main applies workspace/conversation-home naming and path authorization. */
@@ -140,6 +142,17 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       const receipt: SaveReceipt = { status: 'saved', path: snapshot.binding.path, documentId: snapshot.documentId, epoch: snapshot.epoch,
         savedRevision, currentRevision: snapshot.revision, fileVersion: snapshot.binding.version, dirty: snapshot.dirty,
         warnings: [...warnings, ...(snapshot.dirty ? ['保存期间又有新修改；当前文档仍未全部保存'] : [])] }
+      if (!snapshot.dirty && savedRevision === snapshot.revision && isHtmlDocument(snapshot)) {
+        try {
+          const root = this.options.workspaceRoot?.(input.runId)
+          if (root && isInsideRoot(root, snapshot.binding.path)) {
+            const { savedPageMissing } = await import('../execution/effectivePageDraft.js')
+            receipt.missing = await savedPageMissing(root, snapshot.binding.path, snapshot.model.source)
+          }
+        } catch {
+          receipt.warnings = [...receipt.warnings, '网页已保存，未能核实所引用的资源。']
+        }
+      }
       try { await this.options.operations.patch(input.runId, input.operationId, { status: 'completed', receipt, path: receipt.path, fileVersion: receipt.fileVersion }) }
       catch (error) { throw new DocumentDeliveryOutcomeUnknown(error) }
       return receipt

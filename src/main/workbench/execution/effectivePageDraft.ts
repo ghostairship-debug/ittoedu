@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { saveFact } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -78,11 +79,13 @@ export function resolveEffectivePageDraft(input: {
   const written = pageIdentity(data?.identity ?? data)
   const identity = known?.identity ?? pageIdentity(input.identity) ?? written
   const source = data?.source ?? input.source
+  const registered = saveFact('file.save', receipt)?.missing
   const draft: EffectivePageDraft = known ?? {
     callId, path: data?.path ?? input.path, identity, receipt, source,
     inlined: !!input.inlined,
     status: identity ? 'verified' : 'unresolved',
-    missing: missingPageResources(source, [...input.missing ?? [], ...data?.missing ?? []]),
+    missing: registered ? [...new Set([...registered, ...input.missing ?? []])]
+      : missingPageResources(source, [...input.missing ?? [], ...data?.missing ?? []]),
   }
   if (data?.dirty || path.relative(draft.path, input.path)
     || written && verifyEffectiveDraftIdentity(draft, { identity: written }) === 'stale') draft.status = 'stale'
@@ -99,13 +102,25 @@ export function resolveEffectivePageDraft(input: {
   return draft
 }
 
+async function missingFiles(root: ExecutionRunRecord['input']['workspaceRoot'], file: string, source: string) {
+  const refs = (await collectPageFiles(source, [], undefined, false)).missing
+  return refs.length ? missingDiskReferences(root, file, refs) : []
+}
+
+export async function savedPageMissing(root: string, file: string, source: string) {
+  return missingPageResources(source, await missingFiles(root, file, source))
+}
+
 /** Inspect the writer's final source, including any merged edits and inline images. */
 export async function registerSavedPage(root: ExecutionRunRecord['input']['workspaceRoot'], input: {
   store: EffectivePageDraftStore; callId: string; path: string; source: string; receipt?: ToolResult
   identity?: PageIdentity; inlined?: boolean; unresolvedRefs?: string[]
 }) {
-  const refs = (await collectPageFiles(input.source, [], undefined, false)).missing
-  const missing = refs.length ? await missingDiskReferences(root, input.path, refs) : []
+  // A formal save already recorded its resource facts in the delivery journal.
+  // Enriching that receipt here would make a recovered save disagree with the original.
+  const saved = saveFact('file.save', input.receipt)
+  if (saved) return resolveEffectivePageDraft({ ...input, missing: input.unresolvedRefs })
+  const missing = await missingFiles(root, input.path, input.source)
   const draft = resolveEffectivePageDraft({ ...input, missing: [...input.unresolvedRefs ?? [], ...missing] })
   if (input.receipt?.kind === 'read') Object.assign(input.receipt.data as object, { missing: draft.missing })
   return draft

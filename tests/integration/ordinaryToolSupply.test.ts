@@ -86,15 +86,18 @@ const example = '首次点击后 disabled 会阻止重复报名。示例：\n\n~
 
 function enableDelivery({ documents, root, workspace }: Pick<Awaited<ReturnType<typeof desktop>>, 'documents' | 'root' | 'workspace'>,
   services: HostToolServices = {}) {
-  documents.tools.configureHostServices({ ...services, deliveries: new DocumentDeliveryService({
+  const deliveries = new DocumentDeliveryService({
     documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
       lookupSave: documents.lookupSave.bind(documents),
       withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(() => lease.read())) },
     operations: new DocumentDeliveryOperationStore(join(root, 'delivery')), authorize: async () => {},
+    workspaceRoot: () => workspace.rootPath,
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
       () => ({ permission: 'workspace', workspaceRoot: workspace.rootPath })),
     resolveExportDestination: async () => null, writer: workbenchExportWriter,
-  }) })
+  })
+  documents.tools.configureHostServices({ ...services, deliveries })
+  return deliveries
 }
 
 async function approvalFor(service: ExecutionDesktopService, conversationId: string, toolName: string) {
@@ -1756,7 +1759,7 @@ it('routes identical source to chat, the bound draft and one explicit save witho
   expect(await readdir(workspace.rootPath)).toEqual(['排期.txt'])
   const saved = await send('请将当前网页另存为工作空间 ./ 里的「' + destination + '」，并在回答中附上完整 HTML 全文。', target())
   expect(saved.tools).toMatchObject([
-    { call: { name: 'file.save' }, result: { data: { status: 'saved', documentId, epoch, savedRevision: edited.revision } } }])
+    { call: { name: 'file.save' }, result: { data: { status: 'saved', documentId, epoch, savedRevision: edited.revision, missing: [] } } }])
   expect(saved.messages.at(-1)?.content).toBe(reply)
   const pending = { ...saved.tools[0], state: 'executing' as const, result: undefined, receiptTime: undefined }
   await service.runs.save({ ...saved, tools: [pending], status: 'running', version: saved.version + 1 })
@@ -1769,6 +1772,21 @@ it('routes identical source to chat, the bound draft and one explicit save witho
   expect((await readdir(workspace.rootPath)).sort()).toEqual(['排期.txt', destination].sort())
   expect(await readFile(schedule, 'utf8')).toBe(scheduleText)
   expect(await readFile(join(workspace.rootPath, destination), 'utf8')).toBe(changed)
+})
+
+it('recovers the missing HTML references at save time even after the workspace changes', async () => {
+  const h = await desktop(() => { throw new Error('Unexpected request') })
+  const deliveries = enableDelivery(h)
+  const file = (name: string) => join(h.workspace.rootPath, name)
+  await writeFile(file('ready.js'), 'void 0')
+  const draft = await h.documents.createHtmlDraft('<script src="ready.js"></script><script src="later.js"></script>',
+    { assets: {}, components: {} }, undefined, () => true)
+  const identity = { runId: randomUUID(), operationId: randomUUID(), requestDigest: randomUUID() }
+  const saved = await deliveries.save({ ...identity, documentId: draft.documentId, epoch: draft.epoch,
+    baseRevision: draft.revision, destination: 'page.html' })
+  expect(saved).toMatchObject({ status: 'saved', missing: ['later.js'] })
+  await writeFile(file('later.js'), 'void 0')
+  expect(await deliveries.lookup(identity)).toEqual(saved)
 })
 
 it('rejects a whole-draft replacement if the supplied version changed before dispatch', async ({ task }) => {

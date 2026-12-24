@@ -353,6 +353,8 @@ export interface ExportPageOptions {
 
 export type SaveReceipt = {
   status: 'saved' | 'rejected' | 'failed'
+  /** HTML references missing at publication. Omitted if not inspected. */
+  missing?: string[]
   path?: string
   documentId: string
   epoch: string

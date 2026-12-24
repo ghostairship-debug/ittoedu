@@ -329,6 +329,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       lookupSave: (documentId, identity) => host.lookupSave(documentId, identity),
       withFileLease: (documentId, work) => host.registry.get(documentId).withFileLease(lease => work(() => lease.read())) },
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'document-delivery-operations')),
+    workspaceRoot: runId => host.tools.runFileAccess(runId)?.workspaceRoot,
     taskRunIds: runId => new ExecutionRunStore(path.join(directory, 'runs')).taskLineage(runId),
     authorize: async ({ runId }) => {
       if (host.tools.runFileAccess(runId)?.permission === 'read-only') throw new Error('只读任务不能保存或导出文件')
