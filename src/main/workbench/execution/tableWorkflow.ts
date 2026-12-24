@@ -6,7 +6,7 @@ import { readPresetMaterial, type PresetRead, type PresetRun as TableRun } from 
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import { studioMaterialViews, studioTargetFileSchema } from '../../../shared/workbench/studioPlan'
+import { studioMaterialViews, studioTargetFileSchema, workflowFileName } from '../../../shared/workbench/studioPlan'
 import type { WorkflowMaterialInput } from '../../../shared/workbench/workflowDiscovery'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '../../../shared/workbench/workflow'
@@ -17,6 +17,7 @@ import { prepareWorkflowDocument } from '../office/workflowDocument'
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
 const pageMethod = 'builtin.data-page@1'
+const svgMethod = 'builtin.data-svg@1'
 const pageId = 'table:page'
 const authorId = 'table:formulas', createId = 'table:save'
 const secondAuthor = 'table:companion', secondSave = 'table:publish'
@@ -34,6 +35,7 @@ export function tableTool(history: boolean): ModelToolDefinition {
 }
 const tableWithPlan = quickTable.extend({ plan: z.record(z.string(), z.unknown()).optional() })
 const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: studioTargetFileSchema.optional() })
+const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional() })
 
 function pageRows(bytes: Uint8Array, instruction?: string) {
   const table = prepareWorkflowTable(new TextDecoder('utf-8', { fatal: true }).decode(bytes), instruction)
@@ -47,14 +49,17 @@ function pageRows(bytes: Uint8Array, instruction?: string) {
 export async function prepareTableEntry(run: PresetRead, files?: AgentFileService) {
   const { version, bytes } = await readTable(run, files)
   const { summary, rows } = pageRows(bytes, run.record.input.instruction)
-  const pageHint = rows ? '用整份 JSON 新建单个离线网页、交互小工具或应用，直接选 builtin.data-page@1 即可。自动按用户原话编写交互、内嵌全部原始字段并保存 index.html。不需代码或 plan。若只可公开部分信息、需要脱敏或另有交付，改用通用工具。' : ''
+  const pageHint = rows ? '按 JSON 原顺序、同一版式逐条排成一张可编辑 SVG，用 builtin.data-svg@1，自动设计并填表。每项需单独绘图请用通用工具。用整份 JSON 新建单个离线网页、交互小工具或应用，选 builtin.data-page@1，自动编写交互并内嵌全部原始字段。两者按用户原话制作，只需方法和文件名，不需代码或 plan。若要先筛选、脱敏或另有交付，改用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
     description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
-    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod]) })
+    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod]),
+      targetFile: workflowFileName.optional() })
       : tableWithPlan).omit({ shared: true })) as ModelToolDefinition['inputSchema'] }
   return { tool, summary: '当前完整表结构，原始行由宿主直接导入。\n' + summary, versions: [version] }
 }
 export function expandTableRequest(input: unknown, instruction: string) {
+  // The studio canvas has no SVG node. Keep its file name on the preset request.
+  if (svgRequest.safeParse(input).success) return { goals: [{ goal: instruction, use: svgMethod }] }
   const page = pageRequest.safeParse(input)
   if (page.success) return { goals: [{ goal: instruction, kind: 'html', use: pageMethod, targetFile: page.data.targetFile }] }
   const quick = tableWithPlan.safeParse(input)
@@ -91,7 +96,7 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 }
 
 export function requestsTable(input: WorkflowComposition) {
-  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod)
+  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod || goal.use === svgMethod)
 }
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx']).optional() })
@@ -117,19 +122,22 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
   entry?: { input: unknown; versions?: string[] }) {
   const { goals } = request
-  if (goals.length === 1 && goals[0].kind === 'html' && goals[0].use === pageMethod) {
+  const svg = goals[0].use === svgMethod
+  if (goals.length === 1 && (svg || goals[0].kind === 'html' && goals[0].use === pageMethod)) {
     const { bytes, version, source } = await readTable(run, files)
-    if (version !== entry?.versions?.[0] || !pageRequest.safeParse(entry.input).success)
-      throw new Error('互动网页需要引用当前完整的 JSON 数组，请重新确认原稿。')
+    const preset = (svg ? svgRequest : pageRequest).safeParse(entry?.input)
+    if (version !== entry?.versions?.[0] || !preset.success)
+      throw new Error('请引用当前完整的 JSON 数组，并确认输出文件名。')
     const { rows } = pageRows(bytes)
-    if (!rows) throw new Error('网页数据需为相同字段的记录数组。')
+    if (!rows) throw new Error('数据需为相同字段的记录数组。')
     // Keep user keys out of the workflow expression language. Only the host
     // opens this field, the isolated model receives a sample.
     const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
       fields: { json: JSON.stringify(rows) } }]
-    const label = '制作互动网页'
-    const product = { file: goals[0].targetFile ?? 'index.html', format: 'text' as const, portableHtml: true as const }
-    const definition: WorkflowDefinition = { name: '数据互动网页', schemaVersion: 2, nodes: [
+    const label = svg ? '设计数据图' : '制作互动网页'
+    const product = { file: preset.data.targetFile ?? (svg ? '设计.svg' : 'index.html'), format: 'text' as const,
+      ...(!svg && { portableHtml: true as const }) }
+    const definition: WorkflowDefinition = { name: svg ? '数据矢量图' : '数据互动网页', schemaVersion: 2, nodes: [
       { id: pageId, kind: 'worker', label, task: run.record.input.instruction, singlePass: true,
         inputs: { materials: studioMaterialViews(bound, true) }, product, delegation: { delivery: 'text' } },
       workflowSaveNode(pageId, label, product),

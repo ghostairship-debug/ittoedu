@@ -6,10 +6,12 @@ import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './
 const studioFileKinds = ['html', 'docx', 'xlsx', 'pptx'] as const
 export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', ...studioFileKinds] as const
 const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
-export const studioTargetFileSchema = z.string().max(255).refine(file =>
+export const workflowFileName = z.string().max(255).refine(file =>
   file === file.trim() && !file.startsWith('.') && !file.includes('..') && !/[\x00-\x1f\\/:*?"<>|]/.test(file)
-  && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(file)
-  && studioFileKinds.some(kind => file.toLowerCase().endsWith('.' + kind)),
+  && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(file),
+  '请使用不含目录的交付文件名。')
+export const studioTargetFileSchema = workflowFileName.refine(file =>
+  studioFileKinds.some(kind => file.toLowerCase().endsWith('.' + kind)),
   '请使用不含目录的交付文件名，扩展名须与成果类型一致。')
 export const matchesStudioTarget = ({ kind, targetFile }: { kind?: string; targetFile?: string }) =>
   !targetFile || !kind || targetFile.toLowerCase().endsWith('.' + kind)

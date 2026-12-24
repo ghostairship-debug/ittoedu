@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { DOMParser } from '@xmldom/xmldom'
 import { expect, it, onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -32,7 +33,18 @@ const call = { method: 'builtin.data-page@1', targetFile: 'index.html' }
 const fragment = `<button id="last">查看末条</button><output id="value"></output>
 <script>document.querySelector('#last').onclick=()=>{document.querySelector('#value').textContent=window.DATA.at(-1).name}</script>`
 
-async function run(editDuringAuthoring = false) {
+const pageTask = { rows, call, instruction, fragment, changed }
+const svgRows = [{ name: '松影站', count: 127 }, { name: '江湾&<桥>', count: 436 }, { name: '沿江公共自行车服务站', count: 152 }]
+const svgTask = {
+  rows: svgRows,
+  call: { method: 'builtin.data-svg@1', targetFile: 'result.svg' },
+  instruction: '请把引用的站点名称按原顺序排成单列，做成一张可编辑的 result.svg。',
+  fragment: '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="400"><g data-repeat="1 0 60"><text y="30">{{name}}</text></g></svg>',
+  changed: JSON.stringify([svgRows[0], { ...svgRows[1], name: '江湾&<河>' }, svgRows[2]]),
+}
+
+async function run(spec = pageTask, editDuringAuthoring = false) {
+  const { rows, call, instruction, fragment, changed } = spec
   const root = await mkdtemp(join(tmpdir(), 'data-page-')), workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const host = new DocumentHostService(join(root, 'documents')), file = join(workspaceRoot, 'items.json')
   await writeFile(file, JSON.stringify(rows))
@@ -83,8 +95,16 @@ async function run(editDuringAuthoring = false) {
   expect(JSON.stringify(requests[0].tools?.find(t => t.name === 'workflow'))).toContain(call.method)
   expect(requests[1]?.tools ?? []).toHaveLength(0)
   const task = JSON.stringify(requests[1]?.messages)
-  for (const row of rows.slice(0, 2)) expect(task).toContain(row.name)
-  expect(task).not.toContain('末条原文')
+  if (call.method === svgTask.call.method) {
+    expect(task).toContain(rows[0].name)
+    expect(task).toContain(rows[2].name)
+    expect(task).not.toContain('江湾')
+    expect(task).toContain(String(Math.max(...rows.map(row => row.count))))
+    expect(task).toContain(String(rows.reduce((sum, row) => sum + row.count, 0)))
+  } else {
+    for (const row of rows.slice(0, 2)) expect(task).toContain(row.name)
+    expect(task).not.toContain('末条原文')
+  }
   expect(await readFile(file, 'utf8')).toBe(JSON.stringify(rows))
   return { ended, requests, workspaceRoot, draft: opened && await host.internalAPI.read(opened.documentId) }
 }
@@ -108,9 +128,28 @@ it('embeds all records safely after one tool-free author sees only two samples',
 }, 25_000)
 
 it('keeps a newer unsaved edit and does not publish a page based on the previous draft', async () => {
-  const { draft, ended, workspaceRoot } = await run(true)
+  const { draft, ended, workspaceRoot } = await run(pageTask, true)
   expect(draft).toMatchObject({ dirty: true, model: { source: changed } })
   const save = ended.tools.find(t => t.call.name === 'file.save')
   expect(save?.result).toMatchObject({ kind: 'error', code: 'workflow-source-unavailable', message: expect.stringContaining('原始数据已变更') })
   expect(await readdir(workspaceRoot)).not.toContain(call.targetFile)
+}, 25_000)
+
+it('uses one tool-free SVG author and restores every station name as editable XML text', async () => {
+  const { requests, workspaceRoot } = await run(svgTask)
+  expect(requests).toHaveLength(2)
+  const xml = await readFile(join(workspaceRoot, svgTask.call.targetFile), 'utf8')
+  const doc = new DOMParser().parseFromString(xml, 'image/svg+xml')
+  const ns = 'http://www.w3.org/2000/svg'
+  expect(doc.documentElement.namespaceURI).toBe(ns)
+  expect(doc.documentElement.localName).toBe('svg')
+  expect(Array.from(doc.getElementsByTagNameNS(ns, 'text'), t => t.textContent)).toEqual(svgRows.map(r => r.name))
+  expect(xml).toMatch(/&(?:amp|#38|#x26);/)
+  expect(xml).not.toContain('<桥>')
+}, 25_000)
+
+it('does not publish the SVG after an unsampled name changes in the open draft', async () => {
+  const { draft, workspaceRoot } = await run(svgTask, true)
+  expect(draft).toMatchObject({ dirty: true, model: { source: svgTask.changed } })
+  expect(await readdir(workspaceRoot)).not.toContain(svgTask.call.targetFile)
 }, 25_000)
