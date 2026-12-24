@@ -5,7 +5,9 @@ import { cellName } from '../../shared/workbench/xlsxCoordinates'
 import { inlineCommitTarget } from './glxInlineEdit'
 import type { InlinePlacement } from './glxInlineTarget'
 import type { EditorHit } from './glxSourceEditing'
-import { changeTable, sourceTable, tableGrid, type TableAction } from './glxTable'
+import { changeTable, emptyReaderCell, isReaderCell, readerEntry, sourceTable, tableGrid, type TableAction } from './glxTable'
+import { GlxDataFigureDialog } from './GlxDataFigureDialog'
+import { dataFigure, figureDefaults } from './glxDataFigure'
 import './glxTable.css'
 
 type Options = {
@@ -81,8 +83,31 @@ function TableEditor({ draft, busy, error, onDirty, warn, cancel, apply }: {
   const modal = useRef<HTMLDialogElement>(null)
   const [selected, select] = useState(draft.selected)
   const [version, refresh] = useState(0)
+  const [, updateEmpty] = useState(0)
   const { table } = draft
   const { slots, rows } = tableGrid(table)
+  const [chart, setChart] = useState<ReturnType<typeof figureDefaults>>()
+  function addFigure() {
+    if (!rows.length || rows.some(row => row.cells.length !== rows[0].cells.length) ||
+        slots.some(slot => slot.height !== 1 || slot.width !== 1 || isReaderCell(slot.cell))) {
+      warn('请先选择不含合并格、读者输入框的规则表格。')
+      return
+    }
+    const grid = rows.map(row => Array.from(row.cells, cell => cell.id || 'cell-' + crypto.randomUUID()))
+    setChart(figureDefaults(grid, rows.length > 1 && Array.from(rows[0].cells).every(cell => cell.localName === 'th')))
+  }
+  const open = isReaderCell(selected)
+  const empty = slots.filter(slot => emptyReaderCell(slot.cell, draft.bound))
+  function toggleEntry(all = false) {
+    if (!all && open) selected.replaceChildren()
+    else for (const slot of empty) {
+      if (all || slot.cell === selected)
+        slot.cell.innerHTML = readerEntry(cellName({ row: slot.row + 1, column: slot.col + 1 }))
+    }
+    refresh(v => v + 1)
+    warn('')
+    onDirty()
+  }
   const fields = textParts(selected, draft.bound)
   const index = slots.findIndex(slot => slot.cell === selected)
   const style = selected.style
@@ -130,6 +155,10 @@ function TableEditor({ draft, busy, error, onDirty, warn, cancel, apply }: {
     <fieldset disabled={busy}>
       <div className="glx-table-tools">
         {actions.map(action => <button type="button" key={action} onClick={() => change(action)}>{action}</button>)}
+        <button type="button" disabled={!open && !empty.some(slot => slot.cell === selected)}
+          onClick={() => toggleEntry()}>{open ? '取消此格填写' : '此格给读者填写'}</button>
+        <button type="button" disabled={!empty.length} onClick={() => toggleEntry(true)}>全部空格给读者填写</button>
+        <button type="button" onClick={addFigure}>在表后生成图表</button>
       </div>
       <div className="glx-table-tools">
         <button type="button" aria-pressed={bold} onClick={() => format({ fontWeight: bold ? '400' : '700' })}>加粗</button>
@@ -153,7 +182,9 @@ function TableEditor({ draft, busy, error, onDirty, warn, cancel, apply }: {
                 onCompositionStart={() => { draft.composing = true }}
                 onCompositionEnd={() => { draft.composing = false }}
                 onChange={event => {
+                  const wasEmpty = emptyReaderCell(cell, draft.bound)
                   part.textContent = event.target.value
+                  if (wasEmpty !== emptyReaderCell(cell, draft.bound)) updateEmpty(n => n + 1)
                   if (event.target.value.includes('\n')) cell.style.whiteSpace = 'pre-wrap'
                   onDirty()
                 }}
@@ -163,13 +194,21 @@ function TableEditor({ draft, busy, error, onDirty, warn, cancel, apply }: {
                   event.preventDefault()
                   event.stopPropagation()
                   advance(event.shiftKey)
-                }} />) : cell.textContent}
+                }} />) : isReaderCell(cell) ? <small>读者填写</small> : cell.textContent}
           </td>
         })}</tr>)}
       </tbody></table></div>
-      {!fields.length && <span>此格含联动数据或复杂内容，请回到画面中选择具体文字或数据源修改。</span>}
+      {open ? <span>读者可在试运行和离线网页中填写。</span> : !fields.length &&
+        <span>此格含联动数据或复杂内容，请回到画面中选择具体文字或数据源修改。</span>}
       {error && <div role="alert">{error}</div>}
       <footer><button type="button" onClick={cancel}>取消</button><button type="button" onClick={apply}>应用表格</button></footer>
     </fieldset>
+    {chart && <GlxDataFigureDialog initial={chart} onClose={() => setChart(undefined)} onApply={config => {
+      const html = dataFigure(config)
+      rows.forEach((row, i) => Array.from(row.cells).forEach((cell, j) => { cell.id = config.grid[i][j] }))
+      draft.appendFigure(html)
+      onDirty()
+      apply()
+    }} />}
   </dialog>
 }

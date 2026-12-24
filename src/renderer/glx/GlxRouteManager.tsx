@@ -236,6 +236,6 @@ function RoutePanel({ project, pageId, cameraId, readOnly, forms, routeId, onRou
           () => visitStop(stops.length))}><ListPlus size={13} />加入</button>
       </div> : <small>请先在画布取景并保存镜头。</small>}
     </>}
-    {!editing && <small>讲解路线供作者演示，读者按作品中的实际动作推进。</small>}
+    {!editing && <small>导出网页时可勾选讲解路线，让读者逐步展开。</small>}
   </div>
 }

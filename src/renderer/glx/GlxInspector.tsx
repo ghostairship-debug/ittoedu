@@ -1,11 +1,12 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
-import { blockOnPage, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blocksForPage, type BackgroundScope, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { copyPath } from './glxCopyPath'
 import { blockDraft, readNumber, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { NumberInput, RectFields } from './GlxInspectorFields'
+import type { InspectorRecoveryOwner } from './useGlxInspectorRecovery'
 import { lensRect, newCameraTiming } from './GlxCameraFrames'
 import { visualBounds } from './glxSurfaceGeometry'
 import { GlxCameraList } from './GlxCameraList'
@@ -16,7 +17,7 @@ import { GlxMediaEditor, isGlxMedia } from './GlxMediaEditor'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
 import { inScene, pageScene } from './useGlxScene'
-import { copyScene, isolateInScene } from './glxSceneEdits'
+import { duplicateScene, isolateInScene, restoreSceneDifferences, sceneDifferences } from './glxSceneEdits'
 import './GlxInspector.css'
 
 export type { GlxInspectorHandle }
@@ -27,6 +28,7 @@ type Scene = ProjectData['canvas']['states'][number]
 type Operations = ProjectEditInput['operations']
 
 export interface GlxInspectorProps extends GlxRouteProps {
+  recovery?: InspectorRecoveryOwner
   pageObjects?: ReactNode
   project: ProjectData
   scope?: GlxDocumentScope
@@ -37,7 +39,7 @@ export interface GlxInspectorProps extends GlxRouteProps {
   selected: string[]
   selectedPages?: string[]
   onFrameCamera?(cameraId?: string): void
-  onImportBackground?(scope: 'page' | 'deck'): Promise<void>
+  onImportBackground?(scope: BackgroundScope): Promise<void>
   onDemonstrate?(id: string): void
   onDirtyChange?(dirty: boolean): void
   onLocate?(pageId: string, blockId?: string, ids?: string[]): void
@@ -65,6 +67,9 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const cameras = canvas.cameras.filter(c => c.pageId === pageId)
   const states = canvas.states.filter(s => s.pageId === pageId)
   const state = pageScene(project, pageId, stateId)
+  const differences = state && !props.showAllLayers ? sceneDifferences(project, state) : []
+  const localBackground = !!state?.background && !props.showAllLayers
+  const differenceCount = differences.length + Number(localBackground)
   const visible = (id: string) => !!props.showAllLayers || blocks.some(b => b.id === id && inScene(state, b))
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
@@ -106,6 +111,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const currentCamera = cameras.find(c => c.id === cameraId)
   const copyRestriction = single && (!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用'
     : single.global ? '先将全局图层恢复为本页对象' : single.groupId ? '请先取消组合' : '')
+  const stepRestriction = single && !Object.hasOwn(files, single.path) && single.shared && !single.global && !single.groupId
+    ? '' : copyRestriction
 
   function icon(Icon: LucideIcon, label: string, click: () => void) {
     return <button type="button" title={label} aria-label={label} disabled={readOnly} onClick={click}><Icon size={14} /></button>
@@ -126,7 +133,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       ...(original && {
         name: original.name, image: original.image, officeView: original.officeView, captions: original.captions, clip: original.clip,
         media: original.media, anchorId: original.anchorId,
-        rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth,
+        rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth, webView: original.webView,
         sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets, onClick: original.onClick,
       }) } }]
     const shown = state
@@ -139,17 +146,33 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     return bindForm(kind + ':' + block.id, form => put(blockDraft(block, kind, new FormData(form), pageId)))
   }
 
-  function showState(next?: Scene) {
+  function showState(next?: Scene, copies?: Map<string, string>) {
     onState(next?.id)
     const included = (id: string) => blocks.some(b => b.id === id && inScene(next, b))
     if (currentCamera?.blockId && !included(currentCamera.blockId)) onCamera()
-    onSelect(selected.filter(included))
+    onSelect(selected.flatMap(id => {
+      const copy = copies?.get(id)
+      return copy ? [copy] : included(id) ? [id] : []
+    }))
   }
 
   function duplicateState(source: Scene) {
     if (drafts.has('view')) return onError('请先保存或取消正在编辑的镜头或状态。')
-    const next = copyScene(states, source)
-    void commit([{ op: 'state.add', state: next }], () => { setView(undefined); showState(next) })
+    const { next, operations, copies } = duplicateScene(project, source)
+    void commit(operations, () => {
+      setView(undefined)
+      showState(next, copies)
+    })
+  }
+
+  function clearDifferences(rows = differences, background = localBackground) {
+    if (!state || !rows.length && !background) return
+    if (drafts.size) return onError('请先应用或放弃已有输入，再恢复本步差异。')
+    const { operations, visibleBlockIds } = restoreSceneDifferences(project, state, rows, background)
+    void commit(operations, () => {
+      setView(undefined)
+      showState({ ...state, visibleBlockIds })
+    })
   }
 
   function isolate(block: Block, scene: Scene) {
@@ -203,8 +226,11 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           const rotation = readNumber(fields, 'rotation')
           if (seconds < 0) throw new Error('过渡时长不能为负')
           const easing = String(fields.get('easing') ?? newCameraTiming.easing)
+          const keepFocus = editing.item?.follow && (blockId ? blockId === editing.item.blockId
+            : JSON.stringify(readRect(fields)) === JSON.stringify(editing.item.viewport))
           const patch = {
             name, ...(blockId ? { blockId } : { viewport: readRect(fields) }),
+            ...(keepFocus && {follow:editing.item?.follow}),
             ...(initial !== !!editing.item?.initial && { initial }),
             ...(rotation !== (editing.item?.rotation ?? 0) && { rotation }),
             ...((!editing.item || seconds !== (editing.item.seconds ?? 0)) && { seconds }),
@@ -233,7 +259,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     while (list.some(item => item.name === title + ' ' + number)) number++
     const saved = drafts.get('view')?.data
     const checked = saved ? saved.getAll('visible').map(String) : edit.kind === 'state' && edit.item ? edit.item.visibleBlockIds
-      : chosen.length ? chosen.map(b => b.id) : state?.visibleBlockIds
+      : !states.length ? blocks.filter(b => !b.initiallyHidden).map(b => b.id)
+        : chosen.length ? chosen.map(b => b.id) : state?.visibleBlockIds
     const id = view!.id
     return <form key={edit.kind + ':' + id} inert={readOnly} className="glx-inspector__editor"
       {...bindForm('view', captureView, data => {
@@ -245,6 +272,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       <input name="name" aria-label={title + '名称'} autoFocus required defaultValue={String(saved?.get('name') ?? edit.item?.name ?? title + ' ' + number)}
         onFocus={event => event.target.select()} />
       {edit.kind === 'camera' ? <>
+        {edit.item?.follow && <small>跟随网页近景。进入取景可更改留幅或重新对准。</small>}
         <select name="target" aria-label="镜头目标" value={target} onChange={event => setTarget(event.target.value)}>
           <option value="">固定取景</option>
           {blocks.map(b => <option key={b.id} value={b.id}>跟随 {label(b)}</option>)}
@@ -263,7 +291,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           </select></label>
         </div>
       </> : <>
-        <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? !!edit.item?.initial} />设为初始状态</label>
+        <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? (!states.length || !!edit.item?.initial)} />设为初始状态</label>
         {!!blocks.length && <div className="glx-inspector__list" role="group" aria-label="显示对象">
           {blocks.map(b => <label key={b.id} title={b.path}>
             <input type="checkbox" name="visible" value={b.id} defaultChecked={checked ? checked.includes(b.id) : inScene(edit.item ?? state, b)} />
@@ -318,7 +346,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       <summary>属性 {single && <small>{single.name || single.path.split('/').pop()}</small>}</summary>
       <section>
       {single && !single.locked && !single.hidden && <>
-        <form key={reset + single.id + JSON.stringify(single.frame)} inert={readOnly} {...bindBlock(single, 'frame')}>
+        <form key={reset + single.id + JSON.stringify(single.frame) + !!drafts.get('frame:' + single.id)?.input?.restored} inert={readOnly} {...bindBlock(single, 'frame')}>
           <div className="glx-inspector__row"><small>{single.shared ? '共享原件' : '独立副本'}</small>
             {drafts.has('frame:' + single.id) && <button type="button" onClick={() => resetDraft('frame:' + single.id)}
               aria-label="放弃位置与尺寸输入">放弃输入</button>}
@@ -331,7 +359,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         {isGlxMedia(project, single.path) && <>
         <button type="button" disabled={readOnly} onClick={() => onOpen(single.path, undefined, single.id)}>
           <FilePenLine size={14} />编辑片段与字幕</button>
-        <form key={reset + single.id + JSON.stringify(single.clip)} inert={readOnly}
+        <form key={reset + single.id + JSON.stringify(single.clip) + !!drafts.get('clip:' + single.id)?.input?.restored} inert={readOnly}
           {...bindBlock(single, 'clip')} aria-label="播放片段">
           <div className="glx-inspector__actions">
             <label>入点（秒）<NumberInput name="start" min="0" defaultValue={String(drafts.get('clip:' + single.id)?.data.get('start') ?? single.clip?.start ?? 0)} /></label>
@@ -353,12 +381,12 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
             title={copyRestriction || '复制原件，后续编辑互不影响'}
             onClick={() => place(single.path, single, true)}><Copy size={13} />新增独立副本</button>
         </div>
-        {state && !props.showAllLayers && (!single.shared && single.initiallyHidden && !states.some(s => s !== state && inScene(s, single))
+        {state && !props.showAllLayers && ((!single.shared || single.stepSourceId) && single.initiallyHidden && !states.some(s => s !== state && inScene(s, single))
           ? <p>仅“{state.name}”使用此独立副本，可直接编辑。外链脚本和资源仍共享。</p>
           : <>
-            <button type="button" disabled={readOnly || !!copyRestriction} title={copyRestriction || undefined}
+            <button type="button" disabled={readOnly || !!stepRestriction} title={stepRestriction || undefined}
               onClick={() => isolate(single, state)}><Copy size={13} />仅本步使用独立副本</button>
-            <p>{copyRestriction || <>在“{state.name}”原位替换所选对象，其他步骤保留原件。外链脚本和资源仍共享。</>}</p>
+            <p>{stepRestriction || <>在“{state.name}”原位替换所选对象，其他步骤保留原件。外链脚本和资源仍共享。</>}</p>
           </>)}
       </>}
       {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
@@ -367,7 +395,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     </details>
     <details data-zone="页面">
       <summary>页面设置 <small>{page.width} × {page.height}</small></summary>
-      <section><GlxPageAppearance onImportBackground={props.onImportBackground} key={pageId} page={page} project={project} forms={forms} selectedPages={pages} readOnly={readOnly} /></section>
+      <section><GlxPageAppearance onImportBackground={props.onImportBackground} state={props.showAllLayers ? undefined : state}
+        key={pageId} page={page} project={project} forms={forms} selectedPages={pages} readOnly={readOnly} /></section>
     </details>
     <details open data-zone="原件">
       <summary>工程原件 <small>{sources.length}</small></summary>
@@ -389,7 +418,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     </section>
     </details>
     <details open data-zone="镜头">
-      <summary>镜头{states.length > 0 ? '与状态' : ''}</summary>
+      <summary>镜头与状态</summary>
     <section>
       <h3><Focus size={14} />空间镜头
         <button type="button" aria-pressed={!currentCamera} onClick={() => onCamera()}>全景</button>
@@ -403,15 +432,16 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       {editing?.kind === 'camera' && viewForm(editing)}
     </section>
     <section><GlxRouteManager {...props} forms={forms} /></section>
-    {(states.length > 0) && <section>
+    <section>
       <h3><Layers size={14} />命名状态
-        <button type="button" aria-pressed={!!props.showAllLayers || !state}
+        <button type="button" aria-pressed={!!props.showAllLayers}
           onClick={() => props.showAllLayers ? showState(state) : props.onAllLayers?.(true)}>
-          {props.showAllLayers && state ? '返回当前场景' : '显示全部'}
+          {props.showAllLayers ? '返回当前场景' : '显示全部'}
         </button>
         {icon(Plus, '新增状态', () => editView({ kind: 'state' }))}
       </h3>
-      <p>复制状态会沿用原有对象。要单独修改某一步，请选中对象，在属性中创建本步独立副本。</p>
+      <p>{states.length ? '复制时保留共用对象，本步独立副本会单独复制。选中对象后可在属性中设为本步独立。'
+        : '新增状态可指定每一步显示的对象。默认将第一步设为进入页面时的状态。'}</p>
       {states.map(s => <div key={s.id} className="glx-inspector__row">
         <button type="button" className="glx-inspector__name" aria-pressed={!props.showAllLayers && s.id === state?.id} title={s.name}
           onClick={() => showState(s)}><span>{s.name}</span>{s.initial && <small>初始</small>}</button>
@@ -421,14 +451,31 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           () => { if (stateId === s.id) onState() }))}
       </div>)}
       {editing?.kind === 'state' && viewForm(editing)}
-    </section>}
+      {!!differenceCount && <div className="glx-step-differences">
+        <div className="glx-inspector__actions"><strong>本步差异 · {differenceCount}</strong>
+          <button type="button" disabled={readOnly} onClick={() => clearDifferences()}>恢复全部差异</button>
+        </div>
+        {localBackground && <div className="glx-inspector__row">
+          <span>本步背景</span><button type="button" disabled={readOnly} aria-label="恢复差异 · 本步背景"
+            onClick={() => clearDifferences([], true)}>恢复</button>
+        </div>}
+        {differences.map(row => <div key={row.block.id} className="glx-inspector__row">
+          <span>{label(row.base ?? row.block)} · {row.label}</span>
+          <button type="button" disabled={readOnly} aria-label={'恢复差异 · ' + label(row.base ?? row.block)}
+            onClick={() => clearDifferences([row], false)}>恢复</button>
+        </div>)}
+        <p>恢复后沿用原对象与默认显隐。独立原件仍可从文件中取用。</p>
+      </div>}
+    </section>
     </details>
     <div className="glx-inspector__drafts">{[...drafts.values()].map(d => {
-      if (d.pageId === pageId && (d.selection ? JSON.stringify(d.selection) === selectionKey : !d.blockId || d.blockId === single?.id)) return null
+      const here = d.selection ? JSON.stringify(d.selection) === selectionKey : !d.blockId || d.blockId === single?.id
+      if (d.pageId === pageId && here && (!d.blockId || chosen.some(item => !item.locked && !item.hidden)))
+        return d.recovered ? <div key={d.key} role="status">已恢复上次{d.label}输入，请核对后应用或放弃。</div> : null
       const original = deck.pages.find(p => p.id === d.pageId)
       const block = canvas.blocks.find(b => b.id === d.blockId)
       return <div key={d.key} className="glx-inspector__draft">
-        <span>{original?.title ?? '已移除的页面'} · {block && block.path + ' · '}{d.label}待提交</span>
+        <span>{original?.title ?? '已移除的页面'} · {block && block.path + ' · '}{d.label}{d.recovered ? '已恢复，待核对' : '待提交'}</span>
         {original && (!d.blockId || block) && onLocate && <button type="button" onClick={() => d.selection ? onLocate(d.pageId, d.blockId, d.selection) : onLocate(d.pageId, d.blockId)}>返回原位置</button>}
         <button type="button" onClick={() => resetDraft(d.key)} aria-label={'放弃' + d.label + '输入'}>放弃</button>
       </div>

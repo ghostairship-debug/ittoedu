@@ -52,7 +52,6 @@ import { insertDocumentBlocks, documentInsertionBlockId, DocumentInsertionTarget
 import { createChartData } from '../../shared/nativeChartData'
 import type { DocumentClipboardResourcePort } from './documentClipboard'
 import './sharedDocumentEditor.css'
-import 'katex/dist/katex.min.css'
 import { layoutPreviewClipboard, layoutPreviewKey, layoutPreviewPlugin, layoutPreviewRange, layoutPreviewRanges, sourcePreviewRanges, sourcePreviewEffect, sourcePreviewExtensions, sourcePreviewField, type DocumentEditPreview } from './editPreviewWidgets'
 
 const FORMAT_FLAGS = ['bold', 'italic', 'underline', 'strike', 'emphasis'] as const

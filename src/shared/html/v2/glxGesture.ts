@@ -2,14 +2,14 @@ import { scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
 import { gestureScripts, gestureSource } from './glxGestureSource'
 
 export type GlxTrigger = {
-  kind: 'click' | 'dblclick' | 'swipe' | 'drop' | 'drag' | 'enter' | 'time' | 'ended' | 'animationend' | 'event'
+  kind: 'click' | 'dblclick' | 'swipe' | 'drop' | 'drag' | 'enter' | 'state' | 'time' | 'ended' | 'animationend' | 'event'
   direction?: 'left' | 'right' | 'up' | 'down'
   target?: string
   seconds?: number
   name?: string
 }
 export type GlxAction = {
-  kind: 'page' | 'camera' | 'back' | 'outlet' | 'show' | 'hide' | 'toggle' | 'play' | 'pause' | 'event' | 'animate' | 'pptStep'
+  kind: 'page' | 'camera' | 'state' | 'back' | 'outlet' | 'show' | 'hide' | 'toggle' | 'play' | 'pause' | 'togglePlayback' | 'event' | 'animate' | 'pptStep'
   target?: string
   /** For pptStep only, target is a placement ID and step is a 1-based click group. */
   step?: number

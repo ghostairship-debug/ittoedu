@@ -1,4 +1,5 @@
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
+import { writeLiveStyle } from '../../shared/html/liveEdit'
 import { inspectHtmlSource, type HtmlSourceStructure } from '../../shared/html/htmlSourceStructure'
 import { proveHitTransformChain, rotatedCss, scaledCss } from '../../shared/html/v2/dragHitSync'
 import { elementAt, moveHit, type EditorHit } from './glxSourceEditing'
@@ -11,12 +12,26 @@ export type InlineResize = { kind: 'scale'; ratio: number; anchor?: { x: number;
 export function resizeHit(source: string, tree: HtmlSourceStructure, hit: EditorHit, edit: number | InlineResize) {
   const measured = hit.resize
   const box = elementAt(tree, hit.box, hit.imageIndex)
-  if (!measured || !box?.address || ['body', 'html'].includes(box.name))
+  if (!measured || !box?.address && !hit.liveBox?.movable || box && ['body', 'html'].includes(box.name))
     throw new Error('所选对象没有可单独调整的源码位置。')
   if ('issue' in measured) throw new Error(measured.issue)
   const action: InlineResize = typeof edit === 'number' ? { kind: 'scale', ratio: edit } : edit
   const field = action.kind
   if (action.kind === 'scale' && action.ratio === 1 || action.kind === 'rotate' && !action.degrees) return source
+  if (!box?.address) {
+    const live = hit.liveBox!
+    const value = action.kind === 'rotate' ? +((measured.rotation ?? 0) + action.degrees).toFixed(3) + 'deg'
+      : action.kind === 'scale' ? [+(measured.scaleX * action.ratio).toFixed(5), +(measured.scaleY * action.ratio).toFixed(5),
+        ...(measured.scaleZ !== 1 ? [measured.scaleZ] : [])].join(' ') : +action.value.toFixed(2) + 'px'
+    const next = writeLiveStyle(source, live, { [field]: value,
+      ...(hit.display === 'inline' && live.tag !== 'img' && { display: 'inline-block' }) })
+    if (action.kind === 'scale' && action.anchor)
+      return moveHit(next, tree, hit, (action.anchor.x - measured.x) * (1 - action.ratio),
+        (action.anchor.y - measured.y) * (1 - action.ratio))
+    if ('shift' in action && action.shift)
+      return moveHit(next, tree, hit, field === 'width' ? action.shift : 0, field === 'height' ? action.shift : 0)
+    return next
+  }
   const selector = hit.box.slice(1).map(s => s.name + ':nth-child(' + (s.index + 1) + ')').join(' > ')
   const check = (html: string) => {
     const proof = proveHitTransformChain(html, selector, { computedDisplay: hit.display, resize: field === 'scale' ? true : field })

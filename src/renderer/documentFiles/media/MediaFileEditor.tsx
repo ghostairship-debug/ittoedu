@@ -23,6 +23,7 @@ export interface MediaFileEditorProps {
   onDirtyChange?(dirty: boolean): void
   embedded?: {
     block?: Parameters<typeof bitmapPlacement>[0]
+    savedOriginal?: boolean
     beforeEdit(): Promise<boolean>
     onUndo(): Promise<void>
     onRedo(): Promise<void>
@@ -129,7 +130,8 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     }
     return bindMediaRegion(node, target)
   }, [draft, state, content.kind, currentPage, autoSave, disabled, activePointer, closeInputSuspended, placement])
-  const imageTools = useImageTools(mode, setMode, color, disabled, apply)
+  const imageTools = useImageTools(mode, setMode, color, disabled, apply, content.kind === 'image' ? content : undefined)
+  const canRestore = state.operations.length ? state.operations.at(-1)?.type !== 'image.restore' : embedded?.savedOriginal
   const drawingLine = mode === 'ink' || mode === 'mosaic' || mode === 'brighten'
   const clearGesture = useCallback(() => {
     if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current)
@@ -314,6 +316,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         <span className="document-toolbar__divider" />
         {content.kind === 'image' && <>
           <button type="button" disabled={disabled} aria-pressed={mode === 'crop'} onClick={() => setMode('crop')}>框选裁剪</button>
+          <button type="button" disabled={disabled || !canRestore}
+            title={embedded ? '恢复最初的图片像素，保留画布上的位置和外观' : '恢复本次编辑前的图片像素'}
+            onClick={() => { setMode('select'); apply({ type: 'image.restore' }) }}>恢复原图</button>
           <button type="button" disabled={disabled} aria-pressed={mode === 'rectangle'} onClick={() => setMode('rectangle')}>方框标注</button>
           {imageTools.toolbar}
         </>}
@@ -356,8 +361,15 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
           style={{ pointerEvents: !imageTools.draw || disabled ? 'none' : 'auto' }}
           onPointerDown={event => {
             if (disabled || !imageTools.draw || activePointer !== null || event.button !== 0) return
-            event.preventDefault(); clearGesture(); setActivePointer(event.pointerId)
-            gesture.current = [pointAt(event, event.currentTarget.getBoundingClientRect())]; drawGesture()
+            event.preventDefault()
+            const point = pointAt(event, event.currentTarget.getBoundingClientRect())
+            if (mode === 'recolor') {
+              const image = mediaPage.current?.querySelector('img')
+              if (image) imageTools.sample(image, point)
+              return
+            }
+            clearGesture(); setActivePointer(event.pointerId)
+            gesture.current = [point]; drawGesture()
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={event => {

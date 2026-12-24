@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
-import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, observedField,
+import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, observedField, liveTextField,
   type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
@@ -129,9 +129,15 @@ export function blankHit(frame: HTMLIFrameElement, hit: EditorHit) {
     hit.rect.width >= frame.clientWidth - 1 && hit.rect.height >= frame.clientHeight - 1)
 }
 
+export function canPickRecord(hit: EditorHit) {
+  return hit.staticRun === undefined && !hit.observedText?.invalid && (!hit.observedText || hit.observedText.shared)
+}
+
 export function effectiveTextField(path: string, source: string, files: Record<string, string | Uint8Array>,
   hit: EditorHit): EffectiveText {
   const external = externalTextField(path, source, files, hit)
+  // A matching authored placeholder can be hidden by a runtime write,
+  // including a write of exactly the same text. Never edit that placeholder.
   if (external) return external
   const field = inlineField(source, hit)
   return { path, field, ...field?.program }
@@ -140,8 +146,9 @@ export function effectiveTextField(path: string, source: string, files: Record<s
 export function inlineField(source: string, hit: EditorHit) {
   if (!hit.text || hit.latex !== undefined) return
   const row = listFieldsAt(source, hit)
-  if (row) return row.text
-  if (hit.observedText) return observedField(source, hit)
+  if (row?.text) return row.text
+  if (hit.observedText) return observedField(source, hit) ?? liveTextField(source, hit)
+  if (hit.staticRun === false || row) return liveTextField(source, hit)
   const tree = inspectHtmlSource(source)
   // A rendered data row can change places without changing its text or DOM shape.
   // For static markup, also check the key instead of matching by sibling index.

@@ -1,5 +1,5 @@
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
-import { blockOnPage, type ProjectData } from './guolingProject'
+import { blockOnPage, pageChapters, type ProjectData } from './guolingProject'
 import { deliveryFiles, htmlOwner, localReference } from './glxDeliveryFiles'
 import { pathKey } from './projectPaths'
 
@@ -65,6 +65,12 @@ export function glxMaterialUses(project: ProjectData): Uses {
   }
   if (!deck.pages.some(p => p.path === manifest.entry)) add(manifest.entry, { label: '工程入口' })
   add(deck.background?.image, { label: '全作背景', pageId: deck.pages.find(p => !p.background?.image)?.id })
+  for (const { pageIds, depth, background } of deck.sections ?? []) {
+    const page = deck.pages.find(p => p.id === pageIds[0])
+    const path = page ? pageChapters(page).slice(0, depth).join(' / ') : ''
+    add(background.image, { label: path + ' · 章节背景', pageId: page?.id })
+  }
+  for (const state of canvas.states) add(state.background?.image, { label: state.name + ' · 步骤背景', pageId: state.pageId })
   for (const page of deck.pages) {
     add(page.path, { label: page.title + ' · 页面', pageId: page.id })
     add(page.background?.image, { label: page.title + ' · 背景', pageId: page.id })
@@ -87,6 +93,9 @@ export function glxMaterialUses(project: ProjectData): Uses {
     for (const path of view.pages ?? []) add(path, { label: '读取 ' + view.sheet })
   }
   for (const move of bindings.workbookMoves ?? []) add(move.path, { label: '表格结构编辑' })
+  for (const [edited, original] of Object.entries(canvas.bitmapOriginals ?? {})) {
+    if (Object.hasOwn(files, edited)) add(original, { label: '像素编辑原图 · ' + edited, referencedBy: edited })
+  }
   deliveryFiles(project, new Set(names.values()), undefined, (path, owner) => {
     if (path !== owner && !uses.get(path)?.some(use => use.owner === owner))
       add(path, { label: '原件引用 · ' + owner, owner })

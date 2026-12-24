@@ -1,18 +1,22 @@
-import { backgroundForPage, blocksForPage, blockVisibleForReader, pageBackground, type ProjectData } from '../../core/v2/guolingProject'
+import { backgroundLayers, blocksForPage, blockVisibleForReader, pageBackground, type BackgroundScope, type ProjectData } from '../../core/v2/guolingProject'
+import { assignedBackground, editBackground } from '../../core/v2/glxBackground'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { pathKey } from '../../core/v2/projectPaths'
+import { textTarget } from '../../core/v2/guolingLinkageTargets'
 import { moduleFileExtensions } from '../../shared/html/modules/modulePath'
 import { documentSourceEdits, documentSourceReplacement } from '../../shared/document/sourceMerge'
-import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, indexHtmlElements } from '../../shared/html/htmlSourceScanner'
+import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
+import { hasHtmlChanges, htmlSavedChanges } from '../documentFiles/html/htmlOriginalChanges'
 import { textDestinations } from '../../shared/html/v2/glxTextWriter'
 import { resolveGlxNavigation } from './glxNavigation'
 import { encodeValue, searchSource, type SearchField, type SearchKind } from './glxSearchSource'
 
 type FixedBinding = { mode: 'publicCells' | 'trials'; index: number }
-export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string; sheet?: string; binding?: FixedBinding }
+export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string; sheet?: string; binding?: FixedBinding; innerPage?: SearchField['innerPage'] }
 export type GlxSearchChange = { path: string; before: string; after: string }
 type Place = { pageId: string; blockId?: string; title: string; hidden?: boolean; locked?: boolean; global?: boolean }
-type Entry = SearchField & { path: string; uses: Place[]; background?: 'page' | 'project'; targetPath?: string; line?: number; binding?: FixedBinding }
+type Entry = SearchField & { path: string; uses: Place[]; background?: BackgroundScope; targetPath?: string; line?: number; binding?: FixedBinding }
 export type SearchHistory = { path: string; revision: number; value: string; from: number; to: number; changed?: string; manual?: boolean }
 export type SearchMatch = Entry & {
   key: string; places: Place[]; extra: number; shared: boolean; reason?: string; at: number; length: number
@@ -51,6 +55,33 @@ function localPath(path: string, ref: string) {
   } catch { return }
 }
 
+// These are still part of the original, even after closing and reopening it.
+// Never infer a past value from the current DOM, or retain an old project.
+function savedChanges(source: string, fields: SearchField[]) {
+  if (!hasHtmlChanges(source, 0)) return
+  try {
+    const elements = indexHtmlElements(source).elements
+    for (const row of htmlSavedChanges(source)) {
+      const owner = row.style ? 'gl-live-style' : row.kind === '仅此处' ? 'gl-live-text' : HTML_AUTHORING_DATA_ID
+      const region = elements.find(e => e.id === owner)?.content
+      const needle = row.style ? row.style.selector + '{' : row.kind === '仅此处'
+        ? '"selector":' + JSON.stringify(row.id.slice(row.id.indexOf(':') + 1)).replaceAll('<', '\\u003c') + ',"index":' + row.id.split(':')[0] + ','
+        : JSON.stringify(row.id) + ':'
+      const index = region ? source.indexOf(needle, region.start) : -1
+      const exact = region && index >= region.start && index < region.end
+      const range = exact ? { from: index, to: index + needle.length } : region && { from: region.start, to: region.end }
+      const label = '原件内 · ' + row.kind + ' · ' + row.label
+      fields.push({ kind: 'manual', label, value: (row.before ? row.before + ' → ' : '') + row.after, ...range })
+      if (row.before && (!row.style || row.before !== '沿用网页样式'))
+        fields.push({ kind: 'change', label, value: row.before, ...range })
+      if (row.kind === '旧手改') fields.push({ kind: 'issue', issue: 'unverified', label,
+        value: '原件还保留旧手改，需在画面核对当前显示与原记录「' + row.after.slice(0, 80) + '」是否相符。', ...range })
+    }
+  } catch (error) {
+    fields.push({ kind: 'issue', issue: 'error', label: '无法读取原件内的手改', value: String(error) })
+  }
+}
+
 export function searchIndex(project: ProjectData, large: boolean, history: SearchHistory[], revision: number,
   drafts?: Record<string, string>) {
   if (drafts && Object.keys(drafts).length) {
@@ -65,6 +96,7 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   const placements = new Map<string, Place[]>()
   const direct = new Map<string, Place[]>()
   const inherited: Place[] = []
+  const sections = new Map<object, Entry>()
   const queue: { path: string; use: Place }[] = []
   const seen = new Map<string, Place>()
   const record = (path: string, place: Place) => {
@@ -89,11 +121,23 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   for (const [i, page] of project.deck.pages.entries()) {
     const title = (i + 1) + ' · ' + page.title, place = { pageId: page.id, title }
     record(page.path, place)
-    const picture = backgroundForPage(project, page).image
+    const layers = backgroundLayers(project, page).reverse()
+    const picture = layers.find(l => l.background?.image)?.background?.image
     if (picture) record(picture, { ...place, title: title + ' · 背景图' })
-    if (page.background?.color) entries.push({ kind: 'color', label: '页面背景', value: page.background.color,
+    const layer = layers.find(l => l.background?.color)
+    if (layer?.scope === 'page') entries.push({ kind: 'color', label: '页面背景', value: layer.background!.color!,
       path: page.path, background: 'page', edit: 'color', uses: [place] })
-    else inherited.push({ ...place, global: true })
+    else if (layer?.scope === 'deck') inherited.push({ ...place, global: true })
+    else if (layer?.background?.color) {
+      let entry = sections.get(layer.background)
+      if (!entry) {
+        entry = { kind: 'color', label: layer.label + ' · 背景', value: layer.background.color,
+          path: page.path, background: layer.scope, edit: 'color', uses: [] }
+        entries.push(entry)
+        sections.set(layer.background, entry)
+      }
+      entry.uses.push({ ...place, global: true })
+    }
     entries.push({ kind: 'page', value: page.title, label: [...page.chapterPath ?? [page.chapter], '页面'].filter(Boolean).join(' · '),
       path: page.path, uses: [place] })
     const initial = project.canvas.states.find(s => s.pageId === page.id && s.initial)
@@ -104,9 +148,16 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
       if (block.name) entries.push({ kind: 'page', value: block.name, label: '图层', path: block.path, uses: [use] })
     }
   }
+  for (const s of project.canvas.states) if (s.background) {
+    const page = project.deck.pages.find(p => p.id === s.pageId)!
+    const place = { pageId: page.id, title: page.title + ' · 步骤 ' + s.name }
+    if (s.background.image) record(s.background.image, place)
+    if (s.background.color) entries.push({ kind: 'color', label: '步骤背景 · ' + s.name, value: s.background.color,
+      path: page.path, background: { stateId: s.id }, edit: 'color', uses: [place] })
+  }
   if (project.deck.background?.color) entries.push({ kind: 'color', label: '工程背景', value: project.deck.background.color,
     path: project.deck.pages.find(p => p.id === inherited[0]?.pageId)?.path ?? project.manifest.entry,
-    background: 'project', edit: 'color', uses: inherited })
+    background: 'deck', edit: 'color', uses: inherited })
   for (const [path, uses] of placements) direct.set(path, [...uses])
   const parsed = new Map<string, ReturnType<typeof searchSource>>()
   const dependencies = new Map<string, { path: string; hidden: boolean; from?: number; to?: number }[]>()
@@ -117,14 +168,19 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
     if (refsOnly) deferred.push(path)
     const links = new Set(project.bindings.links.filter(link => link.to.path === path).map(link => link.to.field))
     const result = searchSource(path, source, links, refsOnly, project.files)
+    if (/\.html?$/i.test(path)) savedChanges(source, result.fields)
     parsed.set(path, result)
+    const hasBase = /<base\b[^>]*\bhref\s*=/i.test(source)
     dependencies.set(path, result.refs.flatMap(({ ref, hidden, module, from, to }) => {
       const key = localPath(path, ref)
-      if (!key) return []
-      let file = names.get(key)
-      if (!file && module) {
+      let file = key && names.get(key)
+      if (!file && key && module) {
         const matches = moduleFileExtensions.map(extension => names.get(pathKey(key + extension))).filter(Boolean)
         if (matches.length === 1) file = matches[0]
+      }
+      if (!file && !hasBase && !/^(?:\?|var\()|[{}]/i.test(ref)) {
+        result.fields.push({ kind: 'issue', issue: 'unverified', label: '工程内未找到引用「' + ref.slice(0, 160) + '」',
+          value: '核对相对路径和大小写，或补入引用的文件。若由外部服务提供，请在实际环境验证。', hidden, from, to })
       }
       return file && file !== path ? [{ path: file, hidden, from, to }] : []
     }))
@@ -162,12 +218,29 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
     if (large || source.length <= 300_000) entries.push({ kind: 'source', label: '原文', value: source, path, uses })
   }
   for (const { from, to } of project.bindings.links) {
+    const target = project.files[to.path]
+    const source = project.files[from.path]
+    const path = target === undefined ? from.path : to.path
+    const uses = placements.get(path) ?? []
+    if (source === undefined || target === undefined) entries.push({ kind: 'issue', issue: 'error', path, uses,
+      label: '联动缺少原件「' + (source === undefined ? from.path : to.path) + '」',
+      value: '核对联动 ' + from.field + ' → ' + to.field + '，补回文件或重新关联。' })
+    else if (typeof target === 'string' && (large || target.length <= 300_000)) {
+      try {
+        textTarget(to.path, to.field, target)
+      } catch {
+        entries.push({ kind: 'issue', issue: 'error', path, uses, label: '联动字段失配「' + to.field + '」',
+          value: '无法唯一定位 ' + from.path + ' · ' + from.field + ' 的目标。核对字段是否被删除、改名或重复，然后重新关联。' })
+      }
+    }
     entries.push({ kind: 'data', value: [from.path, from.sheet, from.field].filter(Boolean).join(' · '),
       label: '联动至 ' + to.path + ' · ' + to.field, path: from.path, cell: from.field, sheet: from.sheet, uses: placements.get(from.path) ?? [] })
   }
   const allowed = (pages?: string[]) => (pages ?? [...placements.keys()].filter(path => /\.html?$/i.test(path)))
     .flatMap(path => placements.get(path) ?? [])
   for (const [index, item] of (project.bindings.publicCells ?? []).entries()) {
+    if (!item.frozen && project.files[item.path] === undefined) entries.push({ kind: 'issue', issue: 'error',
+      path: item.path, uses: allowed(item.pages), label: '公开读数缺少工作簿', value: '补回工作簿或重新选择数据来源。' })
     if (item.frozen) {
       const uses = allowed(item.pages)
       for (const cell of item.cells) entries.push({ kind: 'data', label: '固定读数 · 公开范围',
@@ -179,6 +252,8 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
       label: '公开读数', path: item.path, cell, sheet: item.sheet, uses: placements.get(item.path) ?? [] })
   }
   for (const [index, trial] of (project.bindings.trials ?? []).entries()) {
+    if (!trial.frozen && project.files[trial.path] === undefined) entries.push({ kind: 'issue', issue: 'error',
+      path: trial.path, uses: allowed(trial.pages), label: '试算缺少工作簿', value: '补回工作簿或重新指定试算来源。' })
     entries.push({ kind: 'data', value: trial.sheet + ' · ' + trial.input + ' → ' + trial.outputs.join('、'),
       path: trial.path, ...(trial.frozen
         ? { label: '固定试算 · 公开范围', binding: { mode: 'trials' as const, index }, uses: allowed(trial.pages) }
@@ -194,6 +269,17 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   if (drafts) for (const entry of entries) if (Object.hasOwn(drafts, entry.path) && !entry.background) {
     entry.label = '未应用草稿 · ' + entry.label
     delete entry.edit
+  }
+  const located = entries.filter(e => (e.kind === 'issue' || e.kind === 'manual' || e.kind === 'change') && e.from !== undefined)
+    .sort((a, b) => a.path.localeCompare(b.path) || a.from! - b.from!)
+  let owner = '', line = 1, cursor = 0
+  for (const row of located) {
+    const source = project.files[row.path]
+    if (typeof source !== 'string') continue
+    if (owner !== row.path) { owner = row.path; line = 1; cursor = 0 }
+    line += (source.slice(cursor, row.from).match(/\r\n?|\n/g) ?? []).length
+    cursor = row.from!
+    row.line = line
   }
   return { entries, deferred, placements, dependencies }
 }
@@ -305,11 +391,9 @@ export function backgroundChanges(project: ProjectData, matches: SearchMatch[], 
   for (const row of matches) {
     if (!row.background || row.reason || row.value === replacement) continue
     const page = project.deck.pages.find(p => p.id === row.uses[0]?.pageId) ?? project.deck.pages[0]
-    const shared = row.background === 'project'
-    const next = pageBackground.safeParse({ ...(shared ? project.deck.background : page.background), color: replacement.trim() })
+    const next = pageBackground.safeParse({ ...assignedBackground(project, page, row.background), color: replacement.trim() })
     if (!next.success) throw new Error('背景色需要十六进制颜色，如 #147766。')
-    operations.push({ op: 'page.update', pageId: page.id, patch: shared ? {} : { background: next.data },
-      ...(shared && { projectBackground: next.data }) })
+    operations.push(editBackground(page.id, row.background, next.data))
   }
   return operations
 }

@@ -91,12 +91,30 @@ export function imageRaster(frame: { w: number; h: number }, spec: ReturnType<ty
   return { clip, image, dw, dh, left, top, ellipse }
 }
 
+export type ImageRegion = { ratio: number; left: number; top: number; width: number; height: number; outlet: { id: string }; label?: string }
+
 /** Only generated properties reach HTML. Never accept an arbitrary style attribute. */
-export function renderGlxImage(escapedSource: string, block?: { frame: { w: number; h: number }; image?: GlxImageDisplay }) {
-  if (!block?.image) return '<img alt="" src="' + escapedSource + '">'
-  const { clip, image } = imageStyles(block.frame, glxImageDisplaySchema.parse(block.image))
+export function renderGlxImage(escapedSource: string, block?: { frame: { w: number; h: number }; image?: GlxImageDisplay },
+  regions: ImageRegion[] = []) {
+  if (!block || !block.image && !regions.length) return '<img alt="" src="' + escapedSource + '">'
+  const spec = imageAppearance(glxImageDisplaySchema.parse(block.image ?? {}))
+  const { clip, image } = imageStyles(block.frame, spec)
   const css = (style: Record<string, string | number>) => Object.entries(style)
     .map(([name, value]) => name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + value).join(';')
-  const alt = escapeHtmlAttribute(block.image.alt ?? '', '"')
-  return '<div style="' + css(clip) + '"><img alt="' + alt + '" src="' + escapedSource + '" style="' + css(image) + '"></div>'
+  const alt = escapeHtmlAttribute(spec.alt ?? '', '"')
+  let overlay = ''
+  if (regions.length) {
+    const buttons = regions.map(region => {
+      const raster = imageRaster(block.frame, spec, { width: region.ratio, height: 1 })
+      const w = parseFloat(image.width) * block.frame.w / 100, h = parseFloat(image.height) * block.frame.h / 100
+      const style = css({ position: 'absolute', left: (50 + (raster.left + region.left * raster.dw) / w * 100) + '%',
+        top: (50 + (raster.top + region.top * raster.dh) / h * 100) + '%',
+        width: region.width * raster.dw / w * 100 + '%', height: region.height * raster.dh / h * 100 + '%',
+        padding: 0, border: 0, background: 'transparent', cursor: 'pointer', pointerEvents: 'auto' })
+      return '<button type="button" aria-label="' + escapeHtmlAttribute(region.label || region.outlet.id, '"') +
+        '" data-svg-outlet="' + escapeHtmlAttribute(JSON.stringify(region.outlet), '"') + '" style="' + style + '"></button>'
+    }).join('')
+    overlay = '<div style="' + css({ ...image, filter: 'none', overflow: 'hidden', pointerEvents: 'none' }) + '">' + buttons + '</div>'
+  }
+  return '<div style="' + css(clip) + '"><img alt="' + alt + '" src="' + escapedSource + '" style="' + css(image) + '">' + overlay + '</div>'
 }

@@ -12,6 +12,8 @@ import { dispatchRevealInExplorer, REVEAL_IN_EXPLORER_EVENT } from '../../workbe
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { APP_NAME } from '../../../shared/constants'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import type { RecentProjectEntry } from '../../../shared/ipcTypes'
+import { DismissibleError } from '../../ui/DismissibleError'
 import '../../ui/workbenchChrome.css'
 
 const basename = (path: string) => path.replace(/[\\/]$/, '').split(/[\\/]/).pop() || path
@@ -22,14 +24,30 @@ function WorkspaceSwitcher({ props }: {
   props: LessonWorkspaceViewProps
 }) {
   const { state, actions } = props
+  const surface = useWorkbenchSurface()
   const switcherMenu = useRef<HTMLDetailsElement>(null)
   const [query, setQuery] = useState('')
-  const matches = state.recent.filter(path => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const [recentFiles, setRecentFiles] = useState<RecentProjectEntry[]>([])
+  const [projects, showProjects] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const fileAccess = window.desktopAPI?.glx
+  const matches = (path: string) => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  const directories = state.recent.filter(matches)
+  const files = recentFiles.filter(file => matches(file.path))
+  async function listProjects(forget?: string) {
+    if (!fileAccess || loading) return
+    setLoading(true); setError('')
+    try { setRecentFiles(await fileAccess({ type: 'recent-projects', forget })) }
+    catch (e) { setError(e instanceof Error ? e.message : '未能读取最近工程。') }
+    finally { setLoading(false) }
+  }
   useDismissableDetails(switcherMenu)
   const close = () => { if (switcherMenu.current) switcherMenu.current.open = false }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
     onToggle={event => {
       if (!event.currentTarget.open) return
+      if (projects) void listProjects()
       const input = event.currentTarget.querySelector('input')
       input?.focus()
       input?.select()
@@ -48,11 +66,33 @@ function WorkspaceSwitcher({ props }: {
       <ChevronDown size={14} aria-hidden="true" />
     </summary>
     <div className="lesson-workspace-switcher-popover">
-      {state.recent.length > 0 && <input type="search" aria-label="搜索最近工作空间" placeholder="搜索最近工作空间" value={query}
+      {fileAccess && <div className="workspace-switcher-choices">
+        <button type="button" aria-pressed={!projects} onClick={() => { showProjects(false); setQuery('') }}>工作空间</button>
+        <button type="button" aria-pressed={projects} onClick={() => {
+          showProjects(true); setQuery(''); void listProjects()
+        }}>最近工程</button>
+      </div>}
+      {(projects || state.recent.length > 0) && <input type="search" aria-label={projects ? '搜索最近工程' : '搜索最近工作空间'}
+        placeholder={projects ? '搜索文件名或路径' : '搜索最近工作空间'} value={query}
         onChange={event => setQuery(event.target.value)} />}
-      <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工作空间">
-        {!!state.recent.length && !matches.length && <p role="status">没有匹配的工作空间</p>}
-        {matches.map(directory => {
+      {projects ? <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工程">
+        <DismissibleError message={error} onDismiss={() => setError('')} />
+        {loading ? <p role="status">正在读取最近工程…</p> : !error && !files.length &&
+          <p role="status">{query ? '没有匹配的工程' : '最近打开或保存的 GLX 工程会显示在这里。'}</p>}
+        {!loading && files.map(file => <div className="lesson-workspace-switcher-row" key={file.path}>
+          <button type="button" className="lesson-workspace-switcher-select" title={file.path}
+            onClick={() => {
+              close()
+              void actions.openFile({ kind: 'file', path: file.path, name: file.name }).then(() => surface?.showDocument())
+            }}>
+            <strong>{file.name}</strong><small className="recent-project-path">{file.path}</small>
+          </button>
+          <button type="button" className="lesson-workspace-switcher-remove" title="从列表移除，保留本地文件"
+            aria-label={'移除最近工程 ' + file.path} onClick={() => void listProjects(file.path)}>移除</button>
+        </div>)}
+      </div> : <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工作空间">
+        {!!state.recent.length && !directories.length && <p role="status">没有匹配的工作空间</p>}
+        {directories.map(directory => {
           const selected = sameWorkspacePath(directory, state.workspace)
           return <div className="lesson-workspace-switcher-row" key={directory}>
             <button type="button" className="lesson-workspace-switcher-select" title={directory} aria-pressed={selected}
@@ -72,7 +112,7 @@ function WorkspaceSwitcher({ props }: {
               }}>删除</button>
           </div>
         })}
-      </div>
+      </div>}
       <div className="lesson-workspace-switcher-actions">
         <button type="button" onClick={() => {
           close()

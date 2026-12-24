@@ -1,5 +1,5 @@
 import type { ProjectData } from '../../../core/v2/guolingProject'
-import { referencedSources } from '../pageSources'
+import { linkedEditorScripts } from '../pageSources'
 import { canvasDrawing, canvasDrawingRow } from '../programCanvasAreas'
 import { applyProgramDataEdit, programDataDeclarations } from '../programDataRows'
 import { property, scripts, syntax } from '../programRouteSyntax'
@@ -85,8 +85,7 @@ export function canvasRowObserver() {
 function sources(entry: string, files: Files) {
   const html = files[entry]
   if (typeof html !== 'string' || !/<script\b/i.test(html)) return []
-  const linked = referencedSources(html, entry, name => typeof files[name] === 'string' ? files[name] : undefined)
-  return [{ path: entry, text: html, kind: 'html' as const }, ...linked.files.filter(f => f.script && /\.[cm]?js$/i.test(f.path))
+  return [{ path: entry, text: html, kind: 'html' as const }, ...linkedEditorScripts(entry, html, files)
     .map(f => ({ ...f, kind: 'module' as const }))]
 }
 
@@ -94,7 +93,9 @@ function sources(entry: string, files: Files) {
 // escaping to other code or an unknown drawing operation loses that proof.
 function plan({ text, kind }: ReturnType<typeof sources>[number], file: number) {
   if (!text.includes('fillRect') || !text.includes('getContext') || text.includes('__glxCanvas')) return
-  const ast = syntax(scripts(text, kind).inputs), drawing = canvasDrawing(ast)
+  const { inputs, opaque } = scripts(text, kind, undefined, 'writers')
+  if (opaque.length) return
+  const ast = syntax(inputs), drawing = canvasDrawing(ast)
   if (!drawing) return
   const lists = programDataDeclarations(ast)
   const groups = new Set<number>()

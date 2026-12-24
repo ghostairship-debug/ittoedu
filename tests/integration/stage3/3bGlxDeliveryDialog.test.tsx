@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { GlxDeliveryDialog } from '../../../src/renderer/glx/GlxDeliveryDialog'
 import { parseProject } from '../../../src/core/v2/guolingProject'
 import { glxDeliveryRequestSchema, type GlxDeliveryRequest } from '../../../src/shared/workbench/glxDelivery'
+import { legacyHtml } from '../../helpers/legacyHtml'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -92,6 +93,72 @@ it('hands off editable Office originals and prints a selected camera without blo
   expect(deliver).toHaveBeenCalledTimes(2)
   expect(deliver).toHaveBeenLastCalledWith({ type: 'print', output: 'pdf', fit: 'cover', paper: 'A3',
     landscape: false, cameraId: 'detail', scope: { pageIds: ['p4', 'p2'], entryPageId: 'p4' } })
+})
+
+it('exports a chosen slide shot, resets the crop for Word, and locates static and missing content before publication', async () => {
+  const project = orderedPages()
+  project.files['theme.css'] = '@media print{nav{display:none}}.hero{background:url(https://assets.example.net/hero.png)}'
+  project.files['开场.html'] = legacyHtml('<link rel="stylesheet" href="theme.css"><img src="https://example.net/diagram.png">', {
+    lost: { kind: 'text', binding: { kind: 'dom', baseline: '已删',
+      path: [{ tag: 'body', index: 1 }, { tag: 'aside', index: 3 }] }, overrides: { text: '旧文字' } },
+  })
+  project.files['交互.html'] = '<canvas id="board"></canvas><button aria-label="刷新结果">更新</button>'
+  project.canvas.blocks.push({ id: 'board', pageId: 'p2', path: '交互.html', name: '演示板', shared: false,
+    frame: { x: 0, y: 0, w: 160, h: 140, z: 1 } })
+  const deliver = vi.fn().mockResolvedValue(null), onLocate = vi.fn(), onClose = vi.fn()
+  render(<GlxDeliveryDialog project={project} files={Object.keys(project.files)} protectedByPassword={false}
+    onClose={onClose} onLocate={onLocate} deliver={request => deliver(glxDeliveryRequestSchema.parse(request))} />)
+  fireEvent.click(screen.getByText(/交付差异/))
+  expect(screen.getByText(/1 处旧手改/)).toHaveTextContent('assets.example.net')
+  choose('打印 / PDF')
+  expect(screen.getByText(/原件有打印样式/)).toHaveTextContent('重新排版')
+  choose('演示文稿 PPTX')
+  enter('幻灯片取景', 'detail')
+  expect(screen.queryByText(/1 处旧手改/)).toBeNull()
+  expect(screen.getByText(/画布「board」合入底图/)).toHaveTextContent('刷新结果')
+  submit('导出 PPTX')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出 PPTX' })).toBeEnabled())
+  expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ output: 'pptx', cameraId: 'detail' }))
+  choose('讲义 DOCX')
+  enter('方向', 'portrait')
+  submit('导出 DOCX')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出 DOCX' })).toBeEnabled())
+  expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ output: 'docx', landscape: false, cameraId: undefined }))
+  submit('定位并修改 · 详情 / 演示板')
+  expect(onLocate).toHaveBeenCalledWith('p2', 'board')
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('only preloads all pages when requested by the author for a multi-page export', async () => {
+  const project = orderedPages()
+  const deliver = vi.fn().mockResolvedValue(null)
+  render(<GlxDeliveryDialog files={Object.keys(project.files)} project={project} protectedByPassword={false}
+    onClose={vi.fn()} deliver={request => deliver(glxDeliveryRequestSchema.parse(request))} />)
+  const preload = screen.getByRole('checkbox', { name: /打开时加载所有页面/ })
+  expect(preload).not.toBeChecked()
+  fireEvent.click(preload)
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
+  expect(deliver).toHaveBeenCalledWith({ type: 'reader', profile: 'safe', preloadPages: true })
+  choose('打印 / PDF')
+  expect(screen.queryByRole('checkbox', { name: /打开时加载所有页面/ })).toBeNull()
+})
+
+it('仅在作者打开进度选项后交付存档能力，切换到打印不夹带读者设置', async () => {
+  const project = orderedPages()
+  const deliver = vi.fn().mockResolvedValue(null)
+  render(<GlxDeliveryDialog files={Object.keys(project.files)} project={project} protectedByPassword={false}
+    onClose={vi.fn()} deliver={request => deliver(glxDeliveryRequestSchema.parse(request))} />)
+  const progress = screen.getByRole('checkbox', { name: /允许读者在本机保存进度/ })
+  expect(progress).not.toBeChecked()
+  fireEvent.click(progress)
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
+  expect(deliver).toHaveBeenCalledWith({ type: 'reader', profile: 'safe', readerProgress: true })
+  choose('打印 / PDF')
+  expect(screen.queryByRole('checkbox', { name: /允许读者在本机保存进度/ })).toBeNull()
+  submit('导出 PDF')
+  await waitFor(() => expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'print', output: 'pdf' })))
 })
 
 it('retains choices after cancelling the native picker and reports an enhanced reader fallback', async () => {

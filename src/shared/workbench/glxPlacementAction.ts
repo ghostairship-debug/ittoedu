@@ -148,7 +148,7 @@ export function placementPlayer() {
     }
   }
 
-  function runPlacementClick(element: HTMLElement, action: Action, go: (target: { pageId?: string; cameraId?: string; back?: boolean }) => void) {
+  function runPlacementClick(element: HTMLElement, action: Action, go: (target: { pageId?: string; cameraId?: string; stateId?: string; back?: boolean }) => void) {
     if (action.disabled || running.has(element) || !element.isConnected || element.closest('[hidden],[inert]')) return
     const page = element.closest('[data-page],[data-page-id]')
     const navigating = !!(action.pageId || action.back)
@@ -159,7 +159,7 @@ export function placementPlayer() {
     }
     const finish = () => {
       if (navigating && element.isConnected && !element.closest('[hidden],[inert],[data-preview="false"]'))
-        go(action.back ? { back: true } : { pageId: action.pageId, cameraId: action.cameraId })
+        go(action.back ? { back: true } : { pageId: action.pageId, cameraId: action.cameraId, ...(action.stateId && { stateId: action.stateId }) })
     }
     const animation = emphasizePlacement(element, action.emphasis?.seconds ?? 0)
     if (!animation) return finish()

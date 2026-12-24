@@ -6,7 +6,8 @@ import { renderTextOriginal } from '../../../core/delivery/html'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
-import { blockOnPage, id, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
+import { blockOnPage, id, parseProject, type BackgroundScope, type ProjectData } from '../../../core/v2/guolingProject'
+import { assignedBackground, editBackground } from '../../../core/v2/glxBackground'
 import { prepareProjectEdit, type ProjectEditInput } from '../../../core/v2/projectEdit'
 import { pathKey } from '../../../core/v2/projectPaths'
 import { fileResourceMime, originalImageExtension } from '../../../shared/document/fileResourceMime'
@@ -21,17 +22,19 @@ import type { GlxImportSource } from '../../../shared/workbench/glxDesktop'
 import { canImportGlx, glxImageExtensions } from '../../../shared/workbench/glxDesktop'
 import { fitPptxCanvas } from '../../../shared/workbench/pptxImport'
 import { createCourseFromPptx } from '../pptxImport/pptxCourseCreation'
-import { inspectOfficeContentOffThread } from '../office/officeContentWorker'
+import { applyOfficeContentOffThread, inspectOfficeContentOffThread } from '../office/officeContentWorker'
+import { blankOfficeContent } from '../office/blankOfficeContent'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readGlxWorkbook, savedWorkspaceProject } from '../workspaceEmbeddedReferences'
 import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { compiledNativePage } from '../htmlImport/compiledNativePage'
 import { independentPages } from '../../../core/v2/independentPages'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
 type Placement = {
-  epoch: string; baseRevision: number; pageId: string; blockId?: string
-  replaceInitial?: boolean; replaceMedia?: boolean; background?: 'page' | 'deck'
+  epoch: string; baseRevision: number; pageId: string; blockId?: string; stateId?: string
+  replaceInitial?: boolean; replaceMedia?: boolean; background?: BackgroundScope
   libraryOnly?: boolean; point?: { x: number; y: number }; keepTogether?: boolean
 }
 type Member = Uint8Array | { mediaFile: string }
@@ -40,6 +43,7 @@ type Source = {
   name: string
   content: Member
   siblings?: Map<string, Member>
+  designSize?: { width: number; height: number }
 }
 
 const playable = (name: string) => attachmentMediaType(fileResourceMime(name))
@@ -49,6 +53,7 @@ type OriginalDraft = {
   current?: Uint8Array
   virtual?: boolean
   assets?: Map<string, Uint8Array>
+  keepTogether?: boolean
 }
 
 async function webSource(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {
@@ -71,6 +76,12 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
   const bytes = current ?? await readFile(filename)
   const markdown = /\.(?:md|markdown)$/i.test(filename)
   const { text } = decodeHtmlSource(bytes, !markdown)
+  const name = path.basename(filename)
+  if (!markdown && kind === 'page' && !draft.keepTogether && !assets.size) {
+    const page = await compiledNativePage(text)
+    if (page) return { kind, name, content: encodePortableHtml(page.html), siblings: page.siblings, designSize: page.designSize }
+  }
+  if (draft.virtual) return { kind, name, content: bytes, ...(assets.size && { siblings: assets }) }
   // Resolve precisely what the Markdown reader renders, while keeping the editable original.
   const sourceHtml = markdown ? await renderTextOriginal(text, filename) : text
   const streams = new Map<Uint8Array, string>()
@@ -84,7 +95,6 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
       return marker
     },
   })
-  const name = path.basename(filename)
   const siblings = new Map<string, Member>()
   for (const [relative, member] of siblingFiles) {
     if (pathKey(relative) === pathKey(name)) continue
@@ -131,12 +141,12 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
   }
   const operations: ProjectEditInput['operations'] = []
   if (input.background) {
-    const base = input.background === 'deck'
-    const background = { ...(base ? project.deck.background : page.background), image: file }
-    operations.push({ op: 'page.update', pageId: page.id, patch: base ? {} : { background },
-      ...(base && { projectBackground: background }) })
+    operations.push(editBackground(page.id, input.background, {
+      ...assignedBackground(project, page, input.background), image: file,
+    }))
   } else if (source.kind === 'page') {
-    const { width, height, chapter, chapterPath } = page
+    const { chapter, chapterPath } = page
+    const { width, height } = source.designSize ?? page
     const html = project.files[file]
     const parts = !input.keepTogether && typeof html === 'string' && /\.html?$/i.test(file)
       ? independentPages(file, html, [...Object.keys(project.files), ...project.manifest.media ?? []],
@@ -150,6 +160,7 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
       if (!i && input.replaceInitial) {
         if (page.path !== file) delete project.files[page.path]
         page.path = project.manifest.entry = file
+        if (source.designSize) Object.assign(page, source.designSize)
         if (parts) page.title = title
         continue
       }
@@ -165,24 +176,26 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
     const blockId = randomUUID()
     const w = input.replaceInitial ? page.width : Math.min(page.width, 640)
     const h = Math.min(page.height, fileResourceMime(file).startsWith('audio/') ? 54 : input.replaceInitial ? page.height : w * 9 / 16)
-    const offset = (position: number, span: number, extent: number) =>
-      Math.max(0, Math.min(extent - span, position - span / 2 + 24 * index))
+    const offset = (position: number, span: number, extent: number) => {
+      const value = position - span / 2 + 24 * index
+      return input.point ? value : Math.max(0, Math.min(extent - span, value))
+    }
     const x = offset(input.point?.x ?? page.width / 2, w, page.width)
     const y = offset(input.point?.y ?? page.height / 2, h, page.height)
     const z = project.canvas.blocks.reduce((z, b) => !b.global && b.pageId === page.id ? Math.max(z, b.frame.z) : z, 0) + 1
     operations.push({ op: 'block.place', block: {
       id: blockId, pageId: page.id, path: file, frame: { x, y, w, h, z },
     } })
-    const initial = project.canvas.states.find(s => s.pageId === page.id && s.initial)
-    if (initial?.visibleBlockIds) operations.push({ op: 'state.update', stateId: initial.id,
-      patch: { visibleBlockIds: [...initial.visibleBlockIds, blockId] } })
+    const state = project.canvas.states.find(s => s.pageId === page.id && (input.stateId ? s.id === input.stateId : s.initial))
+    if (state?.visibleBlockIds) operations.push({ op: 'state.update', stateId: state.id,
+      patch: { visibleBlockIds: [...state.visibleBlockIds, blockId] } })
   }
   return prepareProjectEdit(project, input.baseRevision, { operationId, expectedRevision: input.baseRevision, operations }).next
 }
 
 /** Stage encrypted streams outside the queue. Publish their handles, sibling files
  * and visual destination together in a single recoverable Session operation. */
-async function insert(session: DocumentSession, originals: Source | Source[], input: Placement): Promise<DocumentSnapshot> {
+async function insert(session: DocumentSession, originals: Source | Source[], input: Placement, skipped?: string[]): Promise<DocumentSnapshot> {
   const sources = Array.isArray(originals) ? originals : [originals]
   if (!sources.length) throw new Error('请先选择要导入的原件。')
   if (input.replaceMedia && (sources.length !== 1 || !playable(sources[0].name))) throw new Error('请选择音频或视频文件替换当前媒体。')
@@ -197,12 +210,31 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
   const staged = new Map<string, Awaited<ReturnType<typeof AttachmentService.importSelectedMedia>>>()
   let submitted = false
   try {
-    const imports = sources.map(source => ({ source, members: new Map(source.siblings).set(source.name, source.content) }))
-    for (const { members } of imports) for (const member of members.values()) {
-      if ('mediaFile' in member && !staged.has(member.mediaFile))
-        staged.set(member.mediaFile, await AttachmentService.importSelectedMedia(member.mediaFile,
-        { directory: driver.mediaDirectory, key }))
+    const imports: Array<{ source: Source; members: Map<string, Member> }> = []
+    for (const source of sources) {
+      const members = new Map(source.siblings).set(source.name, source.content)
+      const added: string[] = []
+      try {
+        for (const member of members.values()) {
+          if (!('mediaFile' in member) || staged.has(member.mediaFile)) continue
+          staged.set(member.mediaFile, await AttachmentService.importSelectedMedia(member.mediaFile,
+            { directory: driver.mediaDirectory, key }))
+          added.push(member.mediaFile)
+        }
+        imports.push({ source, members })
+      } catch (error) {
+        if (!skipped) throw error
+        // Roll back only this original's new streams. Earlier accepted
+        // originals may reference the same local media.
+        for (const path of added) {
+          const { ref, previous } = staged.get(path)!
+          staged.delete(path)
+          await driver.discardMediaImport(ref, previous)
+        }
+        skipped.push(source.name + ' · ' + (error instanceof Error ? error.message : String(error)))
+      }
     }
+    if (!imports.length) throw new Error(skipped?.join('；') || '没有可放入的原件。')
     const result = await session.executeGlx({ documentId: session.documentId, epoch: input.epoch, actor: 'human', operationId,
       requestDigest: documentDigest({ operationId, input, originals: sources.map(({ name, kind }) => ({ name, kind })) }) }, ({ model, revision }) => {
       if (!isGlxV2Model(model) || revision !== input.baseRevision || key !== driver.key)
@@ -219,7 +251,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
         return file
       })
       let next = modelToProjectData(model)
-      if (!input.libraryOnly) for (const [index, source] of sources.entries())
+      if (!input.libraryOnly) for (const [index, { source }] of imports.entries())
         next = place(next, input, source, files[index], operationId, index)
       const updated = projectDataToGlxModel(next, model)
       for (const { ref, stream, previous } of staged.values()) driver.registerMedia(ref, stream, previous)
@@ -246,10 +278,19 @@ export async function insertGlxFile(session: DocumentSession, filename: string, 
   return insert(session, await originalFile(filename, 'block', { host }), input)
 }
 
-export async function insertGlxMaterials(session: DocumentSession, filenames: string[], input: Placement, host?: DocumentHostService) {
+export async function insertGlxMaterials(session: DocumentSession, filenames: string[], input: Placement, host?: DocumentHostService, skipped?: string[]) {
   const sources: Source[] = []
-  for (const file of filenames) sources.push(await originalFile(file, 'block', { host }))
-  return insert(session, sources, input)
+  for (const file of filenames) {
+    try {
+      if (!canImportGlx(file)) throw new Error('不支持此原件格式')
+      sources.push(await originalFile(file, 'block', { host }))
+    } catch (error) {
+      if (!skipped) throw error
+      skipped.push(path.basename(file) + ' · ' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
+  if (!sources.length && skipped?.length) throw new Error(skipped.join('；'))
+  return insert(session, sources, input, skipped)
 }
 
 async function originalFile(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {
@@ -261,7 +302,8 @@ async function originalFile(filename: string, kind: 'page' | 'block', draft: Ori
     return { name, kind: 'captions', content }
   }
   if (!canImportGlx(name)) throw new Error('不支持此原件格式')
-  if (/\.(?:html?|md|markdown)$/i.test(name) && !virtual) return webSource(filename, kind, draft)
+  if (/\.(?:html?|md|markdown)$/i.test(name) && (!virtual || kind === 'page' && current && /\.html?$/i.test(name)))
+    return webSource(filename, kind, draft)
   // A picked raster bypasses the media editor. Decode it before committing,
   // retaining the original bytes, including transparency and animation.
   const image = originalImageExtension(name)
@@ -283,15 +325,21 @@ export async function addGlxPage(session: DocumentSession, input: Placement & { 
   if (!input.filename) return insert(session, { kind: 'page', name: '新页面.html',
     content: Buffer.from('<!doctype html><meta charset="utf-8">') }, input)
   if (!/\.html?$/i.test(input.filename)) throw new Error('请选择 HTML 页面')
-  return insert(session, await webSource(input.filename, 'page', { host }), input)
+  return insert(session, await webSource(input.filename, 'page', { host, keepTogether: input.keepTogether }), input)
 }
 
-async function readOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>, standalone: boolean) {
+async function readOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>,
+  standalone: boolean, keepTogether = false) {
   let filename: string
   let current: Uint8Array | undefined
   let assets = new Map<string, Uint8Array>()
   let virtual = false
-  if ('mediaDraft' in input) {
+  if ('blankOffice' in input) {
+    const format = input.blankOffice
+    const label = { xlsx: '工作簿', docx: '文档', pptx: '演示文稿' }[format]
+    const { bytes } = await applyOfficeContentOffThread(undefined, blankOfficeContent(format))
+    return { kind: 'block', name: label + '.' + format, content: bytes } satisfies Source
+  } else if ('mediaDraft' in input) {
     const { binding, operations } = input.mediaDraft
     const { content } = await host.artifacts.media.preview(binding, operations)
     if (content.kind !== 'image') throw new Error('当前媒体稿无法作为图片导入。')
@@ -324,7 +372,7 @@ async function readOriginal(host: DocumentHostService, input: GlxImportSource, a
   }
   const page = standalone && /\.(?:html?|md|markdown|txt)$/i.test(filename)
   const kind = page ? 'page' : 'block'
-  const source = await originalFile(filename, kind, { host, current, virtual, assets })
+  const source = await originalFile(filename, kind, { host, current, virtual, assets, keepTogether })
   if (standalone && source.kind === 'captions') throw new Error('请先选中音视频，再插入字幕文件。')
   return source
 }
@@ -346,7 +394,7 @@ export async function importGlxPptx(host: DocumentHostService, filename: string,
 /** The selected file stays bound to its own editor. Only the new, untitled project is changed. */
 export async function importGlxOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>,
   keepTogether = false) {
-  const source = await readOriginal(host, input, authorize, true)
+  const source = await readOriginal(host, input, authorize, true, keepTogether)
   const { name, content } = source
   if (/\.pptx$/i.test(name) && content instanceof Uint8Array) return importGlxPptx(host, name, content)
   const title = id.safeParse(path.parse(name).name)

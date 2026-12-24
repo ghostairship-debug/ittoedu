@@ -235,7 +235,7 @@ export function glxMotionTracks(source: string, hit?: MotionHit, includeOthers =
     if (name && el.attribs.onclick.includes('this.classList.add(effect)'))
       collect(el, 'animation', activated(el, name), { group: '单击 · ' + label(el) }, name)
   }
-  const triggers = { click: '单击', dblclick: '双击', enter: '进入页面', swipe: '滑动', drag: '连续拖动',
+  const triggers = { click: '单击', dblclick: '双击', enter: '进入页面', state: '进入状态', swipe: '滑动', drag: '连续拖动',
     drop: '拖入', time: '媒体时间', ended: '媒体结束', animationend: '动画结束', event: '程序事件' }
   const selectedBy = (key: string) => all.find(e => key === 'body' ? e.name === 'body' :
     e.attribs.id && glxGestureId(e.attribs.id) === key)

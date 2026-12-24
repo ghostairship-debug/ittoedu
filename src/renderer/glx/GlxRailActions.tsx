@@ -1,11 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, GripVertical, Pencil, Trash2, X } from 'lucide-react'
 import { blocksForPage, id, type ProjectData } from '../../core/v2/guolingProject'
 import { independentPages } from '../../core/v2/independentPages'
 import { sourceUsages } from '../../core/v2/glxSourceUsage'
 import { applyProgramRouteEdit, applyProgramRouteEdits, inspectProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
 import { removalImpact, removePages, type Page, type RailEdit, type Redirect } from './glxPageOperations'
-import { readingHeadings, type InnerPageTarget } from './glxInnerPages'
+import { GlxPageTemplate } from './GlxPageTemplate'
+import { observeInnerOutline, readingHeadings, type InnerPageTarget } from './glxInnerPages'
+import type { HtmlPanel } from '../../shared/html/v2/htmlPanelNavigation'
 
 export interface PageLocator {
   onLocate?(pageId: string, blockId: string): void
@@ -69,18 +71,44 @@ function InnerStrip({ label, children }: { label: string; children: ReactNode })
   </nav>
 }
 
-export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onInnerPage, strip }:
+export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onInnerPage, strip, rail }:
   Pick<Actions, 'readOnly' | 'onEdit' | 'run' | 'onInnerPage'> &
-  { source: string; path: string; copies: number; strip?: boolean }) {
+  { source: string; path: string; copies: number; strip?: boolean; rail?: RefObject<HTMLElement | null> }) {
   const program = useMemo(() => inspectProgramRoutes(source), [source])
-  const showHeadings = strip && !program && !!onInnerPage
+  const showHeadings = !program && !!onInnerPage
   const headings = useMemo(() => showHeadings ? readingHeadings(source) : [], [showHeadings, source])
+  const [panels, setPanels] = useState<HtmlPanel[]>([])
+  const live = !!rail && !readOnly && !!onInnerPage && !program?.previewFunction && !headings[0]?.reveal
+  useEffect(() => {
+    setPanels([])
+    const root = rail?.current?.closest<HTMLElement>('.glx-workspace')
+    if (live && root && /<script\b/i.test(source)) return observeInnerOutline(root, source, setPanels)
+  }, [live, rail, source])
   const [toRemove, setRemove] = useState('')
   const [redirect, setRedirect] = useState<Record<string, string>>({})
   const from = useRef<string | undefined>(undefined)
+  if (live && panels.length > 1 && (!program || strip && panels[0].kind === 'tab')) {
+    if (!strip) return <details className="glx-rail-program">
+      <summary>网页内页与区域 · {panels.length}</summary>
+      {panels.map((panel, index) => <button key={index} className="glx-rail-anchor" type="button" disabled={panel.disabled}
+        onClick={() => onInnerPage?.({ index, panel })}>定位 · {panel.title}</button>)}
+    </details>
+    return <InnerStrip label={panels[0].kind === 'tab' ? '网页页签' : '网页标题'}>
+      {panels.map((panel, index) => <button key={index} type="button" disabled={panel.disabled} aria-current={panel.active ? 'page' : undefined}
+        title={(panel.kind === 'tab' ? '打开原页签 · ' : '滚动至 · ') + panel.title}
+        onClick={() => onInnerPage?.({ index, panel })}>
+        <span className="glx-rail-text">{panel.kind === 'segment' && '段落 · '}{panel.title}</span>
+      </button>)}
+    </InnerStrip>
+  }
+  if (!program && !strip && headings.length) return <details className="glx-rail-program">
+    <summary>{headings[0].reveal ? '演示内页' : '标题与区域'} · {headings.length}</summary>
+    {headings.map((target, i) => <button key={i} className="glx-rail-anchor" type="button" disabled={readOnly}
+      onClick={() => onInnerPage?.(target)}>定位 · {target.heading.title}</button>)}
+  </details>
   if (!program || program.pages.length < 2) return headings.length < 2 ? null :
-    <InnerStrip label={headings[0].reveal ? '演示内页' : '网页标题'}>{headings.map(target =>
-      <button key={target.index} type="button" disabled={readOnly} title={(target.reveal ? '按原程序翻页 · ' : '滚动至 · ') + target.heading.title}
+    <InnerStrip label={headings[0].reveal ? '演示内页' : '网页标题'}>{headings.map((target, i) =>
+      <button key={i} type="button" disabled={readOnly} title={(target.reveal ? '按原程序翻页 · ' : '滚动至 · ') + target.heading.title}
         onClick={() => onInnerPage?.(target)}><span className="glx-rail-text">
           {target.reveal && (target.index + 1) + ' · '}{target.heading.title}
         </span></button>)}</InnerStrip>
@@ -136,7 +164,9 @@ export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onIn
         <button type="button" title={program.orderIssue || '后移内页 · ' + p.title} aria-label={'将第 ' + (i + 1) + ' 页后移'}
           disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowRight size={13} /></button>
       </> : <>
-      <GripVertical size={13} /><span>{i + 1} · {p.title}</span>
+      <GripVertical size={13} /><span>{canLocate ? <button className="glx-rail-anchor" type="button"
+        aria-label={'定位内页 · ' + p.title} disabled={readOnly} onClick={() => onInnerPage?.({ index: i })}>
+        {i + 1} · {p.title}</button> : <>{i + 1} · {p.title}</>}</span>
       <button title="上移内页" disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowUp size={13} /></button>
       <button title="下移内页" disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowDown size={13} /></button>
       <button title="复制内页" disabled={readOnly || !!program.structureIssue || !p.copyId} onClick={() => submit({ kind: 'duplicate', id: p.id })}><Copy size={13} /></button>
@@ -163,13 +193,15 @@ export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onIn
   </details>
 }
 
-export function PageDetails({ page, project, readOnly, onLocate, onCamera, onState, close, run, onEdit, settings, ids, reveal,
+export function PageDetails({ page, project, readOnly, onLocate, onCamera, onState, onInnerPage, rail, close, run, onEdit, settings, ids, reveal,
   rename, remove, entry, duplicate, setEntry }: Actions & {
     settings: ReactNode
+    rail?: RefObject<HTMLElement | null>
     reveal(): void
     rename(): void; remove(): void; entry: boolean; duplicate(): void; setEntry(): void
   }) {
   const source = project.files[page.path]
+  const [template, setTemplate] = useState(false)
   const blocks = blocksForPage(project, page.id)
   function locate(action: () => void) { reveal(); action() }
   const uses = useMemo(() => sourceUsages(project, page.path), [project, page.path])
@@ -192,11 +224,14 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
     run(() => onEdit(operations, parts.map(({ path, html }, i) =>
       i ? { path, after: html } : { path, before: source, after: html })), page.id)
   }
+  if (template && ids.length === 1) return <GlxPageTemplate key={page.id} {...{ page, project, readOnly, onEdit, run }}
+    onBack={() => setTemplate(false)} />
   return <div className="glx-rail-pop glx-rail-details" role="dialog" aria-label="页面选项">
     <div><strong>{ids.length > 1 ? '已选 ' + ids.length + ' 页' : page.title}</strong><button onClick={close} aria-label="关闭页面选项"><X size={14} /></button></div>
     <div>
       {ids.length === 1 && <button disabled={readOnly} onClick={rename}><Pencil size={13} />改名</button>}
       <button disabled={readOnly} onClick={duplicate}><Copy size={13} />复制</button>
+      {ids.length === 1 && <button disabled={readOnly} onClick={() => setTemplate(true)}>套用模板</button>}
       {ids.length === 1 && <button disabled={readOnly || entry} onClick={setEntry}>{entry ? '当前入口' : '设为入口页'}</button>}
       <button disabled={readOnly || project.deck.pages.length === ids.length} onClick={remove}><Trash2 size={13} />删除</button>
     </div>
@@ -213,7 +248,8 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
     {onState && project.canvas.states.filter(s => s.pageId === page.id).map(s =>
       <button className="glx-rail-anchor" key={s.id} onClick={() => locate(() => onState(s.id))}>已有步骤 · {s.name}</button>)}
     {typeof source === 'string' && /\.html?$/i.test(page.path) &&
-      <ProgramPages source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run} copies={uses.length} />}
+      <ProgramPages source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run} copies={uses.length} rail={rail}
+        onInnerPage={onInnerPage && (target => locate(() => onInnerPage(target)))} />}
     </>}
   </div>
 }

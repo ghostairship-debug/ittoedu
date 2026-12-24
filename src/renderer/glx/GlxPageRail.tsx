@@ -8,6 +8,7 @@ import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { duplicatePages, movePages, removalImpact, type Page, type RailEdit } from './glxPageOperations'
 import { DeletePages, PageDetails, ProgramPages, type PageLocator } from './GlxRailActions'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
+import { TeacherSettings } from './GlxTeacher'
 import './GlxPageRail.css'
 
 interface Props extends PageLocator {
@@ -40,6 +41,7 @@ export function GlxPageRail(props: Props) {
   const order = new Map(pages.map((p, i) => [p.id, i]))
   const index = order.get(pageId) ?? 0, page = pages[index], entry = entryPage(project)
   const current = useRef<HTMLButtonElement>(null), anchor = useRef(page.id)
+  const rail = useRef<HTMLFieldSetElement>(null)
   const [view, setView] = useState<View>('strip')
   const [search, setSearch] = useState('')
   const [folded, fold] = useState<string[]>([])
@@ -281,6 +283,8 @@ export function GlxPageRail(props: Props) {
     {action(CornerDownRight, '跳至固定页', () => select(page.nextPageId!), !page.nextPageId)}
   </div>
   <div className="glx-rail-line glx-reader-options">
+    <TeacherSettings deck={deck} disabled={readOnly} apply={teacher =>
+      void run(() => onEdit([{op:'page.update',pageId:page.id,patch:{},teacher}]))} />
     <label title="读者目录"><input type="checkbox" aria-label="读者目录" disabled={readOnly} checked={usesToc(deck)} onChange={event => {
       const showToc = event.target.checked
       void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, showToc }]))
@@ -291,7 +295,7 @@ export function GlxPageRail(props: Props) {
         void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, navigation }]))
       }} />读者翻页</label>}
   </div></>
-  return <fieldset className="glx-page-rail" data-view={view} aria-label="页面管理" disabled={busy} aria-busy={busy}
+  return <fieldset ref={rail} className="glx-page-rail" data-view={view} aria-label="页面管理" disabled={busy} aria-busy={busy}
     onKeyDown={e => {
       if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
         e.stopPropagation()
@@ -335,7 +339,7 @@ export function GlxPageRail(props: Props) {
         {expanded && settings}
       </div>
       {!multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
-        <ProgramPages key={page.id} strip source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
+        <ProgramPages key={page.id} strip rail={rail} source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
           copies={[...pages, ...project.canvas.blocks].filter(item => item.path === page.path).length}
           onInnerPage={props.onInnerPage && (target => { switchView('strip'); props.onInnerPage?.(target) })} />}
     </>}
@@ -348,8 +352,8 @@ export function GlxPageRail(props: Props) {
       {nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
         chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: ids }))}
     </div>}
-    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} settings={<>{!expanded && settings}{representative}</>}
-      reveal={() => switchView('strip')} run={commit => void run(commit, undefined, undefined, true)}
+    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} rail={rail} settings={<>{!expanded && settings}{representative}</>}
+      reveal={() => switchView('strip')} run={(commit, next) => void run(commit, next, undefined, !next)}
       rename={() => rename(page.id)} duplicate={() => duplicate(ids)} remove={() => remove(ids)}
       entry={entry.id === page.id} setEntry={setEntry} />}
     {deletion && <DeletePages {...commands} impact={deletion.impact} />}

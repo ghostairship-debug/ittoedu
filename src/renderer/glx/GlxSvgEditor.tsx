@@ -145,11 +145,12 @@ export function GlxSvgEditor(props: Props) {
     // A missing id is staged for the binding dialog. Cancelling the link
     // must not leave an unused generated identifier in an imported original.
     const saved = action?.type === 'bind' ? action.beforeId ?? next : next
-    if (saved !== source || separate && action?.type === 'bind') {
-      const change = svgEdit(project, block, saved, separate)
-      await onWrite(change.changes, revision, change.operations)
-      path = change.path
-    }
+    const change = saved !== source || separate && action?.type === 'bind' ? svgEdit(project, block, saved, separate) : undefined
+    const operations = change?.operations ?? []
+    if (action?.type === 'page') operations.push({ op: 'outlet.set', blockId: block.id, pageId: block.pageId,
+      id: action.id, target: action.pageId ? { pageId: action.pageId } : null })
+    if (change || operations.length) await onWrite(change?.changes ?? [], revision, operations)
+    path = change?.path ?? path
     pending.current = false
     onSvgDirty?.(false)
     onClose()
@@ -164,6 +165,7 @@ export function GlxSvgEditor(props: Props) {
       onApply={apply} onClose={() => leave(onClose)} onImage={() => leave(onImage)}
       onDirty={value => { pending.current = value; onSvgDirty?.(value) }} flushRef={svgRef} onSave={props.onSave}
       bindings={onBindings ? readings : undefined} behavior={!!onBehavior} separate={separate}
+      destinations={onWrite && { pages: project.deck.pages, outlets: block.outlets }}
       actionLabel={separate ? '应用到此处' : '更新原件'}
       scope={<label className="svg-scope" title={block.path}>
         <select aria-label="图形修改范围" value={separate ? 'local' : 'source'} onChange={e => setSeparate(e.target.value === 'local')}>

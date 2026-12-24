@@ -1720,9 +1720,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   contextualHandler.current = request => {
     if (!activeRef.current || busy || submittingRef.current) throw new Error('助手尚未就绪，请稍后再发送。')
     if (request.draftOnly) {
-      const added = splitComposerReferences([selectionReference(request.selection, true)])
-        .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'
-          || request.selection.targets.some(selected => selected.kind === 'course-surface' && selected.surfaceId === target.surfaceId)))
+      let added: ExecutionDocumentReference[]
+      if ('htmlLocation' in request) {
+        const { documentId, epoch } = request.htmlLocation
+        const matches = (ref: ExecutionDocumentReference) => ref.documentId === documentId && ref.epoch === epoch
+        // A visible location supplies no new write grant. Retain an existing
+        // restricted pin, otherwise inherit the current document's scope.
+        const pins = documentsRef.current.filter(ref => ref.pinned && matches(ref))
+        const current = currentDocuments.find(matches)
+        added = pins.length ? pins : [wholeDocumentReference({ ...request.htmlLocation, writable: current?.writable ?? [] })]
+      } else {
+        added = splitComposerReferences([selectionReference(request.selection, true)])
+          .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'
+            || request.selection.targets.some(selected => selected.kind === 'course-surface' && selected.surfaceId === target.surfaceId)))
+      }
       const refs = pinReferences(documentsRef.current, added)
       pinDraftContext(activeRef.current.conversationId, refs)
       if (request.instruction) {

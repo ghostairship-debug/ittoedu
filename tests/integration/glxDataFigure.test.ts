@@ -1,0 +1,72 @@
+// @vitest-environment node
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { compileDelivery } from '../../src/core/delivery'
+import { precomputeWorkbook } from '../../src/core/delivery/workbook'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
+import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
+import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
+import { figureDefaults, figurePlacement, workbookGrid } from '../../src/renderer/glx/glxDataFigure'
+import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+
+vi.mock('electron', () => ({ app: { isPackaged: false }, dialog: {} }))
+
+it('opens a real worksheet range as a live chart, reverses the origin, trials and restores the reported value offline', async () => {
+  const path = '营收.xlsx', sheet = '本周'
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows: [['件数','收入'], [4, { formula: 'A2*3' }]] }] })
+  const h = await glxOfficeSession({ [path]: bytes })
+  const { inspection } = await h.read(path)
+  if (inspection?.format !== 'xlsx') throw new Error('需要 Excel')
+  const { grid, header } = workbookGrid(inspection.sheets[0], 'A1:B2')
+  const value = { ...figureDefaults(grid, header), trial: true, threshold: '10' }
+  const trial = { id: 'trial', sheet, path, input: 'A2', outputs: ['B2'], minimum: 1, maximum: 5, initial: 2 }
+  const placed = figurePlacement(h.snapshot(), 'start', undefined, path, sheet, value, trial)
+  const run = (args: object) => operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, ...args })
+  await run({ type: 'sources', changes: placed.sources, operations: placed.operations })
+  const graph = placed.ids[0], file = placed.sources[0].path
+  const hit = { readingIds: ['reading-B2'], path: [] } as unknown as EditorHit
+  expect(bindingAtPoint(h.snapshot(), file, hit)).toMatchObject({ mode: 'publicCells', sourcePath: path, sheet, range: 'B2' })
+  const saved = await h.save()
+  const code = (await compileDelivery(saved, { workbook })).html
+  const browser = await launchTestChromium()
+  onTestFinished(async () => { await browser.close() })
+  const page = await browser.newPage({ offline: true })
+  page.setDefaultTimeout(3000)
+  await page.setContent(code)
+  const chart = page.frameLocator('[data-block="' + graph + '"] iframe')
+  expect(await chart.locator('svg text[aria-describedby=reading-B2]').textContent()).toBe('6')
+  expect(await chart.locator('output').textContent()).toBe('尚未达到目标')
+  await chart.getByRole('slider').press('End')
+  expect(await chart.locator('svg text[aria-describedby=reading-B2]').textContent()).toBe('15')
+  expect(await chart.locator('output').textContent()).toBe('达到目标')
+  await chart.getByRole('button', { name: '恢复实报' }).click()
+  expect(await chart.locator('svg text[aria-describedby=reading-B2]').textContent()).toBe('12')
+
+  await run({ type: 'project', operations: [{ op: 'block.place', block: { id: 'book', path, pageId: 'start',
+    frame: { x: 0, y: 0, w: 420, h: 250, z: 1 } } }] })
+  const duplicate = (copies: string[]) => run({ type: 'project', operations: [{ op: 'block.copy',
+    copies: copies.map(blockId => ({ blockId, newBlockId: blockId + '-' + copies.length })) }] })
+  await duplicate([graph])
+  await duplicate([graph, 'book'])
+  const copy = (id: string) => h.snapshot().canvas.blocks.find(b => b.id === id)!.path
+  const detached = copy(graph + '-1'), linked = copy(graph + '-2'), cloned = copy('book-2')
+  expect(cloned).not.toBe(path)
+  await h.edit(path, [{ sheet, cell: 'A2', value: 5 }])
+  await h.edit(cloned, [{ sheet, cell: 'A2', value: 7 }])
+  const readings = await precomputeWorkbook(h.snapshot(), workbook)
+  const get = (path: string) => [...readings.pages!.get(path)!.values()][0][0]
+  expect(get(detached).cells.B2).toBe(12)
+  expect(get(detached).series?.columns.B2).toEqual([3, 6, 9, 12, 15])
+  expect(get(file).cells.B2).toBe(15)
+  expect(get(linked).cells.B2).toBe(21)
+  const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+  await run({ type: 'bindings', bindings: { ...h.snapshot().bindings, ...data.frozenWorkbook } })
+  await h.edit(path, [{ sheet, cell: 'A2', value: 1 }])
+  const fixed = await precomputeWorkbook(await h.save('固定.glx'), workbook)
+  expect(fixed.pages!.get(file)!.get(path)![0].cells.B2).toBe(15)
+  expect(fixed.pages!.get(linked)!.get(cloned)![0].cells.B2).toBe(21)
+}, 45000)

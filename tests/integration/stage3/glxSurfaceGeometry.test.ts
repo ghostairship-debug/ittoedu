@@ -9,15 +9,18 @@ function card(id: string, x: number, z = 1): Block {
   return { id, path: 'card.html', pageId: 'one', shared: true, frame: { x, y: 20, w: 60, h: 40, z } }
 }
 
-it('snaps to the nearest edge in screen tolerance, while Alt bypasses it and Shift preserves the chosen axis or ratio', () => {
+it('shows adjacent guides without moving or resizing to them, and supports explicit Shift constraints', () => {
   const shape = card('shape', 10)
   const move = (tolerance: number, shift: boolean) => dragBlocks([shape], { x: 32, y: 9 }, undefined,
     [{ x: 100, y: 30, w: 160, h: 80 }], tolerance, shift)
-  const snapped = move(4, false)
-  expect(snapped.blocks[0].frame).toMatchObject({ x: 40, y: 30 })
-  expect(snapped.guides.map(g => [g.axis, g.at])).toEqual([['x', 100], ['y', 30]])
-  expect(move(0, false).blocks[0].frame).toMatchObject({ x: 42, y: 29 })
-  expect(move(4, true).blocks[0].frame).toMatchObject({ x: 40, y: 20 })
+  const guided = move(4, false)
+  expect(guided.blocks[0].frame).toMatchObject({ x: 42, y: 29 })
+  expect(guided.guides.map(g => [g.axis, g.at])).toEqual([['x', 100], ['y', 30]])
+  expect(move(0, false)).toEqual({ blocks: guided.blocks, guides: [] })
+  expect(move(4, true).blocks[0].frame).toMatchObject({ x: 42, y: 20 })
+  const east = dragBlocks([shape], { x: 31, y: 5 }, 'e', [{ x: 100, y: 30, w: 160, h: 80 }], 4, false)
+  expect(east.blocks[0].frame).toMatchObject({ x: 10, y: 20, w: 91, h: 40 })
+  expect(east.guides.map(g => [g.axis, g.at])).toEqual([['x', 100]])
   expect(dragBlocks([shape], { x: -30, y: -3 }, 'nw', [], 4, true).blocks[0].frame)
     .toMatchObject({ x: -20, y: 0, w: 90, h: 60 })
   const rotated = { ...shape, rotation: 90 }

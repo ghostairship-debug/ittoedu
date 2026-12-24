@@ -1,4 +1,4 @@
-import { parse, type AnyNode } from 'acorn'
+import { parse, tokenizer, type AnyNode } from 'acorn'
 import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
 
 type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
@@ -16,21 +16,68 @@ export const property = (node: AnyNode, computed: boolean) =>
 export const isFunction = (node?: AnyNode) => node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression'
   || node?.type === 'ArrowFunctionExpression'
 
+// Synchronous discovery scales with syntax, not file size. A base64 string
+// or a long template without expressions is a handful of tokens. Count on
+// the original text so escapes, regexes and all write offsets stay intact.
+const interactiveTokenLimit = 64 * 1024
+export function exceedsScriptBudget(code: string) {
+  if (code.length <= interactiveTokenLimit) return false
+  let count = 0
+  try {
+    for (const _ of tokenizer(code, { ecmaVersion: 'latest' })) {
+      if (++count > interactiveTokenLimit) return true
+    }
+  } catch { /* The normal parser still decides whether this script is valid. */ }
+  return false
+}
+
+type Analysis = 'complete' | 'interactive' | 'writers'
+function scriptType(attrs: readonly HtmlAttributeSpan[]) {
+  if (attrs.some(a => a.name === 'src')) return
+  const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
+  if (type === 'application/json') return 'json'
+  if (type === 'module') return 'module'
+  if (!type || /^(?:text|application)\/(?:java|ecma)script$/.test(type)) return 'script'
+}
+
+export function hasLargeScript(html: string) {
+  if (html.length <= interactiveTokenLimit) return false
+  return scanHtmlSource(html).tokens.some((t, i, tokens) => {
+    if (t.rawKind !== 'script' || t.span.end - t.span.start <= interactiveTokenLimit) return false
+    const type = scriptType(tokens[i - 1].attributes ?? [])
+    return (type === 'module' || type === 'script') && exceedsScriptBudget(html.slice(t.span.start, t.span.end))
+  })
+}
+
+function inspectBody(code: string, mode: Analysis) {
+  if (mode === 'complete') return true
+  // A previous preview pass can enlarge an admitted script or add its own
+  // toString() adapter. Do not drop that script on a later pass: doing so
+  // would shift the writer and record ordinals of every subsequent script.
+  if (mode === 'writers' && /\/\*cw-sink\*\/|<!--cw-text:t\d+-|globalThis\.__(?:guolingText|glxTextWriter|glxCanvas)\b/.test(code))
+    return true
+  if (exceedsScriptBudget(code)) return false
+  // Code copied into another realm is data as well as executable text.
+  // Do not add editor references to a serialized function's source.
+  return mode !== 'writers' || !/\btoString\s*(?:\(|\.\s*(?:call|apply)\b)/.test(code)
+    || !/\b(?:(?:Blob|Worker|SharedWorker|postMessage|srcdoc|iframe|createObjectURL|importScripts|eval)\b|Function\s*\()/.test(code)
+}
+
 // Read the author script and event attributes without mounting the program or
 // performing a click. Keep attribute offsets in decoded JS until final encoding.
-export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
+export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string, mode: Analysis = 'complete') {
   const inputs: Script[] = []
   const data: { code: string; offset: number; dataId: string }[] = []
   const opaque: { from: number; to: number }[] = []
   const labels = new Map<string, string>()
   const read = (input: Input, module = false) => {
-    try {
+    if (inspectBody(input.code, mode)) try {
       inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root: parse(input.code, {
         ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: !!input.attribute,
       }) })
-    } catch {
-      opaque.push({ from: input.offset, to: input.attribute?.valueSpan?.end ?? input.offset + input.code.length })
-    }
+      return
+    } catch { /* Unfinished JavaScript is opaque to this analysis. */ }
+    opaque.push({ from: input.offset, to: input.attribute?.valueSpan?.end ?? input.offset + input.code.length })
   }
   if (kind === 'module') {
     read({ code: html, offset: 0 }, true)
@@ -40,11 +87,10 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
   for (const [i, token] of tokens.entries()) {
     if (token.rawKind === 'script') {
       const attrs = tokens[i - 1].attributes ?? []
-      const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
-      if (attrs.some(a => a.name === 'src')) continue
-      if (type === 'application/json') data.push({ code: html.slice(token.span.start, token.span.end),
+      const type = scriptType(attrs)
+      if (type === 'json') data.push({ code: html.slice(token.span.start, token.span.end),
         offset: token.span.start, dataId: attrs.find(a => a.name === 'id')?.decodedValue ?? '' })
-      if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type)) continue
+      if (type !== 'module' && type !== 'script') continue
       read({ code: html.slice(token.span.start, token.span.end), offset: token.span.start }, type === 'module')
     }
     if (token.kind !== 'start-tag') continue

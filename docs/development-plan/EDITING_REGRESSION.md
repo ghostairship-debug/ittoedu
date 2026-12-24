@@ -5,7 +5,10 @@
 | 动作 | 能揭示回退的结果 | 现役用例，路径相对 tests |
 | --- | --- | --- |
 | 双击动态文字、重绘或排序 | 只改变指定栏的指定记录。另一个同名项和同编号的侧栏保持原样。重绘后点击仍能打开正确详情 | [来源及重绘](../../tests/integration/nightHtmlPages20261213.test.ts)、[桌面与离线](../../tests/e2e/htmlRepeatedEditing.spec.ts)、[GLX 画布](../../tests/integration/stage3/glxSourceEditor.test.ts) |
-| 拖动控件、调整框大小、旋转 | 实际位移符合当前断点，热区和文字随控件移动。改宽会重新排版，撤销、重做和重开后仍能点击 | [相对布局](../../tests/integration/stage0a/0a2RelativeDrag.test.ts)、[八向手柄](../../tests/integration/stage3/glxInlineResize.test.ts)、[地图数据与热区](../../tests/integration/stage3/glxCanvasRecord.test.ts) |
+| 拖动控件、调整框大小、旋转 | 以未拖动副本作对照。改宽后原稿照常排版，手动位移仍是固定局部像素。热区随动，默认不吸附。按住真实手柄移过角度，抬起后核对内容及一次撤销 | [自由位移](../../tests/integration/stage0a/0a2RelativeDrag.test.ts)、[八向手柄](../../tests/integration/stage3/glxInlineResize.test.ts)、[地图热区](../../tests/integration/stage3/glxCanvasRecord.test.ts)、[离线 CSS 优先级](../../tests/integration/glxLiveStyle.test.ts) |
+| 选中可定位区域 | 先有虚线，点击变实线。可定位的动态读数仍能选给 AI。不可旋转时没有旋转手柄。单击不让原作品跳转 | [选中与直接编辑](../../tests/integration/stage3/glxInlineFormat.test.ts)、[局改与插入](../../tests/integration/stage3/glxContextEditing.test.ts) |
+| 改程序生成的静态文字 | 同文标题和页签可各改一处。切换、排序或复用节点后只改原来那条。外部脚本覆写同文占位符时不写回占位符。改回原文，最后一条覆盖及其读取代码同时消失 | [文字来源](../../tests/unit/liveLiteral.test.ts)、[复用与移除](../../tests/unit/liveEdit.test.ts)、[外部记录](../../tests/integration/stage3/glxSourceEditor.test.ts) |
+| 离线首次运行与返回 | 观察真正执行的脚本、首次切页是否少一步、输入和暂停状态、打印页完整性。单测准备时间与真实可见时间分别记录 | [离线页](../../tests/integration/stage3/glxReaderLoading.test.ts)、[打印](../../tests/integration/stage3/glxPrint.test.ts)、[进度](../../tests/integration/stage2/readerProgress.test.ts) |
 | 导入连续网页、分页、撤销及恢复单项 | 只有独立内容成为多页。共享样式、表单和跨节链接不丢失。可在离线页进入第二页。恢复同文原句不撤掉分页 | [正式导入](../../tests/integration/coreExperienceHtmlImport.test.ts)、[分节桌面](../../tests/e2e/glxStage3External.spec.ts) |
 | 导入脚本演示、翻到试算页、改标题并调序 | 保留同一程序。22 幕可定位，改后列表同步，重开时标题和页码正确，实际点加号后由 50% 变成 51% | [页带](../../tests/unit/glxInnerPages.test.tsx)、[影展桌面](../../tests/e2e/glxStage3External.spec.ts) |
 | 选词格式、双侧绕排及窄屏 | 未选文字、同名图形和链接不变。右侧文字仍归原段，能继续编辑，图文不重叠 | [格式](../../tests/integration/stage3/glxInlineFormat.test.ts)、[正文](../../tests/integration/stage3/glxArticleLayout.test.ts) |
@@ -13,6 +16,10 @@
 | 未存的网页模块参与离线构建 | 选择当前稿后，离线副本可见新字，交互仍有效。原文件和旧发布目录保持原样。选已有构建应读到旧稿 | [Vite 与 React](../../tests/integration/htmlFreshViteBuildExport.test.ts)、[桌面导出](../../tests/e2e/htmlProjectBuild.spec.ts) |
 
 ## 避免测试偏离实际操作
+
+一次“改好了”要能指出点到哪段文字、写入哪个来源、切走以后哪个同名对象保持不变。首拖从无选择开始。脚本点到计算编号、点击浮条遮住的字、保存未完成就读磁盘时，先保留失败读数并核实落点与保存状态。修正探针后以相同输入复核。没找到旧控件应记为未测。只检查提交成功或选择框移动会漏掉正文未变的问题。
+
+历史测试按行为合并到上表的现役用例。定位器、内部消息名、旧壳和旧应用菜单已经退出的断言保留在历史里。小范围修改可只跑命中的用例。跨端共享目标、原件写回和运行调度变化时，再分别核实独立网页、导入工程和交付副本。见[本轮逐项证据](edit-native-1224/127项复核.csv)。
 
 迁移旧用例时，把目标对象、实际手势、观察结果和应保持不变的相邻内容放到最近的现役场景里。旧版要求的产物格式已经退出时，保留作品行为。改变产品默认值时分开验证默认路径和用户主动开启的路径。例如显式编排的页面沿用作者导航，自动拆开的独立网页需要提供到达后页的方式。
 

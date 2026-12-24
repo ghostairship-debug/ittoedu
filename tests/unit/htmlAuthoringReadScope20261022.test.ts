@@ -16,6 +16,18 @@ const write = (frame: HTMLIFrameElement, source: string) => {
   return child
 }
 
+it('keeps a whole text box for marked text, while a genuine sibling makes it a run', () => {
+  document.body.innerHTML = '<p>Caption<!--cw-text:t0-anchor--><!--framework anchor--></p>'
+  const p = document.querySelector('p')!, text = p.firstChild!
+  Object.defineProperty(p, 'clientWidth', { value: 250 })
+  const adapter = createDomAuthoring(document.documentElement, { records: () => ({}) })
+  disposers.push(() => adapter.dispose())
+  expect(adapter.describe(text)?.record.binding.textOrigin).toBe('t0-anchor')
+  expect(adapter.textStyle(text)?.width).toBe('250px')
+  p.insertAdjacentHTML('beforeend', '<em>Second run</em>')
+  expect(adapter.textStyle(text)?.width).not.toBe('250px')
+})
+
 it('enumerates a local dirty scope without resolving bindings or measuring every target', () => {
   document.body.innerHTML = '<p id="first">First <em>Nested</em></p><img id="image" src="old.png"><script>Not content</script><div id="shadow"></div>'
   const shadow = document.querySelector('#shadow')!.attachShadow({ mode: 'open' }); shadow.innerHTML = '<p>Shadow text</p>'

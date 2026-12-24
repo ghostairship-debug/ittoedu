@@ -182,7 +182,10 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   }
   const sourceChildren = (parent: Container | DocumentFragment) => parent.firstElementChild && illustrations.has(parent.firstElementChild)
     ? [...parent.children].filter(child => !displayOnly(child)) : parent.children
-  const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node => !displayOnly(node))
+  // Framework anchors and our own text-origin comments do not occupy any
+  // space. Keep them in the DOM for binding, out of single-field checks.
+  const sourceNodes = (parent: ParentNode) => [...parent.childNodes].filter(node =>
+    (node.nodeType === 1 || node.nodeType === 3) && !displayOnly(node))
   const liveButtons = new WeakMap<ComponentAuthorBinding, WeakRef<HTMLButtonElement> | null>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true

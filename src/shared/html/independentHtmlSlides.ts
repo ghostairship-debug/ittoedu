@@ -1,11 +1,13 @@
 import { flattenHtmlSourceNodes, inspectHtmlSource, styleRules, type HtmlSourceNode, type HtmlSourceStyleRule } from './htmlSourceStructure'
 import { cssUrlReferences } from '../composition/projectReferences'
 import { localReference } from './v2/glxLocalReference'
+import { scanHtmlSource } from './htmlSourceScanner'
+import { isHtmlJsonType } from './htmlAuthoringRecords'
 
 // Only rule subjects matter for shared layout. A grid *inside* a page does
 // not arrange its siblings. An unresolved selector can prevent a split but
 // cannot establish a page break.
-function declarations(node: HtmlSourceNode, rules: HtmlSourceStyleRule[], includeUnresolved: boolean): string {
+function declarations(node: HtmlSourceNode, rules: HtmlSourceStyleRule[], includeUnresolved: boolean, print = false): string {
   const classes = node.attributes.class?.split(/\s+/)
   const applies = (selector: string) => {
     const subject = selector.trim().split(/[\s>+~]+/).at(-1)!
@@ -15,7 +17,8 @@ function declarations(node: HtmlSourceNode, rules: HtmlSourceStyleRule[], includ
       part.startsWith('.') ? classes?.includes(part.slice(1)) : part.startsWith('#')
         ? node.attributes.id === part.slice(1) : node.name === part.toLowerCase())
   }
-  return [node.attributes.style, ...rules.filter(rule => (includeUnresolved || !rule.context.length) && rule.selector.split(',').some(applies))
+  return [node.attributes.style, ...rules.filter(rule => (includeUnresolved || !rule.context.length
+    || print && rule.context.every(c => /^@media\s+print$/i.test(c))) && rule.selector.split(',').some(applies))
     .map(rule => rule.declarations)].join(';').replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
@@ -76,7 +79,12 @@ function dependsOnOtherSlides(nodes: HtmlSourceNode[], slides: HtmlSourceNode[],
  * which survives removing siblings. Class names have no page semantics. */
 export function independentHtmlSlideNodes(source: string, stylesheet?: (href: string) => string | undefined,
   bySection = false, entry?: string): HtmlSourceNode[] | undefined {
-  if (!/<(?:section|article|div)\b|aria-roledescription|break-(?:before|after)/i.test(source)) return
+  // Shared programs already require a single DOM. Recognize a real script
+  // token before constructing a full tree and decoding bundled styles/data.
+  if (/<script\b/i.test(source) && scanHtmlSource(source).tokens.some(token =>
+    token.kind === 'start-tag' && token.name === 'script'
+    && !isHtmlJsonType(token.attributes?.find(attr => attr.name === 'type')?.decodedValue))) return
+  if (!/<(?:section|article|div)\b|aria-roledescription|doc-chapter|break-(?:before|after)/i.test(source)) return
   const { roots, rules } = inspectHtmlSource(source)
   const nodes = flattenHtmlSourceNodes(roots)
   // A local stylesheet is part of the same import. Inspect its actual layout
@@ -92,7 +100,17 @@ export function independentHtmlSlideNodes(source: string, stylesheet?: (href: st
   if (/@import\b/i.test(source)) return
   let parent = nodes.find(node => node.name === 'body')
   if (!parent) return
-  const content = (node: HtmlSourceNode) => node.children.filter(child => !['style', 'link', 'meta'].includes(child.name))
+  const content = (node: HtmlSourceNode) => {
+    const children = node.children.filter(child => !['style', 'link', 'meta'].includes(child.name))
+    // A shared masthead and footer can travel with every leaf. Do not clone
+    // forms, media players, or other stateful content into separate sessions.
+    const shared = children.filter((child, i) => (i === 0 && child.name === 'header')
+      || (i === children.length - 1 && child.name === 'footer'))
+    if (!shared.length || flattenHtmlSourceNodes(shared).some(child =>
+      /^(?:form|input|select|textarea|button|details|audio|video|iframe|object|embed)$/.test(child.name)
+      || child.attributes.contenteditable !== undefined)) return children
+    return children.filter(child => !shared.includes(child))
+  }
   let slides = content(parent)
   while (slides.length === 1 && ['div', 'main'].includes(slides[0]!.name)) {
     parent = slides[0]!
@@ -110,9 +128,10 @@ export function independentHtmlSlideNodes(source: string, stylesheet?: (href: st
     .test(declarations(node, rules, true)))) return
 
   const pages = slides.every(node => {
-    if (node.attributes['aria-roledescription'] === 'slide') return true
+    if (node.attributes['aria-roledescription']?.toLowerCase() === 'slide' || node.attributes.role === 'doc-chapter') return true
     const semantic = ['section', 'article'].includes(node.name)
-    if (semantic && (bySection || node.children.some(child => child.name === 'h1'))) return true
+    if (semantic && (bySection || node.children.some(child => child.name === 'h1'
+      || child.name === 'header' && child.children.some(n => n.name === 'h1')))) return true
     // Full-screen vertical presentations often use h2 inside a wrapper.
     // A sequence of cards with the same class alone is not a page sequence.
     const css = declarations(node, rules, false)
@@ -120,7 +139,7 @@ export function independentHtmlSlideNodes(source: string, stylesheet?: (href: st
       && (semantic || flattenHtmlSourceNodes(node.children).some(child => /^h[1-6]$/.test(child.name)))
   })
   if (!pages) {
-    const styles = slides.map(node => declarations(node, rules, false))
+    const styles = slides.map(node => declarations(node, rules, false, true))
     if (!styles.slice(1).every((css, i) => /\bbreak-before\s*:\s*(?:page|always)\b/i.test(css)
       || /\bbreak-after\s*:\s*(?:page|always)\b/i.test(styles[i]!))) return
   }

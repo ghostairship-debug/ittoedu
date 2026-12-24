@@ -1,7 +1,7 @@
 /** View-only central exclusions for editable and standalone HTML.
  * Empty gaps never enter author content. Runtime is measured once, not mounted
  * in the hidden typography probe. Native text order and node identity survive. */
-export interface FlowBilateralGap { node: Text; offset: number; width: number }
+export interface FlowBilateralGap { node: Text | Element; offset: number; width: number }
 
 /** The standalone HTML document carries this same DOM-only solver. Keep project lookups outside. */
 export function createFlowBilateralDom() {
@@ -35,8 +35,8 @@ export function createFlowBilateralDom() {
     gap.style.width = width + 'px'
     return gap
   }
-  function insertGap(node: Text, offset: number, gap: HTMLElement): Text {
-    if (offset === 0) { node.before(gap); return node }
+  function insertGap(node: Text | Element, offset: number, gap: HTMLElement) {
+    if (offset === 0 || !('splitText' in node)) { node.before(gap); return node }
     if (offset === node.length) { node.after(gap); return node }
     const after = node.splitText(offset); after.before(gap); return after
   }
@@ -47,11 +47,15 @@ export function createFlowBilateralDom() {
     if (!objects.length || !textRoots.length || !root.parentElement) return []
     const document = root.ownerDocument, browser = document.defaultView!
     const copy = root.cloneNode(true) as HTMLElement
-    const pairs = new Map<Node, Node>(), origins = new WeakMap<Text, { node: Text; offset: number }>()
-    const pair = (a: Node, b: Node) => {
+    const pairs = new Map<Node, Node>(), origins = new WeakMap<Node, { node: Text | Element; offset: number }>()
+    // A control or formula moves as a unit. Gaps inside it enlarge the control
+    // without moving it out of the media area and can corrupt math rendering.
+    const inline = 'button,input,select,textarea,math,[role=math],.katex,[role=group]:has(>button[popovertarget])'
+    const pair = (a: Node, b: Node, inside = false) => {
       pairs.set(a, b)
-      if (a.nodeType === 3) origins.set(b as Text, { node: a as Text, offset: 0 })
-      for (let i = 0; i < a.childNodes.length; i++) pair(a.childNodes[i]!, b.childNodes[i]!)
+      const unit = !inside && a !== root && a instanceof browser.Element && a.matches(inline)
+      if (!inside && (a.nodeType === 3 || unit)) origins.set(b, { node: a as Text | Element, offset: 0 })
+      for (let i = 0; i < a.childNodes.length; i++) pair(a.childNodes[i]!, b.childNodes[i]!, inside || unit)
     }
     pair(root, copy)
     const roots = textRoots.filter(node => !objects.some(object => object.contains(node)))
@@ -96,17 +100,25 @@ export function createFlowBilateralDom() {
       const scale = copy.offsetWidth ? copy.getBoundingClientRect().width / copy.offsetWidth : 1
       if (!(scale > 0)) return []
       const budget = Math.max(32, roots.reduce((sum, node) => sum + (node.textContent?.length ?? 0), 0) * 2)
-      const attempts = new Map<string, number>(), sourceIds = new WeakMap<Text, number>()
+      const attempts = new Map<string, number>(), sourceIds = new WeakMap<Node, number>()
       let sourceSerial = 0
       for (let iteration = 0; iteration < budget; iteration++) {
         const boxes = obstacles.map(node => { const r = node.getBoundingClientRect(); return {
           left: r.left - 20 * scale, right: r.right + 20 * scale, top: r.top - 8 * scale, bottom: r.bottom + 8 * scale } })
-        let hit: { node: Text; block: HTMLElement; offset: number; rect: DOMRect; right: number; blockRight: number } | undefined
+        let hit: { node: Text | Element; block: HTMLElement; offset: number; rect: DOMRect; right: number; blockRight: number } | undefined
         for (const block of roots) {
           if (!copy.contains(block) || !finiteBox(block.getBoundingClientRect())) continue
-          const walker = document.createTreeWalker(block, 4)
-          for (let node = walker.nextNode() as Text | null; node && !hit; node = walker.nextNode() as Text | null) {
-            if (!origins.has(node) || !node.data.trim()) continue
+          const walker = document.createTreeWalker(block, 5)
+          for (let node = walker.nextNode() as Text | Element | null; node && !hit; node = walker.nextNode() as Text | Element | null) {
+            if (!origins.has(node)) continue
+            if (node instanceof browser.Element) {
+              const rect = node.getBoundingClientRect()
+              const collisions = boxes.filter(box => finiteBox(rect) && intersects(rect, box))
+              if (collisions.length) hit = { node, block, offset: 0, rect, right: Math.max(...collisions.map(box => box.right)),
+                blockRight: block.getBoundingClientRect().right }
+              continue
+            }
+            if (!node.data.trim()) continue
             const range = document.createRange(); range.selectNodeContents(node)
             if (![...range.getClientRects()].some(rect => boxes.some(box => intersects(rect, box)))) continue
             for (const part of segmenter.segment(node.data)) {
@@ -125,7 +137,7 @@ export function createFlowBilateralDom() {
         let node = hit.node, offset = hit.offset, rect = hit.rect
         // Marks and previous view-only splits are not word boundaries. Measure
         // one logical word across its actual text nodes before choosing a gap.
-        if (wordPart.test(node.data[offset]) || noLineStart.test(node.data[offset]) || !offset || noLineEnd.test(node.data[offset - 1])) {
+        if ('data' in node && (wordPart.test(node.data[offset]) || noLineStart.test(node.data[offset]) || !offset || noLineEnd.test(node.data[offset - 1]))) {
           const segments: Array<{ node: Text; start: number; end: number }> = []
           const walker = document.createTreeWalker(hit.block, 4)
           let text = '', at = 0
@@ -224,10 +236,10 @@ export function createFlowBilateralDom() {
   }
 
   function applyFlowBilateralDomGaps(root: HTMLElement, gaps: readonly FlowBilateralGap[]): void {
-    if (gaps.some(gap => !root.contains(gap.node) || gap.offset < 0 || gap.offset > gap.node.length))
+    if (gaps.some(gap => !root.contains(gap.node) || gap.offset < 0 || gap.offset > ('length' in gap.node ? gap.node.length : 0)))
       throw new Error('中央双侧正文来源已改变，请重新排版')
-    const groups: Array<{ node: Text; offset: number; gaps: FlowBilateralGap[] }> = []
-    const indexed = new Map<Text, Map<number, typeof groups[number]>>()
+    const groups: Array<{ node: Text | Element; offset: number; gaps: FlowBilateralGap[] }> = []
+    const indexed = new Map<Node, Map<number, typeof groups[number]>>()
     for (const gap of gaps) {
       let offsets = indexed.get(gap.node)
       if (!offsets) { offsets = new Map(); indexed.set(gap.node, offsets) }
@@ -243,7 +255,7 @@ export function createFlowBilateralDom() {
     for (const { node, offset, gaps } of groups) {
       const fragment = root.ownerDocument.createDocumentFragment()
       for (const gap of gaps) fragment.append(createFlowBilateralGap(root.ownerDocument, gap.width))
-      const reference = offset === 0 ? node : offset === node.length ? node.nextSibling : node.splitText(offset)
+      const reference = offset === 0 || !('splitText' in node) ? node : offset === node.length ? node.nextSibling : node.splitText(offset)
       node.parentNode!.insertBefore(fragment, reference)
     }
   }

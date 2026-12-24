@@ -17,7 +17,10 @@ import { createGlxModel, type GlxV2Driver } from '../../../core/drivers/GlxV2Dri
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { readWorkflowSource } from '../projectFiles/readWorkflowSource'
 import { captureProgramOriginal } from '../htmlImport/programOriginal'
+import { compiledNativePage } from '../htmlImport/compiledNativePage'
+import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { independentPages } from '../../../core/v2/independentPages'
+import { inspectFlowHtml } from '../../../core/v2/glxFlowHtml'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import type { ImportDiagnostic } from '../../../core/htmlImport/types'
 import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
@@ -205,7 +208,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
  * workbook read scope. A path in a graph never grants access to local files. */
 export interface GlxWorkflowSources {
   files: Record<string, Uint8Array>
-  pages: { path: string; title?: string }[]
+  pages: { path: string; title?: string; designSize?: { width: number; height: number } }[]
   bindings?: ProjectData['bindings']
   sourceDiagnostics?: string[]
   liveWorkbook?: { path: string; filename: string }
@@ -230,13 +233,18 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       if (prior && !Buffer.from(prior).equals(bytes)) fail('workflow-source-conflict', '工程来源重名：' + path)
       files.set(path, bytes)
     }
-    const page = (entry: string, html: Uint8Array, siblings?: ReadonlyMap<string, Uint8Array>, title?: string, diagnostics?: ImportDiagnostic[]) => {
-      const findings = diagnostics ?? extractHtmlResources({ html: new TextDecoder().decode(html),
+    const workbook = 'workbook' in manuscript && manuscript.workbook
+    const standalone = !workbook && ('from' in manuscript || 'content' in manuscript)
+    const page = async (entry: string, input: string | Uint8Array, retained?: ReadonlyMap<string, Uint8Array>, title?: string, diagnostics?: ImportDiagnostic[]) => {
+      const native = standalone && typeof input === 'string' && !retained?.size ? await compiledNativePage(input) : undefined
+      const html = native ? encodePortableHtml(native.html) : typeof input === 'string' ? Buffer.from(input) : input
+      const siblings = native?.siblings ?? retained
+      const findings = native?.diagnostics ?? diagnostics ?? extractHtmlResources({ html: new TextDecoder().decode(html),
         siblingFiles: siblings && new Map(siblings), portableData: true }).diagnostics
       for (const message of glxSourceIssues(entry, findings)) issues.add(message)
       const original = captureProgramOriginal(entry.replace(/\\/g, '/'), html, siblings ?? new Map())
       for (const file of original.files) add(file.path, file.bytes)
-      pages.push({ path: original.entry, title })
+      pages.push({ path: original.entry, title, ...(native && { designSize: native.designSize }) })
     }
     if ('from' in manuscript) {
       const source = await gateway.workflowSource(runId, manuscript.from)
@@ -245,7 +253,7 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       // source owner even when the original has a BOM or a legacy encoding.
       const siblings = new Map(source.siblingFiles)
       siblings.delete(posix.basename(entry.replace(/\\/g, '/')))
-      page(entry, source.text === undefined ? source.bytes : Buffer.from(source.text), siblings, undefined, source.diagnostics)
+      await page(entry, source.text ?? source.bytes, siblings, undefined, source.diagnostics)
     } else if ('pagesFrom' in manuscript) {
       const sealed = resolveJobArtifactSource(manuscript.pagesFrom)
       const script = sealed
@@ -261,7 +269,7 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
         const html = applyPageDraftStyle(bind(draft, i, pageIds), parsed.sharedCss)
         const input = await readers.inlinePage(runId, base, html)
         const entry = posix.join(base.replace(/\\/g, '/').replace(/^(?:[a-z]:)?\/+/i, ''), glxPagePath(i))
-        page(entry, Buffer.from(html), input.siblingFiles, draft.title, input.diagnostics)
+        await page(entry, html, input.siblingFiles, draft.title, input.diagnostics)
       }
     } else {
       const contents = 'slides' in manuscript ? manuscript.slides : [manuscript.content]
@@ -276,11 +284,10 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
           html = bind(draft, i, pageIds)
           title = draft.title
         }
-        page(glxPagePath(i), Buffer.from(html), await readers.inlineProgramFiles(runId, html), title)
+        await page(glxPagePath(i), html, await readers.inlineProgramFiles(runId, html), title)
       }
     }
-    const workbook = 'workbook' in manuscript && manuscript.workbook
-    if (!workbook && ('from' in manuscript || 'content' in manuscript)) {
+    if (standalone) {
       const entry = pages[0]!.path
       const read = (path: string) => {
         const bytes = files.get(path)
@@ -292,10 +299,11 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       const html = read(entry)
       const parts = html && independentPages(entry, html, [...files.keys()], read)
       if (parts) {
+        const { designSize } = pages[0]!
         pages.length = 0
         for (const { path, title, html } of parts) {
           files.set(path, Buffer.from(html))
-          pages.push({ path, title })
+          pages.push({ path, title, ...(designSize && { designSize }) })
         }
       }
     }
@@ -338,14 +346,19 @@ export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?
   const { files, pages, bindings, sourceDiagnostics, liveWorkbook } = await resolveSources(manuscript)
   if (!pages.length) fail('workflow-source-empty', '没有可装配的 HTML 页面')
   const resolve = sourceIndex(Object.keys(files))
+  // A newly created deck starts with authored navigation. Keep that policy
+  // when the original already supplies a route out of its first page.
+  const connectsPages = (html: string) => /data-jump|reader/i.test(html) && inspectFlowHtml(html).some(item =>
+    item.routes.some(route => !route.disabled && !route.inactive &&
+      (route.relative === 1 || route.to && pages.some((_, i) => i > 0 && glxPageId(i) === route.to))))
   const operations: ProjectEditInput['operations'] = pages.map((page, i) => {
     const path = resolve(page.path)
     if (!/\.html?$/i.test(path)) fail('workflow-source-invalid', '页面入口需要 HTML 原件')
     const content = new TextDecoder('utf-8', { fatal: true }).decode(files[path])
     const title = projectName.safeParse(page.title ?? pageFromHtml(content, '', i, pages.length, [], 'inline').title).data ?? '第 ' + (i + 1) + ' 页'
-    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title },
-      ...(pages.length > 1 && ('from' in manuscript || 'content' in manuscript) && { navigation: 'linear' as const }) }
-      : { op: 'page.add', page: { id: glxPageId(i), title, path, width: 1280, height: 720 } }
+    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title, ...page.designSize },
+      ...(pages.length > 1 && !connectsPages(content) && { navigation: 'linear' as const }) }
+      : { op: 'page.add', page: { id: glxPageId(i), title, path, width: 1280, height: 720, ...page.designSize } }
   })
   const title = destination.split(/[\\/]/).pop()!.slice(0, -4)
   const model = createGlxModel({ title, entry: resolve(pages[0].path), files })
@@ -373,6 +386,9 @@ export async function prepareExistingGlxSlides(snapshot: DocumentSnapshot, first
       fail('workflow-source-conflict', '讲演稿与工程内已有原件重名，未覆盖：' + path)
   }
   const operations = draft.operations
+  // Existing projects own their chosen controls, including an explicit
+  // authored-only setting on an otherwise empty first page.
+  if (operations[0]?.op === 'page.update') delete operations[0].navigation
   if (first.path !== manifest.entry) {
     const update = operations[0]
     if (update.op !== 'page.update') fail('workflow-source-invalid', '讲演稿缺少首页。')

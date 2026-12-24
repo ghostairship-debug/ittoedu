@@ -7,6 +7,9 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import { pathKey } from '../../core/v2/projectPaths'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { observedTextPatch } from '../../shared/html/observedText'
+import { entryStyleChanges } from '../../shared/html/developmentEntryStyles'
+import { hasLiveStyles } from '../../shared/html/liveEdit'
+import type { LiveTarget } from '../../shared/html/liveTarget'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { FramePatch, FrameProse, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
@@ -32,7 +35,7 @@ export function sameFrameInputs(a: ProjectData, b: ProjectData, path: string, pa
     items.map(({ id, pageId, sourceIds }) => [id, pageId, sourceIds])
   const inputs = ({ deck, canvas, bindings, manifest }: ProjectData) => JSON.stringify([
     deck.pages.map(p => [p.id, p.path]), deck.pages.find(p => p.id === pageId)?.nextPageId, usesToc(deck),
-    targets(canvas.cameras), targets(canvas.states), bindings.publicCells, bindings.trials, manifest.media,
+    targets(canvas.cameras), canvas.cameras.some(c => c.follow), targets(canvas.states), bindings.publicCells, bindings.trials, manifest.media,
   ])
   if (inputs(a) !== inputs(b) || Object.keys(a.files).length !== Object.keys(b.files).length) return false
   let embeds: boolean | undefined
@@ -129,10 +132,41 @@ function prose(nodes: Tree.ChildNode[], inline: boolean): FrameProse[] | undefin
   return parts
 }
 
+// Use the exact local edit already resolved and checked by prepareInlineEdit.
+// Never infer a visual update from a difference in arbitrary program code.
+type Caption = Extract<FramePatch, { kind: 'caption' }>
+type LocalSheet = Extract<FramePatch, { kind: 'local-sheet' }>
+const captions = new WeakMap<HTMLIFrameElement, { from: string; to: string; patches: (Caption | LocalSheet)[] }>()
+function localSheet(before: string, after: string): LocalSheet | undefined {
+  const sheet = entryStyleChanges(before, after)?.[0]
+  if (sheet?.live && !/url\s*\(|@import/i.test(sheet.css))
+    return { kind: 'local-sheet', before: sheet.expected, after: sheet.css }
+}
+export function rememberLiveCaption(frame: HTMLIFrameElement, from: string, to: string, target: LiveTarget, after: string, textOnly: string) {
+  if (target.index === undefined || !target.text || !after || target.text === after) return
+  const patches: (Caption | LocalSheet)[] = [{ kind: 'caption', selector: target.selector, index: target.index, before: target.text, after }]
+  if (to !== textOnly) {
+    const sheet = localSheet(textOnly, to)
+    if (!sheet) return
+    patches.push(sheet)
+  }
+  captions.set(frame, { from, to, patches })
+}
+
 /** Authored leaves, inline formatting and ordinary paragraph layout.
  * No program source or event handlers are sent into the sandbox. */
-export function framePatches(before: string, after: string, project: ProjectData, owner: string): FramePatch[] | undefined {
+export function framePatches(before: string, after: string, project: ProjectData, owner: string, frame?: HTMLIFrameElement): FramePatch[] | undefined {
   if (before === after) return []
+  const caption = frame && captions.get(frame)
+  if (caption) {
+    const { from, to, patches } = caption
+    if (before === from && after === to) return patches
+    if (before === to && after === from) return patches.map(patch => ({ ...patch, before: patch.after, after: patch.before }))
+  }
+  if (hasLiveStyles(before) || hasLiveStyles(after)) {
+    const sheet = localSheet(before, after)
+    if (sheet) return [sheet]
+  }
   const changes: FramePatch[] = []
   const attrs = (node: Tree.Element) => new Map(node.attrs.map(a => [a.name, a.value]))
   const children = (node: Tree.ParentNode) => node.childNodes.filter(n => n.nodeName !== '#comment')

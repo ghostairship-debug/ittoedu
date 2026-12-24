@@ -181,6 +181,9 @@ export function GlxPassageEditor(props:Props) {
     event.preventDefault()
     const view=active.current!, grip=event.currentTarget, {index}=box
     grip.setPointerCapture(event.pointerId)
+    // Expose the destination paragraphs before the first pointer move.
+    // A click still selects the paragraph without displaying a drop line.
+    drop({to:-1,top:0})
     const controller=new AbortController(), {signal}=controller
     let destination=-1
     const move=(e:globalThis.PointerEvent) => {
@@ -205,7 +208,7 @@ export function GlxPassageEditor(props:Props) {
       <div className="glx-passage-content" ref={mount}/>
       {box && <button type="button" className="glx-passage-grip" style={{top:box.top}} aria-label="选中整段或拖动排序"
         title="点选整段，拖动排序" onPointerDown={handle}><GripVertical size={16}/></button>}
-      {drag && <div className="glx-passage-line" style={{top:drag.top}} />}
+      {drag && drag.to>=0 && <div className="glx-passage-line" style={{top:drag.top}} />}
     </div>
     {box && <SelectionQuickBar label="正文编辑" anchor={box.anchor} bounds={box.bounds} suspended={busy || s.composing || !!drag}
       selectionKey={String(hit.request)}>

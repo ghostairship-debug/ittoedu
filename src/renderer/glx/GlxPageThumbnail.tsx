@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { blocksForPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 import { representative, type Thumbnail } from './glxRepresentative'
 import { bytesToDataUrl } from '../export/base64'
 import type { Page } from './glxPageOperations'
@@ -80,11 +80,11 @@ export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; pro
     watcher.observe(ref.current)
     return () => watcher.disconnect()
   }, [])
-  const color = page.background?.color ?? project.deck.background?.color
-  const background = page.background?.image ?? project.deck.background?.image
   const snapshot = page.thumbnail ? undefined : thumbnail
   const state = page.thumbnail?.kind === 'state'
-    ? project.canvas.states.find(s => s.pageId === page.id && s.id === page.thumbnail?.id) : undefined
+    ? project.canvas.states.find(s => s.pageId === page.id && s.id === page.thumbnail?.id)
+    : project.canvas.states.find(s => s.pageId === page.id && s.initial)
+  const { color, image: background } = backgroundForPage(project, page, state)
   const layers = visible && !snapshot ? blocksForPage(project, page.id).filter(b => state ? blockVisibleForReader(b, state) : !b.hidden) : []
   return <span className="glx-rail-preview" ref={ref} aria-hidden>
     <span className="glx-rail-thumbnail" style={{ aspectRatio: page.width / page.height, backgroundColor: color }}>

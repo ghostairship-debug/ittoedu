@@ -11,6 +11,7 @@ import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workben
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { glxOfficeSession, projectModel, roster } from '../helpers/glxOfficeSession'
 import { programSession } from '../helpers/glxProgramSession'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: {}, net: {} }))
@@ -59,6 +60,72 @@ it('returns a complete ZIP, resolves the changed title separately from the image
   expect((await readExternalFiles(baseline)).incoming[page]).toBe(text)
   expect((await h.history('undo')).files).toEqual(before.files)
 })
+
+it('reopens a scoped ZIP baseline, retains a pending return and preserves both branches without unrelated files', async () => {
+  const text = '<link rel="stylesheet" href="css/style.css"><h1>原标题</h1>\n<footer>原落款</footer>\n<script type="module" src="start.js"></script>'
+  const h = await programSession({ [page]: text, 'css/style.css': 'body {background:url(../wall.png)}',
+    'wall.png': Uint8Array.of(137, 80, 78, 71), 'start.js': 'import "./dataset.js"', 'dataset.js': 'export default [5]',
+    'unused.txt': '无关原件' })
+  const origin = join(h.root, '取出.zip'), returned = join(h.root, '回件.zip'), file = join(h.root, '工程.glx')
+  dialog.showSaveDialog.mockResolvedValueOnce({ filePath: origin })
+  const sent = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), {
+    action: 'checkout', sourcePath: page, dependencies: true, version: 'current',
+  })
+  const { sessionId } = sent.sessions[0]!
+  const { incoming } = await readExternalFiles(origin)
+  expect(Object.keys(incoming).sort()).toEqual([page, 'css/style.css', 'wall.png', 'start.js', 'dataset.js'].sort())
+  incoming[page] = text.replace('原标题', '外改标题')
+  await writeExternalFiles(h.owner, incoming, returned)
+  await h.author(page, '原落款', '手改落款')
+  await h.host.saveGlx(h.documentId, file)
+  const reopen = async () => {
+    await closeTestDocuments(h.host)
+    const snapshot = await h.host.open(file)
+    return h.host.registry.get(snapshot.documentId)
+  }
+  const first = await reopen()
+  const inspected = await operateGlxExternal(null!, h.host, first, first.read(), { action: 'inspect' })
+  expect(inspected.sessions).toMatchObject([{ sessionId, bundleEntry: page, hasBaseline: true }])
+  dialog.showOpenDialog.mockResolvedValueOnce({ filePaths: [returned] })
+  const pending = await operateGlxExternal(null!, h.host, first, first.read(), { action: 'review', sessionId })
+  expect(pending.review?.items).toMatchObject([{ path: page, suggested: 'merged' }])
+  await writeFile(returned, '回件已变动')
+  const second = await reopen()
+  const recovered = await operateGlxExternal(null!, h.host, second, second.read(), { action: 'recover', sessionId })
+  expect(recovered.review!.reviewId).not.toBe(pending.review!.reviewId)
+  await operateGlxExternal(null!, h.host, second, second.read(), { action: 'apply', decisions: [], reviewId: recovered.review!.reviewId })
+  expect(createGlxProjectSession(second, { actor: 'human' }).snapshot().files).toMatchObject({
+    [page]: text.replace('原标题', '外改标题').replace('原落款', '手改落款'), 'unused.txt': '无关原件',
+  })
+  const baseline = join(h.root, '基稿.zip')
+  dialog.showSaveDialog.mockResolvedValueOnce({ filePath: baseline })
+  await operateGlxExternal(null!, h.host, second, second.read(), { action: 'baseline', sessionId })
+  expect((await readExternalFiles(baseline)).incoming[page]).toBe(text)
+  await operateGlxExternal(null!, h.host, second, second.read(), { action: 'unlink', sessionId })
+  const third = await reopen()
+  expect((await operateGlxExternal(null!, h.host, third, third.read(), { action: 'inspect' })).sessions).toEqual([])
+})
+
+it('includes only upstream originals used by a selected Office document', async () => {
+  const doc = 'report.docx', book = await roster()
+  const word = (await applyOfficeContent(undefined, { operation: 'create', format: 'docx', blocks: [{ type: 'paragraph', text: '人数 42' }] })).bytes
+  const h = await glxOfficeSession({ [doc]: word, [path]: book, 'unrelated.xlsx': book })
+  await h.bind(doc, '42', { path, sheet, cell: 'B2', mode: 'live' })
+  const target = join(h.root, '文稿.zip')
+  dialog.showSaveDialog.mockResolvedValueOnce({ filePath: target })
+  const checkout = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'checkout', sourcePath: doc, dependencies: true })
+  const { incoming } = await readExternalFiles(target)
+  expect(Object.keys(incoming).sort()).toEqual([doc, path].sort())
+  incoming[path] = (await editWorkbook(incoming[path] as Uint8Array, 74, 43)).bytes
+  const returned = join(h.root, '表格变化.zip')
+  await writeExternalFiles(h.owner, incoming, returned)
+  dialog.showOpenDialog.mockResolvedValueOnce({ filePaths: [returned] })
+  const reviewed = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(),
+    { action: 'review', sessionId: checkout.sessions[0]!.sessionId })
+  expect(reviewed.review!.items).toMatchObject([{ path, suggested: 'returned' }])
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'apply', decisions: [], reviewId: reviewed.review!.reviewId })
+  expect(inspectOfficeContent(h.bytes(doc), 'docx')).toMatchObject({ paragraphs: [{ text: '人数 74' }] })
+}, 20000)
 
 it('adjudicates native worksheet conflicts cell by cell and refreshes a bound field in the same undo', async () => {
   const book = (await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
@@ -148,12 +215,12 @@ it('only follows an explicit association, retains pending conflicts and keeps un
   const h = await programSession({ [page]: '<h1>当前</h1>' })
   const source = join(h.root, '外部.html')
   await writeFile(source, '<h1>当前</h1>')
-  const sessionId = linkAuthorizedGlxSource(h.owner, page, source)
+  const sessionId = await linkAuthorizedGlxSource(h.owner, page, source)
   const state = externalSessions(h.owner).get(sessionId)!
   const send = (action: 'pause' | 'resume' | 'refresh' | 'unlink') =>
     operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action, sessionId })
   await send('pause')
-  expect(linkAuthorizedGlxSource(h.owner, page, source)).toBe(sessionId)
+  expect(await linkAuthorizedGlxSource(h.owner, page, source)).toBe(sessionId)
   await writeFile(source, '<h1>外部</h1>')
   await followSource(h.owner, state)
   expect(h.snapshot().files[page]).toContain('当前')
@@ -181,6 +248,76 @@ it('only follows an explicit association, retains pending conflicts and keeps un
   expect(copy.files[page]).toContain('手改')
   expect(copy.files['index-外改.html']).toContain('无基稿')
 })
+
+it('pins the adopted source without undoing a local edit, then resumes from that version after reopening', async () => {
+  const text = '<h1>旧标题</h1>\n<footer>原落款</footer>'
+  const h = await programSession({ [page]: text })
+  const source = join(h.root, '来源.html'), file = join(h.root, '工程.glx')
+  await writeFile(source, text)
+  await h.host.saveGlx(h.documentId, file)
+  const sessionId = await linkAuthorizedGlxSource(h.owner, page, source)
+  const state = externalSessions(h.owner).get(sessionId)!
+  await h.author(page, '旧标题', '来源更新')
+  await writeFile(source, text.replace('旧标题', '来源更新'))
+  await followSource(h.owner, state)
+  await h.author(page, '原落款', '手改落款')
+  const review = (await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'pin', sessionId })).review!
+  expect(review).toMatchObject({ pin: true, items: [{ path: page, suggested: 'merged' }] })
+  expect(state.info.paused).toBe(false)
+  expect(h.snapshot().files[page]).toContain('来源更新')
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'apply', reviewId: review.reviewId, decisions: [] })
+  expect(state.info.paused).toBe(true)
+  expect(h.snapshot().files[page]).toBe(text.replace('原落款', '手改落款'))
+  await h.host.saveGlx(h.documentId)
+  await closeTestDocuments(h.host)
+  const owner = h.host.registry.get((await h.host.open(file)).documentId)
+  const inspected = await operateGlxExternal(null!, h.host, owner, owner.read(), { action: 'inspect' })
+  expect(inspected.sessions).toMatchObject([{ sessionId, paused: true }])
+  await operateGlxExternal(null!, h.host, owner, owner.read(), { action: 'resume', sessionId })
+  await writeFile(source, text.replace('旧标题', '新标题'))
+  await followSource(owner, externalSessions(owner).get(sessionId)!)
+  expect(createGlxProjectSession(owner, { actor: 'human' }).snapshot().files[page])
+    .toBe(text.replace('旧标题', '新标题').replace('原落款', '手改落款'))
+})
+
+it('remembers the selected upstream project after both files reopen, respecting pause and unlink', async () => {
+  const book = await roster(), chosen = 'chosen.xlsx'
+  const h = await glxOfficeSession({ [path]: book })
+  const up = join(h.root, '上游.glx'), down = join(h.root, '下游.glx')
+  const { documentId, epoch } = await h.host.createGlx(projectModel({ [chosen]: book }))
+  await h.host.saveGlx(documentId, up)
+  await h.host.saveGlx(h.documentId, down)
+  const linked = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(),
+    { action: 'link', sourcePath: path, version: 'saved', upstream: { documentId, epoch, sourcePath: chosen } })
+  const sessionId = linked.sessions[0]!.sessionId
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'pause', sessionId })
+  await closeTestDocuments(h.host)
+  const target = h.host.registry.get((await h.host.open(down)).documentId)
+  const first = await operateGlxExternal(null!, h.host, target, target.read(), { action: 'inspect' })
+  expect(first.sessions).toMatchObject([{ sessionId, paused: true, linked: true }])
+  const downstream = createGlxProjectSession(target, { actor: 'human' })
+  const id = (await h.host.open(up)).documentId
+  const source = createGlxProjectSession(h.host.registry.get(id), { actor: 'human' })
+  async function publish(n: number) {
+    const current = source.snapshot()
+    current.files[chosen] = (await editWorkbook(book, n, 43)).bytes
+    await source.commit(current, source.revision)
+    await h.host.saveGlx(id)
+  }
+  const before = downstream.revision
+  await publish(60)
+  expect(downstream.revision).toBe(before)
+  await operateGlxExternal(null!, h.host, target, target.read(), { action: 'resume', sessionId })
+  await publish(61)
+  expect(inspectOfficeContent(downstream.snapshot().files[path] as Uint8Array, 'xlsx')).toMatchObject({
+    sheets: [{}, { cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 61 })]) }],
+  })
+  await operateGlxExternal(null!, h.host, target, target.read(), { action: 'unlink', sessionId })
+  await h.host.saveGlx(target.documentId)
+  await closeTestDocuments(h.host)
+  const saved = h.host.registry.get((await h.host.open(down)).documentId)
+  expect((await operateGlxExternal(null!, h.host, saved, saved.read(), { action: 'inspect' })).sessions).toEqual([])
+}, 20000)
 
 it('links only the selected workbook in another open GLX and follows publication without absorbing its unsaved changes', async () => {
   const book = await roster(), chosen = 'chosen.xlsx'

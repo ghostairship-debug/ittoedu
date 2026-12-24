@@ -2,7 +2,8 @@ import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
 import { documentSourceEdits } from '../../shared/document/sourceMerge'
 import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { effectiveTextField, type InlinePlacement } from './glxInlineTarget'
-import { formatInlineBox, formatInlineSource } from './glxInlineFormat'
+import { formatInlineBox, formatInlineSource, inlineBoxPath, inlineCss } from './glxInlineFormat'
+import { preserveTextBreaks, writeLiveStyle } from '../../shared/html/liveEdit'
 import type { EditorHit } from './glxSourceEditing'
 import type { InlineDraft } from './GlxInlineInput'
 
@@ -96,5 +97,15 @@ export function prepareInlineEdit(edit: InlineDraft, current: Current, verified?
   }
   const updated = program ? next.replace(edit.value) : !edit.runs.length && edit.value === next.value ? html :
     formatInlineSource(html, active, next, edit.value, edit.runs)
-  return { placement, revision, path, source: edit.boxStyle && !program ? formatInlineBox(updated, active, edit.boxStyle) : updated }
+  const breaks = path === p.path && (program || inlineBoxPath(active)?.length === active.path.length)
+    ? preserveTextBreaks(active.live, field.value, edit.value) : undefined
+  const style = edit.boxStyle
+  if (program && (edit.runs.length || style || breaks)) {
+    if (path !== p.path || !active.live?.isolated || active.live.selector !== hit.live?.selector)
+      throw new Error('程序文字的位置已变化，请重新选择。')
+    const patch = edit.runs.length ? inlineCss(edit.runs[0]!.style) : {}
+    return { placement, revision, path, source: writeLiveStyle(updated, active.live, { ...patch, ...style }, breaks) }
+  }
+  const formatBox = !program && (style || breaks)
+  return { placement, revision, path, source: formatBox ? formatInlineBox(updated, active, style ?? {}, breaks) : updated }
 }

@@ -8,10 +8,11 @@ import { TextFormatControls, type TextFormatState } from '../editing/quickbar/Te
 import type { EditorHit, Field } from './glxSourceEditing'
 import { GlxInlineBar } from './GlxInlineBar'
 import { inlineBoxPath, inlineCss, inlineFormatTarget } from './glxInlineFormat'
-import { GlxTextBoxPanel } from './GlxArticleLayout'
+import { TextBoxLayoutPanel } from '../editing/quickbar/TextBoxLayoutPanel'
 import type { InlinePlacement } from './glxInlineTarget'
 
 export type InlineDraft = {
+  selectAll?: boolean
   placement: InlinePlacement; hit: EditorHit; field: Field; baseSource?: string
   program?: { path: string; record?: string; key?: string }
   boxStyle?: Record<string, string>
@@ -57,7 +58,10 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   const [selected, select] = useState([0, 0]), [preview, show] = useState(false)
   const [composing, compose] = useState(false)
   const { hit, placement, field } = draft, run = hit.inline, rect = run ?? hit.rect
-  const format = useMemo(() => draft.program ? undefined : inlineFormatTarget(placement.source, hit, field), [draft])
+  const format = useMemo(() => draft.program
+    ? draft.program.path === placement.path && hit.live?.isolated && !hit.path.some(step => step.name === 'svg')
+      ? { kind: 'live' as const } : undefined
+    : inlineFormatTarget(placement.source, hit, field), [draft])
   const line = run?.lineHeight || rect.height || 20
   const height = Math.max(line, rect.height)
   const style: CSSProperties | undefined = detached ? undefined : {
@@ -79,7 +83,8 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
     const offset = Math.min(run?.offset ?? el.value.length, el.value.length)
     const word = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(el.value)
       .containing(Math.min(offset, el.value.length - 1))
-    if (word?.isWordLike) el.setSelectionRange(word.index, word.index + word.segment.length)
+    if (draft.selectAll) el.select()
+    else if (word?.isWordLike) el.setSelectionRange(word.index, word.index + word.segment.length)
     else el.setSelectionRange(offset, offset)
     select(range())
     const capture = (e: Event) => {
@@ -108,6 +113,15 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   function patch(value: TextRunStyle) {
     if (busy || draft.composing || draft.formatIssue || !format) return
     const [start, end] = range()
+    if (format.kind === 'live') {
+      if (start !== end && (start || end !== Array.from(draft.value).length)) {
+        onError('这处程序文案的格式作用于整项。请全选文字或收起选区。')
+        return
+      }
+      draft.runs = applyTextRunStyle(draft.value, draft.runs, 0, Array.from(draft.value).length, value)
+      select([0, Array.from(draft.value).length]); show(true); onDirty(true)
+      return
+    }
     if (start === end) { onError('请先选中要设置格式的文字。'); area.current?.focus(); return }
     if (format.kind === 'record') {
       if (start || end !== Array.from(draft.value).length) { onError('当前记录的格式作用于整项，请先全选。'); return }
@@ -156,20 +170,23 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
         draft.runs = []; draft.formatIssue = undefined; update(area.current!)
       }} /> : format ? <TextFormatControls value={formatState} onStyle={patch} onToggle={toggle}
         highlight={format.kind !== 'text' || !format.svg}
-        scope={format.kind === 'record' ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
+        scope={format.kind === 'record' || format.kind === 'live' ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
         onStep={n => patch({ fontSize: Math.max(8, Math.min(400, (Number(formatState.fontSize) || 16) + n)) })} />
         : <QuickBarLabel>{draft.program
           ? [draft.program.path, draft.program.record, draft.program.key].join(' · ')
           : '仅改文字 · 样式由程序控制'}</QuickBarLabel>}
-      {format?.kind === 'text' && !format.svg && inlineBoxPath(hit) &&
+      {(format?.kind === 'text' && !format.svg && inlineBoxPath(hit) || format?.kind === 'live' && hit.live?.display !== 'inline') &&
         <QuickBarPopoverButton label="文字框排版" text="排版" icon={<PanelsTopLeft size={14} />}>
-          {close => <div className="glx-article-layout"><fieldset>
-            <GlxTextBoxPanel single writingMode={run?.writingMode} onApply={patch => {
-              draft.boxStyle = patch
-              onDirty(true)
-              close()
-              onSubmit()
-            }} />
+          {close => <div className="text-box-layout"><fieldset>
+            <TextBoxLayoutPanel single writingMode={run?.writingMode}
+              sample={hit.live?.textBox && !draft.runs.length && (format.kind === 'live' || inlineBoxPath(hit)?.length === hit.path.length)
+                ? { box: hit.live.textBox, text: draft.value } : undefined}
+              onApply={patch => {
+                draft.boxStyle = patch
+                onDirty(true)
+                close()
+                onSubmit()
+              }} />
           </fieldset></div>}
         </QuickBarPopoverButton>}
       <QuickBarSeparator />

@@ -34,6 +34,15 @@ async function setup(reply: (command: Command, revision: number) => Result) {
   return { calls, undo, receive, advance: (revision: number) => view.rerender(ui(revision)) }
 }
 
+it('offers a scoped checkout with an entry and reviews it as a ZIP with the matching baseline', async () => {
+  const { calls } = await setup(command => ({ sessions: command.action === 'checkout' ? [{ ...base, bundleEntry: 'index.html' }] : [] }))
+  await click('原件与依赖 ZIP')
+  await click('取出原件与依赖')
+  expect(calls.at(-1)).toEqual({ action: 'checkout', version: 'current', sourcePath: 'index.html', dependencies: true })
+  await click('对照返回 ZIP')
+  expect(calls.at(-1)).toEqual({ action: 'review', sessionId: 'pack' })
+})
+
 it('keeps a checkout baseline, recovers deferred work against the latest revision and undoes only that apply', async () => {
   const review: Review = { sessionId: base.sessionId, reviewId: 'r2', revision: 2, dependencies: ['theme.css'], items: [
     { id: 't', path: 'index.html', kind: 'conflict', base: '标题', local: '本地手改', returned: '新标题',

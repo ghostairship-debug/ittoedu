@@ -42,6 +42,8 @@ function action(node: Node): GlxAction {
   if (node?.type === 'AssignmentExpression')
     return { kind: literal(node.right) ? 'hide' : 'show', target: text(call(member(node.left).subject).arguments[0]) }
   const { callee, arguments: [first, second] } = call(node)
+  if (callee.type === 'ArrowFunctionExpression' && callee.body.type === 'ConditionalExpression')
+    return { kind: 'togglePlayback', target: text(call(first).arguments[0]) }
   if (callee.type === 'Identifier') {
     if (callee.name === 'animate') return { kind: 'animate', target: text(first),
       ...(second && { element: text(call(second).arguments[0]) }) }
@@ -60,7 +62,7 @@ function action(node: Node): GlxAction {
       if (member(step.callee).name !== 'pptStep') throw unknown()
       return { kind: 'pptStep', target: text(step.arguments[0]), step: number(step.arguments[1]) }
     }
-    case 'go': case 'outlet': case 'camera': return { kind: name === 'go' ? 'page' : name, target: text(first) }
+    case 'go': case 'outlet': case 'camera': case 'state': return { kind: name === 'go' ? 'page' : name, target: text(first) }
     case 'toggleAttribute': case 'play': case 'pause':
       return { kind: name === 'toggleAttribute' ? 'toggle' : name, target: text(call(subject).arguments[0]) }
     case 'dispatchEvent':
@@ -124,7 +126,7 @@ function trigger(kind: GlxTrigger['kind'], arg: Node): GlxTrigger {
     case 'drop': return text(arg) ? { kind, target: text(arg) } : { kind }
     case 'swipe': return { kind, direction: text(arg) as GlxTrigger['direction'] }
     case 'animationend':
-    case 'event': return text(arg) ? { kind, name: text(arg) } : { kind }
+    case 'state': case 'event': return text(arg) ? { kind, name: text(arg) } : { kind }
     case 'click': case 'dblclick': case 'drag': case 'enter': case 'ended': return { kind }
     default: throw unknown()
   }
@@ -209,6 +211,9 @@ export function gestureScripts(source: string): Script[] {
     if (open.attributes?.length) continue
     const code = source.slice(token.span.start, token.span.end)
     if (!code.includes('querySelector') || !code.includes('element')) continue
+    // The generated program always starts with a block. A leading comment
+    // still needs parsing to recognize an authored variant of that block.
+    if (!/^\s*[{/]/.test(code)) continue
     try {
       let comment = false
       const tree = parseScript(code, () => { comment = true })

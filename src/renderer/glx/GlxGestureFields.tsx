@@ -8,7 +8,7 @@ import { motionSequence } from './glxBehaviorMotion'
 import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 
 type Choice = { key: string; label: string }
-type Environment = Pick<GlxGestureOptions, 'cameras' | 'cells'> & {
+type Environment = Pick<GlxGestureOptions, 'cameras' | 'states' | 'cells'> & {
   view: GestureView; pages: readonly {id:string; title:string}[]; pageId:string
   selector?:string; canStep:boolean
   pick?(id:string, change:(key:string) => void, role?:PickRole): void
@@ -108,6 +108,16 @@ function MotionName({ action, value, change }: {
   </select>
 }
 
+function StateField({ value, local, change }: { value?:string; local?:boolean; change(key:string):void }) {
+  const {states, pages, pageId} = useContext(GestureContext)!
+  const choices = (states ?? []).filter(s => !local || s.pageId === pageId).map(s => ({
+    key: s.id, label: local ? s.name : (pages.find(p => p.id === s.pageId)?.title ?? s.pageId) + ' · ' + s.name,
+  }))
+  const localCopy = states?.find(s => s.pageId === pageId && value && s.sourceIds?.includes(value))
+  return choices.length ? <Select label={local ? '触发状态' : '目标状态'} value={localCopy?.id ?? value} choices={choices} change={change} />
+    : <small>{local ? '请先为本页添加状态。' : '请先为目标页添加状态。'}</small>
+}
+
 export function TriggerFields({ trigger: t, change, conflict }: {
   trigger: GlxTrigger; change(next:GlxTrigger):void; conflict:boolean
 }) {
@@ -131,6 +141,7 @@ export function TriggerFields({ trigger: t, change, conflict }: {
     </>}
     {t.kind === 'animationend' && <MotionName value={t.name} change={name => change({ ...t, name:name || undefined })} />}
     {t.kind === 'event' && <Name label="接收的事件名" value={t.name} change={name => change({ ...t, name })} />}
+    {t.kind === 'state' && <StateField local value={t.name} change={name => change({ ...t, name })}/>}
     {t.kind === 'drag' && <small>拖动期间持续触发。可按横向进度或位移设置条件。</small>}
   </>
 }
@@ -164,13 +175,14 @@ function ActionField({ item:a, change }: { item:AnimationDraft; change(next:Anim
       onClick={()=>pickPpt(id,item=>change({...a,target:item.blockId,step:item.step}))}><Crosshair/></button>}
   </div>
   if (a.kind === 'page') return <GestureTarget label="目标页" page value={a.target} change={target} />
+  if (a.kind === 'state') return <StateField value={a.target} change={target}/>
   if (a.kind === 'camera') {
     const choices = (cameras || []).filter(c => c.pageId === pageId).map(c => ({key:c.id,label:c.name || c.title || c.id}))
     return choices.length ? <Select label="目标镜头" value={a.target} choices={choices} change={target} />
       : <small>请先在本页创建镜头。</small>
   }
   if (nodeActions.has(a.kind)) return <GestureTarget label="动作对象" value={a.target} change={target}
-    filter={a.kind === 'play' || a.kind === 'pause' ? media : undefined} />
+    filter={a.kind === 'play' || a.kind === 'pause' || a.kind === 'togglePlayback' ? media : undefined} />
   if (a.kind === 'back') return <small>没有访问记录时留在本页。</small>
   if (a.kind === 'animate') return <>
     <GestureTarget label="动画对象" value={a.element} empty="触发对象" change={element => change({ ...a, element:element || undefined,

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { mosaicPatch, placeImage } from './imageComposites'
 import { getImageDecoder } from '../imageDecoder'
 import { imageDerivativeTraits } from '../../../shared/imageDerivative'
-import type { MediaFileContent, MediaFileOperation, MediaRectangle } from '../../../shared/workbench/mediaFiles'
+import { maxEditedImagePixels, type MediaFileContent, type MediaFileOperation, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
 
 const formats: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
   avif: 'image/avif', heif: 'image/avif', tiff: 'image/tiff' }
@@ -47,6 +47,10 @@ export class ImageFileEditSession {
     const generation = ++this.generation
     const bytes = this.bytes
     const initial = await (this.initial ??= inspectImageFile(bytes))
+    // Reset is an undoable draft action. Starting from the original avoids
+    // even a single lossy re-encode when the last action is a restoration.
+    const reset = operations.findLastIndex(op => op.type === 'image.restore')
+    if (reset >= 0) operations = operations.slice(reset + 1)
     if (!operations.length) return initial
     if (!initial.editable) throw new Error(initial.editReason)
     const sharp = getImageDecoder()
@@ -60,7 +64,26 @@ export class ImageFileEditSession {
       signal?.throwIfAborted()
       let pipeline = sharp(working).keepMetadata()
       if (operation.type === 'image.crop') pipeline = pipeline.extract(crop(operation.rectangle, width, height))
-      else if (operation.type === 'image.rotate') pipeline = pipeline.rotate(operation.degrees)
+      else if (operation.type === 'image.resample') {
+        pipeline = pipeline.resize(operation.width, operation.height, { fit: 'fill', kernel: 'lanczos3' })
+      } else if (operation.type === 'image.recolor') {
+        const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+        const [r, g, b] = rgb(operation.from), [red, green, blue] = rgb(operation.to)
+        const data = await pipeline.toColourspace('srgb').ensureAlpha().raw().toBuffer()
+        const limit = operation.tolerance
+        let changed = false
+        for (let i = 0; i < data.length; i += 4) {
+          if (!data[i + 3] || Math.abs(data[i] - r) > limit || Math.abs(data[i + 1] - g) > limit ||
+            Math.abs(data[i + 2] - b) > limit) continue
+          if (data[i] === red && data[i + 1] === green && data[i + 2] === blue) continue
+          data[i] = red
+          data[i + 1] = green
+          data[i + 2] = blue
+          changed = true
+        }
+        if (!changed) throw new Error('没有可替换的像素，请在图上取色或增大容差。')
+        pipeline = sharp(data, { raw: { width, height, channels: 4 } })
+      } else if (operation.type === 'image.rotate') pipeline = pipeline.rotate(operation.degrees)
       else if (operation.type === 'image.flip') pipeline = operation.direction === 'vertical' ? pipeline.flip() : pipeline.flop()
       else if (operation.type === 'image.adjust') {
         const { brightness, saturation, hue, contrast } = operation
@@ -88,7 +111,7 @@ export class ImageFileEditSession {
         }
       } else if (operation.type === 'image.expand') {
         const { top, bottom, left, right, fill, color } = operation
-        if ((width + left + right) * (height + top + bottom) > 64_000_000) throw new Error('扩边后图片超过 6400 万像素，请缩小边距。')
+        if ((width + left + right) * (height + top + bottom) > maxEditedImagePixels) throw new Error('扩边后图片超过 6400 万像素，请缩小边距。')
         pipeline = pipeline.extend({ top, bottom, left, right, extendWith: fill, background: color })
       } else if (operation.type === 'image.place') {
         pipeline = pipeline.composite([await placeImage(operation, crop(operation.rectangle, width, height))])

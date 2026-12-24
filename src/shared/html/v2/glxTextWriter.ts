@@ -1,23 +1,17 @@
 import type { AnyNode } from 'acorn'
 import type { ProjectData } from '../../../core/v2/guolingProject'
-import { referencedSources } from '../pageSources'
+import { linkedEditorScripts } from '../pageSources'
 import { textRecordDeclarations } from '../programDataRows'
 import { property, scripts, string, syntax } from '../programRouteSyntax'
 import { documentWrites, inlineTextWrites, textReplacement } from './documentWrites'
 
 type Files = ProjectData['files']
 
-function linkedScripts(path: string, html: string, files: Files) {
-  if (!/<script\b/i.test(html)) return []
-  const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
-  return linked.files.filter(file => file.script && /\.[cm]?js$/i.test(file.path))
-}
-
 // Observe the actual receiver, including a destructuring destination or a
 // dynamic key. Keep the assignment itself and its evaluation order intact.
 // A write to another object (or a branch never taken) cannot veto this row.
 export function observeMutations(source: string, kind: 'html' | 'module', keys: Set<string>, bridge = '__glxTextWriter') {
-  const ast = syntax(scripts(source, kind).inputs)
+  const ast = syntax(scripts(source, kind, undefined, 'writers').inputs)
   const boundaries = new Set(ast.nodes.filter(n => n.type === 'ExpressionStatement' &&
     ['Program', 'BlockStatement', 'SwitchCase', 'StaticBlock'].includes(ast.parent(n)?.type ?? ''))
     .map(n => ast.script(n).offset + n.start))
@@ -66,9 +60,9 @@ export function observeMutations(source: string, kind: 'html' | 'module', keys: 
 // The frame reports script, assignment and record ordinals. It cannot supply a path
 // or range to write. Rebuild both against the exact current document revision.
 export function textWriters(path: string, html: string, files: Files) {
-  return linkedScripts(path, html, files).flatMap(({ path, text }) => {
+  return linkedEditorScripts(path, html, files).flatMap(({ path, text }) => {
     if (!/textContent|innerText|innerHTML|outerHTML|outerText|replaceChildren|replaceWith/.test(text)) return []
-    const ast = syntax(scripts(text, 'module').inputs)
+    const ast = syntax(scripts(text, 'module', undefined, 'writers').inputs)
     const assignments = documentWrites(html, ast, true)?.assignments ?? []
     if (!assignments.length) return []
     const writes = assignments.flatMap(({ node, prop, target, possible }) => {
@@ -126,7 +120,7 @@ export function observeTextWriters(entry: string, html: string, files: Files) {
     for (const write of writes) keys.add(write.key)
   }
   if (!adopted) return
-  for (const file of linkedScripts(entry, html, files))
+  for (const file of linkedEditorScripts(entry, html, files))
     adopted[file.path] = observeMutations(adopted[file.path] as string, 'module', keys)
   return { files: adopted, inline: (marked: string) => observeMutations(marked, 'html', keys) }
 }

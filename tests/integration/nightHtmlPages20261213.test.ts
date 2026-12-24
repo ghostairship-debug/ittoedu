@@ -250,14 +250,15 @@ it.each([0, 2])('preserves the exact source selection (%i characters) when previ
   expect(await page.evaluate(() => Reflect.get(window, 'editor')().state.doc.toString())).toBe(source.slice(0, caret) + '!' + source.slice(caret + length))
 })
 
-it.each(['declarative', 'script'])('edits one %s shadow host and reopens the saved source without preview code', async mode => {
+it.each(['declarative', 'script', 'shared'])('edits one %s shadow host and reopens the saved source without preview code', async mode => {
   const template = '<template shadowrootmode="open"><button>Original</button></template>'
   const content = mode === 'declarative' ? template : ''
   const html = `<!doctype html><button id="normal">Original</button>
-    <div id="left">${content}</div><div id="right">${content}</div>` + (mode === 'script' ? `<script>
+    <div id="left">${content}</div><div id="right">${content}</div>` + (mode !== 'declarative' ? `<script>
+    ${mode === 'shared' ? "const caption = '<button>Original</button>'" : ''}
     function paint(host) {
       const root = host.shadowRoot || host.attachShadow({ mode: 'open' })
-      root.innerHTML = '<button>Original</button>'
+      root.innerHTML = ${mode === 'shared' ? 'caption' : "'<button>Original</button>'"}
     }
     document.querySelectorAll('div').forEach(paint)
   </script>` : '')
@@ -276,7 +277,8 @@ it.each(['declarative', 'script'])('edits one %s shadow host and reopens the sav
     await cold.setContent(saved.model.source)
     const captions = () => Promise.all(['#left button', '#right button', '#normal'].map(s => cold.locator(s).textContent()))
     expect(await captions()).toEqual(['Edited & <left>', 'Original', 'Original'])
-    if (mode === 'script') {
+    if (mode !== 'declarative') {
+      if (mode === 'shared') expect(saved.model.source).toContain("const caption = '<button>Original</button>'")
       await cold.evaluate(() => {
         const next = document.createElement('div')
         next.id = 'left'

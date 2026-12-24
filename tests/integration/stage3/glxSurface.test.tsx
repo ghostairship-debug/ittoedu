@@ -80,6 +80,57 @@ async function openSurface(session: ProjectEditSession, browser: Awaited<ReturnT
   return { page, ready, button, drag, block, selected, current, errors, view }
 }
 
+it('网页取景能点中标题并保留跟随，来回路线以两端放置为目标', async () => {
+  const pages = [{id:'one',path:'index.html',title:'近景',width:840,height:400}]
+  const source = '<h1 id="heading" style="position:absolute;left:100px;top:70px;margin:0;width:180px;height:56px">跟随标题</h1>'
+  const session = new ProjectEditSession({
+    manifest:{schemaVersion:2,projectId:'lens',title:'近景',entry:'index.html'},
+    deck:{pages,toc:buildToc(pages)},bindings:{links:[]},
+    canvas:{cameras:[],states:[],blocks:['a','b'].map((id,i)=>({
+      id,pageId:'one',name:'站点 '+id,path:id+'.html',frame:{x:320+i*220,y:190,w:120,h:100,z:i},
+    }))},
+    files:{'index.html':source+'<script>'+glxEditorBridgeScript(source)+'</script>', 'a.html':'站点 A','b.html':'站点 B'},
+  })
+  const browser = await launchTestChromium()
+  try {
+    const {page, button, ready, block, selected, errors, drag} = await openSurface(session,browser)
+    page.setDefaultTimeout(2600)
+    const frame = page.locator('iframe[title=page]')
+    await frame.evaluate(el=>el.classList.add('glx-frame'))
+    const title = (await frame.contentFrame().locator('h1').boundingBox())!
+    await button('取景').click()
+    await page.getByLabel('网页近景').selectOption('follow')
+    await page.mouse.click(title.x+20,title.y+22)
+    await expect.poll(()=>session.snapshot().canvas.cameras[0]?.follow?.rect).toMatchObject({w:180,h:56})
+    await ready(1)
+    await page.getByLabel('近景取景范围').selectOption('3')
+    await button('更新留幅').click()
+    await ready(2)
+    expect(session.snapshot().canvas.cameras[0].follow?.factor).toBe(3)
+    await button('结束取景').click()
+    await block('a').click()
+    await block('b').click({modifiers:['Shift']})
+    await expect.poll(selected).toEqual(['a','b'])
+    await button('取景').click()
+    await page.getByLabel('连接所选对象').selectOption('round')
+    await ready(3)
+    const {routes,cameras} = session.snapshot().canvas
+    expect(routes?.[0].stops.map(stop=>cameras.find(c=>c.id===stop.cameraId)?.blockId)).toEqual(['a','b','a'])
+    const start = page.locator('.glx-camera-frame[data-camera-id="'+routes![0].stops[0].cameraId+'"]')
+    const startX = (await start.boundingBox())!.x
+    await button('结束取景').click()
+    await page.mouse.click(80,285)
+    const origin = (await block('a').boundingBox())!
+    await drag(origin.x+24,origin.y+32,60,0)
+    await ready(4)
+    await button('取景').click()
+    const moved = (await start.boundingBox())!
+    expect(moved.x).toBeGreaterThan(startX+50)
+    expect(moved.x).toBeCloseTo((await block('a').boundingBox())!.x,1)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+})
+
 it('嵌套组合后逐层选择，解散外层仍能单独移动第一组', async () => {
   const pages = [{ id: 'one', path: 'index.html', title: '分层组合', width: 840, height: 400 }]
   const session = new ProjectEditSession({
@@ -120,6 +171,50 @@ it('嵌套组合后逐层选择，解散外层仍能单独移动第一组', asyn
     expect(session.snapshot().canvas.blocks.map(b => b.frame.x)).toEqual([41, 221, 400])
   } finally { await browser.close() }
 })
+
+it('组内框选只取完整包含的同层后代，右键排列和找回隐藏仍作用在指定对象', async () => {
+  const pages = [{ id: 'one', path: 'index.html', title: '交错图层', width: 840, height: 400 }]
+  const session = new ProjectEditSession({
+    manifest: { schemaVersion: 2, projectId: 'scope', title: '交错图层', entry: 'index.html' },
+    deck: { pages, toc: buildToc(pages) }, bindings: { links: [] },
+    canvas: {
+      blocks: ['a', 'b', 'c', 'd'].map((id, i) => ({ id, name: id, path: 'card.html', pageId: 'one',
+        groupId: 'outer', subgroups: [i % 2 ? 'blue' : 'red'],
+        frame: { x: 40 + i * 180, y: 120, w: 120, h: 80, z: i } })),
+      cameras: [], states: [],
+    },
+    files: { 'index.html': '<p>底图</p>', 'card.html': '<p>卡片</p>' },
+  })
+  const browser = await launchTestChromium()
+  try {
+    const { page, ready, button, drag, selected, view, block, errors } = await openSurface(session, browser)
+    await page.mouse.click(124, 184)
+    await view(false, undefined, undefined, true)
+    // Fully cover a and b, touching c. The active subgroup contains a and c.
+    await drag(44, 120, 436, 130)
+    expect(await selected()).toEqual(['a'])
+    await page.keyboard.press('Control+a')
+    expect(await selected()).toEqual(['a', 'c'])
+    await page.keyboard.press('Escape')
+    expect(await selected()).toEqual(['a', 'b', 'c', 'd'])
+    await drag(44, 120, 436, 130)
+    expect(await selected()).toEqual(['a', 'b'])
+    await page.mouse.click(484, 184, { button: 'right' })
+    await button('置于顶层').click()
+    await ready(1)
+    expect(session.snapshot().canvas.blocks.find(b => b.id === 'c')!.frame.z).toBe(3)
+    await page.mouse.click(484, 184, { button: 'right' })
+    await button('编辑时隐藏').click()
+    await ready(2)
+    expect(await block('c').isVisible()).toBe(false)
+    await page.mouse.click(124, 184, { button: 'right' })
+    await button('找回 c').click()
+    await ready(3)
+    await expect.poll(selected).toEqual(['c'])
+    expect(await block('c').isVisible()).toBe(true)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15_000)
 
 it('edits grouped geometry in one transaction and runs real iframe controls at the new position', async () => {
   const pages = [
@@ -218,9 +313,10 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     session.undo()
     await page.evaluate(value => (window as any).updateProject(value), current())
     await ready(5)
-    await drag(524, 124, 22, 11)
+    // Even inside the four-pixel guide tolerance the vertical motion is real.
+    await drag(524, 124, 22, 2)
     await ready(6)
-    expect(session.snapshot().canvas.blocks.map(b => [b.frame.x, b.frame.y])).toEqual([[462, 71], [600, 60]])
+    expect(session.snapshot().canvas.blocks.map(b => [b.frame.x, b.frame.y])).toEqual([[462, 62], [600, 60]])
     expect(await selected()).toEqual(['a'])
     session.undo()
     await page.evaluate(value => (window as any).updateProject(value), current())
@@ -393,9 +489,7 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await page.mouse.down()
     await page.mouse.move(label.x + 37, label.y + 20)
     await page.locator('.glx-surface-guide').first().waitFor()
-    await page.keyboard.down('Alt')
     await page.mouse.up()
-    await page.keyboard.up('Alt')
     await ready(19)
     expect(second().viewport).toEqual({ x: 324.8, y: 132.8, w: 148, h: 92 })
     await page.getByLabel('取景跟随目标').selectOption('b')

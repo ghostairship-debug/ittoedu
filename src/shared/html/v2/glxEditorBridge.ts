@@ -1,4 +1,5 @@
 import { inspectProgramRoutes } from '../programRoutes'
+import { liveTarget } from '../liveTarget'
 import { componentPaintStack } from '../preview/paintHit'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { installGlxFrameControl } from './glxFrameControl'
@@ -9,6 +10,9 @@ import { observeDragBasis } from '../preview/dragBasis'
 import { observeGlxPassage } from './glxPassageObservation'
 import { canvasRowObserver } from './glxCanvasRows'
 import { revealSlides } from './glxRevealSlides'
+import { htmlPanelNavigation } from './htmlPanelNavigation'
+import { watchGlxLocators } from './glxLocators'
+import { glxGeometryPreview } from './glxGeometryPreview'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
  * the parsed author program, never from a message or a saved annotation. */
@@ -17,14 +21,36 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
   const navigate = routes && routes.previewFunction ? `
       if (m.index < ${routes.pages.length}) {
         const show = window[${JSON.stringify(routes.previewFunction)}];
-        return typeof show === 'function' && show(m.index) !== false;
+        if (typeof show !== 'function') return false;
+        return ${routes.previewSelector
+          ? `panelNavigation.turn(${JSON.stringify(routes.previewSelector)}, m.index, ${routes.pages.length}, show)`
+          : 'show(m.index) !== false'};
       }` : ''
   // The source launcher may leave esbuild's keepNames helper in serialized functions.
   // The sandbox has no access to the bundler's outer closure.
   return String.raw`(() => {
     const __name = fn => fn;
+    const faults = new Set();
+    function noteFault(message) {
+      if (typeof message !== 'string' || !message || faults.size >= 12) return;
+      const text = message.slice(0, 280);
+      if (faults.has(text)) return;
+      faults.add(text);
+      parent.postMessage({ type: 'glx.edit.previewIssue', message: text }, '*');
+    }
+    addEventListener('error', event => {
+      if (event.message) noteFault(event.message);
+      else if (event.target?.matches?.('img,script[src],video,audio,link[rel=stylesheet]'))
+        noteFault(event.target.localName + ' 资源加载失败');
+    }, true);
+    addEventListener('unhandledrejection', event =>
+      noteFault(typeof event.reason === 'string' ? event.reason : event.reason?.message || '异步操作失败'));
     const canvasRows = ${canvasRows ? '(globalThis.__glxCanvas = (' + canvasRowObserver.toString() + ')())' : 'undefined'};
     const componentPaintStack = ${componentPaintStack.toString()};
+    const liveTarget = ${liveTarget.toString()};
+    const panelNavigation = (${htmlPanelNavigation.toString()})(document);
+    const watchLocators = ${watchGlxLocators.toString()};
+    let locators;
     const mapSrcsetUrls = ${mapSrcsetUrls.toString()};
     function rendition(img) {
       const picture = img.closest('picture');
@@ -56,6 +82,17 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
     const observeResize = ${observeGlxResize.toString()};
     const observeBasis = ${observeDragBasis.toString()};
     const observePassage = ${observeGlxPassage.toString()};
+    const geometry = (${glxGeometryPreview.toString()})();
+    // Restore the page before frame control evaluates a patch or resumes trial.
+    addEventListener('message', event => {
+      if (event.source !== parent) return;
+      const m = event.data;
+      if (geometry.active && (m?.type === 'glx.edit.control' || m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.page' ||
+          m?.type === 'glx.edit.region' || (m?.type === 'glx.edit.activate' && !m.hover))) {
+        geometry.clear();
+        locators?.pause(false);
+      }
+    });
     const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')});
     ${trialViewportScript(html)}
     (${installGlxBehaviorPreview.toString()})(editable);
@@ -99,6 +136,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
     }
     function locatePage(m) {
       if (!Number.isInteger(m.index) || m.index < 0) return false;
+      if (m.panel) return panelNavigation.locate(m.index, m.panel);
       if (m.reveal && m.heading) {
         const slides = (${revealSlides.toString()})(document);
         const { id, title } = m.heading, deck = window.Reveal;
@@ -112,9 +150,11 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
         return deck.getCurrentSlide() === target.page;
       }
       if (m.heading) {
-        const { id, name, title } = m.heading;
-        const node = id ? document.getElementById(id) : document.querySelectorAll('h1,h2,h3,h4,h5,h6')[m.index];
-        if (!node || node.localName !== name || node.textContent.trim().replace(/\s+/g,' ') !== title ||
+        const { id, name, title, area } = m.heading;
+        const selector = area ? 'section[aria-label],article[aria-label],[role=region][aria-label]' : 'h1,h2,h3,h4,h5,h6';
+        const node = document.querySelectorAll(selector)[m.index];
+        if (!node || node.localName !== name || node.id !== id ||
+          (area ? node.getAttribute('aria-label') : node.textContent).trim().replace(/\s+/g,' ') !== title ||
           node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
         node.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'nearest' });
         return true;
@@ -127,11 +167,27 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
       if (event.source !== parent || !document.body) return;
       if (photo && (m?.type === 'glx.edit.control' || m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.page'))
         photo.release();
+      if (m?.type === 'glx.edit.geometry') {
+        if (editable()) geometry.paint(m.selector, m.style);
+        locators?.pause(geometry.active);
+        return;
+      }
+      if (m?.type === 'glx.edit.locators' || (m?.type === 'glx.edit.control' && !editable())) {
+        locators?.stop();
+        const port = event.ports[0];
+        locators = port && editable() ? watchLocators(port, control, componentPaintStack) : undefined;
+        locators?.pause(geometry.active);
+        return;
+      }
+      if (m?.type === 'glx.edit.outline') {
+        if (editable()) event.ports[0]?.postMessage(panelNavigation.read());
+        return;
+      }
       if (m?.type === 'glx.edit.page') {
         const receipt = event.ports[0];
         try {
           const accepted = (!receipt || editable()) && locatePage(m);
-          receipt?.postMessage(accepted);
+          if (receipt) Promise.resolve(accepted).then(result => receipt.postMessage(result), () => receipt.postMessage(false));
         } catch (error) {
           if (!receipt) throw error;
           receipt.postMessage(false);
@@ -366,6 +422,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
         document.querySelectorAll('img[data-guoling-source-image="' + image + '"]').length === 1 ? Number(image) : undefined;
       const box = el.closest(control) || el;
       const rect = box.getBoundingClientRect(), style = getComputedStyle(box);
+      const textOnly = inline && inline.width && inline.height && (!rect.width || !rect.height);
       let matrix = new DOMMatrix();
       for (let p = box.parentElement; p; p = p.parentElement) {
         const s = getComputedStyle(p);
@@ -416,8 +473,11 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
       const readingIds = relation && ['for','aria-describedby','aria-labelledby']
         .flatMap(attr => (relation.getAttribute(attr) || '').split(/\s+/)).filter(Boolean);
       send({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+        live: !m.hover || m.enclosed ? liveTarget(el, run) : undefined,
+        liveSrc: !m.hover && el.localName === 'img' && imageIndex === undefined && !el.srcset && !el.closest('picture') ? el.getAttribute('src') || undefined : undefined,
+        liveBox: !m.hover || m.enclosed ? liveTarget(box) : undefined,
         canvasRow: !m.hover && box.localName === 'canvas' ? canvasRows?.lookup(box, x, y) : undefined,
-        readingIds: readingIds || undefined, nonVisual: nonVisual(el),
+        readingIds: readingIds || undefined, nonVisual: !textOnly && nonVisual(el),
         rendition: imageIndex !== undefined && !m.hover ? rendition(el) : undefined,
         style: paint ? { color: el instanceof SVGElement && paint.fill !== 'none' ? paint.fill : paint.color,
           fontWeight: paint.fontWeight } : undefined,
@@ -439,7 +499,8 @@ export function glxEditorBridgeScript(html = '', canvasRows = false) {
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,
         pageIndex: section ? siblings.indexOf(section) : undefined,
         display: style.display, translate: style.translate, inverse: [inv.a, inv.b, inv.c, inv.d],
-        rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+        rect: textOnly ? { x: inline.x, y: inline.y, width: inline.width, height: inline.height }
+          : { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
       });
     }
   })();`

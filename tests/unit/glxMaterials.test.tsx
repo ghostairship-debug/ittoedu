@@ -7,6 +7,12 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { LessonMaterialRecord } from '../../src/shared/materialExtraction'
 import { GlxMaterialsDialog } from '../../src/renderer/glx/GlxMaterialsDialog'
 import { lessonItems, materialMatches, prepareFragments } from '../../src/renderer/glx/glxMaterials'
+import sharp from 'sharp'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { LessonMaterials } from '../../src/main/lessonMaterials'
+import { takePendingReveal } from '../../src/renderer/workbench/revealInExplorer'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -78,6 +84,55 @@ it('retains source locations, escapes text and embeds selected material bytes wi
   expect(materialMatches(items[1],'讲义 插图','图片','')).toBe(true)
   expect(materialMatches({ ...items[1],kind:'音频' },'','音频','medium',31)).toBe(true)
   await expect(prepareFragments(fixture(),items,async () => ({ ...await read(), extractionVersion:'new' }))).rejects.toThrow('材料已更新')
+})
+
+it('从课例库检索正文，带出处放入并定位实际存档', async () => {
+  const rootPath = await mkdtemp(join(tmpdir(), 'glx-lesson-'))
+  try {
+    const target = { lessonId:'lesson', rootPath }
+    const library = new LessonMaterials(async () => {})
+    const body = '图书馆在周六开放。'
+    const record = await library.import(target, { title:'通知.txt', original: Uint8Array.from(new TextEncoder().encode(body)), extraction: {
+      version:1, extractorVersion:'1', format:'text', fragments:[{ id:'line', kind:'text', text:body,
+        locator:{part:'通知',paragraph:3} }], assets:[], gaps:[],
+    } })
+    vi.stubGlobal('desktopAPI', { lessonMaterials:library, lesson:async () => ({ lessons:[{
+      identity:{ lessonId:target.lessonId, normalizedDirectory:rootPath }, manifest:{ title:'图书馆' }
+    }] }) })
+    const onEdit = vi.fn()
+    const card = render(<GlxMaterialsDialog project={fixture()} pageId="a" workspaceDirectory={rootPath}
+      snapshot={{ documentId:'m', epoch:'e', revision:7 } as DocumentSnapshot} onEdit={onEdit} onClose={vi.fn()}
+      track={p => p} onSelect={vi.fn()} onLocate={vi.fn()} receive={vi.fn()}/>)
+    fireEvent.click(card.getByText('课例材料'))
+    fireEvent.change(card.getByLabelText('搜索素材'), { target:{value:'周六'} })
+    const open = await card.findByText('打开课例原件')
+    fireEvent.click(open)
+    const destination = takePendingReveal()
+    expect(destination).toMatchObject({ open:true, path:rootPath + '/' + record.sourcePath })
+    expect(await readFile(destination!.path,'utf8')).toBe(body)
+    fireEvent.click(card.getByText('带出处放入当前页'))
+    await waitFor(() => expect(onEdit).toHaveBeenCalledOnce())
+    expect(onEdit.mock.calls[0][1][0].after).toContain('来源 · 通知.txt · 通知 · 第 3 段')
+    expect(onEdit.mock.calls[0][1][0].after).toContain(body)
+  } finally { await rm(rootPath, { recursive:true, force:true }) }
+})
+
+it('distinguishes same-name bitmaps by pixel dimensions in the list, search and preview', async () => {
+  const project = fixture()
+  for (const width of [1360, 680]) project.files[width + '/flat.png'] = Uint8Array.from(await sharp({
+    create: { width, height: 644, channels: 4, background: '#ffffff' },
+  }).png().toBuffer())
+  const card = render(<GlxMaterialsDialog project={project} pageId="a"
+    snapshot={{ documentId:'m', epoch:'e', revision:7 } as DocumentSnapshot} onEdit={vi.fn()} onClose={vi.fn()}
+    track={p => p} onSelect={vi.fn()} onLocate={vi.fn()} receive={vi.fn()}/>)
+  const query = card.getByLabelText('搜索素材')
+  fireEvent.change(query, { target: { value: 'flat.png' } })
+  expect(card.getAllByLabelText('选择 flat.png')).toHaveLength(2)
+  fireEvent.change(query, { target: { value: '1360x644' } })
+  expect(card.getAllByLabelText('选择 flat.png')).toHaveLength(1)
+  expect(card.getAllByText('1360 × 644 px · 1360/flat.png')).toHaveLength(2)
+  fireEvent.change(query, { target: { value: '680 × 644' } })
+  expect(card.getAllByText('680 × 644 px · 680/flat.png')).toHaveLength(2)
 })
 
 it('requires a decision on the actual unused files and does not delete on cancel', async () => {

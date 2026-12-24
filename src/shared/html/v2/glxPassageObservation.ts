@@ -16,7 +16,10 @@ export function observeGlxPassage(el:Element, run:Text | undefined, offset = 0, 
   textRun?: (node:Text) => {fragments:Text[]}|undefined):PassageObservation | undefined {
   const block = el.closest<HTMLElement>('p,h1,h2,h3,h4,h5,h6,li,blockquote')
   const owner = block?.parentElement
-  if (!block || !owner || target.closest('button,input,textarea,select,svg,[role=button],[role=dialog],[contenteditable=true],a,[onclick],[data-jump]')) return
+  if (!block || !owner) return
+  const control = target.closest('button,input,textarea,select,svg,[role=button],[role=dialog],[contenteditable=true],a,[onclick],[data-jump]')
+  const note = control?.matches('.reading-note[role=group] > button[popovertarget]')
+  if (control && !note) return
   const items = Array.from(owner.children), at = items.indexOf(block)
   const paragraph = (item?:Element) => item && /^(p|h[1-6]|li|blockquote)$/.test(item.localName) &&
     !item.querySelector('p,h1,h2,h3,h4,h5,h6,li,blockquote,iframe,video,table') && !item.matches('[hidden],[role=button],[onclick],[data-jump]')
@@ -27,7 +30,7 @@ export function observeGlxPassage(el:Element, run:Text | undefined, offset = 0, 
   const section = items.slice(a,b+1)
   const titledSection = owner.matches('main,section,aside') && section.some(p => p.matches('p,blockquote')) &&
     section.some(p => p.matches('h1,h2,h3,h4,h5,h6'))
-  if (!owner.closest('article,[role=article]') && getComputedStyle(owner).columnCount==='auto' &&
+  if (!note && !owner.closest('article,[role=article]') && getComputedStyle(owner).columnCount==='auto' &&
       !titledSection &&
       ![items[a-1],items[b+1]].some(n=>n?.matches('figure.reading-media')) &&
       section.filter(p => p.matches('p,li,blockquote')).length < 2) return

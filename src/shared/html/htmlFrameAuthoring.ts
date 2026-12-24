@@ -7,8 +7,45 @@ import type { HtmlPreviewRequest } from '../workbench/htmlPreview'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { mapSrcsetUrls } from './responsiveImage'
+import { liveTarget } from './liveTarget'
 
 type HtmlPreviewTargetReport = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>['targets'][number]
+
+export type HtmlProjectionAddress = { selector: string; index?: number; frame?: string }
+type Projection = HtmlProjectionAddress & { before: string; after: string }
+
+// The running program may still hold its original literals until a reload.
+// Replay only a submitted edit, at one unambiguous address and original value.
+// The same rules apply when a section or its entire child document is rebuilt.
+export function createHtmlProjection(doc: Document) {
+  const changes = new Map<string, Projection>()
+  const find = ({ selector, index }: HtmlProjectionAddress) => {
+    const matches = doc.querySelectorAll(selector)
+    if (matches.length !== 1) return
+    const element = matches[0]!
+    if (index === undefined) return element.localName === 'img' ? element as HTMLImageElement : undefined
+    return Array.from(element.childNodes).filter((node): node is Text => node.nodeType === 3)[index]
+  }
+  const remember = (address: HtmlProjectionAddress, expected: string, after: string) => {
+    if (address.selector.includes(':nth-child(')) return
+    const key = [address.frame, address.selector, address.index].join('/')
+    const before = changes.get(key)?.before ?? expected
+    if (before === after) changes.delete(key)
+    else changes.set(key, { ...address, before, after })
+  }
+  const apply = (change: Projection) => {
+    const node = find(change)
+    if (node?.nodeType === 3 && node.nodeValue === change.before) node.nodeValue = change.after
+    if (node && 'getAttribute' in node && node.getAttribute('src') === change.before) node.setAttribute('src', change.after)
+  }
+  const remount = (records: MutationRecord[]) => {
+    for (const item of changes.values()) {
+      if (records.some(r => r.addedNodes.length || r.type === 'characterData' && r.target.nodeValue === item.before
+        || r.attributeName === 'src' && (r.target as Element).getAttribute('src') === item.before)) apply(item)
+    }
+  }
+  return { changes, find, remember, apply, remount }
+}
 
 export type HtmlFrameSources = Record<string, { html: string; base: string; resources?: Record<string, string> }>
 export type HtmlFrameTargetEvent = { event: 'targets' | 'edit-targets'; targets: HtmlPreviewTargetReport[]; intent?: 'select' | 'edit' }
@@ -25,6 +62,7 @@ export interface HtmlFrameAuthoringBridge {
   select(handle: string | null, editable: boolean, editing?: boolean): void
   previewGeometry(authorKey: string, geometry: ComponentAuthorRecord['overrides']['geometry'] | null): void
   isRemoteHandle(handle: string): boolean
+  project?(address: HtmlProjectionAddress, expected: string, value: string): void
   onTargets(listener: (event: HtmlFrameTargetEvent) => void): () => void
   shadowRoot(host: Element): ShadowRoot | null | undefined
   resourceReference(value: string, relativeBase?: string): string | undefined
@@ -51,13 +89,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   inputFactory: typeof installAuthoringInputArbitration = installAuthoringInputArbitration, replaceExisting = false,
   captureFactory: typeof installHtmlBlobCapture = installHtmlBlobCapture,
   frameFactory: typeof createAuthoringFrameGeometry = createAuthoringFrameGeometry,
-  caretFactory: typeof authoringCaretOffset = authoringCaretOffset): HtmlFrameAuthoringBridge {
+  caretFactory: typeof authoringCaretOffset = authoringCaretOffset,
+  identify: typeof liveTarget = liveTarget, createProjection: typeof createHtmlProjection = createHtmlProjection): HtmlFrameAuthoringBridge {
   const win = targetDocument.defaultView as Window & typeof globalThis & { __cwHtmlFrameAuthoring?: HtmlFrameAuthoringBridge }
   const previous = win.__cwHtmlFrameAuthoring
   if (previous && !replaceExisting) return previous
   const initialControl = previous?.controlState?.()
   previous?.dispose()
   const doc = targetDocument, protocol = 'cw-html-frame-authoring', roots = new WeakMap<Element, ShadowRoot>()
+  const projection = createProjection(doc)
   const listeners = new Set<(event: HtmlFrameTargetEvent) => void>()
   const frameGeometry = frameFactory()
   const children = new Map<HTMLIFrameElement, { route: string; source: string; sources: string[]; ready: boolean; aliasesSent?: boolean; token?: string; deltaState?: boolean; recordsVersion?: number; sourcesVersion?: number }>()
@@ -234,7 +274,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   const broadcast = (type: string, values: Record<string, unknown> = {}) => {
     for (const [frame, state] of children) if (state.ready) frame.contentWindow?.postMessage({ protocol, type, ...values }, '*')
   }
-  const report = (node: Node): HtmlPreviewTargetReport | undefined => {
+  const report = (node: Node, hit = false): HtmlPreviewTargetReport | undefined => {
     const value = adapter?.describe(node)
     if (!value) return undefined
     const bounds = localRect(node)
@@ -242,10 +282,17 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     let handle = handles.get(node)
     if (!handle) { handle = `html-frame-${token}-${++serial}`; handles.set(node, handle); nodes.set(handle, node) }
     const textStyle = adapter?.textStyle(node)
+    const field = node.nodeType === 1 ? node as Element : node.parentElement
+    const live = hit && field ? identify(field, node) : undefined
+    const geometry = adapter?.geometry(node)
+    const owner = geometry?.control ? field?.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
+      : geometry?.textBlock ? field?.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
+        : field?.localName === 'tspan' ? field.closest('text') : field
+    const liveBox = live && geometry && owner ? owner === field ? live : identify(owner) : undefined
     return { handle, kind: value.record.kind, domPath: [], sectionOrder: null,
       rawText: isImage(node) ? node.getAttribute('src') ?? '' : node.nodeValue ?? '', attributeName: isImage(node) ? 'src' : null,
       rect: bounds, scriptCreated: true, authoring: { authorKey: value.authorKey, record: value.record }, bindingStatus: value.bindingStatus,
-      geometry: adapter?.geometry(node), ...(textStyle ? { textStyle } : {}) }
+      geometry, ...(live && { live }), ...(liveBox && { liveBox }), ...(textStyle ? { textStyle } : {}) }
   }
   const draw = () => {
     marker?.remove(); marker = undefined
@@ -279,7 +326,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     if (!adapter || !editMode || !visible || pointer.button !== 0) return
     const x = point?.x ?? pointer.clientX, y = point?.y ?? pointer.clientY
     const node = adapter.hit(x, y)?.node
-    const value = node && report(node)
+    const value = node && report(node, true)
     if (!value) { selected = null; emit('targets', [], 'select'); return }
     const offset = node && caretFactory(doc, node, x, y)
     selectingText = node && offset !== undefined ? { node, handle: value.handle, anchor: offset } : undefined
@@ -359,7 +406,9 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     adapter.setActive(visible)
     attachEvents(); schedule()
   }
-  const sourceScript = () => `(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}));`
+  // Serialized callbacks lose the launcher's keepNames closure, including
+  // when a nested document is created later from a Blob.
+  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}));})();`
   // The portable bootstrap has no module loader; retain the shared srcset
   // candidate semantics here rather than splitting data URL commas.
   const mapSrcset = (srcset: string, resolve: (value: string) => string | undefined) => {
@@ -548,6 +597,17 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         return
       }
       if (value.type === 'confirm') { applyConfirmation(value.handles, value.scanId); return }
+      if (value.type === 'project') {
+        const change: Projection = value.change
+        if (!route || change?.frame !== route || typeof change.after !== 'string') return
+        projection.remember(change, change.before, change.after)
+        projection.apply(change)
+        // Observe text and image writes only while there is an edit to replay.
+        observer.observe(doc, { subtree: true, childList: true, ...(projection.changes.size
+          ? { characterData: true, attributes: true, attributeFilter: ['src'] } : {}) })
+        adapter?.refresh(); schedule()
+        return
+      }
       if (value.type === 'select') {
         selected = nodes.has(value.handle) ? value.handle : null
         editingHandle = selected && value.editing === true && value.editable ? selected : null
@@ -563,7 +623,10 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       const state = children.get(frame)!
       if (state.token !== value.token) { state.token = value.token; state.aliasesSent = false; state.deltaState = false; state.recordsVersion = undefined; state.sourcesVersion = undefined }
       state.deltaState = value.deltaState === true
-      state.ready = true; sendState(frame); return
+      state.ready = true; sendState(frame)
+      for (const change of projection.changes.values()) if (change.frame === state.route)
+        frame.contentWindow?.postMessage({ protocol, type: 'project', change }, '*')
+      return
     }
     if (value.type === 'selection' && typeof value.handle === 'string'
       && Number.isSafeInteger(value.anchor) && value.anchor >= 0 && Number.isSafeInteger(value.focus) && value.focus >= 0) {
@@ -601,6 +664,10 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   win.addEventListener('message', message)
   const observer = new win.MutationObserver(changes => {
+    if (route && projection.changes.size) {
+      projection.remount(changes)
+      if (!changes.some(change => change.type === 'childList')) return
+    }
     const software = (node: Node) => node.nodeType === 1 && (node as Element).hasAttribute('data-html-preview-edit-markers')
     if (changes.every(change => software(change.target) || change.type === 'childList'
       && [...change.addedNodes, ...change.removedNodes].every(software))) return
@@ -632,6 +699,11 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     },
     previewGeometry(authorKey, geometry) { adapter?.previewGeometry(authorKey, geometry ?? null); broadcast('preview', { authorKey, geometry }); draw() },
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
+    project(address, expected, next) {
+      projection.remember(address, expected, next)
+      for (const [frame, state] of children) if (state.ready && state.route === address.frame)
+        frame.contentWindow?.postMessage({ protocol, type: 'project', change: { ...address, before: expected, after: next } }, '*')
+    },
     onTargets(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     shadowRoot(host) { return roots.get(host) ?? host.shadowRoot },
     resourceReference,
@@ -661,7 +733,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
 }
 
 export function htmlFrameAuthoringBootstrapSource(): string {
-  return `(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}));`.replace(/<\/script/gi, '<\\/script')
+  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
 }
 
 export function htmlFrameBase(tokens: readonly HtmlSourceToken[]) {

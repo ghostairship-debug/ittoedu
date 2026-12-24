@@ -1,16 +1,27 @@
 // @vitest-environment node
 import { JSDOM } from 'jsdom'
 import sharp from 'sharp'
+import { join } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { linkAuthorizedGlxSource, externalSessions } from '../../src/main/workbench/glx/glxExternalSession'
+import { followSource } from '../../src/main/workbench/glx/GlxExternal'
 import { act, cleanup, fireEvent, render, renderHook, within } from '@testing-library/react/pure'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { renderGlxImage } from '../../src/shared/workbench/glxImageDisplay'
 import { bitmapPlacement } from '../../src/renderer/documentFiles/media/bitmapPlacement'
 import { useGlxImageDrop } from '../../src/renderer/glx/useGlxImageDrop'
-import { acceptsImages, dragImageChoice, readImageTransfer } from '../../src/renderer/glx/glxImageTransfer'
+import { isolateInScene, restoreSceneDifferences, sceneDifferences } from '../../src/renderer/glx/glxSceneEdits'
+import { blockVisibleForReader } from '../../src/core/v2/guolingProject'
+import type { ProjectEditInput } from '../../src/core/v2/projectEdit'
+import { acceptsImages, dragImageChoice, droppedMaterials, readImageTransfer } from '../../src/renderer/glx/glxImageTransfer'
 import { WORKSPACE_IMAGE_DRAG_TYPE, WORKSPACE_MEDIA_DRAG_TYPE } from '../../src/renderer/lessonWorkspace/workspaceMediaDrag'
 import type { WorkspaceFilesAPI } from '../../src/shared/workbench/workspaceFiles'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
+import { deliveryFiles } from '../../src/core/v2/glxDeliveryFiles'
+import { glxMaterialUses, unusedGlxMaterials } from '../../src/core/v2/glxMaterialIndex'
+import { bitmapEditSource } from '../../src/core/v2/glxImage'
+import type { MediaFileOperation } from '../../src/shared/workbench/mediaFiles'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
@@ -40,6 +51,39 @@ async function setup() {
   const change = { kind: 'replace', filename: '替换.png', mimeType: 'image/png', bytes: Uint8Array.from(png) }
   return { ...session, change }
 }
+
+it('keeps replacement, free position and size local to one step and restores the original in place', async () => {
+  const h = await setup()
+  const edit = (operations: ProjectEditInput['operations']) => operateGlx(h.host, undefined!, { type: 'project',
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, operations })
+  await edit([{ op: 'state.add', state: { id: 'other', pageId: 'start', name: '共用图片', visibleBlockIds: ['first'] } }])
+  const before = h.snapshot()
+  const { id, operations } = isolateInScene(before, before.canvas.states[0], before.canvas.blocks[0])
+  await edit(operations)
+  await operateGlx(h.host, undefined!, { type: 'image', documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, pageId: 'start', blockId: id, change: h.change })
+  await edit([{ op: 'block.move', blockId: id, x: 11, y: 53 }, { op: 'block.resize', blockId: id, w: 271, h: 60 }])
+  const cold = await h.save()
+  const [current, other] = cold.canvas.states
+  const shown = (state: typeof current) => cold.canvas.blocks.filter(b => blockVisibleForReader(b, state))
+  expect(shown(current)).toMatchObject([{ id, frame: { x: 11, y: 53, w: 271, h: 60 } }])
+  expect(shown(current)[0].path).toMatch(/\.png$/)
+  expect(shown(other)).toEqual([before.canvas.blocks[0]])
+  const target = shown(current)[0].path
+  const file = join(h.root, 'photo.png')
+  await writeFile(file, h.change.bytes)
+  const session = await linkAuthorizedGlxSource(h.owner, target, file)
+  await writeFile(file, await sharp(h.change.bytes).resize(72, 24).png().toBuffer())
+  await followSource(h.owner, externalSessions(h.owner).get(session)!)
+  expect(await sharp(h.bytes(target)).metadata()).toMatchObject({ width: 72, height: 24 })
+  expect(h.snapshot().files[placement.path]).toBe(original)
+  const changed = sceneDifferences(cold, current).filter(row => row.block.id === id)
+  expect(changed[0].base?.id).toBe('first')
+  await edit(restoreSceneDifferences(cold, current, changed).operations)
+  const restored = h.snapshot().canvas
+  expect(restored.blocks).toEqual(before.canvas.blocks)
+  expect(restored.states[0].visibleBlockIds).toEqual(['first'])
+})
 
 it('changes one cropped placement, undoes it and explicitly rebinds only unlocked placements in one edit', async () => {
   const h = await setup()
@@ -111,6 +155,60 @@ it('projects a visible mask to source pixels and commits the bitmap and placemen
   expect(shared[at(110, 70)]).toBe(pixels[at(110, 70)])
 })
 
+it('restores the first pixels after a split, shared edit and cold reopen without exposing backups to playback', async () => {
+  const path = 'files/blue.png'
+  const bytes = await sharp({ create: { width: 100, height: 60, channels: 4, background: '#1655ee' } }).png().toBuffer()
+  const blocks = ['first', 'other', 'third'].map(id => ({ ...placement, id, path, rotation: 20 }))
+  const h = await glxOfficeSession({ [path]: bytes, '.guoling/canvas.json': JSON.stringify({ blocks, cameras: [], states: [] }) })
+  const edit = (blockId: string, replaceShared: boolean, ...operations: MediaFileOperation[]) => operateGlx(h.host, undefined!, {
+    type: 'image', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, pageId: 'start',
+    blockId, replaceShared, change: { kind: 'pixels', operations },
+  })
+  const resize = { type: 'image.resample', width: 50, height: 30 } as const
+  const restore = { type: 'image.restore' } as const
+  const inspect = async (file: Uint8Array) => {
+    const { info, data } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    return [info.width, info.height, ...data.subarray(0, 3)]
+  }
+  const start = [100, 60, 22, 85, 238]
+  await edit('first', false, { type: 'image.recolor', from: '#1655ee', to: '#fd3022', tolerance: 0 }, resize)
+  const split = h.snapshot().canvas.blocks[0].path
+  expect(await inspect(h.bytes(split))).toEqual([50, 30, 253, 48, 34])
+  expect(await inspect(h.bytes(path))).toEqual(start)
+  expect(h.snapshot().canvas.bitmapOriginals).toEqual({ [split]: path })
+  await edit('other', true, resize)
+  const cold = await h.save()
+  const backup = cold.canvas.bitmapOriginals![path]!
+  expect(cold.canvas.bitmapOriginals).toEqual({ [split]: backup, [path]: backup })
+  expect(cold.canvas.blocks).toEqual([{ ...blocks[0], path: split }, ...blocks.slice(1)])
+  expect(await inspect(bitmapEditSource(cold, split, [restore]))).toEqual(start)
+  expect(await inspect(h.bytes(path))).toEqual([50, 30, 22, 85, 238])
+  expect(deliveryFiles(cold, new Set([split, path]))).not.toContain(backup)
+  expect(unusedGlxMaterials(glxMaterialUses(cold))).not.toContain(backup)
+  const withoutFirst = h.snapshot()
+  withoutFirst.canvas.blocks = withoutFirst.canvas.blocks.filter(block => block.id !== 'first')
+  await h.session.commit(withoutFirst, h.session.revision)
+  await operateGlx(h.host, undefined!, { type: 'materials', documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, pageId: 'start', remove: [split] })
+  expect(h.snapshot().files[split]).toBeUndefined()
+  expect(h.snapshot().canvas.bitmapOriginals).toEqual({ [path]: backup })
+  expect(await inspect(h.bytes(backup))).toEqual(start)
+  await h.history('undo')
+  await h.history('undo')
+  expect(h.snapshot().canvas.bitmapOriginals).toEqual(cold.canvas.bitmapOriginals)
+  await edit('first', true, restore)
+  expect(await inspect(h.bytes(split))).toEqual(start)
+  expect(await inspect(h.bytes(path))).toEqual([50, 30, 22, 85, 238])
+  await h.history('undo')
+  expect(await inspect(h.bytes(split))).toEqual([50, 30, 253, 48, 34])
+  await h.history('redo')
+  await edit('other', true, restore)
+  const restored = await h.save('还原.glx')
+  expect(restored.canvas.bitmapOriginals).toBeUndefined()
+  expect(restored.files[backup]).toBeUndefined()
+  for (const block of restored.canvas.blocks) expect(await inspect(restored.files[block.path] as Uint8Array)).toEqual(start)
+})
+
 it('leaves an animated original intact when a pixel edit is requested', async () => {
   const path = 'files/two-frames.gif'
   const gif = await sharp(Buffer.from([255, 0, 0, 0, 255, 0]), {
@@ -176,6 +274,18 @@ it('drops at the scaled pointer, offers to replace on an image, and leaves input
   expect(glx).toHaveBeenCalledTimes(2)
   expect(h.snapshot().canvas.blocks.at(-1)?.frame).toMatchObject({ x: 382, y: 260 })
   expect(error.mock.calls.flat().filter(Boolean)).toEqual([])
+})
+
+it('文件树混选没有单图提示时仍按当前句柄解析，移除的条目不连带其他文件', async () => {
+  const transfer = { getData: () => JSON.stringify({ workspaceId:'selected', ids:['intro.html','old','book.xlsx'] }) } as unknown as DataTransfer
+  const files = (async (input: { type:string; entryId?:string }) => {
+    if (input.type === 'root') return { workspaceId:'selected' }
+    if (input.entryId === 'old') throw new Error('文件已移除')
+    return { workspaceId:'selected', kind:'file', entryId:input.entryId, resolvedPath:'/work/' + input.entryId }
+  }) as WorkspaceFilesAPI
+  expect(await droppedMaterials(transfer,{directory:'/work',files})).toEqual({
+    workspacePaths:['/work/intro.html','/work/book.xlsx'], skipped:['文件已移除'],
+  })
 })
 
 it('resolves tree handles in the active workspace and requests the full result only at drop', async () => {

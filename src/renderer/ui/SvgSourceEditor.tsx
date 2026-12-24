@@ -1,7 +1,10 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { decodeSvg, encodeSvg } from '../composition/svgSource'
 import { flowImageDimensions } from '../export/imageDimensions'
-import { bend, svgVertices, type Vertex } from './svgVertices'
+import { alignVertex, bend, svgVertices, type Vertex } from './svgVertices'
+import { paint, read, SvgPaint, SvgStroke } from './SvgPaint'
+import { brace, filled, replaceShape } from './svgShapes'
+import { pathVertices, usePath, vertexMatrix } from './svgUsePath'
 import './svgSourceEditor.css'
 
 const ns = 'http://www.w3.org/2000/svg'
@@ -25,30 +28,8 @@ function parse(source: string) {
 }
 function serialize(node: Node) { return new XMLSerializer().serializeToString(node) }
 type Move = { node: SVGGraphicsElement; index: number; x: number; y: number; inverse: DOMMatrix; original: string;
-  apply?: (node: Element) => void; point?: Vertex }
+  apply?: (node: Element) => void; point?: Vertex; snap?: { x: number; y: number }[] }
 
-function paint(node: SVGElement, property: string, value: string) {
-  const old = node.style.getPropertyValue(property) || node.getAttribute(property)
-  if (node.style.getPropertyValue(property)) node.style.setProperty(property, value, node.style.getPropertyPriority(property))
-  else node.setAttribute(property, value)
-  // Match the colour of a single-use arrowhead without changing shared marker artwork.
-  const marker = /^url\(#([^)]+)\)$/.exec(node.getAttribute('marker-end') ?? '')
-  if (property === 'stroke' && old && marker) {
-    const doc = node.ownerDocument
-    const tip = doc.getElementById(marker[1])?.querySelector(':scope > path:only-child')
-    const references = Array.from(doc.querySelectorAll('[marker-end]')).filter(el => el.getAttribute('marker-end') === marker[0])
-    if (references.length === 1 && tip?.getAttribute('fill') === old) tip.setAttribute('fill', value)
-  }
-}
-
-function read(node: SVGElement, name: string) {
-  return node.style.getPropertyValue(name) || node.getAttribute(name) || ''
-}
-function swatch(value: string) {
-  if (/^#[\da-f]{6}$/i.test(value)) return value
-  if (/^#[\da-f]{3}$/i.test(value)) return '#' + value.slice(1).split('').map(c => c + c).join('')
-  return '#218a7c'
-}
 function SizeField({ label, value, change }: { label: string; value: number; change(value: string): void }) {
   const [input, set] = useState<string>()
   return <label>{label}<input type="number" step="any" min="0" aria-label={label} value={input ?? value}
@@ -59,14 +40,16 @@ function SizeField({ label, value, change }: { label: string; value: number; cha
     }} onBlur={() => set(undefined)}
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /></label>
 }
-export type SvgAction = { type: 'bind'; id: string; beforeId?: string } | { type: 'behavior' }
+export type SvgAction = { type: 'bind'; id: string; beforeId?: string } | { type: 'behavior' } |
+  { type: 'page'; id: string; pageId: string }
 
-export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef, initialPath }: {
+export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bindings, behavior, separate, actionLabel, filename, onDirty, onSave, flushRef, initialPath, destinations }: {
   source: string; onApply(source: string, action?: SvgAction): Promise<void>; onClose(): void
   scope?: ReactNode; onImage?(): void; bindings?: Map<string, string>; behavior?: boolean; separate?: boolean; actionLabel?: string; filename?: string
   onDirty?(dirty: boolean): void; onSave?(): Promise<unknown>
   flushRef?: Ref<{ flush(): Promise<boolean> }>
   initialPath?: number[]
+  destinations?: { pages: readonly { id: string; title?: string }[]; outlets?: readonly { id: string; pageId?: string }[] }
 }) {
   const [draft, setDraft] = useState(source)
   const [index, select] = useState(() => {
@@ -77,8 +60,10 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     for (const i of initialPath) target = target?.children[i]
     return initial.layers.findIndex(layer => layer === target)
   })
-  const [handles, setHandles] = useState<{ x: number; y: number }[]>([])
+  const [handles, setHandles] = useState<{ x: number; y: number; anchors?: DOMPoint[] }[]>([])
   const [corner, choose] = useState(-1)
+  const [sharedPath, setSharedPath] = useState<number>()
+  const [reset, resetPreview] = useState(0)
   const [busy, wait] = useState(false)
   const [error, report] = useState('')
   const [code, showCode] = useState(false)
@@ -86,17 +71,21 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const [box, setBox] = useState<DOMRect>()
   const preview = useRef<HTMLIFrameElement>(null)
   const file = useRef<HTMLInputElement>(null)
+  const textInput = useRef<HTMLInputElement>(null)
   const move = useRef<Move | undefined>(undefined)
   const rendered = useRef<SVGGraphicsElement[]>([])
   const model = useMemo(() => parse(draft), [draft])
   const ratio = model?.size ? model.size.width / model.size.height : 1
   const layer = model?.layers[index]
-  const vertices = useMemo(() => layer ? svgVertices(layer) : [], [layer])
+  const vertices = useMemo(() => layer ? pathVertices(layer,sharedPath === index) : [], [layer,sharedPath,index])
+  const controlStart = handles.findIndex(h => h.anchors)
   const text = layer && ['text', 'tspan'].includes(layer.localName) && !layer.childElementCount
   const linked = layer?.id && bindings?.get(layer.id)
+  const layerExit = layer?.id && destinations?.outlets?.find(o => o.id === 'svg:' + layer.id)
   const reference = (el: Element) => el.getAttribute('href') ?? el.getAttribute('xlink:href')
   const symbol = layer?.localName === 'use' && reference(layer)?.startsWith('#') ? reference(layer) : undefined
   const instances = symbol && model?.layers.filter(el => el.localName === 'use' && reference(el) === symbol)
+  useLayoutEffect(() => setSharedPath(undefined),[index,symbol])
   const dirty = useRef(onDirty)
   dirty.current = onDirty
   const composing = useRef(false)
@@ -108,13 +97,18 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     if (busy || composing.current || move.current) return false
     if (draft === source) return true
     if (!model) { report('无法解析 SVG，请检查源码。'); return false }
-    return run(() => onApply(draft))
+    return run(() => onApply(measuredDraft()))
   } }))
   function refresh() {
     const node = rendered.current[index]
     setBox(node?.getBoundingClientRect())
-    const matrix = node?.getScreenCTM?.()
-    setHandles(matrix ? svgVertices(node).map(p => new DOMPoint(p.x, p.y).matrixTransform(matrix)) : [])
+    const moving = move.current
+    const matrix = node && (moving?.node === node && moving.point ? moving.inverse.inverse() : vertexMatrix(node))
+    const project = (p: { x: number; y: number }) => new DOMPoint(p.x, p.y).matrixTransform(matrix!)
+    setHandles(matrix ? svgVertices(usePath(node)?.path ?? node).map(p => {
+      const { x, y } = project(p)
+      return { x, y, anchors: p.anchors?.map(project) }
+    }) : [])
   }
   useLayoutEffect(() => {
     if (!frame) return
@@ -130,18 +124,37 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     root.style.setProperty('width','100%','important')
     root.style.setProperty('height','100%','important')
     rendered.current = visibleLayers(root)
-  }, [model, frame])
+  }, [model, frame, reset])
   useLayoutEffect(() => {
     refresh()
     const observer = new ResizeObserver(refresh)
     if (preview.current) observer.observe(preview.current)
     return () => observer.disconnect()
-  }, [index, model, frame])
+  }, [index, model, frame, reset])
 
-  function update(i: number, action: (node: SVGGraphicsElement) => void) {
+  // Raster image consumers cannot inspect SVG nodes. Measure the chosen
+  // layer in the original viewport and refresh it after every graphic edit.
+  function measure(i: number, node: Element) {
+    const drawing = rendered.current[i]
+    const root = frame?.body.firstElementChild?.getBoundingClientRect()
+    if (!drawing || !root?.width || !root.height) throw new Error('请等待图形加载后再设置跳转。')
+    const rect = drawing.getBoundingClientRect()
+    const values = [root.width / root.height, (rect.x - root.x) / root.width, (rect.y - root.y) / root.height,
+      Math.max(1, rect.width) / root.width, Math.max(1, rect.height) / root.height]
+    node.setAttribute('data-glx-hit', values.map(value => +value.toFixed(6)).join(' '))
+  }
+  function measuredDraft() {
+    if (draft === source || !model || !draft.includes('data-glx-hit')) return draft
+    const doc = model.doc.cloneNode(true) as Document
+    visibleLayers(doc.documentElement).forEach((el, i) => { if (el.hasAttribute('data-glx-hit')) measure(i, el) })
+    return serialize(doc)
+  }
+  function update(i: number, action: (node: SVGGraphicsElement) => void, publishing = false) {
     if (!model) return draft
     const doc = model.doc.cloneNode(true) as Document
-    const layer = visibleLayers(doc.documentElement)[i]
+    const nodes = visibleLayers(doc.documentElement)
+    if (publishing && draft !== source) nodes.forEach((el, j) => { if (el.hasAttribute('data-glx-hit')) measure(j, el) })
+    const layer = nodes[i]
     action(layer)
     return serialize(doc)
   }
@@ -176,7 +189,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     const point = vertices[Number((e.target as HTMLElement).dataset.vertex)]
     if (point && nodes[index]) {
       const node = nodes[index]
-      const inverse = node.getScreenCTM()?.inverse()
+      const inverse = vertexMatrix(node)?.inverse()
       if (!inverse || !Number.isFinite(inverse.a)) return
       choose(vertices.indexOf(point))
       move.current = { index, node, inverse, x:e.clientX, y:e.clientY, point, original:'' }
@@ -203,8 +216,22 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     if (!m) return
     const dx = e.clientX - m.x, dy = e.clientY - m.y
     if (!m.apply && Math.hypot(dx,dy) < 2) return
-    const p = new DOMPoint(dx,dy,0,0).matrixTransform(m.inverse)
+    let p = new DOMPoint(dx,dy,0,0).matrixTransform(m.inverse)
     const { point } = m
+    if (point && e.shiftKey) {
+      m.snap ??= rendered.current.flatMap<{ x: number; y: number }>(node => {
+        const matrix = node.getScreenCTM()
+        if (!matrix) return []
+        const points = node === m.node ? vertices : svgVertices(node)
+        if (points.length) return points.filter(v => !v.anchors && v !== point)
+          .map(v => new DOMPoint(v.x, v.y).matrixTransform(matrix))
+        const { left, right, top, bottom } = node.getBoundingClientRect()
+        return [{ x:left, y:top }, { x:right, y:bottom }, { x:(left+right)/2, y:(top+bottom)/2 }]
+      })
+      const start = new DOMPoint(point.x, point.y).matrixTransform(m.inverse.inverse())
+      const aligned = alignVertex({ x:start.x+dx, y:start.y+dy }, m.snap, 8)
+      p = new DOMPoint(aligned.x-start.x, aligned.y-start.y, 0, 0).matrixTransform(m.inverse)
+    }
     m.apply = point ? target => point.apply(target, +(point.x + p.x).toFixed(4), +(point.y + p.y).toFixed(4))
       : target => target.setAttribute('transform', `translate(${+p.x.toFixed(4)} ${+p.y.toFixed(4)}) ${m.original}`.trim())
     m.apply(m.node)
@@ -215,15 +242,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     move.current = undefined
     if (!m?.apply) return
     if (!cancel) edit(m.index, m.apply)
-    else if (model) {
-      const previous = model.layers[m.index]
-      for (const key of ['transform', 'd', 'points', 'x1', 'x2', 'y1', 'y2']) {
-        const value = previous.getAttribute(key)
-        if (value === null) m.node.removeAttribute(key)
-        else m.node.setAttribute(key, value)
-      }
-      refresh()
-    }
+    else resetPreview(value => value + 1)
   }
   async function run(action: () => Promise<unknown>) {
     try { wait(true); report(''); await action(); return true }
@@ -239,9 +258,34 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   }
   async function bindLayer() {
     if (!layer?.textContent?.trim()) throw new Error('请先输入要联动的文字。')
+    const { selectionStart: start, selectionEnd: end } = textInput.current!
+    if (!linked && start != null && end != null && start < end && (start || end < layer.textContent.length)) {
+      const id = 'reading-' + crypto.randomUUID()
+      const next = update(index, node => {
+        const text = node.textContent!
+        const spans = [text.slice(0, start), text.slice(start, end), text.slice(end)].flatMap((part, i) => {
+          if (!part) return []
+          const span = node.ownerDocument.createElementNS(ns, 'tspan')
+          if (i === 1) span.id = id
+          span.textContent = part
+          return [span]
+        })
+        node.replaceChildren(...spans)
+      }, true)
+      return onApply(next, { type: 'bind', id, beforeId: measuredDraft() })
+    }
     const id = layer.id || 'reading-' + crypto.randomUUID()
-    const next = layer.id ? draft : update(index, node => node.setAttribute('id', id))
-    await onApply(next, { type: 'bind', id, ...(!layer.id && { beforeId: draft }) })
+    const saved = measuredDraft()
+    const next = layer.id ? saved : update(index, node => node.setAttribute('id', id), true)
+    await onApply(next, { type: 'bind', id, ...(!layer.id && { beforeId: saved }) })
+  }
+  async function jump(pageId: string) {
+    if (!layer || !model) return
+    if (layer.id && model.layers.some(el => el !== layer && el.id === layer.id))
+      throw new Error('图层标识重复，请先在 SVG 源码中为所选图层指定独立标识。')
+    const id = layer.id || 'layer-' + crypto.randomUUID()
+    const next = pageId ? update(index, node => { node.id = id; measure(index, node) }, true) : measuredDraft()
+    return onApply(next, { type: 'page', id: 'svg:' + id, pageId })
   }
   function number(label: string, property: string, fallback: number) {
     const value = parseFloat(read(layer!, property))
@@ -271,7 +315,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
       }} />
       <button type="button" disabled={busy} onClick={() => file.current?.click()}>载入 SVG</button>
       <button type="button" className="primary-button" disabled={busy || !model || source === draft}
-        onClick={() => void run(() => onApply(draft))}>{actionLabel ?? '应用到当前图片'}</button></div>
+        onClick={() => void run(() => onApply(measuredDraft()))}>{actionLabel ?? '应用到当前图片'}</button></div>
     <div className="svg-source-main">
       <div className="svg-source-mat">
       <div className="svg-source-stage" style={{aspectRatio:ratio, width:`min(100%, ${ratio * 100}cqh)`}} onPointerDown={start} onPointerMove={drag}
@@ -279,8 +323,12 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
         <iframe ref={preview} title="SVG 图形预览" sandbox="allow-same-origin" srcDoc={frameMarkup}
           onLoad={e => ready(e.currentTarget.contentDocument ?? undefined)} />
         {box && <div className="svg-source-box" style={{left:box.x,top:box.y,width:box.width,height:box.height}} />}
-        {!code && handles.map((p, i) => <button type="button" key={i} data-vertex={i} disabled={busy}
-          aria-label={'图形节点 ' + (i+1)} title="拖动节点，或用方向键微调" aria-pressed={corner === i}
+        {!code && controlStart >= 0 && <svg className="svg-control-lines" aria-hidden="true">
+          {handles.map((p, i) => p.anchors?.map((a, j) => <line key={i+'-'+j} x1={a.x} y1={a.y} x2={p.x} y2={p.y} />))}
+        </svg>}
+        {!code && handles.map((p, i) => <button type="button" key={i} data-vertex={i} data-control={p.anchors && true} disabled={busy}
+          aria-label={p.anchors ? '曲线控制点 ' + (i+1-controlStart) : '图形节点 ' + (i+1)}
+          title={p.anchors ? '拖动控制点调整曲率' : '拖动节点，或用方向键微调'} aria-pressed={corner === i}
           onFocus={() => choose(i)} style={{ left:p.x, top:p.y }}
           onKeyDown={event => {
             const amount = event.shiftKey ? 10 : 1
@@ -298,7 +346,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
         {code ? <textarea aria-label="SVG 源码" disabled={busy} value={draft} spellCheck={false}
           onChange={e => { setDraft(e.target.value); select(-1); report('') }} /> : <>
           <div className="svg-source-list">{model?.layers.map((node,i) => {
-            const label = node.id || node.getAttribute('href') || node.getAttribute('xlink:href') || node.querySelector(':scope > title')?.textContent || node.textContent?.trim()
+            const label = node.getAttribute('aria-label') || node.id || node.getAttribute('href') || node.getAttribute('xlink:href') || node.querySelector(':scope > title')?.textContent || node.textContent?.trim()
             let depth = 0
             for (let p = node.parentElement; p && p !== model.root; p = p.parentElement) depth++
             return <button type="button" style={{paddingLeft:10+depth*14}} key={i} aria-pressed={index===i}
@@ -307,30 +355,48 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
           })}</div>
           {layer && <fieldset disabled={busy} className="svg-source-fields">
             <strong>{kinds[layer.localName]}属性</strong>
-            {instances && <small>引用 {symbol}，共 {instances.length} 处。当前修改只作用于此实例。
+            {destinations && <label title="应用当前修改并为此放置的所选图层设置跳转">图层跳转
+              <select aria-label="图层跳转" style={{ minWidth: 0 }} value={layerExit && layerExit.pageId || ''}
+                onChange={e => { const page = e.target.value; void run(() => jump(page)) }}>
+                <option value="">不跳转</option>
+                {destinations.pages.map((p, i) => <option key={p.id} value={p.id}>{i + 1} · {p.title || p.id}</option>)}
+              </select></label>}
+            {['rect','ellipse','circle','polygon'].includes(layer.localName) &&
+              <label>形状<select aria-label="形状类型" value="" onChange={e => {
+                const bounds = rendered.current[index]?.getBBox()
+                if (!bounds) return
+                choose(-1)
+                edit(index,node => replaceShape(node,bounds,e.target.value as typeof filled[number]))
+              }}>
+                <option disabled value="">更改形状</option>
+                {filled.map(kind => <option key={kind}>{kind}</option>)}
+              </select></label>}
+            {layer.localName === 'path' && layer.hasAttribute('data-brace-curve') && <label>括号曲率
+              <input type="range" min="0" max="100" aria-label="括号曲率" value={layer.getAttribute('data-brace-curve')!}
+                onChange={e => edit(index,node => {
+                  const size = node.ownerSVGElement?.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
+                  if (size?.length !== 4) return
+                  node.setAttribute('data-brace-curve',e.target.value)
+                  node.setAttribute('d',brace(size[2],size[3],+e.target.value))
+                })} /></label>}
+            {instances && !!vertices.length && <label>路径范围<select aria-label="路径修改范围" value={sharedPath===index?'all':'one'}
+              onChange={e => setSharedPath(e.target.value==='all'?index:undefined)}>
+              <option value="one">仅此实例</option>
+              <option value="all">共用路径</option>
+            </select></label>}
+            {instances && <small>引用 {symbol}，共 {instances.length} 处。{sharedPath===index?'拖动节点会修改共用路径。':'当前修改只作用于此实例。'}
               {instances.map((item, i) => <button key={i} type="button" onClick={() => select(model!.layers.indexOf(item))}>
                 {item.id || '实例 ' + (i + 1)}</button>)}</small>}
             {text && <>
-              <label>文字<input readOnly={!!linked} aria-label="图层文字" value={layer.textContent ?? ''}
+              <label>文字<input ref={textInput} readOnly={!!linked} aria-label="图层文字" value={layer.textContent ?? ''}
                 onChange={e => edit(index,node => { node.textContent = e.target.value })} /></label>
-              {bindings && <button type="button" onClick={() => void run(bindLayer)}>
+              {bindings && <button type="button" title="在图层文字中选中一段可只联动该片段" onClick={() => void run(bindLayer)}>
                 {separate ? '建立副本并联动原格' : linked ? '查看原格 · ' + linked : draft === source ? '联动原格' : '应用并联动原格'}</button>}
               {number('字号', 'font-size', 16)}
             </>}
             {layer.localName !== 'image' && <>
-              {(['fill','stroke'] as const).map(property => {
-                if (property === 'fill' && layer.localName === 'line') return null
-                const actual = read(layer, property) || (property === 'stroke' ? 'none' : '#000000')
-                const label = property === 'fill' ? '填充' : '描边'
-                return <div key={property} className="svg-paint">
-                  <label>{label}<span className="svg-swatch" data-none={actual === 'none'} title={actual}>
-                    <input type="color" aria-label={label} value={swatch(actual)}
-                      onChange={e => edit(index, node => paint(node, property, e.target.value))} />
-                  </span></label>
-                  <button type="button" title={'移除' + label} aria-pressed={actual === 'none'}
-                    onClick={() => edit(index, node => paint(node, property, actual === 'none' ? '#218a7c' : 'none'))}>无{label}</button>
-                </div>
-              })}
+              <SvgPaint layer={layer} edit={action => edit(index,action)} />
+              <SvgStroke layer={layer} edit={action => edit(index,action)} />
               {number('线宽', 'stroke-width', 1)}
             </>}
             {layer.localName === 'rect' && number('圆角', 'rx', 0)}
@@ -347,11 +413,11 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
       </div>
     </div>
     <div className="svg-source-bar"><span role={error ? 'alert' : 'status'}>{error || (!model ? '无法解析 SVG，请检查源码。' :
-      code ? '预览不执行脚本，不加载外部文件。' : vertices.length ? '拖动节点调整形状，方向键微调，按 Shift 加速。' :
+      code ? '预览不执行脚本，不加载外部文件。' : vertices.length ? '自由拖动节点，按住 Shift 拖动可对齐，方向键微调。' :
         '拖动图层可移动位置，按 Alt 选择组内图形。')}</span>
       {onImage && <button type="button" disabled={busy} onClick={onImage}>裁剪与换图</button>}
-      {behavior && <button type="button" disabled={busy || !model} onClick={() => void run(() => onApply(draft, { type:'behavior' }))}>
-        {draft === source ? '设置互动' : '应用并设置互动'}</button>}
+      {behavior && <button type="button" disabled={busy || !model} onClick={() => void run(() => onApply(measuredDraft(), { type:'behavior' }))}>
+        {draft === source ? '整图互动' : '应用并设置整图互动'}</button>}
       <button type="button" disabled={busy || draft === source} onClick={() => { setDraft(source); select(0); report('') }}>还原本次修改</button></div>
   </section>
 }

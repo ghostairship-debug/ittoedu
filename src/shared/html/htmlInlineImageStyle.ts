@@ -27,6 +27,9 @@ export function layoutHtmlParagraphImage(image: HTMLElement, dom: ReturnType<typ
   const win = paragraph.ownerDocument.defaultView!
   const relative = win.getComputedStyle(paragraph).position === 'static'
   let wide = false
+  let fallback = ''
+  const layoutKey = () => [paragraph.clientWidth, image.offsetWidth, image.offsetHeight,
+    win.getComputedStyle(paragraph).font, paragraph.textContent].join('|')
   const position = (on: boolean) => {
     wide = on
     const style = (node: HTMLElement, values: Partial<Pick<CSSStyleDeclaration, 'position' | 'minHeight' | 'left' | 'top'>>) => {
@@ -50,6 +53,10 @@ export function layoutHtmlParagraphImage(image: HTMLElement, dom: ReturnType<typ
   const observe = () => dom.observeFlowBilateralLayout(paragraph, {
     beforeMeasure() {
       if (image.parentElement !== paragraph) { paragraph[key]?.destroy(); return }
+      // Keep the in-flow fallback on the observer tick caused by our own
+      // style changes. Retry only when the available space or content changes.
+      if (fallback && fallback === layoutKey()) return
+      fallback = ''
       // Article cards can be narrower than the whole reading area. Leave at
       // least eight full-width glyphs and the solver's gutter in each lane.
       const minimum = figure ? Math.min(lane, 8 * parseFloat(win.getComputedStyle(paragraph).fontSize) + 20) : lane
@@ -60,7 +67,7 @@ export function layoutHtmlParagraphImage(image: HTMLElement, dom: ReturnType<typ
       ? [...paragraph.querySelectorAll<HTMLElement>(':scope > :is(p,h1,h2,h3,h4,h5,h6,blockquote)')]
       : [paragraph],
     apply,
-    error() { position(false) },
+    error() { position(false); apply([]); fallback = layoutKey() },
   })
   let layout = observe()
   paragraph[key] = {

@@ -43,6 +43,55 @@ async function draft(source: string, resources: DocumentResources = { assets: {}
   return { session, context, service, current, edit }
 }
 
+it('saves a single keyed copy of a shared caption, follows a reorder, and retires the reader on restore', async () => {
+  const source = '<html><body><main></main><script>const rows=[{id:"a"},{id:"b"}];' +
+    'function draw(){ document.querySelector("main").innerHTML = rows.map(row => `<article data-key="${row.id}"><b>Click</b></article>`).join("") }draw()</script></body></html>'
+  const authoring = { authorKey: 'card', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'article', index: 1 }, { tag: 'b', index: 0 }], textIndex: 0, baseline: 'Click' } } }
+  const target = (text: string) => ({ ...paragraph, scriptCreated: true, authoring, rawText: text, live: {
+    selector: 'article[data-key="b"] > b', tag: 'b', text, index: 0, display: 'inline',
+    movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } })
+  const { edit, current } = await draft(source)
+  expect(await edit(target('Click'), { kind: 'text', value: 'Edited' })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('<b>Click</b>')
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    const main = window.document.querySelector('main')!
+    expect(main.textContent).toBe('ClickEdited')
+    window.eval('rows.reverse();draw()')
+    await Promise.resolve()
+    expect(main.textContent).toBe('EditedClick')
+  } finally { window.close() }
+  const reopened = await draft(current())
+  expect(await reopened.edit(target('Edited'), { kind: 'text', value: 'Click' }))
+    .toMatchObject({ status: 'applied', patch: { live: { restore: true } } })
+  expect(reopened.current()).toBe(source)
+})
+
+it('edits a rendered literal, moves and rotates the same box without adding author records or freezing computed text', async () => {
+  const source = '<html><head></head><body><main></main><script>const root=document.querySelector("main");' +
+    'root.innerHTML=`<p class="tip">原文</p><p class="value">${Date.now()}</p>`</script></body></html>'
+  const { session, current, edit } = await draft(source)
+  const live = { tag: 'p', selector: '.tip', text: '原文', index: 0, movable: true, rotatable: true, display: 'block',
+    translate: 'none', rotate: 'none', scale: 'none' }
+  const authoring = { authorKey: 'tip', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'main', index: 0 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' } } }
+  const matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
+  const target = { ...paragraph, scriptCreated: true, live, liveBox: live, authoring, geometry: {
+    frame: { width: 80, height: 30, transform: matrix }, parentToInstance: matrix, author: {}, boxInsets: { width: 0, height: 0 } } }
+  expect(await edit(target, { kind: 'geometry', geometry: { translateX: 19, translateY: -7 } })).toMatchObject({ status: 'applied' })
+  expect(await edit(target, { kind: 'geometry', geometry: { translateX: 1 } })).toMatchObject({ status: 'applied' })
+  expect(await edit(target, { kind: 'geometry', geometry: { rotation: 35 } })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('.tip{translate:20px -7px !important;rotate:35deg !important}')
+  expect(await edit(target, { kind: 'text', value: '局部' })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('<p class="tip">局部</p>')
+  const changing = { ...target, rawText: '102', live: { ...live, selector: '.value', text: '102' } }
+  expect(await edit(changing, { kind: 'text', value: '103' })).toMatchObject({ status: 'rejected' })
+  expect(current()).toContain('${Date.now()}')
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
+  expect(session.read().undoDepth).toBe(4)
+})
+
 it('edits text, styles, geometry and images in one untitled HTML session and undoes each change', async () => {
   const source = '<html><body><p>原文</p><img src="old.svg"></body></html>'
   const { session, current, edit } = await draft(source)
@@ -162,19 +211,18 @@ it('keeps one block transform across drags on different lines and still edits th
   expect(current()).toContain('起点<br>终点站</p>')
 })
 
-it('moves both edges of a fixed percentage box without changing its pixel offsets or native translation', async () => {
+it('keeps the pins of a fixed percentage box and composes repeated local translations without nesting', async () => {
   const { current, edit } = await draft('<p style="position:fixed;inset:10px 25% auto 20%;translate:-50% 0px">原文</p>')
   const binding = { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' }
   const target: Parameters<typeof edit>[0] = { ...paragraph, authoring: { authorKey: 'title', record: { kind: 'text', binding, overrides: {} } },
     geometry: { frame: { width: 550, height: 30, transform: [1, 0, 0, 1, 0, 0] }, parentToInstance: [1, 0, 0, 1, 0, 0],
       boxInsets: { width: 0, height: 0 }, author: {}, basis: { width: 1000 } } }
-  for (const [left, right] of [['22%', '23%'], ['24%', '21%']]) {
+  for (const distance of [20, 40]) {
     expect(await edit(target, { kind: 'geometry', geometry: { translateX: 20 } })).toMatchObject({ status: 'applied' })
     const css = new JSDOM(current()).window.document.querySelector('p')!.style
     expect(css.position).toBe('fixed')
-    expect(css.left).toBe(left)
-    expect(css.right).toBe(right)
-    expect(css.translate).toBe('-50% 0px')
+    expect(css.inset).toBe('10px 25% auto 20%')
+    expect(css.translate).toBe(`calc(-50% + ${distance}px) 0px`)
     expect(readHtmlAuthoringRecords(current())).toEqual({})
   }
 })

@@ -1,4 +1,5 @@
 import { isNativeProjectFilename } from '../shared/nativeProjectFile'
+import { rememberSavedProject } from './projectPersistence'
 import { originalImageExtensions } from '../shared/document/fileResourceMime'
 import { saveDocumentWithDialog } from './workbench/documentSaveDialog'
 import { saveIndependentCourseCopy, previewOfficeCopy } from './workbench/independentCourseCopy'
@@ -223,6 +224,7 @@ function registerSafeHandler<T>(
 }
 
 let stopWorkspaceFileEvents: (() => void) | undefined
+let stopRecentSaves: (() => void) | undefined
 let stopExecutionTimelineClients: (() => void) | undefined
 let documentSaveEvents: ReturnType<typeof installDocumentSaveEvents> | undefined
 let elementCardCleanup: (() => void) | undefined
@@ -394,6 +396,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     message: 'Pixabay 设置未能保存，原配置已保留。', suggestion: '请检查系统安全存储。',
   }, async (_event, args) => operatePixabaySettings(requireSingleArgument(args)))
   const documents = documentHost()
+  stopRecentSaves?.()
+  stopRecentSaves = documents.subscribeSaves(rememberSavedProject)
   registerSafeHandler(IPC_CHANNELS.pptxImportBuild, context, {
     code: 'PPTX_IMPORT_FAILED', title: 'PPTX 导入未完成', message: '源文件和当前工程已保留。', suggestion: '请查看具体原因后重试。',
   }, async (event, args) => {
@@ -999,6 +1003,7 @@ export function registerIpcHandlers(context: IpcContext): void {
 }
 
 export function unregisterIpcHandlers(): void {
+  stopRecentSaves?.(); stopRecentSaves = undefined
   stopExecutionTimelineClients?.(); stopExecutionTimelineClients = undefined
   workspaceFileEventGeneration++
   for (const controller of pptxImportJobs.values()) controller.abort(new Error('PPTX 导入服务已关闭'))

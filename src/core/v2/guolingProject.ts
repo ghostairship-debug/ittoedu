@@ -27,10 +27,10 @@ export const thumbnail = z.discriminatedUnion('kind', [
 ])
 // The original owns its gesture and timing. Only its named exits vary by placement.
 const destination = object({
-  pageId: id.optional(), cameraId: id.optional(), back: z.boolean().optional(), disabled: z.boolean().optional(),
+  pageId: id.optional(), cameraId: id.optional(), stateId: id.optional(), back: z.boolean().optional(), disabled: z.boolean().optional(),
 })
 const hasDestination = (target: z.output<typeof destination>) =>
-  target.back ? !target.pageId && !target.cameraId : !!target.pageId
+  target.back ? !target.pageId && !target.cameraId && !target.stateId : !!target.pageId && !(target.cameraId && target.stateId)
 export const outletTarget = destination.refine(hasDestination, '请选择固定页面或返回来处，镜头须指定所属页面')
 const outlets = z.array(outletTarget.safeExtend({ id })).optional()
 // A direct interaction belongs to the whole placement. Omitting trigger keeps
@@ -40,12 +40,15 @@ const placementClick = destination.extend({
   dropBlockId: id.optional(),
   emphasis: object({ seconds: z.number().nonnegative() }).optional(),
 }).refine(click => (click.trigger === 'drop') === !!click.dropBlockId, '只有拖入动作需要指定落点')
-  .refine(click => hasDestination(click) || !!click.emphasis && !click.pageId && !click.cameraId,
+  .refine(click => hasDestination(click) || !!click.emphasis && !click.pageId && !click.cameraId && !click.stateId,
     '请选择固定页面、返回来处或强调效果，镜头须指定所属页面')
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
   path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets, background: pageBackground.optional(),
-  transition: object({ seconds: z.number().nonnegative(), effect: z.enum(['fade', 'slide']) }).optional(),
+  transition: object({ seconds: z.number().nonnegative(), effect: z.enum(['fade', 'slide']),
+    from: z.enum(['left', 'right', 'top', 'bottom']).optional(),
+    easing: z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']).optional() }).optional(),
+  requires: object({ states: z.array(id).min(1), match: z.enum(['all','any']), message: z.string().trim().min(1) }).optional(),
   flowPosition: object({ x: z.number(), y: z.number() }).optional(), thumbnail: thumbnail.optional(),
 })
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
@@ -54,6 +57,7 @@ export const mediaClip = object({ start: z.number().nonnegative(), end: size.opt
 export const isMediaPath = (path: string) => /^(audio|video)\//.test(fileResourceMime(path))
 const mediaSettings = object({
   autoplay: z.boolean(), loop: z.boolean(), muted: z.boolean(), controls: z.boolean(),
+  togglePlayback: z.boolean(), track: z.enum(['normal', 'voice', 'background']),
   volume: z.number().min(0).max(1), playbackRate: z.number().min(.25).max(4), fit: z.enum(['cover', 'contain', 'fill']),
 }).partial()
 const sheetRange = z.string().trim().toUpperCase().refine(value => {
@@ -68,12 +72,19 @@ const officeView = z.discriminatedUnion('format', [
   object({ format: z.literal('pptx'), slidePart: id }),
 ])
 export const block = object({
+  zoomBand: object({ side:z.enum(['near','far']), at:size }).optional(),
   id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(), anchorId: id.optional(),
+  // A local step copy can be restored to this placement without guessing
+  // from file names, titles, or the order of the layers.
+  stepSourceId: id.optional(),
   // A root group and its descending membership path. Coordinates remain in page space.
   subgroups: z.array(id).optional(),
   name: id.optional(), locked: z.boolean().optional(), hidden: z.boolean().optional(),
   initiallyHidden: z.boolean().optional(), rotation: z.number().optional(), opacity: z.number().min(0).max(1).optional(),
   fit: z.enum(['scale', 'reflow']).optional(), sourceWidth: size.optional(), sourceHeight: size.optional(),
+  // A local HTML view is independent of the page camera. x/y describe
+  // the fraction of the available pan distance, not placement offsets.
+  webView: object({ zoom: z.number().min(1), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional(),
   global: object({ layer: z.enum(['front', 'back']), mode: z.enum(['all', 'only', 'except']), pageIds: z.array(id).optional() }).optional(),
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
   image: glxImageDisplaySchema.optional(), officeView: officeView.optional(),
@@ -82,16 +93,19 @@ export const block = object({
 })
 const adjusted = block.shape.frame.omit({ z: true }).partial()
 export const blockPatch = object({
+  zoomBand: block.shape.zoomBand.nullable(),
   name: id.nullable(), groupId: id.nullable(), anchorId: id.nullable(), pageId: id,
   subgroups: z.array(id).nullable(),
   locked: z.boolean().nullable(), hidden: z.boolean().nullable(), initiallyHidden: z.boolean().nullable(),
   rotation: z.number().nullable(), opacity: block.shape.opacity.nullable(), fit: block.shape.fit.nullable(),
   sourceWidth: size.nullable(), sourceHeight: size.nullable(), global: block.shape.global.nullable(), onClick: placementClick.nullable(),
+  webView: block.shape.webView.nullable(),
   officeView: officeView.nullable(),
   path: sourcePath.describe('Replace a media source with media, or an SVG with another SVG.'),
   captions: block.shape.captions.nullable(), media: mediaSettings.nullable(),
 }).partial()
 const cameraFields = object({
+  follow: object({ selector:id, factor:size, rect:object({ x:z.number(), y:z.number(), w:size, h:size }) }).optional(),
   id, pageId: id, name: id, blockId: id.optional(),
   initial: z.boolean().optional(), seconds: z.number().nonnegative().optional(), easing: id.optional(), rotation: z.number().optional(),
   viewport: object({ x: z.number(), y: z.number(), w: size, h: size }).optional(),
@@ -107,6 +121,7 @@ export const route = object({
 })
 export const state = object({
   id, pageId: id, name: id, initial: z.boolean().optional(), visibleBlockIds: z.array(id).optional(),
+  background: pageBackground.optional(),
 })
 const endpoint = object({ path: sourcePath, field: id })
 const offset = object({ row: z.int().nonnegative(), column: z.int().nonnegative() })
@@ -128,9 +143,15 @@ const chapter: z.ZodType<Chapter> = object({
   chapter: id.optional(), pageIds: z.array(id), children: z.array(z.lazy(() => chapter)).optional(),
 })
 export const deckSchema = object({
+  teacher: object({ buttons:z.array(z.enum(['previous','next','home','jump','back','replay','skip'])),
+    pages:z.array(id).optional(), corner:z.enum(['left','right','top']), theme:z.enum(['light','dark','blue']),
+    collapsed:z.boolean() }).optional(),
+  mix: object({ volume: z.number().min(0).max(1), muted: z.boolean(), duck: z.number().min(0).max(1) }).partial().optional(),
   pages: z.array(page).min(1), toc: z.array(chapter), navigation: z.enum(['linear', 'authored']).optional(),
   showToc: z.boolean().optional(), showControls: z.boolean().optional(), entryPageId: id.optional(),
   background: pageBackground.optional(),
+  sections: z.array(object({ depth: z.int().positive(), pageIds: z.array(id).min(1), background: pageBackground })).optional(),
+  palette: object({ color: z.array(id), font: z.array(id) }).optional(),
 })
 // A copied page keeps its authored HTML (including shared blocks) verbatim.
 // Remember its local control IDs in the saved relation, outside the edit API.
@@ -139,6 +160,9 @@ export const canvasSchema = object({
   blocks: z.array(block.extend({ adjusted: adjusted.optional() })),
   cameras: z.array(camera.safeExtend(copyOrigin)), states: z.array(state.extend(copyOrigin)),
   routes: z.array(route).optional(),
+  // Author-only provenance for pixel edits. Placement and delivery still
+  // resolve the current image by its ordinary path.
+  bitmapOriginals: z.record(sourcePath, sourcePath).optional(),
 })
 const cell = z.string().trim().toUpperCase().refine(address => !!position(address), 'invalid-cell')
 export function directCell(field: string) {
@@ -181,8 +205,33 @@ type DocumentName = keyof typeof projectDocumentSchemas
 type Page = z.output<typeof page>
 type Block = ProjectData['canvas']['blocks'][number]
 
-export function backgroundForPage({ deck }: Pick<ProjectData, 'deck'>, page: Page) {
-  return { color: page.background?.color ?? deck.background?.color, image: page.background?.image ?? deck.background?.image }
+export function pageChapters(page: Page) {
+  return page.chapterPath ?? (page.chapter ? [page.chapter] : [])
+}
+
+export type BackgroundScope = 'deck' | 'page' | { depth: number } | { stateId: string }
+type Background = z.output<typeof pageBackground>
+
+// Distinct chapter runs can have identical names, even under the same parent.
+// Each property inherits independently within the current run.
+export function backgroundLayers({ deck }: Pick<ProjectData, 'deck'>, page: Page, state?: ProjectData['canvas']['states'][number]) {
+  const layers: { label: string; scope: BackgroundScope; background?: Background }[] = [
+    { label: '全作', scope: 'deck', background: deck.background },
+  ]
+  const names = pageChapters(page)
+  names.forEach((name, i) => {
+    const depth = i + 1
+    const section = deck.sections?.find(s => s.depth === depth && s.pageIds.includes(page.id))
+    layers.push({ label: '章节 · ' + name, scope: { depth }, background: section?.background })
+  })
+  layers.push({ label: '本页', scope: 'page', background: page.background })
+  if (state?.pageId === page.id) layers.push({ label: '步骤 · ' + state.name, scope: { stateId: state.id }, background: state.background })
+  return layers
+}
+
+export function backgroundForPage(project: Pick<ProjectData, 'deck'>, page: Page, state?: ProjectData['canvas']['states'][number]) {
+  const layers = backgroundLayers(project, page, state).reverse()
+  return { color: layers.find(l => l.background?.color)?.background?.color, image: layers.find(l => l.background?.image)?.background?.image }
 }
 
 export function blockOnPage(block: Block, pageId: string) {
@@ -302,24 +351,37 @@ function unique<T extends { id: string }>(values: T[]) {
   }
 }
 
+// A state excluded from a partial export or deleted by the author cannot
+// be visited. Retain only the conditions that exist in the current scope.
+export function retainPageRequirements(pages: Page[], states: ProjectData['canvas']['states']) {
+  const available = new Set(states.map(s => s.id))
+  for (const page of pages) if (page.requires) {
+    page.requires.states = page.requires.states.filter(id => available.has(id))
+    if (!page.requires.states.length) delete page.requires
+  }
+}
+
 /** Validate cross-file invariants on a detached metadata graph. Binary values are read-only here. */
 export function parseProject(input: unknown): ProjectData {
   const data = projectSchema.parse(input)
   const { manifest, deck, canvas, bindings } = data
   const getPage = unique(deck.pages)
   const getBlock = unique(canvas.blocks)
+  const stepSources = canvas.blocks.some(b => b.stepSourceId) && new Map(canvas.blocks.map(b => [b.id, b]))
   const getCamera = unique(canvas.cameras)
   unique(canvas.routes ?? [])
-  unique(canvas.states)
+  const getState = unique(canvas.states)
   unique(bindings.links)
   unique(bindings.trials ?? [])
   const file = sourceIndex(Object.keys(data.files))
   const source = manifest.media ? sourceIndex([...Object.keys(data.files), ...manifest.media]) : file
   manifest.entry = file(manifest.entry)
   if (deck.background?.image) deck.background.image = file(deck.background.image)
-  const checkTarget = (target: { pageId?: string; cameraId?: string }) => {
+  for (const { background } of deck.sections ?? []) if (background.image) background.image = file(background.image)
+  const checkTarget = (target: { pageId?: string; cameraId?: string; stateId?: string }) => {
     if (target.pageId) getPage(target.pageId)
     if (target.cameraId && getCamera(target.cameraId).pageId !== target.pageId) throw new Error('wrong-outlet-camera-page')
+    if (target.stateId && getState(target.stateId).pageId !== target.pageId) throw new Error('目标状态不属于所选页面')
   }
   const checkOutlets = (items: Page['outlets']) => {
     if (!items) return
@@ -330,6 +392,8 @@ export function parseProject(input: unknown): ProjectData {
   for (const p of deck.pages) {
     p.path = file(p.path)
     if (p.nextPageId) getPage(p.nextPageId)
+    for (const key of p.requires?.states ?? [])
+      if (getState(key).pageId === p.id) throw new Error('进入本页的条件需来自其他页面。')
     if (p.background?.image) p.background.image = file(p.background.image)
     checkOutlets(p.outlets)
     owners.set(p.path, true)
@@ -343,6 +407,10 @@ export function parseProject(input: unknown): ProjectData {
   }
   for (const b of canvas.blocks) {
     getPage(b.pageId)
+    if (b.stepSourceId) {
+      const owner = stepSources && stepSources.get(b.stepSourceId)
+      if (!owner || owner === b || b.global || owner.global || owner.pageId !== b.pageId) delete b.stepSourceId
+    }
     if (b.global?.pageIds) {
       b.global.pageIds = [...new Set(b.global.pageIds)]
       b.global.pageIds.forEach(getPage)
@@ -396,6 +464,7 @@ export function parseProject(input: unknown): ProjectData {
   }
   const initial = new Set<string>()
   for (const s of canvas.states) {
+    if (s.background?.image) s.background.image = file(s.background.image)
     getPage(s.pageId)
     if (s.initial && initial.has(s.pageId)) throw new Error('multiple-initial-states')
     if (s.initial) initial.add(s.pageId)

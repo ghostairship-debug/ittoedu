@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent } from 'react'
 import { RotateCw } from 'lucide-react'
+import { previewGlxGeometry } from './glxGeometryPreview'
 import type { HtmlSourceStructure } from '../../shared/html/htmlSourceStructure'
 import type { FreeResizeHandle } from '../../shared/html/authorTransform'
 import type { EditorHit } from './glxSourceEditing'
@@ -7,6 +8,7 @@ import { resizeHit, type InlineResize } from './glxResizeHit'
 import './GlxResizeHandle.css'
 
 interface Props {
+  frame?: HTMLIFrameElement
   hit: EditorHit
   source: string
   tree: HtmlSourceStructure
@@ -19,11 +21,11 @@ type Handle = FreeResizeHandle | 'rotate'
 const handles: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rotate']
 const side = { nw: '左上', n: '上', ne: '右上', e: '右', se: '右下', s: '下', sw: '左下', w: '左' }
 
-export function GlxResizeHandle({ hit, tree, source, scale, onCommit, onError }: Props) {
+export function GlxResizeHandle({ frame, hit, tree, source, scale, onCommit, onError }: Props) {
   const start = useRef<{ id: number; x: number; y: number; handle: Handle } | null>(null)
   const [preview, setPreview] = useState<InlineResize>()
   const { rect, resize } = hit
-  if (!resize || 'issue' in resize || !rect.width || !rect.height || ['body', 'html'].includes(hit.box.at(-1)!.name)) return null
+  if (!resize || 'issue' in resize || !rect.width || !rect.height || hit.liveBox?.movable === false || ['body', 'html'].includes(hit.box.at(-1)!.name)) return null
   const pivot = resize
   const west = pivot.x > rect.x + rect.width * .75, north = pivot.y > rect.y + rect.height * .75
   const primary = (north ? 'n' : 's') + (west ? 'w' : 'e')
@@ -62,7 +64,11 @@ export function GlxResizeHandle({ hit, tree, source, scale, onCommit, onError }:
     return { kind: 'scale', ratio: Math.max(.01, 1 + (x * dx + y * dy) / (dx * dx + dy * dy)),
       ...(opposite && { anchor }) }
   }
-  const finish = () => { start.current = null; setPreview(undefined) }
+  const finish = () => {
+    if (start.current && frame) previewGlxGeometry(frame, hit)
+    start.current = null
+    setPreview(undefined)
+  }
   const apply = (action: InlineResize) => {
     try {
       const next = resizeHit(source, tree, hit, action)
@@ -90,12 +96,18 @@ export function GlxResizeHandle({ hit, tree, source, scale, onCommit, onError }:
     </div>}
     {handles.map(handle => {
       const rotate = handle === 'rotate', point = position(handle)
+      if (rotate && hit.liveBox?.rotatable === false) return null
+      // The second press of a double click on the first or last letter must
+      // reach the same object even after its handles become visible.
+      const gap = hit.inline ? 9 : 0
+      const x = point.x * scale + (rotate ? 23 + gap : handle.includes('w') ? -gap : handle.includes('e') ? gap : 0)
+      const y = point.y * scale + (handle.includes('n') ? -gap : handle.includes('s') ? gap : 0)
       const label = rotate ? '旋转所选元素' : handle === primary ? '等比缩放所选元素'
         : boxResize(handle) ? '调整' + side[handle] + '边界' : '从' + side[handle] + '侧等比缩放'
       return <button key={handle} type="button" className="glx-resize-handle" aria-label={label}
         data-turn={rotate || undefined} title={rotate ? '拖动旋转，按住 Shift 每次 15°' : label + '，方向键微调'}
-        style={{ left: 'clamp(8px,' + (point.x * scale + (rotate ? 23 : 0)) + 'px,100% - 8px)',
-          top: 'clamp(8px,' + point.y * scale + 'px,100% - 8px)',
+        style={{ left: 'clamp(8px,' + x + 'px,100% - 8px)',
+          top: 'clamp(8px,' + y + 'px,100% - 8px)',
           cursor: rotate ? 'grab' : handle + '-resize' }}
         onPointerDown={event => {
           event.stopPropagation()
@@ -104,7 +116,10 @@ export function GlxResizeHandle({ hit, tree, source, scale, onCommit, onError }:
           start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, handle }
         }}
         onPointerMove={event => {
-          if (start.current?.id === event.pointerId) setPreview(transform(event))
+          if (start.current?.id !== event.pointerId) return
+          const action = transform(event)
+          setPreview(action)
+          if (frame) previewGlxGeometry(frame, hit, action)
         }}
         onPointerCancel={finish} onLostPointerCapture={finish}
         onPointerUp={event => {

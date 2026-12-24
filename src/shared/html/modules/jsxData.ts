@@ -5,6 +5,7 @@ type Binding = { value: Node; module?: JsxModule }
 type DataText = { from: number; to: number; description: string; module?: JsxModule; jsxAttribute?: boolean }
 type Context = {
   imported: (request: string) => JsxModule | undefined
+  domAssignment?: Node
   caller?: () => { tree: Node; element: Node; module: JsxModule; imported: Context['imported'] } | undefined
   field?: string
 }
@@ -102,7 +103,7 @@ export function arrayOwner(input: Node): Node | undefined {
   if (items.length === 1 && items[0]?.type === 'SpreadElement') return arrayOwner(items[0].argument as Node)
 }
 
-function bindings(root: Node) {
+function bindings(root: Node, domAssignment?: Node) {
   const parents = new Map<Node, Node>(), identifiers: Node[] = []
   const index = (current: Node) => {
     if (current.type === 'Identifier') identifiers.push(current)
@@ -136,7 +137,8 @@ function bindings(root: Node) {
       || parent.type === 'ExportDefaultDeclaration') return true
     if ((parent.type === 'Property' && parent.key === ref && (!parent.shorthand || parents.get(parent)?.type === 'ObjectPattern')
       || parent.type === 'MemberExpression' && parent.property === ref) && !parent.computed) return true
-    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression' || directTextWrite(parent)?.value === ref) return true
+    if (parent.type === 'JSXExpressionContainer' || parent.type === 'ConditionalExpression' || directTextWrite(parent)?.value === ref ||
+      parent === domAssignment && parent.right === ref) return true
     if (parent.type === 'SpreadElement' && parents.get(parent)?.type === 'ArrayExpression')
       return renderedCopy(parents.get(parent)!)
     if (member(parent)?.owner !== ref) return false
@@ -144,6 +146,7 @@ function bindings(root: Node) {
     if (usage.type === 'MemberExpression' && usage.object === parent && !usage.computed)
       return parents.get(usage)?.type === 'JSXExpressionContainer'
     return usage.type === 'JSXExpressionContainer' || directTextWrite(usage)?.value === parent ||
+      usage === domAssignment && usage.right === parent ||
       (usage.type === 'CallExpression' && (usage.callee !== parent || member(parent)!.field === 'map' ||
         !!arrayOwner(usage) && renderedCopy(usage)))
   })
@@ -365,7 +368,7 @@ export function locateJsxData(root: Node, expression: Node, value: string, react
   const field = context?.field ? { owner: target, field: context.field } : prop ?? member(target)
   const owner = field?.owner ?? target
   if (owner.type !== 'Identifier') return null
-  const { parents, readOnly, constant } = bindings(root)
+  const { parents, readOnly, constant } = bindings(root, context?.domAssignment)
   if (!parents.has(target)) return null
   const address = (text: Node | undefined, description: string, module?: JsxModule) =>
     text?.type === 'Literal' && text.value === value ? { from: text.start, to: text.end, description, module } : null

@@ -8,7 +8,7 @@ dialog.html-changes {
 .html-changes header { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
 .html-changes p, .html-changes small, .html-changes span { color: var(--text-secondary); }
 .html-changes [role=alert] { color: var(--danger, #b44130); }
-.html-changes input, .html-changes button {
+.html-changes input, .html-changes button, .html-changes select {
   border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px;
   color: inherit; background: var(--panel-bg-elevated); font-size: 13px;
 }
@@ -22,3 +22,6 @@ dialog.html-changes {
 }
 .html-changes section > div { grid-column: 1; white-space: pre-wrap; }
 .html-changes section > div span { margin-right: 10px; }
+.html-changes section > .html-changes__destination { grid-column: 1 / -1; }
+.html-changes__destination select { width: 100%; margin-bottom: 8px; }
+.html-changes__destination button { margin-top: 8px; }

@@ -59,7 +59,7 @@ it('离线按实走镜头返回，跨页保留同一播放器，超出范围暂�
     const current = page.locator('section:not([hidden])')
     const frame = current.frameLocator('iframe')
     const last = () => page.frameLocator('[data-page="detail"] iframe').locator('body').getAttribute('data-last')
-    expect(await last()).toBe('pagehide')
+    expect(await page.locator('[data-page="detail"] iframe').count()).toBe(0)
     expect(await current.getAttribute('data-camera')).toBe('start0')
     const audio = await page.locator('audio').evaluateHandle(async (node: HTMLAudioElement) => {
       node.loop = true
@@ -77,7 +77,7 @@ it('离线按实走镜头返回，跨页保留同一播放器，超出范围暂�
     expect(await current.getAttribute('data-camera')).toBe('close')
     expect(await timing()).toMatchObject({ duration: 1000, easing: 'ease-in-out' })
     await frame.getByText('展开').click()
-    expect(await last()).toBe('pageshow')
+    await expect.poll(last).toBe('pageshow')
     expect(await current.getAttribute('data-camera')).toBe('detail0')
     expect(await timing()).toMatchObject({ duration: 1000, easing: 'ease-out' })
     expect(await audio.evaluate(node => !node.paused && !!node.closest('[data-page="detail"]'))).toBe(true)

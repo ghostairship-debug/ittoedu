@@ -10,6 +10,8 @@ type Placement = 'inline' | 'wide' | 'full' | 'left' | 'right' | 'both' | 'parag
 export type ArticleMedia = {
   kind: 'img' | 'video' | 'audio' | 'iframe'
   src: string; caption: string; alt: string; track: string
+  captionParts?: string[]
+  title?: string
   width: number; placement: Placement; x: number; y: number; behind: boolean
 }
 
@@ -51,13 +53,18 @@ function readFigure(figure: Element, parent?: HtmlSourceNode) {
   const item = media[0] as Element
   const tracks = item.children.filter(addressable).filter(n => n.name === 'track' && ['captions', 'subtitles'].includes(n.attributes.kind))
   const caption = figure.children.find(child => child.name === 'figcaption')
+  const richCaption = !!caption?.children.some(child => child.kind !== 'text')
+  const runs = richCaption ? flattenHtmlSourceNodes(caption!.children).filter(addressable).filter(n => n.kind === 'text') : []
   const position = style(figure, 'position'), side = style(figure, 'float')
   const anchor = parent?.name === 'div' && parent.attributes.class === 'reading-anchor' && parent.address && parent.contentSpan
     ? { address: parent.address, content: parent.contentSpan } : undefined
   const span = style(figure, '--reading-span')
   const kind = item.name as ArticleMedia['kind']
   const data: ArticleMedia = {
-    kind, src: item.attributes.src ?? '', caption: text(caption), alt: item.attributes[kind === 'img' ? 'alt' : 'title'] ?? '',
+    kind, src: item.attributes.src ?? '', caption: text(caption),
+    ...(runs.length && { captionParts: runs.map(n => n.value!) }),
+    alt: item.attributes[kind === 'img' ? 'alt' : kind === 'iframe' ? 'title' : 'aria-label'] ?? '',
+    ...((kind === 'video' || kind === 'audio') && { title: item.attributes.title ?? '' }),
     track: tracks[0]?.attributes.src ?? '', width: percent(style(figure, 'width'), 65),
     placement: anchor && style(figure, '--flow-bilateral') === '1' ? 'both'
       : span === 'wide' || span === 'full' ? span
@@ -65,7 +72,7 @@ function readFigure(figure: Element, parent?: HtmlSourceNode) {
       : side === 'left' || side === 'right' ? side : 'inline',
     x: percent(style(figure, 'left'), 0), y: percent(style(figure, 'top'), 0), behind: Number(style(figure, 'z-index')) < 0,
   }
-  return [{ figure, item, tracks, caption, data, standalone, anchor, richCaption: !!caption?.children.some(child => child.kind !== 'text') }]
+  return [{ figure, item, tracks, caption, data, standalone, anchor, richCaption, runs }]
 }
 export type ArticleFigure = ReturnType<typeof readFigure>[number]
 
@@ -94,17 +101,83 @@ export function articleLayout(source: string, from: number, to: number) {
     !style(n, 'position') && !style(n, 'float')).flatMap(n => readFigure(n, parents.get(n)))
   const columns = parent && (style(parent, 'column-count') ?? style(parent, 'columns'))
   const writingMode = first && style(first, 'writing-mode')
-  return { source, from, to, root, sectionEnd, parent, headings, figures, columns, selectable, writingMode }
+  const paragraphKind: ParagraphKind = parent?.name === 'ul' || parent?.name === 'ol' ? parent.name :
+    first && /^(h[1-6]|blockquote)$/.test(first.name) ? first.name as ParagraphKind : 'p'
+  return { source, from, to, root, sectionEnd, parent, headings, figures, columns, selectable, writingMode, paragraphKind }
 }
 export type ArticleLayout = ReturnType<typeof articleLayout>
 
-export function articleParagraphs(layout: ArticleLayout, patch: Record<string, string>) {
+function paragraphRows(layout: ArticleLayout) {
   const { parent, source, from, to } = layout
   if (!layout.selectable || !parent) throw new Error('请重新选择要调整的段落。')
-  const rows = parent.children.filter(addressable).filter(row => row.address.from >= from && row.address.to <= to &&
-    /^(p|h[1-6]|li|blockquote)$/.test(row.name))
-  if (!rows.length) throw new Error('请选择正文段落、标题或列表项。')
+  const rows = parent.children.filter(addressable).filter(row => row.address.from >= from && row.address.to <= to)
+  if (!rows.length || rows.some(row => !/^(p|h[1-6]|li|blockquote)$/.test(row.name)))
+    throw new Error('请选择正文段落、标题或列表项。')
+  return { parent, source, rows }
+}
+
+export function articleParagraphs(layout: ArticleLayout, patch: Record<string, string>) {
+  const { source, rows } = paragraphRows(layout)
   return edit(source, ...rows.map(row => ({ type: 'style' as const, target: row.address, patch })))
+}
+
+export type ParagraphKind = 'p' | 'blockquote' | 'ul' | 'ol' | 'table' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+
+/** Change only the enclosing tags. Inline links, notes, math and gaps belong to the original paragraphs. */
+export function articleStructure(layout: ArticleLayout, kind: ParagraphKind) {
+  const { source, parent, rows } = paragraphRows(layout)
+  const list = kind === 'ul' || kind === 'ol'
+  const inList = parent.name === 'ul' || parent.name === 'ol'
+  if (inList && kind === parent.name) return source
+  const tag = list ? 'li' : kind === 'table' ? 'td' : kind
+  let at = layout.from, body = ''
+  for (const row of rows) {
+    if (tag !== 'li' && tag !== 'td' && tag !== 'blockquote' &&
+        row.children.some(n => /^(p|h[1-6]|div|ul|ol|table|blockquote|figure|section|article)$/.test(n.name)))
+      throw new Error('该项含有嵌套段落，请单独选择内部段落。')
+    const { from, to } = row.address
+    const raw = source.slice(from, row.contentSpan?.to ?? to)
+    const renamed = raw.replace(/^<[^\s/>]+/, '<' + tag) + '</' + tag + '>'
+    body += source.slice(at, from) + (kind === 'table' ? '<tr style="border:1px solid currentColor">' + renamed + '</tr>' : renamed)
+    at = to
+  }
+  if (kind === 'table') body = '<table style="border-collapse:collapse;width:100%"><tbody>' + body + '</tbody></table>'
+  const result = list ? '<' + kind + '>' + body + '</' + kind + '>' : body
+  if (!inList) return replace(source, layout, result)
+  // Keep unselected items in their own lists. A split must not duplicate an author's id.
+  if (!parent.address || !parent.contentSpan) throw new Error('请先补全列表结束标签。')
+  const items = parent.children.filter(addressable).filter(n => n.name === 'li')
+  const before = items.some(n => n.address.to <= layout.from)
+  const suffix = items.findIndex(n => n.address.from >= layout.to)
+  const after = suffix >= 0
+  const open = source.slice(parent.address.from, parent.contentSpan.from)
+  const close = source.slice(parent.contentSpan.to, parent.address.to)
+  const left = source.slice(parent.contentSpan.from, layout.from)
+  const right = source.slice(layout.to, parent.contentSpan.to)
+  if (!before && !after) {
+    const outer = list ? kind : 'div'
+    if (!list && !Object.keys(parent.attributes).length) return replace(source, parent.address, left + result + right)
+    return replace(source, parent.address, open.replace(/^<[^\s/>]+/, '<' + outer) + left + body + right + '</' + outer + '>')
+  }
+  const listOpen = (index: number, continuation: boolean) => {
+    const patch: Record<string, string | null> = {}
+    if (continuation && parent.attributes.id) patch.id = null
+    if (parent.name === 'ol') {
+      const reverse = Object.hasOwn(parent.attributes, 'reversed')
+      let ordinal = parseInt(parent.attributes.start, 10)
+      if (!Number.isFinite(ordinal)) ordinal = reverse ? items.length : 1
+      for (const item of items.slice(0, index)) {
+        const explicit = parseInt(item.attributes.value, 10)
+        ordinal = (Number.isFinite(explicit) ? explicit : ordinal) + (reverse ? -1 : 1)
+      }
+      if (index || reverse) patch.start = String(ordinal)
+    }
+    if (!Object.keys(patch).length) return open
+    const target = { kind: 'element' as const, from: 0, to: open.length + close.length }
+    return edit(open + close, { type: 'attributes', target, patch }).slice(0, -close.length)
+  }
+  return replace(source, parent.address, (before ? listOpen(0, false) + left + close : left) + result +
+    (after ? listOpen(suffix, before) + right + close : right))
 }
 
 function selection(layout: ArticleLayout) {
@@ -179,7 +252,8 @@ function newFigure(data: ArticleMedia) {
     ? '<img' + src + ' alt="' + description + '" style="display:block;width:100%;height:auto">'
     : data.kind === 'iframe'
       ? '<iframe' + src + ' title="' + description + '" style="display:block;width:100%;aspect-ratio:16/9;border:0"></iframe>'
-      : '<' + data.kind + src + ' controls preload="metadata" title="' + description + '" style="display:block;width:100%">' +
+      : '<' + data.kind + src + ' controls preload="metadata"' + (description ? ' aria-label="' + description + '"' : '') +
+        (data.title ? ' title="' + attr(data.title) + '"' : '') + ' style="display:block;width:100%">' +
         track(data.track) + '</' + data.kind + '>'
   return wrapFigure(data, media)
 }
@@ -262,7 +336,11 @@ export function applyArticleMedia(layout: ArticleLayout, data: ArticleMedia, cur
     if (data.kind === 'img') attrs.srcset = null
     if (data.kind === 'iframe') attrs.srcdoc = null
   }
-  if (data.alt !== previous.alt) attrs[data.kind === 'img' ? 'alt' : 'title'] = data.alt
+  if (data.alt !== previous.alt) {
+    if (data.kind === 'img') attrs.alt = data.alt
+    else attrs[data.kind === 'iframe' ? 'title' : 'aria-label'] = data.alt || null
+  }
+  if (data.title !== previous.title) attrs.title = data.title || null
   if (Object.keys(attrs).length) commands.push({ type: 'attributes', target: item.address, patch: attrs })
   const adjustLayout = data.width !== previous.width || data.placement !== previous.placement || data.x !== previous.x ||
       data.y !== previous.y || data.behind !== previous.behind
@@ -275,10 +353,17 @@ export function applyArticleMedia(layout: ArticleLayout, data: ArticleMedia, cur
     if (!current.standalone && !figure.attributes.class?.split(/\s+/).includes('reading-media'))
       commands.push({ type: 'attributes', target: figure.address, patch: { class: [figure.attributes.class, 'reading-media'].filter(Boolean).join(' ') } })
   }
-  if (!wrap && data.caption !== previous.caption) {
-    if (current.richCaption) throw new Error('题注含有链接或排版，请直接在原文中改字。')
+  if (data.captionParts) {
+    current.runs.forEach((run, i) => {
+      const value = data.captionParts![i]
+      if (value !== run.value) changes.push({ ...run.address, value: escapeHtmlText(value) })
+    })
+  } else if (!wrap && data.caption !== previous.caption) {
     const end = figure.contentSpan!.to
-    if (oldCaption?.contentSpan && data.caption) changes.push({ ...oldCaption.contentSpan, value: escapeHtmlText(data.caption) })
+    if (current.richCaption && oldCaption?.contentSpan) {
+      const at = oldCaption.contentSpan.to
+      changes.push({ from: at, to: at, value: escapeHtmlText(data.caption) })
+    } else if (oldCaption?.contentSpan && data.caption) changes.push({ ...oldCaption.contentSpan, value: escapeHtmlText(data.caption) })
     else changes.push({ ...oldCaption?.address ?? { from: end, to: end }, value: caption(data.caption) })
   }
   if (data.track !== previous.track) {

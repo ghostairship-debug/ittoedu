@@ -26,7 +26,7 @@ import { GlxOfficeEditor } from './GlxOfficeEditor'
 import { GlxBitmapEditor } from './GlxBitmapEditor'
 import { GlxMediaClip } from './GlxMediaClip'
 import { GlxPageRail } from './GlxPageRail'
-import { locateInnerPage } from './glxInnerPages'
+import { locateInnerPage, locateRequestedPage } from './glxInnerPages'
 import { GlxPageObjects } from './GlxPageObjects'
 import { GlxSurface, type GlxSurfaceProps } from './GlxSurface'
 import { useGlxTrial } from './useGlxTrial'
@@ -51,6 +51,7 @@ import { glxInlinePoint, useGlxAiCard } from './useGlxAiCard'
 import { useGlxImageDrop } from './useGlxImageDrop'
 import { GlxSearch } from './GlxSearch'
 import { HtmlChangesDialog } from '../documentFiles/html/HtmlChangesDialog'
+import { hasHtmlChanges } from '../documentFiles/html/htmlOriginalChanges'
 import { GlxDemonstration, type StyleExample } from './GlxDemonstration'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 import { GlxPlacementBehavior, type BehaviorMode } from './GlxPlacementBehavior'
@@ -88,14 +89,15 @@ function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: 
   return { ...preview, retry: () => { setPreview(current => ({ ...current, error: undefined })); retry(value => value + 1) } }
 }
 
-function Original({ project, active, playing, livePage, onError, ...frame }: Frame & {
+function Original({ project, active, playing, livePage, stateId, onError, ...frame }: Frame & {
+  stateId?: string | null
   project: ProjectData; active: boolean; playing: boolean; livePage: boolean; onError(message: string): void
 }) {
   const html = /\.html?$/i.test(frame.path)
   // A newer revision may be compiling. Never pair its source with the previous frame's URL.
   const loaded = usePreview(frame, html, active, project)
   const source = loaded.project?.files[frame.path]
-  if (!loaded.url) return loaded.error ? <div className="glx-preview-error">
+  if (!loaded.url) return loaded.error ? <div className="glx-preview-error" data-path={frame.path} data-block={frame.blockId}>
     <DismissibleError message={loaded.error} />
     <button type="button" onClick={loaded.retry}>重新载入预览</button>
   </div>
@@ -103,7 +105,7 @@ function Original({ project, active, playing, livePage, onError, ...frame }: Fra
   if (!html || typeof source !== 'string') return <iframe className="glx-frame" title={frame.path} sandbox="allow-scripts" src={loaded.url} />
   return <div className="glx-live-host" data-path={frame.path} data-block={frame.blockId}
     data-awaiting={loaded.revision !== frame.baseRevision || undefined}>
-    <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!}
+    <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!} stateId={stateId}
       active={active && loaded.revision === frame.baseRevision} playing={playing} livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
     <DismissibleError className="glx-load-failure" message={loaded.error}>
       仍显示上一次预览。<button type="button" onClick={loaded.retry}>重新载入预览</button>
@@ -685,7 +687,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     onPage(pid)
     const targets = batch ?? (id ? [id] : [])
     const initial = pageScene(project, pid, heldScene(pid))
-    if (initial && blocksForPage(project, pid).some(b => targets.includes(b.id) && !inScene(initial, b))) onAllLayers(true)
+    if (blocksForPage(project, pid).some(b => targets.includes(b.id) && !inScene(initial, b))) onAllLayers(true)
     select(targets)
   }
   const routeProps = {
@@ -823,6 +825,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         {map ? <span className="glx-crumb">{project.manifest.title}　/　<strong>编排</strong></span> : <>
         <span className="glx-divider" />
         <GlxInsertMenu point={insertPoint} onMaterials={openMaterials} disabled={blocked} page={page} project={project}
+          selected={ids} onEditText={item => { viewProps.onSelect([]); inline.selectObject(item, true) }}
+          onReveal={id => afterInputs(() => void onEdit([{ op: 'block.update', blockId: id, patch: { hidden: false } }])
+            .then(() => viewProps.onSelect([id])).catch(report))}
+          onBlankOffice={format => afterInputs(() => void insertGlx(async () => ({ blankOffice: format })).catch(report))}
           onWholePage={() => afterInputs(() => void insert('whole').catch(report))}
           onInsert={(path, source, block) => afterInputs(() => {
             const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
@@ -841,7 +847,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           openBindings(seed && { ...seed, pageId, blockId: hit.blockId })
         }}><Link2 />数据联动</button>
         <button disabled={blocked} title="取出工程、对照修改和合回" onClick={() => openExternal(host.path)}>来源与外改</button>
-        {api.readOriginalHtml && snapshot.undoDepth > 0 && typeof original === 'string' && /\.html?$/i.test(host.path) &&
+        {api.readOriginalHtml && typeof original === 'string' && /\.html?$/i.test(host.path) && hasHtmlChanges(original, snapshot.undoDepth) &&
           <button disabled={blocked} title={'查看本次修改，单独恢复文字或位置 · ' + host.path}
             onClick={() => afterInputs(() => setDialog({ path: host.path, pageId, blockId: placementId }))}>本次修改</button>}
         {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
@@ -852,14 +858,17 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         </div>
         {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
         <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
+        <button disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
+        {(page.id !== entryPage(project).id || pausedPage) && <button onClick={() => tryFrom(entryPage(project).id)}>从头试运行</button>}
         </>}
         <button className="glx-primary" title="交付作品、提取原件与嵌入 Office 外链" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
           .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
-        {!map && <button title="原件与镜头" aria-pressed={inspector} onClick={() => afterInputs(() => setInspector(!inspector))}><PanelRight /></button>}
+        {!map && <button title="原件与镜头" aria-pressed={inspector} onClick={() => inspector ? afterInputs(() => setInspector(false)) : setInspector(true)}><PanelRight /></button>}
       </> : <>
+        {presenter.remote}
         {presenter.controls ?? <><button disabled={!previous} onClick={() => onPage(previous.id)}><ArrowLeft />上一页</button>
         <span className="glx-count">{index + 1} / {pages.length}　{page.title}</span>
         <button disabled={!next} onClick={() => onPage(next.id)}>下一页<ArrowRight /></button>
@@ -889,6 +898,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button disabled={blocked} title="修改工程显示标题" onClick={() => afterInputs(() => setRename(true))}>{project.manifest.title}</button>
         <span aria-hidden>›</span>
         <strong>{index + 1}　{page.title}</strong>
+        {inline.selectionCount || ids.length ? <span className="glx-selection-context" title={hit?.path ?? host.path}>
+          已选 {inline.selectionCount || ids.length} 项
+          {hit && <> · {hit.hit.text?.trim().replace(/\s+/g, ' ').slice(0, 36) || hit.hit.path.at(-1)?.name}
+            {hit.confirmedField && ' · ' + (hit.confirmedField.key ?? '原文')}</>}
+        </span> : null}
         {(inline.editing || !!hit || ids.length === 1) && <GlxSharedUsage project={project} path={hit?.path ?? host.path} />}
         {layerPreview && <button type="button" title="这里只切换放置图层，原网页保留现场。点击返回原来的图层"
           onClick={() => afterInputs(() => {
@@ -914,6 +928,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           return <div key={item.id} className="glx-page-session" hidden={!visible}>
             <GlxSurface {...viewProps} {...(visible ? surfaceInput : {})} pageId={item.id} preview={visible && preview}
               routeId={routeId} onCamera={camera} onContextInsert={setInsertPoint}
+              onContextEdit={item => { viewProps.onSelect([]); inline.selectObject(item, !!item.hit.text) }}
               hiddenBlockIds={visible ? presenter.hiddenBlockIds : undefined} shownBlockIds={visible ? presenter.shownBlockIds : undefined}
               frameCamera={visible ? frameCamera : undefined} viewportStore={viewportStore} onAsk={values => ask(values)}
               onBehavior={(id, mode) => { inline.clearSelection(); setPicked(undefined); select([id]); setBehaviorMode(mode) }}
@@ -923,6 +938,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
                     media={snapshot.model.resources.glx?.media[path]} owner={visible}
                     playing={visible && preview && shown && active && !suspended} onError={setError} />
                 : <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project}
+                  stateId={visible ? stateId : paused?.stateId}
                   pageId={item.id} path={path} blockId={blockId} active={active && !suspended && (visible || !!(focus?.liveHost && focus.ownerPageId === item.id))}
                   livePage={shown && (visible && preview || paused?.pageId === item.id) || presenter.isLive(item.id, blockId)}
                   playing={visible && preview && shown || !!(deepPlay && focus?.liveHost && focus.ownerPageId === item.id && focus.blockId === blockId)}
@@ -934,7 +950,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           motionFiles={{ path: host.path, files: project.files, revision: snapshot.revision, onWrite: (changes, revision) =>
             withMotionSelection(changes, () => writeSources(changes, revision)) }}
           getFrame={() => activeHolder()?.querySelector<HTMLIFrameElement>(':scope > .glx-surface-original iframe.glx-frame')}
-          gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
+          gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, states: project.canvas.states, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
             onRelocate: next => {
               if (hit && latest.current) setPicked({ ...hit, hit: next, revision: latest.current.snapshot.revision })
             },
@@ -987,6 +1003,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
             resizePanel(Math.min(440, Math.max(232, panelWidth + (event.key === 'ArrowLeft' ? 12 : -12))))
         }} />
       <GlxInspector {...viewProps} {...routeProps} onAllLayers={onAllLayers} ref={inspectorEditor} scope={active && !suspended && !preview && !map && !dialog && !focus && inspector ? scope : undefined} onMaterials={openMaterials}
+        key={JSON.stringify([documentId, snapshot.epoch])} recovery={{ api, documentId, epoch: snapshot.epoch }}
         pageObjects={!preview && !focus && !map && /\.html?$/i.test(page.path) && typeof baseHtml === 'string' &&
           !/^(\s*<!doctype[^>]*>)?(\s*<meta[^>]*>)*\s*$/i.test(baseHtml) &&
           <GlxPageObjects key={page.id} root={root} pageId={page.id} path={page.path} revision={snapshot.revision} view={innerView}
@@ -1028,6 +1045,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     {images.overlay}
     {clipboard}
     {typeof dialog === 'object' && <HtmlChangesDialog api={api} snapshot={snapshot} path={dialog.path}
+      liveTarget={hit?.path === dialog.path && hit.blockId === dialog.blockId ? hit.hit.live : undefined}
       source={typeof compared === 'string' ? compared : ''} disabled={blocked || typeof compared !== 'string'}
       onClose={() => setDialog(undefined)}
       onLocate={address => onOpen(dialog.path, undefined, dialog.blockId ?? null, address, dialog.pageId)}
@@ -1040,10 +1058,20 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     {rename && <GlxRename name={project.manifest.title} onClose={() => setRename(false)}
       commit={projectTitle => onEdit([{ op: 'page.update', pageId, patch: {}, projectTitle }])} />}
     <GlxSearch key={'search:' + documentId + ':' + snapshot.epoch} open={!!search} initialMode={search ?? 'search'} project={project} pageId={pageId} selectedPages={selectedPages}
+      previewRoot={root}
       revision={snapshot.revision} pausedPageId={pausedPage?.id} readOnly={blocked || preview}
       undoHead={snapshot.undoHead} drafts={search ? editor.current?.drafts?.() : undefined} commands={commands} onClose={() => setSearch(undefined)} onEdit={writeSources}
       onLocate={item => {
         if (item.binding) { openBindings(item.binding); return }
+        if (item.innerPage && item.pageId) {
+          const { pageId: targetPage, path, innerPage } = item
+          return afterInputs(() => {
+            const source = project.files[path]
+            if (typeof source !== 'string' || latest.current?.project.files[path] !== source) return setError('原稿已更新，请重新检索。')
+            locate(targetPage)
+            locateRequestedPage(root.current, targetPage, path, source, innerPage, setError, () => updateInnerView(n => n + 1))
+          })
+        }
         const sourceRange = item.from !== undefined ? { from: item.from, to: item.to ?? item.from } : undefined
         if ((sourceRange || !item.pageId && !item.cell) && editor.current?.openSource?.(item.path, sourceRange)) return
         if (item.pageId && !sourceRange && !item.cell) locate(item.pageId, item.blockId)
@@ -1053,6 +1081,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         }
       }} />
     {imageBlock && project.files[imageBlock.path] !== undefined && <GlxImageEditor key={imageBlock.id}
+      stateId={stateId} onIsolate={id => { viewProps.onSelect([id]); setImageId(id) }}
       root={root} block={imageBlock} file={project.files[imageBlock.path]} revision={snapshot.revision} directory={workspaceDirectory}
       project={project} onChange={images.change} onWrite={writeSources} onBindings={openBindings} onSvgDirty={svgDirty} svgRef={svgEditor} onSave={() => save()}
       onBehavior={() => { setImageId(undefined); setPicked(undefined); setBehaviorMode('action') }}
@@ -1069,10 +1098,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         const first = after.deck.pages.find(p => !pages.some(old => p.id === old.id))
         setDialog(undefined)
         if (first) return locate(first.id)
-        viewProps.onSelect(after.canvas.blocks.filter(b => !project.canvas.blocks.some(old => old.id === b.id)).map(b => b.id))
+        const added = after.canvas.blocks.filter(b => !project.canvas.blocks.some(old => old.id === b.id))
+        const blockIds = added.map(b => b.id)
+        viewProps.onSelect(blockIds)
         if (initialTransfer?.cut && request.source.cut && initialTransfer.documentId === request.source.documentId &&
           initialTransfer.baseRevision === request.source.baseRevision && initialTransfer.epoch === request.source.epoch &&
-          initialTransfer.blockIds.every(id => request.source.blockIds.includes(id))) finishGlxCut(initialTransfer)
+          initialTransfer.blockIds.every(id => request.source.blockIds.includes(id))) finishGlxCut(initialTransfer, {
+            documentId: next.documentId, epoch: next.epoch, baseRevision: next.revision,
+            pageId: page.id, blockIds, title: page.title, placements: JSON.stringify(added),
+          })
       }} />}
     {dialog === 'external' && <GlxExternal scope={scope} project={project} path={externalPath ?? host.path}
       hasDraft={dirtyInput.current} onClose={() => setDialog(undefined)} onReceive={receive} track={track}

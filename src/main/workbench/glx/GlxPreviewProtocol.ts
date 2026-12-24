@@ -12,9 +12,18 @@ const policy = [
   "base-uri 'none'", "form-action 'none'", 'sandbox allow-scripts',
 ].join('; ')
 
+export interface GlxPreviewInputs {
+  settings: string
+  files: Map<string, string | Uint8Array>
+  media: Map<string, string>
+}
+interface Placement {
+  webContentsId: number; pageId?: string; path: string; blockId?: string; editing?: boolean
+}
 interface Preview {
   owner: number
   html: string
+  inputs?: GlxPreviewInputs
   url: string
   revalidate?: number
   revoke(): void
@@ -22,26 +31,36 @@ interface Preview {
 const previews = new Map<string, Preview>()
 const active = new WeakMap<DocumentSession, Map<string, Preview>>()
 
+function placementKey({ webContentsId, pageId, path, blockId, editing }: Placement) {
+  return JSON.stringify([webContentsId, pageId, pageId === undefined ? path : blockId, !!editing])
+}
+
+/** Only the owner can reuse the compiled content. The previous URL remains
+ * revoked until the normal registration and revision checks succeed. */
+export function previousGlxPreview(session: DocumentSession, view: Placement): Pick<Preview, 'html' | 'inputs'> | undefined {
+  return active.get(session)?.get(placementKey(view))
+}
+
 /** Only keep the current preview of a placement or original in each window. Access-state
  * notifications and saves can leave the revision (and a playing video) intact. */
-export function registerGlxPreview(session: DocumentSession,
-  { webContentsId: owner, pageId, path, blockId, editing }: {
-    webContentsId: number; pageId?: string; path: string; blockId?: string; editing?: boolean
-  },
-  html: string) {
+export function registerGlxPreview(session: DocumentSession, placement: Placement, html: string, inputs?: GlxPreviewInputs) {
+  const owner = placement.webContentsId
   const views = active.get(session) ?? new Map<string, Preview>()
   active.set(session, views)
-  const key = JSON.stringify([owner, pageId, pageId === undefined ? path : blockId, !!editing])
+  const key = placementKey(placement)
   const { epoch, revision } = session.readIdentity()
   const previous = views.get(key)
   // A geometry edit can leave the compiled frame (including its resources,
   // navigation and media grants) identical. Keep that running frame alive.
   const unchanged = previous?.html === html
-  if (unchanged && isAllowedHtmlPreviewFrameUrl(previous.url, owner)) return previous.url
+  if (unchanged && isAllowedHtmlPreviewFrameUrl(previous.url, owner)) {
+    previous.inputs = inputs
+    return previous.url
+  }
   const url = unchanged && previous.revalidate === revision
     ? previous.url : htmlPreviewFileUrl(randomBytes(32).toString('hex'), 'glx.html')
   previous?.revoke()
-  const view: Preview = { owner, html, url, revoke }
+  const view: Preview = { owner, html, url, inputs, revoke }
   const unsubscribe = session.subscribeVersion(event => {
     if (event.type !== 'changed' || event.epoch !== epoch) return revoke()
     if (event.revision === (view.revalidate ?? revision)) return

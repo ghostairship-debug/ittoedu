@@ -11,7 +11,7 @@ import { createGlxPreview, renderGlxSource } from '../../../src/main/workbench/g
 import { glxPreviewResponse } from '../../../src/main/workbench/glx/GlxPreviewProtocol'
 import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
-import { glxOfficeSession } from '../../helpers/glxOfficeSession'
+import { glxOfficeSession, roster } from '../../helpers/glxOfficeSession'
 import { editorHit, programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
 import { effectiveTextField, type InlinePlacement } from '../../../src/renderer/glx/glxInlineTarget'
 import { prepareInlineEdit } from '../../../src/renderer/glx/glxInlineEdit'
@@ -34,6 +34,85 @@ const host = `
   }
   createRoot(document.querySelector('main')).render(<Editor />)
 `
+
+it('从程序字段修改列表数字、布尔值，联改跳转门槛与反馈，逐笔撤销并冷开运行', async () => {
+  const source = `<main></main><p id="note"></p><script>
+const stops = [{id:'a',title:'集合'}, {id:'b',title:'成行'}]
+const groups = [{id:'blue',name:'甲班',count:18,enabled:true},{id:'red',name:'乙班',count:23,enabled:true}]
+let active=0, passengers=groups.filter(g => g.enabled).reduce((n,g) => n+g.count, 0)
+function move(i) {
+  if (!ready()) return
+  active = i
+  document.querySelector('main').textContent=stops[active].title
+}
+function forward(){ move(active+1) }
+function ready(){
+  if (passengers < 42) { note.textContent = '至少42人'; return false }
+  return true
+}
+function similar(){ return passengers < 42 }
+</script>`
+  const app = await glxOfficeSession({ 'index.html': source, '人数.xlsx': await roster() })
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
+    outdir: 'in-memory', write: false, bundle: true, platform: 'browser', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 700 } })
+    page.setDefaultTimeout(4000)
+    const view = () => ({ project: app.snapshot(), source: app.snapshot().files['index.html'] as string, revision: app.session.revision })
+    await page.exposeFunction('commit', async (next: string, revision: number) => {
+      const project = app.snapshot()
+      project.files['index.html'] = next
+      await app.session.commit(project, revision)
+      return view()
+    })
+    await page.setContent('<style>body{margin:0}main{height:100vh}</style><main></main>')
+    await page.evaluate(initial => { Object.assign(window, { initial }) }, view())
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    await page.getByText('程序字段与条件').click()
+    const apply = async () => {
+      const before = app.session.revision
+      await page.getByRole('button', { name: '应用', exact: true }).click()
+      await page.waitForFunction(() => !Reflect.get(window, 'dirty'))
+      expect(app.session.revision).toBe(before + 1)
+    }
+    const test = async (html: string) => {
+      const trial = await browser.newPage()
+      await trial.setContent(html)
+      await trial.evaluate('forward()')
+      const text = await trial.locator('body').innerText()
+      await trial.close()
+      return text
+    }
+    await page.getByRole('button', { name: '编辑数据「乙班」' }).click()
+    await page.getByRole('button', { name: '数量 · 数据联动' }).click()
+    expect(await page.evaluate(() => Reflect.get(window, 'bindingSeed'))).toEqual({
+      targetPath: 'index.html', targetField: '记录 · groups · id:"red" · count',
+    })
+    await page.getByLabel('数量', { exact: true }).fill('')
+    expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(false)
+    expect(view().source).toBe(source)
+    await page.getByLabel('数量', { exact: true }).fill('24')
+    expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(true)
+    await page.waitForFunction(() => !Reflect.get(window, 'dirty'))
+    expect(await test(view().source)).toBe('成行')
+    await page.getByRole('button', { name: '编辑数据「甲班」' }).click()
+    await page.getByLabel('enabled', { exact: true }).selectOption('false')
+    await apply()
+    expect(await test(view().source)).toBe('至少42人')
+    await page.getByLabel(/^判断条件 · ready/).fill('45')
+    await page.getByRole('button', { name: /预填为 45/ }).click()
+    await apply()
+    const saved = await app.save()
+    expect(saved.files['index.html']).toContain('function similar(){ return passengers < 42 }')
+    expect(saved.files['index.html']).toContain('if (passengers < 45)')
+    expect(await test(saved.files['index.html'] as string)).toBe('至少45人')
+    expect(await test((await app.history('undo')).files['index.html'] as string)).toBe('至少42人')
+    expect(await test((await app.history('undo')).files['index.html'] as string)).toBe('成行')
+  } finally { await browser.close() }
+}, 30_000)
 
 it('edits the selected source, drags a live button, edits CSS and both LaTeX forms in a sandbox, and flushes one GLX revision per action', async () => {
   const root = await mkdtemp(join(tmpdir(), 'glx-source-'))
@@ -104,12 +183,16 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await frame.getByText('改按钮').waitFor()
     expect(current()).toContain('>改按钮</button><p>同一句</p>')
     const box = (await page.getByTestId('glx-source-pick').boundingBox())!
+    const markers = page.locator('.glx-source-stage .glx-locators')
+    await markers.locator('path[d]').waitFor()
+    expect((await markers.boundingBox())!.width).toBeCloseTo(box.width, 1)
     const scale = box.width / 800
     const move = (x: number, y: number) => page.mouse.move(box.x + scale * x, box.y + scale * y)
     await move(90, 55)
     await page.mouse.down()
     await field.waitFor()
     await move(130, 75)
+    await expect.poll(() => frame.getByText('改按钮').evaluate(el => el.getBoundingClientRect().x)).toBeCloseTo(40, 0)
     await page.mouse.up()
     await expect.poll(() => current()).toMatch(/translate:\s*40px 20px/)
     const apply = page.getByRole('button', { name: '应用修改' })
@@ -188,6 +271,7 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     expect(current()).toContain('translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)')
     expect(current()).not.toContain('glx-resize')
     await page.getByRole('button', { name: '运行交互' }).click()
+    expect(await markers.count()).toBe(0)
     const newX = expanded.x + expanded.width * .84
     expect(newX).toBeGreaterThan(original.right)
     await move(newX, expanded.y + expanded.height / 2)
@@ -197,6 +281,7 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await frame.getByText('改按钮').click()
     expect(await frame.getByText('改按钮').getAttribute('data-active')).toBe('1')
     await page.getByRole('button', { name: '点选编辑' }).click()
+    await markers.locator('path[d]').waitFor()
     // Search twice in the same file. A collapsed pane must reopen at the
     // selected source span without replacing the running frame.
     await page.setViewportSize({ width: 370, height: 460 })
@@ -514,15 +599,16 @@ it('commits the displayed nested React field by call site and record key after f
   const html = '<!doctype html><html><head></head><body><main><div><ul></ul><ul><li>同名</li><li>同名</li></ul></div></main>' +
     '<script type="module" src="./Cards.tsx"></script></body></html>'
   const cards = `import {React,createRoot} from './runtime.js'
-    import {people} from './records'
+    import {people,heading} from './records'
     function Cards() { return <div>
       <ul>{people.filter(p=>p.active).sort((a,b)=>a.rank-b.rank).map(row=>
         <li key={row.id} id={row.id}><b>{row.group}</b><span><strong>{row.name}</strong></span></li>)}</ul>
+      <p id="intro">名单</p><h2>{heading}</h2>
       <ul>{people.map(row=><li key={row.id}>{row.name}</li>)}</ul>
     </div> }
     createRoot(document.querySelector('main')).render(<Cards />)`
   const data = 'export const people=[{id:"a",name:"同名",group:"同名",rank:2,active:true},' +
-    '{id:"b",name:"同名",group:"同名",rank:1,active:true},{id:"c",name:"同名",group:"同名",rank:0,active:false}]'
+    '{id:"b",name:"同名",group:"同名",rank:1,active:true},{id:"c",name:"同名",group:"同名",rank:0,active:false}];export const heading="名单"'
   const app = await glxOfficeSession({ 'index.html': html, 'Cards.tsx': cards, 'records.ts': data,
     'runtime.js': runtime.outputFiles[0].text })
   const browser = await launchTestChromium()
@@ -546,6 +632,10 @@ it('commits the displayed nested React field by call site and record key after f
     const selected = await select('#b strong', 1)
     expect(selected).toMatchObject({ path: 'records.ts', record: 'id:"b"', key: 'name' })
     expect((await select('ul:last-child li:nth-child(2)', 2)).field).toBeUndefined()
+    const locate = async (selector: string, request: number) =>
+      programSourceAt('index.html', html, project.files, editorHit.parse(await pick(selector, request)))
+    expect(await locate('#intro', 3)).toEqual({ path: 'Cards.tsx', from: cards.indexOf('名单'), to: cards.indexOf('名单') + 2 })
+    expect(await locate('h2', 4)).toEqual({ path: 'records.ts', from: data.indexOf('"名单"'), to: data.indexOf('"名单"') + 4 })
     const next = selected.field!.replace('改第二条')
     expect(next).toBe(data.replace('id:"b",name:"同名"', 'id:"b",name:"改第二条"'))
     project.files[selected.path] = next
@@ -635,13 +725,21 @@ it('retains open source inputs across tabs and external updates, then applies fi
     await page.getByLabel('新文件相对路径').fill('src/data.js')
     await page.getByRole('button', { name: '新建', exact: true }).click()
     await code.fill('export const n = 7')
+    await page.getByRole('tab', { name: 'index.html' }).click()
+    const rewired = changed.replace('<link rel="stylesheet" href="src/page.css">', '<script type="module" src="src/data.js"></script>')
+    await code.fill(rewired)
+    await page.getByRole('button', { name: '入口与依赖' }).click()
+    expect(await page.getByRole('button', { name: 'src/page.css', exact: true }).count()).toBe(0)
+    await page.getByRole('button', { name: 'src/data.js', exact: true }).click()
+    expect(await code.inputValue()).toBe('export const n = 7')
+    await page.getByRole('button', { name: '入口与依赖' }).click()
     await page.getByRole('tab', { name: 'page.css' }).click()
     await code.press('Control+z')
     expect(await code.inputValue()).toBe('p {color:red}')
     await code.press('Control+y')
     expect(await code.inputValue()).toBe('p {color:blue}')
     expect(await page.evaluate(() => Reflect.get(window, 'read')())).toEqual({
-      'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7',
+      'index.html': rewired, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7',
       'src/list.js': list.replace('id:"a",name:"同名"', 'id:"a",name:"改第二项"'),
     })
     expect(app.owner.read().undoDepth).toBe(0)
@@ -658,7 +756,7 @@ it('retains open source inputs across tabs and external updates, then applies fi
     expect(await flush()).toBe(true)
     expect(app.owner.read().undoDepth).toBe(2)
     const final = app.snapshot()
-    expect(final.files).toMatchObject({ 'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7' })
+    expect(final.files).toMatchObject({ 'index.html': rewired, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7' })
     expect(final.files['src/list.js']).toContain('{id:"b",name:"同名"},{id:"a",name:"改第二项"}')
     expect(final.manifest.entry).toBe('other.html')
     expect(await app.history('undo')).toEqual(external)

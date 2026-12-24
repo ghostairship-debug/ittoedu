@@ -114,6 +114,8 @@
 .glx-inspector__list button, .glx-inspector button.glx-inspector__name { flex: 1; min-width: 0; justify-content: flex-start; }
 .glx-inspector__list label { min-height: 24px; }
 .glx-inspector__row small { flex: none; }
+.glx-step-differences { border-top: 1px solid var(--border); padding-top: 7px; }
+.glx-step-differences .glx-inspector__row span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .glx-inspector__row > small { margin-right: auto; }
 .glx-inspector__editor { padding: 8px; border: 1px solid var(--border); border-radius: 7px; }
 .glx-inspector__editor > label { display: flex; align-items: center; }

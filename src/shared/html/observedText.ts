@@ -34,7 +34,20 @@ function plan(html: string) {
   const literalIds = new Map<AnyNode, number>()
   const records: { node?: AnyNode; fields: SourceField[] }[] = [{ fields: literals }]
   const calls = new Map<AnyNode, Map<number, Set<Writer>>>()
-  const add = (node: AnyNode, code: string) => changes.push({ start: start(node), end: end(node), code })
+  // A function may be copied to a frame or worker without the bridge. Pick
+  // the expression before evaluating its receiver or arguments. A fallback
+  // on the result would repeat writes returning null or undefined.
+  const statements = new Set(nodes.filter(n => n.type === 'ExpressionStatement' &&
+    ['Program', 'BlockStatement', 'SwitchCase', 'StaticBlock'].includes(ast.parent(n)?.type ?? ''))
+    .map(start))
+  const add = (node: AnyNode, code: string) => {
+    const from = start(node)
+    // A leading parenthesis can otherwise join a semicolon-free statement.
+    const prefix = statements.has(from) ? ';' : ''
+    const guarded = node.type === 'ObjectExpression' || node.type === 'ArrayExpression'
+      ? code : '(' + api + '?' + code + ':' + source(node) + ')'
+    changes.push({ start: from, end: end(node), code: prefix + guarded })
+  }
   const raw = (node: AnyNode) => api + '.raw(' + source(node) + ')'
 
   function value(node: AnyNode, targets: Set<Writer>, allowArgument: boolean): string | undefined {
@@ -118,7 +131,7 @@ function plan(html: string) {
       (hosts.length ? ',[' + hosts.join(',') + ']' : '') + ')')
   }
   if (!writers.length) return
-  for (const node of nodes) {
+  if (calls.size) for (const node of nodes) {
     if (node.type !== 'CallExpression' || node.optional || node.callee.type !== 'Identifier' ||
         ast.bindingAt(node, 'globalThis') !== undefined || node.arguments.some(n => n.type === 'SpreadElement')) continue
     const binding = ast.bindingAt(node, node.callee.name)
@@ -153,7 +166,7 @@ function plan(html: string) {
     if (!fields.length) continue
     for (const f of fields) tracked.add(f.key)
     const index = records.push({ node, fields }) - 1
-    add(node, api + '.record(' + source(node) + ',' + index + ',' + encode(fields.map(f => f.key)) + ')')
+    add(node, '(' + api + '?.record??(o=>o))(' + source(node) + ',' + index + ',' + encode(fields.map(f => f.key)) + ')')
   }
   return { ast, writers, changes, records, tracked, start, end }
 }
@@ -163,11 +176,14 @@ export function observeInlineText(html: string) {
   if (!info) return html
   // A nested edit must not reorder evaluation or drop the inner operation.
   let before = html.length
+  const parts: string[] = []
   for (const { start, end, code } of info.changes.sort((a,b) => b.start - a.start)) {
     if (end > before) continue
-    html = html.slice(0, start) + code + html.slice(end)
+    parts.push(html.slice(end, before), code)
     before = start
   }
+  parts.push(html.slice(0, before))
+  html = parts.reverse().join('')
   return info.tracked.size ? observeMutations(html, 'html', info.tracked, bridge) : html
 }
 

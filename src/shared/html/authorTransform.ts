@@ -88,21 +88,11 @@ export function authorSpotGeometryFromFrame(observation: ComponentAuthorGeometry
     if (changed(y, 0)) result.translateY = (author.translateY ?? 0) + y
     else delete result.translateY
   }
-  // Convert deltas only after undoing the host and original pivot transforms.
-  // The frozen observation keeps the same coordinate basis throughout a drag.
-  const anchor = observation.control ?? observation.textBlock
-  if (anchor && Object.keys(result).length) {
+  // The author owns layout (including responsive anchors). A gesture only
+  // adds a translation in the frozen local CSS space, even on those axes.
+  if (Object.keys(result).length) {
     if (observation.control) result.control = true
-    else result.textBlock = true
-    const { width, height } = anchor
-    if (width && result.translateX !== undefined) {
-      result.fractionX = (author.fractionX ?? 0) + (result.translateX - (author.translateX ?? 0)) / width
-      delete result.translateX
-    }
-    if (height && result.translateY !== undefined) {
-      result.fractionY = (author.fractionY ?? 0) + (result.translateY - (author.translateY ?? 0)) / height
-      delete result.translateY
-    }
+    else if (observation.textBlock) result.textBlock = true
   }
   return result
 }

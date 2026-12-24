@@ -3,12 +3,54 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import type { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { applyProjectEditToSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { applyProjectEditToSession, createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { splitHtmlSections } from '../../src/main/workbench/htmlImport/splitHtmlSections'
 import { isSourceDocumentModel } from '../../src/shared/workbench/document'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
 import { independentHtmlPages } from '../../src/shared/html/independentHtmlSlides'
+import { inspectProgramRoutes } from '../../src/shared/html/programRoutes'
+
+it.each(['independent', 'shared'])('keeps an edit to the middle of a %s deck on cold open and offline return', async mode => {
+  const shared = mode === 'shared'
+  const sections = ['起点', '中途', '终点'].map((text, index) =>
+    `<section${shared && index > 0 ? ' hidden' : ''}><h2>${text}</h2><input></section>`).join('')
+  const nav = `<button onclick="show(n-1)">上一节</button><button onclick="show(n+1)">下一节</button>
+    <script>let n=0;const slides=document.querySelectorAll("section")
+    function show(i) {
+      if (i < 0 || i >= slides.length) return false
+      n=i
+      slides.forEach((s,j) => { s.hidden = j !== n })
+    }</script>`
+  const fixture = await htmlGlxFixture(`<!doctype html><style>@media print{section{break-after:page}}</style>
+    <header>雨水观测</header><main>${sections}</main><footer>自然观察</footer>${shared ? nav : ''}`)
+  const opened = await fixture.desktop()
+  const session = createGlxProjectSession(fixture.host.registry.get(opened.documentId), { actor: 'human' })
+  const project = session.snapshot()
+  expect(project.deck.pages).toHaveLength(shared ? 1 : 3)
+  const page = project.deck.pages[shared ? 0 : 1]
+  const html = String(project.files[page.path])
+  expect(html).toContain('<h2>中途</h2>')
+  project.files[page.path] = html.replace('中途', '河流')
+  await session.commit(project, opened.revision)
+  const cold = await fixture.reopen(opened.documentId)
+  if (shared) {
+    const inner = inspectProgramRoutes(String(cold.files[page.path]))
+    expect(inner?.pages.map(p => p.title)).toEqual(['起点', '河流', '终点'])
+  }
+  const reader = await fixture.offline(cold)
+  const main = shared ? reader : reader.frameLocator('[data-page="' + page.id + '"] iframe')
+  const next = reader.getByRole('button', { name: shared ? '下一节' : '下一页', exact: true })
+  const previous = reader.getByRole('button', { name: shared ? '上一节' : '上一页', exact: true })
+  await next.click()
+  expect(await main.locator('section:visible h2').innerText()).toBe('河流')
+  await main.locator('section:visible input').fill('已记录')
+  await next.click()
+  await previous.click()
+  expect(await main.locator('section:visible input').inputValue()).toBe('已记录')
+  expect(await main.locator('header').innerText()).toBe('雨水观测')
+  expect(await main.locator('footer').innerText()).toBe('自然观察')
+}, 15_000)
 
 it('keeps cross-section styles, navigation and coupled controls in one living document', () => {
   const document = (left: string, right = '') =>

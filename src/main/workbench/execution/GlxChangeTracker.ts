@@ -3,6 +3,7 @@ import { isDeepStrictEqual as equal } from 'node:util'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
 import { blocksForPage, canDropPlacement, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
+import { groupPath, setGroupPath } from '../../../core/v2/placementGroups'
 import { restoreMatchedHtmlFields } from '../../../shared/html/v2/coeditThreeWayMerge'
 import type { DocumentCommand, DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult, ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
@@ -94,6 +95,56 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
     }
     for (const id of original.keys()) skipped.add(id + ' 结构')
   }
+  // Both initial steps and initial cameras are a page-wide choice. A newer
+  // choice must protect both ends of a previous transfer.
+  function initialChoice<T extends { pageId: string; id: string; initial?: boolean }>(before: T[], after: T[], current: T[]) {
+    const initial = (items: T[]) => new Map(items.filter(item => item.initial).map(item => [item.pageId, item.id]))
+    const old = initial(before), applied = initial(after), live = initial(current)
+    return (a: T, b: T, c: T, label: string) => {
+      if (a.initial === b.initial) return
+      const endpoints = [old.get(c.pageId), applied.get(c.pageId)].every(id => !id || [before, after, current]
+        .every(items => items.some(item => item.id === id && item.pageId === c.pageId)))
+      if (endpoints && live.get(c.pageId) === applied.get(c.pageId)) restore(a, b, c, 'initial', label)
+      else skipped.add(label)
+    }
+  }
+  type Step = ProjectData['canvas']['states'][number]
+  function restoreVisibility(before: ProjectData, after: ProjectData, a: Step, b: Step, c: Step, label: string) {
+    if (equal(a.visibleBlockIds, b.visibleBlockIds)) return
+    if (!c.visibleBlockIds && b.visibleBlockIds) { skipped.add(label); return }
+    const layers = (project: ProjectData) => blocksForPage(project, c.pageId).filter(item => !item.global)
+    const shown = (blocks: ReturnType<typeof layers>, step?: Step) =>
+      step?.visibleBlockIds ?? blocks.filter(item => !item.initiallyHidden).map(item => item.id)
+    const original = layers(before), applied = layers(after), active = layers(draft)
+    const previous = shown(original, a), expected = shown(applied, b), current = shown(active, c)
+    const visible = new Set(current)
+    const owners = new Map([...original, ...applied, ...active].map(block => [block.id, block.stepSourceId ?? block.id]))
+    const members = (ids: string[], owner: string) => new Set(ids.filter(id => owners.get(id) === owner))
+    let changed = false
+    // Replacing an object by its independent copy is one choice. Never show
+    // both versions or hide a private copy the author has since edited.
+    for (const owner of new Set(owners.values())) {
+      const old = members(previous, owner), next = members(expected, owner)
+      if (equal(old, next)) continue
+      const conflict = !equal(next, members(current, owner)) ||
+        [...old].some(id => !active.some(block => block.id === id)) ||
+        [...next].some(id => {
+          const copy = applied.find(block => block.id === id)
+          return copy?.stepSourceId && (!equal(active.find(block => block.id === id), copy) ||
+            !equal(draft.files[copy.path], after.files[copy.path]))
+        })
+      if (conflict) { skipped.add(label + ' ' + owner); continue }
+      for (const id of next) visible.delete(id)
+      for (const id of old) visible.add(id)
+      changed = true
+    }
+    if (!changed && !equal(c.visibleBlockIds, b.visibleBlockIds)) return
+    if (!a.visibleBlockIds && equal(visible, new Set(shown(active)))) delete c.visibleBlockIds
+    else if (a.visibleBlockIds && equal(visible, new Set(previous))) c.visibleBlockIds = [...previous]
+    else if (changed) c.visibleBlockIds = [...visible]
+    else return
+    fields.add(label)
+  }
   function invert(receipt: Receipt) {
     if (!receipt.before || !receipt.after) throw new Error(unavailable)
     const before = modelToProjectData(receipt.before), after = modelToProjectData(receipt.after)
@@ -106,6 +157,10 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
         sourceWidth: '原件宽度', sourceHeight: '原件高度', officeView: 'Office 显示范围',
         initiallyHidden: '初始显隐', hidden: '显隐', locked: '锁定', clip: '裁剪', captions: '字幕' } as const
       for (const key of Object.keys(keys) as (keyof typeof keys)[]) restore(a, b, c, key, name + keys[key])
+      if (!equal(groupPath(a), groupPath(b))) {
+        if (!equal(groupPath(b), groupPath(c))) skipped.add(name + '分组')
+        else { setGroupPath(c, groupPath(a)); fields.add(name + '分组') }
+      }
       restoreOutlets(a, b, c, name + '互动出口')
       if (!equal(a.onClick, b.onClick)) {
         const action = name + (a.onClick?.trigger || b.onClick?.trigger || c.onClick?.trigger ? '手势' : '单击')
@@ -158,24 +213,31 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
       } else restore(a, b, c, 'transition', c.title + ' 转场')
       restoreOutlets(a, b, c, c.title + ' 互动出口')
     })
+    const stepInitial = initialChoice(before.canvas.states, after.canvas.states, draft.canvas.states)
+    records(before.canvas.states, after.canvas.states, draft.canvas.states, (a, b, c) => {
+      const name = '步骤 ' + c.name + ' '
+      if (a.pageId !== b.pageId || b.pageId !== c.pageId) { skipped.add(name + '归属页'); return }
+      restore(a, b, c, 'name', name + '名称')
+      stepInitial(a, b, c, name + '初始步骤')
+      restoreVisibility(before, after, a, b, c, name + '显隐')
+      if (equal(a.background, b.background)) return
+      const old = a.background ?? {}, applied = b.background ?? {}, current = { ...c.background }
+      restore(old, applied, current, 'color', name + '背景色')
+      if (old.image && old.image !== applied.image && !Object.hasOwn(draft.files, old.image) && !draft.manifest.media?.includes(old.image))
+        skipped.add(name + '背景图')
+      else restore(old, applied, current, 'image', name + '背景图')
+      if (current.image || current.color) c.background = current
+      else delete c.background
+    })
     const oldCameras = before.canvas.cameras, appliedCameras = after.canvas.cameras, liveCameras = draft.canvas.cameras
-    // Initial camera is a page-wide choice. Undoing just one side of a
-    // transfer could otherwise clear a newer choice or produce two initials.
-    const initial = (cameras: typeof oldCameras) => new Map(cameras.filter(camera => camera.initial).map(camera => [camera.pageId, camera.id]))
-    const oldInitial = initial(oldCameras), appliedInitial = initial(appliedCameras), liveInitial = initial(liveCameras)
+    const cameraInitial = initialChoice(oldCameras, appliedCameras, liveCameras)
     records(oldCameras, appliedCameras, liveCameras, (a, b, c) => {
       const name = '镜头 ' + c.name + ' '
       if (a.pageId !== b.pageId || b.pageId !== c.pageId) { skipped.add(name + '归属页'); return }
       restore(a, b, c, 'name', name + '名称')
       restore(a, b, c, 'seconds', name + '时长')
       restore(a, b, c, 'easing', name + '缓动')
-      if (a.initial !== b.initial) {
-        const previous = oldInitial.get(c.pageId), applied = appliedInitial.get(c.pageId)
-        const endpoints = [previous, applied].every(id => !id || [oldCameras, appliedCameras, liveCameras]
-          .every(cameras => cameras.some(camera => camera.id === id && camera.pageId === c.pageId)))
-        if (endpoints && liveInitial.get(c.pageId) === applied) restore(a, b, c, 'initial', name + '初始镜头')
-        else skipped.add(name + '初始镜头')
-      }
+      cameraInitial(a, b, c, name + '初始镜头')
       if (a.viewport && b.viewport && c.viewport) {
         for (const key of ['x', 'y', 'w', 'h'] as const)
           restore(a.viewport, b.viewport, c.viewport, key, name + ({ x: '横坐标', y: '纵坐标', w: '宽度', h: '高度' })[key])

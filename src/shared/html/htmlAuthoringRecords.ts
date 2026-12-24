@@ -1,7 +1,9 @@
-import { componentAuthorRecordsSchema, type ComponentAuthorRecord, type DragBasis } from './preview/contracts'
+import { componentAuthorRecordsSchema, type ComponentAuthorGeometry, type ComponentAuthorRecord, type DragBasis } from './preview/contracts'
 import { equalComponentValue } from '../componentValue'
 import { runProperties, styleHtmlRun } from './htmlTextRunStyle'
 import { authorSpotIsSvgText } from './inlineGraphic'
+import { liveImage, liveLiteral } from './liveLiteral'
+import { atTextRevision } from './preview/authoringDom'
 import type { HtmlFrameSources } from './htmlFrameAuthoring'
 import { applyHtmlSourceEdit } from './htmlSourceEdits'
 import type { HtmlSourceEditLeafCommand } from './sourceEditCommands'
@@ -21,7 +23,9 @@ export const HTML_AUTHORING_CONSUMER_ID = 'cw-html-authoring-consumer'
 export const HTML_IMAGE_LAYOUT_ID = 'cw-paragraph-image-layout'
 export { atTextRevision } from './preview/authoringDom'
 export type HtmlAuthoringRecords = Record<string, ComponentAuthorRecord>
-export class UnresolvedHtmlAuthoringEdit extends Error {}
+export class UnresolvedHtmlAuthoringEdit extends Error {
+  constructor(message: string, readonly authorKey?: string) { super(message) }
+}
 
 function softwareRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
   if (!source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes(HTML_IMAGE_LAYOUT_ID) && !source.includes('cw-html-frame-bootstrap') && !source.includes('__cwPageTextOverrides')) return []
@@ -190,13 +194,31 @@ function illustrateProgramParagraph(source: string, binding: ComponentAuthorReco
   return { source: next, changes: [{ from: end, to: end, inserted: suffix.length }, { from: start, to: start, inserted: prefix.length }] }
 }
 
+/** A gesture describes motion about the frame's top left. CSS applies
+ * scale/rotate about the element's own origin, including after a resize. */
+export function cssGestureTranslation(geometry: ComponentAuthorGeometry, basis?: DragBasis) {
+  const { translateX, translateY, scaleX, scaleY, rotation, fractionX, fractionY } = geometry
+  let dx = (translateX ?? 0) + (fractionX ?? 0) * (basis?.width ?? 0)
+  let dy = (translateY ?? 0) + (fractionY ?? 0) * (basis?.height ?? 0)
+  const linear = basis?.linear
+  if (linear && (rotation !== undefined || scaleX !== undefined || scaleY !== undefined)) {
+    const radians = (rotation ?? 0) * Math.PI / 180
+    const x = linear.originX * (scaleX ?? 1), y = linear.originY * (scaleY ?? scaleX ?? 1)
+    dx += Math.cos(radians) * x - Math.sin(radians) * y - linear.originX
+    dy += Math.sin(radians) * x + Math.cos(radians) * y - linear.originY
+    if (Math.abs(dx) < 1e-6) dx = 0
+    if (Math.abs(dy) < 1e-6) dy = 0
+  }
+  return { dx, dy }
+}
+
 /** Consume an old edit request at its proven source, or leave it to the
  * caller as an unresolved draft. Never seek the same caption elsewhere. */
 export function materializeHtmlAuthoringRecord(source: string, key: string, record: ComponentAuthorRecord, css = '', basis?: DragBasis):
   { source: string; changes: Change[] } | undefined {
   const { binding, overrides, kind } = record
   const { text, style, geometry, src, inlineImage } = overrides
-  if (!Object.keys(overrides).length) return { source, changes: [] }
+  if (!Object.keys(overrides).length) return binding.textRevision?.text === undefined ? { source, changes: [] } : undefined
   const frame = record.scope?.['html:frame']
   if (frame) {
     const match = locateInlineFrame(source, frame)
@@ -270,7 +292,7 @@ export function materializeHtmlAuthoringRecord(source: string, key: string, reco
     patch.display = 'flow-root'
   }
   if (geometry) {
-    const { translateX, translateY, width, height, scaleX, scaleY, rotation, control, fractionX, fractionY } = geometry
+    const { width, height, scaleX, scaleY, rotation, control, fractionX, fractionY } = geometry
     if (fractionX !== undefined && !basis?.width || fractionY !== undefined && !basis?.height) return
     const box = located.geometryBox?.span ?? located.elementSpan
     const path = located.geometryBox?.path ?? located.path
@@ -283,19 +305,8 @@ export function materializeHtmlAuthoringRecord(source: string, key: string, reco
     const proof = interactive ? proveHitTransformChain(source, selector, options) : visualTranslation(source, box.start, options)
     if (!proof?.provable || proof.start !== box.start) return
     if (proof.inlineBox) position.display = 'inline-block'
-    let dx = (translateX ?? 0) + (fractionX ?? 0) * (basis?.width ?? 0)
-    let dy = (translateY ?? 0) + (fractionY ?? 0) * (basis?.height ?? 0)
+    const { dx, dy } = cssGestureTranslation(geometry, basis)
     const linear = basis?.linear
-    if (linear && (rotation !== undefined || scaleX !== undefined || scaleY !== undefined)) {
-      // The selection frame expresses motion about its top left. CSS applies
-      // scale/rotate around the source origin, just as in the live preview.
-      const radians = (rotation ?? 0) * Math.PI / 180
-      const x = linear.originX * (scaleX ?? 1), y = linear.originY * (scaleY ?? scaleX ?? 1)
-      dx += Math.cos(radians) * x - Math.sin(radians) * y - linear.originX
-      dy += Math.sin(radians) * x + Math.cos(radians) * y - linear.originY
-      if (Math.abs(dx) < 1e-6) dx = 0
-      if (Math.abs(dy) < 1e-6) dy = 0
-    }
     if (dx || dy) {
       const moved = dragStylePatch(proof, dx, dy, basis)
       if (moved.translate && (position.translate || /\btranslate\s*:/i.test(css))) return
@@ -433,6 +444,43 @@ export function patchHtmlChildSource(frame: HtmlFrameSources[string], key: strin
   return patchHtmlAuthoringRecords(frame.html, { ...readHtmlAuthoringRecords(frame.html), [key]: child }, { drag: basis && { key, basis } })
 }
 
+function savedProgramSelector({ binding, scope }: ComponentAuthorRecord) {
+  const id = binding.path.at(-1)?.attributes?.id
+  const facts = Object.entries(scope ?? {})
+  if (!facts.length) return id && /^[\p{L}_-][\p{L}\p{N}_-]*$/u.test(id) ? '#' + id : undefined
+  // A recorded row key can name the owner of a generated caption. Never
+  // drop extra scope facts or use a positional index in place of that key.
+  if (id || facts.length !== 1) return
+  const [name, value] = facts[0]
+  const fact = /^dom:(\d+):(data-(?:[a-z]+-)?(?:id|key))$/.exec(name)
+  if (!fact || !/^[\p{L}\p{N}_.-]+$/u.test(value) || +fact[1] >= binding.path.length) return
+  const chain = binding.path.slice(-1 - Number(fact[1]))
+  if (chain.some(step => !/^[a-z][a-z0-9-]*$/i.test(step.tag))) return
+  return chain.map((step, i) => step.tag + (i ? '' : '[' + fact[2] + '="' + value + '"]')).join(' > ')
+}
+
+/** An existing hand edit on a generated element may identify a constant
+ * in a render function. No live DOM is available during export, so never
+ * infer an instance from its old ordinal or write a shared literal. */
+function migrateSavedProgramValue(source: string, record: ComponentAuthorRecord) {
+  const { binding, kind, overrides } = record
+  const leaf = binding.path.at(-1), selector = savedProgramSelector(record)
+  if (!leaf || !selector || binding.context || binding.textSlot
+    || binding.textOrigin || binding.textRevision || binding.imageSource?.unresolved
+    || Object.keys(overrides).length !== 1) return
+  const value = kind === 'text' ? overrides.text : overrides.src
+  if (value === undefined) return
+  const target = { selector, tag: leaf.tag }
+  const field = kind === 'text' ? liveLiteral(source, { ...target, text: binding.baseline })
+    : liveImage(source, { ...target, src: binding.baseline })
+  if (!field || 'shared' in field && field.shared) return
+  if (selector.startsWith('#') && indexHtmlElements(source).elements.some(element => '#' + element.id === selector)) return
+  const next = field.replace(value)
+  if (next === source) return
+  const { from, to } = field
+  return { source: next, changes: [{ from, to, inserted: to - from + next.length - source.length }] }
+}
+
 /** Legacy callers still submit records. A successful write now means the
  * native source was changed. Fail before acknowledging a non-source edit,
  * so the caller retains the original and can recover the draft. */
@@ -456,19 +504,22 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   }
   const retained = new Set<string>()
   for (const [key, record] of entries) {
+    const saved = equalComponentValue(existing[key], record)
+    const current = saved ? atTextRevision(record, record.binding.textRevision?.baseline) : record
     let result
     try {
-      result = materializeHtmlAuthoringRecord(clean, key, record, '', options.drag?.key === key ? options.drag.basis : undefined)
+      result = materializeHtmlAuthoringRecord(clean, key, current, '', options.drag?.key === key ? options.drag.basis : undefined)
     } catch (error) {
       if (!(error instanceof UnresolvedHtmlAuthoringEdit)) throw error
     }
     // An unrelated, unchanged legacy edit may be impossible to convert.
     // New requests still require a real write; failed requests are not saved.
-    if (!result && equalComponentValue(existing[key], record)) {
+    if (!result && saved) result = migrateSavedProgramValue(clean, current)
+    if (!result && saved) {
       retained.add(key)
       continue
     }
-    if (!result) throw new UnresolvedHtmlAuthoringEdit('“' + key + '” 无法确定唯一可写的源码位置。请保留手改并定位源码，或整理源码后重试。')
+    if (!result) throw new UnresolvedHtmlAuthoringEdit('“' + key + '” 无法确定唯一可写的源码位置。请保留手改并定位源码，或整理源码后重试。', key)
     clean = result.source
     edits.push(...result.changes)
   }

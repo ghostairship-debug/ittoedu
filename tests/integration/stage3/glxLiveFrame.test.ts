@@ -20,11 +20,13 @@ vi.mock('electron', () => ({ app: {} }))
 const host = `
   import { createRoot } from 'react-dom/client'
   import { GlxLiveFrame } from './src/renderer/glx/GlxLiveFrame'
+  import { previewIssues } from './src/renderer/glx/glxPreviewIssues'
   import { useGlxRecentPage } from './src/renderer/glx/useGlxRecentPage'
   const root = createRoot(document.querySelector('main'))
   function View({away, ...data}) {
     const recent = useGlxRecentPage(away ? 'other' : 'p', data.playing, 'one')
-    return <section hidden={away}>{(!away || recent === 'p') && <GlxLiveFrame path="index.html"
+    window.issues = () => previewIssues(document.querySelector('main'), data.project.files)
+    return <section className="glx-live-host" data-path="index.html" hidden={away}>{(!away || recent === 'p') && <GlxLiveFrame path="index.html"
       pageId="p" active={!away} onError={console.error} {...data} />}</section>
   }
   window.show = data => root.render(<View {...data} />)
@@ -83,6 +85,12 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await show(1, source, true)
   await frame.getByText('打开').click()
   await frame.locator('input').fill('未提交')
+  const issues = () => page.evaluate(() => Reflect.get(window, 'issues')().map((row: { value: string }) => row.value))
+  await page.evaluate(() => window.postMessage({ type: 'glx.edit.previewIssue', message: '外部报错' }, '*'))
+  await frame.locator('input').evaluate(() => {
+    for (let i = 0; i < 2; i++) setTimeout(() => { throw new Error('当前预览绘制失败') }, 0)
+  })
+  await expect.poll(issues).toEqual([expect.stringContaining('当前预览绘制失败')])
   await show(1, source)
   await expect.poll(states).toEqual(['paused', 'paused'])
   const position = (selector: string) => frame.locator(selector).evaluate(el => {
@@ -113,6 +121,7 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   for (const [revision, html, title] of [[2, amended, '新稿'], [3, second, '新稿'], [4, source, '标题'], [5, second, '新稿']] as const) {
     await show(revision, html)
     await expect.poll(() => frame.locator('h2').textContent()).toBe(title)
+    expect(await issues()).toEqual([])
     await expect.poll(() => frame.locator('li').allTextContents()).toEqual([html === second ? '第二条' : '同名', '同名'])
     await expect.poll(() => frame.locator('.motion').first().evaluate(el => getComputedStyle(el).animationDuration))
       .toBe(html === source ? '25s' : '12s')

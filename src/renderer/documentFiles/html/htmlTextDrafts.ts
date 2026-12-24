@@ -3,6 +3,8 @@ import type { HtmlSelectedTarget } from './htmlPreviewController'
 import type { ComponentAuthorRecord } from '../../../shared/html/preview/contracts'
 import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
+import { liveField } from '../../../shared/html/liveEdit'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -15,6 +17,7 @@ export interface HtmlTextDraft {
   readonly original: string
   readonly value: string
   readonly observedText?: HtmlSelectedTarget['report']['observedText']
+  readonly live?: HtmlSelectedTarget['report']['live']
   readonly issue?: string
   /** Different recovered alternatives are kept for a person to choose, never replayed together. */
   readonly alternative?: boolean
@@ -79,6 +82,11 @@ function mapSourceText(before: string, after: string, from: number, to: number) 
 }
 
 function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<typeof readHtmlAuthoringRecords>) {
+  if (draft.live) {
+    if (draft.authoring?.record.scope?.['html:frame'] || draft.live.text !== draft.original || !liveField(source, draft.live))
+      throw new Error(sourceChanged)
+    return { from: 0, to: 0 }
+  }
   const address = draft.authoring ?? draft.sourceAuthoring
   const saved = address && records()[address.authorKey]
   const current = saved && draft.authoring ? atTextRevision(saved, draft.authoring.record.binding.baseline) : saved
@@ -114,6 +122,7 @@ function encoded(value: string, source: string, previous: string): string {
 // target that new literal, even if it arrived before the save acknowledgment.
 function afterSubmission(draft: HtmlTextDraft, source: string, submitted: PreparedTextDrafts['drafts'][number]): HtmlTextDraft {
   const next = { ...draft, source, from: submitted.from, to: submitted.to, original: submitted.value, issue: undefined }
+  if (draft.live) next.live = { ...draft.live, text: submitted.value }
   if (!draft.authoring) return next
   const { authorKey, record } = draft.authoring
   return { ...next, authoring: { authorKey, record: { ...record, overrides: {},
@@ -199,12 +208,14 @@ export class HtmlTextDrafts {
 
   change(target: HtmlSelectedTarget, source: string, value: string, submitting = false): void {
     const authoring = target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined
+    const liveText = target.resolved.status === 'editable' && target.resolved.locator.liveText
     const range = textRange(target, source)
     if (!range && !authoring) return
     const previous = this.find(target, source)
     if (!submitting && value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
     const next: HtmlTextDraft = { id: previous?.id ?? ++this.sequence, source, ...(range ?? { from: 0, to: 0 }),
       ...(target.report.observedText && { observedText: target.report.observedText }),
+      ...(authoring && target.report.live && (liveText === 'source' || liveText === 'display') && { live: target.report.live }),
       ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
   }
@@ -237,12 +248,14 @@ export class HtmlTextDrafts {
     }
     const next = distinctDrafts(drafts.flatMap(draft => {
       if (draft.observedText) return [draft]
+      if (draft.live && draft.source === source) return [draft]
       // Alternatives stay pending, but their addresses must follow disjoint
       // edits so they still compete with newer snapshots of the same field.
       if (draft.alternative && draft.source === source) return [draft]
       // Recovery can outlive the input's successful commit. Compare against the
       // exact intended value before treating that own change as a conflict.
       if (!draft.alternative) try {
+        if (draft.live && !draft.authoring?.record.scope?.['html:frame'] && liveField(source, { ...draft.live, text: draft.value })) return []
         if (draft.authoring) {
           const records = this.analysis?.source === source ? this.analysis.authoring.authoringRecords : readHtmlAuthoringRecords(source)
           const record = records[draft.authoring.authorKey]
@@ -294,7 +307,7 @@ export class HtmlTextDrafts {
     }
     result += source.slice(position)
     staticChanges.reverse()
-    const dynamic = applicable.filter(draft => draft.authoring)
+    const dynamic = applicable.filter(draft => draft.authoring && !draft.live)
     if (dynamic.length || sorted.some(draft => draft.sourceAuthoring)) {
       const records = readHtmlAuthoringRecords(result)
       let changed = false
@@ -314,24 +327,47 @@ export class HtmlTextDrafts {
         submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })
       }
       if (changed) {
-        const changes = staticChanges, start = changes.length
-        try { result = patchHtmlAuthoringRecords(result, records, {}, changes) }
-        catch (error) {
-          if (!(error instanceof UnresolvedHtmlAuthoringEdit)) throw error
-          this.publish(this.drafts.map(draft => draft.authoring || draft.sourceAuthoring ? { ...draft, issue: error.message } : draft))
-          return { ready: false, source }
-        }
-        // The save receipt refers to the final source, after wrapper scripts
-        // and embedded frame attributes have moved the static text nodes.
-        for (const span of submitted.slice(0, sorted.length)) {
-          for (let index = start; index < changes.length; index++) {
-            const { from, to, inserted } = changes[index]!
-            if (to > span.from) continue
-            const shift = inserted - (to - from)
-            span.from += shift
-            span.to += shift
+        for (;;) {
+          try { result = patchHtmlAuthoringRecords(result, records, {}, staticChanges); break }
+          catch (error) {
+            if (!(error instanceof UnresolvedHtmlAuthoringEdit)) throw error
+            const key = error.authorKey
+            const index = key && dynamic.findIndex(draft => draft.authoring!.authorKey === key)
+            if (!retained || !key || typeof index !== 'number' || index < 0) return { ready: false, source }
+            // The recovery owner already persisted this input. Leave its
+            // original record untouched and retry only the independent edits.
+            const [failed] = dynamic.splice(index, 1)
+            submitted.splice(sorted.length + index, 1)
+            const original = readHtmlAuthoringRecords(result)[key]
+            if (original) records[key] = original
+            else delete records[key]
+            this.publish(this.drafts.map(draft => draft.id === failed!.id ? { ...draft, issue: error.message } : draft))
           }
         }
+      }
+    }
+    for (const draft of applicable) {
+      if (!draft.live) continue
+      const field = liveField(result, draft.live)
+      if (!field) {
+        if (!retained) return { ready: false, source }
+        this.publish(this.drafts.map(item => item.id === draft.id ? { ...item, issue: sourceChanged } : item))
+        continue
+      }
+      const updated = field.replace(draft.value)
+      const edit = documentSourceReplacement(result, updated)
+      if (edit) staticChanges.push({ from: edit.from, to: edit.to, inserted: edit.text.length })
+      submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })
+      result = updated
+    }
+    // Receipts refer to the final source, including shifts introduced by
+    // frame attributes, legacy wrappers and changed program literals.
+    for (const span of submitted.slice(0, sorted.length)) {
+      for (const { from, to, inserted } of staticChanges.slice(sorted.length)) {
+        if (to > span.from) continue
+        const shift = inserted - (to - from)
+        span.from += shift
+        span.to += shift
       }
     }
     sourceChangeHints?.push(...staticChanges)

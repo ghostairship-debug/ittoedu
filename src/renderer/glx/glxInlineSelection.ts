@@ -27,14 +27,14 @@ export async function enclosedMembers(p: InlinePlacement, rect: EditorHit['rect'
   if (!result?.hits.length) return []
   const tree = inspectHtmlSource(p.source)
   return distinctMembers(result.hits.flatMap(({ hit, x, y }) =>
-    elementAt(tree, hit.box, hit.imageIndex) ? [{ placement: { ...p, x, y, candidate: hit.candidate }, hit }] : []))
+    hit.liveBox?.movable || elementAt(tree, hit.box, hit.imageIndex) ? [{ placement: { ...p, x, y, candidate: hit.candidate }, hit }] : []))
 }
 
 export async function checkMembers(items: InlineMember[], signal: AbortSignal) {
   return Promise.all(items.map(async ({ hit, placement }) => {
     const checked = await requestInlineHit(placement, signal)
     if (!checked || JSON.stringify(checked.box) !== JSON.stringify(hit.box) ||
-        checked.list?.key !== hit.list?.key || checked.translate !== hit.translate)
+        checked.liveBox?.selector !== hit.liveBox?.selector || checked.list?.key !== hit.list?.key || checked.translate !== hit.translate)
       throw new Error('画面或原稿已经变化，请重新定位。')
     return checked
   }))

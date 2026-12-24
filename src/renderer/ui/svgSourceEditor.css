@@ -42,6 +42,8 @@
   touch-action:none;
 }
 .svg-source .svg-source-stage button[data-vertex]:is(:hover,[aria-pressed=true]) {background:#097a66;border-color:#fff}
+.svg-control-lines {position:absolute;inset:0;width:100%;height:100%;overflow:visible;stroke:#97602e;stroke-dasharray:4 3;pointer-events:none}
+.svg-source .svg-source-stage button[data-control] {border-color:#a3591a;background:#ffedcd;border-radius:3px;transform:translate(-50%,-50%) rotate(45deg)}
 .svg-source-fields {display:flex;flex-direction:column;gap:8px;padding:14px 0 0;border:none;border-top:1px solid #dde6e3;min-width:0;margin:0}
 .svg-source-fields label,.svg-paint,.svg-bends,.svg-scope {display:flex;align-items:center;gap:8px}
 .svg-source-fields label {flex:1;justify-content:space-between;white-space:nowrap}
@@ -53,7 +55,14 @@
 .svg-swatch:focus-within {outline:2px solid #0a8678}
 .svg-source-fields summary {cursor:pointer;color:#526963}
 .svg-source-fields button:not(.primary-button):hover,.svg-source button:not(.primary-button):hover {color:#126655;background:#e0efe9}
-.svg-scope select {font:inherit;color:inherit;border:1px solid #c6d5d0;border-radius:6px;padding:5px 8px;background:#fff}
+.svg-stops {display:grid;gap:4px}
+.svg-stops>div {display:flex;align-items:center;gap:5px}
+.svg-stops>div:first-child {height:8px;border-radius:5px}
+.svg-stops input[type=color] {width:38px}
+.svg-stops input[type=range] {min-width:30px;padding:0;accent-color:#0a8678}
+.svg-stops span {min-width:35px;text-align:right;font-size:12px}
+.svg-stops button:not(.primary-button) {padding:4px 8px}
+.svg-source-fields select,.svg-scope select {font:inherit;color:inherit;border:1px solid #c6d5d0;border-radius:6px;padding:5px 8px;background:#fff}
 .svg-scope small {color:#7a5533}
 @media (max-width:650px) {
   .svg-source-main {grid-template-columns:1fr;grid-template-rows:minmax(130px,1fr) minmax(125px,1fr);overflow:auto}

@@ -18,8 +18,8 @@ function textBaseline(ctx: CanvasRenderingContext2D, layer: DesignLayer) {
 
 // The SVG is usable on its own beside its images. No archive fields, source
 // paths or GLX references are needed by the receiving graphics editor.
-export async function exportDesignSvg(board: DesignBoard) {
-  const files: Record<string, Uint8Array> = {}, paths = new Map<Blob, string>()
+async function designDrawing(board: DesignBoard, embedded?: Map<Blob, string>) {
+  const files: Record<string, Uint8Array> = {}, paths = embedded ?? new Map<Blob, string>()
   const defs: string[] = [], content: string[] = []
   const ctx = document.createElement('canvas').getContext('2d')
   if (!ctx) throw new Error('当前无法测量画板文字。')
@@ -63,7 +63,7 @@ export async function exportDesignSvg(board: DesignBoard) {
         paths.set(l.image, path)
       }
       const fit = l.fit === 'fill' ? 'none' : l.fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet'
-      content.push(`<image ${common} ${frame(l)} preserveAspectRatio="${fit}" href="${paths.get(l.image)}"/>`)
+      content.push(`<image ${common} ${frame(l)} preserveAspectRatio="${fit}" href="${xml(paths.get(l.image)!)}"/>`)
     } else {
       let fill = l.color
       if (l.gradient) {
@@ -78,7 +78,24 @@ export async function exportDesignSvg(board: DesignBoard) {
   }
   files['drawing.svg'] = strToU8(`<svg xmlns="http://www.w3.org/2000/svg" id="${layerId(board.id)}" width="${board.width}" height="${board.height}" viewBox="0 0 ${board.width} ${board.height}">\n<title>${xml(board.name)}</title>\n<defs>${defs.join('\n')}</defs>\n${content.join('\n')}\n</svg>`)
   if (size + files['drawing.svg'].length > designArchiveLimit) throw new Error(designArchiveTooLarge)
-  return zipSync(files, { level: 0, mtime: new Date(2000, 0, 1) })
+  return files
+}
+
+export async function exportDesignSvg(board: DesignBoard) {
+  return zipSync(await designDrawing(board), { level: 0, mtime: new Date(2000, 0, 1) })
+}
+
+// Reuse the designer's text measurement, placement and transforms while
+// keeping image data in the SVG so it survives extraction as a single file.
+export async function designAsImage(file: File) {
+  const { unpackDesign, designImageUrl } = await import('./designArchive')
+  const board = await unpackDesign(file, { preserveIds: true })
+  const embedded = new Map<Blob, string>()
+  for (const { image } of board.layers) {
+    if (image && !embedded.has(image)) embedded.set(image, await designImageUrl(image))
+  }
+  const files = await designDrawing(board, embedded)
+  return { source: strFromU8(files['drawing.svg']), width: board.width, height: board.height }
 }
 
 // Only read inert XML and image bytes from the selected files. Never mount

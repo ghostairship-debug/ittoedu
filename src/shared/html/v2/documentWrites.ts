@@ -1,7 +1,7 @@
 import type { AnyNode } from 'acorn'
 import { selectOne } from 'css-select'
-import { parse } from 'parse5'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
+import { parseHtmlSourceWithAdapter } from '../htmlSourceParser'
 import { isFunction, property, scripts, string, syntax, type Syntax } from '../programRouteSyntax'
 
 export type AuthorScenePart = { tag: string; id: string; path: number[] }
@@ -29,7 +29,7 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
   // Resolve both DOM APIs against the same nodes in document order. A second
   // writer using e.g. strong#total and one using the id share a destination.
   type Target = { part: AuthorScenePart; elementPath: number[]; leaf: boolean; start: number; end: number }
-  const document = parse(html, { treeAdapter: adapter, sourceCodeLocationInfo: true })
+  const document = parseHtmlSourceWithAdapter(html, adapter)
   function query(selector: string) {
     try { return selectOne<DOM['node'], Element>(selector, document) }
     catch { return null } // A malformed or unsupported selector has no proven target.
@@ -117,8 +117,8 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
   return { resolve, assignments }
 }
 
-export function inlineTextWrites(html: string) {
-  const { inputs } = scripts(html)
+export function inlineTextWrites(html: string, mode: 'complete' | 'interactive' = 'complete') {
+  const { inputs } = scripts(html, 'html', undefined, mode)
   return inputs.length ? documentWrites(html, syntax(inputs), true)?.assignments ?? [] : []
 }
 

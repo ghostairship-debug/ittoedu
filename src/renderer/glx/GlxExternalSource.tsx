@@ -27,16 +27,17 @@ export function NewExternal({ files, path, destinations, link, send, streaming }
   const [file, setFile] = useState(path)
   const [upstreamId, setUpstream] = useState('')
   const [version, setVersion] = useState<Session['version']>(link ? 'saved' : 'current')
-  const [bundle, setBundle] = useState(!!streaming)
-  const sourcePath = !link && bundle ? undefined : file
+  const [scope, setScope] = useState<'file' | 'related' | 'project'>(streaming ? 'project' : 'file')
+  const sourcePath = !link && scope === 'project' ? undefined : file
   const candidates = destinations.filter(d => extension(d.sourcePath) === extension(file))
   const upstream = candidates.find(d => identity(d) === upstreamId)
   const valid = !sourcePath || files.includes(sourcePath)
   return <article>
     <h3>{link ? '关联已保存的来源' : '取出当前版本，保留合回基稿'}</h3>
     {!link && <div className="glx-external-row">
-      <button aria-pressed={!bundle} onClick={() => setBundle(false)}>单个原件</button>
-      <button aria-pressed={bundle} onClick={() => setBundle(true)}>完整工程 ZIP</button>
+      <button aria-pressed={scope === 'file'} onClick={() => setScope('file')}>单个原件</button>
+      <button aria-pressed={scope === 'related'} onClick={() => setScope('related')}>原件与依赖 ZIP</button>
+      <button aria-pressed={scope === 'project'} onClick={() => setScope('project')}>完整工程 ZIP</button>
     </div>}
     {sourcePath && <label>工程内原件
       <select value={file} onChange={e => { setFile(e.target.value); setUpstream('') }}>
@@ -66,14 +67,16 @@ export function NewExternal({ files, path, destinations, link, send, streaming }
           upstream: { documentId: upstream.documentId, epoch: upstream.epoch, sourcePath: upstream.sourcePath },
         }) })}><Link2 size={15} />{upstream ? '关联所选原件' : '选择文件并关联'}</button></div>
     </> : <>
-      <p>{bundle ? '按工程原有目录取出源文件和已采用的资源。构建工具、外部服务等仍需原环境。'
-        : '只取出这一份。网页依赖或关联工作簿也要交给对方时，请选完整工程 ZIP。'}取出的副本不会自动更新工程。</p>
-      <div><button className="primary-button" disabled={!valid} onClick={() => send({ action: 'checkout', version, sourcePath })}>
-        <Download size={15} />{bundle ? '取出完整工程' : '取出副本'}</button></div>
+      <p>{scope === 'project' ? '按工程原有目录取出源文件和已采用的资源。构建工具、外部服务等仍需原环境。'
+        : scope === 'related' ? '按原目录取出所选文件和可解析的工程内依赖，包括用到的完整上游工作簿。动态加载的文件可能需要另行取出。'
+        : '只取出这一份。需要一并交出脚本、资源或关联工作簿时，请选原件与依赖 ZIP。'}取出的副本不会自动更新工程。</p>
+      <div><button className="primary-button" disabled={!valid}
+        onClick={() => send({ action: 'checkout', version, sourcePath, ...(scope === 'related' && { dependencies: true }) })}>
+        <Download size={15} />{scope === 'project' ? '取出完整工程' : scope === 'related' ? '取出原件与依赖' : '取出副本'}</button></div>
       <div className="glx-external-box">
         <strong>已有外改文件</strong>
         <p>之前在这里取出过，请从左侧选择对应记录。找不到基稿时可先对照双方，再决定是否采用。</p>
-        {valid && <Returns send={send} sourcePath={sourcePath} />}
+        {valid && <Returns send={send} sourcePath={scope === 'related' ? undefined : sourcePath} />}
       </div>
     </>}
   </article>
@@ -91,7 +94,7 @@ export function ExternalSession({ session, send, onReference }: {
   } : undefined)
   return <article>
     <div className="glx-external-row">
-      <h3 className="glx-external-grow">{material ? '跨稿副本' : sourcePath || '完整工程'}</h3>
+      <h3 className="glx-external-grow">{material ? '跨稿副本' : session.bundleEntry ? session.bundleEntry + ' 与依赖' : sourcePath || '完整工程'}</h3>
       {sourcePath && <button onClick={() => onReference(addReference)}>引用到助手</button>}
     </div>
     <div className="glx-external-box">
@@ -110,6 +113,7 @@ export function ExternalSession({ session, send, onReference }: {
     </> : linked ? <>
       <div className="glx-external-row">
         {!pending && <button onClick={() => send({ action: 'refresh', sessionId })}><RefreshCw size={15} />手动核对</button>}
+        {!pending && session.hasBaseline && <button onClick={() => send({ action: 'pin', sessionId })}>固定到关联时版本</button>}
         <button onClick={() => send({ action: paused ? 'resume' : 'pause', sessionId })}>
           {paused ? <><Play size={15} />恢复跟随</> : <><Pause size={15} />暂停跟随</>}</button>
         <button onClick={() => send({ action: 'retarget', sessionId })}><FolderOpen size={15} />重选来源文件</button>

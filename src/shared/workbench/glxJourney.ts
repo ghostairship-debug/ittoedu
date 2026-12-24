@@ -4,10 +4,18 @@ export type Visit = { pageId: string; cameraId?: string; stateId?: string }
  * attempt creates a visit. This closure is also embedded in the reader. */
 export function glxJourney() {
   const previous: Visit[] = []
+  const visited = new Set<string>()
   function same(a: Visit, b: Visit) {
     return a.pageId === b.pageId && a.cameraId === b.cameraId
   }
   return {
+    visited,
+    blocked(requirement?: { states:string[]; match:'all'|'any'; message:string }) {
+      if (!requirement) return
+      const permitted = requirement.match === 'any'
+        ? requirement.states.some(id => visited.has(id)) : requirement.states.every(id => visited.has(id))
+      if (!permitted) return requirement.message
+    },
     move(from: Visit, to: Visit) {
       if (!same(from, to)) previous.push(from)
     },
@@ -17,6 +25,6 @@ export function glxJourney() {
         if (!same(current, visit) && available(visit)) return visit
       }
     },
-    clear() { previous.length = 0 },
+    clear() { previous.length = 0; visited.clear() },
   }
 }

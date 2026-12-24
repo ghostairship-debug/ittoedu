@@ -61,7 +61,7 @@ it('剪贴板只接管画布。组合跨页重指，拆开落点时保留原件�
     bindings: { links: [] }, files: { 'a.html': 'A', 'b.html': 'B', 'badge.svg': '<svg/>' },
   })
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
-    bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+    bundle: true, write: false, jsx: 'automatic', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' } })
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()

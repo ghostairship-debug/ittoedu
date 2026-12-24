@@ -330,8 +330,6 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const listen = `addEventListener('DOMContentLoaded', () => addEventListener('click', ${srcdocFragmentClick}), {once:true})`
     setup += '<script>' + await minify(listen) + '</script>'
   }
-  const bindings = sources && /importmap/i.test(html) ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
-  const importMap = bindings && { document: owner, bindings }
   const location = sources && htmlSourceLocation(owner, tokens)
   if (location) owner = location.owner
   const slice = (n: number) => html.slice(tokens[n].span.start, tokens[n].span.end)
@@ -347,9 +345,19 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       if (!/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
       entries.set(index, { path, loader: 'js' })
     } else if (tokens[index + 1]?.kind === 'raw-text' && !legacyRuleScript.test(slice(index + 1))) {
-      entries.set(index, { path: owner, loader: 'js', inline: slice(index + 1) })
+      const inline = slice(index + 1)
+      // A self-contained module can run as authored in the editing browser.
+      // Keep its script position, scope and deferred execution intact.
+      if (!sources.markTextOrigins || /\b(?:import|export)\b/.test(inline))
+        entries.set(index, { path: owner, loader: 'js', inline })
     }
   })
+  // Bundles often contain the word "importmap" in strings or comments.
+  // Only a real map can contribute bindings to this document's entries.
+  const hasMap = entries.size && tokens.some(t => t.kind === 'start-tag' && t.name === 'script' &&
+    t.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
+  const bindings = hasMap ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
+  const importMap = bindings && { document: owner, bindings }
   const scripts = sources && entries.size ? await sources.scripts(entries, importMap) : undefined
   let output = '', imageIndex = 0
   for (let i = 0; i < tokens.length; i++) {
@@ -455,6 +463,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       // Leave unfinished inline drafts editable even if they cannot yet run.
       output += sources && css ? await sources.stylesheet(code, owner) :
         scripts?.code.has(i - 1) ? scripts.code.get(i - 1)! :
+        sources?.markTextOrigins && type === 'module' ? code :
         sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
         await minify(code, css ? 'css' : 'js')
     }

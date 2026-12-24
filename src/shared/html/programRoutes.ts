@@ -10,6 +10,7 @@ import { scalar, type Scalar } from './programDataRows'
 export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
   previewFunction?: string
+  previewSelector?: string
   name: string
   pages: { id: string; title: string; fields: { key: string; value: Scalar }[]; copyId?: string; deleteIssue?: string }[]
   fixed: { key: string; label: string; target: string; title?: string; pageId?: string }[]
@@ -379,7 +380,7 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
 
 function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
-  const { inputs, labels } = scripts(html, kind, entryHtml)
+  const { inputs, labels } = scripts(html, kind, entryHtml, 'interactive')
   const ast = syntax(inputs)
   const plan = analyzeRouteSyntax(ast, labels)
   return { plan, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }

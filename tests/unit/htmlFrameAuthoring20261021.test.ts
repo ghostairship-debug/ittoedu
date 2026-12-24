@@ -1,12 +1,9 @@
 import { legacyHtml } from '../helpers/legacyHtml'
 import { afterEach, expect, it, vi } from 'vitest'
-import { domAuthoringFactorySource, createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
-import { decorateHtmlFrameAuthoring, installHtmlFrameAuthoring, neededHtmlFrameSources, type HtmlFrameAuthoringBridge } from '../../src/shared/html/htmlFrameAuthoring'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, installHtmlFrameAuthoring, neededHtmlFrameSources, type HtmlFrameAuthoringBridge } from '../../src/shared/html/htmlFrameAuthoring'
 import { extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources } from '../../src/shared/html/htmlAuthoringRecords'
 import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
-import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/shared/html/preview/ownedDocumentAuthoring'
-import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
-import { installHtmlBlobCapture } from '../../src/shared/html/preview/htmlBlobCapture'
 
 const bridges: HtmlFrameAuthoringBridge[] = []
 afterEach(() => { for (const bridge of bridges.splice(0)) bridge.dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -75,17 +72,43 @@ it('preserves authored closing-tag literals without inserting a saved consumer',
 })
 
 it('serializes a page-privilege bootstrap and captures closed roots without opening them', () => {
-  const serialized = new Function(`return (${installHtmlFrameAuthoring.toString()})`)() as typeof installHtmlFrameAuthoring
-  const factory = new Function(`return ${domAuthoringFactorySource()}`)() as typeof createDomAuthoring
-  const input = new Function(`return (${installAuthoringInputArbitration.toString()})`)() as typeof installAuthoringInputArbitration
-  const capture = new Function(`return (${installHtmlBlobCapture.toString()})`)() as typeof installHtmlBlobCapture
-  const frames = new Function(`return (${createAuthoringFrameGeometry.toString()})`)() as typeof createAuthoringFrameGeometry
-  const caret = new Function(`return (${authoringCaretOffset.toString()})`)() as typeof authoringCaretOffset
-  const bridge = serialized(factory, document, input, false, capture, frames, caret); bridges.push(bridge)
+  new Function(htmlFrameAuthoringBootstrapSource())()
+  const bridge = (window as Window & { __cwHtmlFrameAuthoring?: HtmlFrameAuthoringBridge }).__cwHtmlFrameAuthoring!
+  bridges.push(bridge)
   const host = document.createElement('article'); document.body.append(host)
   const shadow = host.attachShadow({ mode: 'closed' }); shadow.innerHTML = '<p>Closed text</p>'
   expect(host.shadowRoot).toBeNull()
   expect(bridge.shadowRoot(host)).toBe(shadow)
+})
+
+it('replays a committed keyed label through a child redraw and a new document, until undone', async () => {
+  const parent = installHtmlFrameAuthoring(createDomAuthoring, document); bridges.push(parent)
+  function mount(token: string) {
+    document.body.innerHTML = '<iframe></iframe>'
+    const view = document.querySelector('iframe')!.contentWindow as Window & typeof globalThis
+    const body = view.document.body
+    body.innerHTML = '<b data-key="a">Label</b><b data-key="b">Label</b>'
+    bridges.push(installHtmlFrameAuthoring(createDomAuthoring, view.document))
+    const sent = vi.spyOn(view, 'postMessage').mockImplementation(data => {
+      view.dispatchEvent(new view.MessageEvent('message', { source: view.parent, data }))
+    })
+    window.dispatchEvent(new MessageEvent('message', { source: view, data: { protocol: 'cw-html-frame-authoring', type: 'hello', token } }))
+    return { body, frame: sent.mock.calls.map(call => call[0]).find(value => value.type === 'state').route }
+  }
+  const first = mount('one')
+  const address = { frame: first.frame, selector: 'b[data-key="b"]', index: 0 }
+  parent.project!(address, 'Label', 'Updated')
+  expect(first.body.textContent).toBe('LabelUpdated')
+  first.body.innerHTML = '<b data-key="b">Label</b><b data-key="a">Label</b>'
+  await Promise.resolve()
+  expect(first.body.textContent).toBe('UpdatedLabel')
+  const next = mount('two')
+  expect(next.body.textContent).toBe('LabelUpdated')
+  next.body.innerHTML = '<b data-key="b">Other</b>'
+  await Promise.resolve()
+  expect(next.body.textContent).toBe('Other')
+  parent.project!(address, 'Updated', 'Label')
+  expect(mount('three').body.textContent).toBe('LabelLabel')
 })
 
 it('captures query-bearing child references and preserves authored resource bases through a second local level', () => {

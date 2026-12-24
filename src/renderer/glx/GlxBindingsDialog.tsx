@@ -137,8 +137,8 @@ function useProjection(inspect: Props['inspect'], project: ProjectData, path: st
   return state?.project === project && state.path === path && state.word === word ? state : undefined
 }
 
-function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: string, cells: string[]) {
-  if (item?.frozen) {
+function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: string, cells: string[], retain = false) {
+  if (item && (item.frozen || retain)) {
     // Keep every address that the copied program already reads. The new
     // physical sheet and cells can have different names and coordinates.
     const previous = 'cells' in item ? item.cells : [item.input, ...item.outputs]
@@ -183,6 +183,10 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const link = mode === 'links' ? bindings.links[index] : undefined
   const open = mode === 'publicCells' ? bindings.publicCells?.[index] : undefined
   const trial = mode === 'trials' ? bindings.trials?.[index] : undefined
+  const generated = open?.pages?.some(page => {
+    const source = project.files[page]
+    return typeof source === 'string' && source.includes('class="chart-settings"')
+  })
   const [reconnecting, reconnect] = useState(false)
   const fixed = !reconnecting && !!(open?.frozen || trial?.frozen)
   const all = Object.keys(files)
@@ -289,6 +293,19 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
       setPreview({ key, data })
     }
   }
+  const workbookRows = [...bindings.publicCells ?? [], ...bindings.trials ?? []].filter(row => row.path === path)
+  const detached = workbookRows.length > 0 && workbookRows.every(row => row.frozen)
+  async function toggleWorkbook() {
+    if (detached) {
+      const reconnect = <T extends Trial | PublicCells>(row: T) => row.path === path ? { ...row, frozen: undefined } : row
+      await onBindings({ ...bindings, publicCells: bindings.publicCells?.map(reconnect), trials: bindings.trials?.map(reconnect) })
+      return '已恢复这本工作簿的网页读数和试算。'
+    }
+    const data = await inspect({ path, freezeWorkbook: true })
+    if (!data.frozenWorkbook || source?.data && data.revision !== source.data.revision) throw new Error('工作簿已有变化，请重新选择。')
+    await onBindings({ ...bindings, ...data.frozenWorkbook })
+    return '已固定这本工作簿的全部网页读数和试算。其他工作簿和正文联动保留原设置。'
+  }
   async function setFrozen() {
     if (!trial) return
     const next = { ...trial }
@@ -313,8 +330,25 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
       if (!sheet) throw new Error('请选择工作表。')
       const cells = addresses(sheet, input)
       publicCells[open ? index : publicCells.length] = { path, sheet: sheet.name, cells, ...(pages && { pages }),
-        ...aliasInfo(open, path, sheet.name, cells) }
+        ...aliasInfo(open, path, sheet.name, cells, generated) }
       const next = { ...bindings, publicCells }
+      if (open && generated && (open.path !== path || open.sheet !== sheet.name || open.cells.some((c, i) => cells[i] !== c))) {
+        const moved = new Map(open.cells.map((key, i) => [key, cells[i]]))
+        const values = new Map(sheet.cells.map(c => [c.cell, c]))
+        const trials = bindings.trials?.map(row => {
+          if (row.path !== open.path || row.sheet !== open.sheet || !open.pages?.some(page => !row.pages || row.pages.includes(page)))
+            return row
+          if (!row.pages || row.pages.some(page => !open.pages?.includes(page)))
+            throw new Error('此试算还用于其他网页。先在离线试算中调整适用范围，已保留原图表。')
+          const input = moved.get(row.input), outputs = row.outputs.map(key => moved.get(key))
+          const cell = input && values.get(input)
+          if (!input || !cell || typeof cell.value !== 'number' || cell.formula || outputs.some(key => !key))
+            throw new Error('新范围无法对应原试算的输入和结果，已保留原图表。')
+          return { ...row, path, sheet: sheet.name, input, outputs: outputs as string[], frozen: undefined,
+            aliases: undefined, sheetAlias: undefined, ...aliasInfo(row, path, sheet.name, [input, ...outputs as string[]], true) }
+        })
+        return onBindings({ ...next, trials })
+      }
       return onBindings(open?.frozen ? reconnectSheet(next, open, path, sheet.name) : next)
     }
     if (mode === 'trials') {
@@ -370,7 +404,9 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
 
   const error = source?.error ?? dest?.error
   const loading = !!sourcePath && !source || office(to) && !dest
-  const canLocate = !!onLocate && !!sheet && !!position(address.split(':')[0])
+  const locateCell = open && seed?.mode === 'publicCells' && seed?.index === index && seed.range &&
+    path === seed.sourcePath && tab === seed.sheet && input === open.cells.join(', ') ? seed.range : address.split(/[:,，、\s]/)[0]
+  const canLocate = !!onLocate && !!sheet && !!position(locateCell)
   const web = all.filter(p => /\.html?$/i.test(p))
   const savedTrial = trial && (trial.frozen || (trial.path === path && trial.sheet === sheet?.name && trial.input === address
     && outputs === trial.outputs.join(', ') && initial === String(trial.initial ?? '')
@@ -419,7 +455,8 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
               onChange={e => setInput(e.target.value)} />
           </label>
           {onLocate && <button type="button" className="secondary-button" disabled={!canLocate}
-            onClick={() => onLocate(path, { x: 0, y: 0, sheet: sheet!.name, cell: address.split(':')[0] })}>定位原格</button>}
+            title={sheet ? sheet.name + '!' + locateCell : undefined}
+            onClick={() => onLocate(path, { x: 0, y: 0, sheet: sheet!.name, cell: locateCell })}>定位原格</button>}
           {address && <button type="button" className="secondary-button" disabled={!sheet} onClick={() => run(async () => {
             await addReference(); onClose()
           })}>引用到助手</button>}
@@ -484,6 +521,11 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
               {!field && <option value="">请重新选择可定位的字段</option>}
               {candidates.map((f, i) => <option key={f.key} value={f.key}>{f.element ? '文字 ' + (i + 1) : f.key} · {f.value}</option>)}
             </select>{!field && <small>选择网页或 SVG 中的独立文字，或可定位的数据记录字段。</small>}</label>}
+          {decorate && !link && field && <label>在原文中选取要联动的部分
+            <textarea readOnly rows={2} value={field.value} onSelect={e => {
+              const { selectionStart: start, selectionEnd: end, value } = e.currentTarget
+              if (end > start) { setPrefix(value.slice(0, start)); setSuffix(value.slice(end)) }
+            }} /></label>}
           {decorate && <div className="glx-bind-row">
             <label>前缀<input placeholder="例如 本场 " value={prefix} onChange={e => setPrefix(e.target.value)} /></label>
             <label>后缀或单位<input placeholder="例如 人" value={suffix} onChange={e => setSuffix(e.target.value)} /></label>
@@ -491,7 +533,9 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           {onLocate && to && <button type="button" className="secondary-button glx-bind-destination"
             onClick={() => onLocate(to)}>查看目标原件</button>}
         </>}
-        {mode === 'publicCells' && <p>读者页只获得你指定的单元格结果。用逗号分隔多个区域，按住 Shift 点选第二格可选连续范围。</p>}
+        {mode === 'publicCells' && <p>{generated
+          ? '图表跟随原格。更换来源时按原顺序选择相同数量的单元格，试算同步换到对应的新格。'
+          : '读者页只获得你指定的单元格结果。用逗号分隔多个区域，按住 Shift 点选第二格可选连续范围。'}</p>}
         {mode === 'trials' && <>
           <label>结果单元格<input value={outputs} placeholder="B1:C1, D3" onChange={e => setOutputs(e.target.value)} /></label>
           <div className="glx-bind-row">
@@ -518,6 +562,12 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           onClick={() => run(setFrozen, true)}>{trial.frozen ? '重新跟随原表' : '断开并保留试算序列'}</button>
         {!savedTrial && <small>先保存当前设置再切换来源。</small>}
       </div>}
+      {mode !== 'links' && (trial || open) && sources.includes(path) && workbookRows.length > 0 &&
+        <div className="glx-bind-row">
+          <button className="secondary-button" type="button" disabled={loading || reconnecting}
+            onClick={() => run(toggleWorkbook, true)}>{detached ? '整本恢复跟随' : '整本固定读数与试算'}</button>
+          <small>{name(path)} · {workbookRows.length} 项已保存配置，保留各网页的可读范围。</small>
+        </div>}
       {mode !== 'links' && web.length > 0 && <div className="glx-bind-publish">
         <label>哪些网页可以读取<select aria-label="哪些网页可以读取" value={pages ? 'some' : 'all'} onChange={e => setPages(e.target.value === 'all' ? undefined : [])}>
           <option value="all">全部网页</option><option value="some">仅勾选的网页</option>

@@ -1,8 +1,142 @@
 import { inspectHtmlSource, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import { HTML_AUTHORING_DATA_ID, analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { hasHtmlTextOverrides, hasLiveStyles, liveField, liveStyles, readHtmlTextOverrides,
+  removeHtmlTextOverride, writeLiveStyle } from '../../../shared/html/liveEdit'
+import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
+import type { LiveTarget } from '../../../shared/html/liveTarget'
+import { overwrittenText } from '../../../shared/html/v2/documentWrites'
 import { prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
-import type { HtmlSourceEditLeafCommand } from '../../../shared/html/sourceEditCommands'
+import type { HtmlSourceAddress, HtmlSourceEditLeafCommand } from '../../../shared/html/sourceEditCommands'
 import { inlineDragProperties, visualTranslation } from '../../../shared/html/v2/dragHitSync'
 import { patchCompositionInlineStyle } from '../../../shared/composition/inlineStyle'
+
+/** Only inspect the recovery data after the user opens the dialog. The
+ * existence of saved differences does not depend on this session's undo log. */
+export function hasHtmlChanges(source: string, undoDepth: number) {
+  return undoDepth > 0 || hasHtmlTextOverrides(source) || hasLiveStyles(source) || source.includes(HTML_AUTHORING_DATA_ID)
+}
+
+export type HtmlSavedChange = {
+  kind: '旧手改' | '仅此处' | '局部样式'
+  id: string
+  label: string
+  before: string
+  after: string
+  text?: string
+  style?: { selector: string; field: string; patch: Record<string, string | null> }
+}
+
+const styleNames: Record<string, string> = {
+  color: '文字颜色', 'background-color': '背景颜色', 'font-size': '字号', 'font-weight': '字重', 'font-family': '字体',
+  'font-style': '斜体', 'line-height': '行距', 'text-decoration': '文字修饰', 'text-align': '对齐',
+  rotate: '旋转', scale: '缩放', width: '宽度', height: '高度', translate: '位移',
+}
+
+// Restore just one axis relative to the object's own position before the
+// first gesture. Removing the last displacement returns control to CSS.
+function savedStyles(source: string) {
+  const changes: HtmlSavedChange[] = []
+  for (const [selector, properties] of liveStyles(source)) {
+    const add = (name: string, field: string, after: string, before = '沿用网页样式', value: string | null = null) => {
+      changes.push({ kind: '局部样式', id: selector + ':' + field, label: selector + ' · ' + field, before, after,
+        style: { selector, field, patch: { [name]: value } } })
+    }
+    for (const [name, value] of Object.entries(properties)) {
+      if (name.startsWith('--gl-') || name === 'display' && properties['--gl-auto-box']) continue
+      if (name === 'translate') {
+        const current = splitCssAxes(value), initial = splitCssAxes(properties['--gl-origin-translate'] ?? '')
+        const axes = [current[0] ?? '0px', current[1] ?? '0px', ...current.slice(2)]
+        const original = [initial[0] ?? '0px', initial[1] ?? '0px', ...initial.slice(2)]
+        const modified = axes.flatMap((v, i) => v === original[i] ? [] : [i])
+        if (modified.length) {
+          for (const index of modified) {
+            const next = [...axes]
+            next[index] = original[index] ?? '0px'
+            add(name, ['X', 'Y', 'Z'][index], axes[index], next[index], modified.length > 1 ? next.join(' ') : null)
+          }
+          continue
+        }
+      }
+      add(name, styleNames[name] ?? name, value)
+    }
+  }
+  return changes
+}
+
+export function htmlSavedChanges(source: string) {
+  const changes: HtmlSavedChange[] = readHtmlTextOverrides(source).map(row => ({
+    kind: '仅此处', id: row.id, label: row.selector + ' · 文字 ' + (row.index + 1),
+    before: row.before, after: row.after, text: row.after,
+  }))
+  changes.push(...savedStyles(source))
+  if (source.includes(HTML_AUTHORING_DATA_ID)) {
+    const records = analyzeHtmlAuthoringRecords(source).authoringRecords
+    for (const [id, { binding, kind, overrides }] of Object.entries(records)) {
+      if (!binding.textRevision && !Object.keys(overrides).length) continue
+      const text = binding.textRevision?.text ?? overrides.text
+      const leaf = binding.path.at(-1)
+      const extra = Object.entries(overrides).filter(([name]) => name !== 'text')
+      const summary = [
+        overrides.src && ('图片 ' + overrides.src.slice(0, 120)),
+        overrides.inlineImage && ('段落图片 ' + overrides.inlineImage.alt),
+        overrides.style && ('样式 ' + JSON.stringify(overrides.style).slice(0, 240)),
+        overrides.geometry && ('位置和尺寸 ' + JSON.stringify(overrides.geometry)),
+      ].filter(Boolean).join('，')
+      changes.push({ kind: '旧手改', id, label: leaf?.attributes?.id ? '#' + leaf.attributes.id : id,
+        before: kind === 'image' ? binding.baseline.slice(0, 120) : binding.textRevision?.baseline ?? binding.baseline,
+        after: [text, summary].filter(Boolean).join(' · '),
+        // Never discard a style, image or transform when moving just the text.
+        text: extra.length ? undefined : text })
+    }
+  }
+  return changes
+}
+
+/** The user picks a specific source run, including among identical captions.
+ * The position comes from the current source, never a search for the old words. */
+export type HtmlRecoveryAddress = HtmlSourceAddress | LiveTarget
+export function htmlRecoveryTargets(source: string, live?: LiveTarget, replacement?: string) {
+  const targets: { label: string; value: string; key: string; address: HtmlRecoveryAddress }[] = []
+  const destination = liveField(source, live)
+  if (live && destination && destination.value !== replacement)
+    targets.push({ label: '当前画面选区 · ' + live.selector, key: 'selected', value: destination.value, address: live })
+  function visit(nodes: HtmlSourceNode[], label: string) {
+    for (const node of nodes) {
+      if (node.kind === 'text' && node.address && node.value)
+        targets.push({ label: label + ' · 字符 ' + (node.address.from + 1), key: String(node.address.from), value: node.value, address: node.address })
+      if (node.kind !== 'element' || /^(head|template|noscript|iframe)$/.test(node.name)) continue
+      const { id, class: classes } = node.attributes
+      const item = id ? '#' + id : classes ? node.name + '.' + classes.split(/\s+/)[0] : node.name
+      visit(node.children, [label.split(' › ').at(-1), item].filter(Boolean).join(' › '))
+    }
+  }
+  visit(inspectHtmlSource(source).roots, '')
+  return targets
+}
+
+export function clearHtmlSavedChange(source: string, change: HtmlSavedChange, destination?: HtmlRecoveryAddress) {
+  if (change.style) return writeLiveStyle(source, change.style, change.style.patch)
+  if (destination && 'selector' in destination) {
+    const field = liveField(source, destination)
+    if (!field || change.text === undefined || field.value === change.text) throw new Error('无法确认新位置，请重新选择文字。')
+    const next = field.replace(change.text)
+    if (next === source) throw new Error('新位置尚未写入，原记录已保留。')
+    source = next
+  } else if (destination) {
+    if (change.text === undefined || destination.kind !== 'text') throw new Error('请选择要接收文字的正文位置。')
+    if (overwrittenText(source, destination.from)) throw new Error('页面程序会重写这处文字，请另选正文位置。')
+    const edit = prepareHtmlSourceEdit(source, { type: 'text', target: destination, text: change.text })
+    if (!edit.ok) throw new Error(edit.message)
+    source = edit.source
+  }
+  if (change.kind === '仅此处') return removeHtmlTextOverride(source, change.id)
+  const analysis = analyzeHtmlAuthoringRecords(source)
+  const remaining = new Set(Object.keys(analysis.authoringRecords))
+  if (!remaining.delete(change.id)) throw new Error('旧手改已变化，请重新选择。')
+  if (!remaining.size && !Object.keys(analysis.frameSources).length) return patchHtmlAuthoringRecords(source, {})
+  const saved = analysis.legacyData(remaining)!
+  return source.slice(0, saved.start) + saved.text + source.slice(saved.end)
+}
 
 export type HtmlOriginalChange = {
   field: '文字' | 'X' | 'Y'

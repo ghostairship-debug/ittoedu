@@ -5,6 +5,11 @@ import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { usesToc } from '../v2/chapterOperations'
 import { escapeHtml, srcdocFragmentClick } from './html'
 import { gestureEvidence, readerPlacements } from './placement'
+import { progressControl, readerProgress } from './progress'
+import { previewRemote, readerPresentation } from './presentation'
+import { mountTeacher, teacherLabels } from '../../shared/workbench/glxTeacher'
+import { mixControl } from './media'
+import { lensSource, visibleAtZoom, watchLens, webLens } from '../../shared/workbench/glxLens'
 
 type Deck = ProjectData['deck']
 
@@ -32,7 +37,9 @@ const globalMediaScript = `
         if (slot.moveBefore) slot.moveBefore(node, null)
         else slot.append(node)
       }
-      if ((playing || item.held) && player.paused && !player.ended) player.play().catch(() => {})
+      if ((playing || item.held) && player.paused && !player.ended) player.play().catch(error => {
+        if (error.name === 'NotAllowedError') player.controls = true
+      })
       item.held = false
     }
   }`
@@ -60,10 +67,11 @@ function choices(kind: 'camera' | 'state', label: string, items: { id: string; n
 // Camera order belongs to the canvas. A hidden block cannot be focused, and
 // a change of view must not mutate the page's named state to make it visible.
 function cameraScript({ cameras, blocks }: ProjectData['canvas'], compact: boolean, showControls: boolean) {
-  const targets = cameras.map(({ id, pageId, blockId, viewport: area, sourceIds, initial, seconds, easing, rotation }) => {
+  const targets = cameras.map(({ id, pageId, blockId, viewport: area, sourceIds, initial, seconds, easing, rotation, follow }) => {
     const block = blockId ? blocks.find(b => b.id === blockId) : undefined
-    const viewport = block?.rotation ? visualFrame(block) : area
-    const motion = initial || seconds || rotation ? { initial, seconds, easing, rotation } : undefined
+    const viewport = follow ? webLens(follow.rect,follow.factor,block) : block?.rotation ? visualFrame(block) : area
+    const motion = initial || seconds || rotation || follow ? { initial, seconds, easing, rotation,
+      ...(follow && {follow:{selector:follow.selector,factor:follow.factor},source:lensSource(block)}) } : undefined
     return compact ? [id, pageId, blockId, viewport, sourceIds, motion] : { id, pageId, blockId, viewport, sourceIds, motion }
   })
   return `
@@ -74,6 +82,20 @@ function cameraScript({ cameras, blocks }: ProjectData['canvas'], compact: boole
       return {id, pageId, block, viewport, sourceIds, ...motion}
     })
     let focus
+    ${cameras.some(c => c.follow) ? `
+    let unsubscribe
+    function alignCamera() {
+      unsubscribe?.()
+      const shot = focus
+      if (!shot?.follow) return
+      shot.measured = undefined
+      const frame = shot.block?.querySelector('iframe[data-view]') ?? active.querySelector(':scope > iframe[data-view]')
+      if (!frame || !loaded.has(frame) || !frame.contentDocument) return
+      unsubscribe = (${watchLens.toString()})(frame.contentDocument, shot.follow.selector, rect => {
+        shot.measured = rect && (${webLens.toString()})(rect,shot.follow.factor,shot.source)
+        if (focus === shot) fit()
+      })
+    }` : ''}
     function adjacent(step) {
       let i = cameras.indexOf(focus)
       do { i += step } while (cameras[i]?.block?.hidden)
@@ -106,7 +128,7 @@ function cameraScript({ cameras, blocks }: ProjectData['canvas'], compact: boole
     byId('overview').onclick = () => go(active.dataset.page, null)` : ''}`
 }
 
-function stateScript(project: ProjectData, compact: boolean, showControls: boolean) {
+function stateScript(project: ProjectData, compact: boolean, showControls: boolean, gated: boolean) {
   const { cameras, states } = project.canvas
   // Only these keys in our private state records are shortened. Neither HTML
   // data attributes nor the public reader API or any author object is renamed.
@@ -138,6 +160,7 @@ function stateScript(project: ProjectData, compact: boolean, showControls: boole
     reader.state = id => {
       const state = states.find(s => s.id === id)
       if (!state) throw new Error('未知状态 ' + id)
+      ${gated ? 'if (!canVisit(state.pageId)) return false' : ''}
       show(state)
       go(state.pageId${cameras.length ? ', state.pageId !== active.dataset.page ? undefined : focus?.block?.hidden ? null : focus ?? null' : ''})
     }
@@ -255,6 +278,14 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
   const next = deck.pages.find(p => p.id === pageId)?.nextPageId
   return `(() => {
     let inputEvent, showing
+    ${canvas.cameras.some(c => c.follow) ? `
+    window.addEventListener?.('message',event => {
+      if (event.source !== parent || event.data?.type !== 'glx.edit.follow' || !event.ports[0]) return
+      const port = event.ports[0], __name = fn => fn
+      const release = (${watchLens.toString()})(document,event.data.selector,rect => port.postMessage(rect))
+      port.onmessage = () => { release(); port.close() }
+    })` : ''}
+    ${previewRemote}
     ${gestureEvidence}
     for (const type of ['click','dblclick','pointerdown','pointerup','keydown','keyup'])
       document.addEventListener(type, event => { inputEvent = event }, true)
@@ -271,6 +302,8 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
       if (event.source !== parent) return
       if (event.data?.type === 'glx.pageshow') visibility(true)
       if (event.data?.type === 'glx.pagehide') visibility(false)
+      ${canvas.states.length ? `if (showing && event.data?.type === 'glx.statechange')
+        window.dispatchEvent(new CustomEvent('glx.statechange',{ detail:event.data }))` : ''}
     })
     window.addEventListener?.('pagehide', () => { if (showing) visibility(false) })
     window.addEventListener?.('glx.branch', event => {
@@ -291,7 +324,7 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     ${canvas.cameras.length ? `const cameras = ${targets(canvas.cameras)}
     reader.camera = (id, event, site) => send({cameraId:${controlId('camera', 'id')}},event,site)` : ''}
     ${canvas.states.length ? `const states = ${targets(canvas.states)}
-    reader.state = id => send({stateId:${controlId('state', 'id')}})` : ''}
+    reader.state = (id, event, site) => send({stateId:${controlId('state', 'id')}},event,site)` : ''}
     ${code}
     ${selectors ? "document.addEventListener('click', action)" : ''}
   })();`
@@ -299,7 +332,8 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
 
 /** Emit only the selected controls and their handlers. go() is shared by
  * authored HTML, the chapter drawer, relative turns and fixed destinations. */
-export function readerNavigation(project: ProjectData, documents: string[], compact = false, sharedMedia = false) {
+export function readerNavigation(project: ProjectData, documents: string[], compact = false, sharedMedia = false,
+  loading: 'visit' | 'all' | 'print' = 'visit', progress = false, presentation = false) {
   const { deck, canvas } = project
   const { pages } = deck
   const relative = pages.length > 1
@@ -316,56 +350,94 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const showControls = deck.showControls !== false
   const cameraMenu = cameras && showControls, stateMenu = states && showControls
   const { code, selectors, scoped } = authoredActions(project)
-  const menus = [toc, cameraMenu, stateMenu].filter(Boolean).length
+  const present = presentation && loading !== 'print' ? readerPresentation(project) : undefined
+  const teacher = loading === 'print' ? undefined : deck.teacher
+  const mix = loading === 'print' ? '' : mixControl(project)
+  const webCamera = loading !== 'print' && canvas.cameras.some(c => c.follow)
+  const zoomLayers = loading !== 'print' && canvas.blocks.some(b => b.zoomBand)
+  const menus = [toc, cameraMenu, stateMenu, progress, present, present?.routes, mix].filter(Boolean).length
   const buttons = [
+    mix,
     toc && contents(deck),
     cameraMenu && '<button id="previousCamera">上一镜</button>',
     cameraMenu && choices('camera', '镜头', canvas.cameras),
     cameraMenu && '<button id="nextCamera">下一镜</button><button id="overview">全景</button>',
     stateMenu && choices('state', '状态', canvas.states),
+    progress && progressControl,
+    present?.controls,
     linear && fixed && '<button id="jump"></button>',
     linear && relative && '<button id="back">上一页</button><button id="next">下一页</button>',
   ].filter(Boolean).join('')
-  const controls = buttons ? '<nav>' + buttons + '</nav>' : ''
+  const gated = loading !== 'print' && pages.some(p => p.requires)
+  const controls = (buttons ? '<nav>' + buttons + '</nav>' : '') +
+    (gated ? '<button id="blocked" hidden aria-live="polite" title="点击关闭" style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90vw;padding:.75em 1.2em;color:white;background:#20354a;border:0;border-radius:10px;font:16px system-ui;cursor:pointer"></button>' : '')
   const styles = (buttons ? 'nav{position:fixed;bottom:8px;right:8px;left:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;pointer-events:none}' +
     'nav>*{pointer-events:auto}nav button' + (menus ? ',summary' : '') +
     '{font:14px system-ui;cursor:pointer;border:1px solid #8391a2;border-radius:6px;padding:5px 9px;background:white;color:#132037;max-width:100%;overflow-wrap:anywhere}' +
     'nav button:disabled{cursor:default;color:#778}' : '') +
     (menus ? 'details>:nth-child(2){position:absolute;bottom:100%;right:0;margin:0 0 6px;max-height:70vh;overflow:auto;background:white;color:#132037;padding:12px;border-radius:8px;box-shadow:0 2px 12px #0003}' +
       'details button:not([hidden]){display:block;margin:4px 0}details button[aria-pressed=true]{background:#132037;color:white}' : '') +
-    (cameras ? 'section[data-camera]{overflow:visible}' : '')
+    (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '')
 
   const entry = pages.indexOf(entryPage(project))
   const runtime = `
     (() => {
       const pages = [...document.querySelectorAll('[data-page]')], views = ${JSON.stringify(documents)}
+      const __name = value => value
       const byId = id => document.getElementById(id)
       const pageFor = id => pages.find(page => page.dataset.page === id)
-      let active, index
+      let active, index, visit
       const journey = (${glxJourney.toString()})()
+      ${gated ? `const requirements = new Map(${JSON.stringify(pages.filter(p => p.requires).map(p => [p.id,p.requires]))})
+      const message = byId('blocked')
+      message.onclick = () => message.hidden = true
+      function canVisit(id) {
+        const reason = active && id !== active.dataset.page && journey.blocked(requirements.get(id))
+        message.hidden = !reason
+        if (reason) message.textContent = reason + '  ×'
+        return !reason
+      }` : ''}
       const current = () => ({pageId:active.dataset.page${cameras ? ',cameraId:focus?.id' : ''}${states ? ',stateId:active.dataset.state' : ''}})
       ${transitions ? `const transition = (${glxViewTransition.toString()})
       const transitions = ${JSON.stringify(pages.map(p => p.transition))}
       let moving` : ''}
       ${sharedMedia ? globalMediaScript : ''}
-      const loaded = new WeakMap()
+      const mounted = new WeakMap(), loaded = new WeakMap()
+      // A visit owns the result, not the frame. Superseding a visit releases
+      // its callers immediately, but never restarts a partially loaded program.
+      function mountPage(page) {
+        for (const slot of page.querySelectorAll('template[data-frame]')) slot.replaceWith(slot.content)
+        const frames = [...page.querySelectorAll('[data-view]')]${loading === 'print' ? ".filter(frame => !frame.closest('[data-block][hidden]'))" : ''}
+        return Promise.all(frames.map(frame => {
+          if (!mounted.has(frame)) mounted.set(frame, mount(frame))
+          return mounted.get(frame)
+        })).then(results => results.every(Boolean))
+      }
       ${slides.length ? `const slides = ${JSON.stringify(slides)}
       const pendingSlides = new Map()
       function startSlides() {
         for (const [target,source] of pendingSlides) {
-          if (!loaded.get(source) || !loaded.get(target)) continue
+          if (!loaded.has(target) || source.closest('[hidden]') || target.closest('[hidden]')) continue
           pendingSlides.delete(target)
           target.contentDocument?.getElementById('ppt-steps')?.pptStep?.(0)
         }
       }` : ''}
+      ${states ? 'const enteredState = new WeakMap()' : ''}
       function notifyFrame(frame) {
-        const visible = !frame.closest('[hidden]')
-        if (loaded.get(frame) === visible) return
-        loaded.set(frame, visible)
-        ${slides.length ? 'if (visible && pendingSlides.size) startSlides()' : ''}
-        frame.contentDocument?.defaultView?.dispatchEvent(new Event(visible ? 'glx.pageshow' : 'glx.pagehide'))
+        const visible = !frame.closest('[hidden],[data-band-hidden]')
+        const view = frame.contentDocument?.defaultView
+        if (loaded.get(frame) !== visible) {
+          loaded.set(frame, visible)
+          view?.dispatchEvent(new Event(visible ? 'glx.pageshow' : 'glx.pagehide'))
+        }
+        ${states ? `const id = visible && frame.closest('[data-page]').dataset.state
+        if (enteredState.get(frame) !== id) {
+          enteredState.set(frame,id)
+          if (id) view?.dispatchEvent(new CustomEvent('glx.statechange',{ detail:{id,sourceIds:states.find(s=>s.id===id)?.sourceIds} }))
+        }` : ''}
       }
       function visibility(page) {
+        ${slides.length ? 'if (pendingSlides.size) startSlides()' : ''}
         for (const frame of page.querySelectorAll('[data-view]')) if (loaded.has(frame)) notifyFrame(frame)
       }
       ${menus ? `function closeMenus(except) {
@@ -373,7 +445,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       }` : ''}
       const projection = (${glxViewProjection.toString()})
       function fit() {
-        const {x,y,w,h} = ${cameras ? `focus?.viewport ?? (focus ? {
+        const {x,y,w,h} = ${cameras ? `focus?.measured ?? focus?.viewport ?? (focus ? {
           x:parseFloat(focus.block.style.left), y:parseFloat(focus.block.style.top),
           w:parseFloat(focus.block.style.width), h:parseFloat(focus.block.style.height)
         } : null) ??` : ''}
@@ -383,11 +455,30 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         let height = document.documentElement.clientHeight || innerHeight
         ${buttons ? `const bar = document.querySelector('nav').offsetHeight
         if (bar) height = Math.max(1, height - bar - 16)` : ''}
-        active.style.transform = projection({x,y,w,h}, {w:width,h:height}${cameras ? ',focus?.rotation' : ''}).transform
+        const view = projection({x,y,w,h}, {w:width,h:height}${cameras ? ',focus?.rotation' : ''})
+        active.style.transform = view.transform
+        ${zoomLayers ? `
+        const zoom = view.zoom / Math.min(width / parseFloat(active.style.width), height / parseFloat(active.style.height))
+        let changed = false
+        for (const block of active.querySelectorAll('[data-zoom-band]')) {
+          const shown = (${visibleAtZoom.toString()})(JSON.parse(block.dataset.zoomBand),zoom)
+          if (shown === block.hasAttribute('data-band-hidden')) {
+            block.toggleAttribute('data-band-hidden', !shown)
+            block.style.visibility = shown ? '' : 'hidden'
+            changed = true
+          }
+        }
+        if (changed) visibility(active)` : ''}
       }
       function go(id, camera, returning = false) {
+        ${loading === 'print' ? 'return false' : ''}
         const page = pageFor(id)
         if (!page) throw new Error('未知页面 ' + id)
+        ${gated ? 'if (!returning && !canVisit(id)) return false' : ''}
+        ${present?.routes ? 'endPresentation()' : ''}
+        visit?.finish(false)
+        const next = visit = {}
+        next.ready = new Promise(resolve => { next.finish = resolve })
         const pageChanged = active !== page
         ${cameras ? `if (!returning && camera === undefined)
           camera = cameras.find(c => c.pageId === id && c.initial && !c.block?.hidden)` : ''}
@@ -401,13 +492,19 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           ${cameras ? 'delete active.dataset.camera' : ''}
         }
         active = page
+        ${gated ? 'if (page.dataset.state) journey.visited.add(page.dataset.state)' : ''}
         index = pages.indexOf(page)
         page.hidden = false
-        ${sharedMedia ? 'if (pageChanged) moveMedia(page)' : ''}
+        ${teacher ? `teacher.show(id${present?.routes ? `,order && {
+          previous: byId('present-prev').disabled, next: byId('present-next').disabled,
+          skip: byId('present-skip').disabled, replay: byId('present-start').disabled,
+        }` : ''})` : ''}
+        ${sharedMedia ? 'moveMedia(page)' : ''}
         ${cameras ? `focus = camera
           if (focus) active.dataset.camera = focus.id
           else delete active.dataset.camera` : ''}
         ${cameraMenu ? 'updateCameras()' : ''}
+        ${webCamera ? 'alignCamera()' : ''}
         ${stateMenu ? 'updateStates()' : ''}
         ${menus ? 'closeMenus()' : ''}
         ${linear && relative ? `byId('back').disabled = index === 0
@@ -416,9 +513,14 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           byId('jump').textContent = destinations[index] ? '跳至 ' + destinations[index].title : ''` : ''}
         fit()
         ${transitions ? 'moving = transition(page, { from, camera, transition:transitions[index], pageChanged })' : ''}
-        visibility(page)
+        mountPage(page).then(ok => {
+          if (visit !== next) return
+          visibility(page)
+          next.finish(ok && visit === next)
+        })
+        return next.ready
       }
-      const reader = window.reader = {go:id => go(id), restart: () => location.reload(), outlet() {}}
+      const reader = window.reader = {go:id => go(id), ready: () => visit.ready, restart: () => location.reload(), outlet() {}}
       reader.back = () => {
         const visit = journey.back(current(), () => true)
         if (!visit) return false
@@ -426,8 +528,8 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         go(visit.pageId, ${cameras ? 'cameras.find(c => c.id === visit.cameraId && !c.block?.hidden)' : 'undefined'}, true)
         return true
       }
-      ${relative ? `reader.previous = () => { if (index) go(pages[index - 1].dataset.page) }
-        reader.next = () => { if (pages[index + 1]) go(pages[index + 1].dataset.page) }` : ''}
+      ${relative ? `reader.previous = () => { if (index) return go(pages[index - 1].dataset.page) }
+        reader.next = () => { if (pages[index + 1]) return go(pages[index + 1].dataset.page) }` : ''}
       ${linear && relative ? `byId('back').onclick = reader.previous
         byId('next').onclick = reader.next` : ''}
       ${fixed ? `const destinations = ${JSON.stringify(pages.map(page => page.nextPageId && {
@@ -436,15 +538,16 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         reader.jump = () => { if (destinations[index]) go(destinations[index].id) }` : ''}
       ${linear && fixed ? "byId('jump').onclick = reader.jump" : ''}
       ${cameras ? cameraScript(canvas, compact, showControls) : ''}
-      ${states ? stateScript(project, compact, showControls) : ''}
+      ${states ? stateScript(project, compact, showControls, gated) : ''}
       ${code}
-      ${menus ? "document.querySelector('nav').addEventListener('click', action)" : ''}
+      ${menus && selectors ? "document.querySelector('nav').addEventListener('click', action)" : ''}
       ${menus > 1 ? `for (const item of document.querySelectorAll('summary')) {
         item.onclick = () => closeMenus(item.parentElement)
       }` : ''}
       ${outlets || placements ? `function goToTarget(target) {
         if (target.disabled) return
         if (target.back) return reader.back()
+        ${states ? 'if (target.stateId) return reader.state(target.stateId)' : ''}
         ${cameras ? `if (target.cameraId) {
           const camera = cameras.find(c => c.id === target.cameraId)
           if (camera && !camera.block?.hidden) go(camera.pageId, camera)
@@ -452,12 +555,12 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         }` : ''}
         go(target.pageId)
       }` : ''}
+      ${canvas.blocks.some(b => b.outlets?.some(o => o.id.startsWith('svg:'))) ? `
+        for (const button of document.querySelectorAll('[data-svg-outlet]'))
+          button.addEventListener('click', () => goToTarget(JSON.parse(button.dataset.svgOutlet)))` : ''}
       ${placements ? readerPlacements(canvas.blocks.some(b => b.onClick?.trigger && !b.onClick.disabled)) : ''}
-      go(pages[${entry}].dataset.page)
-      addEventListener('resize', fit)
-      ${buttons ? "if (window.ResizeObserver) new ResizeObserver(fit).observe(document.querySelector('nav'))" : ''}
       ${trackLinkClick(selectors)}
-      for (const frame of document.querySelectorAll('[data-view]')) {
+      function mount(frame) {
         ${outlets ? `const exits = JSON.parse(frame.dataset.outlets || '[]')` : ''}
         let claim
         frame.reader = { ...reader,
@@ -486,21 +589,62 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
             return true
           }
           if (page !== active || frame.closest('[hidden]') || target.closest('[hidden]')) return false
-          return target.contentDocument?.getElementById('ppt-steps')?.pptStep?.(step) ?? false
+          const turn = visit
+          // A click already reached its source. Wait only for the slide,
+          // or cancellation, even if other assets on this page are slow.
+          if (!await Promise.race([mounted.get(target), turn.ready]) ||
+              turn !== visit || frame.closest('[hidden]') || target.closest('[hidden]')) return false
+          const ok = await target.contentDocument?.getElementById('ppt-steps')?.pptStep?.(step)
+          return turn === visit && ok === true
         }` : ''}
-        frame.onload = () => {
-          const doc = frame.contentDocument
-          if (!doc) return
+        // Bind at parse time. Native clicks (in particular media play)
+        // cannot be replayed after an unrelated image finishes loading.
+        let attached
+        frame.attachReader = doc => {
+          if (attached === doc) return
+          attached = doc
           claim = trackLinkClick(doc)
+          ${present ? 'bindRemote(doc,frame)' : ''}
           ${selectors ? "doc.addEventListener('click', event => action(event,frame))" : ''}
           ${placements ? `const block = frame.closest('[data-placement]')
           if (block) bindPlacement(block,doc)` : ''}
           if (doc.URL.split('#')[0] === 'about:srcdoc') doc.defaultView.addEventListener('click', ${srcdocFragmentClick})
-          loaded.delete(frame)
-          notifyFrame(frame)
+        }
+        let finish
+        const ready = new Promise(resolve => { finish = resolve })
+        frame.onload = () => {
+          const doc = frame.contentDocument
+          if (!doc) return finish(false)
+          if (doc.URL === 'about:blank' && !loaded.has(frame)) return
+          frame.attachReader(doc)
+          const first = !loaded.has(frame)
+          loaded.set(frame, undefined)
+          ${webCamera ? "if (focus?.follow && frame.closest('[data-page]') === active && frame.closest('[data-block]') === (focus.block || null)) alignCamera()" : ''}
+          ${slides.length ? 'if (pendingSlides.has(frame)) startSlides()' : ''}
+          ${loading === 'print' ? '' : "if (!first || frame.closest('[hidden]')) notifyFrame(frame)"}
+          finish(true)
         }
         frame.srcdoc = views[frame.dataset.view]
+        return ready
       }
+      ${loading === 'print' ? `reader.prepareSheet = id => mountPage(pageFor(id))` : `
+      ${present?.runtime ?? ''}
+      ${teacher ? `const teacher = (${mountTeacher.toString()})(document.body,${JSON.stringify(teacher)},
+        ${JSON.stringify(pages.map(({id,title})=>({id,title})))},${JSON.stringify(teacherLabels)},(key,target) => {
+          ${present?.routes ? `if (order) {
+            if (key === 'previous' || key === 'next') return turn(key === 'previous' ? -1 : 1)
+            if (key === 'replay') return present(pageEdge(-1)+1)
+            if (key === 'skip') return turn(1,true)
+          }` : ''}
+          if (key === 'previous') return reader.previous?.()
+          if (key === 'next') return reader.next?.()
+          go(target ?? pages[${entry}].dataset.page)
+        })` : ''}
+      ${progress ? readerProgress(project, states, cameras) : ''}
+      go(pages[${entry}].dataset.page)
+      ${loading === 'all' ? 'for (const page of pages) if (page !== active) mountPage(page)' : ''}
+      addEventListener('resize', fit)
+      ${buttons ? "if (window.ResizeObserver) new ResizeObserver(fit).observe(document.querySelector('nav'))" : ''}`}
     })()`
   return { controls, styles, runtime }
 }

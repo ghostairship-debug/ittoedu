@@ -10,10 +10,13 @@ import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { ImageEditControls, ImageEditPanel, ImageNumber } from '../editing/image/ImageEditPanel'
 import { GlxImageCrop } from './GlxImageCrop'
 import { GlxSvgEditor, type SvgEditing } from './GlxSvgEditor'
+import { isolateInScene } from './glxSceneEdits'
 import { surfaceRotation } from './glxSurfaceGeometry'
 import { dragImageChoice, readImageChoice } from './glxImageTransfer'
 
 type Props = SvgEditing & {
+  stateId?: string
+  onIsolate?(blockId: string): void
   root: RefObject<HTMLDivElement | null>
   directory?: string
   block: ProjectData['canvas']['blocks'][number]
@@ -54,7 +57,7 @@ function SafeAreasEditor({ areas, change }: { areas: SafeAreas; change(next: Saf
   </details>
 }
 
-export function GlxImageEditor({ root, block, file, project, directory, revision, onChange, onSource, onClose, ...svg }: Props) {
+export function GlxImageEditor({ root, block, file, project, directory, revision, onChange, onSource, onClose, stateId, onIsolate, ...svg }: Props) {
   const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: DOMRect; rotation: number; element: HTMLElement }>()
   const [imageTools, setImageTools] = useState(false)
   const [cropping, setCropping] = useState<{ revision: number; src: string }>()
@@ -71,6 +74,18 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
   const pages = project?.deck.pages.filter(p => affected.some(item => blockOnPage(item, p.id)))
   const branches = project?.canvas.states.filter(s => affected.some(item =>
     blockOnPage(item, s.pageId) && blockVisibleForReader(item, s)))
+  const scene = branches?.find(s => s.pageId === block.pageId && (stateId ? s.id === stateId : s.initial))
+  const isolated = block.stepSourceId && branches?.length === 1 && !together
+  async function isolate() {
+    if (busy || !project || !scene || !svg.onWrite || !onIsolate) return
+    setBusy(true)
+    try {
+      const { id, operations } = isolateInScene(project, scene, block)
+      await svg.onWrite([], revision, operations)
+      onIsolate(id)
+    } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
+    finally { setBusy(false) }
+  }
   const results = window.desktopAPI.imageResults
   const canChoose = window.desktopAPI.execution && results?.choices && results.readChoice
   useLayoutEffect(() => {
@@ -169,6 +184,9 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
         resultPicker={canChoose && <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>从图片成果选择</button>}>
         <div className="glx-image-scope">
           <small title={block.path}>{block.name || block.path.split('/').pop()}</small>
+          {scene && !block.groupId && !block.global && !block.locked && svg.onWrite && onIsolate && !together &&
+            (isolated ? <small>仅本步 · {scene.name}</small> :
+              <button type="button" onClick={isolate} title="位置、大小、换图和裁剪将独立于其他步骤">仅本步使用独立副本</button>)}
           {editable.length > 1 && <label><input type="checkbox" checked={together}
             onChange={event => setSharedPath(event.target.checked ? block.path : undefined)} />
             同时替换共享图片（{editable.length} 处）</label>}

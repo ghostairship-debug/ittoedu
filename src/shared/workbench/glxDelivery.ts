@@ -9,6 +9,9 @@ export const glxDeliveryRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('reader'),
     scope: deliveryScopeSchema.optional(),
     profile: z.enum(['safe', 'enhanced']),
+    preloadPages: z.boolean().optional(),
+    readerProgress: z.boolean().optional(),
+    presentation: z.boolean().optional(),
     protection: z.object({
       preventCopy: z.boolean().optional(),
       visibleWatermark: z.string().optional(),
@@ -18,7 +21,7 @@ export const glxDeliveryRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('original'), sourcePath: z.string().min(1) }).strict(),
   z.strictObject({
     type: z.literal('print'),
-    output: z.enum(['preview', 'pdf', 'print']),
+    output: z.enum(['preview', 'pdf', 'print', 'pptx', 'docx']),
     scope: deliveryScopeSchema.optional(),
     cameraId: z.string().min(1).optional(),
     paper: z.enum(['A4', 'A3', 'Letter']),

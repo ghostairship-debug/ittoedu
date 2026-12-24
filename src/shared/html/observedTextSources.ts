@@ -3,7 +3,7 @@ import { scripts } from './programRouteSyntax'
 import { legacyConsumerId, legacyRuleScript } from './v2/legacyReplay'
 
 export function authoredTextScripts(source: string) {
-  const inputs = scripts(source).inputs
+  const inputs = scripts(source, 'html', undefined, 'writers').inputs
   if (!source.includes('cw-html-') && !source.includes('__cwPageTextOverrides')) return inputs
   const software = new Set(scanHtmlSource(source).tokens.filter(t => t.name === 'script' && t.kind === 'start-tag'
     && t.attributes?.some(a => a.name === 'id' && legacyConsumerId.test(a.decodedValue ?? '')))

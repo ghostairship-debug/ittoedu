@@ -4,7 +4,7 @@
  */
 export function componentPaintStack(root: Element | ShadowRoot, x: number, y: number, ignore = '', shadowOf?: (element: Element) => ShadowRoot | null | undefined,
   scope?: { prepared: Map<Element | ShadowRoot, { inline: (HTMLElement | SVGElement)[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
-    linearTransform?: (element: Element) => number[] | undefined
+    linearTransform?: (element: Element) => number[] | undefined; readOnly?: boolean
     paint: Map<Element, (x: number, y: number) => boolean>; shown: Map<Element, boolean> }): Element[] {
   const doc = root.ownerDocument, win = doc.defaultView
   if (!win) return []
@@ -23,7 +23,7 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       tree.adoptedStyleSheets = [...previousSheets, rule]
       restore = () => { tree.adoptedStyleSheets = previousSheets }
       if (scope) scope.restore.push(restore)
-      const inline = [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement | SVGElement =>
+      const inline = scope?.readOnly ? [] : [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement | SVGElement =>
         (element instanceof win.HTMLElement || element instanceof win.SVGElement) && element.style.getPropertyPriority('pointer-events') === 'important'
         && element.style.pointerEvents === 'none' && !(ignore && element.closest(ignore)))
       prepared = { inline, passiveCanvases, styles: inline.map(element => element.getAttribute('style')!) }

@@ -65,11 +65,13 @@ interface HtmlCoursePlayer {
 
 /** Returns false only when this is an ordinary HTML preview, whose pagination stays in charge. */
 export async function htmlCourseNavigateOperation(index: number): Promise<boolean> {
-  const reader = (window as Window & { reader?: { go(id: string): void } }).reader
+  const reader = (window as Window & { reader?: { go(id: string): void; ready?(): Promise<boolean> } }).reader
   const pages = document.querySelectorAll<HTMLElement>('body > section[data-page]')
   if (typeof reader?.go === 'function' && pages.length) {
     const page = pages[Math.max(0, Math.min(pages.length - 1, index))]!
     reader.go(page.dataset.page!)
+    if (typeof reader.ready === 'function' && (!await reader.ready() || page.hidden))
+      throw new Error('目标页未能完成加载或已切换到另一页。')
     return true
   }
   // Older exported HTML can still be opened as an ordinary web document.

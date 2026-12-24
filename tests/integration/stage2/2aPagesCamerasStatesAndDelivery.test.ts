@@ -151,6 +151,8 @@ it('同批替换唯一页更新入口，跨目录复制继续运行原目录的�
   edit(session, [{ op: 'page.duplicate', pageId: 'a', newPageId: 'copy', path: 'copy.html' }])
   const { window } = await openReader(session.snapshot())
   try {
+    expect(window.document.querySelector('[data-page="copy"] iframe')).toBeNull()
+    window.reader.go('copy')
     const copy = window.document.querySelector<HTMLIFrameElement>('[data-page="copy"] iframe')!
     const doc = new window.DOMParser().parseFromString(copy.srcdoc, 'text/html')
     expect(doc.querySelector('base[href]')).toBeNull()

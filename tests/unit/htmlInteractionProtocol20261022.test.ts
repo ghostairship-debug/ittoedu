@@ -260,8 +260,9 @@ it('retains the current pointer range and word intent while its source target is
     message({ event: 'selection', handle: 'old', anchor: 0, focus: 2 })
     pending[1]!({ revision: 1, targets: [{ handle: 'current', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve()
-    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ report: expect.objectContaining({ handle: 'current',
-      selection: { anchor: 5, focus: 5, word: true } }) }), expect.any(String), undefined)
+    // Selection is a successful action even when only an AI quote is available.
+    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ resolved: expect.objectContaining({ status: 'not-editable' }),
+      report: expect.objectContaining({ handle: 'current', selection: { anchor: 5, focus: 5, word: true } }) }), undefined, undefined)
     const count = onTarget.mock.calls.length
     pending[0]!({ revision: 1, targets: [{ handle: 'old', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve(); expect(onTarget).toHaveBeenCalledTimes(count)
@@ -391,6 +392,12 @@ it('measures only current intersections after scrolling and leaves formerly conf
     measured.length = 0
     intersect([{ target: first, isIntersecting: false }, { target: second, isIntersecting: true }]); drain()
     expect(measured).not.toContain('first'); expect(measured).toContain('second')
+    sent.mockClear()
+    command({ type: 'html-preview.edit-mode', loadId: 'load', enabled: true, requestId: 'local', locateOnly: true })
+    expect(sent.mock.calls.some(([message]) => message.event === 'edit-targets')).toBe(false)
+    const marks = document.querySelector('[data-html-preview-edit-markers]')?.shadowRoot?.querySelectorAll('div')
+    expect(marks).toHaveLength(1)
+    expect(marks?.[0]?.style.borderStyle).toBe('dashed')
   } finally {
     release()
     ;(window as Window & { __cwHtmlFrameAuthoring?: { dispose(): void } }).__cwHtmlFrameAuthoring?.dispose()

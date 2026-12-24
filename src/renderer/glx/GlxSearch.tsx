@@ -1,14 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ClipboardCheck, Download, Search, SquareTerminal, X } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
+import { previewIssues } from './glxPreviewIssues'
+import { encodeValue } from './glxSearchSource'
 import { backgroundChanges, priorText, searchChanges, searchIndex, searchMatches, type GlxSearchChange, type GlxSearchTarget,
   type SearchFilter, type SearchHistory, type SearchMatch } from './glxSearchIndex'
 import './GlxSearch.css'
 
 export interface GlxSearchProps {
+  previewRoot?: RefObject<HTMLElement | null>
   open: boolean; project: ProjectData; revision: number; pageId: string; selectedPages?: readonly string[]
   drafts?: Record<string, string>; undoHead?: DocumentSnapshot['undoHead']
   pausedPageId?: string; readOnly?: boolean; initialMode?: 'search' | 'check'
@@ -22,12 +25,14 @@ const names = { all: '全部', text: '正文', source: '源码', file: '文件�
 type Kind = SearchFilter['kind']
 const kinds = (Object.keys(names) as Kind[]).filter(kind => kind !== 'issue')
 const palette = (kind: Kind) => kind === 'color' || kind === 'font' || kind === 'size'
+const checkScope = '检查可识别的源码、依赖、联动字段和出口，并列出当前预览已发生的错误。其他运行路径仍须试运行。'
 
 function exportReport(title: string, revision: number, rows: SearchMatch[], skipped: string[]) {
   const lines = rows.map(row => [row.issue === 'error' ? '已发现' : '未验证', row.path,
+    row.line && '第 ' + row.line + ' 行',
     row.places.map(p => p.title).join('、'), row.label, row.value].filter(Boolean).join('　'))
   const blob = new Blob(['\uFEFF', [title + ' · 修订 ' + revision + ' · 当前筛选',
-    '仅含已识别的源码与出口检查，未覆盖全部运行路径。', ...lines,
+    checkScope, ...lines,
     ...skipped.map(path => '未解析大文件　' + path)].join('\r\n')], { type: 'text/plain;charset=utf-8' })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
@@ -37,6 +42,7 @@ function exportReport(title: string, revision: number, rows: SearchMatch[], skip
 }
 
 function Preview({ row, replacement }: { row: SearchMatch; replacement?: string }) {
+  if (row.issue) return <span className="glx-find-text">{row.value}</span>
   const { at, length, value } = row
   const cropped = at + length > 116 && !at
   return <span className="glx-find-text">
@@ -51,7 +57,7 @@ function Preview({ row, replacement }: { row: SearchMatch; replacement?: string 
 /** Mounted once per document so a trip to the source does not discard the
  * current query or scroll position. Only index an open search, never on save. */
 export function GlxSearch({ open, project, revision, pageId, selectedPages, pausedPageId, readOnly, drafts, undoHead,
-  initialMode = 'search', commands, onEdit, onLocate, onClose }: GlxSearchProps) {
+  initialMode = 'search', commands, onEdit, onLocate, onClose, previewRoot }: GlxSearchProps) {
   const [kind, setKind] = useState<Kind>('all')
   const [query, setQuery] = useState(''), [replacement, replace] = useState('')
   const [exact, setExact] = useState(false)
@@ -97,9 +103,17 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   const index = useMemo(() => open ? searchIndex(project, large, changes, revision, drafts) : undefined,
     [open, project, large, changes, revision, drafts])
   const filter = check ? 'issue' : kind
-  const rows = useMemo(() => index ? searchMatches(index.entries, {
+  const entries = useMemo(() => {
+    if (!index || !check || !previewRoot?.current) return index?.entries
+    const issues = previewIssues(previewRoot.current, project.files)
+    return index.entries.concat(issues.map(({ blockId, ...issue }) => ({
+      ...issue, kind: 'issue' as const, issue: 'error' as const,
+      uses: index.placements.get(issue.path)?.filter(p => p.pageId === pageId && p.blockId === blockId) ?? [],
+    })))
+  }, [index, check, previewRoot, project.files, pageId])
+  const rows = useMemo(() => entries ? searchMatches(entries, {
     query: check ? '' : query, kind: filter, pages: targets, shared, exact,
-  }) : [], [index, query, filter, check, scopeKey, shared, exact])
+  }) : [], [entries, query, filter, check, scopeKey, shared, exact])
   if (!open || !index) return null
   const available = (row: SearchMatch) => !readOnly && !!row.edit && !row.reason
   const picked = rows.filter(row => selected.has(row.key) && available(row))
@@ -107,6 +121,9 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   const group = picked[0]?.kind
   const eligible = (row: SearchMatch) => available(row) && (!group || group === row.kind)
   const style = palette(kind)
+  const collection = kind === 'font' || kind === 'color' ? kind : undefined
+  const saved = collection ? project.deck.palette?.[collection] ?? [] : []
+  const collectionName = kind === 'color' ? '工程色板' : '工程字体'
   const presets = style ? [...new Set(index.entries.filter(f => f.kind === kind &&
     (!targets || f.uses.some(p => targets.includes(p.pageId)))).map(f => f.value))] : []
   const all = rows.filter(row => eligible(row) && !row.hidden && row.kind === (group ?? (style ? kind : 'text')))
@@ -139,10 +156,24 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
       : project.deck.pages.find(p => p.id === use?.pageId)?.path === path
     const source = drafts?.[path] ?? project.files[path]
     const exact = row.kind === 'text' && from !== undefined && typeof source === 'string' && source.slice(from, to) === row.value
-    const start = from ?? (typeof source === 'string' && ['file', 'change', 'manual'].includes(row.kind) ? 0 : undefined)
+    const start = from ?? (typeof source === 'string' && ['file', 'change', 'manual', 'issue'].includes(row.kind) ? 0 : undefined)
     onClose()
     onLocate({ path, ...(owns && { pageId: use.pageId, blockId: use.blockId }),
       from: exact ? from! + row.at : start, to: exact ? from! + row.at + row.length : to ?? start, cell, sheet: row.sheet })
+  }
+  async function updatePalette(remove?: string) {
+    if (!collection || sending.current || readOnly) return
+    sending.current = true; setBusy(true)
+    try {
+      const list = { color: [], font: [], ...project.deck.palette }
+      const value = remove ?? encodeValue({ kind: collection, edit: collection, label: collectionName, value: '' }, replacement || query)
+      if (!remove && saved.includes(value)) return notify('已在' + collectionName + '中。')
+      list[collection] = remove ? saved.filter(item => item !== value) : [...saved, value]
+      await onEdit([], revision, [{ op: 'page.update', pageId, patch: {},
+        palette: list.color.length || list.font.length ? list : null }])
+      notify(remove ? '已从' + collectionName + '移除，已有样式保持不变。' : '已加入' + collectionName + '。')
+    } catch (err) { notify(err instanceof Error ? err.message : '请检查样式。') }
+    finally { sending.current = false; setBusy(false) }
   }
   async function apply() {
     if (sending.current || !picked.length || readOnly) return
@@ -203,6 +234,18 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
             {!!all.length && <button onClick={() => select(new Set(hasAll ? [] : [...selected, ...all.map(row => row.key)]))}>
               {hasAll ? '取消全选' : '全选' + names[all[0].kind] + ' ' + all.length}</button>}</>}
       </div>
+      {collection && !check && <div className="glx-find-palette" aria-label={collectionName}>
+        <button disabled={busy || readOnly || !(replacement || query).trim()} onClick={() => updatePalette()}
+          title={'保存' + (replacement ? '替换值' : '查找值') + '供全作复用'}>加入{collectionName}</button>
+        {saved.map(value => <span className="glx-find-swatch" key={value}>
+          <button disabled={busy || readOnly} aria-label={'替换为 ' + value} aria-pressed={replacement === value}
+            onClick={() => { replace(value); notify('') }}>
+            {collection === 'color' && <i style={{ backgroundColor: value }} />}{value}
+          </button>
+          <button disabled={busy || readOnly} aria-label={'从' + collectionName + '移除 ' + value}
+            onClick={() => updatePalette(value)}><X size={12}/></button>
+        </span>)}
+      </div>}
       {style && !check && presets.length > 0 && <div className="glx-find-palette" aria-label="工程样式">
         {presets.map(value => <button key={value} aria-pressed={exact && value === query} onClick={() => {
           setExact(true)
@@ -211,7 +254,8 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
           {kind === 'color' && <i style={{ backgroundColor: value }} />}{value}</button>)}
       </div>}
       <div className="glx-find-list" ref={list} onScroll={e => { scroll.current = e.currentTarget.scrollTop }}>
-        {check && <p>仅检查已识别的源码问题与出口。手势是否可达、动态分支和自由脚本仍须试运行。</p>}
+        {check && <p>{checkScope}</p>}
+        {!check && (kind === 'manual' || kind === 'change') && <p>包含本次打开期间的修改和原件内保留的记录。直接写入源码的修改在重开后不保留历史。</p>}
         {!check && fileSearch && <button className="glx-find-command" disabled={busy}
           onClick={() => { onClose(); fileSearch.run(query) }}>
           <Search size={15} />{fileSearch.label}<ArrowRight size={14} /></button>}
@@ -244,6 +288,12 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
             {row.places.map(p => <button key={JSON.stringify([p.pageId, p.blockId, p.title])} title="回到画布位置"
               disabled={busy} onClick={() => locate(row, p)}>
               {p.title}{p.pageId === pausedPageId && ' · 有现场'}</button>)}
+            {!readOnly && !busy && row.innerPage && !drafts?.[row.path] && row.places.map(p =>
+              !p.blockId && project.deck.pages.some(page => page.id === p.pageId && page.path === row.path) &&
+              <button key={'inner-' + p.pageId} title={p.title} onClick={() => {
+                onClose()
+                onLocate({ path: row.path, pageId: p.pageId, innerPage: row.innerPage })
+              }}>打开内页</button>)}
           </div>}</div>
         </article>)}
         {count < rows.length && <button onClick={() => show(count + 100)}>显示更多结果</button>}

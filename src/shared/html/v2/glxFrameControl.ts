@@ -7,6 +7,8 @@ export type FramePatch = {
   kind: 'text' | 'sheet' | 'style' | 'data-jump'
   path: FrameStep[]; child?: number; before: string; after: string
 } | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
+  | { kind: 'local-sheet'; before: string; after: string }
+  | { kind: 'caption'; selector: string; index: number; before: string; after: string }
   | { kind: 'record'; writer: number; record: number; field: number; before: string; after: string }
   | { kind: 'prose'; path: FrameStep[]; child: number; size: number; from: FrameProse[]; to: FrameProse[] }
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
@@ -51,7 +53,36 @@ export function installGlxFrameControl(previewReveals = false) {
   window.addEventListener('glx.pagehide', leave)
   window.addEventListener('pagehide', leave)
   const animations = new Set<Animation>(), media = new Set<HTMLMediaElement>()
+  let trialStarted = false
+  const entrances = new Map<KeyframeEffect, Pick<EffectTiming, 'easing' | 'fill'>>()
+  // Show the destination of one-shot reveals in the initial author view.
+  // A constant easing changes the sampled picture without seeking through
+  // delays, resolving finished, or dispatching the work's end handlers.
+  function exposeEntrance(item: Animation) {
+    const effect = item.effect
+    if (!(effect instanceof KeyframeEffect) || entrances.has(effect) || item.playbackRate <= 0 ||
+        item instanceof CSSTransition || item.timeline !== document.timeline) return
+    const timing = effect.getComputedTiming()
+    if (timing.iterations !== 1 || timing.iterationStart || !Number.isFinite(timing.activeDuration) || !timing.activeDuration) return
+    const frames = effect.getKeyframes()
+    const reversed = timing.direction === 'reverse' || timing.direction === 'alternate-reverse'
+    if (reversed) frames.reverse()
+    const a = frames[0], b = frames.at(-1)
+    if (!a || !b || Number(a.opacity) > Number(b.opacity) || b.visibility === 'hidden') return
+    const reveal = Number(a.opacity) < Number(b.opacity) || a.visibility === 'hidden' && b.visibility === 'visible'
+    const slide = (value: unknown) => typeof value === 'string' && /translate(?:3d|[XY])?\([^)]*[1-9]/i.test(value)
+    const settle = slide(a.transform) && (b.transform === 'none' ||
+      typeof b.transform === 'string' && /^translate[XY]?\(0(?:px|%)?(?:, 0(?:px|%)?)?\)$/.test(b.transform))
+    if (!reveal && !settle) return
+    entrances.set(effect, { easing: timing.easing, fill: timing.fill })
+    effect.updateTiming({ fill: 'both', easing: reversed ? 'linear(0,0)' : 'linear(1,1)' })
+  }
   function playback(play: boolean, beforeWrite?: Set<Animation>) {
+    if (play && !trialStarted) {
+      trialStarted = true
+      for (const [effect, timing] of entrances) effect.updateTiming(timing)
+      entrances.clear()
+    }
     if (!play) {
       if (running) {
         const now = performance.now()
@@ -61,12 +92,15 @@ export function installGlxFrameControl(previewReveals = false) {
         }
       }
       for (const item of document.getAnimations?.() ?? []) {
-        if (item.playState !== 'running' || !item.playbackRate) continue
+        if ((item.playState !== 'running' && !animations.has(item)) || !item.playbackRate) continue
         // Freezing a transition started by the edit itself would show the old
         // position indefinitely. Expose its new CSS value without advancing
         // pre-existing transitions or firing the author's transitionend action.
         if (beforeWrite && item instanceof CSSTransition && !beforeWrite.has(item)) item.cancel()
-        else { item.pause(); animations.add(item) }
+        else {
+          if (item.playState === 'running') { item.pause(); animations.add(item) }
+          if (!trialStarted && editable) exposeEntrance(item)
+        }
       }
       for (const item of document.querySelectorAll<HTMLMediaElement>('audio,video')) {
         if (!item.paused && !item.ended) { item.pause(); media.add(item) }
@@ -109,6 +143,23 @@ export function installGlxFrameControl(previewReveals = false) {
     return root instanceof Element ? root : undefined
   }
 
+  // Keep the active tab, focus and playback position when editing a fixed
+  // caption in a mounted program. Its script will run from the revised source
+  // on the next load. Until then, only reconnect the same original text.
+  type Caption = Extract<FramePatch, { kind: 'caption' }>
+  const captions = new Map<string, Caption>()
+  function captionNode(caption: Caption) {
+    const found = document.querySelectorAll(caption.selector)
+    if (found.length !== 1) return
+    return Array.from(found[0].childNodes).filter((node): node is Text => node.nodeType === 3)[caption.index]
+  }
+  const redraw = new MutationObserver(records => {
+    for (const caption of captions.values()) {
+      if (!records.some(r => r.addedNodes.length || r.type === 'characterData' && r.target.nodeValue === caption.before)) continue
+      const text = captionNode(caption)
+      if (text?.data === caption.before) text.data = caption.after
+    }
+  })
   function sync(patches: FramePatch[]) {
     const writes: (() => void)[] = [], checks: (() => boolean)[] = []
     const responsive = new Set<HTMLImageElement>()
@@ -151,6 +202,34 @@ export function installGlxFrameControl(previewReveals = false) {
       }
     }
     for (const patch of patches) {
+      if (patch.kind === 'local-sheet') {
+        const id = 'gl-live-style'
+        const previous = document.getElementById(id)
+        if (previous && !(previous instanceof HTMLStyleElement)) throw Error()
+        change(() => document.getElementById(id)?.textContent ?? '', patch.before, patch.after, () => {
+          if (!patch.after) return previous?.remove()
+          const sheet = previous ?? document.createElement('style')
+          sheet.id = id
+          sheet.textContent = patch.after
+          if (!previous) document.head.prepend(sheet)
+        })
+        continue
+      }
+      if (patch.kind === 'caption') {
+        const node = captionNode(patch)
+        if (!node || node.data !== patch.before) throw Error()
+        const key = patch.index + ':' + patch.selector
+        const before = captions.get(key)?.before ?? patch.before
+        writes.push(() => {
+          node.data = patch.after
+          if (patch.after === before) captions.delete(key)
+          else captions.set(key, { ...patch, before })
+          if (captions.size) redraw.observe(document.body, { childList: true, characterData: true, subtree: true })
+          else redraw.disconnect()
+        })
+        checks.push(() => captionNode(patch)?.data === patch.after)
+        continue
+      }
       if (patch.kind === 'record') {
         if (patches.length !== 1) throw Error()
         const observer = (window as Window & { __guolingText?: {

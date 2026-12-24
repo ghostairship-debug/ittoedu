@@ -37,7 +37,7 @@
 }
 .glx-office-actions button:last-child { background: var(--accent, #167763); border-color: transparent; color: white; }
 .glx-office-range,
-.glx-office-range form { display: flex; align-items: center; gap: 6px; }
+.glx-office-range form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .glx-office-range {
   flex: none;
   padding: 5px 12px;
@@ -54,6 +54,9 @@
 }
 .glx-office-range :is(button, input) { padding: 4px 8px; }
 .glx-office-range input { width: 8em; }
+.glx-slide-conversion { flex: none; padding: 6px 12px; max-height: 26vh; overflow: auto; line-height: 1.6; }
+.glx-slide-conversion summary { cursor: pointer; color: var(--accent, #167763); }
+.glx-slide-conversion p { margin: 5px 0; }
 .glx-office-range button:hover:enabled { border-color: var(--accent, #167763); }
 :is(.glx-office-actions, .glx-office-range) button:disabled { opacity: .5; }
 .glx-office-editor > p, .glx-office-body > p { margin: 0; padding: 8px 12px; }

@@ -3,6 +3,8 @@ import { flowRichTextSegments } from '../../shared/flowRichTextSegments'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
+import { inlineTextBreakStyle } from '../../shared/html/liveEdit'
+import { patchCompositionInlineStyle } from '../../shared/composition/inlineStyle'
 import { bindListItem, pickListItem } from '../../shared/html/v2/listItemBinding'
 import { elementAt, type EditorHit, type Field } from './glxSourceEditing'
 
@@ -16,11 +18,15 @@ export function inlineBoxPath(hit: EditorHit) {
     return hit.path.slice(0, end)
 }
 
-export function formatInlineBox(source: string, hit: EditorHit, patch: Record<string, string>) {
+export function formatInlineBox(source: string, hit: EditorHit, patch: Record<string, string>, breaks?: 'pre' | 'pre-line' | 'remove') {
   const path = inlineBoxPath(hit)
   const box = path && elementAt(inspectHtmlSource(source), path)
   if (!box?.address) throw new Error('文字框位置已变化，请重新选择。')
-  const result = applyHtmlSourceEdit(source, { type: 'style', target: box.address, patch })
+  const style = breaks ? inlineTextBreakStyle(box.attributes.style, breaks) : undefined
+  if (style === box.attributes.style && !Object.keys(patch).length) return source
+  const result = applyHtmlSourceEdit(source, style !== undefined && style !== box.attributes.style
+    ? { type: 'attributes', target: box.address, patch: { style: patchCompositionInlineStyle(style ?? '', patch) || null } }
+    : { type: 'style', target: box.address, patch })
   if (!result.ok) throw new Error(result.message)
   return result.source
 }

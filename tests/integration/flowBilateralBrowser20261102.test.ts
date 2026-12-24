@@ -54,6 +54,30 @@ async function metrics(page: Page) {
   })
 }
 
+it('keeps gaps outside inline buttons, input controls and formulae while wrapping a captioned figure', async () => {
+  const page = await browser.newPage()
+  try {
+    const rows = ['<button>按钮</button>', '<input value="保留">', '<span role="math">x + y</span>'].map(control =>
+      '<p style="margin:0;line-height:36px"><span style="display:inline-block;width:100px">前文</span>' + control + '后文</p>')
+    await page.setContent(updateHtmlParagraphLayout(
+      '<style>button,input,[role=math]{display:inline-block;box-sizing:border-box;width:96px}</style>' +
+      '<div class="reading-anchor" style="width:520px">' +
+      '<figure style="--flow-bilateral:1;margin:auto;height:150px;width:180px"><figcaption>图例</figcaption></figure>' +
+      rows.join('') + '</div>'))
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    const outside = await page.evaluate(() => {
+      const figure = document.querySelector('figure')!.getBoundingClientRect()
+      return [...document.querySelectorAll('button,input,[role=math]')].map(el => {
+        const r = el.getBoundingClientRect()
+        return !el.querySelector('[data-flow-bilateral-gap]') && r.left >= figure.right && r.top < figure.bottom
+      })
+    })
+    expect(outside).toEqual([true, true, true])
+    await page.locator('input').fill('可继续编辑')
+    expect(await page.locator('input').inputValue()).toBe('可继续编辑')
+  } finally { await page.close() }
+})
+
 it('solves an embedded preview at its paper width before the initial 1px page fit is released', async () => {
   const page = await browser.newPage()
   try {

@@ -220,6 +220,7 @@
   font-size: 12px;
 }
 .glx-breadcrumb strong { font-weight: 550; color: var(--text-primary); }
+.glx-selection-context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 48px; max-width: 35%; }
 .glx-breadcrumb button, .glx-breadcrumb strong {
   overflow: hidden;
   text-overflow: ellipsis;

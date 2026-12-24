@@ -1,5 +1,6 @@
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import type { GlxSourceChange } from '../../shared/workbench/glxDesktop'
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
@@ -11,7 +12,7 @@ import { copyPath } from './glxCopyPath'
 export type Page = ProjectData['deck']['pages'][number]
 export type Operations = ProjectEditInput['operations']
 export type RailChange = { path: string; before: string; after: string }
-export type RailEdit = (operations: Operations, changes?: (RailChange | { path: string; after: string; before?: undefined })[]) => Promise<void>
+export type RailEdit = (operations: Operations, changes?: GlxSourceChange[]) => Promise<void>
 
 // The pointer indicates a gap in the original order. A stable surviving anchor
 // works even if the moved pages straddle it, unlike a fixed numerical offset.
@@ -30,7 +31,7 @@ export function movePages(pages: Page[], ids: string[], gap: number, chapterPath
   return !chapterPath && order.every((id, i) => pages[i].id === id) ? [] : operations
 }
 
-export function duplicatePages(project: ProjectData, ids: string[]) {
+export function duplicatePages(project: ProjectData, ids: string[], title?: string) {
   const files = { ...project.files }
   const operations: Operations = []
   const copies: string[] = []
@@ -41,7 +42,7 @@ export function duplicatePages(project: ProjectData, ids: string[]) {
     files[path] = ''
     copies.push(newPageId)
     operations.push({ op: 'page.duplicate', pageId: page.id, newPageId, path },
-      { op: 'page.update', pageId: newPageId, patch: { title: page.title + ' 副本' } })
+      { op: 'page.update', pageId: newPageId, patch: { title: title ?? page.title + ' 副本' } })
   }
   return { operations, copies }
 }

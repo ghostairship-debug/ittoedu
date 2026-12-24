@@ -12,10 +12,11 @@ export function placementTriggers(path: string) {
     : ['click'] as const
 }
 
-function attributes(source: string, site: OriginalSite, page: string, camera?: string) {
+function attributes(source: string, site: OriginalSite, page: string, camera?: string, state?: string) {
   const patch = site.patch(page)
   if (camera && patch.href) { patch.href = '#'; patch['data-jump'] = page }
   if (camera) patch['data-camera'] = camera
+  if (state) patch['data-state'] = state
   const result = applyHtmlSourceEdit(source, { type: 'attributes', target: site.node.address!, patch })
   if (!result.ok) throw new Error(result.message)
   return result.source
@@ -42,9 +43,9 @@ function trigger(value: string, edit: FlowEdit, previous: GlxTrigger | undefined
       if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) throw new Error('请填写有效的播放秒数。')
       return { kind: value, seconds }
     }
-    case 'event': {
+    case 'state': case 'event': {
       const name = (edit.name ?? previous?.name)?.trim()
-      if (!name) throw new Error('请填写事件名称。')
+      if (!name) throw new Error(value === 'state' ? '请选择触发状态。' : '请填写事件名称。')
       return { kind: value, name }
     }
     case 'drop': {
@@ -57,7 +58,7 @@ function trigger(value: string, edit: FlowEdit, previous: GlxTrigger | undefined
 }
 
 export function existingResponse(edges: FlowEdge[], source: FlowSource, kind: string, except?: string) {
-  if (['event', 'time', 'drop', 'animationend'].includes(kind)) return
+  if (['event', 'time', 'drop', 'animationend', 'state'].includes(kind)) return
   return edges.find(e => e.id !== except && e.trigger === kind &&
     (e.sourceId === source.id || source.parents?.includes(e.sourceId)))
 }
@@ -78,16 +79,20 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
   if (moved && !edge.canMove || edit.copy && !edge?.canCopy) throw new Error('请在原件中调整组合动作。')
   if (edit.copy && !moved) throw new Error('请选择复制到的另一个对象。')
   if (remove && !edge || !remove && !route?.jump && (!from || from.from !== edit.from)) throw new Error('请重新选择触发对象。')
-  const changedTarget = !!edit.to || !!edit.cameraId || !!edit.back
+  const changedTarget = !!edit.to || !!edit.cameraId || !!edit.stateId || !!edit.back
   const back = changedTarget ? edit.back : edge?.back
   const cameraId = changedTarget ? edit.cameraId : edge?.cameraId
   const camera = project.canvas.cameras.find(c => c.id === cameraId)
-  const pageId = changedTarget ? edit.to ?? camera?.pageId : edge?.to
+  const stateId = changedTarget ? edit.stateId : edge?.stateId
+  const state = project.canvas.states.find(s => s.id === stateId)
+  const pageId = changedTarget ? edit.to ?? camera?.pageId ?? state?.pageId : edge?.to
   const disabled = edit.disabled ?? route?.disabled
   const changedTrigger = !!edit.trigger && edit.trigger !== edge?.trigger
   if (!remove) {
     if (!back && !project.deck.pages.some(p => p.id === pageId)) throw new Error('请选择目标页。')
     if (cameraId && (!camera || camera.pageId !== pageId)) throw new Error('镜头不属于目标页。')
+    if (stateId && (!state || state.pageId !== pageId || cameraId || !moved && edge?.canState === false))
+      throw new Error('请选择目标页中的状态。已有程序入口请在原件中调整。')
     if (back && (cameraId || pageId)) throw new Error('返回来处不能同时指定固定目标。')
     if (back && edge?.canBack === false || cameraId && edge?.canCamera === false && cameraId !== edge.cameraId)
       throw new Error('请在原件中调整此动作的目标。')
@@ -102,7 +107,7 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
     return text
   }
   // The project retains an existing disabled flag when it is absent from a patch.
-  const destination = { ...(back ? { back: true } : { pageId, ...(cameraId && { cameraId }) }),
+  const destination = { ...(back ? { back: true } : { pageId, ...(cameraId && { cameraId }), ...(stateId && { stateId }) }),
     ...((disabled || !moved && route?.disabled) && { disabled }) }
   const carried = edge?.kind === 'element' || edge?.kind === 'block' ? edge.trigger : undefined
   function placement(source: FlowSource, clear: boolean) {
@@ -153,7 +158,7 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
       return
     }
     if (route?.original && !moved && kind === 'click' && !back && !disabled && (!cameraId || !route.original.node.attributes.onclick)) {
-      drafts.set(path, attributes(original(path), route.original, pageId!, cameraId))
+      drafts.set(path, attributes(original(path), route.original, pageId!, cameraId, stateId))
       return
     }
     if (route?.original && !moved) drafts.set(path, attributes(original(path), route.original, ''))
@@ -168,9 +173,9 @@ export function writeFlow(project: ProjectData, graph: FlowGraph, edit: FlowEdit
       next.trigger = trigger(kind, edit, previous?.trigger, drop ? selector(drop) : undefined)
     }
     const actions = next.branches[site?.branch ?? 0].actions, i = site?.index ?? 0
-    const action: GlxAction = { ...actions[i], kind: back ? 'back' : cameraId ? 'camera' : 'page' }
+    const action: GlxAction = { ...actions[i], kind: back ? 'back' : cameraId ? 'camera' : stateId ? 'state' : 'page' }
     if (back) delete action.target
-    else action.target = cameraId || pageId
+    else action.target = cameraId || stateId || pageId
     if (disabled) action.disabled = true
     else {
       delete action.disabled

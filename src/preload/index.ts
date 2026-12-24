@@ -380,7 +380,10 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   workspaceFiles: input => invoke(IPC_CHANNELS.workspaceFiles, input),
   studioFiles: input => invoke(IPC_CHANNELS.studioFiles, input),
   pickWorkspaceFile: () => invoke(IPC_CHANNELS.pickWorkspaceFile),
-  glx: input => invoke(IPC_CHANNELS.glx, input),
+  // Browser File grants cannot be serialized over IPC. Only the isolated
+  // preload can supply these paths. Workspace entries are checked by the host.
+  glx: input => invoke(IPC_CHANNELS.glx, input.type === 'materials'
+    ? { ...input, files: input.files && Array.from(input.files, file => webUtils.getPathForFile(file)) } : input),
   skillCatalog: input => invoke(IPC_CHANNELS.skillCatalog, input),
   officeDocument: input => invoke(IPC_CHANNELS.officeDocument, input),
   xlsxTrialSeries: input => invoke(IPC_CHANNELS.xlsxTrialSeries, input),

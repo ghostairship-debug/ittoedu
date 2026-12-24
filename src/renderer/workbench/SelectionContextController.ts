@@ -26,7 +26,9 @@ export interface SelectionCapture {
   source?: string
   visibleContext?: string
 }
-export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
+export type ContextualEditRequest =
+  | { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
+  | { htmlLocation: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'>; instruction: string; draftOnly: true }
 export function captureSelection(snapshot: DocumentSnapshot, targets: readonly ExecutionSelectionTarget[], label: string, source?: string): SelectionCapture {
   if (!targets.length) throw new Error('没有选中内容，请先选择明确的修改范围。')
   for (const target of targets) {
@@ -216,6 +218,16 @@ export class SelectionContextController {
   }
   addToDraft(selection: SelectionCapture, instruction = '') {
     return this.deliver(selection, instruction, 'draft')
+  }
+  /** A preview hit can describe a location even when there is no source field.
+   * Keep it out of the edit-target and immediate submission paths. */
+  async addHtmlLocationToDraft(committed: DocumentSnapshot, instruction: string) {
+    const { documentId, epoch, revision } = committed
+    const snapshot = await this.prepare(documentId)
+    if (snapshot.epoch !== epoch || snapshot.revision !== revision || snapshot.model.kind !== 'text' || snapshot.model.resources.glx)
+      throw new Error('网页已变化，请重新选择对象。')
+    if (!this.requestHandler) throw new Error('统一创作助手尚未就绪。')
+    this.requestHandler({ htmlLocation: { documentId, epoch, revision }, instruction, draftOnly: true })
   }
   private async deliver(selection: SelectionCapture, instruction: string, intent: 'draft' | 'content' | 'edit') {
     if ((intent !== 'draft' && !instruction.trim()) || !selection.targets.length) throw new Error('请选择内容并输入修改要求。')

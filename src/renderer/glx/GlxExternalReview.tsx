@@ -21,9 +21,9 @@ function initial(item: Item): Decision {
   return { id: item.id, choice }
 }
 
-function Compare({ item, material }: { item: Item; material?: boolean }) {
+function Compare({ item, material, pin }: { item: Item; material?: boolean; pin?: boolean }) {
   const { local, returned, base, merged } = item
-  const incoming = material ? '来源当前稿' : '外改稿'
+  const incoming = pin ? '关联时版本' : material ? '来源当前稿' : '外改稿'
   const [showDiff, setShowDiff] = useState(() => Math.max(local?.length ?? 0, returned?.length ?? 0) > 400)
   return <>
     {!item.binary && local !== undefined && returned !== undefined && local !== returned && <details open={showDiff}
@@ -105,14 +105,14 @@ export function GlxExternalReview({ review, busy, stale, error, message, materia
             {item.choices.map(choice => <button key={choice} disabled={busy || stale}
               aria-pressed={decision.choice === choice} onClick={() => change(choice)}>
               <Check size={14} aria-hidden style={{ visibility: decision.choice === choice ? 'visible' : 'hidden' }} />
-              {caption(item, choice, material)}
+              {review.pin && choice === 'returned' ? '采用关联时版本' : caption(item, choice, material)}
             </button>)}
           </div>
           {decision.choice === 'copy' && <label>新副本在工程内的位置
             <input disabled={busy || stale} value={decision.path ?? ''} placeholder="留空则自动命名，也可以填写新的相对路径"
               onChange={event => change('copy', event.target.value)} />
           </label>}
-          <Compare item={item} material={material} />
+          <Compare item={item} material={material} pin={review.pin} />
         </> : <p>{items.length ? '没有匹配的差异。' : '没有需要合回的改动。'}</p>}
       </article>
     </div>
@@ -123,10 +123,10 @@ export function GlxExternalReview({ review, busy, stale, error, message, materia
           : invalid ? <button onClick={() => { search(''); focus(false); select(invalid.id) }}>修改无效的副本路径</button>
           : <span>共 {items.length} 项 · 暂缓 {pending} 项{visible.length !== items.length && ' · 含未显示项'}</span>}
       </div>
-      <button disabled={busy} onClick={onBack}>暂不合回</button>
+      <button disabled={busy} onClick={onBack}>{review.pin ? '取消固定' : '暂不合回'}</button>
       {stale ? <button className="primary-button" disabled={busy} onClick={onRecover}><RotateCw size={14}/>重新核对</button>
         : <button className="primary-button" disabled={busy || !!invalid || decisions.length === pending}
-          onClick={() => onApply(decisions)}><Check size={14}/>确认处理 {items.length - pending} 项</button>}
+          onClick={() => onApply(decisions)}><Check size={14}/>{review.pin ? '确认固定并暂停跟随' : '确认处理 ' + (items.length - pending) + ' 项'}</button>}
     </footer>
   </>
 }

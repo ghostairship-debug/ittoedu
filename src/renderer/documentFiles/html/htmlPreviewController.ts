@@ -37,6 +37,7 @@ export interface HtmlPreviewControllerEvents {
   onSelection?(handle: string, selection: { anchor: number; focus: number; word?: boolean }): void
   onContentEditing?(editing: boolean): void
   beforeTargetChange?(target: HtmlSelectedTarget | null): Promise<boolean>
+  hasProgramWriter?(target: HtmlSelectedTarget): boolean
   onGesture?(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget): void
   onImageDrag?(origin: HtmlImageDragOrigin, cancelled?: boolean): void
   onImageFileDrag?(point: { x: number; y: number } | null, file?: File | null): void
@@ -306,7 +307,8 @@ export class HtmlPreviewController {
     this.requestSerial++
     this.pendingConfirmation = null
     this.select(null)
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, revision: this.revision, requestId, enabled }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, revision: this.revision, requestId, enabled,
+      locateOnly: !resumeField && !this.lease.development?.running }, '*')
   }
 
   // The component may mount after the frame is ready. Let its ordinary
@@ -325,10 +327,13 @@ export class HtmlPreviewController {
       handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
   }
   private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
+    if (value?.resolved.status === 'editable' && value.resolved.locator.liveText === 'none' && this.events.hasProgramWriter?.(value))
+      value.resolved.locator.liveText = 'program'
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
-    if (value?.intent === 'edit' && value.resolved.status === 'editable') this.contentEditing = true
+    if (value?.intent === 'edit' && value.resolved.status === 'editable')
+      this.contentEditing = value.resolved.locator.liveText !== 'none' && value.resolved.locator.liveImage !== false
     this.publishSelection()
     this.events.onTarget(value, issue, probes)
     this.events.onContentEditing?.(this.contentEditing)
@@ -382,6 +387,11 @@ export class HtmlPreviewController {
 
   private async confirmTargets(scanId: string, targets: HtmlTargetReport[]): Promise<void> {
     const revision = this.revision, modeSerial = this.modeSerial
+    if (!this.resumeField && targets.every(target => target.authoring?.record.scope?.['html:frame'])) {
+      this.iframe.contentWindow?.postMessage({ type: 'html-preview.confirm-targets', loadId: this.lease.loadId, scanId,
+        handles: targets.map(target => target.handle) }, '*')
+      return
+    }
     try {
       const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
         leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets })
@@ -438,7 +448,7 @@ export class HtmlPreviewController {
       if (resolved.status !== 'editable') {
         if (report.jsxCall && this.lease.development?.running) {
           this.select(next, intent === 'edit' ? '请点“改源文字”查找对应的组件源码。' : undefined)
-        } else this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
+        } else this.select(next, undefined, probes)
         return
       }
       this.select(next, undefined, probes)
@@ -548,6 +558,7 @@ export class HtmlPreviewController {
           current.report.handle === target.report.handle && current.resolved.status === 'editable' &&
           equalComponentValue(current.resolved.locator, target.resolved.locator)))) {
           const report = { ...current.report, rawText: result.patch.value }
+          if (report.live && change.kind === 'text') report.live = { ...report.live, text: result.patch.value }
           if (frame && report.geometry && change.kind === 'geometry') {
             // Another gesture can start before the page has reported its
             // post-commit layout. Advance the native CSS pivot and angle too.

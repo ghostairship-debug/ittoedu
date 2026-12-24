@@ -2,13 +2,14 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlipHorizontal2, FlipVertical2 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
-import { maxPlacedImageBytes, type MediaFileOperation, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
+import { maxEditedImagePixels, maxPlacedImageBytes, type MediaFileOperation, type MediaPoint, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import './imageTools.css'
 
-export type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand' | 'brighten'
+export type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand' | 'brighten' | 'recolor' | 'resample'
+type Size = { width: number; height: number }
 type ImagePayload = { bytes: Uint8Array<ArrayBuffer>; url: string }
 type Fit = Extract<MediaFileOperation, { type: 'image.place' }>['fit']
-const tools = [['brighten', '局部调亮'], ['adjust', '调色'], ['mosaic', '马赛克'], ['expand', '扩边'], ['place', '叠加图片'], ['caption', '文字']] as const
+const tools = [['recolor', '换色'], ['resample', '重采样'], ['brighten', '局部调亮'], ['adjust', '调色'], ['mosaic', '马赛克'], ['expand', '扩边'], ['place', '叠加图片'], ['caption', '文字']] as const
 
 // Rasterize with local fonts once. Preview, undo, Save As and cold reopen use the same pixels.
 function renderCaption(text: string, color: string, bold: boolean): ImagePayload | undefined {
@@ -67,8 +68,37 @@ function Expand({ apply, disabled }: { apply(op: MediaFileOperation): void; disa
   </>
 }
 
-export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) => void, color: string, disabled: boolean, apply: (op: MediaFileOperation) => void) {
+function Resample({ size, disabled, apply }: { size: Size; disabled: boolean; apply(op: MediaFileOperation): void }) {
+  const [lock, setLock] = useState(true)
+  const [width, setWidth] = useState(String(size.width)), [height, setHeight] = useState(String(size.height))
+  const w = Number(width), h = Number(height)
+  const large = w * h > maxEditedImagePixels
+  const valid = Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0 && !large
+  const scaled = (n: number, ratio: number) => String(Math.max(1, Math.round(n * ratio)))
+  return <>
+    <span>当前 {size.width} × {size.height} px</span>
+    <label>宽<input type="number" aria-label="重采样宽度" min={1} step={1} value={width} onChange={e => {
+      setWidth(e.target.value)
+      if (lock && e.target.value) setHeight(scaled(Number(e.target.value), size.height / size.width))
+    }} />px</label>
+    <label>高<input type="number" aria-label="重采样高度" min={1} step={1} value={height} onChange={e => {
+      setHeight(e.target.value)
+      if (lock && e.target.value) setWidth(scaled(Number(e.target.value), size.width / size.height))
+    }} />px</label>
+    <label><input type="checkbox" checked={lock} onChange={e => {
+      setLock(e.target.checked)
+      if (e.target.checked && w > 0) setHeight(scaled(w, size.height / size.width))
+    }} />锁定比例</label>
+    {large && <span>超过 6400 万像素，请缩小尺寸。</span>}
+    <button type="button" disabled={disabled || !valid || w === size.width && h === size.height}
+      onClick={() => apply({ type: 'image.resample', width: w, height: h })}>应用重采样</button>
+  </>
+}
+
+export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) => void, color: string, disabled: boolean, apply: (op: MediaFileOperation) => void, size?: Size) {
   const [stroke, setStroke] = useState(9), [block, setBlock] = useState(16)
+  const [from, setFrom] = useState('#2255cc'), [to, setTo] = useState('#e14747'), [tolerance, setTolerance] = useState(20)
+  const [sampleIssue, setSampleIssue] = useState('')
   const [brightness, setBrightness] = useState(125)
   const [opacity, setOpacity] = useState(100), [fit, setFit] = useState<Fit>('contain')
   const [photo, setPhoto] = useState<ImagePayload>(), [text, setText] = useState(''), [bold, setBold] = useState(true)
@@ -92,6 +122,16 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
   }
   const body = mode === 'adjust' ? <Adjustments disabled={disabled} apply={apply} />
     : mode === 'expand' ? <Expand disabled={disabled} apply={apply} />
+    : mode === 'resample' && size ? <Resample key={size.width + 'x' + size.height} size={size} disabled={disabled} apply={apply} />
+    : mode === 'recolor' ? <>
+      <label>来源色<input type="color" aria-label="来源色" value={from} onChange={e => { setFrom(e.target.value); setSampleIssue('') }} /></label>
+      <label>目标色<input type="color" aria-label="目标色" value={to} onChange={e => setTo(e.target.value)} /></label>
+      <label title="每个 RGB 通道允许的偏差，0 只替换完全相同的颜色">容差<input type="range" aria-label="换色容差" min={0} max={255}
+        value={tolerance} onChange={e => setTolerance(Number(e.target.value))} /><output>{tolerance}</output></label>
+      <span>{sampleIssue || '点击图片取来源色，替换整图中的匹配颜色。'}</span>
+      <button type="button" disabled={disabled || from === to || !!sampleIssue}
+        onClick={() => apply({ type: 'image.recolor', from, to, tolerance })}>应用换色</button>
+    </>
     : mode === 'brighten' ? <>
       <label>笔宽<input type="range" aria-label="调亮笔宽" min={1} max={40} value={stroke} onChange={e => setStroke(Number(e.target.value))} /><output>{stroke}%</output></label>
       <label>亮度<input type="range" aria-label="局部亮度" min={101} max={200} value={brightness} onChange={e => setBrightness(Number(e.target.value))} /><output>{brightness}%</output></label>
@@ -125,7 +165,20 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
       <button type="button" title="垂直翻转" aria-label="垂直翻转" disabled={disabled} onClick={() => apply({ type: 'image.flip', direction: 'vertical' })}><FlipVertical2 size={16} /></button>
     </>,
     controls: body && <FitRow outerClassName="document-toolbar-shell" className="document-toolbar image-tools-panel" role="group" aria-label="图片工具选项">{body}</FitRow>,
-    draw: mode !== 'select' && mode !== 'adjust' && mode !== 'expand' && (!placing || !!payload),
+    draw: mode !== 'select' && mode !== 'adjust' && mode !== 'expand' && mode !== 'resample' && (!placing || !!payload),
+    sample(image: HTMLImageElement, point: MediaPoint) {
+      if (!image.naturalWidth || !image.naturalHeight) return
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      const pixel = (p: number, extent: number) => Math.min(extent - 1, Math.floor(p * extent))
+      ctx.drawImage(image, pixel(point.x, image.naturalWidth), pixel(point.y, image.naturalHeight), 1, 1, 0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      if (!a) { setSampleIssue('此处完全透明，请重新取色。'); return }
+      setSampleIssue('')
+      setFrom('#' + [r, g, b].map(n => n.toString(16).padStart(2, '0')).join(''))
+    },
     mosaic: { strokeWidth: stroke / 100, block },
     brightness: brightness / 100,
     place: (rectangle: MediaRectangle) => {

@@ -334,6 +334,21 @@ it('allows disabled outlets to return to the actual previous page and preserves 
   expect(onOutlet).toHaveBeenLastCalledWith('open', '', expect.objectContaining({ disabled:false, back:true }))
 })
 
+it('从选中对象反查引用它的互动，搜索状态目标并提示同一步的多重去向', () => {
+  const source = writeGlxGesture('<body><img id="art" src="card.png"><button id="flip">翻面</button></body>', {
+    selector:'#flip', trigger:{kind:'click'}, branches:[{actions:[{kind:'show',target:'#art'},
+      {kind:'state',target:'read'},{kind:'page',target:'b'}]}],
+  })
+  const card = render(<GlxBehaviorEditor source={source} hit={hit} pages={pages} pageId="a" onSource={vi.fn()}
+    gestures={{fromFlow:true,states:[{id:'read',pageId:'b',name:'请朗读'}]}} mode="action"/>)
+  expect(card.getByText('引用选中对象的互动 · 1')).toBeInTheDocument()
+  fireEvent.change(card.getByLabelText('搜索原件互动'),{target:{value:'请朗读'}})
+  expect(card.getByText('匹配互动 · 1')).toBeInTheDocument()
+  fireEvent.click(card.getByRole('button',{name:/翻面.*3 个动作/}))
+  expect(card.getByLabelText('目标状态')).toHaveValue('read')
+  expect(card.getByText(/同一步有多个去向/)).toBeInTheDocument()
+})
+
 it('opens the selected gesture directly from the flow, without inventing a page click', () => {
   const page = writeGlxGesture('<body><img id="art" src="card.png"></body>', { selector: 'body',
     trigger: { kind: 'swipe', direction: 'left' }, branches: [{ actions: [{ kind: 'page', target: 'b' }] }] })

@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import { liveTargetSchema } from '../../shared/html/liveTarget'
+import { liveField, writeLiveStyle } from '../../shared/html/liveEdit'
+import { liveImage } from '../../shared/html/liveLiteral'
+import { localTranslationCss } from '../../shared/html/v2/dragHitSync'
 import { cssLanguage } from '@codemirror/lang-css'
 import { documentMathRenderSource } from '../../shared/document/math'
 import { renderDocumentMath } from '../../shared/document/render'
@@ -7,12 +11,13 @@ import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditComm
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
-import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
 import { observedTextField, observedTextSchema } from '../../shared/html/observedText'
 import { referencedSources } from '../../shared/html/pageSources'
+import { componentSourceAt } from './glxComponentSource'
 import { writeProgramValue } from '../../shared/html/programDataRows'
 import { textWriters } from '../../shared/html/v2/glxTextWriter'
 import { jsxRowField } from '../../shared/html/modules/glxJsxRows'
@@ -29,6 +34,7 @@ const path = z.array(z.object({
 })).min(1)
 const n = z.number().finite()
 export const editorHit = z.object({
+  live: liveTargetSchema.optional(), liveBox: liveTargetSchema.optional(), liveSrc: z.string().optional(),
   type: z.literal('glx.edit.hit'), request: z.number().int(), path, box: path, text: z.string().optional(),
   readingIds: z.array(z.string()).optional(),
   rendition: z.object({ source: z.int().min(-1), candidate: z.int().min(-1), media: z.string(),
@@ -63,6 +69,7 @@ export const editorHit = z.object({
 export type EditorHit = z.infer<typeof editorHit>
 type Structure = ReturnType<typeof inspectHtmlSource>
 export type Field = {
+  override?: boolean
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
   program?: { record: string; key: string }
 }
@@ -100,7 +107,9 @@ export function externalTextField(path: string, html: string, files: Record<stri
   if (hit.observedText || hit.staticRun !== undefined) return
   if (hit.jsxSite && !hit.programWrite) {
     const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
-    const match = importedRowField(linked.files.filter(item => item.script), hit)
+    const scripts = linked.files.filter(item => item.script)
+    if (!scripts.length) return
+    const match = importedRowField(scripts, hit)
     const source = match && files[match.path]
     if (match && typeof source === 'string') {
       const { path, from, to, record, key } = match
@@ -159,14 +168,20 @@ export function programSourceAt(path: string, html: string, files: Record<string
     if (result?.field) return { path: result.path, from: result.field.from, to: result.field.to }
     return
   }
-  const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
+  const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined, { projectSources: true })
   const scripts = linked.files.filter(file => file.script)
   if (!scripts.length) return
-  const field = programTextField(html, scripts, { domPath: hit.path, rawText: hit.text,
+  // DOM assignment analysis can only return a leaf in the authored markup.
+  // For component-only hosts, avoid parsing bundled framework runtimes again.
+  const leaf = hit.path.at(-1)
+  if (!leaf) return
+  const inMarkup = scanHtmlSource(html).tokens.some(t => t.kind === 'start-tag' && t.name === leaf.name &&
+    (!leaf.id || t.attributes?.some(a => a.name === 'id' && a.decodedValue === leaf.id)))
+  const field = inMarkup && programTextField(html, scripts, { domPath: hit.path, rawText: hit.text,
     sectionOrder: hit.pageIndex, scriptCreated: true })
-  if (field?.file.path && field.range) return { path: field.file.path, ...field.range }
+  if (field && field.file.path && field.range) return { path: field.file.path, ...field.range }
   const row = hit.list
-  if (!row) return
+  if (!row) return componentSourceAt(html, scripts, hit, inMarkup)
   const ranges: { path: string; from: number; to: number }[] = []
   const jsx = importedRowField(scripts, hit)
   if (jsx) ranges.push({ path: jsx.path, from: jsx.from, to: jsx.to })
@@ -225,7 +240,14 @@ export function elementAt(tree: Structure, path: EditorHit['path'], imageIndex?:
 
 // currentSrc identifies one candidate in the live viewport. Only an explicit
 // all-sizes command is allowed to change other URLs, including the fallback.
+export function liveImageField(source: string, hit: EditorHit) {
+  if (!hit.live || !hit.liveSrc || hit.imageIndex !== undefined) return
+  return liveImage(source, { tag: hit.live.tag, selector: hit.live.selector, src: hit.liveSrc })
+}
+
 export function replaceHitImage(source: string, tree: Structure, hit: EditorHit, src: string, all = false) {
+  const generated = liveImageField(source, hit)
+  if (generated) return generated.replace(src)
   const image = elementAt(tree, hit.path, hit.imageIndex)
   if (image?.name !== 'img' || !image.address) throw new Error('无法定位这张图片的源码。')
   const parent = flattenHtmlSourceNodes(tree.roots).find(node => node.name === 'picture' && node.children.includes(image))
@@ -271,8 +293,11 @@ export function formulaFields(source: string): Field[] {
 /** Map one observed DOM run back to a draft. Never retain a sandbox node or
  * accept replacement HTML from a page message. */
 export function fieldAt(source: string, tree: Structure, hit: EditorHit, formulas: Field[]): Field | undefined {
-  if (hit.observedText && hit.latex === undefined) return observedField(source, hit)
-  if (hit.staticRun === false) return
+  if (hit.observedText && hit.latex === undefined) {
+    const field = observedField(source, hit)
+    if (field || hit.observedText.invalid) return field
+  }
+  if (hit.staticRun === false || hit.observedText) return liveTextField(source, hit)
   const node = elementAt(tree, hit.path, hit.imageIndex)
   if (hit.latex !== undefined && node?.address) {
     const found = formulas.filter(f => node.children.some(c => c.kind === 'text' && c.address &&
@@ -298,6 +323,8 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
       replace: value => source.slice(0, address.from) + escapeHtmlText(value) + source.slice(address.to) }
   }
   if (hit.staticRun) return
+  const literal = liveTextField(source, hit)
+  if (literal) return literal
   const program = programTextField(source, [], {
     domPath: hit.path, rawText, sectionOrder: hit.pageIndex, scriptCreated: true,
     ...(hit.origin && { authoring: { record: { kind: 'text', overrides: {}, binding: {
@@ -326,11 +353,21 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
   }
 }
 
+export function liveTextField(source: string, hit: EditorHit) {
+  if (!hit.text || hit.text !== hit.live?.text || hit.latex !== undefined || hit.observedText?.invalid ||
+    hit.programWrite?.invalid) return
+  return liveField(source, hit.live)
+}
+
 export function moveHit(source: string, tree: Structure, hit: EditorHit, x: number, y: number) {
   const box = elementAt(tree, hit.box, hit.imageIndex)
-  if (!box?.address || ['html', 'body'].includes(box.name)) throw new Error('所选对象没有可单独移动的源码位置。')
   const [a, b, c, d] = hit.inverse
   const dx = Math.round((x * a + y * c) * 100) / 100, dy = Math.round((x * b + y * d) * 100) / 100
+  if (!box?.address && hit.liveBox?.movable) {
+    return writeLiveStyle(source, hit.liveBox, { translate: localTranslationCss(hit.translate, dx, dy),
+      ...(hit.display === 'inline' && hit.liveBox.tag !== 'img' && { display: 'inline-block' }) })
+  }
+  if (!box?.address || ['html', 'body'].includes(box.name)) throw new Error('所选对象没有可单独移动的源码位置。')
   const interactive = /^(button|a|input|select|textarea|summary|canvas|g)$/.test(box.name)
     || box.attributes.role === 'button' || box.attributes.onclick !== undefined
   if (interactive) {
@@ -340,7 +377,7 @@ export function moveHit(source: string, tree: Structure, hit: EditorHit, x: numb
     if (!result.applied) throw new Error(result.reason)
     return result.source
   }
-  const proof = visualTranslation(source, box.address.from, { computedTranslate: hit.translate })
+  const proof = visualTranslation(source, box.address.from, { computedTranslate: hit.translate, computedDisplay: hit.display })
   if (!proof?.provable) throw new Error(proof?.reason ?? '无法确定当前元素的位置。')
   const patch = { ...dragStylePatch(proof, dx, dy, hit.basis),
     ...(hit.display === 'inline' && box.name !== 'img' && { display: 'inline-block' }) }

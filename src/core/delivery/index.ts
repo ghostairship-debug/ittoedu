@@ -2,10 +2,11 @@ import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
+import { svgRegions } from './svgLayers'
 import { columnName, position, rangeBetween, rangeContains } from '../../shared/workbench/xlsxCoordinates'
 import { backgroundForPage, blocksForPage, blockVisibleForReader, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
-import { clipPlayback, renderMedia } from './media'
+import { readerMediaPlayback, renderMedia } from './media'
 import { readerNavigation, usesToc } from './navigation'
 import { hasScopedReadings, placedReadings, precomputeWorkbook, workbookScript, type PublicSheets, type WorkbookAdapter } from './workbook'
 
@@ -16,8 +17,12 @@ type Profile = 'safe' | 'enhanced'
 type OfficeView = ProjectData['canvas']['blocks'][number]['officeView']
 export interface DeliveryOptions {
   profile?: Profile
-  /** A paged consumer such as print needs the authored canvas even for a single HTML page. */
+  /** Print prepares its selected sheets after layout, even for a single HTML page. */
   forceShell?: boolean
+  /** For authored programs that coordinate with other pages before they are visited. */
+  preloadPages?: boolean
+  readerProgress?: boolean
+  presentation?: boolean
   workbook?: WorkbookAdapter
   /** Render a Word/PPT reader view. The original never enters the HTML asset graph. */
   renderOffice?: (path: string, bytes: Uint8Array, view?: OfficeView) => string | Promise<string>
@@ -84,7 +89,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   const first = backgroundForPage(project, pages[0])
-  if (!options.forceShell && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
+  if (!options.forceShell && !options.readerProgress && !deck.teacher && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
     !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
@@ -99,7 +104,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const documents: string[] = []
   const elements = new Set<string>(['iframe'])
   const sharedMedia = new Set<string>()
-  const readerSetup = 'window.reader=window.frameElement?.reader??parent.reader;'
+  const readerSetup = 'window.reader=window.frameElement?.reader??parent.reader;window.frameElement?.attachReader?.(document);'
   const setup = await script(readerSetup + (workbook ? 'window.workbook=parent.workbook;' : ''))
   async function view(placement: (typeof pages)[number] | (typeof blocks)[number]) {
     const { path, outlets } = placement
@@ -121,11 +126,13 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
         documents.push(await compileHtml(html, path, sources, scoped ? await script(readerSetup + workbookScript(sheets, path)) : setup))
       }
       const exits = outlets?.length ? ` data-outlets="${escapeHtml(JSON.stringify(outlets))}"` : ''
-      return `<iframe title="内容" data-view="${views.get(key)}"${exits}></iframe>`
+      // An empty iframe still creates a browsing context and a JS realm.
+      // The inert template is consumed exactly once on first visit.
+      return `<template data-frame><iframe title="内容" data-view="${views.get(key)}"${exits}></iframe></template>`
     }
     if (isGlxImage(path)) {
       elements.add('img')
-      return renderGlxImage(escapeHtml(sources.asset(path)), block)
+      return renderGlxImage(escapeHtml(sources.asset(path)), block, svgRegions(block, files[path]))
     }
     const media = inlineMedia(project, path) ?? mediaSource(path, options.media)
     if (media.mime.startsWith('image/')) {
@@ -141,16 +148,20 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   }
 
   const sections: string[] = []
-  const backgrounds = new Map<string, number>()
+  const backgrounds = new Map<string, { name: string; selectors: string[] }>()
+  function picture(path: string) {
+    if (!backgrounds.has(path)) backgrounds.set(path, { name: 'bg' + backgrounds.size, selectors: [] })
+    return backgrounds.get(path)!
+  }
   for (const page of pages) {
     const { color, image } = backgroundForPage(project, page)
-    if (image && !backgrounds.has(image)) backgrounds.set(image, backgrounds.size)
-    const background = image ? ` class="bg${backgrounds.get(image)}"` : ''
+    const background = image ? ` class="${picture(image).name}"` : ''
     const fill = color ? ';background-color:' + color : ''
     const items = [await view(page)]
     for (const [index, block] of blocksForPage(project, page.id).entries()) {
       const { x, y, w, h } = block.frame
       const hidden = blockVisibleForReader(block) ? '' : ' hidden'
+      const band = block.zoomBand ? ` data-zoom-band="${escapeHtml(JSON.stringify(block.zoomBand))}"` : ''
       const trigger = block.onClick && !block.onClick.disabled ? ` data-placement="${escapeHtml(JSON.stringify(block.onClick))}"` : ''
       const scale = blockScale(block)
       const style = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${index + 1}` +
@@ -160,16 +171,28 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
       const content = sharedMedia.has(block.id) ? '' : await view(block)
       const slot = sharedMedia.has(block.id) ? ' data-shared-media' : ''
       const scaled = scale && content ? `<div style="width:${scale.width}px;height:${scale.height}px;transform-origin:${scale.transformOrigin};transform:${scale.transform}">${content}</div>` : content
-      items.push(`<div data-block="${escapeHtml(block.id)}"${trigger}${hidden}${slot} style="${style}">${scaled}</div>`)
+      items.push(`<div data-block="${escapeHtml(block.id)}"${trigger}${hidden}${slot}${band} style="${style}">${scaled}</div>`)
     }
     sections.push(`<section hidden data-page="${escapeHtml(page.id)}"${background} style="width:${page.width}px;height:${page.height}px${fill}">` +
       items.join('') + '</section>')
   }
 
   // One embedded image per original, including inherited backgrounds.
-  const backgroundStyles = [...backgrounds].map(([path, id]) =>
-    `.bg${id}{background:url("${sources.asset(path)}") center/cover no-repeat}`).join('')
-  const { controls, styles, runtime } = readerNavigation(project, documents, false, sharedMedia.size > 0)
+  // The reader already carries the current state on its section. Reuse it
+  // so restoring progress or leaving a step also restores inherited styles.
+  let backgroundStyles = ''
+  for (const { id, background } of states) if (background) {
+    const key = id.replace(/[^a-z0-9_-]/giu, c => '\\' + c.codePointAt(0)!.toString(16) + ' ')
+    const selector = 'section[data-state="' + key + '"]'
+    if (background.color) backgroundStyles += selector + '{background-color:' + background.color + '!important}'
+    if (background.image) picture(background.image).selectors.push(selector)
+  }
+  for (const [path, { name, selectors }] of backgrounds)
+    backgroundStyles += ['.' + name, ...selectors].join(',') + `{background:url("${sources.asset(path)}") center/cover no-repeat}`
+  const navigation = (compact: boolean) => readerNavigation(project, documents, compact, sharedMedia.size > 0,
+    options.forceShell ? 'print' : options.preloadPages ? 'all' : 'visit', !!options.readerProgress && !options.forceShell,
+    !!options.presentation && !options.forceShell)
+  const { controls, styles, runtime } = navigation(false)
   const shell = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + escapeHtml(manifest.title) + '</title><style>' +
     'body{margin:0;overflow:hidden}section,[data-block]{position:absolute;overflow:auto;transform-origin:0 0}section{overflow:hidden}' +
@@ -184,11 +207,11 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     backgroundStyles + styles +
     '</style></head><body>' + sections.join('') + controls
   const finish = async (navigation: string) => readerOnly(shell +
-    await script(workbook + navigation + (elements.has('video') || elements.has('audio') ? ';' + clipPlayback : '')) + '</body></html>')
+    await script(workbook + navigation + (!options.forceShell && (elements.has('video') || elements.has('audio')) ? ';' + readerMediaPlayback(project) : '')) + '</body></html>')
   // Keep the exact safe build for fallback. Only regenerate private navigation
   // code, never recompile authored documents, resolve media or recalculate data.
   return { safe: await finish(runtime), compact: cameras.length || states.length
-    ? () => finish(readerNavigation(project, documents, true, sharedMedia.size > 0).runtime) : undefined }
+    ? () => finish(navigation(true).runtime) : undefined }
 }
 
 async function enhance(safe: string, options: DeliveryOptions) {
@@ -209,10 +232,10 @@ async function enhance(safe: string, options: DeliveryOptions) {
             const element = origin?.nodeType === 3 ? origin.parentElement : origin
             if (!element?.matches?.(':read-write')) event.preventDefault()
           }, true)
-          for (const frame of doc.querySelectorAll('iframe')) {
-            protect(frame[child])
-            frame[listen]('load', () => protect(frame[child]))
-          }
+          doc[listen]('load', event => {
+            if (event.target.localName === 'iframe') protect(event.target[child])
+          }, true)
+          for (const frame of doc.querySelectorAll('iframe')) protect(frame[child])
         }
         protect(document)
       })('addEventListener','contentDocument')`) : '')

@@ -5,12 +5,13 @@ import { expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { compileHtml, ReaderSources } from '../../../src/core/delivery/html'
 import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
-import { applyArticleMedia, articleColumns, articleLayout, articleRef, articleWidth, type ArticleMedia } from '../../../src/renderer/glx/glxArticleLayoutSource'
+import { applyArticleMedia, articleColumns, articleLayout, articleRef, articleStructure, articleWidth, type ArticleMedia } from '../../../src/renderer/glx/glxArticleLayoutSource'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { renderGlxSource } from '../../../src/main/workbench/glx/GlxPreview'
 import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
 import { framePatches } from '../../../src/renderer/glx/glxLiveFramePatch'
 import { passageAt, passageSource } from '../../../src/renderer/glx/glxPassageSource'
+import { writeReaderNote } from '../../../src/shared/html/v2/glxPassage'
 
 vi.mock('electron', () => ({ app: {} }))
 
@@ -19,6 +20,24 @@ const article = '<!doctype html><html><head><title>阅读</title></head><body><a
   '<p>同名词 <a href="#end">链接</a></p><p id="end">同名词 <!--笔记--><span>公式</span></p>' +
   '<script>document.title="已运行"</script></article></body></html>'
 const paragraphs = (source: string) => articleLayout(source, source.indexOf('<p>'), source.lastIndexOf('</p>') + 4)
+
+it('changes selected paragraph roles without losing attributes, mixed content or repeated text', () => {
+  const source = articleStructure(paragraphs(article), 'h3')
+  const headings = articleLayout(source, source.indexOf('<h3>'), source.lastIndexOf('</h3>') + 5)
+  expect(headings.headings.map(h => h.level)).toEqual([2, 3, 3])
+  const list = articleStructure(headings, 'ol')
+  const items = articleLayout(list, list.indexOf('<li>'), list.lastIndexOf('</li>') + 5)
+  expect(articleStructure(items, 'p')).toBe(article)
+  expect(items.paragraphKind).toBe('ol')
+  expect(articleStructure(items, 'table')).toContain('<td id="end">同名词 <!--笔记--><span>公式</span></td></tr>')
+  const split = '<article><ul id="x" class="demo"><li>甲<li>乙<li>丙</ul></article>'
+  const partial = articleStructure(articleLayout(split, split.indexOf('<li>乙'), split.indexOf('<li>丙')), 'h2')
+  expect(partial).toContain('甲</ul><h2>乙</h2><ul class="demo"><li>丙')
+  expect(partial.match(/id="x"/g)).toHaveLength(1)
+  const ordered = '<ol start="7"><li>甲<li value="11">乙<li>丙</ol>'
+  const second = articleLayout(ordered, ordered.indexOf('<li value'), ordered.indexOf('<li>丙'))
+  expect(articleStructure(second, 'p')).toContain('<ol start="12"><li>丙</ol>')
+})
 
 it('keeps original paragraphs and scripts on column changes, media edits and caption updates', () => {
   const columns = articleColumns(paragraphs(article), 2)
@@ -115,6 +134,13 @@ it('places a selected picture and interactive HTML, returns to the heading and r
     const source: string = await page.evaluate(() => Reflect.get(window, 'source'))
     expect(source.indexOf('示意图')).toBeGreaterThan(source.indexOf('</a>'))
     expect(source.indexOf('示意图')).toBeLessThan(source.indexOf('<p id="end"'))
+    await click('图文与排版')
+    await click('段落与分栏')
+    await page.getByLabel('段落类型').selectOption('h3')
+    await click('转换选段')
+    const converted = await page.evaluate(() => Reflect.get(window, 'source'))
+    expect(converted).toContain('<h3 id="end"')
+    expect(converted).toContain('<!--笔记--><span>公式</span></h3>')
     const project = modelToProjectData(createGlxModel({ title: '混排', entry: owner, files:
       Object.fromEntries(Object.entries({ ...files, [owner]: source }).map(([path, value]) => [path, Buffer.from(value)])) }))
     const reader = await compileHtml(source, owner, new ReaderSources(project))
@@ -169,10 +195,11 @@ it('wraps real lines around the captioned media, edits from the right lane and m
         x: (right.left + 3) / innerWidth, y: (right.y + right.height / 2) / innerHeight }
     })
     expect(lanes.hits).toBe(0)
-    const hit = editorHit.parse(await page.evaluate(({ x, y }) => new Promise(resolve => {
+    const activate = async (point: { x: number; y: number }) => editorHit.parse(await page.evaluate(({ x, y }) => new Promise(resolve => {
       addEventListener('message', event => { if (event.data.type === 'glx.edit.hit' || event.data.type === 'glx.edit.miss') resolve(event.data) })
       window.postMessage({ type: 'glx.edit.activate', request: 1, x, y }, '*')
-    }), lanes))
+    }), point))
+    const hit = await activate(lanes)
     expect(hit.staticRun).toBe(true)
     const passage = passageAt(wrapped, hit)!
     expect(passage.model.textContent).toBe(text)
@@ -208,6 +235,34 @@ it('wraps real lines around the captioned media, edits from the right lane and m
       const figure = layout.figures[0]
       return applyArticleMedia(layout, { ...figure.data, ...patch }, figure, move)
     }
+    const video = source.replace('</section>', '<figure><video controls title="视频" style="width:100%;height:90px"></video>' +
+      '<figcaption>开头<a href="#return">回程</a>结束</figcaption></figure></section>')
+    const captioned = adjust(video, { captionParts: ['开始', '回程 & 返航', '结束'], width: 35, placement: 'both', alt: '路线讲解' })
+    await show(captioned)
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
+    expect(await page.locator('video').getAttribute('aria-label')).toBe('路线讲解')
+    expect(await page.locator('figcaption a').textContent()).toBe('回程 & 返航')
+    const floating = adjust(captioned, { placement: 'viewport', x: 10, y: 15 })
+    await show(floating)
+    expect(await page.locator('figure').evaluate(f => getComputedStyle(f).position)).toBe('fixed')
+    const returned = adjust(floating, { placement: 'inline' })
+    await show(returned)
+    expect(await page.locator('figure').evaluate(f => getComputedStyle(f).position)).toBe('static')
+    expect(await page.locator('video[controls][title="视频"]').count()).toBe(1)
+    expect(selection(returned).figures[0].data).toMatchObject({
+      captionParts: ['开始', '回程 & 返航', '结束'], alt: '路线讲解', placement: 'inline', title: '视频',
+    })
+    const from = source.indexOf('车站')
+    const annotated = writeReaderNote({ source, from, to: from + 2 }, '候车的地方')
+    await page.goto('about:blank')
+    await show(annotated, true)
+    const notePoint = await page.locator('[popovertarget]').evaluate(el => {
+      const b = el.getBoundingClientRect()
+      return { x: (b.left + b.width / 2) / innerWidth, y: (b.top + b.height / 2) / innerHeight }
+    })
+    const note = passageAt(annotated, await activate(notePoint))!
+    expect(note.atomic).toBe(true)
+    expect(note.model.nodeAt(note.focus)?.attrs.label).toBe('车站')
     await show(adjust(changed, { caption: '去程路线', width: 32 }))
     await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached' })
     await page.setViewportSize({ width: 390, height: 800 })

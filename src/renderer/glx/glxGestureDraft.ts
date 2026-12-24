@@ -9,15 +9,15 @@ import { elementAt, type EditorHit } from './glxSourceEditing'
 
 export const triggerLabels: Record<GlxTrigger['kind'], string> = {
   click: '单击', dblclick: '双击', swipe: '滑动', drop: '拖入目标', drag: '连续拖动', enter: '进入页面',
-  time: '媒体到达时间', ended: '媒体结束', animationend: '动画结束', event: '程序事件',
+  time: '媒体到达时间', ended: '媒体结束', animationend: '动画结束', event: '程序事件', state: '进入状态',
 }
 export const actionLabels: Record<GlxAction['kind'], string> = {
   page: '前往页面', camera: '切换镜头', back: '返回来处', show: '显示', hide: '隐藏', toggle: '切换显隐',
-  animate: '播放动画', play: '播放媒体', pause: '暂停媒体', outlet: '触发出口', event: '发送事件',
-  pptStep: 'PPT 放映步骤',
+  animate: '播放动画', play: '播放媒体', pause: '暂停媒体', togglePlayback: '切换播放与暂停', outlet: '触发出口', event: '发送事件',
+  pptStep: 'PPT 放映步骤', state: '切换状态',
 }
 export const directions = { left: '向左', right: '向右', up: '向上', down: '向下' }
-export const nodeActions = new Set(['show', 'hide', 'toggle', 'play', 'pause'])
+export const nodeActions = new Set(['show', 'hide', 'toggle', 'play', 'pause', 'togglePlayback'])
 export const media = (tag: string) => tag === 'video' || tag === 'audio'
 
 function compact(node: HtmlSourceNode) {
@@ -84,6 +84,42 @@ export function gestureView(source: string, hit?: EditorHit) {
 }
 export type GestureView = ReturnType<typeof gestureView>
 
+/** References are read from the same decoded rules as the editor. A script
+ * the author has taken over remains available through the source action. */
+export function gestureReferences(rule: GlxGesture) {
+  const targets = new Set<string>()
+  if (rule.trigger.target) targets.add(rule.trigger.target)
+  for (const {when,actions} of rule.branches) {
+    for (const condition of when ?? [])
+      if (condition.source !== 'event' && condition.source !== 'cell') targets.add(condition.target)
+    for (const action of actions) {
+      if (action.element) targets.add(action.element)
+      if (action.target && nodeActions.has(action.kind)) targets.add(action.target)
+    }
+  }
+  return targets
+}
+
+export function gestureWarnings(view: GestureView, rule: GlxGesture, before?: GlxGesture) {
+  const notes = new Set<string>()
+  const missing = [rule.selector, ...gestureReferences(rule)].filter(k => k && !view.available.has(k))
+  if (missing.length) notes.add('找不到引用对象 ' + missing.join('、') + '。请重新选择。')
+  const eventKey = ({kind,name,target,seconds,direction}:GlxTrigger) =>
+    JSON.stringify([kind,name,target,seconds,direction])
+  const other = view.all.find(g => g !== before && g.selector === rule.selector && eventKey(g.trigger) === eventKey(rule.trigger))
+  if (other) notes.add('同一对象已有相同触发。可以在原互动中增加动作或分支。')
+  for (const [i,branch] of rule.branches.entries()) {
+    let navigation = false
+    for (const a of branch.actions) {
+      if (a.nextClick) navigation = false
+      if (a.disabled || !['page','camera','state','back','outlet'].includes(a.kind)) continue
+      if (navigation) notes.add('第 ' + (i+1) + ' 个分支同一步有多个去向。切页后后续动作可能无法执行。')
+      navigation = true
+    }
+  }
+  return [...notes]
+}
+
 export function gestureCaption(g: GlxGesture) {
   const t = g.trigger
   const trigger = t.kind === 'swipe' ? directions[t.direction ?? 'left'] + '滑动'
@@ -111,7 +147,7 @@ export type AnimationDraft = GlxAction & { preset?: '强调'|'显现' }
 export function writeGestureDraft(view: GestureView, draft: GlxGesture, previous?: GlxGesture, css:string[] = []) {
   if ((!previous || previous.selector !== draft.selector || previous.trigger.kind !== draft.trigger.kind) &&
     view.responses(draft.selector).some(e => e.site.event === draft.trigger.kind && !e.site.classTarget) &&
-    draft.branches.some(b => b.actions.some(a => ['page','camera','back','outlet'].includes(a.kind))))
+    draft.branches.some(b => b.actions.some(a => ['page','camera','state','back','outlet'].includes(a.kind))))
     throw new Error('这个触发已有程序去向，请直接修改原动作。')
   const rule = structuredClone(draft)
   const missing = new Map<string, number>()

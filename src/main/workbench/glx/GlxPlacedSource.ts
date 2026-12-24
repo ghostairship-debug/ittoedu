@@ -3,10 +3,10 @@ import { posix } from 'node:path'
 import { blockOnPage, entryPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { deliveryFiles, htmlOwner, localReference } from '../../../core/v2/glxDeliveryFiles'
 import { sourceUsages } from '../../../core/v2/glxSourceUsage'
-import { sourceEditor } from '../../../core/v2/projectEdit'
+import { copiedPageItemId, sourceEditor, type ProjectEditInput } from '../../../core/v2/projectEdit'
 import { pathKey } from '../../../core/v2/projectPaths'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import type { GlxSourceEdit } from '../../../shared/workbench/glxDesktop'
+import type { GlxSourceChange, GlxSourceEdit } from '../../../shared/workbench/glxDesktop'
 
 /** A detached view keeps its upstream workbook, including explicit web access.
  * Downstream consumers of the original keep reading the original. */
@@ -84,5 +84,24 @@ export function editPlacedSource(project: ProjectData, path: string, source: str
     const copy = copyView(project, path)
     project.files[copy] = source
     redirectScript(project, entry, path, copy)
+  }
+}
+
+/** Fill the copies in the same pending snapshot as page.duplicate. A shared
+ * local placement forks on first change. Global layers have no copied block. */
+export function editCopiedSources(project: ProjectData, operations: ProjectEditInput['operations'], changes: GlxSourceChange[]) {
+  for (const { path, before, after, copy } of changes) {
+    if (!copy) continue
+    const { pageId, blockId } = copy
+    const op = operations.find(item => item.op === 'page.duplicate' && item.newPageId === pageId)
+    const find = (id: string, block?: string) => block
+      ? project.canvas.blocks.find(b => b.id === block && b.pageId === id && !b.global)
+      : project.deck.pages.find(page => page.id === id)
+    const targetId = blockId && copiedPageItemId(pageId, blockId)
+    const target = find(pageId, targetId)
+    if (op?.op !== 'page.duplicate' || find(op.pageId, blockId)?.path !== path || !target ||
+      typeof before !== 'string' || project.files[target.path] !== before)
+      throw new Error('参考页内容已变化，请重新选择要改写的文字。')
+    editPlacedSource(project, target.path, after, { pageId, blockId: targetId, path: target.path, scope: 'one' })
   }
 }

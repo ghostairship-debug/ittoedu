@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { observedTextSchema } from '../../../shared/html/observedTextSchema'
+import { liveTargetSchema } from '../../../shared/html/liveTarget'
 import { componentAuthorRecordSchema } from '../../../shared/html/preview/contracts'
 import { ownJsonValueSchema } from '../../../shared/ownRecordSchema'
 import type { AdvancedDraftRecovery, AuthoringRecoveryClaim, DocumentHostAPI } from '../../../shared/workbench/desktop'
@@ -9,6 +10,7 @@ const key = 'html-text-drafts'
 const address = z.object({ authorKey: z.string(), record: componentAuthorRecordSchema })
 const payloadSchema = z.object({ version: z.literal(1), sources: z.array(z.string()), drafts: z.array(z.object({
   observedText: observedTextSchema.optional(),
+  live: liveTargetSchema.optional(),
   source: z.number().int().nonnegative(), from: z.number().int().nonnegative(), to: z.number().int().nonnegative(),
   original: z.string(), value: z.string(), authoring: address.optional(), sourceAuthoring: address.optional(), alternative: z.boolean().optional(),
 })) })

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { compileHtml, escapeHtml, inlineMedia, minify, ReaderSources, renderTextOriginal } from '../../../core/delivery/html'
 import { clipPlayback, renderMedia } from '../../../core/delivery/media'
 import { previewNavigation } from '../../../core/delivery/navigation'
@@ -17,11 +18,12 @@ import { prepareGesturePreview } from '../../../shared/html/v2/glxGesturePreview
 import { glxMediaControlScript } from '../../../shared/html/v2/glxMediaControl'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { renderGlxImage } from '../../../shared/workbench/glxImageDisplay'
+import { previewSvgLinks, svgRegions } from '../../../core/delivery/svgLayers'
 import { desktopGlxMedia } from '../media/GlxMediaRangeProtocol'
 import { OfficePackage } from '../office/officePackage'
 import { projectXlsxCalculation } from '../office/xlsxContent'
 import { calculateXlsxHeadless } from '../office/xlsxHeadlessCalculation'
-import { registerGlxPreview } from './GlxPreviewProtocol'
+import { previousGlxPreview, registerGlxPreview, type GlxPreviewInputs } from './GlxPreviewProtocol'
 import { modelToProjectData } from './GlxV2ProjectAdapter'
 
 interface SourceOptions {
@@ -73,6 +75,13 @@ const officeIndex = `;(() => {
   })
 })();`
 
+function placement(project: ProjectData, path: string, options: Pick<SourceOptions, 'blockId' | 'pageId'>) {
+  const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
+  const clickable = !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger
+  const pageId = options.pageId ?? project.deck.pages.find(p => p.path === path)?.id
+  return { block, clickable, pageId }
+}
+
 /** Preview the current in-memory original, using the reader's exact source
  * graph. No temp files, delivery sidecars or authoring package URLs. */
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
@@ -93,8 +102,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
   } : undefined
   const files = observed?.files ?? painted
   const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark)
-  const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
-  const clickable = !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger
+  const { block, clickable, pageId } = placement(project, path, options)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
     if (html) {
@@ -107,7 +115,6 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       if (!(bytes instanceof Uint8Array)) throw new Error('缺少 Office 原件 ' + path)
       content = await options.renderOffice(path, bytes, block?.officeView)
     }
-    const pageId = options.pageId ?? project.deck.pages.find(p => p.path === path)?.id
     const workbook = html ? workbookScript(await precomputeWorkbook(project, {
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     }, path), path) : ''
@@ -124,7 +131,9 @@ export async function renderGlxSource(project: ProjectData, path: string, option
   const shell = '<!doctype html><meta charset="utf-8">' + style
   const trigger = clickable ? '<script>' + await minify(previewPlacement(true, false)) + '</script>' : ''
   if (mime.startsWith('image/') || /\.(?:ico|avif)$/i.test(path)) {
-    return shell + renderGlxImage(escapeHtml(sources.asset(path)), block) + trigger
+    const regions = svgRegions(block, original)
+    return shell + renderGlxImage(escapeHtml(sources.asset(path)), block, regions) + trigger +
+      (regions.length ? '<script>' + previewSvgLinks + '</script>' : '')
   }
   if (project.manifest.media?.includes(path) || /^(?:audio|video)\//.test(mime)) {
     const tag = mime.startsWith('audio/') ? 'audio' : 'video'
@@ -136,6 +145,43 @@ export async function renderGlxSource(project: ProjectData, path: string, option
 }
 
 type PreviewOptions = Pick<SourceOptions, 'renderOffice' | 'blockId' | 'editing'> & { pageId: string; path?: string; webContentsId: number }
+type ResolvedPreview = Omit<PreviewOptions, 'pageId' | 'path'> & { path: string; pageId?: string }
+
+// The same slot already retains the previous HTML for URL revalidation.
+// Record reads by the real renderer (CSS, child frames, imports, workbooks
+// and assets), so layout changes don't compile the entire program again.
+async function compilePreview(session: DocumentSession, project: ProjectData, view: ResolvedPreview) {
+  const { path } = view
+  const mediaUrl = (name: string) => desktopGlxMedia.previewUrl(session, name)
+  if (!/\.html?$/i.test(path)) return { html: await renderGlxSource(project, path, { ...view, mediaUrl,
+    mediaMime: name => session.readMediaRef(name)?.mime }) }
+  const { clickable, pageId } = placement(project, path, view)
+  // A new filename can affect extensionless module resolution even if the
+  // previously resolved file didn't change. Page links resolve by path.
+  const settings = JSON.stringify([path, clickable, previewNavigation(project, pageId),
+    project.deck.pages.map(p => [p.id, p.path]), Object.keys(project.files), project.manifest.media,
+    project.bindings.publicCells, project.bindings.trials])
+  const previous = previousGlxPreview(session, view)
+  const old = previous?.inputs
+  if (previous && old?.settings === settings &&
+      [...old.files].every(([name, value]) => isDeepStrictEqual(project.files[name], value)) &&
+      [...old.media].every(([name, url]) => mediaUrl(name) === url)) return { html: previous.html, inputs: old }
+
+  const inputs: GlxPreviewInputs = { settings, files: new Map(), media: new Map() }
+  const files = new Proxy(project.files, {
+    get(target, key) {
+      const value = Reflect.get(target, key)
+      if (typeof key === 'string' && Object.hasOwn(target, key)) inputs.files.set(key, value)
+      return value
+    },
+  })
+  const html = await renderGlxSource({ ...project, files }, path, { ...view, mediaUrl(name) {
+    const url = mediaUrl(name)
+    inputs.media.set(name, url)
+    return url
+  } })
+  return { html, inputs }
+}
 
 export async function createGlxPreview(session: DocumentSession, snapshot: DocumentSnapshot, options: PreviewOptions): Promise<string> {
   const { pageId, blockId } = options
@@ -148,12 +194,9 @@ export async function createGlxPreview(session: DocumentSession, snapshot: Docum
   if (!Object.hasOwn(project.files, path) && !project.manifest.media?.includes(path)) throw new Error('工程中没有该预览原件')
   // An original opened from the file tree must not inherit the background page's navigation or preview slot.
   const view = { ...options, path, pageId: path === target.path ? pageId : undefined }
-  const html = await renderGlxSource(project, path, { ...view,
-    mediaUrl: path => desktopGlxMedia.previewUrl(session, path),
-    mediaMime: path => session.readMediaRef(path)?.mime,
-  })
+  const { html, inputs } = await compilePreview(session, project, view)
   const current = session.readIdentity()
   if (current.documentId !== snapshot.documentId || current.epoch !== snapshot.epoch || current.revision !== snapshot.revision)
     throw new Error('工程已改变，请刷新预览')
-  return registerGlxPreview(session, view, html)
+  return registerGlxPreview(session, view, html, inputs)
 }

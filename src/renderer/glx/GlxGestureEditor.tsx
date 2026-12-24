@@ -4,7 +4,7 @@ import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Sparkles, Trash2, X } 
 import { writeGlxGesture, type GlxBranch, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
-import { actionLabels, gestureCaption, gestureView, media, triggerLabels, writeGestureDraft, type GestureView } from './glxGestureDraft'
+import { actionLabels, gestureCaption, gestureReferences, gestureView, gestureWarnings, media, triggerLabels, writeGestureDraft, type GestureView } from './glxGestureDraft'
 import { ActionFields, ConditionFields, GestureContext, GestureTarget, nextCondition, ProgramFields, reorder, SequenceButtons, TriggerFields } from './GlxGestureFields'
 import { pickGesturePage, type PickRole, type PptPicker, type PptStep } from './glxGesturePick'
 import { GlxGestureBatch } from './GlxGestureBatch'
@@ -15,6 +15,7 @@ export interface GlxGestureHandle { flush(): Promise<boolean> }
 export type GlxGestureOptions = {
   fromFlow?: boolean
   cameras?: readonly { id:string; pageId:string; name?:string; title?:string }[]
+  states?: readonly { id:string; pageId:string; name:string; sourceIds?: string[] }[]
   cells?: readonly { target:string; sheet?:string; label:string; occurrence?:number }[]
   onTry?(): void
   onPick?(accept:(hit:EditorHit) => void, frame?:HTMLIFrameElement | null, role?:PickRole, leave?:()=>void, ppt?:PptPicker): () => void
@@ -36,7 +37,7 @@ function collision(view:GestureView, selector?:string) {
     !!attrs.href && attrs.href !== '#' || view.responses(selector).some(e => e.site.event === 'click' && !e.site.classTarget))
 }
 
-export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFrame, cameras, cells, fromFlow,
+export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFrame, cameras, states, cells, fromFlow,
   onSource, onDirtyChange, onCode, onTry, onPick, onRelocate, ref }:Props) {
   const live = useMemo(() => {
     const view = gestureView(source,hit)
@@ -46,6 +47,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   }, [source,hit,fromFlow])
   const [expanded, expand] = useState(!!fromFlow), [choice, choose] = useState<{ id:string; hit?:EditorHit }>()
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [query, search] = useState('')
   const [draft, setDraft] = useState<Draft>()
   const [batch, setBatch] = useState<{base:GlxGesture; prior?:Draft; before?:GlxGesture}>()
   const record = useRef<Draft | undefined>(undefined)
@@ -62,6 +64,16 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const describe = (g:GlxGesture) => (g.enabled===false ? '已停用 · ' : '') +
     (g.selector===view.key ? '' : (view.available.get(g.selector)?.label || g.selector) + ' · ') + gestureCaption(g)
   const rule = draft?.rule ?? active, target = view.available.get(rule?.selector || view.key || '')
+  const references = expanded && view.key ? view.all.filter(g => gestureReferences(g).has(view.key!)) : []
+  const term = query.trim().toLocaleLowerCase()
+  const found = expanded && term ? view.all.filter(g => {
+    const actions = g.branches.flatMap(b => b.actions)
+    return [describe(g), g.trigger.name, g.selector, view.available.get(g.selector)?.label,
+      ...actions.flatMap(a => [actionLabels[a.kind], a.target, a.target && view.available.get(a.target)?.label,
+        a.kind === 'state' && states?.find(s => s.id === a.target)?.name,
+        a.kind === 'page' && pages.find(p => p.id === a.target)?.title])]
+      .join(' ').toLocaleLowerCase().includes(term)
+  }) : references
   const locked = disabled || busy
   const errorNotice = error && (disabled || view.source !== source || view.hit !== hit
     ? <small role="alert">{error}</small>
@@ -190,7 +202,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     const base:GlxGesture=current || {selector:view.key,trigger:{kind:canAddClick?'click':'enter'},branches:[{actions:[]}]}
     setBatch({base,prior:draft,before:draft ? draft.before : current})
   }
-  const environment = { view, pages, pageId, cameras, cells, picking:picking?.id,
+  const environment = { view, pages, pageId, cameras, states, cells, picking:picking?.id,
     selector:rule?.selector,canStep:rule?.trigger.kind==='click' && rule.selector!=='body',
     pick:onPick ? (id:string, change:(key:string)=>void, role?:PickRole) => pick(id,change,false,role) : undefined,
     pickPpt:onPick ? (id:string, change:(item:PptStep)=>void) => pick(id,()=>{},false,'appearance',{
@@ -223,6 +235,15 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     </button>
     {expanded && <GestureContext.Provider value={environment}>
       <fieldset disabled={locked}>
+        {!draft && !!view.all.length && <>
+          <input type="search" aria-label="搜索原件互动" placeholder="搜索对象、动作和去向" value={query}
+            onChange={e => search(e.currentTarget.value)}/>
+          {(term || !!found.length) && <details key={term ? 'search' : 'refs'} open={!!term}>
+            <summary>{term ? '匹配互动' : '引用选中对象的互动'} · {found.length}</summary>
+            {found.map((item,i) => <button key={i} type="button" className="glx-g-entry" aria-pressed={item === active}
+              onClick={() => { choose({ id:identity(item),hit }); stopPick(); search('') }}>{describe(item)}</button>)}
+          </details>}
+        </>}
         {!draft && programs.map(({ site, key }) => <ProgramFields key={key + ':' + site.start} site={site} edit={(patch, staging) => {
           if (!site.write || locked || pending.current) return
           program.current = patch ? { view, site, patch } : undefined
@@ -260,6 +281,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
             <GestureTarget label="触发对象" role="trigger" value={rule.selector} allowPage change={selector => edit({...rule,selector})}/>
           </div>
           <TriggerFields trigger={rule.trigger} conflict={conflict} change={trigger => edit({...rule, trigger})}/>
+          {gestureWarnings(view,rule,draft ? draft.before : active).map(note => <small key={note}>{note}</small>)}
           {rule.selector==='body' && <small>整页范围会接收页面内的手势，建议优先使用具体对象。</small>}
           <Branches rule={rule} change={edit}/>
           <div className="glx-g-row">

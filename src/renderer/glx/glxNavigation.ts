@@ -25,7 +25,8 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
     const source = blockId === undefined ? deck.pages[index] : canvas.blocks.find(b => b.id === blockId && blockOnPage(b, pageId))
     const target = source?.outlets?.find(o => o.id === outlet)
     if (!target || target.disabled) return
-    command = target.back ? { back: true } : target.cameraId ? { cameraId: target.cameraId } : { pageId: target.pageId }
+    command = target.back ? { back: true } : target.cameraId ? { cameraId: target.cameraId }
+      : target.stateId ? { stateId: target.stateId } : { pageId: target.pageId }
   }
   if (command.back === true) return returnTo?.()
   if (command.restart === true) return { pageId: entryPage(project).id, reset: true, restart: true }
@@ -42,7 +43,7 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
   const cameraId = camera?.pageId === id ? camera.id : undefined
   // A placement names both the page and the camera. Focusing the current page
   // must keep its live state, just like reader.camera() and a named outlet.
-  return { pageId: id, reset: id !== pageId || !!next && !cameraId, stateId: state?.pageId === id ? state.id : undefined, cameraId }
+  return { pageId: id, reset: id !== pageId || !!next && !cameraId && !state, stateId: state?.pageId === id ? state.id : undefined, cameraId }
 }
 
 /** One journey per trial, independent of page order and manual editor navigation. */
@@ -53,6 +54,7 @@ export function createGlxHistory() {
     const { canvas, deck } = project
     const state = canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
     const current = { pageId, cameraId: cameraId ?? initialCamera(project, pageId, state ?? null)?.id ?? '', stateId: state?.id }
+    if (state) history.visited.add(state.id)
     let returning = false
     const target = resolveGlxNavigation(project, pageId, stateId, command, blockId, () => {
       returning = true
@@ -70,6 +72,8 @@ export function createGlxHistory() {
     if (!target || returning) return target
     if (target.restart) history.clear()
     else {
+      const message = target.pageId !== pageId && history.blocked(deck.pages.find(p => p.id === target.pageId)?.requires)
+      if (message) { report?.(message); return }
       const nextState = target.stateId ? canvas.states.find(s => s.id === target.stateId) : undefined
       const nextCamera = target.cameraId ?? (target.reset ? initialCamera(project, target.pageId, nextState)?.id ?? '' : current.cameraId)
       history.move(current, { pageId: target.pageId, cameraId: nextCamera })

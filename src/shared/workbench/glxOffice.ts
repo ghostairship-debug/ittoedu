@@ -1,4 +1,5 @@
 import type { guolingFields } from '../../core/v2/guolingLinkageFields'
+import type { ProjectData } from '../../core/v2/guolingProject'
 import type { OfficeCalculation, OfficeContentInspection, OfficeDiagnostic } from './officeFiles'
 import type { OfficeObjectSourceInspection } from './officeObjectEdit'
 import type { findXlsxMatches } from './xlsxProductivity'
@@ -33,6 +34,7 @@ export interface GlxOfficeData {
   }
   trial?: XlsxTrialResult
   frozenTrial?: { cells: Record<string, Scalar | null>; columns: Record<string, (Scalar | null)[]> }
+  frozenWorkbook?: Pick<ProjectData['bindings'], 'publicCells' | 'trials'>
   matches?: ReturnType<typeof findXlsxMatches>
   links?: Awaited<ReturnType<ReturnType<typeof guolingFields>['inspect']>>
   diagnostics?: OfficeDiagnostic[]

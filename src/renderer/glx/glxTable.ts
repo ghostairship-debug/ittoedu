@@ -1,7 +1,22 @@
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
+import { escapeHtmlAttribute } from '../../shared/html/htmlSourceEscaping'
 import { elementAt, type EditorHit } from './glxSourceEditing'
 
 type Cell = HTMLTableCellElement
+
+export function readerEntry(address: string) {
+  return '<input type="text" class="reader-entry" size="6" autocomplete="off" aria-label="填写 ' +
+    escapeHtmlAttribute(address, '"') + '" style="box-sizing:border-box;width:100%;min-width:3em;font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px dashed currentColor">'
+}
+
+export function isReaderCell(cell: Cell) {
+  return cell.childNodes.length === 1 && cell.firstElementChild?.matches('input.reader-entry[type=text]')
+}
+
+export function emptyReaderCell(cell: Cell, linked: Set<string>) {
+  return cell.localName === 'td' && !linked.has(cell.id) && !cell.textContent?.trim() &&
+    Array.from(cell.childNodes).every(node => node.nodeType === 3 || node.nodeName === 'BR')
+}
 type Slot = { cell: Cell; row: number; col: number; height: number; width: number }
 export type TableAction = '上方插行' | '下方插行' | '左侧插列' | '右侧插列' | '删除行' | '删除列' | '向右合并' | '向下合并' | '拆分单元格'
 
@@ -27,11 +42,12 @@ export function sourceTable(source: string, path: EditorHit['path']) {
     }
   }
   const initial = table.outerHTML
+  let figure = ''
   function serialize() {
     const html = table.outerHTML
-    return html === initial ? source : source.slice(0, from) + html + source.slice(to)
+    return html === initial && !figure ? source : source.slice(0, from) + html + figure + source.slice(to)
   }
-  return { table, selected, serialize }
+  return { table, selected, serialize, appendFigure(html: string) { figure = html } }
 }
 
 // A DOM cellIndex is not a column number once a row or column is spanned.

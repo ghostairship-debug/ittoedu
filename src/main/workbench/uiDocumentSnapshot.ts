@@ -2,7 +2,7 @@ import { cloneDocumentResources } from '../../core/drivers/resources'
 import type { DocumentEvent, DocumentHostEvent, DocumentModel, DocumentModelUpdate, DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentFileObservation, DocumentHostRequest } from '../../shared/workbench/desktop'
 
-function uiDocumentModel(model: DocumentModel): DocumentModel {
+export function uiDocumentModel(model: DocumentModel): DocumentModel {
   // V8 recovery can return small views into one large journal buffer. Electron's
   // contextBridge copies that backing per view, so send only each resource's bytes.
   return { ...model, resources: cloneDocumentResources(model.resources) }

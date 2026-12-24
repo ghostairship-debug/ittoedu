@@ -45,6 +45,19 @@ it('retargets actual HTML call sites without changing siblings, conditions or au
   expect(p.files['A.html']).toBe(html)
 })
 
+it('仅为明确的页面跳转改接状态，不动同文的程序入口与原条件', () => {
+  const authored = '<button data-state="expanded" onclick="toggleCard()">详情</button>'
+  const p = draft('<button data-jump="B" data-jump-when="[&quot;ready&quot;]">详情</button>' + authored)
+  p.canvas.states.push({id:'open',pageId:'B',name:'展开'})
+  const [link,scripted] = flowEdges(p)
+  expect(scripted.readonly).toBe(true)
+  const changed = apply(p, { edgeId:link.id, from:'A', to:'B', stateId:'open' })
+  expect(flowEdges(changed)[0]).toMatchObject({to:'B',stateId:'open',readonly:false})
+  expect(changed.files['A.html']).toContain('data-jump-when="[&quot;ready&quot;]"')
+  expect(changed.files['A.html']).toContain(authored)
+  expect(apply(changed, { edgeId:link.id, from:'A', to:'C' }).files['A.html']).not.toContain('data-state="open"')
+})
+
 it('creates a drop with two new IDs, moves the source, copies, switches off and removes the individual action', () => {
   let p = draft('<p>拖我</p><p>到这里</p><button>重试</button>')
   const item = (name: string) => flowSources(p, 'A').find(s => s.source === name)!.id

@@ -29,9 +29,11 @@ const listen = `function listen(root, activate, media) {
   }
   root.addEventListener('click', event => {
     const node = event.target
-    if (event.defaultPrevented || event.button || !node.closest ||
-        node.closest('a,button,input,label,select,textarea,summary,audio,[role=button],[role=link],[onclick],[contenteditable],[data-slide],[data-jump],[data-camera],[data-state]') ||
-        doc.getSelection()?.isCollapsed === false) return
+    if (event.defaultPrevented || event.button || !node.closest || doc.getSelection()?.isCollapsed === false) return
+    // The reader page also carries data-state and data-camera. Only controls
+    // inside the clicked placement can own the event instead of this action.
+    const control = node.closest('a,button,input,label,select,textarea,summary,audio,[role=button],[role=link],[onclick],[contenteditable],[data-slide],[data-jump],[data-camera],[data-state]')
+    if (control && surface.contains(control)) return
     const video = node.closest('video')
     if (video && (!media || event.offsetY >= video.clientHeight - 60)) return
     event.preventDefault()
@@ -69,11 +71,16 @@ export function readerPlacements(gestures: boolean) {
       const activate = () => player.runPlacementClick(block, click, goToTarget)
       ${gestures ? 'if (click.trigger) return bindGesture(block,click,activate)' : ''}
       listen(root, activate, root === block)
-      for (const child of root.querySelectorAll('iframe[srcdoc]')) {
-        if (child.contentDocument) listen(child.contentDocument, activate, false)
+      const children = new WeakSet()
+      function bindChild(child) {
+        if (!child.matches?.('iframe[srcdoc]') || !child.contentDocument || children.has(child.contentDocument)) return
+        children.add(child.contentDocument)
+        listen(child.contentDocument, activate, false)
       }
+      root.addEventListener('load', event => bindChild(event.target), true)
+      for (const child of root.querySelectorAll('iframe[srcdoc]')) bindChild(child)
     }
     for (const block of document.querySelectorAll('[data-placement]')) {
-      if (!block.querySelector('iframe')) bindPlacement(block,block)
+      if (!block.querySelector('template[data-frame],iframe')) bindPlacement(block,block)
     }`
 }

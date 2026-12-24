@@ -19,6 +19,7 @@ import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriv
 import { GlxV2Driver, isGlxV2Model, readGlxModel } from '../../core/drivers/GlxV2Driver'
 import { createGlxKey, isGlxV2, unlockGlxKey } from '../../core/glx/container'
 import { GlxWorkspace } from '../../core/glx/workspace'
+import { attachExternalHistory } from './glx/glxExternalHistory'
 import { applyProjectEditToSession, createGlxProjectSession } from './glx/GlxV2ProjectAdapter'
 import { GlxLockedError } from '../../core/glx/auxiliary'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
@@ -75,6 +76,7 @@ export class DocumentHostService {
   private readonly journal
   private readonly drivers
   readonly glxWorkspace: GlxWorkspace
+  private readonly externalHistoryDirectory: string
   private readonly subscribed = new Set<string>()
   private eventSink?: (event: DocumentEvent) => void
   private readonly eventListeners = new Set<(event: DocumentEvent) => void>()
@@ -96,6 +98,7 @@ export class DocumentHostService {
   constructor(directory: string, fileDependencies: Pick<WorkspaceFilesDependencies, 'trashItem' | 'showItemInFolder' | 'fileOperations'> = {},
     options: { artifactDeliveryDirectory?: string; legacyFlowRecoveryDirectory?: string; readOnlyFileRoots?: readonly string[] } = {}) {
     this.glxWorkspace = new GlxWorkspace(directory)
+    this.externalHistoryDirectory = path.join(directory, 'glx-external')
     this.inputs = new DocumentInputRecovery(path.join(directory, 'authoring-drafts'), options.legacyFlowRecoveryDirectory
       ?? (typeof app?.getPath === 'function' ? path.join(app.getPath('userData'), 'flow-document-recovery', 'v1') : undefined))
     this.drivers = [createMarkdownDriver(), createTextDriver()]
@@ -329,6 +332,7 @@ export class DocumentHostService {
   private attach(session: DocumentSession): DocumentSnapshot {
     if (!this.subscribed.has(session.documentId)) {
       this.subscribed.add(session.documentId)
+      if (session.glx) attachExternalHistory(session, this.externalHistoryDirectory)
       session.subscribe(event => {
         if (event.type === 'changed' || event.type === 'state') {
           const head = event.head

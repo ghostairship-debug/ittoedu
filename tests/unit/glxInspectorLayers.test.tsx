@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { parseProject } from '../../src/core/v2/guolingProject'
+import { buildToc, parseProject, type BackgroundScope, type ProjectData } from '../../src/core/v2/guolingProject'
 import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 import { GlxInspector } from '../../src/renderer/glx/GlxInspector'
 
@@ -11,8 +11,8 @@ afterEach(cleanup)
 const button = (name: string) => screen.getByRole('button', { name })
 const change = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } })
 
-function mount(selected = ['a'], image = false, across = false) {
-  const session = new ProjectEditSession(parseProject({
+function mount(selected = ['a'], image = false, across = false, prerequisite = false, setup?: (project: ProjectData) => void) {
+  const initial = parseProject({
     manifest: { schemaVersion: 2, projectId: 'work', title: '月报', entry: 'index.html' },
     deck: { pages: ['one', 'two', 'three'].map(id => ({ id, title: id, path: 'index.html', width: 960, height: 540 })),
       toc: [{ pageIds: ['one', 'two', 'three'] }], background: { image: 'logo.svg' } },
@@ -21,12 +21,15 @@ function mount(selected = ['a'], image = false, across = false) {
       ...(image && id === 'a' && { image: { fit: 'cover', focusX: .35 }, rotation: 15, outlets: [{ id: 'open', pageId: 'two' }],
         onClick: { pageId: 'one', cameraId: 'm', emphasis: { seconds: .2 } } }),
       locked: id === 'c', frame: { x: i * 250, y: 30, w: 200, h: 120, z: i }, opacity: id === 'b' ? 0.4 : 1 })),
-      states: [], cameras: [{ id: 'm', pageId: 'one', name: '镜头一', viewport: { x: 0, y: 24, w: 600, h: 300 } },
+      states: prerequisite ? [{ id:'seen', pageId:'two', name:'看过说明' }] : [],
+      cameras: [{ id: 'm', pageId: 'one', name: '镜头一', viewport: { x: 0, y: 24, w: 600, h: 300 } },
         ...(across ? [{ id: 'n', pageId: 'two', name: '远景', viewport: { x: 0, y: 0, w: 960, h: 540 } }] : [])] },
     bindings: { links: [] },
-  }))
+  })
+  setup?.(initial)
+  const session = new ProjectEditSession(initial)
   const error = vi.fn(), demo = vi.fn()
-  const frame = vi.fn(), background = vi.fn(async (_scope: 'page' | 'deck') => {})
+  const frame = vi.fn(), background = vi.fn(async (_scope: BackgroundScope) => {})
   const present = vi.fn(), locate = vi.fn(), open = vi.fn()
   function Inspector() {
     const [ids, select] = useState(selected)
@@ -121,6 +124,32 @@ it('keeps layer search through a reorder and separates editing visibility from r
   await apply('显示')
   await act(() => change('读者初始显示', 'hide'))
   expect(project().canvas.blocks[0]).toMatchObject({ hidden: false, initiallyHidden: true })
+})
+
+it('在页面面板选章节和当前步骤，按字段显示来源并单独恢复', async () => {
+  const { project, apply, background } = mount(['a'], false, false, false, p => {
+    p.canvas.states.push({ pageId: 'one', id: 'opening', name: '开场', initial: true })
+    p.deck.pages[0].chapter = p.deck.pages[1].chapter = '总览'
+    p.deck.toc = buildToc(p.deck.pages)
+  })
+  fireEvent.click(button('页面'))
+  change('背景范围', 'chapter-1')
+  change('背景颜色', '#cc2288')
+  await apply('应用底色')
+  expect(project().deck.sections).toEqual([{ depth: 1, pageIds: ['one', 'two'], background: { color: '#cc2288' } }])
+  change('背景范围', 'state-opening')
+  expect(screen.getByLabelText('背景颜色')).toHaveValue('#cc2288')
+  expect(screen.getByText(/底色 · 继承 · 章节 · 总览/)).toBeInTheDocument()
+  expect(screen.getByText(/背景图 · 继承 · 全作/)).toBeInTheDocument()
+  change('背景颜色', '#002244')
+  await apply('应用底色')
+  expect(project().canvas.states[0].background).toEqual({ color: '#002244' })
+  expect(project().deck.pages[0].background).toBeUndefined()
+  await apply('继承底色')
+  expect(project().canvas.states[0].background).toBeUndefined()
+  expect(screen.getByLabelText('背景颜色')).toHaveValue('#cc2288')
+  fireEvent.click(button('导入背景图'))
+  await waitFor(() => expect(background).toHaveBeenCalledWith({ stateId: 'opening' }))
 })
 
 it('keeps pending positions when reordering and pending color when choosing a background image', async () => {
@@ -279,6 +308,21 @@ it('keeps route copies independent, reveals per visit and drops invalid reveals 
   await act(() => fireEvent.click(button('确认删除镜头')))
   expect(project().canvas.routes![0].stops).toEqual([{ cameraId: 'n', label: '回访' }, { cameraId: 'n' }])
   expect(project().canvas.routes![1].stops.map(s => s.cameraId)).toEqual(['n', 'n'])
+})
+
+it('在目标页一次设置所有入口的前提状态及提示，转场独立设置方向和缓动', async () => {
+  const { project, apply } = mount([],false,false,true)
+  fireEvent.click(button('页面'))
+  fireEvent.click(screen.getByText('进入条件 · 不限'))
+  fireEvent.click(screen.getByLabelText('two · 看过说明'))
+  change('未达到时提示','请先阅读说明')
+  await apply('应用进入条件')
+  expect(project().deck.pages[0].requires).toEqual({states:['seen'],match:'all',message:'请先阅读说明'})
+  change('页面转场','slide')
+  change('滑入方向','left')
+  change('转场缓动','ease-in')
+  await apply('应用转场')
+  expect(project().deck.pages[0].transition).toEqual({seconds:.4,effect:'slide',from:'left',easing:'ease-in'})
 })
 
 it('sets the entry transition independently of navigation and retries an interrupted deck background import', async () => {

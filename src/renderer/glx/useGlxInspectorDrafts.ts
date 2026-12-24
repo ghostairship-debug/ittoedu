@@ -1,6 +1,7 @@
 import { useImperativeHandle, useReducer, useRef, useState, type Ref, type KeyboardEvent, type FormEvent } from 'react'
 import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { rememberField, useGlxInspectorRecovery, type InspectorRecoveryOwner } from './useGlxInspectorRecovery'
 
 type Operations = ProjectEditInput['operations']
 type Block = ProjectData['canvas']['blocks'][number]
@@ -13,12 +14,15 @@ export interface Draft {
   label: string
   data: FormData
   unconfirmed?: boolean
+  input?: { bindingKey: string; fields: Set<string>; restored?: boolean }
+  recovered?: boolean
   prepare(data: FormData, project: ProjectData): Operations
   onSaved?(): void
   advance?(accepted: Operations): void
 }
 
 interface Props {
+  recovery?: InspectorRecoveryOwner
   project: ProjectData
   onEdit(operations: Operations): Promise<void>
   onError(message: string): void
@@ -86,7 +90,7 @@ export function blockDraft(block: Block, kind: 'frame' | 'clip', data: FormData,
 }
 
 /** Only unsubmitted fields live here. Original block IDs and baselines survive page changes. */
-export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError }: Props, ref: Ref<GlxInspectorHandle>,
+export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError, recovery }: Props, ref: Ref<GlxInspectorHandle>,
   onViewSaved: () => void) {
   const entries = useRef(new Map<string, Draft>())
   const composing = useRef<string | null>(null)
@@ -94,13 +98,19 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
   const [busy, setBusy] = useState(false)
   const [, redraw] = useReducer(n => n + 1, 0)
   const drafts = entries.current
-  function changed() {
+  function refresh() {
     onDirtyChange?.(drafts.size > 0)
     redraw()
   }
+  const inputs = useGlxInspectorRecovery(recovery, drafts, project, refresh, onError)
+  function changed() {
+    refresh()
+    inputs.current?.schedule()
+  }
   function put(next: Draft) {
     const old = drafts.get(next.key)
-    drafts.set(next.key, old ? { ...old, data: next.data, unconfirmed: false } : next)
+    drafts.set(next.key, old?.recovered ? { ...next, input: old.input } :
+      old ? { ...old, data: next.data, unconfirmed: false } : next)
     changed()
   }
   function discard(key: string) {
@@ -143,8 +153,12 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
     return pending.current
   }
   function send(mode: 'leave' | 'flush' | 'apply', key?: string, after?: () => void, command?: Operations) {
+    // An object-only action on B must neither commit nor be blocked by a
+    // parked input on A. Document saves still prepare every pending field.
+    const relevant = (draft: Draft) => !command || !draft.blockId || command.some(op =>
+      !('blockId' in op) || !op.blockId || (draft.selection ?? [draft.blockId]).includes(op.blockId))
     const complete = (ok: boolean) => {
-      if (ok && mode === 'flush' && drafts.size) {
+      if (ok && mode === 'flush' && [...drafts.values()].some(relevant)) {
         onError('提交期间检查器有新输入，已保留，请确认后重试。')
         return false
       }
@@ -154,7 +168,7 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
     const operations: Operations = []
     const ready: Draft[] = []
     for (const d of drafts.values()) {
-      if (key && key !== d.key) continue
+      if (key && key !== d.key || !relevant(d)) continue
       try {
         if (composing.current === d.key) throw new Error('请先完成输入法选字')
         const changes = d.prepare(d.data, project)
@@ -187,13 +201,25 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
     if (!ready.length && !command) return Promise.resolve(!drafts.size)
     return write(operations, ready, after, !!command || mode === 'apply' || ready.some(d => d.key === 'view')).then(complete)
   }
-  useImperativeHandle(ref, () => ({ flush: () => send('flush') }))
+  useImperativeHandle(ref, () => ({ async flush() {
+    const active = inputs.current
+    if (active) await active.ready
+    const ok = await send('flush')
+    if (active) await active.persist()
+    return ok
+  } }))
   async function commit(operations: Operations, after?: () => void) {
     if (busy || !operations.length) return
     if (pending.current) return onError('正在应用上一笔修改，请稍后重试。')
     await send('flush', undefined, after, operations)
   }
   function bindForm(key: string, capture: (form: HTMLFormElement) => void, after?: (data: FormData) => void) {
+    function captureField(event: FormEvent<HTMLFormElement> | KeyboardEvent<HTMLFormElement>) {
+      capture(event.currentTarget)
+      const field = event.target, draft = drafts.get(key)
+      if (recovery && draft && field instanceof HTMLInputElement && field.getAttribute('role') === 'spinbutton')
+        rememberField(draft, field.name, project, recovery)
+    }
     return {
       noValidate: true,
       onKeyDownCapture: (event: KeyboardEvent<HTMLFormElement>) => {
@@ -204,16 +230,16 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
         event.preventDefault()
         const value = Number(input.value) + (event.key === 'ArrowUp' ? 1 : -1)
         input.value = String(input.min ? Math.max(Number(input.min), value) : value)
-        capture(event.currentTarget)
+        captureField(event)
       },
-      onChange: (event: FormEvent<HTMLFormElement>) => capture(event.currentTarget),
+      onChange: captureField,
       onCompositionStart: (event: FormEvent<HTMLFormElement>) => {
         composing.current = key
-        capture(event.currentTarget)
+        captureField(event)
       },
       onCompositionEnd: (event: FormEvent<HTMLFormElement>) => {
         composing.current = null
-        capture(event.currentTarget)
+        captureField(event)
       },
       onSubmit: (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()

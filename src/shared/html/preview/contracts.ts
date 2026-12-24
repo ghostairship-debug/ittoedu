@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ownRecordSchema } from '../../ownRecordSchema'
 import { observedTextSchema } from '../observedTextSchema'
+import { liveTargetSchema } from '../liveTarget'
 
 /** DOM edit records travel between the preview and its host, independent of the document container. */
 const id = z.string().min(1)
@@ -223,6 +224,8 @@ export const htmlPreviewTargetReportSchema = z.object({
   paragraphFloat: z.literal(true).optional(),
   /** True when the page created this node at runtime rather than parsing it. */
   scriptCreated: z.boolean(),
+  live: liveTargetSchema.optional(),
+  liveBox: liveTargetSchema.optional(),
   observedText: observedTextSchema.optional(),
   jsxCall: jsxCallSite.optional(),
   authoring: z.object({ authorKey: id, record: componentAuthorRecordSchema }).strict().optional(),
@@ -235,7 +238,7 @@ export const htmlPreviewTargetReportSchema = z.object({
 export type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 export type HtmlWriterPatch = NonNullable<ReturnType<typeof import('../observedText').observedTextPatch>>
 export type HtmlWriterRequest = { handle: string } | { patch: HtmlWriterPatch }
-export type HtmlEntryStylePatch = { expected: string; css: string }
+export type HtmlEntryStylePatch = { expected: string; css: string; live?: boolean }
 export type HtmlPreviewStylePatch = HtmlEntryStylePatch
   | { domPath: HtmlPreviewTargetReport['domPath']; framePaths?: HtmlPreviewTargetReport['domPath'][]
     attributes: Record<string, string>; style: string | null }

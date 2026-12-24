@@ -1,9 +1,10 @@
 import { dialog, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { forgetRecentProject, listRecentProjects, rememberRecentProject } from '../../projectPersistence'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
+import { bitmapEditSource, prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import { editImageFile } from '../mediaFiles/imageFileEditing'
 import { glxImageChangeSchema } from '../../../shared/workbench/glxImageDisplay'
@@ -19,18 +20,19 @@ import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbook
 import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../shared/workbench/mediaFiles'
 import type { DocumentHostService } from '../DocumentHostService'
 import { saveDocumentWithDialog } from '../documentSaveDialog'
-import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
+import { uiDocumentModel, uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { applyProjectEditToSession, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
 import { deliverGlxFile } from './GlxDelivery'
 import { glxExternalCommandSchema } from '../../../shared/workbench/glxExternal'
 import { operateGlxExternal } from './GlxExternal'
 import { glxTransferSchema } from '../../../core/v2/glxTransfer'
-import { transferGlx } from './GlxTransfer'
+import { readTransferSource, transferGlx, withTransferSource } from './GlxTransfer'
 import { removeGlxMaterials } from './GlxMaterialCleanup'
 import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxMaterials, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
-import { editPlacedSource } from './GlxPlacedSource'
+import { editCopiedSources, editPlacedSource } from './GlxPlacedSource'
+import { copyWorkbookViews } from './GlxFrozenReadings'
 
 const id = z.string().min(1)
 const scope = { documentId: id, epoch: id, baseRevision: z.int().nonnegative() }
@@ -39,10 +41,12 @@ const original = z.union([
   z.strictObject({ path: id, embedded: embeddedWorkbookOriginSchema.optional() }),
   z.strictObject({ documentId: id, epoch: id, embedded: embeddedWorkbookOriginSchema.optional() }),
   z.strictObject({ officeDraft: fileArtifactBindingSchema }),
+  z.strictObject({ blankOffice: z.enum(['docx', 'xlsx', 'pptx']) }),
   z.strictObject({ mediaDraft: mediaFileDraftInputSchema }),
 ])
 const authorize = async (path: string) => (await import('../workspaceFilesDesktopService.js')).assertAuthorizedWorkspacePath(path)
 const command = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('recent-projects'), forget: id.optional() }),
   z.strictObject({ type: z.literal('new'), title: id.optional() }),
   z.strictObject({ type: z.literal('pick-original'), includeCaptions: z.boolean().optional() }),
   z.strictObject({ type: z.literal('import'), source: original }),
@@ -53,18 +57,23 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(),
     edit: z.strictObject({ pageId: id, blockId: id.optional(), path: sourcePath, scope: z.enum(['one', 'all']) }).optional() }),
   z.strictObject({ type: z.literal('sources'), ...scope,
-    changes: z.array(z.strictObject({ path: sourcePath, before: z.string().optional(), after: z.string() })).min(1),
+    changes: z.array(z.strictObject({ path: sourcePath, before: z.string().optional(), after: z.string(),
+      trial: bindingsSchema.shape.trials.unwrap().element.optional(),
+      copy: z.strictObject({ pageId: id, blockId: id.optional() }).optional() })).min(1),
     operations: projectEditInputSchema.shape.operations.optional() }),
   z.strictObject({ type: z.literal('bindings'), ...scope, bindings: bindingsSchema,
     change: z.strictObject({ path: sourcePath, before: z.string(), after: z.string() }).optional() }),
   z.strictObject({ type: z.literal('office'), ...scope, action: z.enum(['office.inspect', 'office.edit']), input: z.unknown() }),
-  z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional(), keepTogether: z.boolean().optional() }),
   z.strictObject({ type: z.literal('transfer'), ...scope, request: glxTransferSchema }),
+  z.strictObject({ type: z.literal('transfer-source'), ...scope, path: id }),
   z.strictObject({ type: z.literal('external'), ...scope, command: glxExternalCommandSchema }),
   z.strictObject({ type: z.literal('materials'), ...placement, remove: z.array(sourcePath).min(1).optional(),
+    stateId: id.optional(), files: z.array(id).min(1).optional(), workspacePaths: z.array(id).min(1).optional(),
     point: z.strictObject({ x: z.number(), y: z.number() }).optional(), libraryOnly: z.boolean().optional() }),
   z.strictObject({ type: z.literal('insert'), ...placement, replaceMedia: z.boolean().optional(), pickCaptions: z.boolean().optional(), blockId: id.optional(), source: original.optional(),
-    background: z.enum(['page', 'deck']).optional() }),
+    background: z.union([z.enum(['page', 'deck']), z.strictObject({ depth: z.int().positive() }),
+      z.strictObject({ stateId: z.string().min(1) })]).optional() }),
   z.strictObject({ type: z.literal('image'), ...placement, blockId: id.optional(), change: glxImageChangeSchema,
     stateId: id.optional(), point: z.strictObject({ x: z.number(), y: z.number() }).optional(), replaceShared: z.boolean().optional() }),
   z.strictObject({ type: z.literal('preview'), ...placement, path: sourcePath.optional(), blockId: id.optional(), editing: z.boolean().optional() }),
@@ -76,6 +85,7 @@ const command = z.discriminatedUnion('type', [
 
 export async function operateGlx(host: DocumentHostService, window: BrowserWindow, raw: unknown) {
   const input = command.parse(raw)
+  if (input.type === 'recent-projects') return input.forget ? forgetRecentProject(input.forget) : listRecentProjects()
   if (input.type === 'pick-original') {
     const choice = await dialog.showOpenDialog(window, { title: input.includeCaptions ? '导入原件' : '用已有文件新建果铃工程', properties: ['openFile'],
       filters: [{ name: '支持的文件', extensions: [...glxImportExtensions, input.includeCaptions ? 'vtt' : 'ppt'] }] })
@@ -106,6 +116,7 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
         : input.type === 'open' ? await host.open(input.path, input.passphrase ?? true)
         : await host.restoreGlx(input.documentId, input.passphrase, input.unbound)
       host.attachTab(snapshot.documentId)
+      if (input.type === 'open' && snapshot.binding.kind === 'file') rememberRecentProject(snapshot.binding.path)
       return uiDocumentSnapshot(snapshot)
     } catch (error) {
       if (input.type === 'open' && error instanceof GlxError && error.code === 'passphrase-required') return 'locked'
@@ -136,18 +147,32 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     return deliverGlxFile(window, session, snapshot, request, renderOffice)
   }
   if (input.type === 'external') return operateGlxExternal(window, host, session, snapshot, input.command)
+  if (input.type === 'transfer-source') {
+    const source = await readTransferSource(host, input.path)
+    return { ...source, model: uiDocumentModel(source.model) }
+  }
   if (input.type === 'transfer') {
+    if (input.request.sourceFile) return withTransferSource(host, input.request.sourceFile, async source =>
+      uiDocumentSnapshot(await transferGlx(source, session, input, input.request)))
     const source = host.registry.get(input.request.source.documentId)
+    await host.prepareDocumentInput(source.documentId)
     return uiDocumentSnapshot(await transferGlx(source, session, input, input.request))
   }
   if (input.type === 'materials') {
     if (input.remove) return uiDocumentSnapshot(await removeGlxMaterials(session, input.remove, input))
-    const choice = await dialog.showOpenDialog(window, {
+    const skipped: string[] = []
+    const filenames = input.files ?? []
+    if (input.workspacePaths) for (const path of input.workspacePaths) {
+      try { filenames.push(await authorize(path)) }
+      catch (error) { skipped.push(path.split(/[\\/]/).at(-1) + ' · ' + (error instanceof Error ? error.message : String(error))) }
+    }
+    const choice = input.files || input.workspacePaths ? { canceled: false, filePaths: filenames } : await dialog.showOpenDialog(window, {
       title: input.libraryOnly ? '选取原件入库' : '将原件放入当前页', properties: ['openFile', 'multiSelections'],
       filters: [{ name: '原件', extensions: glxImportExtensions }],
     })
-    if (choice.canceled || !choice.filePaths.length) return null
-    return uiDocumentSnapshot(await insertGlxMaterials(session, choice.filePaths, input, host))
+    if (choice.canceled) return null
+    const result = uiDocumentSnapshot(await insertGlxMaterials(session, choice.filePaths, input, host, skipped))
+    return skipped.length ? { ...result, skipped } : result
   }
   if (input.type === 'insert' || input.type === 'add-page') {
     if (input.type === 'insert' && input.source)
@@ -175,15 +200,16 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     if (change.kind === 'pixels') {
       const project = modelToProjectData(snapshot.model)
       const block = project.canvas.blocks.find(item => item.id === input.blockId)
-      const original = block && project.files[block.path]
-      if (!(original instanceof Uint8Array)) throw new Error('当前位图原件已不存在。')
+      if (!block) throw new Error('当前位图原件已不存在。')
+      const original = bitmapEditSource(project, block.path, change.operations)
       edited = (await editImageFile(original, change.operations)).bytes
     }
     const operationId = randomUUID()
     const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId,
       requestDigest: documentDigest({ ...input, change: image?.meta ?? change }) }, ({ model, revision }) => {
       if (revision !== baseRevision) throw new Error('工程已更新，请重新选择图片。')
-      if (change.kind === 'pixels') return prepareGlxBitmap(model, input.pageId, input.blockId!, !!input.replaceShared, edited!, operationId)
+      if (change.kind === 'pixels') return prepareGlxBitmap(model, input.pageId, input.blockId!, !!input.replaceShared, edited!, operationId,
+        change.operations.at(-1)?.type === 'image.restore')
       if (change.kind !== 'replace') {
         if (!input.blockId) throw new Error('请在当前页选择要调整的图片')
         return prepareGlxImageDisplay(model, { pageId: input.pageId, blockId: input.blockId }, change)
@@ -205,6 +231,12 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     const { transferOfficeLinks } = await import('../portableOfficeCopy.js')
     await transferOfficeLinks(data, officeSourceReader(snapshot.binding, input.directory), input.selected)
     await project.commit(data, baseRevision)
+  } else if (input.type === 'project' && input.operations.some(op => op.op === 'block.copy')) {
+    const base = project.snapshot()
+    const { next } = prepareProjectEdit(base, baseRevision, { operationId: randomUUID(),
+      expectedRevision: baseRevision, operations: input.operations })
+    await copyWorkbookViews(base, next, input.operations)
+    await project.commit(next, baseRevision)
   } else if (input.type === 'project') {
     await applyProjectEditToSession(session, { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations },
       { actor: 'human', expectedRevision: baseRevision })
@@ -217,18 +249,27 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     } else if (input.type === 'sources') {
       // Stage every file and placement on one detached snapshot. A missing before only creates a file.
       const changed = new Set<string>()
-      for (const { path, before, after } of input.changes) {
+      for (const { path, before, after, copy, trial } of input.changes) {
+        if (/\.glx$/i.test(path) || isBinaryAsset(path, Buffer.from(after))) throw new Error('不能以文本形式写入：' + path)
+        if (copy) continue
         if (changed.has(path)) throw new Error('同一原件不能重复提交：' + path)
         changed.add(path)
         if (before === undefined) {
           if (Object.hasOwn(data.files, path) || data.manifest.media?.includes(path)) throw new Error('已有同名原件：' + path)
         } else if (!Object.hasOwn(data.files, path) || data.files[path] !== before) throw new Error('原件已变化，请重新读取：' + path)
-        if (/\.glx$/i.test(path) || isBinaryAsset(path, Buffer.from(after))) throw new Error('不能以文本形式写入：' + path)
         data.files[path] = after
+        if (trial) {
+          const trials = data.bindings.trials ??= []
+          const active = trials.find(row => row.path === trial.path && row.sheet === trial.sheet)
+          if (!active) trials.push({ ...trial, pages: [path] })
+          else if (active.id !== trial.id) throw new Error('此工作表已有试算，请从数据联动中修改原配置。')
+          else if (active.pages && !active.pages.includes(path)) active.pages.push(path)
+        }
       }
       if (input.operations) data = prepareProjectEdit(data, baseRevision, {
         operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations,
       }).next
+      editCopiedSources(data, input.operations ?? [], input.changes)
     } else {
       const change = input.change
       if (change) {

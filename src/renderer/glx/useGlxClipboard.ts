@@ -32,18 +32,26 @@ type Props = {
 // placements, source files and all incoming relations in the author document
 // until a successful move. Never reconstruct a cut command from pasted text.
 const mime = 'application/x-guoling-placements'
-type Ticket = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number; transferred?: boolean }
+type Copy = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number }
+type Ticket = Copy & { transferred?: boolean; destination?: Copy }
 let copied: Ticket | undefined
 const delivery = new EventTarget()
 
 /** The receiving project has committed its own history entry. Only the author
  * of the source project may now choose to remove the original placements. */
-export function finishGlxCut(source: GlxClipboardSource) {
+export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClipboardSource, 'cut'> & Pick<Copy, 'title' | 'placements'>) {
   const prior = copied?.source
   if (!copied || !prior?.cut || !source.cut || prior.documentId !== source.documentId || prior.epoch !== source.epoch ||
     prior.baseRevision !== source.baseRevision || prior.pageId !== source.pageId ||
     prior.blockIds.length !== source.blockIds.length || prior.blockIds.some(id => !source.blockIds.includes(id))) return
-  copied = { ...copied, transferred: true }
+  // The original ticket owns the optional deletion only. Once a transfer has
+  // committed, further Ctrl+V operations copy the independent received set.
+  let destination: Copy | undefined
+  if (received?.blockIds.length) {
+    const { title, placements, ...source } = received
+    destination = { token: copied.token, title, placements, source, count: 0 }
+  }
+  copied = { ...copied, transferred: true, destination }
   delivery.dispatchEvent(new Event('complete'))
 }
 
@@ -177,7 +185,7 @@ export function useGlxClipboard(props: Props) {
       const data = event.clipboardData
       if (!owns(event) || !data || data.files?.length) return
       const token = data.getData(mime)
-      const payload = token ? copied : data.getData('text/plain')
+      const payload: Ticket | string | undefined = token ? copied?.destination ?? copied : data.getData('text/plain')
       if (!payload || (typeof payload === 'string' ? !payload.trim() : payload.transferred || payload.token !== token)) return
       event.preventDefault()
       event.stopPropagation()
@@ -211,7 +219,7 @@ export function useGlxClipboard(props: Props) {
       } catch (error) {
         if (!current()) return
         const message = error instanceof Error ? error.message : String(error)
-        if (ticket) setNotice({ ticket, error: message })
+        if (ticket && ticket === copied) setNotice({ ticket, error: message })
         else onError(message)
       } finally { pending.current = false }
     }
@@ -233,7 +241,7 @@ export function useGlxClipboard(props: Props) {
   const locate = onLocate && project.deck.pages.some(p => p.id === source.pageId)
   const keep = ticket.transferred && keepReason(project, snapshot, source)
   const dismiss = () => {
-    if (ticket === copied && source.cut) copied = undefined
+    if (ticket === copied && source.cut) copied = ticket.destination
     setNotice(undefined)
     surface.querySelector<HTMLElement>('.glx-surface-viewport')?.focus({ preventScroll: true })
   }

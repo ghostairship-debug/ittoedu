@@ -15,7 +15,7 @@ export function triggerValue(trigger: GlxTrigger) {
   switch (trigger.kind) {
     case 'swipe': return required(trigger.direction)
     case 'drop': return trigger.target ?? ''
-    case 'event': return required(trigger.name)
+    case 'state': case 'event': return required(trigger.name)
     case 'animationend': return trigger.name ?? ''
     case 'time': return seconds(trigger.seconds)
     default: return undefined
@@ -45,6 +45,7 @@ function actionCall(action: GlxAction, site = ''): string {
       return `window.reader.pptStep(${arg}, ${action.step}).then(confirmPptStep)`
     case 'page': return `window.reader.go(${arg}, event${site})`
     case 'camera': return `window.reader.camera(${arg}, event${site})`
+    case 'state': return `window.reader.state(${arg}, event${site})`
     case 'outlet': return `window.reader.outlet(${arg}, event${site})`
     case 'event': return `element.dispatchEvent(new CustomEvent(${arg}, { bubbles: true, detail }))`
     case 'hide': return target + '.hidden = true'
@@ -52,6 +53,7 @@ function actionCall(action: GlxAction, site = ''): string {
     case 'toggle': return target + '.toggleAttribute("hidden")'
     case 'play': return target + '.play()'
     case 'pause': return target + '.pause()'
+    case 'togglePlayback': return '(media => media.paused ? media.play() : media.pause())(' + target + ')'
     case 'animate': return `animate(${arg}${action.element ? ', document.querySelector(' + js(action.element) + ')' : ''})`
     default: throw new Error('无法识别这项动作。')
   }

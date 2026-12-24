@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { GlxPassageTools } from '../../src/renderer/glx/GlxPassageTools'
-import { passageFormula } from '../../src/shared/html/v2/glxPassage'
+import { passageFormula, readerNotes } from '../../src/shared/html/v2/glxPassage'
 import { FORMULA_SLOT } from '../../src/shared/formulaLinear'
 
 afterEach(cleanup)
@@ -29,6 +29,27 @@ it('carries the selected term into a fraction and retains the unfinished draft w
   const updated = onSource.mock.calls[0][0]
   expect(updated.slice(0, from)).toBe(source.slice(0, from))
   expect(passageFormula({ source: updated, from, to: from })).toMatchObject({ description: 'x 的一半', display: true, latex: '\\frac{x}{2}' })
+})
+
+it('lets a reader open a selected word while keeping a same-name link and formatting intact', async () => {
+  const source = '<p><a href="#info">分母</a>和<strong>分母</strong></p>'
+  const from = source.lastIndexOf('分母')
+  const onSource = vi.fn<(source: string) => void>()
+  const { rerender } = render(<GlxPassageTools source={source} from={from} to={from + 2} onSource={onSource} />)
+  click('读者注释')
+  set('读者注释内容', '下方的数')
+  click('保存读者注释')
+  await waitFor(() => expect(screen.queryByLabelText('读者注释内容')).toBeNull())
+  const authored = onSource.mock.calls[0][0]
+  expect(authored).toContain('<a href="#info">分母</a>和<strong><span')
+  const [note] = readerNotes(authored)
+  rerender(<GlxPassageTools source={authored} from={note.from} to={note.to} onSource={onSource} />)
+  click('读者注释')
+  set('注释词语', '分子')
+  set('读者注释内容', '上方的数')
+  click('保存读者注释')
+  await waitFor(() => expect(onSource).toHaveBeenCalledTimes(2))
+  expect(readerNotes(onSource.mock.calls[1][0])).toMatchObject([{ quote: '分子', text: '上方的数' }])
 })
 
 it('quotes the actual source range and never applies a pending annotation to a new selection', async () => {

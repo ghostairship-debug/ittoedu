@@ -5,8 +5,10 @@ import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { decodeHtmlEntities, parseHtmlStartTag, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { programDataDeclarations } from '../../shared/html/programDataRows'
-import { scripts, syntax } from '../../shared/html/programRouteSyntax'
-import { inspectProgramRoutes } from '../../shared/html/programRoutes'
+import { previewSetter, scripts, syntax } from '../../shared/html/programRouteSyntax'
+import { analyzeRouteSyntax } from '../../shared/html/programRoutes'
+import { sectionRoutes } from '../../shared/html/programSectionRoutes'
+import type { InnerPageTarget } from './glxInnerPages'
 import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
 import { scanPageText } from '../../shared/runtimeText/scanPageText'
@@ -16,6 +18,7 @@ import type { DefaultTreeAdapterTypes as Html } from 'parse5'
 export type StyleKind = 'color' | 'font' | 'size'
 export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'program' | 'change' | 'issue' | 'source' | 'usage' | 'manual'
 export type SearchField = {
+  innerPage?: InnerPageTarget
   kind: SearchKind; label: string; value: string; from?: number; to?: number
   edit?: 'text' | 'html' | StyleKind
   placeholder?: boolean
@@ -54,9 +57,9 @@ function styleFields(css: string, offset: number, add: Add, inline?: { label: st
   })
 }
 
-function programFields(source: string, path: string, html: boolean, add: Add) {
+function programFields(source: string, path: string, html: boolean, add: Add, fields: SearchField[], ends: Map<number, number>) {
   const kind = html ? 'html' : 'module'
-  const { inputs, opaque } = scripts(source, kind)
+  const { inputs, opaque, labels } = scripts(source, kind, undefined, 'interactive')
   for (const span of opaque) add({ ...span, kind: 'issue', issue: 'unverified',
     label: '程序未解析', value: '未识别这段程序，打开源码检查语法或在原环境运行。' })
   const script = inputs.find(input => !input.attribute)
@@ -83,11 +86,41 @@ function programFields(source: string, path: string, html: boolean, add: Add) {
         add({ kind: 'program', label: '程序文字', value: entry.text, from: loc.start, to: loc.end })
     }
   }
-  const routes = inspectProgramRoutes(source, kind)
+  const program = analyzeRouteSyntax(ast, labels)
+  const sections = !program && html ? sectionRoutes(source, ast)?.routes : undefined
+  const routes = program ?? sections
+  const direct = html && (program?.cursor && previewSetter(ast, program.cursor) || sections?.previewFunction)
   for (const row of routes?.fixed ?? [])
     add({ kind: 'program', label: '程序跳转', value: row.label + ' → ' + (row.title ?? row.target) })
-  for (const row of routes?.pages ?? [])
-    add({ kind: 'program', label: '程序页面', value: row.title })
+  const pages = (routes?.pages ?? []).map((row, index) => {
+    const node = program?.pages[index].node
+    const script = node && ast.script(node)
+    const from = node && script ? script.offset + node.start : Number(row.id.slice(1))
+    const to = node && script ? script.offset + node.end : ends.get(from)
+    return to !== undefined && !script?.attribute ? { from, to, index } : undefined
+  }).filter(span => span !== undefined).sort((a, b) => a.from - b.from)
+  // Match by source membership, not displayed text. Two records with the
+  // same caption can open different scenes.
+  const titles = new Set<number>()
+  if (pages.length) for (const field of fields) {
+    if (field.from === undefined || field.to === undefined || field.kind === 'issue') continue
+    let lo = 0, hi = pages.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (pages[mid].from <= field.from) lo = mid + 1
+      else hi = mid
+    }
+    const page = pages[lo - 1]
+    if (!page || field.to > page.to) continue
+    if (direct) field.innerPage = { index: page.index }
+    if (field.value.trim() === routes?.pages[page.index].title) titles.add(page.index)
+  }
+  // Synthesized labels have no source span. The whole section would swallow
+  // unrelated raw-source matches in the combined search.
+  routes?.pages.forEach((row, index) => {
+    if (!titles.has(index)) add({ kind: 'program', label: '程序页面', value: row.title,
+      ...(direct && { innerPage: { index } }) })
+  })
 }
 
 /** CSS is parsed after HTML entity decoding. Project each declaration back
@@ -110,6 +143,9 @@ function inlineFields(raw: string, decoded: string, offset: number, quote: Searc
 
 export function searchSource(path: string, source: string, links: Set<string>, refsOnly = false, files?: TextContext['files']) {
   const fields: SearchField[] = [], refs: { ref: string; hidden: boolean; from?: number; to?: number; module?: boolean }[] = []
+  const ends = new Map<number, number>()
+  const headings: { from: number; end: number; target?: InnerPageTarget }[] = []
+  let headingIndex = 0, areaIndex = 0
   const actions: { target: string; from: number; to: number }[] = []
   const add = (field: SearchField) => fields.push(field)
   const reference = (raw: string | undefined, hidden = false, from?: number, to?: number, module?: boolean) => {
@@ -135,7 +171,10 @@ export function searchSource(path: string, source: string, links: Set<string>, r
   }
   let outlets: string[] = []
   let overwritten: ReturnType<typeof textDestinations> | undefined
-  function visit(node: Html.ChildNode, parent: string, hidden: boolean, bound: boolean) {
+  function content(node: Html.ChildNode): string {
+    return 'tagName' in node ? node.childNodes.map(content).join('') : node.nodeName === '#text' ? (node as Html.TextNode).value : ''
+  }
+  function visit(node: Html.ChildNode, parent: string, hidden: boolean, bound: boolean, end = source.length) {
     const loc = node.sourceCodeLocation
     if (node.nodeName === '#text' && loc) {
       if (refsOnly) return
@@ -157,6 +196,21 @@ export function searchSource(path: string, source: string, links: Set<string>, r
     }
     hidden ||= 'hidden' in attrs || attrs['aria-hidden'] === 'true' || (name === 'dialog' && !('open' in attrs)) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? '')
+    if (!refsOnly && loc) {
+      ends.set(loc.startOffset, loc.endOffset)
+      if (/^(?:section|article|main|aside|dialog)$/.test(name)) end = loc.endOffset
+      if ('aria-label' in attrs && (name === 'section' || name === 'article' || attrs.role === 'region')) {
+        end = loc.endOffset
+        const title = attrs['aria-label'].trim().replace(/\s+/g, ' ')
+        const target = { index: areaIndex++, heading: { id: attrs.id ?? '', name, title, area: true } }
+        headings.push({ from: loc.startOffset, end, target: hidden || !title ? undefined : target })
+      }
+      if (/^h[1-6]$/.test(name)) {
+        const title = content(node).trim().replace(/\s+/g, ' ')
+        const target = { index: headingIndex++, heading: { id: attrs.id ?? '', name, title } }
+        headings.push({ from: loc.startOffset, end, target: hidden || !title ? undefined : target })
+      }
+    }
     if (['link', 'img', 'script', 'source', 'video', 'audio', 'iframe', 'style'].includes(name)) {
       const attribute = name === 'link' ? 'href' : 'src'
       const span = node.sourceCodeLocation?.attrs?.[attribute]
@@ -184,7 +238,7 @@ export function searchSource(path: string, source: string, links: Set<string>, r
           add({ kind: 'text', label: label + ' · ' + attr.name, value: attr.decodedValue, hidden, from: pos.start, to: pos.end })
       }
     }
-    for (const child of node.childNodes) visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id))
+    for (const child of node.childNodes) visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id), end)
   }
   try {
     const html = /\.html?$/i.test(path)
@@ -203,7 +257,16 @@ export function searchSource(path: string, source: string, links: Set<string>, r
         add({ kind: 'text', label: '原文', value: line[0], from: line.index, to: line.index! + line[0].length,
           edit: /\.txt$/i.test(path) ? 'text' : undefined })
     }
-    if (!refsOnly && (html && /<script\b/i.test(source) || /\.[cm]?js$/i.test(path))) programFields(source, path, html, add)
+    if (!refsOnly && html && headings.length) {
+      let i = -1
+      for (const field of fields) {
+        if (field.hidden || field.from === undefined || field.kind !== 'text') continue
+        while (i + 1 < headings.length && headings[i + 1].from <= field.from) i++
+        if (i >= 0 && field.from < headings[i].end && headings[i].target) field.innerPage = headings[i].target
+      }
+    }
+    if (!refsOnly && (html && /<script\b/i.test(source) || /\.[cm]?js$/i.test(path)))
+      programFields(source, path, html, add, fields, ends)
   } catch {
     add({ kind: 'issue', issue: 'unverified', label: '局部未解析', value: '打开原件查看，已识别的其余位置仍可用。' })
   }

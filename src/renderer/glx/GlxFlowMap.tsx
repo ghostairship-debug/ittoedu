@@ -110,9 +110,10 @@ export function GlxFlowMap(props: Props) {
   const term = search.trim().toLocaleLowerCase()
   const matches = (s: string) => s.toLocaleLowerCase().includes(term)
   const results = pages.filter(p => matches([p.title, p.path, p.chapter, ...p.chapterPath ?? []].join(' ')))
-  const resultsEdges = edges.filter(e => matches(e.source + ' ' + e.triggerLabel))
   const destination = (e: FlowEdge) => e.back ? '返回实际来处' : (e.to && pageById.get(e.to)?.title || '未连接')
+    + (e.stateId ? ' · ' + (project.canvas.states.find(s => s.id === e.stateId)?.name ?? '状态已移除') : '')
     + (e.cameraId ? ' · ' + (project.canvas.cameras.find(c => c.id === e.cameraId)?.name ?? '镜头已移除') : '')
+  const resultsEdges = edges.filter(e => matches([e.source, e.triggerLabel, destination(e), e.path, e.effect, e.issue, e.condition].join(' ')))
   const pagePoint = (id: string) => base.get(id) ?? { x: 0, y: 0 }
   const pickEdge = (id?: string) => { setLocalEdge(id); onEdge?.(id) }
   function resetSelection() {
@@ -483,7 +484,7 @@ export function GlxFlowMap(props: Props) {
           {trail[step] && edges.some(e => e.id === trail[step].edgeId) && <button type="button"
             onClick={() => chooseEdge(edges.find(e => e.id === trail[step].edgeId)!)}>查看对应互动</button>}
         </> : draft || selected ? <>
-          <GlxFlowConnection key={JSON.stringify([selected?.id, draft, selected?.to, selected?.trigger, selected?.cameraId,
+          <GlxFlowConnection key={JSON.stringify([selected?.id, draft, selected?.to, selected?.trigger, selected?.cameraId, selected?.stateId,
             selected?.target, selected?.dropBlockId, selected?.seconds, selected?.name, selected?.back, selected?.threshold, selected?.waitMs])}
             edges={edges} onExisting={chooseEdge}
             project={project} sources={sources} draft={draft} edge={selected} onWrite={write} onOpenSource={onOpenSource}

@@ -11,8 +11,10 @@ import type { GlxExternalCommand, GlxExternalDecision, GlxExternalResult } from 
 import type { DocumentHostService } from '../DocumentHostService'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { createGlxProjectSession } from './GlxV2ProjectAdapter'
+import { readTransferSource } from './GlxTransfer'
 import { originals, prepareExternalMerge, type Originals } from './glxExternalMerge'
 import { existingExternalSessions, externalSessions, type ExternalState } from './glxExternalSession'
+import { bindExternalHistory, externalFilename, externalReady, persistExternal } from './glxExternalHistory'
 
 export function decodeExternalFile(path: string, bytes: Uint8Array) {
   if (!isBinaryAsset(path, bytes)) {
@@ -23,11 +25,18 @@ export function decodeExternalFile(path: string, bytes: Uint8Array) {
 }
 
 export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot, incoming: Originals) {
+  state.pin = undefined
   const { sourcePath, sessionId } = state.info
   const plan = prepareExternalMerge({ sessionId, sourcePath, project: modelToProjectData(snapshot.model),
     revision: snapshot.revision, base: state.base, incoming })
   state.pending = plan.review.items.length ? { incoming, plan } : undefined
   state.info.pending = plan.review.items.length
+  if (!state.pending && state.info.linked && !isDeepStrictEqual(incoming, state.base)) {
+    // Both branches may have converged independently. Use that common version
+    // for the next update, while retaining the initially adopted original.
+    state.initial ??= incoming
+    state.base = incoming
+  }
   state.info.message = state.info.pending ? '等待核对外部修改' : '没有未采用的更新'
   return plan.review
 }
@@ -63,16 +72,25 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
   return next
 }
 
+function pinBaseline(state: ExternalState) {
+  state.pin = undefined
+  state.base = state.initial
+  state.info.paused = true
+  state.info.message = '已固定到关联时版本并保留所选手改，恢复跟随后可继续更新。'
+}
+
 export async function applyExternal(owner: DocumentSession, state: ExternalState, snapshot: DocumentSnapshot,
   reviewId: string, decisions: GlxExternalDecision[], automatic = false) {
-  const pending = state.pending
-  if (!pending || pending.plan.review.reviewId !== reviewId || pending.plan.review.revision !== snapshot.revision)
+  const pin = state.pin?.review.reviewId === reviewId
+  const pending = pin ? { plan: state.pin, incoming: state.initial! } : state.pending
+  if (!pending?.plan || pending.plan.review.reviewId !== reviewId || pending.plan.review.revision !== snapshot.revision)
     throw new Error('当前稿已变化，请重新对照。')
   const result = pending.plan.apply(decisions)
+  if (pin && result.pending.size) throw new Error('请先核对本份原件的所有差异，再固定版本。')
   const previous = modelToProjectData(snapshot.model)
   const next = await projectLinkedFiles(previous, result.project, result.mergedBooks)
   const assertActive = () => {
-    if (externalSessions(owner).get(state.info.sessionId) !== state || pending !== state.pending
+    if (externalSessions(owner).get(state.info.sessionId) !== state || (pin ? state.pin !== pending.plan : pending !== state.pending)
       || automatic && state.info.paused || owner.readIdentity().epoch !== snapshot.epoch) throw new Error('本次合回已取消。')
     if (owner.readIdentity().revision !== snapshot.revision) throw new Error('当前稿已变化，请重新对照。')
   }
@@ -93,7 +111,14 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
   state.info.pending = 0
   state.info.message = '已核对并保留当前稿'
   if (result.pending.size) compareExternal(state, current, pending.incoming)
+  if (pin) pinBaseline(state)
+  await persistExternal(owner, state)
   return current
+}
+
+function matchesUpstream(upstream: NonNullable<ExternalState['upstream']>, saved: DocumentSnapshot) {
+  return upstream.filename ? saved.binding.kind === 'file' && externalFilename(saved.binding.path) === externalFilename(upstream.filename)
+    : saved.documentId === upstream.documentId && saved.epoch === upstream.epoch
 }
 
 export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot) {
@@ -106,17 +131,23 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       if (!info.linked || info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
       let value: Originals[string] | undefined
       if (upstream) {
-        if (!saved || saved.documentId !== upstream.documentId || saved.epoch !== upstream.epoch) return
+        if (!saved || !matchesUpstream(upstream, saved)) return
         const source = modelToProjectData(saved.model)
         if (source.manifest.projectId !== upstream.projectId) throw new Error('来源工程已改变，请重新指定工作簿。')
+        if (!upstream.filename && saved.binding.kind === 'file') {
+          upstream.filename = saved.binding.path
+          await persistExternal(owner, state)
+        }
         value = source.files[upstream.sourcePath]
       } else value = decodeExternalFile(info.sourcePath!, await readFile(info.origin))
       if (value === undefined) throw new Error('来源原件已移除，请重新选择。')
       const snapshot = await owner.drain()
       if (info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
+      const previous = state.base
       const review = compareExternal(state, snapshot, { [info.sourcePath!]: value })
       if (review.items.length && review.items.every(row => row.suggested !== 'defer'))
         await applyExternal(owner, state, snapshot, review.reviewId, [], true)
+      else if (review.items.length || previous !== state.base) await persistExternal(owner, state)
     } catch (error) { info.message = error instanceof Error ? error.message : '关联更新失败，保留当前稿。' }
   })()
   state.following = operation
@@ -130,10 +161,15 @@ export async function afterExternalSave(host: DocumentHostService, snapshot: Doc
     let saved: DocumentSnapshot | undefined
     for (const identity of host.registry.listIdentities()) {
       const owner = host.registry.get(identity.documentId)
-      if (!owner.glx || owner.documentId === snapshot.documentId) continue
+      if (!owner.glx) continue
+      if (owner.documentId === snapshot.documentId) {
+        await bindExternalHistory(owner)
+        continue
+      }
+      await externalReady(owner)
       for (const state of existingExternalSessions(owner)) {
         if (!state.info.linked || state.info.paused) continue
-        if (state.upstream?.documentId === snapshot.documentId) {
+        if (state.upstream && matchesUpstream(state.upstream, snapshot)) {
           if (!saved) {
             const model = host.registry.get(snapshot.documentId).readSavedModel()
             if (!model) return
@@ -149,6 +185,7 @@ export async function afterExternalSave(host: DocumentHostService, snapshot: Doc
 
 export async function operateGlxExternal(window: BrowserWindow, host: DocumentHostService, owner: DocumentSession,
   snapshot: DocumentSnapshot, command: GlxExternalCommand): Promise<GlxExternalResult> {
+  const warning = await externalReady(owner, true)
   const sessions = externalSessions(owner)
   const result = (data: Partial<GlxExternalResult> = {}): GlxExternalResult =>
     ({ sessions: [...sessions.values()].map(state => ({ ...state.info, hasBaseline: !!state.initial })), ...data })
@@ -164,35 +201,57 @@ export async function operateGlxExternal(window: BrowserWindow, host: DocumentHo
           sourcePath, title: project.manifest.title, dirty: id.dirty })
       }
     }
-    return result({ upstreams })
+    return result({ upstreams, message: warning })
   }
   if (command.action === 'apply') {
-    const state = [...sessions.values()].find(item => item.pending?.plan.review.reviewId === command.reviewId)
+    const state = [...sessions.values()].find(item => item.pending?.plan?.review.reviewId === command.reviewId
+      || item.pin?.review.reviewId === command.reviewId)
     if (!state) throw new Error('找不到这次对照，请重新选择回件。')
     const current = await applyExternal(owner, state, snapshot, command.reviewId, command.decisions)
-    return result({ snapshot: uiDocumentSnapshot(current), review: state.pending?.plan.review, message: state.info.message })
+    return result({ snapshot: uiDocumentSnapshot(current), review: state.pending?.plan?.review, message: state.info.message })
   }
   const state = 'sessionId' in command && command.sessionId ? sessions.get(command.sessionId) : undefined
   if ('sessionId' in command && command.sessionId && !state) throw new Error('本次外改会话已结束。')
   if (state && command.action === 'unlink') {
     state.stop?.()
     sessions.delete(state.info.sessionId)
-    return result({ message: '已断开，工程内容保持不变。' })
+    return result({ message: await persistExternal(owner, state, true) ?? '已断开，工程内容保持不变。' })
   }
   if (state && (command.action === 'pause' || command.action === 'resume')) {
+    state.pin = undefined
     state.info.paused = command.action === 'pause'
-    return result({ message: state.info.paused ? '已暂停跟随，保留当前稿。' : '已恢复跟随后续保存。' })
+    const message = state.info.paused ? '已暂停跟随，保留当前稿。' : '已恢复跟随后续保存。'
+    if (!state.pending) state.info.message = message
+    return result({ message: await persistExternal(owner, state) ?? message })
+  }
+  if (state && command.action === 'pin') {
+    if (!state.info.linked || !state.initial) throw new Error('这份原件没有可固定的关联时版本。')
+    if (state.pending) throw new Error('请先完成待处理的来源核对。')
+    // A cancelled preview must never pause a live link or displace a return.
+    const { sessionId, sourcePath } = state.info
+    const plan = prepareExternalMerge({ sessionId, sourcePath, project: modelToProjectData(snapshot.model),
+      revision: snapshot.revision, base: state.base, incoming: state.initial })
+    if (plan.review.items.length) {
+      state.pin = plan
+      return result({ review: { ...plan.review, pin: true }, message: '确认后暂停跟随，保留选中的修改。' })
+    }
+    pinBaseline(state)
+    await persistExternal(owner, state)
+    return result({ message: state.info.message })
   }
   if (state && (command.action === 'recover' || command.action === 'refresh' && state.pending)) {
     if (!state.pending) return result({ message: '没有待核对的回件。' })
-    return result({ review: compareExternal(state, snapshot, state.pending.incoming),
+    const review = compareExternal(state, snapshot, state.pending.incoming)
+    if (!review.items.length) await persistExternal(owner, state)
+    return result({ review,
       message: command.action === 'refresh' ? '上次回件还未核对完毕，已保留，完成后可再次刷新。' : undefined })
   }
   if (state?.material && command.action === 'refresh') {
     const { request, key, projectId } = state.material
     const id = request.source.documentId
-    const other = host.registry.has(id) && await host.registry.get(id).drain()
-    if (!other || other.epoch !== request.source.epoch)
+    const other = request.sourceFile ? await readTransferSource(host, request.sourceFile)
+      : host.registry.has(id) && await host.registry.get(id).drain()
+    if (!other || !request.sourceFile && other.epoch !== request.source.epoch)
       throw new Error('取材的来源工程已关闭，当前副本仍可独立编辑。')
     const source = modelToProjectData(other.model)
     if (source.manifest.projectId !== projectId) throw new Error('来源工程已更换，请重新取材。')

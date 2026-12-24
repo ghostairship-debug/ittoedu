@@ -3,11 +3,13 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import type { FramePatch } from '../../shared/html/v2/glxFrameControl'
 import { mayKeepRunning } from '../../shared/html/v2/glxGesturePreview'
 import { framePatches, sameFrameInputs } from './glxLiveFramePatch'
+import { GlxLocatorLayer } from './GlxLocatorLayer'
+import { clearPreviewIssues, notePreviewIssue } from './glxPreviewIssues'
 import './glxLiveFrame.css'
 
 type Snapshot = { url: string; source: string; project: ProjectData; revision: number }
 type Props = Snapshot & {
-  path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string
+  path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string; stateId?: string | null
   onError(message: string): void
 }
 type Pending = { request: number; edits: FramePatch[]; next: Snapshot; attempted: string }
@@ -31,7 +33,7 @@ export function GlxLiveFrame(props: Props) {
   return <Instance key={run} {...props} reload={reload} />
 }
 
-function Instance({ url, source, project, revision, path, pageId, active, playing, livePage, onError, reload }:
+function Instance({ url, source, project, revision, path, pageId, stateId, active, playing, livePage, onError, reload }:
   Props & { reload(): void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
@@ -41,6 +43,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   const [failure, fail] = useState<Failure>()
   const started = useRef(false)
   const entered = useRef(false)
+  const enteredState = useRef<string | undefined>(undefined)
   const stale = failure?.revision === revision && failure.url === url
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
   // Continuing a trial uses the existing program and its local state. The
@@ -61,10 +64,16 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   }, [ready, play, editable])
   // A pause, camera move or temporary author visit never replays page entry.
   useLayoutEffect(() => {
-    if (!ready || livePage === undefined || entered.current === livePage || livePage && !play) return
-    entered.current = livePage
-    frame.current?.contentWindow?.postMessage({ type: livePage ? 'glx.pageshow' : 'glx.pagehide' }, '*')
-  }, [ready, livePage, play])
+    if (!ready || livePage === undefined || livePage && !play) return
+    if (entered.current !== livePage) {
+      entered.current = livePage
+      frame.current?.contentWindow?.postMessage({ type: livePage ? 'glx.pageshow' : 'glx.pagehide' }, '*')
+    }
+    const state = livePage && project.canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
+    if (state && enteredState.current !== state.id)
+      frame.current?.contentWindow?.postMessage({ type:'glx.statechange', id:state.id, sourceIds:state.sourceIds }, '*')
+    enteredState.current = state ? state.id : undefined
+  }, [ready, livePage, play, stateId, project, pageId])
 
   useLayoutEffect(() => {
     if (!active || !ready || pending) return
@@ -79,7 +88,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     if (url !== applied.url || uncertain !== undefined) {
       if (!sameFrameInputs(applied.project, project, path, pageId)) return rejected('依赖或跳转已变化')
       const baseline = uncertain !== undefined && source === applied.source ? uncertain : applied.source
-      const edits = framePatches(baseline, source, project, path)
+      const edits = framePatches(baseline, source, project, path, frame.current ?? undefined)
       if (!edits) return rejected('结构或程序已变化')
       if (edits.length) return send({ request: ++sequence, edits, next, attempted: uncertain ?? source })
     }
@@ -109,19 +118,30 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   }, [pending])
 
   useLayoutEffect(() => {
+    const current = frame.current
+    if (current) return () => clearPreviewIssues(current)
+  }, [applied.source])
+
+  useLayoutEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.source === frame.current?.contentWindow && event.data?.type === 'glx.edit.mediaBlocked')
-        onError('媒体未能自动继续，请在画面中手动播放。')
+      if (!frame.current || event.source !== frame.current.contentWindow) return
+      if (event.data?.type === 'glx.edit.previewIssue') notePreviewIssue(frame.current, applied.source, event.data.message)
+      if (event.data?.type === 'glx.edit.mediaBlocked') {
+        const message = '媒体未能自动继续，请在画面中手动播放。'
+        notePreviewIssue(frame.current, applied.source, message)
+        onError(message)
+      }
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [onError])
+  }, [onError, applied.source])
 
   return <>
     <iframe ref={frame} className="glx-frame" title={path} sandbox="allow-scripts" src={src}
       data-edit-revision={editable ? applied.revision : undefined}
       inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
       onLoad={() => setReady(true)} />
+    {editable && <GlxLocatorLayer frame={frame} />}
     {stale && <div className="glx-frame-refresh" role="status" title={failure.reason} onPointerDown={e => e.stopPropagation()}
       onDoubleClick={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <span>原稿已改，交付使用新稿。{failure.uncertain !== undefined ? '画面更新尚未确认，可能只更新了部分内容' :

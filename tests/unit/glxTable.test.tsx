@@ -8,6 +8,7 @@ import { changeTable, sourceTable } from '../../src/renderer/glx/glxTable'
 import type { InlinePlacement } from '../../src/renderer/glx/glxInlineTarget'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { useGlxTable } from '../../src/renderer/glx/useGlxTable'
+import { chartSettings } from '../../src/renderer/glx/glxDataFigure'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -83,11 +84,10 @@ it('round trips joined rows and columns including rich contents and respects an 
   expect(serialize()).toMatch(/<\/table><p>保留外部原文<\/p>$/)
 })
 
-it('edits the hit cell, appends on last Tab, keeps a failed draft and applies once', async () => {
-  const source = '<table><tr><td rowspan="0">甲</td><td>乙</td></tr></table>'
+function openTable(source: string) {
   const placement = { path, source, pageId } as InlinePlacement
   const hit = { path: [...tablePath, step('tbody'), step('tr'), step('td', 1)] } as EditorHit
-  const onCommit = vi.fn(async (_path: string, _source: string) => {}).mockRejectedValueOnce(new Error('目标已变化'))
+  const onCommit = vi.fn(async (_path: string, _source: string) => {})
   if (!HTMLDialogElement.prototype.showModal) {
     Object.defineProperties(HTMLDialogElement.prototype, {
       showModal: { value() { this.open = true }, configurable: true },
@@ -105,12 +105,41 @@ it('edits the hit cell, appends on last Tab, keeps a failed draft and applies on
   }
   render(<Host />)
   fireEvent.click(screen.getByText('打开'))
+  return onCommit
+}
+
+it('charts the edited independent table and keeps links to its cells when the source is edited again', async () => {
+  const commit = openTable('<table><tr><td id="shop">门店</td><td>22</td></tr></table><p>保留后文</p>')
+  fireEvent.change(screen.getByLabelText('单元格 B1'), { target: { value: '35' } })
+  fireEvent.click(screen.getByText('在表后生成图表'))
+  fireEvent.click(screen.getByText('应用图表'))
+  await waitFor(() => expect(commit).toHaveBeenCalledOnce())
+  const html = commit.mock.calls[0][1]
+  const { table, serialize } = sourceTable(html, tablePath)
+  const amount = table.rows[0].cells[1]
+  expect(amount.id).toBeTruthy()
+  expect(amount.textContent).toBe('35')
+  amount.textContent = '54'
+  const next = serialize()
+  expect(chartSettings(next)?.value.grid).toEqual([['shop', amount.id]])
+  expect(next).toContain('>54</td>')
+  expect(next).toMatch(/<\/figure><p>保留后文<\/p>$/)
+})
+
+it('edits the hit cell, appends on last Tab, keeps a failed draft and applies once', async () => {
+  const onCommit = openTable('<table><tr><td rowspan="0">甲</td><td>乙</td></tr></table>')
+  onCommit.mockRejectedValueOnce(new Error('目标已变化'))
   const cell = screen.getByLabelText('单元格 B1')
   expect(cell).toHaveValue('乙')
+  fireEvent.change(cell, { target: { value: '' } })
+  expect(screen.getByText('此格给读者填写')).toBeEnabled()
   fireEvent.change(cell, { target: { value: '已改' } })
+  expect(screen.getByText('此格给读者填写')).toBeDisabled()
   fireEvent.keyDown(cell, { key: 'Tab' })
   fireEvent.change(screen.getByLabelText('单元格 A2'), { target: { value: '下一行' } })
   fireEvent.click(screen.getByText('加粗'))
+  fireEvent.click(screen.getByText('全部空格给读者填写'))
+  expect(screen.getAllByText('读者填写')).toHaveLength(1)
   fireEvent.click(screen.getByText('应用表格'))
   expect(await screen.findByRole('alert')).toHaveTextContent('目标已变化')
   expect(screen.getByLabelText('单元格 A2')).toHaveValue('下一行')
@@ -121,6 +150,7 @@ it('edits the hit cell, appends on last Tab, keeps a failed draft and applies on
   expect(table.rows[1].cells).toHaveLength(2)
   expect(table.rows[0].cells[1].textContent).toBe('已改')
   expect(table.rows[1].cells[0].style.fontWeight).toBe('700')
+  expect(table.rows[1].cells[1].querySelector('input')?.getAttribute('aria-label')).toBe('填写 B2')
   fireEvent.click(screen.getByText('打开'))
   fireEvent.click(screen.getByText('删除列'))
   fireEvent.click(screen.getByText('取消'))

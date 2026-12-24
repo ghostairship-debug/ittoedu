@@ -23,7 +23,8 @@ const literal = (value: string) => JSON.stringify(value).replaceAll('<', '\\u003
 export function eventSites(source: string, nodes: HtmlSourceNode[], managed = gestureScripts(source)) {
   const sites: EventSite[] = []
   if (!/reader|classList/.test(source)) return sites
-  const ast = syntax(scripts(source).inputs.filter(s => !managed.some(g => g.rules && g.from <= s.offset && s.offset < g.to)))
+  const ast = syntax(scripts(source, 'html', undefined, 'interactive').inputs
+    .filter(s => !managed.some(g => g.rules && g.from <= s.offset && s.offset < g.to)))
   const global = (node: AnyNode, name: string) => node.type === 'Identifier' && node.name === name && ast.bindingAt(node, name) === undefined
   const constant = (node: AnyNode) => {
     if (node.type !== 'Identifier') return node

@@ -99,6 +99,7 @@ export function passageAt(source:string,hit:EditorHit,context?:TextContext) {
   if (!parent) return
   const children = elements(parent)
   const target = locate(doc,hit.path)
+  const targetParent = target && 'parentNode' in target ? target.parentNode : undefined
   const caret = target?.childNodes.filter(n => 'value' in n)[ordinal] as Tree.TextNode|undefined
   if (hit.text !== undefined && (!caret || caret.value !== hit.text)) return
   let blocks = rows.map(row => children[row.index])
@@ -157,7 +158,7 @@ export function passageAt(source:string,hit:EditorHit,context?:TextContext) {
       const kind = role || name
       const label = 'tagName' in item ? (attr(item,'aria-label') || attr(item,'alt') || name) :
         raw.startsWith('<!--作者批注 ') ? '批注' : ''
-      if (item===target && i===active) { focus=position; atomic=true }
+      if (i === active && (item === target || role === 'group' && item === targetParent)) { focus=position; atomic=true }
       const style='tagName' in item ? safeStyle(attr(item,'style')) : ''
       spans.push(nodes.atom.create({raw,kind,label,style},null,inherited))
       position++

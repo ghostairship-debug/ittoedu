@@ -9,8 +9,8 @@ import { editorHit, moveHits } from '../../../src/renderer/glx/glxSourceEditing'
 
 // Keep the two labels and button hit area of the floor plan together.
 const source = `<!doctype html><style>
-  .map { position: relative; width: 575px; height: 200px }
-  .desk { position:absolute; right:11%; top:20px }
+  .map { position: relative; width: 575px; height: 100vh }
+  .desk { position:absolute; right:11%; top:20% }
   @media(max-width:720px) { .desk { right:40% } }
   .desk > * { position: static; display: block }
   @keyframes pulse { to { opacity: .8 } }
@@ -21,7 +21,7 @@ const source = `<!doctype html><style>
   </button>
 </div>`
 
-it('moves a percentage-anchored control proportionally in HTML and GLX while its pixel axis remains fixed', async () => {
+it('preserves responsive anchors but adds the same local displacement in HTML and GLX at every width', async () => {
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true })
@@ -36,10 +36,13 @@ it('moves a percentage-anchored control proportionally in HTML and GLX while its
     }, domAuthoringFactorySource())
     const basis = geometry.textBlock ?? geometry.control!
     expect(basis.width).toBe(575)
-    expect(basis.height).toBeUndefined()
+    expect(basis.height).toBe(page.viewportSize()!.height)
     const gesture = new LocalAuthorTransformGesture({ kind: record.kind, mode: 'drag', geometry,
       rootToSurface: [1, 0, 0, 1, 0, 0], surfaceToPointer: [1, 0, 0, 1, 0, 0], pointer: { x: 0, y: 0 } })
-    const moved = gesture.update({ x: -10, y: 5 }).geometry
+    const moved = gesture.update({ x: -10, y: -41 }).geometry
+    expect(moved).toMatchObject({ translateX: -10, translateY: -41 })
+    expect(moved).not.toHaveProperty('fractionX')
+    expect(moved).not.toHaveProperty('fractionY')
     const html = patchHtmlAuthoringRecords(source, { [key]: { ...record, overrides: { geometry: moved } } }, { drag: { key, basis } })
     await page.addScriptTag({ content: glxEditorBridgeScript(source) })
     const hit = editorHit.parse(await page.evaluate(() => new Promise(resolve => {
@@ -54,22 +57,29 @@ it('moves a percentage-anchored control proportionally in HTML and GLX while its
         x: (rect.x + rect.width / 2) / innerWidth, y: (rect.y + rect.height / 2) / innerHeight }, '*')
     })))
     expect(hit.basis).toMatchObject({ width: 575, insets: { right: '11%' } })
-    const glx = moveHits(source, [hit], -10, 5)
+    const glx = moveHits(source, [hit], -10, -41)
     const positions = async (markup: string) => {
       await page.setContent(markup)
-      return page.evaluate(() => [575, 1150].map(width => {
-        document.querySelector<HTMLElement>('.map')!.style.width = width + 'px'
-        const target = document.querySelector('button')!
-        const { x, y } = target.getBoundingClientRect()
-        return { x, y, transform: target.style.transform, animation: target.getAnimations().length }
-      }))
+      const results = []
+      for (const width of [575, 1150]) {
+        await page.setViewportSize({ width, height: width - 100 })
+        results.push(await page.evaluate(width => {
+          document.querySelector<HTMLElement>('.map')!.style.width = width + 'px'
+          const target = document.querySelector('button')!
+          const { x, y, width: w, height: h } = target.getBoundingClientRect()
+          if (!target.contains(document.elementFromPoint(x + w / 2, y + h / 2))) throw new Error('点击热区已偏离按钮')
+          return { x, y, right: getComputedStyle(target).right, transform: target.style.transform, animation: target.getAnimations().length }
+        }, width))
+      }
+      return results
     }
     const before = await positions(source)
     for (const edited of [html, glx]) {
       const after = await positions(edited)
-      after.forEach(({ x, y, transform, animation }, i) => {
-        expect(x - before[i]!.x).toBeCloseTo(i ? -20 : -10, 1)
-        expect(y - before[i]!.y).toBeCloseTo(5, 1)
+      after.forEach(({ x, y, right, transform, animation }, i) => {
+        expect(right).toBe(before[i]!.right)
+        expect(x - before[i]!.x).toBeCloseTo(-10, 1)
+        expect(y - before[i]!.y).toBeCloseTo(-41, 1)
         expect(transform).toBe('rotate(3deg)')
         expect(animation).toBe(1)
       })

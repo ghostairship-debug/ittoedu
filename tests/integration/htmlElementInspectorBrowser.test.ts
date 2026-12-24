@@ -44,10 +44,19 @@ async function withInspector(source: string, test: (input: {
         body: '<!doctype html><script>' + agent.outputFiles[0].text.replace(/<\/script/gi, '<\\/script') + '</script>' + model.source })
     })
     await page.exposeFunction('htmlShortcutCall', async (request: HtmlPreviewRequest) => {
-      if (request.type !== 'html-preview.edit-source') throw new Error('Unexpected request ' + request.type)
-      const response = await service.editSource(request, { lease, tabId: 'shortcut-tab', snapshot: await read(),
-        bindingPath: filename, rootRealPath: root, entryRealPath: filename })
+      const context = { lease, tabId: 'shortcut-tab', snapshot: await read(),
+        bindingPath: filename, rootRealPath: root, entryRealPath: filename }
+      if (request.type !== 'html-preview.edit-source' && request.type !== 'html-preview.resolve-target' &&
+          request.type !== 'html-preview.edit') throw new Error('Unexpected request ' + request.type)
+      const response = request.type === 'html-preview.resolve-target' ? await service.resolveTarget(request, context)
+        : request.type === 'html-preview.edit' ? await service.edit(request, context) : await service.editSource(request, context)
       return { response, snapshot: await read() }
+    })
+    await page.exposeFunction('htmlShortcutHistory', async (type: 'undo' | 'redo') => {
+      const current = await read()
+      await host.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+        operationId: randomUUID(), actor: 'human', mutation: { type } })
+      return read()
     })
     await page.goto('http://localhost/workbench')
     await page.addStyleTag({ content: await fs.readFile('src/renderer/styles/variables.css', 'utf8') })
@@ -69,6 +78,73 @@ async function beginPick(page: Page) {
   await page.getByRole('button', { name: '拾取元素' }).click()
   await page.getByLabel('从预览拾取元素').waitFor()
 }
+
+it.each(['原生','脚本生成'])('HTML %s独立段落末尾回车后续写，保存、撤销和重做都保留真实换行与原样式', async kind => {
+  const source = '<article><p style="color:teal">同一段</p>' + (kind === '原生' ? '<p style="color:teal">同一段</p>' :
+    '<main></main><script>document.querySelector("main").innerHTML = "<p class=title style=color:teal>同一段</p>"</script>') + '</article>'
+  await withInspector(source, async ({ page, host, initial, filename, read }) => {
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const frame = page.frameLocator('iframe[title="HTML 预览"]'), field = frame.locator('p').last()
+    await field.dblclick({ position: {x: 16,y: 9} })
+    const input = page.getByRole('textbox', { name: '编辑此处文字' })
+    await input.waitFor()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.insertText('第二行')
+    const written = '同一段\n第二行'
+    expect(await input.textContent()).toBe(written)
+    await page.keyboard.press('Control+Enter')
+    await expect.poll(() => field.innerText()).toBe(written)
+    expect((await read()).undoDepth).toBe(1)
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => field.innerText()).toBe('同一段')
+    await expect.poll(() => field.getAttribute('style')).toBe('color:teal')
+    await page.keyboard.press('Control+y')
+    await expect.poll(() => field.innerText()).toBe(written)
+    await host.internalAPI.save(initial.documentId)
+    const reopened = await page.context().browser()!.newPage({ offline: true })
+    await reopened.setContent(await fs.readFile(filename, 'utf8'))
+    expect(await reopened.locator('p').allInnerTexts()).toEqual(['同一段', written])
+    if (kind === '脚本生成') {
+      await field.dblclick({ position: {x: 16,y: 9} })
+      await input.fill('替换为一行')
+      await page.keyboard.press('Control+Enter')
+      await expect.poll(() => field.innerText()).toBe('替换为一行')
+      await expect.poll(() => field.evaluate(el => getComputedStyle(el).whiteSpace)).toBe('normal')
+      expect((await read()).model).toMatchObject({ source: expect.not.stringContaining('gl-live-style') })
+    }
+  })
+}, 25000)
+
+it('从 HTML 画面为脚本生成的同文实例缩字、设排版和改颜色，保存后只作用于本条', async () => {
+  const source = `<style>p{width:137px;height:52px;font:32px/42px sans-serif;overflow:hidden;padding:6px}</style>
+    <main></main><script>document.querySelector('main').innerHTML=['one','two'].map(k=>
+      '<p data-key="'+k+'">这一个街角有几只快乐的小鸟？</p>').join('')</script>`
+  await withInspector(source, async ({ page, host, initial, filename }) => {
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const field = page.frameLocator('iframe[title="HTML 预览"]').locator('p').last()
+    await field.click()
+    await page.getByRole('button', { name: '文字框排版' }).click()
+    await page.getByLabel('段落行距').selectOption('1.25')
+    await page.getByLabel('段落对齐').selectOption('center')
+    await page.getByLabel('段落溢出').selectOption('shrink')
+    await page.getByRole('button', { name: '应用到文字框' }).click()
+    await expect.poll(() => field.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+    await field.click()
+    await page.getByRole('button', { name: '文字颜色' }).click()
+    const red = page.getByRole('radio', { name: '红色', exact: true })
+    const color = await red.evaluate(el => getComputedStyle(el).backgroundColor)
+    await red.click()
+    await expect.poll(() => field.evaluate(el => getComputedStyle(el).color)).toBe(color)
+    await host.internalAPI.save(initial.documentId)
+    const reopened = await page.context().browser()!.newPage({ offline: true })
+    await reopened.setContent(await fs.readFile(filename, 'utf8'))
+    expect(await reopened.locator('p').evaluateAll(els => els.map(el => {
+      const css = getComputedStyle(el)
+      return [el.scrollHeight <= el.clientHeight, css.textAlign, css.webkitTextFillColor]
+    }))).toEqual([[false,'start','rgb(0, 0, 0)'],[true,'center',color]])
+  })
+}, 25000)
 
 it('commits the pointer delta immediately at the active breakpoint without replaying the page', async () => {
   const source = `<html><head><style>

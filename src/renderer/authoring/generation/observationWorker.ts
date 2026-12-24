@@ -60,9 +60,9 @@ function mount(input: ObservationWorkerInput) {
     }
     const { root, loaded } = visit
     const frames = input.frames.filter(f => f.pageId === id)
-    const image = backgroundForPage(project, page).image
+    const image = backgroundForPage(project, page, nextState).image
     const backgroundUrl = image ? input.backgroundUrls?.[image] : undefined
-    if (active !== page) {
+    if (active !== page || state !== nextState) {
       complete?.()
       pending = loaded.size === frames.length ? Promise.resolve() : new Promise<void>(resolve => { complete = resolve })
       if (backgroundUrl) {

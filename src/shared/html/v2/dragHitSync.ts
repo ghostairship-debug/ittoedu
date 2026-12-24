@@ -1,11 +1,12 @@
 import { cssLanguage } from '@codemirror/lang-css'
 import type { AnyNode } from 'acorn'
-import { is, selectAll } from 'css-select'
-import { parse } from 'parse5'
+import { compile, is, selectAll } from 'css-select'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { patchCompositionInlineStyle } from '../../composition/inlineStyle'
 import { escapeHtmlAttribute } from '../htmlSourceEscaping'
+import { parseHtmlSourceWithAdapter } from '../htmlSourceParser'
 import { parseHtmlStartTag } from '../htmlSourceScanner'
+import { splitCssAxes } from '../preview/authoringDom'
 import type { DragBasis } from '../preview/contracts'
 import { isFunction, property, scripts, string, syntax } from '../programRouteSyntax'
 
@@ -13,12 +14,10 @@ type Element = DOM['element']
 type Category = 'canvas-manual-hit' | 'detached-hitbox' | 'script-overwrites-transform'
   | 'delegated-coordinate-hit' | 'unproven'
 type Refusal = { provable: false; level: 'L3'; category: Category; reason: string }
-type Edge = 'left' | 'right' | 'top' | 'bottom'
-type Insets = Partial<Record<Edge, { value: string; important: boolean }>>
 type BoxStyle = 'rotate' | 'width' | 'height'
 type TransformRules = Partial<Record<BoxStyle | 'scale', { values: string[]; important: boolean }>>
 type Proof = { provable: true; start: number; axes: string[]; important: boolean; inlineBox: boolean
-  external?: boolean; insets?: Insets; cssTransform: TransformRules }
+  cssTransform: TransformRules }
 type DragStyles = { computedTranslate?: string; computedDisplay?: string; resize?: boolean | BoxStyle; basis?: DragBasis }
 
 function refuse(category: Category, reason: string): Refusal {
@@ -30,7 +29,7 @@ function query(root: DOM['node'], selector: string): Element[] {
 }
 
 function parseSource(source: string) {
-  const doc = parse(source, { treeAdapter: adapter, sourceCodeLocationInfo: true })
+  const doc = parseHtmlSourceWithAdapter(source, adapter)
   return { doc, all: query(doc, '*') }
 }
 
@@ -79,7 +78,17 @@ export function inlineDragProperties(css = '') {
 function readStyles(all: Element[]) {
   const sheets = all.filter(el => el.name === 'style').map(el =>
     declarations(el.children.map(child => child.type === 'text' ? child.data : '').join(''), !!el.attribs.media))
-  const rules = sheets.flatMap(sheet => sheet.rules)
+  const rules = sheets.flatMap(sheet => sheet.rules).filter(rule =>
+    /^(position|display|visibility|pointer-events|opacity|clip|clip-path|background(?:-color|-image)?|inset|left|right|top|bottom|width|height|translate|rotate|scale)$/.test(rule.name))
+  const selectors = new Map<string, (el: Element) => boolean>()
+  function matches(el: Element, selector: string) {
+    let query = selectors.get(selector)
+    if (!query) {
+      try { query = compile<DOM['node'], Element>(selector) } catch { query = () => false }
+      selectors.set(selector, query)
+    }
+    return query(el)
+  }
   const external = sheets.some(sheet => sheet.imports) || all.some(el =>
     el.name === 'link' && el.attribs.href && /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel))
   return (el: Element) => {
@@ -97,8 +106,8 @@ function readStyles(all: Element[]) {
     // Keep stylesheet candidates separate. Source order alone cannot establish the winning translate.
     for (const rule of rules) {
       // A nested selector (especially &) cannot be matched outside its enclosing rules.
-      if (!((rule.name === 'translate' || rule.name === 'scale') && rule.conditional)) {
-        try { if (!is(el, rule.selector)) continue } catch { continue }
+      if (!((rule.name === 'translate' || rule.name === 'scale') && rule.conditional && rule.selector.includes('&'))) {
+        if (!matches(el, rule.selector)) continue
       }
       if (rule.name === 'translate') translations.push(rule)
       else if (rule.name === 'scale') scales.push(rule)
@@ -123,25 +132,14 @@ function readStyles(all: Element[]) {
       && value('pointer-events') !== 'none' && !is(el, '[hidden], [inert]')
     const overlay = positioned && transparent && pointer
     const inlineTranslate = style.get('translate')
-    const override = translations.some(rule => rule.important && (rule.conditional || !inlineTranslate?.important))
+    const override = !inlineTranslate?.important && translations.some(rule => rule.important)
     const inlineScale = style.get('scale')
     const scaleImportant = scales.some(rule => rule.important)
-    const insets = () => {
-      if (!positioned) return
-      const result: Insets = {}
-      for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
-        const item = style.get(edge)
-        if (item && !/^(auto|initial|unset|inherit|revert|revert-layer)$/i.test(value(edge))) {
-          result[edge] = { value: item.values.join(' '), important: item.important }
-        }
-      }
-      return result
-    }
     const cssTransform: TransformRules = {
       scale: scaleImportant && !inlineScale?.important ? { values: [], important: true } : inlineScale,
       rotate: style.get('rotate'), width: style.get('width'), height: style.get('height'),
     }
-    return { value, positioned, pointer, overlay, inlineTranslate, translations, external, override, cssTransform, insets }
+    return { value, positioned, pointer, overlay, inlineTranslate, translations, external, override, cssTransform }
   }
 }
 
@@ -155,15 +153,26 @@ const eventName = /^(?:click|dblclick|pointer(?:down|up|move)|mouse(?:down|up|mo
 function inspectScripts(source: string, doc: DOM['document'], all: Element[], target: Element, resize: DragStyles['resize'] = false) {
   // Independent CSS translate/scale compose with transform. A click animation
   // writing transform leaves the control and its native hit area together.
-  const geometry = (name?: string | null) => name === 'translate' || name === 'cssText' || name === 'all'
-    || !!resize && name === (resize === true ? 'scale' : resize)
-  const { inputs, opaque } = scripts(source)
+  const field = resize === true ? 'scale' : resize || 'translate'
+  const geometry = (name?: string | null) => name === field || name === 'cssText' || name === 'all'
+  // Large bundles are opaque for synchronous selection. Inline handlers
+  // and the page's own small scripts remain inspectable beside a bundle.
+  const { inputs } = scripts(source, 'html', undefined, 'interactive')
+  const bound = new Set<DOM['node']>()
+  if (!inputs.length) return { bound }
   const ast = syntax(inputs)
   const chain = new Set<DOM['node']>()
   for (let el: DOM['node'] | null = target; el; el = el.parent) chain.add(el)
-  const byId = (id: string) => all.filter(el => el.attribs.id === id)
+  const ids = new Map<string, Element[]>()
+  for (const el of all) {
+    const id = el.attribs.id
+    if (!id) continue
+    const matches = ids.get(id)
+    if (matches) matches.push(el)
+    else ids.set(id, [el])
+  }
+  const byId = (id: string) => ids.get(id) ?? []
   const listeners = new Map<AnyNode, DOM['node'][] | undefined>()
-  const bound = new Set<DOM['node']>()
   const assigned = new Set(ast.nodes.flatMap(n => n.type === 'AssignmentExpression' && n.left.type === 'Identifier'
     ? [ast.bindingAt(n.left, n.left.name)] : []))
 
@@ -175,7 +184,7 @@ function inspectScripts(source: string, doc: DOM['document'], all: Element[], ta
       const id = ast.bindingAt(node, node.name)
       if (!id || assigned.has(id)) break
       const parent = ast.parent(id)
-      if (parent?.type === 'FunctionDeclaration') return parent
+      if (parent?.type === 'FunctionDeclaration' && parent.id === id) return parent
       if (parent?.type !== 'VariableDeclarator' || !parent.init) break
       node = parent.init
     }
@@ -232,8 +241,7 @@ function inspectScripts(source: string, doc: DOM['document'], all: Element[], ta
     const fn = resolve(handler)
     if (!isFunction(fn) && fn.type !== 'Program') return
     const previous = listeners.get(fn)
-    if (!listeners.has(fn)) listeners.set(fn, roots)
-    else listeners.set(fn, previous && roots && previous.concat(roots))
+    if (roots?.length) listeners.set(fn, previous ? previous.concat(roots) : roots)
   }
   for (const input of inputs) {
     if (!input.attribute || !eventName.test(input.attribute.name.slice(2))) continue
@@ -257,8 +265,8 @@ function inspectScripts(source: string, doc: DOM['document'], all: Element[], ta
 
   function assignsGeometry(input: AnyNode) {
     const obj = resolve(input)
-    return obj.type !== 'ObjectExpression' || obj.properties.some(p =>
-      p.type === 'SpreadElement' || geometry(property(p.key, p.computed)))
+    return obj.type === 'ObjectExpression' && obj.properties.some(p =>
+      p.type === 'Property' && geometry(property(p.key, p.computed)))
   }
 
   function styleOwner(owner: AnyNode) {
@@ -290,47 +298,91 @@ function inspectScripts(source: string, doc: DOM['document'], all: Element[], ta
     const changesGeometry = style && (geometry(key) || changesProperty || assign && args.slice(1).some(assignsGeometry))
     if (!rebuild && !replacesStyle && !changesGeometry) continue
     const roots = receivers(style ?? owner)
-    // Replacing the control's children keeps its own style and event target.
-    if (roots && !roots.some(el => rebuild ? chain.has(el) && (el !== target || replacesSelf) : el === target)) continue
+    // An unresolved component or renderer isn't evidence that it rewrites
+    // this target. Replacing the control's own children keeps its style.
+    if (!roots?.some(el => rebuild ? chain.has(el) && (el !== target || replacesSelf) : el === target)) continue
     return { failure: refuse('script-overwrites-transform', rebuild
       ? `脚本通过 ${key} 重建内容，无法确认目标及其祖先能保留位移`
       : `脚本可能通过 ${key} 覆写目标样式，重绘后位置可能回跳`) }
   }
 
-  // Follow the handler and local helpers only. A different widget can use
-  // coordinates without affecting native hit testing here.
+  // A pointer read is common even on ordinary buttons (ripples, analytics,
+  // swipes). Require the hit test itself to depend on an outside coordinate.
+  // offsetX/Y and clientX/Y minus the moved rect already follow the box.
+  const coordinate = /^(?:[xy]|(?:client|page|screen|layer)[XY])$/
+  if (!inputs.some(input => /\b(?:[xy]|(?:client|page|screen|layer)[XY])\b/.test(input.code))) return { bound }
   for (const [handler, roots] of listeners) {
-    if (roots && !roots.some(root => chain.has(root))) continue
+    if (!roots?.some(root => chain.has(root) && root !== doc && 'name' in root && !['body', 'html'].includes(root.name))) continue
     const functions = new Set([handler])
-    let coordinates = false, lookup = false
+    const args = new Map<AnyNode, AnyNode>()
+    function eventObject(node: AnyNode): boolean {
+      const item = resolve(node)
+      if (item.type === 'Identifier') {
+        const id = ast.bindingAt(item, item.name)
+        if (!id) return item.name === 'event'
+        if (isFunction(handler) && id === handler.params[0]) return true
+        const arg = args.get(id)
+        return !!arg && eventObject(arg)
+      }
+      return item.type === 'MemberExpression' && item.object.type === 'MemberExpression'
+        && /^(touches|changedTouches)$/.test(member(item.object) ?? '') && eventObject(item.object.object)
+    }
+    function ownRect(node: AnyNode) {
+      const item = resolve(node)
+      if (item.type !== 'MemberExpression') return false
+      const rect = resolve(item.object)
+      if (rect.type !== 'CallExpression' || rect.callee.type !== 'MemberExpression' || member(rect.callee) !== 'getBoundingClientRect') return false
+      const receiver = resolve(rect.callee.object)
+      return receivers(receiver)?.includes(target) || receiver.type === 'MemberExpression' &&
+        member(receiver) === 'target' && eventObject(receiver.object)
+    }
+    function outside(node: AnyNode, seen = new Set<AnyNode>()): boolean {
+      const item = resolve(node)
+      if (seen.has(item)) return false
+      seen.add(item)
+      if (item.type === 'Identifier') {
+        const id = ast.bindingAt(item, item.name)
+        if (!id) return false
+        const arg = args.get(id)
+        if (arg) return outside(arg, seen)
+        const prop = ast.parent(id)
+        if (prop?.type !== 'Property' || !coordinate.test(property(prop.key, prop.computed) ?? '')) return false
+        const pattern = ast.parent(prop)
+        const owner = pattern && ast.parent(pattern)
+        if (owner?.type === 'VariableDeclarator') return !!owner.init && eventObject(owner.init)
+        return !!pattern && (isFunction(handler) && handler.params[0] === pattern || args.has(pattern) && eventObject(args.get(pattern)!))
+      }
+      if (item.type === 'MemberExpression') return coordinate.test(member(item) ?? '') && eventObject(item.object)
+      if (item.type === 'UnaryExpression') return outside(item.argument, seen)
+      if (item.type === 'CallExpression') return item.arguments.some(arg => outside(arg, seen))
+      if (item.type !== 'BinaryExpression') return false
+      if (ownRect(item.left) || ownRect(item.right)) return false
+      return outside(item.left, seen) || outside(item.right, seen)
+    }
     for (const fn of functions) {
       for (const n of ast.nodes) {
         if (ast.script(n) !== ast.script(fn) || n.start < fn.start || n.end > fn.end) continue
-        const key = n.type === 'Property' ? property(n.key, n.computed) : member(n)
-        if (/^(?:[xy]|(?:client|offset|page|screen|layer)[XY])$/.test(key ?? '')) coordinates = true
-        if (n.type === 'BinaryExpression' && /^(<|>|<=|>=|==|!=|===|!==)$/.test(n.operator) ||
-          n.type === 'MemberExpression' && n.computed || /^(find|some|filter|get|getBoundingClientRect|isPointInPath)$/.test(key ?? ''))
-          lookup = true
         if (n.type === 'CallExpression') {
           const callee = resolve(n.callee)
-          if (isFunction(callee)) functions.add(callee)
+          if (isFunction(callee) && !functions.has(callee)) {
+            functions.add(callee)
+            callee.params.forEach((param, i) => { if (n.arguments[i]) args.set(param, n.arguments[i]) })
+          }
         }
+        const hit = n.type === 'BinaryExpression' && /^(<|>|<=|>=|==|!=|===|!==)$/.test(n.operator) && outside(n)
+          || n.type === 'MemberExpression' && n.computed && outside(n.property)
+          || n.type === 'CallExpression' && /^(get|isPointInPath|isPointInStroke)$/.test(member(n.callee) ?? '') && outside(n)
+        if (hit) return { failure: target.name === 'canvas'
+          ? refuse('canvas-manual-hit', 'Canvas 使用画布以外的坐标判定命中，移动后会错开原来的点击区域')
+          : refuse('delegated-coordinate-hit', '事件处理依赖外部坐标范围或命中表，移动后可能错开原来的点击区域') }
       }
     }
-    if (coordinates && lookup) return { failure: target.name === 'canvas'
-      ? refuse('canvas-manual-hit', 'Canvas 使用脚本坐标判定命中，移动画布无法保证绘制区域与命中公式同步')
-      : refuse('delegated-coordinate-hit', '事件处理依赖坐标范围或命中表，无法证明它会随目标一起移动') }
   }
-  // A native control owns its browser hit box even with external scripts.
-  // Custom coordinate surfaces still need an inspectable hit implementation.
-  const visualBox = resize && !bound.has(target) && !is(target, 'canvas,svg g,[role="button"],[onclick]')
-  if (!visualBox && !is(target, nativeControl) && (opaque.length || all.some(el => el.name === 'script' && 'src' in el.attribs)))
-    return { failure: refuse('unproven', '存在未解析或外部脚本，无法核对其对热区的写入') }
-  return { direct: bound.has(target), bound }
+  return { bound }
 }
 
-/** Static-source prototype. Success concerns the element's own CSS translation
- * space. Viewport-to-parent conversion belongs to the live drag probe. */
+/** The browser moves a DOM box and its native or delegated hit area together.
+ * Only a writer or hit surface tied to this particular box can break that. */
 export function proveHitTransformChain(source: string, targetSelectorOrId: string, options: DragStyles = {}): Proof | Refusal {
   const { doc, all } = parseSource(source)
   const selector = targetSelectorOrId.trim()
@@ -339,67 +391,79 @@ export function proveHitTransformChain(source: string, targetSelectorOrId: strin
   const target = matches[0]
   if (matches.length !== 1 || target.startIndex == null)
     return refuse('unproven', '无法在源码中唯一定位目标元素')
+  return proveTarget(source, doc, all, target, options)
+}
 
+function proveTarget(source: string, doc: DOM['document'], all: Element[], target: Element, options: DragStyles): Proof | Refusal {
+  const start = target.startIndex!
   const styles = readStyles(all), own = styles(target)
   const script = inspectScripts(source, doc, all, target, options.resize)
   if (script.failure) return script.failure
-  const ancestors = new Set<DOM['node']>()
-  for (let el = target.parent; el; el = el.parent) ancestors.add(el)
+  const branches = new Map<DOM['node'], DOM['node']>()
+  for (let el: DOM['node'] = target; el.parent; el = el.parent) branches.set(el.parent, el)
+  const zero = (value: string) => /^0(?:\.0+)?(?:%|px)?$/.test(value)
   const separate = all.some(el => {
-    if (el === target) return false
+    if (el === target || branches.has(el)) return false
     const refs = ['for', 'aria-controls', 'data-target', 'data-for', 'data-hit-for']
       .flatMap(key => el.attribs[key] ? [el.attribs[key].replace(/^#/, '')] : [])
     const linked = refs.includes(target.attribs.id)
     if (refs.length && !linked) return false
-    if (!linked && (!el.parent || !ancestors.has(el.parent) || ancestors.has(el))) return false
+    const branch = el.parent && branches.get(el.parent)
+    if (!linked && (!branch || !script.bound.has(el) && !is(el, nativeControl + ',[role="button"]'))) return false
+    if (linked) {
+      for (let parent = el.parent; parent; parent = parent.parent) if (parent === target) return false
+    }
     const other = styles(el)
-    if (linked && other.positioned && other.pointer) return true
-    if (!other.overlay) return false
-    // Position and transparency alone describe decoration too. Look for an
-    // actual native, explicit or delegated hit receiver on this branch.
-    if (is(el, nativeControl + ',[role="button"]') || other.value('cursor') === 'pointer') return true
-    for (let node: DOM['node'] | null = el; node; node = node.parent)
-      if (script.bound.has(node)) return true
-    return false
+    if (linked && other.positioned && other.pointer && (other.overlay || el.attribs['data-hit-for'])) return true
+    if (!other.overlay || !branch) return false
+    // An invisible sibling elsewhere on the page is a separate control.
+    // Look for coincident anchors or a cover across the same container.
+    const covers = ['left', 'top', 'right', 'bottom'].every(side => zero(other.value(side)))
+      && !other.value('width') && !other.value('height')
+    if (covers) return true
+    if (own.positioned) return [['left', 'right'], ['top', 'bottom']].every(pair =>
+      pair.some(side => own.value(side) && own.value(side) !== 'auto' && own.value(side) === other.value(side)))
+    return zero(other.value('left')) && zero(other.value('top')) && branch.parent?.children.find(node =>
+      node !== el && 'name' in node && !['style', 'script'].includes(node.name)) === branch
   })
-  if (separate || own.overlay || !own.pointer)
-    return refuse('detached-hitbox', '视觉元素不独立承载点击或另有定位热区，单独移动无法保证点击位置同步')
-
-  // A canvas is its own replaced element, including a drawing with no listener.
-  // Coordinate-based hit regions have already been checked above.
-  if (!options.resize && !script.direct && !is(target, nativeControl + ',canvas,[role="button"],svg g'))
-    return refuse('unproven', '未找到目标自身的原生命中或事件绑定')
+  if (separate)
+    return refuse('detached-hitbox', '此元素另有独立定位的点击热区，单独移动会错开点击位置')
   const display = options.computedDisplay ?? own.value('display')
-  if (is(target, ':disabled, [hidden], input[type="hidden"]') || /^(none|contents)$/.test(display))
-    return refuse('unproven', '目标已禁用或没有可点击的布局框')
+  // A tab or slide can be hidden in source and visible at the time of the
+  // gesture. Its live box takes precedence over the initial state.
+  const measured = options.computedDisplay !== undefined || options.computedTranslate !== undefined
+  if (measured ? /^(none|contents)$/.test(options.computedDisplay ?? '')
+    : is(target, '[hidden], input[type="hidden"]') || /^(none|contents)$/.test(display))
+    return refuse('unproven', '目标没有独立的布局框')
   // Non-replaced inline boxes (notably <a>) ignore CSS transforms.
   const htmlBox = target.namespace === 'http://www.w3.org/1999/xhtml' && !own.positioned
+  const inlineBox = htmlBox && (display === 'inline' || !display && is(target, 'a,span,label,em,strong,b,i,small,code'))
+    && !is(target, 'button,img,canvas,input,select,textarea,iframe,video,audio,object,embed')
   if (options.resize) {
-    const inlineBox = htmlBox && display === 'inline' && !is(target, 'img,canvas,input,iframe,video,audio,object,embed')
     const rule = own.cssTransform[options.resize === true ? 'scale' : options.resize]
-    return { provable: true, start: target.startIndex, inlineBox, cssTransform: own.cssTransform,
+    return { provable: true, start, inlineBox, cssTransform: own.cssTransform,
       important: !!rule?.important, axes: rule?.values ?? [] }
   }
-  const inlineBox = htmlBox && is(target, 'a,span,label') && !own.value('display') && (!display || display === 'inline')
-  if (htmlBox && display === 'inline' && !inlineBox && !is(target, 'button,input,select,textarea,canvas'))
-    return refuse('unproven', '目标显式使用行内布局，无法保证 CSS 位移生效')
-  return translationProof(own, options, target.startIndex, inlineBox)
+  return translationProof(own, options, start, inlineBox)
 }
 
 function translationProof(own: ReturnType<ReturnType<typeof readStyles>>, options: DragStyles, start: number, inlineBox: boolean): Proof | Refusal {
   const { inlineTranslate: inline, translations } = own
-  if (own.override) return translateOverride()
   const computed = options.computedTranslate?.trim()
+  if (own.override && !computed) return translateOverride()
   // Linked styles may contain the winning !important rule. Compose with the
   // observed translation and give just the moved property inline priority.
-  const linked = own.external && !inline?.important
+  const linked = own.override || own.external && !inline?.important
   if (linked && !computed) return refuse('unproven', '外链样式需要浏览器实测原始 translate')
   if (!computed && translations.some(rule => rule.conditional))
     return refuse('unproven', '嵌套或条件样式规则影响 translate，需要浏览器实测原始位移')
   let axes = linked ? undefined : inline?.values
-  if (computed && (!axes || /^(none|initial|unset|inherit|revert|revert-layer)$/i.test(axes[0]))) {
-    axes = declarations(`*{translate:${computed}}`).rules[0]?.values
-    if (!axes?.length) return refuse('unproven', '无法解析浏览器实测的 translate')
+  const variable = axes?.length === 1 && /^var\(/i.test(axes[0])
+  if (computed && (!axes || variable || /^(none|initial|unset|inherit|revert|revert-layer)$/i.test(axes[0]))) {
+    const observed = splitCssAxes(computed)
+    // A single var() may expand to two or three axes. Wrapping that entire
+    // list in calc() would invalidate the property in the browser.
+    if (!variable || observed.length > 1 || computed === 'none') axes = observed
   }
   if (!axes) {
     if (translations.length > 1)
@@ -409,11 +473,19 @@ function translationProof(own: ReturnType<ReturnType<typeof readStyles>>, option
   if (axes.length > 3 || /^(inherit|revert|revert-layer)$/i.test(axes[0] ?? ''))
     return refuse('unproven', '无法从源码确定原始位移')
   return { provable: true, start, inlineBox, important: linked || !!inline?.important,
-    external: own.external, insets: own.insets(), cssTransform: own.cssTransform,
+    cssTransform: own.cssTransform,
     axes: /^(none|initial|unset)$/i.test(axes[0] ?? '') ? [] : axes }
 }
 
 function offset(value: string | undefined, pixels: number) {
+  // Fold the trailing pixel offset so repeated nudges don't build an
+  // ever-growing tree of calc()s around a percentage or a custom property.
+  const prior = pixels && value && /^calc\((.+) ([+-]) (\d+(?:\.\d+)?)px\)$/i.exec(value)
+  if (prior) {
+    pixels += Number(prior[2] + prior[3])
+    value = prior[1]
+    if (!pixels) return 'calc(' + value + ')'
+  }
   if (!value || value === '0') return pixels + 'px'
   if (!pixels) return value
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)px$/i.test(value)) return (parseFloat(value) + pixels) + 'px'
@@ -423,9 +495,12 @@ function offset(value: string | undefined, pixels: number) {
 /** A noninteractive box already has a proven source address. Reuse the
  * same CSS cascade and axis composition as the hit-tested control path. */
 export function visualTranslation(source: string, start: number, options: DragStyles = {}) {
-  const { all } = parseSource(source)
+  const { doc, all } = parseSource(source)
   const target = all.find(el => el.startIndex === start)
-  return target && translationProof(readStyles(all)(target), options, start, false)
+  if (!target) return
+  // The unmeasured path is also used when reviewing or reverting old edits.
+  return options.computedTranslate !== undefined ? proveTarget(source, doc, all, target, options)
+    : translationProof(readStyles(all)(target), options, start, false)
 }
 
 const precision = (n: number) => String(+n.toPrecision(8))
@@ -456,36 +531,28 @@ export function rotatedCss(proof: Proof, original: number, degrees: number) {
   return value + (rule?.important ? ' !important' : '')
 }
 
-export function translatedCss(proof: Proof, dx: number, dy: number) {
-  const [x, y, ...z] = proof.axes
-  return [offset(x, dx), offset(y, dy), ...z].join(' ') + (proof.important ? ' !important' : '')
+function translateAxes([x, y, ...z]: string[], dx: number, dy: number) {
+  return [offset(x, dx), offset(y, dy), ...z].join(' ')
 }
 
-/** Preserve percentage offsets in the original containing block. A pair of
- * opposing pins must travel together to avoid resizing a stretched box.
- * Unanchored axes (including ordinary flex gaps) still move in local pixels. */
-export function dragStylePatch(proof: Proof, dx: number, dy: number, basis?: DragBasis) {
+export function localTranslationCss(computedTranslate: string | undefined, dx: number, dy: number) {
+  const value = computedTranslate?.trim()
+  // Called on every drag frame. Computed CSS already has canonical values,
+  // so splitting axes is enough and avoids parsing a stylesheet per pointer.
+  const axes = !value || value === 'none' ? [] : splitCssAxes(value)
+  if (axes.length > 3) throw new Error('无法解析原始位移。')
+  return translateAxes(axes, dx, dy)
+}
+
+export function translatedCss(proof: Proof, dx: number, dy: number) {
+  return translateAxes(proof.axes, dx, dy) + (proof.important ? ' !important' : '')
+}
+
+/** The original pins and breakpoints still determine layout. Move the
+ * rendered box afterwards, in pixels in its parent's local space. */
+export function dragStylePatch(proof: Proof, dx: number, dy: number, _basis?: DragBasis) {
   const patch: Record<string, string> = {}
-  const pins: Insets = basis?.insets ? {} : proof.insets ?? {}
-  if (basis?.insets) for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
-    const value = basis.insets[edge]
-    if (value) pins[edge] = { value, important: !!proof.external || !!proof.insets?.[edge]?.important }
-  }
-  const move = (start: Edge, end: Edge, delta: number, extent?: number) => {
-    if (!delta || !extent || ![pins[start], pins[end]].some(pin => pin && /%|var\(/.test(pin.value))) return delta
-    for (const edge of [start, end]) {
-      const pin = pins[edge]
-      if (!pin) continue
-      const percent = delta / extent * (edge === start ? 100 : -100)
-      const value = /^[+-]?(?:\d+\.?\d*|\.\d+)%$/.test(pin.value)
-        ? Number((parseFloat(pin.value) + percent).toFixed(8)) + '%'
-        : 'calc(' + pin.value + (percent < 0 ? ' - ' : ' + ') + Math.abs(percent) + '%)'
-      patch[edge] = value + (pin.important ? ' !important' : '')
-    }
-    return 0
-  }
-  const x = move('left', 'right', dx, basis?.width), y = move('top', 'bottom', dy, basis?.height)
-  if (x || y) patch.translate = translatedCss(proof, x, y)
+  if (dx || dy) patch.translate = translatedCss(proof, dx, dy)
   if (proof.inlineBox) patch.display = 'inline-block'
   return patch
 }
@@ -513,11 +580,13 @@ export function applyElementDragToSource(source: string, target: string, delta: 
     : (attr ? attr.valueSpan ? '' : '=' : ' style=') + '"' + escapeHtmlAttribute(css, '"') + '"'
   const candidate = source.slice(0, from) + text + source.slice(to)
   // Adding or changing style may activate a selector and invalidate the original locator.
-  const { doc: nextDoc, all: nextAll } = parseSource(candidate)
-  const updated = nextAll.find(el => el.startIndex === proof.start)
-  if (!updated) return reject(refuse('unproven', '无法在写后源码中定位原目标'))
-  if (readStyles(nextAll)(updated).override) return reject(translateOverride())
-  const script = inspectScripts(candidate, nextDoc, nextAll, updated)
-  if (script.failure) return reject(script.failure)
+  if (/\[\s*style\b/i.test(source)) {
+    const { doc, all } = parseSource(candidate)
+    const updated = all.find(el => el.startIndex === proof.start)
+    if (!updated) return reject(refuse('unproven', '无法在写后源码中定位原目标'))
+    const after = proveTarget(candidate, doc, all, updated, options ?? {})
+    if (!after.provable) return reject(after)
+    if (after.important && !proof.important) return reject(translateOverride())
+  }
   return { applied: true as const, provable: true as const, source: candidate, patch }
 }

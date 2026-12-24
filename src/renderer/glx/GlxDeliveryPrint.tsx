@@ -6,7 +6,8 @@ import { PdfPagePreview } from '../documentFiles/media/PdfPagePreview'
 export type PrintOptions = Pick<GlxPrintRequest, 'paper' | 'landscape' | 'fit' | 'cameraId'>
 export type PrintPreview = { pdf: Uint8Array; pageCount: number; warnings?: string[] }
 
-export function GlxDeliveryPrint({ project, options, change }: {
+export function GlxDeliveryPrint({ project, options, change, format = 'pdf' }: {
+  format?: 'pdf' | 'pptx' | 'docx'
   project?: ProjectData
   options: PrintOptions
   change(options: PrintOptions): void
@@ -22,13 +23,13 @@ export function GlxDeliveryPrint({ project, options, change }: {
         <option value="landscape">横向</option>
         <option value="portrait">纵向</option>
       </select></label>
-      <label>适配方式<select value={options.fit} onChange={event => change({ ...options, fit: event.target.value as PrintOptions['fit'] })}>
+      {format !== 'docx' && <label>适配方式<select value={options.fit} onChange={event => change({ ...options, fit: event.target.value as PrintOptions['fit'] })}>
         <option value="contain">完整显示</option>
         <option value="cover">铺满纸张</option>
         <option value="actual">实际大小</option>
-      </select></label>
+      </select></label>}
     </div>
-    {(!!cameras.length || options.cameraId) && <label className="glx-delivery__source">打印取景
+    {format !== 'docx' && (!!cameras.length || options.cameraId) && <label className="glx-delivery__source">{format === 'pdf' ? '打印取景' : '幻灯片取景'}
       <select value={options.cameraId ?? ''} onChange={event => change({ ...options, cameraId: event.target.value || undefined })}>
         <option value="">按页打印 · 每页一张</option>
         {options.cameraId && !cameras.some(c => c.id === options.cameraId) &&
@@ -38,8 +39,10 @@ export function GlxDeliveryPrint({ project, options, change }: {
         </option>)}
       </select>
     </label>}
-    <p>按{options.cameraId ? '所选镜头' : '交付顺序每页一张'}生成静态文稿。动画、视频只保留静态画面，跳转和试算无法操作。
-      {options.fit !== 'contain' && <strong> 超出纸面的部分会被裁切，请核对分页预览。</strong>}</p>
+    {format === 'docx' ? <p>按页面顺序提取可见的正文、标题、表格和普通图片，包含滚动区域的下文。Word 会按纸型重新分页，画布布局、背景和交互不随讲义导出。</p>
+      : <p>按{options.cameraId ? '所选镜头' : '交付顺序每页一张'}生成{format === 'pptx' ? '可编辑演示文稿。普通文字和图片单独放置，复杂样式和裁切内容保留在底图中。' : '静态文稿。'}
+        动画、视频只保留静态画面，跳转和试算无法操作。
+        {options.fit !== 'contain' && <strong> 超出纸面的部分会被裁切{format === 'pdf' ? '，请核对分页预览' : ''}。</strong>}</p>}
   </>
 }
 

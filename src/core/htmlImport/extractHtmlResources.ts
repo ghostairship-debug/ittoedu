@@ -1,5 +1,6 @@
 import { changesMetaUrl, isMetaUrl } from '../../shared/html/modules/moduleMetadata'
 import { parseHtmlStartTag, readHtmlRawText } from '../../shared/html/htmlSourceScanner'
+import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
@@ -1412,7 +1413,9 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     }
     if ('childNodes' in node) node.childNodes.forEach(metadata)
   }
-  metadata(parseHtml(html))
+  // Embedded assets are often much larger than the DOM used for ID and
+  // import-map lookup. Reuse the editor's raw-text-aware parse here.
+  metadata(parseHtmlSourceDocument(html))
   const parts: string[] = []
   let i = 0
   let mediaParent: string | null = null

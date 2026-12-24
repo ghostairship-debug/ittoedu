@@ -140,6 +140,151 @@ it('自建文字框换竖排、着重号和内容增宽后，可再次改字、�
   } finally { await browser.close() }
 }, 20_000)
 
+it('标出可见文字并在选中时换实线，拖动、旋转实时预览且取消不写入原件', async () => {
+  const html = `<!doctype html><style>body{margin:0}section{position:absolute;left:210px;top:230px;
+    transform:scale(.75);transform-origin:top left}button{width:240px;height:100px;transition:all .5s}
+    #button{translate:10px!important}</style>
+    <section><button id="button">Move me</button></section>
+    <div style="opacity:0">不可见</div><p hidden>隐藏</p><div style="position:absolute;top:810px">屏外</div>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const button = page.frameLocator('iframe').locator('#button')
+    const marks = page.locator('.glx-locators path')
+    const area = () => marks.evaluate(node => (node as SVGPathElement).getBBox().width)
+    const position = () => button.evaluate(el => el.getBoundingClientRect().x)
+    const x = await position()
+    const width = await button.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el.firstChild!)
+      return range.getBoundingClientRect().width
+    })
+    await expect.poll(area).toBeCloseTo(width, 1)
+    await page.evaluate(() => document.body.classList.add('visual-region-capturing'))
+    expect(await marks.isVisible()).toBe(false)
+    await page.evaluate(() => document.body.classList.remove('visual-region-capturing'))
+    await expect.poll(area).toBeCloseTo(width, 1)
+    await click('#button', false, true)
+    const hover = page.locator('.glx-inline-hover')
+    expect(await hover.evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(width, 1)
+    const frame = (await page.locator('iframe').boundingBox())!
+    const center = await button.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    await page.mouse.down()
+    await page.mouse.move(frame.x + (center.x + 60) * frame.width / 900, frame.y + center.y * frame.height / 580)
+    await expect.poll(position).toBeCloseTo(x + 60, 0)
+    expect(await button.getAttribute('style')).toBeNull()
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(position).toBeCloseTo(x, 1)
+    expect(await saved()).toEqual([])
+    await click('#button')
+    await expect.poll(area).toBe(0)
+    const selected = page.locator('.glx-inline-outline[data-selected=true]')
+    expect(await selected.evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid')
+    const handle = page.getByRole('button', { name: '旋转所选元素' })
+    await handle.hover()
+    await page.mouse.down()
+    const r = (await handle.boundingBox())!
+    await page.mouse.move(r.x + r.width / 2, r.y + 70)
+    await expect.poll(() => button.evaluate(el => getComputedStyle(el).rotate)).not.toBe('none')
+    expect(await button.getAttribute('style')).toBeNull()
+    await page.mouse.up()
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    expect((await saved())[0]).toContain('rotate:')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
+
+it('在程序当前记录上原位改字、重绘和拖动仍保留输入，修改同条格式后离线原件可读', async () => {
+  const html = '<!doctype html><head></head><body style="margin:120px;font-size:24px"><input><main></main>' +
+    '<script>function paint(){document.querySelector("main").innerHTML = ' +
+    '"<p class=caption>Original caption</p>"}paint()</script></body>'
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe'), caption = frame.locator('.caption')
+    await caption.evaluate(el => { el.ownerDocument.querySelector('input')!.value = '临时输入' })
+    await click('.caption', true)
+    const field = page.getByLabel('原位编辑文字')
+    await field.fill('本页说明')
+    await field.press('Enter')
+    await expect.poll(() => caption.innerText()).toBe('本页说明')
+    expect(await frame.locator('input').inputValue()).toBe('临时输入')
+    await caption.evaluate(el => (el.ownerDocument.defaultView as unknown as {paint():void}).paint())
+    await expect.poll(() => caption.innerText()).toBe('本页说明')
+    const surface = (await page.locator('iframe').boundingBox())!
+    const center = await caption.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return { x: (r.x + r.width / 2) / innerWidth, y: (r.y + r.height / 2) / innerHeight }
+    })
+    await click('.caption', false, true)
+    await page.mouse.down()
+    await page.mouse.move(surface.x + center.x * surface.width + 24, surface.y + center.y * surface.height + 12, { steps: 4 })
+    await page.mouse.up()
+    await expect.poll(async () => [(await saved()).length, await page.locator('#error').innerText(), errors]).toEqual([2, '', []])
+    await expect.poll(() => caption.evaluate(el => getComputedStyle(el).translate)).not.toBe('none')
+    expect(await frame.locator('input').inputValue()).toBe('临时输入')
+    await click('.caption', true)
+    await field.fill('本页说明更新')
+    await field.press('Control+a')
+    await field.press('Control+b')
+    await field.press('Enter')
+    await expect.poll(async () => (await saved()).length).toBe(3)
+    const last = (await saved()).at(-1)!
+    expect(last).toContain('font-weight:700')
+    expect(last).toContain('本页说明更新')
+    await expect.poll(() => caption.innerText()).toBe('本页说明更新')
+    await expect.poll(() => caption.evaluate(el => getComputedStyle(el).fontWeight)).toBe('700')
+    expect(await frame.locator('input').inputValue()).toBe('临时输入')
+    expect(last).not.toContain('gl-live-reader')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
+
+it('计算结果允许直接选中但不会冒充可写文字，原作者仍能更新数值', async () => {
+  const html = '<!doctype html><body style="margin:110px;font-size:24px"><output></output>' +
+    '<script>window.refresh=n=>document.querySelector("output").textContent=String(n+1).padStart(2,"0");refresh(0)</script>'
+  const { page, browser, click, saved } = await inlineHost(html)
+  try {
+    await click('output')
+    await page.locator('.glx-inline-outline[data-selected=true]').waitFor()
+    expect(await page.getByRole('button', { name: '编辑文字', exact: true }).count()).toBe(0)
+    const counter = page.frameLocator('iframe').locator('output')
+    await counter.evaluate(el => (el.ownerDocument.defaultView as unknown as {refresh(n:number):void}).refresh(6))
+    expect(await counter.innerText()).toBe('07')
+    expect(await saved()).toHaveLength(0)
+  } finally { await browser.close() }
+}, 20_000)
+
+it('display:contents 下的可见文字有定位框，可原位改字且不展示不可用的旋转手柄', async () => {
+  const html = '<!doctype html><body style="margin:150px;font-size:24px"><div><span style="display:contents">一段文字</span></div>'
+  const { page, browser, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    const r = await frame.contentFrame().locator('span').evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const { x, y, width, height } = range.getBoundingClientRect()
+      return { x, y, width, height }
+    })
+    const marks = page.locator('.glx-locators path')
+    await expect.poll(() => marks.evaluate(el => (el as SVGPathElement).getBBox().width)).toBeCloseTo(r.width, 1)
+    const b = (await frame.boundingBox())!
+    const x = b.x + (r.x + r.width / 2) * b.width / 900, y = b.y + (r.y + r.height / 2) * b.height / 580
+    await page.mouse.click(x, y)
+    const selection = page.locator('.glx-inline-outline[data-selected=true]')
+    expect(await selection.evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(r.width, 1)
+    expect(await page.getByRole('button', { name: '旋转所选元素' }).count()).toBe(0)
+    await page.mouse.dblclick(x, y)
+    const field = page.getByLabel('原位编辑文字')
+    await field.fill('另一段文字')
+    await field.press('Enter')
+    await expect.poll(saved).toEqual([html.replace('一段文字', '另一段文字')])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15_000)
+
 it('网页空白拖框不会吸附邻近文字，框选和 Ctrl 加选都能整组移动热区并只提交一次', async () => {
   const html = `<!doctype html><style>body{margin:0;height:100vh}button,.cover{position:absolute;top:460px;width:80px;height:44px}
     #hint{left:360px} #off{left:450px} #restart{left:540px} #behind,.cover{left:630px}
@@ -226,6 +371,14 @@ it('图钉外的穿透标签按可见文字双击，遮挡处只改前景，拖�
   try {
     const frame = page.frameLocator('iframe')
     const tip = frame.locator('[data-key=moon] .tip')
+    const edge = await tip.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el.firstChild!)
+      const { x, y } = range.getBoundingClientRect()
+      return { x, y }
+    })
+    await expect.poll(() => page.locator('.glx-locators path').evaluate((path, { x, y }) =>
+      Array.from({ length: 12 }, (_, i) => i).some(i => (path as SVGPathElement).isPointInStroke(new DOMPoint(x + i, y))), edge)).toBe(true)
     const field = page.getByLabel('原位编辑文字')
     await click('[data-key=moon] .tip', true)
     expect(await field.inputValue()).toBe('橙月')
@@ -468,3 +621,70 @@ it('整段剪贴带走内联原式和链接，切回段落对象仍能打开互�
     expect(errors).toEqual([])
   } finally { await browser.close() }
 },20000)
+
+it('长文越过文内图片后，重新进入正文保留阅读位置和段末光标', async () => {
+  const picture = '<img alt="标志" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E">'
+  const paragraphs = Array.from({length: 35}, (_,i) => '<p>文字' + i + (i === 7 ? picture : '') + '</p>').join('')
+  const { page, browser, click, saved, errors } = await inlineHost('<!doctype html><article style="font:22px/1.5 sans-serif">' + paragraphs + '</article>')
+  try {
+    await click('article p:first-child')
+    const field = page.getByRole('textbox',{name:'画内正文'})
+    await field.waitFor()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.insertText('收尾')
+    const read = () => page.locator('.glx-passage').evaluate(el => el.scrollTop)
+    await expect.poll(read).toBeGreaterThan(500)
+    // Returning also scrolls the underlying iframe to the active paragraph.
+    // Its top margin may leave the viewport. Check the reader's actual line.
+    const caretLine = () => field.locator(':scope > div').last().evaluate(el => el.getBoundingClientRect().top)
+    const top = await caretLine()
+    await page.getByRole('button',{name:'完成正文编辑'}).click()
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    expect((await saved())[0]).toContain(picture)
+    await page.frameLocator('iframe').getByText('文字34收尾').waitFor()
+    await page.getByRole('button',{name:'回到正文'}).click()
+    await field.waitFor()
+    expect(Math.abs(await caretLine() - top)).toBeLessThan(2)
+    await page.keyboard.insertText('。')
+    expect(await field.locator(':scope > div').last().textContent()).toBe('文字34收尾。')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20000)
+
+it.each(['原生','脚本生成'])('%s独立文字框换行续写后热更新及原件保留断行', async kind => {
+  const source = '<!doctype html>' + (kind === '原生' ? '<p>短行</p>' :
+    '<main></main><script>document.querySelector("main").innerHTML="<p class=label>短行</p>"</script>')
+  const { page, browser, click, saved, errors } = await inlineHost(source)
+  try {
+    await click('p', true)
+    await page.getByLabel('原位编辑文字').press('Control+End')
+    await page.keyboard.press('Shift+Enter')
+    await page.keyboard.insertText('次行')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => page.frameLocator('iframe').locator('p').innerText()).toBe('短行\n次行')
+    expect((await saved())[0]).toMatch(/white-space:\s*pre-line/)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20000)
+
+it('独立文字框按内框缩字，保留在输入中的新文字并断网重开', async () => {
+  const text = '一个小小的电影院'
+  const html = '<!doctype html><style>p{font:32px/39px sans-serif;padding:8px;width:154px;height:54px;overflow:hidden}</style><p>' + text + '</p>'
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const title = page.frameLocator('iframe').locator('p')
+    expect(await title.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await click('p', true)
+    const next = text + '，今天将放映什么？'
+    await page.getByLabel('原位编辑文字').fill(next)
+    await page.getByRole('button', { name: '文字框排版' }).click()
+    await page.getByLabel('段落溢出').selectOption('shrink')
+    await page.getByRole('button', { name: '应用到文字框' }).click()
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    const cold = await browser.newPage({ offline: true })
+    await cold.setContent((await saved())[0]!)
+    expect(await cold.locator('p').evaluate(el => [el.textContent, el.scrollHeight <= el.clientHeight,
+      el.scrollWidth <= el.clientWidth, parseFloat(getComputedStyle(el).fontSize) < 32])).toEqual([next,true,true,true])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20000)
