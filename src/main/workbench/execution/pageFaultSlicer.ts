@@ -100,7 +100,7 @@ function dynamicCall(node: AnyNode) {
 // the declaration in a different scope over every valid use of the same name.
 function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, generated: Set<AnyNode>,
   add: (start: number, end: number, basis: string, score: number) => void) {
-  const uses = new Set<AnyNode>(), heads = new Set<AnyNode>()
+  const uses = new Map<AnyNode, { start: number; end: number; count: number }>(), heads = new Set<AnyNode>()
   for (const n of ast.nodes) {
     if (n.type !== 'Identifier' || n.name !== name || dynamic.has(n)) continue
     const { offset, attribute } = ast.script(n)
@@ -108,13 +108,13 @@ function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, genera
     const parent = ast.parent(n), scope = ast.enclosing(n)
     if (!scope || !parent || parent.type === 'MemberExpression' && parent.property === n && !parent.computed
       || (parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition')
-        && parent.key === n && !parent.computed && !(parent.type === 'Property' && parent.shorthand)
+        && parent.key === n && !parent.computed
       || parent.type === 'UnaryExpression' && parent.operator === 'typeof'
       || ['LabeledStatement', 'BreakStatement', 'ContinueStatement', 'MetaProperty'].includes(parent.type)) continue
     const binding = ast.bindingAt(n, name)
     if (binding !== undefined && binding !== n) continue
-    if (!binding && uses.has(scope)) continue
-    if (!binding) uses.add(scope)
+    const previous = !binding && uses.get(scope)
+    if (previous) { previous.count++; continue }
     // Prefer a complete patchable statement. On a long minified line use
     // the largest short expression around the identifier, never a prefix.
     let part: AnyNode = n
@@ -123,8 +123,8 @@ function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, genera
       part = p
       if (p.type === 'VariableDeclaration' || p.type.endsWith('Statement')) break
     }
-    if (!binding || part !== n)
-      add(offset + part.start, offset + part.end, (binding ? 'declaration · ' : 'unbound reference · ') + name, binding ? 14 : 15)
+    if (!binding) uses.set(scope, { start: offset + part.start, end: offset + part.end, count: 1 })
+    else if (part !== n) add(offset + part.start, offset + part.end, 'declaration · ' + name, 14)
     if (!isFunction(scope) || heads.has(scope) || scope.params.some(p => generated.has(p))) continue
     heads.add(scope)
     const owner = ast.parent(scope)
@@ -132,6 +132,41 @@ function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, genera
       || (owner?.type === 'MethodDefinition' || owner?.type === 'Property') && !owner.computed ? owner.start : scope.start
     const end = scope.body.start + Number(scope.body.type === 'BlockStatement')
     add(offset + start, offset + end, 'function scope · ' + name, binding ? 12 : 13)
+  }
+  for (const { start, end, count } of uses.values())
+    add(start, end, 'unbound reference · ' + name + (count > 1 ? ' · 同一作用域共 ' + count + ' 处，列首处' : ''), 15)
+}
+
+/** A failing method can be correct in the callee but receive the wrong value.
+ * Show direct call sites as candidates, never as an inferred runtime stack. */
+function methodSpans(ast: Syntax, method: string, line: number, dynamic: Set<AnyNode>,
+  span: ReturnType<typeof locate>, add: (candidate: Candidate, score: number) => void) {
+  for (const n of ast.nodes) {
+    if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression' || ast.source(n.callee) !== method
+      || dynamic.has(n) || ast.script(n).attribute) continue
+    const { offset } = ast.script(n)
+    const parent = ast.parent(n)
+    const part = parent?.type === 'ExpressionStatement' ? parent : n
+    const use = span(offset + part.start, offset + part.end, 'failing method · ' + method)
+    if (use.startLine !== line) continue
+    add(use, 16)
+    const owner = ast.enclosing(n), receiver = n.callee.object
+    if (owner?.type !== 'FunctionDeclaration' || !owner.id || receiver.type !== 'Identifier') return
+    const index = owner.params.findIndex(p => p === ast.bindingAt(receiver, receiver.name))
+    if (index < 0) return
+    add(span(offset + owner.start, offset + owner.body.start + 1, 'function scope · ' + receiver.name), 15)
+    const seen = new Map<string, number>()
+    for (const call of ast.nodes) {
+      if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== owner.id.name
+        || ast.bindingAt(call, owner.id.name) !== owner.id || dynamic.has(call) || ast.script(call).attribute) continue
+      const arg = call.arguments[index], value = arg ? ast.source(arg) : ''
+      const count = seen.get(value) ?? 0
+      if (count >= 2) continue
+      seen.set(value, count + 1)
+      const start = ast.script(call).offset
+      add(span(start + call.start, start + call.end, 'argument · ' + receiver.name), 14 - count)
+    }
+    return
   }
 }
 
@@ -176,12 +211,16 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
   }
   // pageVerdict rejects stale frames. A partial identity cannot locate a
   // source revision even if the preview was able to report the exception.
-  const reference = issue?.kind === 'runtime-error' && verdict.fault === 'confirmed_defect' && pageIdentity(page.identity)
+  const runtime = issue?.kind === 'runtime-error' && verdict.fault === 'confirmed_defect' && pageIdentity(page.identity)
     && (!inspection.effectiveDraft || inspection.effectiveDraft.status === 'verified')
     && captures.every(result => {
       const id = observed(result)?.identity
       return !id || pageIdentity(id)
-    }) && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError:\s*([$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*) is not defined\b/u.exec(issue.message)?.[1]
+    }) && issue.message
+  const reference = runtime && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError:\s*([$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*) is not defined\b/u.exec(runtime)?.[1]
+  const method = runtime && /^(?:Uncaught(?: \(in promise\))? )?TypeError: (\S+) is not a function$/.exec(runtime)?.[1]
+  const line = method && captures.flatMap(r => observed(r)?.errors ?? [])
+    .find(e => e.level === 'error' && e.message === runtime && e.sourceLine)?.sourceLine
   const entry = { file: page.path, source }, span = locate(entry)
   const supplied = hints.external ?? []
   const base = posix.dirname(sourcePath(page.path))
@@ -293,6 +332,8 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
     }
     if (reference && file === entry) referenceSpans(ast, reference, insideDynamic, generated,
       (start, end, basis, score) => offer(slice.scripts, position(start, end, basis), score))
+    if (method && line && file === entry) methodSpans(ast, method, line, new Set([...insideDynamic, ...generated]), position,
+      (candidate, score) => offer(slice.scripts, candidate, score))
     for (const input of js.inputs) {
       const raw = input.attribute?.valueSpan
       const score = input.elementOffset !== undefined && handlerScores.get(input.elementOffset)

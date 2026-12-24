@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { JSDOM } from 'jsdom'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
+import { injectEarlyPreviewAgent, previewSourceLine } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { scripts } from '../../src/shared/html/programRouteSyntax'
 import { readFileSync } from 'node:fs'
@@ -207,13 +208,40 @@ it('keeps generated and opaque code unmapped without guessing writable offsets',
   for (const item of slice.unmapped) expect(item).not.toHaveProperty('startOffset')
 })
 
+it('maps an instrumented error to the right repeated line and shows distinct arguments of the same function', () => {
+  const source = ['<!doctype html><html><head></head><body><script>', 'function idle(port){', 'port.open();',
+    '}', 'function connect(port){', 'port.open();', 'port.close();', '}', 'connect(device);', 'connect(+device);',
+    'function other(){function connect(port){} connect(unrelated);}', 'eval(connect(unrelated))', '</script></body></html>'].join('\r\n')
+  const body = injectEarlyPreviewAgent(source, '<script src="agent.js"></script>', true)
+  const line = body.slice(0, body.lastIndexOf('port.open();')).split(/\r\n?|\n/).length
+  const sourceLine = previewSourceLine({ body, source }, line)
+  expect(line).toBeGreaterThan(6)
+  expect(sourceLine).toBe(6)
+  const message = 'Uncaught TypeError: port.open is not a function'
+  const observation = frame({ errors: [{ level: 'error', source: page.path, message, line, sourceLine }],
+    quickFacts: { issues: [{ kind: 'runtime-error', message }] } })
+  const slice = slicePageFault({ ...inspect(undefined, observation), source })
+  expect(slice.scripts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ text: 'port.open();', startLine: 6 }),
+    span(source, 'function connect(port){'), span(source, 'connect(device)'), span(source, 'connect(+device)'),
+  ]))
+  expect(slice.scripts.some(s => s.startLine === 3 || s.text.includes('unrelated'))).toBe(false)
+})
+
+it('omits a source line when the preview or the original has ambiguous or rewritten context', () => {
+  const block = 'a()\nb()\nc()\n'
+  for (const [body, source] of [[block + block, block], [block, block + block], [block, 'a()\nb(x)\nc()\n']] as const)
+    expect(previewSourceLine({ body, source }, 2)).toBeUndefined()
+})
+
 it('locates a confirmed free identifier across function scopes in the first bounded repair preview', () => {
   const source = ['<p>🖌</p><script>', 'function label(ctx){', 'const 色值 = "#abc";',
     'ctx.fillStyle = 色值;'.repeat(300), '}', 'function marker(ctx){',
-    'ctx.色值; const options = {色值: 1}; typeof 色值; eval("色值");', 'draw(ctx, 色值);', '}', '</script>'].join('\r\n')
+    'ctx.色值; const options = {色值: 1}; typeof 色值; eval("色值");', 'draw(ctx, 色值);', 'fill({色值});', '}', '</script>'].join('\r\n')
   const issue = { kind: 'runtime-error', message: 'Uncaught ReferenceError: 色值 is not defined' }
   const draft = pageDraftPreview({ ...inspect(undefined, frame({ quickFacts: { issues: [issue] } })), source }, 4000)
   expect(draft?.faultSlice?.actual).toEqual(issue)
+  expect(draft?.faultSlice?.scripts[0]?.basis).toContain('共 2 处')
   expect(draft?.faultSlice?.scripts).toEqual([
     span(source, 'draw(ctx, 色值);'), span(source, 'const 色值 = "#abc";'),
     span(source, 'function marker(ctx){'), span(source, 'function label(ctx){'),

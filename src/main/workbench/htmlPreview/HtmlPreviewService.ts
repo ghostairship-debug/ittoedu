@@ -59,7 +59,23 @@ export interface HtmlPreviewEditContext {
   jsxMaps?: ViteJsxMaps
 }
 
-export interface HtmlPreviewDiagnostic { level: 'error' | 'warning'; message: string; source: string; line: number }
+export interface HtmlPreviewDiagnostic { level: 'error' | 'warning'; message: string; source: string; line: number; sourceLine?: number }
+
+/** The preview inserts scripts at multiple positions. Match an unchanged,
+ * unique group of whole lines around the error instead of subtracting a delta. */
+export function previewSourceLine({ source, body }: { source: string; body: string }, line: number) {
+  if (!Number.isSafeInteger(line) || line < 2) return
+  const lines = body.split(/\r\n?|\n/, line + 1)
+  if (lines.length <= line || !lines[line - 1]?.trim()) return
+  const context = '\n' + lines.slice(-3).join('\n') + '\n'
+  const unique = (html: string) => {
+    const normalized = '\n' + html.replace(/\r\n?/g, '\n') + '\n'
+    const start = normalized.indexOf(context)
+    if (start < 0 || normalized.indexOf(context, start + 1) >= 0) return
+    return normalized.slice(0, start).split('\n').length + 1
+  }
+  if (unique(body) === line) return unique(source)
+}
 
 /** Main-only identity for a live HTML action session. It never grants document writes. */
 export interface HtmlPreviewAutomationContext {
@@ -70,6 +86,7 @@ export interface HtmlPreviewAutomationContext {
   source?: 'isolated'
   /** A dedicated task window starts recording before the page's first script. */
   loadDiagnostics?: HtmlPreviewDiagnostic[]
+  sourceLine?(error: HtmlPreviewDiagnostic): number | undefined
   resourcesChanged?(): boolean
 }
 
@@ -527,6 +544,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (lease.public.revision !== revision || snapshot.revision !== revision)
       throw new Error('HTML 源码版本已变化，请重新打开预览并观察')
     return { lease: lease.public, tabId: lease.tabId, webContentsId: lease.webContentsId, resourcesChanged: () => !!lease.resourcesChanged,
+      sourceLine: error => {
+        const projected = lease.entryProjection
+        if (error.level === 'error' && error.source === lease.public.url && !lease.development && projected
+          && lease.public.loadId === loadId && lease.public.revision === revision)
+          return previewSourceLine(projected, error.line)
+      },
       bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '' }
   }
 

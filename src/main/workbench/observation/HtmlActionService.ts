@@ -26,7 +26,10 @@ function reportUrl(value: string): string {
   } catch { return value }
 }
 
-const reportErrors = (errors: HtmlActionDiagnostic[]) => errors.map(error => ({ ...error, source: reportUrl(error.source) }))
+const reportErrors = (session: ActionSession) => session.errors.map(error => {
+  const sourceLine = session.kind === 'html' && session.context.sourceLine?.(error)
+  return { ...error, source: reportUrl(error.source), ...(sourceLine && { sourceLine }) }
+})
 export function recordHtmlDiagnostic(errors: HtmlActionDiagnostic[], entry: HtmlActionDiagnostic) {
   errors.push(entry)
   if (errors.length > 32) errors.splice(Math.max(0, errors.findIndex(item => item.level === 'warning')), 1)
@@ -456,7 +459,7 @@ export class HtmlActionService {
         ...(state.observationIssues?.length && { observationIssues: state.observationIssues }) }),
       structure: state.structure, diagnostics: storedImage ? state.diagnostics : [...state.diagnostics,
         '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 view.observe 的默认截图。'],
-      errors: reportErrors(session.errors), elements, observationScope: state.observationScope && { ...state.observationScope,
+      errors: reportErrors(session), elements, observationScope: state.observationScope && { ...state.observationScope,
         frames: state.observationScope.frames.map(frame => ({ ...frame, url: reportUrl(frame.url) })),
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
@@ -655,7 +658,7 @@ export class HtmlActionService {
   async errors(runId: string): Promise<{ identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
     const session = this.requireHtml(runId)
     await this.assertCurrent(session)
-    return { identity: { ...session.identity, url: reportUrl(session.identity.url) }, errors: reportErrors(session.errors) }
+    return { identity: { ...session.identity, url: reportUrl(session.identity.url) }, errors: reportErrors(session) }
   }
 
   async readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }> {
