@@ -2,6 +2,16 @@ import { createContext, useContext, type ReactNode, type RefObject } from 'react
 import { createPortal } from 'react-dom'
 import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 
+export interface TimelineBinding {
+  version: string
+  data: string
+  compact?: string
+  single?: 'still' | 'video'
+  snapshot(): string
+  edit(instruction: string): void
+  review(version: string, reply: string): void
+}
+
 /** View placement only. Tabs, conversations and Studio each retain their own state. */
 export interface WorkbenchSurface {
   mode: 'home' | 'document' | 'studio'
@@ -14,6 +24,8 @@ export interface WorkbenchSurface {
   openSearch?(): void
   fileSearch?: RefObject<((query?: string) => void) | null>
   studioEdit?: RefObject<((instruction: string) => void) | null>
+  timeline?: TimelineBinding
+  setTimeline?(value: TimelineBinding | undefined): void
   /** The single-clip dialog can be closed while its explicit reference remains in the composer. */
   clipEdit?: RefObject<((snapshot: string, instruction: string) => boolean) | null>
   canvasReference?: RefObject<(() => string) | null>

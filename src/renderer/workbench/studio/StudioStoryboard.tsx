@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { timelineSnapshot } from '../studioDraftReferences'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowRight, Check, Clapperboard, Copy, Download, FileArchive, Film, ImagePlus, MessageSquarePlus, Pause, Play, Redo2, RotateCcw, Scissors, SlidersHorizontal, Square, Trash2, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../../ui/DismissibleError'
@@ -14,7 +15,7 @@ import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
-import { applyStoryboard, applyTimeline, boardRequest, resolveClip, resolveTimeline, storyboardProposal, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
+import { applyStoryboard, applyTimeline, boardFacts, boardRequest, resolveClip, resolveTimeline, singleShot, storyboardProposal, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
 import './studio.css'
 import './studioStoryboard.css'
 
@@ -150,6 +151,9 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const editList = useRef<HTMLInputElement>(null)
   const dragging = useRef<number | null>(null)
   const { story, media } = project
+  const boardReference = useMemo(() => ({
+    version: crypto.randomUUID(), data: storyPrompt(story), compact: boardFacts(story, true), single: singleShot(story),
+  }), [project])
   const rows = storyTimeline(story.shots), total = rows.at(-1)?.end ?? 0
   const position = cursor >= total - .00001 ? rows.length - 1 : rows.findIndex(row => cursor < row.end - .00001)
   const current = rows[position]
@@ -581,6 +585,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
         <time>{storyTime(total)}</time>
         <span className="story-full">整条</span>
         {workspaceId && <StudioObjectAi tool="storyboard" {...storyboardProposal(story, 'timeline:' + workspaceId)} label="整条分镜" buttonLabel="AI 编排分镜"
+          timeline={!embedded && !clipOpen ? boardReference : undefined}
           selectionReference={false} disabled={busy} request={instruction => boardRequest(story, instruction)}
           summary={changes => timelineSummary(story.shots, changes)}
           apply={changes => {
@@ -589,7 +594,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
             if (reason) throw new Error(reason)
           }}/>}
         {onInsert && <button type="button" className="story-to-draft" title="将整条分镜的时间、文件名与字幕加入对话" aria-label="分镜写入草稿"
-          disabled={busy} onClick={() => { try { onInsert(storyPrompt(story)) } catch (e) { setError(message(e)) } }}>
+          disabled={busy} onClick={() => { try { onInsert(timelineSnapshot(boardReference)) } catch (e) { setError(message(e)) } }}>
           <MessageSquarePlus size={15}/><span>分镜写入草稿</span>
         </button>}
       </div>

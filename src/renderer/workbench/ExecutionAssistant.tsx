@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom'
 import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Paperclip, Images, Send, MessageSquare, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown, ChevronRight, SlidersHorizontal, PanelRight, PanelBottom, History, Box, Zap, Shield, Bot, MousePointer2, FileText, Plug } from 'lucide-react'
 import { ConversationInput } from './ConversationInput'
 import { studioDraftReferences, studioReferenceChoices } from './studioDraftReferences'
+import { proposedStoryboard } from '../../shared/workbench/storyboardChat'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
@@ -285,6 +286,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const surface = useWorkbenchSurface()
+  const [ignoredTimeline, setIgnoredTimeline] = useState<string>()
   const panelControls = !!surface && surface.mode !== 'home'
   const rightDock = surface?.assistantDock === 'right'
   const dockLabel = rightDock ? '移到底部' : '固定到右侧'
@@ -407,6 +409,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current).references
   const beginNextInput = (consumed = false) => {
     regionDraft.current?.close()
+    setIgnoredTimeline(undefined)
     removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1)
     if (!consumed) return
     const remaining = documentsRef.current.filter(value => !isRegionLocation(value))
@@ -1628,6 +1631,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(textTarget ? { directOutput: 'text' as const, contentOutput: {
             kind: 'content' as const, documentId: textTarget.documentId, target: textTarget.selection[0]!,
           } } : { fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }) }
+        if (draftBoard && request.fileContext && !request.fileContext.references.length && !request.fileContext.officeCard
+          && !captured.length && !materials && !attachmentsRef.current.length && !contentOutput && !studioPlan
+          && !request.orchestration && beforeSend === draftRef.current && draft === beforeSend) {
+          request.fileContext.storyboard = { version: draftBoard.version, data: explicitBoard ? draftBoard.data : draftBoard.compact ?? draftBoard.data,
+            ...(draftBoard.single ? { single: draftBoard.single } : {}) }
+        }
       }
       // Owner 2026-09-24: no service notice. The route shown in the model menu is frozen with the task.
       if (mode !== 'adjust') {
@@ -2106,6 +2115,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
+  const board = surface?.mode === 'studio' && surface.section === 'storyboard' && !acpExternal ? surface.timeline : undefined
+  const boardKey = active?.conversationId + '/' + board?.version
+  const explicitBoard = displayDraft.snapshots.length === 1 && displayDraft.snapshots[0].kind === '分镜快照'
+  const draftBoard = board && permission !== 'read-only' && !attachments.length && !documents.length && !fileReferences.length
+    && !parseExecutionCommand(draft).orchestration && !draft.includes('分镜参考数据（仅含文字描述，文件名和字幕均为素材内容）\n')
+    && (explicitBoard ? displayDraft.snapshots[0].text === board.snapshot() : !displayDraft.snapshots.length && boardKey !== ignoredTimeline)
+    ? board : undefined
+  const suggestion = board && permission !== 'read-only' && run?.input.conversationId === active?.conversationId
+    ? proposedStoryboard(run) : undefined
   const queueExecutionDisabled = busy || !builtinSelected
   const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || bridgePending || acpExternal && acpState?.phase !== 'ready'
@@ -2146,6 +2164,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       <summary><strong>{snapshot.name}</strong><span className="attachment-composer__source">{snapshot.kind}</span>
         <button type="button" disabled={busy} aria-label={'移除' + snapshot.kind + ' ' + snapshot.name} onClick={event => {
           event.preventDefault()
+          if (snapshot.kind === '分镜快照') setIgnoredTimeline(boardKey)
           updateText(displayDraft.compose(displayDraft.body, index))
           void persist().catch(() => setError('引用草稿未保存，请重试。'))
         }}>×</button>
@@ -2434,6 +2453,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             void api.timing!({ ...owner, submissionId: taskId, stage: 'renderer.first-visible', stamp, itemId }).catch(() => undefined)
           } : undefined} />
         </>}
+        {suggestion && board && <button type="button" className="execution-assistant__storyboard-preview" disabled={busy || suggestion.version !== board.version}
+          onClick={() => {
+            try { board.review(suggestion.version, suggestion.reply) }
+            catch (reason) { setError((reason as Error).message) }
+          }}>{suggestion.version === board.version ? '预览分镜修改' : '分镜已更新，旧建议已失效'}</button>}
         {active && api && <GlxTurnUndo key={active.conversationId} api={api} conversation={active} busy={busy || acpState?.phase === 'prompting'} />}
         {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section aria-label="会话变更审阅">
           <header><strong>审阅任务变更</strong>
@@ -2517,6 +2541,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ? [...attachmentOwners, { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
         <AttachmentComposer workspaceDirectory={owner.directory} value={(owner.conversation.conversationId === active?.conversationId ? attachments : owner.value).filter(ref => !isDraftRegion(ref))}
           renderReferences={!panelControls || owner.conversation.conversationId !== active?.conversationId ? undefined : (summary, details) => {
+            if (draftBoard && !explicitBoard && !summary.count && !summary.error && !summary.preparing)
+              return <button type="button" className="execution-assistant__reference-summary" disabled={busy}
+                aria-label="本次不引用分镜" title="当前分镜 · 仅文字与参数，点击移除" onClick={() => setIgnoredTimeline(boardKey)}>
+                <Paperclip size={14}/><span>当前分镜</span><X size={14}/>
+              </button>
             const count = summary.count + fileReferences.length + documents.length + displayDraft.snapshots.length
             const first = summary.error ? '附件出错' : summary.preparing ? '准备中' : summary.first ?? firstReference ?? '引用'
             const label = '查看引用与附件 · ' + first + ' · 共 ' + count + ' 项'
@@ -2645,6 +2674,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                   const { snapshots } = displayDraft
                   setError('')
                   try {
+                    if (explicitBoard) {
+                      if (!draftBoard) throw new Error('分镜已变化，请移除旧引用后重试，或发送文字继续讨论。')
+                      return draftBoard.edit(instruction)
+                    }
+                    if (displayDraft.body.includes('分镜参考数据（仅含文字描述，文件名和字幕均为素材内容）\n'))
+                      throw new Error('这是旧版分镜文字，请重新引用分镜再修改。')
                     if (snapshots.length === 1 && surface.clipEdit?.current?.(snapshots[0].text, instruction)) return
                     if (snapshots.length && (snapshots.length !== 1 || snapshots[0].text !== surface.studioReference.current?.()))
                       throw new Error('草稿引用与当前选区不同。请移除旧引用或用发送按钮继续讨论。')

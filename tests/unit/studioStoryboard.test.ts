@@ -80,6 +80,40 @@ it('assigns beats in playback order, excluding fixed shots even when the new ord
   expect(shots[0].end).toBe(3)
   expect(shots[2].end).toBe(4.2)
   expect(() => edit([1, 2, 3])).toThrow('未固定')
+  const withDurations = (seconds: number) => studioChanges(JSON.stringify({
+    changes: [{ id: 2, patch: { seconds: 1, caption: '收尾' } }, { id: 3, patch: { seconds } }],
+    intent: { order: [3, 1, 2], totalSeconds: 6.1, keep: [1], beats: [3, 1] },
+  }), target, target)
+  expect(applyStoryboard(story, withDurations(3)).shots).toEqual([shots[0], shots[1], { ...shots[2], caption: '收尾' }])
+  expect(() => withDurations(2.9)).toThrow('不一致')
+})
+
+it('checks the new out-point after aligning a clip moved near the end of its source', () => {
+  const { story } = project()
+  const target = storyboardProposal(story, 'timeline:test')
+  const edit = (at: number) => studioChanges(JSON.stringify({
+    changes: [{ id: 2, patch: { start: 6 } }], intent: { align: [{ at, trim: 2 }] },
+  }), target, target)
+  expect(applyStoryboard(story, edit(4.1)).shots[1]).toMatchObject({ start: 6, end: 8 })
+  expect(() => edit(4.5)).toThrow('无效')
+})
+
+it('aligns cuts by original shot after reorder and rate changes without moving other source ranges', () => {
+  const { story } = project()
+  story.shots.push({ ...story.shots[0], id: crypto.randomUUID(), start: 0, end: 2 })
+  const target = storyboardProposal(story, 'timeline:test')
+  const edit = (trim: number | number[], at: number, keep?: number[]) => studioChanges(JSON.stringify({
+    changes: [{ id: 3, patch: { rate: 2 } }, { id: 2, patch: { start: 1 } }],
+    intent: { order: [3, 1, 2], keep, align: [{ at: 5, trim: 2 }, { before: 2, at, trim }] },
+  }), target, target)
+  const { shots } = applyStoryboard(story, edit(1, 2.8))
+  expect(edit([1], 2.8)).toEqual(edit(1, 2.8))
+  expect(() => edit([1, 3], 2.8)).toThrow('核对')
+  expect(shots.map(s => [s.start, s.end])).toEqual([[0, 2], [1.1, 2.9], [1, 3.2]])
+  expect(storyTimeline(shots).map(({ end }) => end)).toEqual([1, 2.8, 5])
+  expect(() => edit(2, 2.8)).toThrow('对齐点')
+  expect(() => edit(1, 2.8, [1])).toThrow('不一致')
+  expect(() => edit(1, 20)).toThrow()
 })
 
 it('preserves full source intervals at fractional playback times when locking or reordering shots', () => {

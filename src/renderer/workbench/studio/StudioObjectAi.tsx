@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { ElementAiCard } from '../elementCards/ElementAiCard'
 import { elementCards, useElementCard, type ElementCardEntry } from '../elementCards/elementCardController'
-import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
+import { useWorkbenchSurface, type TimelineBinding } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { DismissibleError } from '../../ui/DismissibleError'
+import { timelineSnapshot } from '../studioDraftReferences'
 import type { StudioSection } from './studioSections'
 import { fieldNames, studioChanges, type Selection, type ProposalTarget, type StudioChange, type Values } from './studioProposal'
 export { studioChanges, type StudioChange } from './studioProposal'
@@ -16,12 +17,14 @@ export function studioSelectionSnapshot({ label, scope, items }: Selection & { l
     (name.replace(/[\r\n]+/g, ' ').trim() || label) + ' ' + JSON.stringify({ scope, id, values, context }))].join('\n')
 }
 type Props = ProposalTarget & {
+  timeline?: Pick<TimelineBinding, 'version' | 'data' | 'compact' | 'single'>
   request?(instruction: string): string
   tool: StudioSection; label: string; hint?: string; disabled?: boolean; buttonLabel?: string; selectionReference?: boolean
   reopenClip?(): void
   summary?(changes: StudioChange[]): string
   apply(changes: StudioChange[]): void
 }
+type Proposal = Pick<ElementCardEntry, 'submissionId' | 'state' | 'reply'>
 const display = (value: Values[string]) => typeof value === 'boolean' ? value ? '是' : '否' : String(value) || '（空）'
 
 export function StudioObjectAi(props: Props) {
@@ -54,14 +57,37 @@ export function StudioObjectAi(props: Props) {
     return () => { reference.current = null; if (edit) edit.current = null }
   }, [reference, edit, props.disabled, props.items.length])
   const sent = useRef(new Map<string, Selection>())
+  const [incoming, setIncoming] = useState<Proposal>()
+  const publish = surface?.mode === 'studio' && surface.section === 'storyboard' ? surface.setTimeline : undefined
+  const timeline = props.timeline
+  useLayoutEffect(() => {
+    if (!publish || !timeline || props.disabled || !props.items.length) return
+    function check(version: string) {
+      if (latest.current.timeline?.version !== version || latest.current.disabled)
+        throw new Error('分镜已变化，请重新引用当前分镜。')
+    }
+    publish({
+      ...timeline, snapshot: () => timelineSnapshot(timeline),
+      edit(instruction) { check(timeline.version); open(instruction) },
+      review(version, reply) { check(version); open(undefined, reply) },
+    })
+    return () => publish(undefined)
+  }, [publish, timeline?.version, props.disabled, props.items.length])
   const [applied, setApplied] = useState<string[]>([])
   const [error, setError] = useState('')
   const [sendError, setSendError] = useState('')
   const card = useElementCard(key)
   const dialog = useRef<HTMLDialogElement>(null)
-  function open(request?: string) {
+  function open(request?: string, reply?: string) {
     if (opened.current) throw new Error('已有修改卡打开，请先完成当前修改。')
     sent.current.clear()
+    setIncoming(undefined)
+    if (reply) {
+      const submissionId = crypto.randomUUID()
+      const { scope, items } = latest.current
+      sent.current.set(submissionId, { scope, items: structuredClone(items) })
+      setIncoming({ submissionId, state: 'completed', reply })
+    }
     setApplied([]); setError(''); setSendError('')
     const next = elementCards.openStudio(latest.current.label, (submission, instruction) => {
       const { items, scope, label, hint, disabled, resolve } = latest.current
@@ -98,7 +124,7 @@ export function StudioObjectAi(props: Props) {
     if (!key || card?.busy || card?.closing) return
     try { await elementCards.closeTransient(key); setKey(null) } catch { /* error retained on card */ }
   }
-  function proposal(entry: ElementCardEntry) {
+  function proposal(entry: Proposal) {
     const prior = sent.current.get(entry.submissionId)
     if (!prior || entry.state !== 'completed' || !entry.reply) return
     if (applied.includes(entry.submissionId)) return <p>修改已应用，可继续编辑。</p>
@@ -106,6 +132,7 @@ export function StudioObjectAi(props: Props) {
     let notice: string | undefined
     try { changes = studioChanges(entry.reply, prior, props, text => { notice = text }) }
     catch (reason) { return <><p>{String((reason as Error).message)}</p><details><summary>查看回复</summary>{entry.reply}</details></> }
+    const newest = entry === (card?.entries.at(-1) ?? incoming)
     return <>
       {notice && <p>{notice}</p>}
       {props.summary && <p>{props.summary(changes)}</p>}
@@ -116,14 +143,14 @@ export function StudioObjectAi(props: Props) {
             ? '保持 ' + display(value) : display(item.values[field]) + ' → ' + display(value)}</p>)}
         </div>
       })}
-      {entry === card?.entries.at(-1) && <button type="button" disabled={props.disabled || card.busy} onClick={() => {
+      {newest && <button type="button" disabled={props.disabled || card?.busy} onClick={() => {
         try {
           const current = latest.current
           current.apply(studioChanges(entry.reply!, prior, current))
           setApplied(previous => [...previous, entry.submissionId]); setError('')
         } catch (e) { setError((e as Error).message) }
       }}>应用修改</button>}
-      {entry === card?.entries.at(-1) && <DismissibleError message={error} onDismiss={() => setError('')} />}
+      {newest && <DismissibleError message={error} onDismiss={() => setError('')} />}
     </>
   }
   return <>
@@ -135,7 +162,8 @@ export function StudioObjectAi(props: Props) {
       onSubmit={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); void close() }}
       onKeyDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
       {!card?.entries.length && <DismissibleError className="studio-send-error" message={sendError} onDismiss={() => setSendError('')} />}
-      <ElementAiCard cardKey={key} onClose={() => void close()} renderProposal={proposal}/>
+      <ElementAiCard cardKey={key} onClose={() => void close()} renderProposal={proposal}
+        initialProposal={incoming && !card?.entries.length && proposal(incoming)}/>
     </dialog>, document.body)}
   </>
 }

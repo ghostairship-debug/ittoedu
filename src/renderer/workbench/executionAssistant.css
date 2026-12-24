@@ -33,6 +33,11 @@
   flex: none; width: min(716px, 100% - 32px); margin-bottom: auto; padding-bottom: clamp(20px, 5vh, 56px);
 }
 .execution-assistant__composer > details.attachment-composer__reference { grid-column: 1 / -1; }
+.execution-assistant__storyboard-preview {
+  flex: none; align-self: flex-start; margin: 6px 14px; padding: 6px 12px; font-size: 13px;
+  color: var(--text-primary); background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.execution-assistant__storyboard-preview:disabled { color: var(--text-secondary); }
 @container assistant (width < 720px) {
   .execution-assistant__main[data-welcome] .execution-assistant__plus-button span { display: none; }
 }

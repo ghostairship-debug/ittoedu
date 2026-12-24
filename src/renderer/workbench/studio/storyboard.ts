@@ -80,7 +80,8 @@ export function storyPrompt(story: Story) {
   const lines = rows.map(({ shot, start, end }, index) => {
     const source = shot.duration === null ? '静帧' : '原片 ' + storyTime(shot.start) + '–' + storyTime(shot.end) + (shot.rate && shot.rate !== 1 ? ' ×' + shot.rate : '') + (shot.muted ? ' 静音' : ' 保留原声')
     return (index + 1) + '. ' + storyTime(start) + '–' + storyTime(end) + '  ' + JSON.stringify(shot.name) +
-      '（' + source + '，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
+      '（' + source + (shot.duration === null ? '' : '，原长' + shot.duration + '秒') +
+      '，成片' + Number(shotSeconds(shot).toFixed(3)) + '秒，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
       (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '') +
       (shot.cues?.length ? ' 分时字幕（原片或静帧秒）' + JSON.stringify(shot.cues) : '')
   })

@@ -25,8 +25,9 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
 })
 
-it('routes the assistant to the current clip only, previews the whole timeline separately and commits one reversible edit', async () => {
+function openStoryboard(answer: () => object) {
   Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })
+  vi.mocked(saveStoryDraft).mockClear()
   const project = emptyStory()
   const video: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), name: '镜头.webm', mime: 'video/webm',
     duration: 6, start: 1, end: 5, fit: 'contain', muted: false, caption: '远景' }
@@ -37,9 +38,8 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   vi.mocked(readStoryDraft).mockResolvedValueOnce({ ...project, revision: null })
 
   const conversation = { workspaceId: 'alpha', conversationId: 'local', revision: 1, messages: [] }
-  let reply: object = { intent: { seconds: 2 } }
   const send = vi.fn(async (request: ExecutionSendInput) => ({
-    conversation: { ...conversation, messages: [{ role: 'assistant', runId: 'run', text: JSON.stringify(reply) }] },
+    conversation: { ...conversation, messages: [{ role: 'assistant', runId: 'run', text: JSON.stringify(answer()) }] },
     submission: { submissionId: request.submissionId, runId: 'run', state: 'accepted' },
     run: { runId: 'run', status: 'completed' },
   }))
@@ -53,11 +53,51 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('alpha')
   const surface = { mode: 'studio', section: 'storyboard', studioReference: { current: null }, studioEdit: { current: null },
-    clipEdit: { current: null } } as unknown as WorkbenchSurface
+    clipEdit: { current: null }, setTimeline(value: WorkbenchSurface['timeline']) { surface.timeline = value } } as unknown as WorkbenchSurface
   const insert = vi.fn()
-  const view = render(<WorkbenchSurfaceContext.Provider value={surface}>
+  const studio = (context: WorkbenchSurface) => <WorkbenchSurfaceContext.Provider value={context}>
     <StudioStoryboard workspaceId="alpha" onInsert={insert}/>
-  </WorkbenchSurfaceContext.Provider>)
+  </WorkbenchSurfaceContext.Provider>
+  return { project, video, still, send, surface, insert, studio, view: render(studio(surface)) }
+}
+
+it('reviews a matching chat reply locally without replacing the foreground shot or applying a stale proposal', async () => {
+  const { surface, send, studio, view, video, still } = openStoryboard(() => ({}))
+  const caption = await screen.findByLabelText('镜头字幕')
+  const initial = surface.timeline!
+  expect(initial.snapshot()).toContain('近景')
+  expect(surface.studioReference.current!()).not.toContain('近景')
+  const reply = JSON.stringify({ changes: [{ id: 2, patch: { caption: '片尾' } }] })
+  await act(async () => { fireEvent.change(caption, { target: { value: '保留手改' } }) })
+  const current = surface.timeline!
+  expect(current.version).not.toBe(initial.version)
+  expect(() => current.review(initial.version, reply)).toThrow()
+  expect(screen.queryByText('应用修改')).toBeNull()
+  const selection = surface.studioReference.current!()
+  expect(selection).toContain('保留手改')
+  await act(async () => { current.review(current.version, reply) })
+  expect(screen.getByText(/字幕.*近景 → 片尾/)).toBeVisible()
+  expect(surface.studioReference.current!()).toBe(selection)
+  expect(saveStoryDraft).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots[1]).toEqual(still)
+  await act(async () => { fireEvent.click(screen.getByText('应用修改')) })
+  expect(saveStoryDraft).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots).toEqual([
+    { ...video, caption: '保留手改' }, { ...still, caption: '片尾' },
+  ])
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
+  view.rerender(studio({ ...surface, section: 'design' }))
+  expect(surface.timeline).toBeUndefined()
+  view.rerender(studio(surface))
+  expect(surface.timeline).toBeDefined()
+  view.rerender(studio({ ...surface, mode: 'home' }))
+  expect(surface.timeline).toBeUndefined()
+})
+
+it('routes the assistant to the current clip only, previews the whole timeline separately and commits one reversible edit', async () => {
+  let reply: object = { intent: { seconds: 2 } }
+  const { project, video, still, send, surface, insert, view } = openStoryboard(() => reply)
   await screen.findByLabelText('镜头字幕')
   expect(surface.studioReference.current!()).toContain('当前镜头')
   expect(send).not.toHaveBeenCalled()

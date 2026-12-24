@@ -60,6 +60,7 @@ const officeCardSchema = z.object({
 export const executionFileContextSchema = z.object({
   openFiles: z.array(openWorkbenchFileSchema), references: z.array(executionFileReferenceSchema),
   officeCard: officeCardSchema.optional(),
+  storyboard: z.object({ version: z.string().min(1), data: z.string().min(1), single: z.enum(['still', 'video']).optional() }).strict().optional(),
 }).strict()
 export type OfficeCardTarget = z.infer<typeof officeCardSchema>
 export type ExecutionFileReference = z.infer<typeof executionFileReferenceSchema>
@@ -89,7 +90,7 @@ export function formatExecutionFileContext(context: ExecutionFileContext | undef
       ...(context.officeCard ? ['用 office.inspect 核对目标页、对象、段落或单元格，读取范围不增加写入权限。']
         : ['用 file.read(path) 读已引用的 Office 选区。按材料分片读取时再加 source=material。PPTX 的 pages 从 1 开始，DOCX 按段落、XLSX 按可见单元格读取。']),
     ] : []),
-    JSON.stringify(context),
+    JSON.stringify({ ...context, storyboard: undefined }),
     ...(context.officeCard?.project ? ['正在编辑 GLX 当前稿中的 Office 原件。沿用带 project: 前缀的原件路径。选区默认只提供上下文，明确要求只改选区时设 onlySelection=true。结果写回当前稿，无须另存。']
       : context.officeCard ? ['这是当前 Office 文件的临时 AI 编辑卡。选区是起始上下文。根据用户指令修改同一文件内必要的对象，保留其余内容。可按本任务已有授权读取其他文件和引用资料、进行计算并在冻结副本中准备候选。复杂整包修改用 office.acceptCandidate 接受已就绪的 source，不能通过本地代码或其他写入工具覆盖原件。用户明确要求只改选区时，每次修改都设置 onlySelection=true。若用户已启用仅修改此选区，工具会强制限制范围，且不提供能任意写入本地文件的 native compute/local；可用受控 Office 修改和只读材料工具。结果直接应用到当前草稿，请勿另行保存。'] : []),
   ].join('\n')

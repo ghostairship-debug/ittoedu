@@ -20,7 +20,7 @@ const STATE_LABEL: Record<ElementCardEntryState, string> = {
 }
 
 /** The element's own AI card (M15): its requests and replies, questions and approvals, and an input for the next one. */
-export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode }) {
+export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode }) {
   const card = useElementCard(cardKey)
   const [sending, setSending] = useState(false), [error, setError] = useState('')
   const draft = card?.draft ?? ''
@@ -103,7 +103,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         <button type="button" onClick={() => { void revert(conflict.direction, conflict.submissionId, true) }}>仍要{conflict.direction === 'undo' ? '撤销' : '重做'}</button>
       </div>
     </div>}
-    {count === 0
+    {count === 0 && initialProposal ? <div className="element-ai-card__log"><div className="element-ai-card__reply">{initialProposal}</div></div> : count === 0
       ? <p className="element-ai-card__hint">{card.canDirectText ? '点“只改文字”替换选中文字，保留样式。要改样式或其他内容，点“发送”或按回车。'
         : card.target?.kind === 'html-author-field' && card.target.field === 'src' ? '告诉 AI 怎么修改这张图片。'
         : studio ? 'AI 会根据选中对象的属性提出修改。核对后可应用到原处，再继续编辑。' : office ? 'AI 会参考打开卡片时的选区，按你的要求修改文档。修改可在文档中撤销或重做。' : text ? '告诉 AI 怎么改这段文字，可以连续追问；选择仅修改选区可限定范围。关闭卡片后修改保留。'

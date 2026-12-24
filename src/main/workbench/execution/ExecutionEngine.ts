@@ -132,6 +132,8 @@ import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remai
 import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
+import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
+import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -3124,6 +3126,9 @@ export class ExecutionEngine {
       // The recipient is already known. Target handles and write authority stay in Main.
       const direct = frozen.directOutput
       const attachments = frozen.inputContext?.attachments ?? []
+      const board = composer && desktop && permission !== 'read-only' && !frozen.skills?.length
+        && !frozen.documents.length && !attachments.length && !frozen.fileContext?.references.length
+        && !frozen.materials && !frozen.pendingStudioPlan && frozen.fileContext?.storyboard
       const files = direct === 'html' ? await directHtmlFiles(attachments, this.options.materials) : []
       if (direct === 'html' && files.length !== attachments.length) throw new Error('网页附件不可用，请重新选择原图或 HTML 参考文件。')
       // Keep original references for queue recovery and draft assembly. A source
@@ -3268,7 +3273,7 @@ export class ExecutionEngine {
       if (professional && !options?.frozenReview) {
         const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
         stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, coursewareMethod, delivery: DELIVERY_GUIDANCE }))
-      } else if (ordinaryRequest && !textOnly) stableSystem.push({ role: 'system', content: DELIVERY_GUIDANCE })
+      } else if (ordinaryRequest && !textOnly && !board) stableSystem.push({ role: 'system', content: DELIVERY_GUIDANCE })
       const reference = references.length === 1 ? references[0] : undefined
       const pagePath = pageAtSend?.binding.kind === 'file' && htmlBinding === 'file' ? pageAtSend.binding.path : undefined
       const responsesScope = ordinaryRequest && desktop && workspaceInput && (newWorkspace || pagePath) && (!history.length || suppliedHistory)
@@ -3329,7 +3334,7 @@ export class ExecutionEngine {
       }
       // One stable instruction for a writer, independent of wording, format
       // and subsequent tool calls. It neither triggers a write nor asks for review.
-      if (!continuation && !previousPage && suggestEditableSource(frozen) &&
+      if (!board && !continuation && !previousPage && suggestEditableSource(frozen) &&
         (direct === 'html' || !textOnly && permission !== 'read-only' && !options?.frozenReview && !frozen.studioProposal
           && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
         stableSystem.push({ role: 'system', content: EDITABLE_SOURCE_GUIDANCE })
@@ -3369,9 +3374,20 @@ export class ExecutionEngine {
       if (entry && image && fileMessage && frozen.fileContext?.openFiles.every(f => f.path === image.path && !f.focus && !f.documentId))
         fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(image.path)
       if (entry) automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + entry.summary })
-      const entryMenu = entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
+      if (board) {
+        const guide = { role: 'system' as const, content: storyboardGuide(textOnly) }
+        if (textOnly) automatic.push(guide)
+        else automatic[1] = guide
+      }
+      const entryMenu = board ? storyboardEntry
+        : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
-      const modelInstruction = singlePass ?? studioModelInstruction(studioSource)
+      let modelInstruction = singlePass ?? studioModelInstruction(studioSource)
+      if (board) {
+        const pinned = timelineSnapshot(board)
+        const instruction = modelInstruction.endsWith(pinned) ? modelInstruction.slice(0, -pinned.length).trimEnd() : modelInstruction
+        modelInstruction = boardEditingPrompt(board.data, instruction, board.single)
+      }
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {
         this.timing(timingIdentity, `${runId}:payload:start`, 'payload.compile.started', {
@@ -6903,7 +6919,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: event.type === 'reasoning.delta' ? '正在思考' : '正在生成', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (record.input.directOutput !== 'html' || event.type !== 'text.delta')
+              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry)
                 await this.display(record, `${requestId}:${event.type}`, event.type === 'text.delta' ? 'text' : 'reasoning', { text: event.text, status: 'running' }, 'append')
             }
             else if (event.type === 'tool.delta') {
@@ -7015,7 +7031,9 @@ export class ExecutionEngine {
         record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
         accepted = active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
           ? rememberResponsesTurn(active.responsesScope, record, context, sentTools, completed.assistant, active.priorTurn) : undefined
-        if (completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
+        const boardAction = active.entryMenu === storyboardEntry && completed.finishReason === 'stop' && !completed.toolCalls.length
+          ? storyboardDecision(completed.assistant.content) : undefined
+        if (!boardAction && completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
           await this.event(record, `${requestId}:text.delta`, 'text', { text: completed.assistant.content, status: 'completed',
           label: completed.finishReason === 'length' ? '未完成的回复' : '任务过程' })
         if (completed.usage) {
@@ -7024,11 +7042,11 @@ export class ExecutionEngine {
           request.inputTokens = usage.inputTokens; request.outputTokens = usage.outputTokens
           await this.event(record, `${requestId}:usage`, 'usage', { usage })
         }
-        return { completed, selection, sentTools, requestId, request, workflowAtDispatch, steeringAtDispatch, workflowSignature }
+        return { completed, selection, sentTools, requestId, request, workflowAtDispatch, steeringAtDispatch, workflowSignature, boardAction }
       }
 
       type Generated = Exclude<Awaited<ReturnType<typeof model>>, boolean>
-      const finishAnswer = async ({ completed, requestId, request }: Generated) => {
+      const finishAnswer = async ({ completed, requestId, request, boardAction }: Generated) => {
         if (record.input.directOutput) {
           const body = textDeliveryBody(completed.assistant)
           if (completed.finishReason !== 'stop' || completed.toolCalls.length || body === null) {
@@ -7040,7 +7058,18 @@ export class ExecutionEngine {
           return false
         }
         if (record.input.studioProposal && completed.toolCalls.length) throw new Error('画布建议只接受属性修改，本次没有执行工具。')
+        if (boardAction === 'preview') {
+          if (await this.applySteering(active)) return true
+          active.steeringClosed = true
+          await active.steeringAcceptance?.catch(() => undefined)
+          if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return true }
+          record.storyboardSuggestionIndex = request.assistantMessageIndex
+          record.status = 'completed'
+          await this.event(record, requestId + ':proposed', 'text', { label: '分镜修改建议', text: storyboardMessage })
+          return false
+        }
         if (active.textOnly) {
+          if (boardAction === 'general') throw new ExecutionStopReason('reply-incomplete', '所选模型不支持通用工具，未执行其他操作。')
           if (completed.toolCalls.length || completed.finishReason !== 'stop')
             throw new ExecutionStopReason('reply-incomplete', '回复未完整结束，已保留收到的内容，未执行操作。')
           if (await this.applySteering(active)) return true
@@ -7054,6 +7083,12 @@ export class ExecutionEngine {
         }
         if (completed.toolCalls.length || completed.assistant.content?.trim()) emptyFinalRecovered = false
         if (completed.toolCalls.length === 0 && await this.applySteering(active)) return true
+        if (boardAction === 'general') {
+          active.entryMenu = undefined
+          record.messages.push({ role: 'user', content: ['已进入通用助手，请按原始要求继续。分镜数据仅供参考。', DELIVERY_GUIDANCE,
+            suggestEditableSource(record.input) ? EDITABLE_SOURCE_GUIDANCE : ''].filter(Boolean).join('\n') })
+          return true
+        }
         if (completed.finishReason === 'stop' && completed.toolCalls.length === 0) {
           this.abortPreviews(active, '模型结束前未形成完整工具调用')
           if (await this.waitForRunningJobs(active, requestId)) return true

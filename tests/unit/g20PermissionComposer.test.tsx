@@ -9,6 +9,7 @@ import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } fr
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { timelineSnapshot } from '../../src/shared/workbench/storyboardChat'
 
 // S10-T07 / M07-T07 (Owner 2026-09-24): approval card for "修改前询问", "+" menu and "立即执行" on a queued message.
 afterEach(() => { cleanup(); localStorage.clear(); officeFocus.setOpenFiles([], null) })
@@ -195,6 +196,103 @@ it('changes settings and inspects a Studio selection from the collapsed composer
   expect(input).toHaveValue('改一下标题')
   expect(surface.expand).not.toHaveBeenCalled()
   expect(desktop.send).not.toHaveBeenCalled()
+})
+
+async function storyboardComposer() {
+  const board = { version: 'board-17', data: '画幅 16:9，镜头 1 远景，镜头 2 近景' }
+  const edit = vi.fn(), review = vi.fn(), selectionEdit = vi.fn()
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: false, section: 'storyboard', studioTabs: ['storyboard'], studioHost: null,
+    timeline: { ...board, snapshot: () => timelineSnapshot(board), edit, review },
+    studioReference: { current: () => '【当前镜头 · 选区快照】\n镜头 1 {"caption":"远景"}' }, studioEdit: { current: selectionEdit },
+    mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(), showChat: vi.fn(), showDocument: vi.fn(),
+    expand: vi.fn(), expanded: true, setExpanded: vi.fn(), welcomeActions: null,
+  }
+  const settings = settingsAPI()
+  const selection = { connection: (await settings.read()).connections[0]!.connection, model: 'fixture-model' }
+  const proposal = { intent: { order: [2, 1] } }
+  const send = vi.fn<ExecutionDesktopAPI['send']>(async input => ({
+    conversation: structuredClone(conversation),
+    submission: {
+      submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
+      state: 'accepted', mode: 'queue', runId: 'run', text: input.text, documents: [], attachments: [],
+      model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1,
+    },
+    run: {
+      schemaVersion: 1, runId: 'run', version: 1, status: 'completed', createdAt: 1, updatedAt: 1, initialMessageCount: 0,
+      messages: [{ role: 'assistant', content: JSON.stringify(proposal) }],
+      input: { conversationId: input.conversationId, taskId: input.submissionId, instruction: input.text, selection, documents: [], fileContext: input.fileContext },
+      requests: [{ requestId: 'r1', state: 'completed' }],
+      tools: [], storyboardSuggestionIndex: input.fileContext?.storyboard ? 0 : undefined,
+    },
+  }))
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={api([], { send })} settingsAPI={settings}
+      captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const omit = await screen.findByRole('button', { name: '本次不引用分镜' })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(input).not.toHaveAttribute('readonly'))
+  return { board, proposal, edit, review, selectionEdit, send, input, omit }
+}
+
+it('freezes the active storyboard in ordinary chat and previews the returned suggestion without another send', async () => {
+  const { board, proposal, review, selectionEdit, send, input } = await storyboardComposer()
+  const text = '把近景放在最前面'
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  const preview = await screen.findByRole('button', { name: '预览分镜修改' })
+  expect(send.mock.calls[0]![0]).toMatchObject({ text, fileContext: { storyboard: board } })
+  expect(review).not.toHaveBeenCalled()
+  fireEvent.click(preview)
+  expect(review).toHaveBeenCalledWith(board.version, JSON.stringify(proposal))
+  expect(selectionEdit).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('omits the storyboard for one send and restores it for the next message in the same conversation', async () => {
+  const { board, send, input, omit } = await storyboardComposer()
+  fireEvent.change(input, { target: { value: '给我讲讲景别' } })
+  fireEvent.click(omit)
+  expect(screen.queryByRole('button', { name: '本次不引用分镜' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send.mock.calls[0]![0].fileContext?.storyboard).toBeUndefined()
+  expect(send.mock.calls[0]![0].text).toBe('给我讲讲景别')
+  await waitFor(() => expect(input).toHaveValue(''))
+  fireEvent.change(input, { target: { value: '调换两个镜头' } })
+  const submit = screen.getByRole('button', { name: '发送' })
+  await waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  expect(send.mock.calls[1]![0].fileContext?.storyboard).toEqual(board)
+})
+
+it('does not reattach the current storyboard after the user removes a pinned snapshot', async () => {
+  const { board, send, input } = await storyboardComposer()
+  fireEvent.change(input, { target: { value: '聊聊构图\n\n' + timelineSnapshot(board) } })
+  fireEvent.click(screen.getByRole('button', { name: /查看引用与附件/ }))
+  fireEvent.click(screen.getByRole('button', { name: '移除分镜快照 整条分镜' }))
+  expect(screen.queryByRole('button', { name: '本次不引用分镜' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send.mock.calls[0]![0].fileContext?.storyboard).toBeUndefined()
+})
+
+it.each(['current', 'stale'])('never routes the pencil for a %s storyboard snapshot to the selected shot', async state => {
+  const { board, edit, selectionEdit, send, input } = await storyboardComposer()
+  const instruction = '整条改为竖屏'
+  const snapshot = timelineSnapshot(state === 'current' ? board : { ...board, version: 'board-16' })
+  fireEvent.change(input, { target: { value: instruction + '\n\n' + snapshot } })
+  fireEvent.click(screen.getByRole('button', { name: '预览当前选区修改' }))
+  if (state === 'current') expect(edit).toHaveBeenCalledWith(instruction)
+  else {
+    expect(edit).not.toHaveBeenCalled()
+    expect(screen.getByText(/分镜已变化/)).toBeVisible()
+  }
+  expect(input).toHaveValue(instruction)
+  expect(selectionEdit).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
 })
 
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { boardEditingPrompt } from '../../../shared/workbench/storyboardChat'
 import { frameSizes, maxRate, minRate, minSeconds, shotSchema, shotSeconds, sourceAt, storyTime, storyTimeline, type Story, type StoryShot } from './storyboard'
 import type { ProposalTarget, StudioChange } from './studioProposal'
 
@@ -75,7 +76,7 @@ function distribute(free: Interval[], remaining: number) {
   }
 }
 
-export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], intent: unknown) {
+export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], intent: unknown, align?: z.infer<typeof alignment>[]) {
   const plan = timelineIntent.safeParse(intent === undefined ? {} : intent)
   if (!plan.success) throw new Error('请核对镜头顺序、目标总秒数与节奏权重。')
   const { order, totalSeconds, weights } = plan.data
@@ -93,11 +94,12 @@ export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], int
     const original = length({ ...next, start: shot.start })
     const time = patch.seconds === undefined ? original : ms(Number(patch.seconds))
     const unchanged = patch.seconds === undefined ? (next.rate ?? 1) === (shot.rate ?? 1) : patch.seconds === length(shot) / 1000
-    if (start < 0 || max < min || time < min || patch.seconds !== undefined && !unchanged && time > max)
+    const pendingTrim = patch.seconds === undefined && align?.some(point => point.trim === i + 1)
+    if (start < 0 || max < min || time < min && !pendingTrim || patch.seconds !== undefined && !unchanged && time > max)
       throw new Error(`镜头 ${i + 1} 的入点或指定时长超出可用范围。`)
     return { id: shot.id, patch, time, original, max, unchanged, weight: weights?.[i] ?? length(shot) }
   })
-  if (weights || totalSeconds !== undefined && !(totalSeconds === 'keep' && intervals.every(x => x.unchanged))) {
+  if (!align && (weights || totalSeconds !== undefined && !(totalSeconds === 'keep' && intervals.every(x => x.unchanged)))) {
     const target = typeof totalSeconds === 'number' ? ms(totalSeconds) : shots.reduce((sum, shot) => sum + length(shot), 0)
     const fixed = intervals.reduce((sum, x) => sum + (x.patch.seconds !== undefined ? x.time : 0), 0)
     distribute(intervals.filter(x => x.patch.seconds === undefined), target - fixed)
@@ -106,7 +108,8 @@ export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], int
     if (time !== original || patch.seconds !== undefined) patch.seconds = time / 1000
     return { id, patch }
   })
-  applyTimeline(shots, result)
+  if (align) alignTimeline(shots, result, align, totalSeconds)
+  else applyTimeline(shots, result)
   return result
 }
 
@@ -143,36 +146,75 @@ export function timelineSummary(shots: StoryShot[], changes: StudioChange[]) {
 }
 
 const frame = 'story:frame'
+const shotNumber = z.int().positive()
+const alignment = z.object({
+  before: shotNumber.optional(), at: duration,
+  trim: z.union([shotNumber, z.tuple([shotNumber]).transform(([id]) => id)]),
+}).strict()
 const boardIntent = timelineIntent.extend({
   ratio: z.enum(Object.keys(frameSizes) as Story['ratio'][]).optional(),
   keep: z.union([z.literal('all'), z.array(z.int().positive())]).optional(),
   beats: z.array(z.number().positive()).optional(),
+  align: z.array(alignment).min(1).optional(),
 })
+
+/** Resolve absolute cut times in the new playback order, after rate and source
+ * changes. Each boundary has exactly one adjustable out-point in its segment. */
+function alignTimeline(shots: StoryShot[], edits: StudioChange[], anchors: z.infer<typeof alignment>[], total?: number | 'keep') {
+  // A moved in-point can no longer accommodate the old clip length. For the
+  // variable spans we only need identity and placement until the out-point exists.
+  const trims = new Set(anchors.map(a => shots[a.trim - 1]?.id))
+  const ordered = applyTimeline(shots, edits.map(edit => trims.has(edit.id)
+    ? { id: edit.id, patch: edit.patch.position === undefined ? {} : { position: edit.patch.position } } : edit))
+  const index = (n: number) => ordered.findIndex(s => s.id === shots[n - 1]?.id)
+  const points = anchors.map(({ before, at, trim }) => ({
+    boundary: before === undefined ? shots.length : index(before), at, adjust: index(trim),
+  })).sort((a, b) => a.boundary - b.boundary)
+  let from = 0, elapsed = 0
+  for (const { boundary, at, adjust } of points) {
+    if (adjust < from || adjust >= boundary)
+      throw new Error('要调整出点的镜头须位于上一对齐点和当前对齐点之间。')
+    const fixed = ordered.slice(from, boundary).reduce((sum, s, i) => sum + (from + i === adjust ? 0 : shotSeconds(s)), 0)
+    const seconds = ms(at - elapsed - fixed) / 1000
+    const shot = ordered[adjust]
+    const edit = edits.find(e => e.id === shot.id)!
+    if (edit.patch.seconds !== undefined && ms(Number(edit.patch.seconds)) !== ms(seconds))
+      throw new Error('固定时长与指定对齐时刻不一致。')
+    edit.patch.seconds = seconds
+    elapsed += fixed + (seconds === length(shot) / 1000 ? shotSeconds(shot) : seconds)
+    from = boundary
+  }
+  const timeline = storyTimeline(applyTimeline(shots, edits))
+  if (points.some(({ boundary, at }) => ms(timeline[boundary - 1].end) !== ms(at)))
+    throw new Error('无法在原片范围内对齐指定时刻。')
+  const end = total === 'keep' ? storyTimeline(shots).at(-1)?.end : total
+  if (end !== undefined && ms(end) !== ms(timeline.at(-1)!.end))
+    throw new Error('对齐后的片长与要求不一致，请指定用于收尾的镜头。')
+}
 
 /** The model sees stable one-based positions and source facts. Media handles,
  * internal ids, proposal validation and the actual timeline stay local. */
 export function boardRequest(story: Story, instruction: string) {
+  return boardEditingPrompt(boardFacts(story), instruction, singleShot(story))
+}
+
+export function singleShot(story: Story): 'still' | 'video' | undefined {
+  return story.shots.length === 1 ? story.shots[0].duration === null ? 'still' : 'video' : undefined
+}
+
+export function boardFacts(story: Story, discussion = false) {
   if (story.shots.length === 1) {
     const s = story.shots[0]
-    const fields = s.duration === null ? '静帧只改 seconds、caption、fit' : '改 start 原片入点、seconds 成片秒数、rate 倍速、caption、fit、muted'
-    return [
-      '只回 {"changes":[{"id":1,"patch":{}}]}，在 patch 内仅填要改的字段。可' + fields + '。如需换画幅才加顶层 intent 对象，填 ratio。',
-      JSON.stringify({ name: s.name, sourceSeconds: s.duration, ...timelineItem(s, 0).values, end: s.end, ratio: story.ratio }),
-      '审片意见：' + instruction,
-    ].join('\n')
+    return JSON.stringify({ name: s.name, sourceSeconds: s.duration, ...timelineItem(s, 0).values, end: s.end, ratio: story.ratio,
+      ...(discussion ? { title: story.title, cues: s.cues } : {}) })
   }
   const sources = new Map(story.shots.map(s => [s.asset, [s.name, s.duration]]))
   const keys = [...sources.keys()]
   const rows = story.shots.map((s, i) => [i + 1, keys.indexOf(s.asset) + 1, s.start, s.end, s.rate ?? 1,
-    length(s) / 1000, s.fit, s.muted, s.caption])
-  return [
-    '把审片意见直接转成局部修改。只回 {"changes":[{"id":原镜号,"patch":{}}],"intent":{}}，没变的键省略。宿主算时长和出点。',
-    'patch 可改 caption、start、rate(0.5~2，默认保留原片区间)、seconds(固定成片秒数)、fit、muted。'
-      + 'intent 可改 ratio、order(新顺序全部原镜号)、totalSeconds(秒或"keep")、keep(锁定片长的原镜号数组或"all")、beats(新顺序中未锁定各镜的相对时长)。',
-    '只提供数据。素材从1起，含名称和原长(null为静帧)。镜号、素材号、入点、出点、倍速、成片秒数、适配、静音、字幕',
-    JSON.stringify({ ratio: story.ratio, sources: [...sources.values()], rows }),
-    '审片意见：' + instruction,
-  ].join('\n')
+    length(s) / 1000, s.fit, s.muted, s.caption, ...(discussion && s.cues?.length ? [s.cues] : [])])
+  return '只提供数据。素材从1起，含名称和原长(null为静帧)。镜号、素材号、入点、出点、倍速、成片秒数、适配、静音、字幕'
+    + (discussion && story.shots.some(s => s.cues?.length) ? '、可选分时字幕（原片或静帧秒）' : '') + '\n'
+    + JSON.stringify({ title: discussion ? story.title : undefined, ratio: story.ratio, sources: [...sources.values()], rows })
 }
 
 export function storyboardProposal(story: Story, scope: string): ProposalTarget {
@@ -186,10 +228,11 @@ export function storyboardProposal(story: Story, scope: string): ProposalTarget 
       }
       const parsed = boardIntent.safeParse(intent ?? {})
       if (!parsed.success) throw new Error('请核对画幅、镜头顺序、时长和节奏。')
-      const { ratio, keep, beats, ...plan } = parsed.data
+      const { ratio, keep, beats, align, ...plan } = parsed.data
       if (changes.some(c => c.id === frame)) throw new Error('请通过整条分镜的 ratio 设置画幅。')
       const patches = new Map(changes.map(c => [c.id, c.patch]))
-      for (const n of keep === 'all' ? shots.map((_, i) => i + 1) : keep ?? []) {
+      const locked = new Set(keep === 'all' ? shots.map((_, i) => i + 1) : keep ?? [])
+      for (const n of locked) {
         const shot = shots[n - 1]
         if (!shot) throw new Error('要锁定的镜头不在分镜中。')
         const patch = patches.get(shot.id) ?? {}
@@ -197,15 +240,31 @@ export function storyboardProposal(story: Story, scope: string): ProposalTarget 
         if (patch.seconds !== undefined && patch.seconds !== seconds) throw new Error('不能同时锁定和更改同一镜头时长。')
         patches.set(shot.id, { ...patch, seconds })
       }
+      const specified = new Map<string, number>()
       if (beats) {
         if (plan.weights) throw new Error('请只指定一组节奏。')
         const order = plan.order ?? shots.map((_, i) => i + 1)
-        const free = order.filter(n => shots[n - 1] && patches.get(shots[n - 1].id)?.seconds === undefined)
-        if (free.length !== beats.length) throw new Error('请按新顺序为未固定时长的每个镜头提供节奏。')
+        const unlocked = order.filter(n => shots[n - 1] && !locked.has(n))
+        const free = unlocked.filter(n => patches.get(shots[n - 1].id)?.seconds === undefined)
+        // A complete ratio may also include its calculated seconds. Run the
+        // same allocator once, then compare those redundant values at edit precision.
+        const timed = beats.length === unlocked.length ? unlocked : free
+        if (timed.length !== beats.length) throw new Error('请按新顺序为未固定时长的每个镜头提供节奏。')
         plan.weights = shots.map(() => 1)
-        free.forEach((n, i) => { plan.weights![n - 1] = beats[i] })
+        timed.forEach((n, i) => {
+          plan.weights![n - 1] = beats[i]
+          const id = shots[n - 1].id
+          const { seconds, ...other } = patches.get(id) ?? {}
+          if (seconds !== undefined) {
+            specified.set(id, ms(Number(seconds)))
+            patches.set(id, other)
+          }
+        })
       }
-      const edits = resolveTimeline(shots, Array.from(patches, ([id, patch]) => ({ id, patch })), plan)
+      if (align && plan.weights) throw new Error('请分别指定对齐时刻与按比例分配时长的修改。')
+      const edits = resolveTimeline(shots, Array.from(patches, ([id, patch]) => ({ id, patch })), plan, align)
+      if (specified.size && applyTimeline(shots, edits).some(s => specified.has(s.id) && specified.get(s.id) !== length(s)))
+        throw new Error('指定时长与节奏分配结果不一致，请核对秒数或只指定比例。')
       if (ratio) edits.push({ id: frame, patch: { ratio } })
       return edits
     },

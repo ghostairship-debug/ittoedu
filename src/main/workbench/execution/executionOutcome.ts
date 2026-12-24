@@ -1,4 +1,5 @@
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
+import { proposedStoryboard, storyboardMessage } from '../../../shared/workbench/storyboardChat'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelJsonObject } from '../../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -76,6 +77,7 @@ export function textDeliveryBody(message: ModelChatMessage): string | null {
 /** The last conversation request must have naturally ended this run. Process text,
  * previous-run context and interrupted/truncated attempts remain timeline facts. */
 export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text'): string | null {
+  if (!delivery && proposedStoryboard(record)) return storyboardMessage
   if (!['completed', 'partial'].includes(record.status)) return null
   const request = record.requests.filter(value => value.kind === undefined).at(-1)
   if (!request || request.state !== 'completed' || request.finishReason !== 'stop'
