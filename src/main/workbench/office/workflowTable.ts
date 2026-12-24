@@ -125,5 +125,5 @@ export function prepareWorkflowTable(source: string, request = '') {
     return { format: 'xlsx', operation: 'create', sheets: tables.map(table =>
       createSheet(table, Object.hasOwn(specs, table.name) ? specs[table.name] : undefined)) }
   }
-  return { schema, create }
+  return { schema, create, rows: Array.isArray(data) ? tables[0].records : undefined }
 }

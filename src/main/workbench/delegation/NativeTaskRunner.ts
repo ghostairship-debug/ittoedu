@@ -23,6 +23,7 @@ import { imageThumbnail, PREVIEW_MAX_BYTES } from '../imageThumbnail'
 import { frozenMaterialHandoff, frozenWorkflowInputs, materialDeclaration, materialWorkerView, type MaterialAuthor } from '../execution/materialHandoff'
 import { hasMaterialPlaceholder } from '../execution/materialPageChecks'
 import { libraryPageSlots, prepareLibraryPage } from './libraryPageAuthor'
+import { dataPageAuthor } from './dataPage'
 
 /** The existing Engine is the only autonomous loop, journal and stop authority. */
 export interface NativeExecutionEnginePort {
@@ -163,6 +164,10 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
   const frozen = html && workflow?.modelDelivery && request.requirements ? frozenWorkflowInputs(request.requirements) : inputs
   const slots = html && frozen?.dependencies && !Object.keys(frozen.dependencies).length && libraryPageSlots(frozen.provided)
   if (slots) {
+    if (slots.length === 1 && slots[0].slot === 'table:page' && slots[0].id === 'table:page'
+      && typeof slots[0].fields?.json === 'string' && !request.intent.sources?.length) {
+      return { ...dataPageAuthor(task.text, JSON.parse(slots[0].fields.json)), previews: undefined }
+    }
     const page = await prepareLibraryPage(task.textProduct!, slots, [...new Set(request.intent.sources)],
       request.sources.filter(source => source.source !== task.source))
     return { assemble: page.assemble, previews: page.previews, instruction: [task.sharedBrief, task.text,

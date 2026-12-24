@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { savedTable } from './tableWorkflow'
+import { pageTableSource, savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -437,8 +437,8 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
       if (pdf?.omitted.length) return false
       for (const ref of pdf?.sources ?? []) verified.set(ref.path, ref.fileVersion ?? ref.version)
     }
-    if (node.kind === 'tool' && node.call.name === 'office.create') {
-      const table = savedTable(node, output(node.id))
+    if (node.kind === 'tool' && (node.call.name === 'office.create' || node.call.name === 'file.save')) {
+      const table = node.call.name === 'office.create' ? savedTable(node, output(node.id)) : pageTableSource(record)
       if (table?.documentId) {
         const { documentId } = table
         if (record.documentPaths?.[documentId] !== table.source) return false

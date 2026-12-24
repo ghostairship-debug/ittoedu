@@ -5411,7 +5411,16 @@ export class ExecutionEngine {
             } else if (assemble) {
               tool.result = await assemble(this.options.gateway, tool.callId)
             } else if (product) {
-              tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
+              // A resumed graph may already be in the full coordination menu.
+              // A failed source read precedes publication and has no unknown write to reconcile.
+              try { await recheckTableSource(active, tool.callId, this.options.files) }
+              catch (error) {
+                tool.result = { kind: 'error', code: 'workflow-source-unavailable',
+                  message: error instanceof Error ? error.message : String(error) }
+              }
+              assertDispatchActive()
+              if (!tool.result)
+                tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
             } else if (route === 'gateway') {
               if (source === 'material') await this.options.gateway.bindMaterialSources(record.runId, [...await this.materialSourceIds(record)])
               tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
@@ -5510,7 +5519,7 @@ export class ExecutionEngine {
               if (officeMutation && filePreflight?.paths)
                 await this.options.changeReview?.prepareFileMutation({ runId: record.runId, callId: tool.callId,
                   name: tool.call.name, paths: filePreflight.paths, toolInput: tool.call.input })
-              if (tool.origin === 'host' && tool.call.name === 'office.create' && active.ordinary) {
+              if (tool.origin === 'host' && tool.call.name === 'office.create') {
                 await recheckTableSource(active, tool.callId, this.options.files)
                 assertDispatchActive()
               }

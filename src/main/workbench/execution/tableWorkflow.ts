@@ -6,15 +6,18 @@ import { readPresetMaterial, type PresetRead, type PresetRun as TableRun } from 
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import { studioTargetFileSchema } from '../../../shared/workbench/studioPlan'
+import { studioMaterialViews, studioTargetFileSchema } from '../../../shared/workbench/studioPlan'
+import type { WorkflowMaterialInput } from '../../../shared/workbench/workflowDiscovery'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
-import type { WorkflowDefinition, WorkflowNode } from '../../../shared/workbench/workflow'
+import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '../../../shared/workbench/workflow'
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import { prepareWorkflowTable, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
 
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
+const pageMethod = 'builtin.data-page@1'
+const pageId = 'table:page'
 const authorId = 'table:formulas', createId = 'table:save'
 const secondAuthor = 'table:companion', secondSave = 'table:publish'
 const tableDescription = '仅在用户要求用当前 JSON 新建以下文件时直接调用。系统自动读全表及未保存的修改，按原话完成分析和制作，无需先 file.read。Word 摘要、可编辑原表与打印排版用 builtin.document@1。Excel 原表导入、公式、冻结和筛选用 builtin.table@1。'
@@ -30,16 +33,30 @@ export function tableTool(history: boolean): ModelToolDefinition {
     inputSchema: z.toJSONSchema(schema) as ModelToolDefinition['inputSchema'] }
 }
 const tableWithPlan = quickTable.extend({ plan: z.record(z.string(), z.unknown()).optional() })
+const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: studioTargetFileSchema.optional() })
+
+function pageRows(bytes: Uint8Array, instruction?: string) {
+  const table = prepareWorkflowTable(new TextDecoder('utf-8', { fatal: true }).decode(bytes), instruction)
+  const row = table.rows?.[0]
+  const keys = row && Object.keys(row)
+  const rows = keys && table.rows?.every(item => Object.keys(item).length === keys.length && keys.every(k => Object.hasOwn(item, k)))
+    ? table.rows : undefined
+  return { summary: table.schema, rows }
+}
 
 export async function prepareTableEntry(run: PresetRead, files?: AgentFileService) {
   const { version, bytes } = await readTable(run, files)
-  const { schema: summary } = prepare(bytes, false, run.record.input.instruction)
+  const { summary, rows } = pageRows(bytes, run.record.input.instruction)
+  const pageHint = rows ? '用整份 JSON 新建单个离线网页、交互小工具或应用，直接选 builtin.data-page@1 即可。自动按用户原话编写交互、内嵌全部原始字段并保存 index.html。不需代码或 plan。若只可公开部分信息、需要脱敏或另有交付，改用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
-    description: tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
-    inputSchema: z.toJSONSchema(tableWithPlan.omit({ shared: true })) as ModelToolDefinition['inputSchema'] }
+    description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
+    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod]) })
+      : tableWithPlan).omit({ shared: true })) as ModelToolDefinition['inputSchema'] }
   return { tool, summary: '当前完整表结构，原始行由宿主直接导入。\n' + summary, versions: [version] }
 }
 export function expandTableRequest(input: unknown, instruction: string) {
+  const page = pageRequest.safeParse(input)
+  if (page.success) return { goals: [{ goal: instruction, kind: 'html', use: pageMethod, targetFile: page.data.targetFile }] }
   const quick = tableWithPlan.safeParse(input)
   if (!quick.success) return input
   const { method: use, targetFile, companionFile, shared } = quick.data
@@ -74,13 +91,13 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 }
 
 export function requestsTable(input: WorkflowComposition) {
-  return input.goals.some(goal => goal.use === method || goal.use === documentMethod)
+  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod)
 }
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
-async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pin) {
+async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>) {
   const ref = tableReference(run.record.input, run.record.documentPaths)
   if (!ref)
     throw new Error('请在可写工作区引用一份完整 JSON 表格。')
@@ -100,6 +117,25 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
   entry?: { input: unknown; versions?: string[] }) {
   const { goals } = request
+  if (goals.length === 1 && goals[0].kind === 'html' && goals[0].use === pageMethod) {
+    const { bytes, version, source } = await readTable(run, files)
+    if (version !== entry?.versions?.[0] || !pageRequest.safeParse(entry.input).success)
+      throw new Error('互动网页需要引用当前完整的 JSON 数组，请重新确认原稿。')
+    const { rows } = pageRows(bytes)
+    if (!rows) throw new Error('网页数据需为相同字段的记录数组。')
+    // Keep user keys out of the workflow expression language. Only the host
+    // opens this field, the isolated model receives a sample.
+    const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
+      fields: { json: JSON.stringify(rows) } }]
+    const label = '制作互动网页'
+    const product = { file: goals[0].targetFile ?? 'index.html', format: 'text' as const, portableHtml: true as const }
+    const definition: WorkflowDefinition = { name: '数据互动网页', schemaVersion: 2, nodes: [
+      { id: pageId, kind: 'worker', label, task: run.record.input.instruction, singlePass: true,
+        inputs: { materials: studioMaterialViews(bound, true) }, product, delegation: { delivery: 'text' } },
+      workflowSaveNode(pageId, label, product),
+    ] }
+    return { status: 'ready' as const, definition, bindings: new Map([[pageId, bound]]) }
+  }
   if (goals.some(g => !(g.kind === 'docx' && g.use === documentMethod || g.kind === 'xlsx' && g.use === method))
     || new Set(goals.map(g => g.kind)).size !== goals.length)
     throw new Error('请为 Word 或 Excel 新建目标选择对应方法，每种最多一件。')
@@ -152,16 +188,26 @@ export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, 
   return { name: 'office.create', input: { name: pin.name, content } }
 }
 
-/** A user can edit the data while the ordinary Office approval dialog is open. */
+export function pageTableSource(record: ExecutionRunRecord) {
+  const author = record.workflow?.definition.nodes.find(n => n.id === pageId)
+  if (author?.kind !== 'worker' || !author.singlePass) return
+  const input = author.inputs as { materials?: WorkflowMaterialInput[] } | undefined
+  const version = input?.materials?.[0]?.sourceVersion
+  const ref = tableReference(record.input, record.documentPaths)
+  if (ref && version) return { source: ref.path, version, documentId: ref.documentId }
+}
+
+/** A user can edit the data while the ordinary approval dialog is open. */
 export async function recheckTableSource(run: TableRun, callId: string, files?: AgentFileService) {
   const state = run.record.workflow
   if (!state) return
-  const pin = tablePin(state.definition.nodes.find(n => state.nodes[n.id]?.callId === callId))
+  const node = state.definition.nodes.find(n => state.nodes[n.id]?.callId === callId)
+  const pin = node?.id === pageId + ':save' ? pageTableSource(run.record) : tablePin(node)
   if (pin) await readTable(run, files, pin)
 }
 
 export function tableSourceChanged(record: ExecutionRunRecord, snapshot: (id: string) => DocumentSnapshot) {
-  const pin = tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
+  const pin = pageTableSource(record) ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
   if (!pin?.documentId) return false
   try { return sourceDocumentVersion(snapshot(pin.documentId)) !== pin.version }
   catch { return true }
