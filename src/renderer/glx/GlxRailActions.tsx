@@ -147,6 +147,7 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
     submit({ kind: 'order', ids: order })
   }
   const canLocate = !!program.previewFunction && !!onInnerPage
+  const canResize = !readOnly && !program.orderIssue && !program.structureIssue
   const rows = program.pages.map((p, i) => <div key={p.id} draggable={!readOnly && !program.orderIssue}
       onDragStart={e => { from.current = p.id; e.dataTransfer.setData('application/x-guoling-inner-page', p.id) }}
       onDragEnd={() => { from.current = undefined }}
@@ -181,10 +182,10 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
         {i + 1} · {p.title}</button> : <>{i + 1} · {p.title}</>}</span>
       <button title="上移内页" disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowUp size={13} /></button>
       <button title="下移内页" disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowDown size={13} /></button>
-      <button title="复制内页" disabled={readOnly || !!program.structureIssue || !p.copyId} onClick={() => submit({ kind: 'duplicate', id: p.id })}><Copy size={13} /></button>
+      <button title="复制内页" disabled={!canResize || !p.copyId} onClick={() => submit({ kind: 'duplicate', id: p.id })}><Copy size={13} /></button>
       {onThumbnail && thumbnails[i] && <button type="button" disabled={readOnly}
         aria-label={'用作缩略图 · ' + p.title} onClick={() => onThumbnail(thumbnails[i]!)}>缩略图</button>}
-      <button title={p.deleteIssue || '删除内页'} disabled={readOnly || !!program.structureIssue || !!p.deleteIssue}
+      <button title={p.deleteIssue || '删除内页'} disabled={!canResize || !p.copyId || !!p.deleteIssue}
         onClick={() => { setRedirect({}); setRemove(toRemove === p.id ? '' : p.id) }}><Trash2 size={13} /></button>
       {toRemove === p.id && <>
         {incoming.map((f, n) => <label key={f.key}>{f.label}

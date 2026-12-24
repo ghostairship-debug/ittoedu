@@ -8,8 +8,19 @@ import { clearHtmlSavedChange, hasHtmlChanges, htmlOriginalChanges, htmlRecovery
 import { HtmlChangesDialog } from '../../src/renderer/documentFiles/html/HtmlChangesDialog'
 import { legacyHtml } from '../helpers/legacyHtml'
 import { liveStyles, writeLiveStyle } from '../../src/shared/html/liveEdit'
+import { scanHtmlSource } from '../../src/shared/html/htmlSourceScanner'
 
 afterEach(cleanup)
+
+it('从预览已有标签识别手改，程序中的示例文本不能冒充独立的修改记录', () => {
+  const hasChanges = (source: string, depth = 0) => hasHtmlChanges(source, depth, scanHtmlSource(source).tokens)
+  const demo = '<script>const template = "<style id=\'gl-live-style\'></style>"; const example = "cw-html-authoring-records"</script>'
+  expect(hasChanges(demo)).toBe(false)
+  expect(hasChanges(demo, 1)).toBe(true)
+  expect(hasChanges(demo + '<style id="gl-live-style">.box{color:red}</style>')).toBe(true)
+  expect(hasChanges(demo + '<script type="application/json" id="gl-live-text">[]</script>')).toBe(true)
+  expect(hasChanges(demo + '<script id="cw-html-authoring-records">{"version":1,"records":{}}</script>')).toBe(true)
+})
 
 it('按唯一分节标题定位拆页后的段落，恢复文字不合并页面，标题也重名则不套用', () => {
   const header = '<!doctype html><meta charset="utf-8"><main>'

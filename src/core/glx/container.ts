@@ -210,7 +210,8 @@ export class GlxContainer {
   }
 }
 
-async function decode(path: string, source: Source, credential?: string | GlxKey): Promise<GlxContainer> {
+async function decode(path: string, source: Source, credential?: string | GlxKey,
+  projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   const fixed = await source.read(0, 12)
   const headerSize = fixed.readUInt32BE(8)
   check(fixed.subarray(0, 8).equals(MAGIC) && headerSize <= MAX_HEADER && source.size >= 16 + headerSize)
@@ -226,6 +227,10 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
   const index = parse<GlxIndex>(unsealGlx(key.dek, indexAAD(prefix, length), sealed))
   check(Array.isArray(index?.entries))
   checkMeta(index.meta)
+  // A document open needs every project file immediately. Decrypt those from
+  // the same verified batches used for the file version, without retaining
+  // streamed media or making validation-only opens (e.g. save) pay this cost.
+  const media = projectFiles && new Set(Object.values(index.meta?.media ?? {}).map(ref => ref?.storageRef))
   const entries = new Map<string, GlxEntry>(), ids = new Set<string>()
   const hash = createHash('sha256').update(prefix)
   const scratch = Buffer.allocUnsafe(Math.min(end - prefix.length, MAX_BATCH_BYTES))
@@ -240,8 +245,22 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
       cursor += expected
       Object.freeze(chunk)
     }
-    for (let i = 0; i < entry.chunks.length; i += CHUNKS_PER_READ)
-      hash.update(await ciphertext(source, entry.chunks, i, Math.min(CHUNKS_PER_READ, entry.chunks.length - i), scratch))
+    const file = media && !media.has(entry.id) ? Buffer.allocUnsafe(entry.size) : undefined
+    let written = 0
+    for (let i = 0; i < entry.chunks.length; i += CHUNKS_PER_READ) {
+      const count = Math.min(CHUNKS_PER_READ, entry.chunks.length - i)
+      const bytes = await ciphertext(source, entry.chunks, i, count, scratch)
+      hash.update(bytes)
+      if (file) for (let j = i; j < i + count; j++) {
+        const chunk = entry.chunks[j], start = chunk.offset - entry.chunks[i].offset
+        const aad = glxChunkAAD(header.fileId, entry.id, j, entry.chunks.length)
+        written += unsealGlx(key.dek, aad, bytes.subarray(start, start + chunk.length)).copy(file, written)
+      }
+    }
+    if (file) {
+      check(written === entry.size)
+      projectFiles!.set(entry.id, file)
+    }
     Object.freeze(entry.chunks)
     entries.set(entry.id, Object.freeze(entry))
   }
@@ -249,17 +268,17 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
   return new GlxContainer(path, source, key, hash.update(sealed).update(trailer).digest('hex'), entries, index.meta)
 }
 
-export async function openGlx(path: string, credential?: string | GlxKey): Promise<GlxContainer> {
+export async function openGlx(path: string, credential?: string | GlxKey, projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   let file = await open(path, 'r')
   try {
     return await decode(path, {
       size: (await file.stat()).size, read: (offset, length, into) => readAt(file, offset, length, into),
       close: () => file.close(), async reopen() { file = await open(path, 'r') },
-    }, credential)
+    }, credential, projectFiles)
   } catch (error) { await file.close(); throw error }
 }
 /** Small-document DocumentDriver compatibility. The host uses openGlx on disk. */
-export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxKey): Promise<GlxContainer> {
+export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxKey, projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return decode('', {
     size: bytes.byteLength, async close() {},
@@ -267,7 +286,7 @@ export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxK
       check(offset >= 0 && offset + length <= view.length)
       return view.subarray(offset, offset + length)
     },
-  }, credential)
+  }, credential, projectFiles)
 }
 
 /** Accept arbitrary source read sizes without joining the input. At most one

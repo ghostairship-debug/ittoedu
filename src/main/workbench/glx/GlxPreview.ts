@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { compileHtml, escapeHtml, inlineMedia, minify, ReaderSources, renderTextOriginal } from '../../../core/delivery/html'
+import { compileHtml, escapeHtml, inlineMedia, minify, ReaderSources, renderTextOriginal, type PreviewImageUrl } from '../../../core/delivery/html'
 import { clipPlayback, renderMedia } from '../../../core/delivery/media'
 import { previewNavigation } from '../../../core/delivery/navigation'
 import { officeChildClick, previewPlacement } from '../../../core/delivery/placement'
@@ -23,7 +23,7 @@ import { desktopGlxMedia } from '../media/GlxMediaRangeProtocol'
 import { OfficePackage } from '../office/officePackage'
 import { projectXlsxCalculation } from '../office/xlsxContent'
 import { calculateXlsxHeadless } from '../office/xlsxHeadlessCalculation'
-import { previousGlxPreview, registerGlxPreview, type GlxPreviewInputs } from './GlxPreviewProtocol'
+import { GlxPreviewImages, previousGlxPreview, registerGlxPreview, type GlxPreviewInputs } from './GlxPreviewProtocol'
 import { modelToProjectData } from './GlxV2ProjectAdapter'
 
 interface SourceOptions {
@@ -32,6 +32,7 @@ interface SourceOptions {
   editing?: boolean
   renderOffice: (path: string, bytes: Uint8Array, view?: ProjectData['canvas']['blocks'][number]['officeView']) => Promise<string>
   mediaUrl: (path: string) => string
+  imageUrl?: PreviewImageUrl
   mediaMime?: (path: string) => string | undefined
 }
 
@@ -101,7 +102,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     return markGlxStaticText(observed ? observed.inline(inline) : inline)
   } : undefined
   const files = observed?.files ?? painted
-  const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark, true)
+  const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark, { imageUrl: options.imageUrl })
   const { block, clickable, pageId } = placement(project, path, options)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
@@ -119,12 +120,15 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     }, path), path) : ''
     const nested = clickable && content.includes('srcdoc=')
-    const setup = await minify((options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
+    const script = (options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
       workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted, src => {
         try { return sources.text(sources.path(path,src)) } catch { return undefined }
       }, preview => { content = preview }) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
-      (clickable && !html ? previewPlacement(false, nested) : ''))
+      (clickable && !html ? previewPlacement(false, nested) : '')
+    // The host's own bridge is already executable by the embedded browser.
+    // Let esbuild escape any HTML-sensitive content in interpolated data.
+    const setup = /<\/script|<!--/i.test(script) ? await minify(script) : script
     return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,
       nested ? '<script>' + await minify(officeChildClick) + '</script>' : '')
   }
@@ -169,7 +173,7 @@ async function compilePreview(session: DocumentSession, project: ProjectData, vi
       [...old.files].every(([name, value]) => isDeepStrictEqual(project.files[name], value)) &&
       [...old.media].every(([name, url]) => mediaUrl(name) === url)) return { html: previous.html, inputs: old }
 
-  const inputs: GlxPreviewInputs = { settings, files: new Map(), media: new Map() }
+  const inputs: GlxPreviewInputs = { settings, files: new Map(), media: new Map(), images: new GlxPreviewImages(old?.images.base) }
   const files = new Proxy(project.files, {
     get(target, key) {
       const value = Reflect.get(target, key)
@@ -177,7 +181,7 @@ async function compilePreview(session: DocumentSession, project: ProjectData, vi
       return value
     },
   })
-  const html = await renderGlxSource({ ...project, files }, path, { ...view, mediaUrl(name) {
+  const html = await renderGlxSource({ ...project, files }, path, { ...view, imageUrl: inputs.images.resolve, mediaUrl(name) {
     const url = mediaUrl(name)
     inputs.media.set(name, url)
     return url

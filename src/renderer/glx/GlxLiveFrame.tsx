@@ -8,13 +8,15 @@ import { GlxLocatorLayer } from './GlxLocatorLayer'
 import { clearPreviewIssues, notePreviewIssue } from './glxPreviewIssues'
 import './glxLiveFrame.css'
 
-type Snapshot = { url: string; source: string; project: ProjectData; revision: number }
-type Props = Snapshot & {
+type Projection = { source: string; project: ProjectData; revision: number }
+type Snapshot = Projection & { url?: string }
+type Props = Projection & {
+  url: string; committed?: Projection
   path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string; stateId?: string | null
   onError(message: string): void
 }
 type Pending = { request: number; edits: FramePatch[]; next: Snapshot; attempted: string }
-type Failure = { revision: number; url: string; reason: string; uncertain?: string }
+type Failure = { revision: number; url?: string; reason: string; uncertain?: string }
 let sequence = 0
 
 // Only the actual, acknowledged source can supply offsets for a frozen visual reference.
@@ -34,20 +36,24 @@ export function GlxLiveFrame(props: Props) {
   return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} />
 }
 
-function Instance({ url, source, project, revision, path, pageId, stateId, active, playing, livePage, onError, reload }:
+function Instance({ url, committed, path, pageId, stateId, active, playing, livePage, onError, reload, ...compiled }:
   Props & { reload(): void }) {
+  const { source, project, revision } = committed ?? compiled
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
   const [storageNotice, showStorageNotice] = useState(() => temporaryGlxStorage(src))
   const [ready, setReady] = useState(false)
-  const [applied, setApplied] = useState<Snapshot>({ url, source, project, revision })
+  const [applied, setApplied] = useState<Snapshot>({ url, ...compiled })
   const [pending, send] = useState<Pending>()
   const [failure, fail] = useState<Failure>()
   const started = useRef(false)
   const entered = useRef(false)
   const enteredState = useRef<string | undefined>(undefined)
-  const stale = failure?.revision === revision && failure.url === url
-  const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
+  // A patch acknowledged before compilation already represents this revision.
+  // Registering its URL must not tear down a new selection or send it twice.
+  const failed = failure?.revision === revision && (!failure.url || failure.url === url)
+  const stale = !committed && failed
+  const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== undefined && applied.url !== url)
   // Continuing a trial uses the existing program and its local state. The
   // stale marker still excludes it from authoring and current-project routes.
   const play = active && playing && !syncing
@@ -78,16 +84,21 @@ function Instance({ url, source, project, revision, path, pageId, stateId, activ
   }, [ready, livePage, play, stateId, project, pageId])
 
   useLayoutEffect(() => {
-    if (!active || !ready || pending) return
+    if (!active || !ready || pending || committed && failed) return
     if (stale && !started.current) return reload()
     if (stale || !syncing) return
-    const next = { url, source, project, revision }
+    const next = { url: committed ? undefined : url, source, project, revision }
     const uncertain = failure?.uncertain
-    const rejected = (reason: string) => started.current ? fail({ revision, url, reason, uncertain }) : reload()
+    const rejected = (reason: string) => {
+      // Only a URL for this exact revision can authorize a navigation.
+      if (committed) return
+      if (started.current) fail({ revision, url, reason, uncertain })
+      else reload()
+    }
     // A failed receipt leaves the DOM uncertain. On undo, verify the reverse
     // patch too, even if the source is once again the acknowledged version.
     if (uncertain !== undefined && source !== applied.source && source !== uncertain) return rejected('上次修改未得到确认')
-    if (url !== applied.url || uncertain !== undefined) {
+    if (committed || url !== applied.url || uncertain !== undefined) {
       if (!sameFrameInputs(applied.project, project, path, pageId)) return rejected('依赖或跳转已变化')
       const baseline = uncertain !== undefined && source === applied.source ? uncertain : applied.source
       const edits = framePatches(baseline, source, project, path, frame.current ?? undefined)
@@ -96,7 +107,7 @@ function Instance({ url, source, project, revision, path, pageId, stateId, activ
     }
     fail(undefined)
     setApplied(next)
-  }, [active, ready, pending, stale, syncing, url, source, project, revision, applied, failure, path, pageId, reload])
+  }, [active, ready, pending, stale, syncing, !!committed, failed, url, source, project, revision, applied, failure, path, pageId, reload])
 
   useLayoutEffect(() => {
     if (!pending) return

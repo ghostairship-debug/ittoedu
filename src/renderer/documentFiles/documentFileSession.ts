@@ -190,10 +190,16 @@ export class DocumentFileSession {
     // A new pristine open already observed disk and captured its resources. A
     // recovered/dirty session still needs the true saved source for merging.
     const current = this.committedDocument!
-    const observation = !existing && !recovery && current.binding.kind === 'file' && !current.dirty && isSourceDocumentModel(current.model)
+    const clean = !recovery && current.binding.kind === 'file' && !current.dirty && isSourceDocumentModel(current.model)
       ? { bindingVersion: current.binding.bindingVersion, version: current.binding.version, model: null, baseSource: current.model.source }
-      : await documents.observeFile(snapshot.documentId)
-    this.diskSource = observation.baseSource ?? (snapshot.binding.kind === 'file' && observation.version === snapshot.binding.version && observation.model && isSourceDocumentModel(observation.model) ? observation.model.source : undefined)
+      : undefined
+    const observation = clean && !existing
+      ? clean
+      : await documents.observeFile(snapshot.documentId, clean?.version)
+    this.diskSource = observation.baseSource ?? (clean && clean.version === observation.version
+      ? clean.baseSource
+      : snapshot.binding.kind === 'file' && observation.version === snapshot.binding.version && observation.model && isSourceDocumentModel(observation.model)
+        ? observation.model.source : undefined)
     await this.observe(observation)
     await this.restoreConflictDrafts()
     this.poll()

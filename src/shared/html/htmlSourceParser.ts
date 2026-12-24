@@ -1,16 +1,36 @@
 import { defaultTreeAdapter, parse, type Token, type TreeAdapter, type TreeAdapterTypeMap } from 'parse5'
 import { scanHtmlSource } from './htmlSourceScanner'
 
-// Keep parse5's document semantics while releasing its tokenizer's long
-// per-character string chains at the existing tree boundary.
+// Release long per-character tokenizer chains. parse5 delivers whitespace
+// separately, even in scripts. Cloning every word can mean tens of thousands
+// of structured serializations just to read one ordinary program.
+const longRun = 1024
+const flatten = (text: string) => text.length < longRun ? text : structuredClone(text)
 export const htmlSourceTreeAdapter: typeof defaultTreeAdapter = {
   ...defaultTreeAdapter,
-  insertText(parent, text) { defaultTreeAdapter.insertText(parent, structuredClone(text)) },
-  insertTextBefore(parent, text, reference) { defaultTreeAdapter.insertTextBefore(parent, structuredClone(text), reference) },
+  insertText(parent, text) { defaultTreeAdapter.insertText(parent, flatten(text)) },
+  insertTextBefore(parent, text, reference) { defaultTreeAdapter.insertTextBefore(parent, flatten(text), reference) },
 }
 
 export function parseHtmlSourceDocument(source: string) {
   return parseHtmlSourceWithAdapter(source, htmlSourceTreeAdapter)
+}
+
+// A selection projects the same source into several panels. A frame update
+// then compares it with the next version. Share those two read-only trees
+// without pinning either document or its embedded assets after the operation.
+// Call parseHtmlSourceDocument directly when a caller needs its own tree.
+type Read = { source: string; document: ReturnType<typeof parseHtmlSourceDocument> }
+const recent: WeakRef<Read>[] = []
+export function readHtmlSourceDocument(source: string) {
+  for (const ref of recent) {
+    const hit = ref.deref()
+    if (hit?.source === source) return hit.document
+  }
+  const document = parseHtmlSourceDocument(source)
+  recent.unshift(new WeakRef({ source, document }))
+  if (recent.length > 2) recent.pop()
+  return document
 }
 
 /** A base64 resource in a script or stylesheet can cost parse5 a string
@@ -36,7 +56,7 @@ export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source:
     if (span.end === source.length || rawKind === 'script' && text.includes('<!--')) continue
     const before = removed
     for (const line of text.matchAll(/[^\r\n]+/g)) {
-      if (line[0].length < 1024) continue
+      if (line[0].length < longRun) continue
       const from = span.start + line.index
       pieces.push(source.slice(copied, from), 'x')
       copied = from + line[0].length

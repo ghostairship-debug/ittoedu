@@ -75,6 +75,12 @@ it('uses the private menu and rendered list without advancing an answer or expos
     expect(window.move).toBeUndefined()
     locateRequestedPage(container, pageId, 'index.html', source, field.innerPage!, onError)
     expect(window.document.querySelector('main')?.textContent).toBe('共用内容纸飞机')
+    fireEvent.click(screen.getByTitle('页面选项'))
+    for (const title of ['复制内页', '删除内页']) {
+      const buttons = screen.getAllByTitle(title)
+      expect(buttons).toHaveLength(2)
+      for (const button of buttons) expect(button).toBeDisabled()
+    }
     expect(onEdit).not.toHaveBeenCalled()
     expect(onError).not.toHaveBeenCalled()
   } finally { window.close() }

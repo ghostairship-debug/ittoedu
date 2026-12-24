@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { liveReactRecord as readRecord } from './liveTextReader'
 
 // This observation is local to one frame. It is never an address in another
 // document, or evidence that a string matching the visible text can be edited.
@@ -30,28 +31,9 @@ export const liveTargetSchema = z.object({
 })
 export type LiveTarget = z.infer<typeof liveTargetSchema>
 
-/** Read only the selected host's committed chain. A list component may
- * reuse its host element across records. Ignore the inactive alternate and
- * transient selection state. Do not serialize any other component props. */
-export function liveReactRecord(element: Element) {
-  const name = Object.keys(element).find(k => k.startsWith('__reactFiber$'))
-  if (!name) return
-  let item = Reflect.get(element, name)
-  let root = item
-  while (root?.return) root = root.return
-  if (root?.stateNode?.current !== root) item = item?.alternate
-  const ids: [string, string][] = []
-  for (; item; item = item.return) {
-    if (typeof item.type === 'string' || !item.memoizedProps) continue
-    for (const [key, value] of Object.entries(item.memoizedProps)) {
-      if (/^(children|ref|active|selected|hover|focus|current|progress)/i.test(key)) continue
-      const id = /^(id|.*Id|.*Key)$/.test(key) ? value : value && typeof value === 'object'
-        ? Object.getOwnPropertyDescriptor(value, 'id')?.value : undefined
-      if ((typeof id === 'string' || typeof id === 'number') && String(id)) ids.push([key, String(id)])
-    }
-  }
-  if (ids.length) return JSON.stringify(ids)
-}
+// Keep a local name for the serialized frame function's optional default.
+const liveReactRecord = readRecord
+export { liveReactRecord }
 
 /** Shared by both frame bridges. Run on a hit, never
  * once per element in the paint/discovery pass. Prefer a stable record key

@@ -120,6 +120,7 @@ const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
 type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
 type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css' }
+export type PreviewImageUrl = (path: string, mime: string, value: Uint8Array) => string | undefined
 
 export class ReaderSources {
   private readonly resolve
@@ -132,7 +133,7 @@ export class ReaderSources {
     catch { this.externalHosts.add('未知地址') }
   }
   constructor(private project: ProjectData, private mediaUrl?: (path: string) => string,
-    readonly markTextOrigins?: (source: string) => string, private readonly preview = false) {
+    readonly markTextOrigins?: (source: string) => string, readonly preview?: { imageUrl?: PreviewImageUrl }) {
     this.resolve = sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? []])
   }
 
@@ -171,7 +172,7 @@ export class ReaderSources {
     return new TextDecoder('utf-8', { fatal: true }).decode(value)
   }
 
-  asset(path: string) {
+  asset(path: string, imageUrl?: PreviewImageUrl) {
     const value = this.project.files[path]
     if (inlineAsset.test(path) && value?.length) {
       if (typeof value !== 'string' && value[0] === 0x50 && value[1] === 0x4b && value[2] === 3 && value[3] === 4)
@@ -179,7 +180,8 @@ export class ReaderSources {
       const ext = posix.extname(path).toLowerCase().slice(1)
       const mime = ext === 'vtt' ? 'text/vtt' : ext === 'svg' ? 'image/svg+xml' :
         /^(woff2?|otf|ttf)$/.test(ext) ? 'font/' + ext : 'image/' + (ext === 'jpg' ? 'jpeg' : ext)
-      return 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
+      const url = typeof value !== 'string' && imageUrl?.(path, mime, value)
+      return url || 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
     }
     const binary = inlineMedia(this.project, path)
     if (binary) return binary.url
@@ -187,10 +189,10 @@ export class ReaderSources {
     return this.mediaUrl(path)
   }
 
-  assetUrl(owner: string, ref: string) {
+  assetUrl(owner: string, ref: string, imageUrl?: PreviewImageUrl) {
     const fragment = ref.indexOf('#')
     try {
-      return this.asset(this.path(owner, ref)) + (fragment < 0 ? '' : ref.slice(fragment))
+      return this.asset(this.path(owner, ref), imageUrl) + (fragment < 0 ? '' : ref.slice(fragment))
     } catch (error) {
       // Keep the rest of a partially copied page editable. Preserve the broken
       // media element (alt text, error handlers), not a synthetic replacement.
@@ -267,6 +269,10 @@ export class ReaderSources {
   }
 
   async stylesheet(code: string, path: string) {
+    // Native preview needs no CSS lowering. Keep the bundler for imports and
+    // paths that still need a project lookup (including escaped CSS names).
+    if (this.preview && !/@import|\\/i.test(code) && !editor.test(code) &&
+        !/url\s*\(\s*(?:["']\s*)?(?!data:|blob:|#|[\s"'])/i.test(code)) return code
     if (!/@import|url\s*\(/i.test(code)) return minify(code, 'css')
     const files = await this.build(new Map([[0, { path, inline: code, loader: 'css' }]]))
     const text = files.get('entry-0.css')
@@ -360,7 +366,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       const inline = slice(index + 1)
       // A self-contained module can run as authored in the editing browser.
       // Keep its script position, scope and deferred execution intact.
-      if (!sources.markTextOrigins || /\b(?:import|export)\b/.test(inline))
+      if ((!sources.preview && !sources.markTextOrigins) || /\b(?:import|export)\b/.test(inline))
         entries.set(index, { path: owner, loader: 'js', inline })
     }
   })
@@ -458,7 +464,13 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
           replacement = 'srcdoc="' + escapeHtml(nested) + '"'
         } else if (a.name === 'poster' || a.name === 'src' && ['img', 'source', 'audio', 'video', 'track'].includes(name!) ||
           name === 'image' && (a.name === 'href' || a.name === 'xlink:href')) {
-          replacement = a.name + '="' + escapeHtml(sources.assetUrl(owner, ref)) + '"'
+          // A desktop preview can serve large rasters directly. Keep canvas
+          // readback working even in the editor's opaque sandbox.
+          const imageUrl = name === 'img' && !attr('srcset') && attr('crossorigin').toLowerCase() !== 'use-credentials'
+            ? sources.preview?.imageUrl : undefined
+          const url = sources.assetUrl(owner, ref, imageUrl)
+          const cors = imageUrl && !url.startsWith('data:') && !attributes.some(a => a.name === 'crossorigin')
+          replacement = (cors ? 'crossorigin="anonymous" ' : '') + a.name + '="' + escapeHtml(url) + '"'
         }
       }
       if (replacement !== undefined) {
@@ -485,8 +497,8 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       // Leave unfinished inline drafts editable even if they cannot yet run.
       output += sources && css ? await sources.stylesheet(code, owner) :
         scripts?.code.has(i - 1) ? scripts.code.get(i - 1)! :
-        sources?.markTextOrigins && type === 'module' ? code :
-        sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
+        (sources?.preview || sources?.markTextOrigins) && type === 'module' ? code :
+        sources?.preview || sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
         await minify(code, css ? 'css' : 'js')
     }
   }

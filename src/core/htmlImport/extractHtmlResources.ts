@@ -1,7 +1,7 @@
 import { changesMetaUrl, isMetaUrl } from '../../shared/html/modules/moduleMetadata'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
-import { isHtmlTextReader } from '../../shared/html/liveEdit'
+import { isHtmlTextReader } from '../../shared/html/liveTextReader'
 import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
@@ -710,7 +710,7 @@ function collectModule(reference: string, baseDir: string, sink: Sink, siblings:
 }
 
 type JavaScriptAnalysis = {
-  root: JavaScriptNode; inertPolyfills: Set<JavaScriptNode>; closureProof: ReturnType<typeof analyzeJavaScriptClosure>
+  root: JavaScriptNode; closureProof: ReturnType<typeof analyzeJavaScriptClosure>
   bindings?: { constants: Map<string, string>; declarations: Map<string, number>; ambiguous: Set<string>;
     identifiers: Set<string>; mutableMetaUrl: boolean; mediaDeclarators: JavaScriptNode[] }
 }
@@ -754,14 +754,14 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
             && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
         }
       }
-      analysis = { root, inertPolyfills, closureProof: analyzeJavaScriptClosure(root, inertPolyfills) }
+      analysis = { root, closureProof: analyzeJavaScriptClosure(root, inertPolyfills) }
       cache?.set(code, analysis)
     }
   } catch (error) {
     addDiagnostic(sink, 'error', 'script-parse', `${scriptLabel} 无法解析: ${String(error)}；请修正该脚本的语法后重试`)
     return code
   }
-  const { root, inertPolyfills, closureProof } = analysis
+  const { root, closureProof } = analysis
   const preserveScript = closureProof.frameworkError || closureProof.capabilityErrors.length > 0
   const outputSink = sink
   if (preserveScript) {
@@ -819,29 +819,32 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       patternNames((item.type === 'RestElement' ? item.argument : item.value) as Node))
     return []
   }
-  const scanBindings = (node: Node): void => {
-    if (node.type === 'Identifier') identifiers.add(String(node.name))
-    if (node.type === 'VariableDeclarator') mediaDeclarators.push(node)
-    if (node.type === 'VariableDeclarator') for (const name of patternNames(node.id as Node))
-      declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    if (node.type === 'AssignmentExpression') for (const name of patternNames(node.left as Node)) ambiguous.add(name)
-    if (node.type === 'UpdateExpression') for (const name of patternNames(node.argument as Node)) ambiguous.add(name)
-    if (['FunctionDeclaration', 'FunctionExpression', 'ClassDeclaration', 'ClassExpression'].includes(node.type))
-      for (const name of patternNames(node.id as Node | undefined)) declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    if (node.type === 'ImportDeclaration') for (const specifier of node.specifiers as Node[])
-      for (const name of patternNames(specifier.local as Node)) declarations.set(name, (declarations.get(name) ?? 0) + 1)
-    mutableMetaUrl ||= changesMetaUrl(node)
-    if (['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type))
-      for (const param of node.params as Node[]) for (const name of patternNames(param)) ambiguous.add(name)
-    if (node.type === 'CatchClause') for (const name of patternNames(node.param as Node | undefined)) ambiguous.add(name)
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) {
-        for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') scanBindings(child as Node)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') scanBindings(value as Node)
+  const declare = (pattern: Node | undefined) => {
+    for (const name of patternNames(pattern)) declarations.set(name, (declarations.get(name) ?? 0) + 1)
+  }
+  const shadow = (pattern: Node | undefined) => {
+    for (const name of patternNames(pattern)) ambiguous.add(name)
+  }
+  const scanBindings = (node: Node) => {
+    if (sourceType === 'module') mutableMetaUrl ||= changesMetaUrl(node)
+    switch (node.type) {
+      case 'Identifier': identifiers.add(String(node.name)); break
+      case 'VariableDeclarator': mediaDeclarators.push(node); declare(node.id as Node); break
+      case 'AssignmentExpression': shadow(node.left as Node); break
+      case 'UpdateExpression': shadow(node.argument as Node); break
+      case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression':
+        if (node.type !== 'ArrowFunctionExpression') declare(node.id as Node | undefined)
+        for (const param of node.params as Node[]) shadow(param)
+        break
+      case 'ClassDeclaration': case 'ClassExpression': declare(node.id as Node | undefined); break
+      case 'ImportDeclaration':
+        for (const specifier of node.specifiers as Node[]) declare(specifier.local as Node)
+        break
+      case 'CatchClause': shadow(node.param as Node | undefined)
     }
   }
   if (!retainedBindings) {
-    scanBindings(root)
+    for (const node of closureProof.nodes) scanBindings(node)
     for (const name of constants.keys()) if (declarations.get(name) !== 1 || ambiguous.has(name)) constants.delete(name)
     // Name bindings are pure syntax facts. DOM usage, directories, resources and
     // rewritten URLs below remain specific to each real consumer.
@@ -1032,9 +1035,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     }
     writeString(value, rewriteUrl(url, name, usage))
   }
-  const visit = (node: Node, withinInertPolyfill = false, parent?: Node) => {
-    if (handled.has(node)) return
-    moduleMediaUrl(node)
+  const visit = (node: Node) => {
+    if (node.type === 'NewExpression' || node.type === 'MemberExpression') moduleMediaUrl(node)
     // An authored HTML image template can name an actual local directory while
     // its filename comes from a callback or dataset. Capture only that explicit
     // media directory; do not infer arbitrary strings or execute the program.
@@ -1045,6 +1047,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       // An output assignment can start or end with a caption next to a
       // computed value. Only project literal portions of text nodes, never
       // the interpolation, markup, an attribute, or a URL template.
+      const parent = closureProof.parentOf(node)
       const display = inline && parent?.type === 'AssignmentExpression' && parent.operator === '=' &&
         parent.right === node && ['innerHTML', 'outerHTML', 'innerText', 'textContent'].includes(memberName(parent.left as Node) ?? '')
       if (inline && expressions.length && (display || template.includes('<') && template.includes('>'))) {
@@ -1196,7 +1199,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const callee = node.callee as Node | undefined
       const name = callee?.type === 'Identifier' ? String(callee.name) : callee ? memberName(callee) : null
       if (name && ['fetch', 'importScripts', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'XMLHttpRequest', 'sendBeacon'].includes(name)) {
-        const modulepreloadPolyfill = name === 'fetch' && withinInertPolyfill
+        const modulepreloadPolyfill = name === 'fetch' && closureProof.inInert(node)
         if (name === 'fetch' && !modulepreloadPolyfill && callee && (closureProof.forwardsFetch(callee) || captureFetch(node, callee))) capturedFetch.add(callee)
         else if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
       }
@@ -1216,17 +1219,23 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
         if (name === 'insertAdjacentHTML' && args[1]) embeddedSink(args[1], 'html', name)
       }
     }
-    if (handled.has(node)) return
-    const childInInertPolyfill = withinInertPolyfill || inertPolyfills.has(node)
-    for (const key of Object.keys(node)) {
-      if (key === 'parent') continue
-      const value = node[key]
-      if (Array.isArray(value)) {
-        for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') visit(child as Node, childInInertPolyfill)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') visit(value as Node, childInInertPolyfill, node)
+  }
+  // A rewrite owns its whole subtree. Propagate that fact in the lexical
+  // index's preorder instead of recursively discovering the same children.
+  for (const node of closureProof.nodes) {
+    if (handled.size) {
+      if (handled.has(node)) continue
+      if (handled.has(closureProof.parentOf(node)!)) { handled.add(node); continue }
+    }
+    switch (node.type) {
+      case 'MemberExpression':
+        if (sourceType === 'module') visit(node)
+        break
+      case 'Program': case 'AssignmentExpression': case 'CallExpression': case 'NewExpression':
+      case 'TemplateLiteral': case 'ImportDeclaration': case 'ImportExpression':
+      case 'ExportAllDeclaration': case 'ExportNamedDeclaration': visit(node)
     }
   }
-  visit(root)
   if (inline) for (const slot of closureProof.unusedDisplayText()) {
     if (slot.end - slot.start > 1024 || !isPlainRecordText(code.slice(slot.start + 1, slot.end - 1))) continue
     inline.ranges.push({ start: inline.at + slot.start + 1, end: inline.at + slot.end - 1 })

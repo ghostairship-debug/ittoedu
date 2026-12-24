@@ -332,6 +332,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const [structureOpen, setStructureOpen] = useState(false)
   const [showChanges, setShowChanges] = useState(false)
   const historyApi = documents ?? window.desktopAPI?.documents
+  const changesAvailable = useMemo(() => hasHtmlChanges(source, committed.undoDepth, analysis.scan.tokens),
+    [source, committed.undoDepth, analysis])
   const pendingChanges = pendingSourceDraft || !!retainedDrafts.length || contentEditing || committed.humanEditingBlocked
   const [structureMounted, setStructureMounted] = useState(false)
   const [gestureFrame, setGestureFrame] = useState<HtmlFrame | null>(null)
@@ -1109,7 +1111,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
         </div>}
         <button type="button" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
-        {historyApi && hasHtmlChanges(source, committed.undoDepth) && <button type="button" disabled={pendingChanges}
+        {historyApi && changesAvailable && <button type="button" disabled={pendingChanges}
           title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>本次修改</button>}
         <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
           <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>

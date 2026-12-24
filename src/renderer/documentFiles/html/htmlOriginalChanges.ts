@@ -1,4 +1,5 @@
 import { inspectHtmlSource, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import type { HtmlSourceToken } from '../../../shared/html/htmlSourceScanner'
 import { HTML_AUTHORING_DATA_ID, analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { hasHtmlTextOverrides, hasLiveStyles, liveField, liveStyleAddress, liveStyles, readHtmlTextOverrides,
   removeHtmlTextOverride, writeLiveStyle } from '../../../shared/html/liveEdit'
@@ -12,8 +13,13 @@ import { patchCompositionInlineStyle } from '../../../shared/composition/inlineS
 
 /** Only inspect the recovery data after the user opens the dialog. The
  * existence of saved differences does not depend on this session's undo log. */
-export function hasHtmlChanges(source: string, undoDepth: number) {
-  return undoDepth > 0 || hasHtmlTextOverrides(source) || hasLiveStyles(source) || source.includes(HTML_AUTHORING_DATA_ID)
+export function hasHtmlChanges(source: string, undoDepth: number, tokens?: readonly HtmlSourceToken[]) {
+  if (undoDepth > 0) return true
+  const marked = (html: string) => hasHtmlTextOverrides(html) || hasLiveStyles(html) || html.includes(HTML_AUTHORING_DATA_ID)
+  // Preview already has the start tags. Embedded scripts and media are
+  // neither new author records nor part of the toolbar's lookup.
+  return tokens ? tokens.some(token => token.kind === 'start-tag' && (token.name === 'script' || token.name === 'style')
+    && marked(source.slice(token.span.start, token.span.end))) : marked(source)
 }
 
 export type HtmlSavedChange = {

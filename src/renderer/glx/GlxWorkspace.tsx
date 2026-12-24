@@ -97,7 +97,8 @@ function Original({ project, active, playing, livePage, stateId, onError, saving
   project: ProjectData; active: boolean; playing: boolean; livePage: boolean; onError(message: string): void
 }) {
   const html = /\.html?$/i.test(frame.path)
-  // A newer revision may be compiling. Never pair its source with the previous frame's URL.
+  // Keep the URL paired with its original source. The running frame may accept
+  // a committed edit before the replacement program is ready for a full load.
   const loaded = usePreview(frame, html, active && !savingInline, project)
   const source = loaded.project?.files[frame.path]
   if (!loaded.url) return loaded.error ? <div className="glx-preview-error" data-path={frame.path} data-block={frame.blockId}>
@@ -106,12 +107,17 @@ function Original({ project, active, playing, livePage, stateId, onError, saving
   </div>
     : <div className="glx-preparing">正在载入原件…</div>
   if (!html || typeof source !== 'string') return <iframe className="glx-frame" title={frame.path} sandbox="allow-scripts" src={loaded.url} />
+  const awaiting = loaded.revision !== frame.baseRevision
+  const next = project.files[frame.path]
+  const committed = awaiting && typeof next === 'string' && next !== source
+    ? { revision: frame.baseRevision, project, source: next } : undefined
   return <div className="glx-live-host" data-path={frame.path} data-block={frame.blockId}
-    data-awaiting={loaded.revision !== frame.baseRevision || undefined}>
+    data-saving-inline={savingInline || undefined}
+    data-awaiting={awaiting && !committed || undefined}>
     <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!} stateId={stateId}
-      active={active && loaded.revision === frame.baseRevision} playing={playing} livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
+      committed={committed} active={active && (!awaiting || !!committed)} playing={playing} livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
     <DismissibleError className="glx-load-failure" message={loaded.error}>
-      仍显示上一次预览。<button type="button" onClick={loaded.retry}>重新载入预览</button>
+      未能载入完整预览。<button type="button" onClick={loaded.retry}>重新载入预览</button>
     </DismissibleError>
   </div>
 }
@@ -289,9 +295,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     } catch (e) { report(e); return false }
   }, [refresh, report])
   const save = useCallback(async (saveAs = false) => {
-    // Recompiling the preview of the newly committed source shares the main
-    // thread with persistence. Keep the previous, non-editable frame mounted
-    // until the save has settled, then refresh to the latest revision.
+    // Compilation competes with persistence in the main process. Defer only
+    // the full preview. The live frame can apply confirmed edits meanwhile.
     const inline = !saveAs && inputOwners.current.has('inline')
     if (inline) setSavingInline(true)
     try {

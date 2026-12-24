@@ -112,6 +112,10 @@ export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, si
     }
     if (!p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
     if (!canWriteFrame(p.frame) || p.frame.dataset.editRevision !== String(p.revision)) return
+    // Restoring the toolbar can re-index an entire program. Let the new
+    // text paint and the save settle first. An explicit new pick still
+    // runs immediately and cancels this optional restoration.
+    if (textChanged && p.host.dataset.savingInline === 'true') return
     observer.disconnect()
     // A shorter label can move entirely away from the original pointer.
     // Read its current box by path, without scrolling, clicking or navigating.
@@ -126,7 +130,7 @@ export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, si
     }).catch(() => { /* Selection is optional. A successful edit must never be retried here. */ })
   }
   observer.observe(p.host, { subtree: true, childList: true, attributes: true,
-    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale', 'data-edit-revision'] })
+    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale', 'data-edit-revision', 'data-saving-inline'] })
   signal.addEventListener('abort', () => observer.disconnect(), { once: true })
   check()
 }

@@ -6,7 +6,7 @@ import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { usesToc } from '../../core/v2/chapterOperations'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { pathKey } from '../../core/v2/projectPaths'
-import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { readHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { observedTextPatch } from '../../shared/html/observedText'
 import { entryStyleChanges } from '../../shared/html/developmentEntryStyles'
 import { hasHtmlTextOverrides, hasLiveStyles, readHtmlTextOverrides, writeHtmlTextOverrides } from '../../shared/html/liveEdit'
@@ -164,7 +164,12 @@ function knownPatches(frame: HTMLIFrameElement, before: string, after: string) {
     if (!step) continue
     const { offset, removed, added } = step
     const from = undo ? added : removed, to = undo ? removed : added
-    if (!before.startsWith(from, offset) || before.slice(0, offset) + to + before.slice(offset + from.length) !== after) continue
+    // Compare both untouched spans without constructing and flattening a
+    // second copy of an entire standalone page (often mostly embedded media).
+    if (before.length - from.length !== after.length - to.length ||
+        !before.startsWith(from, offset) || !after.startsWith(to, offset) ||
+        before.slice(0, offset) !== after.slice(0, offset) ||
+        before.slice(offset + from.length) !== after.slice(offset + to.length)) continue
     history.source = after
     if (!repeat) history.cursor += undo ? -1 : 1
     return undo ? step.reverse : step.patches
@@ -316,7 +321,7 @@ export function framePatches(before: string, after: string, project: ProjectData
     }
     return true
   }
-  if (walk(parseHtmlSourceDocument(before), parseHtmlSourceDocument(after), [])) return changes
+  if (walk(readHtmlSourceDocument(before), readHtmlSourceDocument(after), [])) return changes
   // Only a single proven literal change can be synchronized into a running
   // record. The frame receives ordinals and text, never the program itself.
   const patch = observedTextPatch(before, after)

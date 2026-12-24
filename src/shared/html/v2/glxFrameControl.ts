@@ -382,7 +382,7 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
     if (!running) playback(false, beforeWrite)
     return () => checks.every(check => check())
   }
-  addEventListener('message', event => {
+  addEventListener('message', async event => {
     if (event.source !== parent) return
     const m = event.data
     if (m?.type === 'glx.edit.control') {
@@ -397,6 +397,21 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
     const done = (ok: boolean, unchanged = false) =>
       parent.postMessage({ type: 'glx.edit.result', request: m.request, revision: m.revision, ok, unchanged }, '*')
     try {
+      // Only the picture being replaced carries a data URL in the patch.
+      // Match it to its leased original locally, then let sync recheck the
+      // actual DOM value alongside every other edit before writing anything.
+      for (const patch of m.patches as FramePatch[]) {
+        if (patch.kind !== 'image' || patch.name !== 'src' || !patch.previous?.startsWith('data:image/')) continue
+        const src = locate(patch.path)?.getAttribute('src')
+        const match = src && /^courseware-preview:\/\/[^/]+\/[a-f0-9]{64}\/file\/images\/([a-z]+)-([a-f0-9]{64})(#.*)?$/.exec(src)
+        if (!match) continue
+        const prefix = 'data:image/' + match[1] + ';base64,', fragment = match[3] ?? ''
+        if (!patch.previous.startsWith(prefix) || !patch.previous.endsWith(fragment)) continue
+        const encoded = patch.previous.slice(prefix.length, patch.previous.length - fragment.length)
+        const bytes = (Uint8Array as Uint8ArrayConstructor & { fromBase64(text: string): Uint8Array<ArrayBuffer> }).fromBase64(encoded)
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === match[2]) patch.previous = src
+      }
       const verify = sync(m.patches)
       if (!verify) return done(false, true)
       // Allow mutation observers and the page's own reconciliation to run.

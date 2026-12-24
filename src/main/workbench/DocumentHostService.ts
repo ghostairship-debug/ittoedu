@@ -25,7 +25,7 @@ import { GlxLockedError } from '../../core/glx/auxiliary'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
-import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
+import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
@@ -47,6 +47,16 @@ import { matchesSavedDocument } from './execution/savedDocumentBinding'
 
 function canonicalKey(filename: string): string {
   return process.platform === 'win32' ? filename.toLowerCase() : filename
+}
+
+// Bind text files to the exact bytes the decoder receives. Markdown's version
+// also covers attachments, and container drivers own their own streaming IO.
+async function readDriverInput(filename: string, kind: DocumentKind) {
+  if (kind === 'text') {
+    const file = await readVersionedBinaryDocument(filename)
+    return { version: file?.version ?? null, bytes: file?.bytes }
+  }
+  return { version: await readDocumentFileVersion(filename, kind), bytes: undefined }
 }
 
 async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array): Promise<{ model: DocumentModel }> {
@@ -624,17 +634,22 @@ export class DocumentHostService {
       if (attachTab) this.attachTab(session.documentId)
       return this.attach(session)
     }
-    const version = await readDocumentFileVersion(canonical, kind)
+    const { version, bytes } = await readDriverInput(canonical, kind)
     if (version === null) throw new Error('文档已不存在')
     let observation: HtmlDiskObservation | undefined
     const session = await this.registry.open({ kind: 'file', path: canonical, version, bindingVersion: 1 }, async () => {
       const driver = this.drivers.find(value => value.kind === kind)!
-      const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(canonical)))
+      const loaded = await loadDocumentModel(driver, bytes ?? new Uint8Array(await fs.readFile(canonical)))
       const { model } = loaded
       const captured = await this.captureDiskModel(model, { kind: 'file', path: canonical, version, bindingVersion: 1 })
       model.resources = captured.model.resources
-      if (await readDocumentFileVersion(canonical, kind) !== version) throw new Error('读取期间文档已改变，请重新打开')
       observation = captured.observation
+      // Establish the first preview's file identity during the existing final
+      // version check. A document with sidecars also needs their observation.
+      const unchanged = observation && !observation.dependencies.size && !observation.directories?.size
+        ? await this.unchangedDiskObservation(observation, true)
+        : await readDocumentFileVersion(canonical, kind) === version
+      if (!unchanged) throw new Error('读取期间文档已改变，请重新打开')
       return loaded
     })
     if (attachTab) this.attachTab(session.documentId)
@@ -643,7 +658,7 @@ export class DocumentHostService {
   }
 
   private async readDisk(filename: string, kind: DocumentKind, observed?: (value: HtmlDiskObservation | undefined) => void): Promise<{ version: string | null; model: DocumentSnapshot['model'] | null }> {
-    const version = await readDocumentFileVersion(filename, kind)
+    const { version, bytes } = await readDriverInput(filename, kind)
     if (version === null) return { version, model: null }
     if (this.kind(filename) === 'glx-v2') {
       if (!await isGlxV2(filename)) throw new Error('磁盘文件不是可打开的 GLX v2 工程，当前稿已保留。')
@@ -653,7 +668,7 @@ export class DocumentHostService {
       return { version, model }
     }
     const driver = this.drivers.find(value => value.kind === kind)!
-    const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)))
+    const loaded = await loadDocumentModel(driver, bytes ?? new Uint8Array(await fs.readFile(filename)))
     const { model } = loaded
     const captured = await this.captureDiskModel(model, { kind: 'file', path: filename, version, bindingVersion: 1 })
     // Use the session's Uint8Array representation for freshly read HTML

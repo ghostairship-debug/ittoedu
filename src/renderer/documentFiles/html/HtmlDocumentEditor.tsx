@@ -7,7 +7,7 @@ import { HtmlPreviewPane } from './HtmlPreviewPane'
 import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
-import { hasAnimationControls, setAnimationControls } from './htmlAnimationControls'
+import { hasAnimationControls, hasAnimationStyles, setAnimationControls } from './htmlAnimationControls'
 import { commitHtmlSource, currentScript, type EditedModule } from './commitHtmlSource'
 import { HtmlTextDrafts } from './htmlTextDrafts'
 import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from './htmlEditingTarget'
@@ -258,8 +258,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   }
   const [changingBar, setChangingBar] = useState(false)
   const playback = useMemo(() => hasAnimationControls(committedSource, analysis.scan.tokens), [committedSource, analysis])
-  const offerPlayback = useMemo(() => playback || /@(?:-webkit-)?keyframes\b|\banimation(?:-name)?\s*:|<link\b[^>]*\bstylesheet\b/i.test(committedSource),
-    [committedSource, playback])
+  const offerPlayback = useMemo(() => playback || hasAnimationStyles(committedSource, analysis.scan.tokens),
+    [committedSource, analysis, playback])
   async function togglePlayback() {
     if (changingBar) return
     setChangingBar(true)

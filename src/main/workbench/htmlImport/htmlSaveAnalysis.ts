@@ -1,5 +1,5 @@
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { hasHtmlTextOverrides, isHtmlTextReader } from '../../../shared/html/liveEdit'
+import { hasHtmlTextOverrides, isHtmlTextReader } from '../../../shared/html/liveTextReader'
 import { isPlainRecordText, type ExtractHtmlResourcesInput, type ExtractHtmlResourcesResult } from '../../../core/htmlImport/extractHtmlResources'
 import { analyzeHtmlResources } from './htmlResourceAnalysis'
 

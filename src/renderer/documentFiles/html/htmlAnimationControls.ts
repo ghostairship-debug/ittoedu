@@ -19,6 +19,24 @@ export function hasAnimationControls(source: string, tokens?: readonly HtmlSourc
   return controlScripts(source, tokens ?? scanHtmlSource(source).tokens).length > 0
 }
 
+/** Look at CSS before searching program strings. A bundled page can put
+ * all its images and audio in a data script ahead of its actual CSS. */
+export function hasAnimationStyles(source: string, tokens: readonly HtmlSourceToken[]): boolean {
+  const pattern = /@(?:-webkit-)?keyframes\b|\banimation(?:-name)?\s*:|<link\b[^>]*\bstylesheet\b/i
+  const matches = ({ span }: HtmlSourceToken) => pattern.test(source.slice(span.start, span.end))
+  const scripts: HtmlSourceToken[] = [], data: HtmlSourceToken[] = []
+  let start = 0
+  for (const [index, token] of tokens.entries()) {
+    if (token.rawKind !== 'script') continue
+    if (pattern.test(source.slice(start, token.span.start))) return true
+    start = token.span.end
+    const type = tokens[index - 1]?.attributes?.find(attr => attr.name === 'type')?.decodedValue
+    const group = type && /json/i.test(type) ? data : scripts
+    group.push(token)
+  }
+  return pattern.test(source.slice(start)) || scripts.some(matches) || data.some(matches)
+}
+
 /** Only a marked script is owned here. Don't reserialize the author's document. */
 export function setAnimationControls(source: string, enabled: boolean): string {
   if (!enabled && !source.includes(marker)) return source

@@ -11,6 +11,47 @@ import { block, page } from '../helpers/glxProgramSession'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
+it('热改文字时原来的帧仍可读大图，换图和关闭后撤销旧图，试用与编辑各自隔离', async () => {
+  const image = Buffer.alloc(100_000, 7)
+  const html = '<img src="pic.png"><img src="pic.png"><p>甲</p>'
+  const h = await glxOfficeSession({ 'index.html': html, 'pic.png': image })
+  const read = (url: string) => glxPreviewResponse(new Request(url))
+  const preview = async (editing = true) => {
+    const url = await operateGlx(h.host, { webContents: { id: 74 } } as BrowserWindow, {
+      type: 'preview', pageId: 'start', editing, documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    })
+    if (typeof url !== 'string') throw Error('预览未返回地址')
+    const body = await read(url)!.text()
+    const sources = Array.from(body.matchAll(/<img[^>]*crossorigin="anonymous" src="([^"]+)"/g), m => m[1])
+    expect(sources).toHaveLength(2)
+    expect(sources[0]).toMatch(/^courseware-preview:/)
+    expect(sources[1]).toBe(sources[0])
+    expect(body).not.toContain(image.toString('base64'))
+    return { url, src: sources[0] }
+  }
+  const a = await preview()
+  expect((await read(a.src)!.arrayBuffer()).byteLength).toBe(image.length)
+  expect(read(a.src + '?x')).toBeUndefined()
+  expect((await preview(false)).src).not.toBe(a.src)
+  const changed = h.snapshot()
+  changed.files['index.html'] = html.replace('甲', '乙')
+  await h.session.commit(changed, h.session.revision)
+  expect(read(a.url)).toBeUndefined()
+  expect(read(a.src)?.headers.get('Content-Type')).toBe('image/png')
+  expect((await preview()).src).toBe(a.src)
+  const replacement = h.snapshot()
+  replacement.files['pic.png'] = Buffer.alloc(image.length, 8)
+  await h.session.commit(replacement, h.session.revision)
+  const b = await preview()
+  expect(b.src).not.toBe(a.src)
+  expect(read(a.src)).toBeUndefined()
+  const saved = await h.save()
+  expect(saved.files['index.html']).toBe(changed.files['index.html'])
+  expect(read(b.src)?.status).toBe(200)
+  await h.host.operate({ type: 'close', documentId: h.documentId })
+  expect(read(b.src)).toBeUndefined()
+})
+
 it('原生存储按本机文件和放置隔离，内容更新仅轮换访问地址，观察窗口无权使用', async () => {
   const html = '<script>localStorage.getItem("draft")</script>'
   const h = await glxOfficeSession({'index.html':html})
@@ -77,8 +118,8 @@ it('keeps the page, a placed original and unplaced files distinct through deskto
   expect(await response(a)?.text()).toContain('背景页')
   const direct = await response(b)?.text()
   expect(direct).toContain('共享原件')
-  expect(direct).not.toContain('.jump=')
-  expect(await response(placed)?.text()).toContain('.jump=')
+  expect(direct).not.toMatch(/\.jump\s*=/)
+  expect(await response(placed)?.text()).toMatch(/\.jump\s*=/)
   expect(await response(c)?.text()).toContain('未放置')
   await expect(preview('missing.html')).rejects.toThrow('没有该预览原件')
   await expect(preview('C.html', 'shared')).rejects.toThrow('放置不一致')

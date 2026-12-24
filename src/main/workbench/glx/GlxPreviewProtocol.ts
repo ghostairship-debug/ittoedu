@@ -5,17 +5,39 @@ import { isAllowedHtmlPreviewFrameUrl, registerHtmlPreviewFrameEntry } from '../
 import { htmlPreviewFileUrl } from '../htmlPreview/htmlPreviewProtocol'
 
 // Keep network, navigation and form restrictions independent of native storage.
-const policy = [
+const policy = (images = '') => [
   "default-src 'none'", "script-src 'unsafe-inline' data: blob:", "style-src 'unsafe-inline' data:",
-  'img-src data: blob: glx-media://stream', 'media-src data: blob: glx-media://stream',
-  'font-src data: blob:', "frame-src 'self' blob:", 'connect-src data: blob:',
+  'img-src data: blob: glx-media://stream' + images, 'media-src data: blob: glx-media://stream',
+  'font-src data: blob:', "frame-src 'self' blob:", 'connect-src data: blob:' + images,
   "base-uri 'none'", "form-action 'none'",
 ].join('; ')
+
+// The preview already retains these inputs for revision checks. Serve the
+// same bytes by opaque URL instead of inlining a second, larger base64 copy.
+export class GlxPreviewImages {
+  private readonly urls = new Map<string, string>()
+  readonly files = new Map<string, { mime: string; bytes: Uint8Array }>()
+  constructor(public base?: string) {}
+
+  readonly resolve = (path: string, mime: string, bytes: Uint8Array) => {
+    if (bytes.length < 64 * 1024 || !/^image\/(?:jpeg|png|gif|webp|avif)$/.test(mime)) return
+    const previous = this.urls.get(path)
+    if (previous) return previous
+    this.base ??= htmlPreviewFileUrl(randomBytes(32).toString('hex'), 'images') + '/'
+    // Hot edits keep the running frame. A pixel source still in use keeps
+    // its URL across recompiles, while a replacement gets a new identity.
+    const url = this.base + mime.slice(6) + '-' + createHash('sha256').update(bytes).digest('hex')
+    this.urls.set(path, url)
+    this.files.set(url, { mime, bytes })
+    return url
+  }
+}
 
 export interface GlxPreviewInputs {
   settings: string
   files: Map<string, string | Uint8Array>
   media: Map<string, string>
+  images: GlxPreviewImages
 }
 interface Placement {
   webContentsId: number; pageId?: string; path: string; blockId?: string; editing?: boolean
@@ -88,40 +110,60 @@ export function registerGlxPreview(session: DocumentSession, placement: Placemen
   const unsubscribe = session.subscribeVersion(event => {
     if (event.type !== 'changed' || event.epoch !== epoch) return revoke()
     if (event.revision === (view.revalidate ?? revision)) return
+    if (imageBase && view.revalidate !== undefined) {
+      view.revalidate = event.revision
+      return
+    }
     if (view.revalidate !== undefined || !isAllowedHtmlPreviewFrameUrl(url, owner)) return revoke()
-    // Immediately stop serving the old address. Retain only the previous
-    // version for comparison until this frame recompiles or changes again.
+    // Stop serving the superseded HTML immediately. A hot-patched frame
+    // still needs its immutable images until recompile, replacement or close.
     view.revalidate = event.revision
     previews.delete(url)
     unregister()
   })
   const unregister = registerHtmlPreviewFrameEntry(url, owner)
+  const imageBase = inputs?.images.base
   function revoke() {
     views.delete(key)
     previews.delete(url)
+    if (imageBase) previews.delete(imageBase)
     unregister()
     unsubscribe()
   }
   views.set(key, view)
   previews.set(url, view)
+  if (imageBase) previews.set(imageBase, view)
   return url
 }
 
 export function glxPreviewResponse(request: Request): Response | undefined {
-  const view = previews.get(request.url)
+  const view = previews.get(request.url) ?? previews.get(request.url.slice(0, request.url.lastIndexOf('/') + 1))
   if (!view) return
-  if (!isAllowedHtmlPreviewFrameUrl(request.url, view.owner)) {
+  if (view.revalidate === undefined && !isAllowedHtmlPreviewFrameUrl(view.url, view.owner)) {
     view.revoke()
     return
   }
-  return glxPreviewHtmlResponse(view.html, request.method, view.url)
+  if (request.url !== view.url) {
+    const image = view.inputs?.images.files.get(request.url)
+    if (!image) return
+    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 })
+    const { bytes, mime } = image
+    const body = bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : Uint8Array.from(bytes)
+    return new Response(request.method === 'HEAD' ? null : body, { headers: {
+      'Content-Type': mime, 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox",
+    } })
+  }
+  return glxPreviewHtmlResponse(view.html, request.method, view.url, view.inputs?.images.base)
 }
 
 /** Private observation frames have no author lease or access to saved records. */
-export function glxPreviewHtmlResponse(html: string, method: string, url?: string) {
+export function glxPreviewHtmlResponse(html: string, method: string, url?: string, imageBase?: string) {
   if (method !== 'GET' && method !== 'HEAD') return new Response(null, { status: 405 })
   return new Response(method === 'HEAD' ? null : html, { headers: {
-    'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy + '; sandbox ' + glxPreviewSandbox(url),
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': policy(imageBase && ' ' + imageBase) + '; sandbox ' + glxPreviewSandbox(url),
     'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
   } })
 }

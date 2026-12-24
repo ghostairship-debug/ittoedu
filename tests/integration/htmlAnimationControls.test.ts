@@ -1,7 +1,22 @@
 // @vitest-environment node
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
-import { hasAnimationControls, setAnimationControls } from '../../src/renderer/documentFiles/html/htmlAnimationControls'
+import { hasAnimationControls, hasAnimationStyles, setAnimationControls } from '../../src/renderer/documentFiles/html/htmlAnimationControls'
+import { scanHtmlSource } from '../../src/shared/html/htmlSourceScanner'
+
+it('detects linked, inline and generated animation styles regardless of script order', () => {
+  const data = '<script type="application/json">{"assets":["photo.jpg"]}</script>'
+  const available = (source: string) => hasAnimationStyles(source, scanHtmlSource(source).tokens)
+  expect(available(data + '<p>Still</p>')).toBe(false)
+  for (const animated of [
+    '<link rel="stylesheet" href="opening.css">',
+    '<style>@-webkit-keyframes opening{to{opacity:1}}</style>',
+    '<p style="animation-name:opening">Fade</p>',
+    '<body onload="this.style.cssText=\'animation:opening 2s\'">',
+    '<script type="module">document.body.style.cssText="animation:opening 2s"</script>',
+    '<script type="application/json">{"css":".entry{animation:opening 2s}"}</script>',
+  ]) expect(available(data + animated + '<script>boot()</script>')).toBe(true)
+})
 
 it('adds only one local script and removes only the owned source span', () => {
   const source = '<html>\r\n<body><p data-cw-animation-controls="css-v1">Keep</p>' +
