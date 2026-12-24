@@ -10,9 +10,9 @@ import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookRe
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { structuralWorkbookEdits } from '../../shared/workbench/workbookStructure'
-import type { ProjectData, ProjectSessionPort } from './guolingProject'
+import { bindingsSchema, type ProjectData, type ProjectSessionPort } from './guolingProject'
 import { textTarget, trackWorkbookReferences } from './guolingLinkageTargets'
-import { sourceIndex } from './projectPaths'
+import { pathKey, sourceIndex } from './projectPaths'
 import { cacheIssues, locateScheduleRecord, planTableFields, scheduleValue, type ScheduleKey } from './tableDrivenUpdate'
 
 /** Both runners operate on supplied bytes only. The host can inject its
@@ -78,28 +78,132 @@ function checkedTablePlan(project: ProjectData, targets: TableTargets) {
 
 export type ScheduleBinding = { id: string; to: Link['to']; valueColumn: string }
 
+type ScheduleGroup = NonNullable<ProjectData['bindings']['scheduleGroups']>[number]
+type ScheduleMember = ScheduleGroup['members'][number]
+type JointMember = { sourceId: string; badge?: string }
+
+function groupFor(groups: ScheduleGroup[], path: string) {
+  return groups.find(group => pathKey(group.path) === pathKey(path))
+}
+
+// Earlier joint deliveries encoded their roster in the link ID. Recover it on
+// the detached draft only when no saved group owns this workbook. IDs stay opaque.
+function scheduleGroups(bindings: ProjectData['bindings']) {
+  const groups = bindings.scheduleGroups ?? []
+  for (const { id, from } of bindings.links) {
+    if (!from.keyColumn || !id.startsWith('schedule:') || groupFor(groups, from.path)) continue
+    const scope = id.slice('schedule:'.length, id.lastIndexOf(':'))
+    const { path, sheet, keyColumn, keyValue } = from
+    try {
+      groups.push(bindingsSchema.shape.scheduleGroups.unwrap().element.parse({
+        ...JSON.parse(decodeURIComponent(scope)), path, sheet, keyColumn, keyValue,
+      }))
+    } catch { /* Unrelated binding ID. */ }
+  }
+  if (groups.length) bindings.scheduleGroups = groups
+  return groups
+}
+
+function sameScheduleKey(from: Partial<ScheduleKey>, key: ScheduleKey) {
+  return from.sheet === key.sheet && from.keyColumn === key.keyColumn && from.keyValue === key.keyValue
+}
+
+function existingPath(project: ProjectData, path: string) {
+  return Object.hasOwn(project.files, path) ? path : Object.keys(project.files).find(name => pathKey(name) === pathKey(path))
+}
+
+function memberPath(project: ProjectData, member: ScheduleMember) {
+  return 'pageId' in member ? project.deck.pages.find(page => page.id === member.pageId)?.path
+    : existingPath(project, member.path) ?? member.path
+}
+
+/** An older returned bindings.json can omit the roster or some of its members.
+ * Preserve them on the detached draft even if accepting the workbook is deferred. */
+export function retainScheduleMembers(previous: ProjectData, next: ProjectData) {
+  for (const prior of previous.bindings.scheduleGroups ?? []) {
+    const path = existingPath(next, prior.path)
+    if (!path) continue
+    const groups = next.bindings.scheduleGroups ??= []
+    const group = groupFor(groups, path)
+    if (!group) {
+      groups.push({ ...structuredClone(prior), path })
+      continue
+    }
+    if (group.sourceId !== prior.sourceId || !sameScheduleKey(group, prior))
+      throw new LinkageConflictError('回件与工程已采用的排期来源或业务键不一致：' + prior.path)
+    const members = structuredClone(prior.members)
+    for (const incoming of group.members) {
+      const member = members.find(item => item.field === incoming.field && ('pageId' in incoming
+        ? 'pageId' in item && item.pageId === incoming.pageId
+        : 'path' in item && pathKey(item.path) === pathKey(incoming.path)))
+      if (!member) members.push(incoming)
+      else if (member.column !== incoming.column || member.badge !== incoming.badge)
+        throw new LinkageConflictError('回件更改了联合交付成员的取值列或定位：' + incoming.field)
+    }
+    group.members = members
+  }
+}
+
+function joinSchedule(project: ProjectData, path: string, key: ScheduleKey, targets: ScheduleBinding[],
+  joint?: JointMember) {
+  const groups = scheduleGroups(project.bindings)
+  const adopted = groups.find(group => group.sourceId === joint?.sourceId)
+  if (adopted && pathKey(adopted.path) !== pathKey(path))
+    throw new LinkageConflictError('请复用工程已有排期原件：' + adopted.path)
+  const group = groupFor(groups, path)
+  const related = project.bindings.links.filter(({ from }) => from.path === path && from.keyColumn)
+  if (group && (!sameScheduleKey(group, key) || joint && group.sourceId !== joint.sourceId) ||
+      related.some(({ from }) => !sameScheduleKey(from, key)))
+    throw new LinkageConflictError('与工程已采用的排期来源或业务键不一致。')
+  if (!joint) return
+
+  // An embedded original can own a binding without having a deck page ID.
+  const members = group?.members ?? []
+  const register = (to: Link['to'], column: string, assembling = false) => {
+    const prior = members.find(item => item.field === to.field && memberPath(project, item) === to.path)
+    if (prior) {
+      if (assembling) Object.assign(prior, { column, badge: joint.badge })
+      return
+    }
+    const page = project.deck.pages.find(item => item.path === to.path)
+    members.push({ ...(page ? { pageId: page.id } : { path: to.path }), field: to.field, column,
+      badge: assembling ? joint.badge : undefined })
+  }
+  for (const { from, to } of related) if (from.valueColumn) register(to, from.valueColumn)
+  for (const { to, valueColumn } of targets) register(to, valueColumn, true)
+  if (!group) (project.bindings.scheduleGroups ??= []).push({ sourceId: joint.sourceId, path, ...key, members })
+}
+
 /** First delivery verifies the actual values already placed by the author. Never adopt a hand edit as baseline. */
 export function bindSchedule(project: ProjectData, path: string, book: EmbeddedWorkbookResult, key: ScheduleKey,
-  targets: ScheduleBinding[]) {
-  if (!targets.length || !/\.xlsx$/i.test(path) || Object.hasOwn(project.files, path))
+  targets: ScheduleBinding[], options?: { reuseOriginal: true; joint?: JointMember }) {
+  const adopted = project.files[path]
+  if (!targets.length || !/\.xlsx$/i.test(path) || adopted !== undefined && !options?.reuseOriginal)
     throw new LinkageConflictError('请指定首次装配的工作簿及目标字段，已有原件请换表。')
+  // A second original can join the same edition. Only the replacement transaction may change it.
+  if (adopted !== undefined && (!(adopted instanceof Uint8Array) ||
+      resourceContentSha256(adopted) !== book.snapshot.binding.fileVersion))
+    throw new LinkageConflictError('工程排期与候选所用版本不同，请重新核对。')
+  if (options?.reuseOriginal) joinSchedule(project, path, key, targets, options.joint)
   const record = locateScheduleRecord(book, key)
   const fields = targets.map(({ id, to, valueColumn }) => {
     const result = scheduleValue(record, valueColumn)
     if (result?.cell) project.bindings.links.push({ id, to,
       from: { path, sheet: key.sheet, keyColumn: key.keyColumn, keyValue: key.keyValue, field: result.cell, valueColumn } })
-    return { ...to, expected: result?.cell ? result.value : undefined, issues: record.issues }
+    return { ...to, badge: options?.joint?.badge, expected: result?.cell ? result.value : undefined, issues: record.issues }
   })
   const { notices } = checkedTablePlan(project, fields)
-  project.files[path] = book.snapshot.bytes
+  project.files[path] ??= book.snapshot.bytes
   return notices
 }
 
 /** Known structure operations have already moved the sheet and any coordinate-only consumers.
  * Resolve keyed sources independently on both originals before staging text on this detached draft. */
-function relocateSchedule(project: ProjectData, base: ProjectData, path: string,
+function relocateSchedule(project: ProjectData, base: ProjectData, path: string, group: ScheduleGroup | undefined,
   before: EmbeddedWorkbookResult, after: EmbeddedWorkbookResult, refs: Map<string, OfficeCellReference>) {
   const previous = new Map(base.bindings.links.map(link => [link.id, link.from]))
+  const members = (group?.members ?? []).map(member => ({ ...member, path: memberPath(project, member),
+    label: 'pageId' in member ? member.pageId : member.path }))
   const targets = project.bindings.links.flatMap<TableTargets[number]>(({ id, from, to }) => {
     if (from.path !== path) return []
     if (!from.keyColumn || !from.keyValue || !from.valueColumn) {
@@ -122,9 +226,17 @@ function relocateSchedule(project: ProjectData, base: ProjectData, path: string,
       from.field = expected.cell
       if (from.lastValue !== undefined) from.lastValue = expected.value
     }
-    return [{ ...to, baseline: baseline?.value, expected: linked && expected?.cell ? expected.value : undefined,
+    const member = members.find(item => item.path === to.path && item.field === to.field)
+    return [{ ...to, badge: member?.badge, baseline: baseline?.value, expected: linked && expected?.cell ? expected.value : undefined,
       issues: [...prior.issues, ...next.issues] }]
   })
+  for (const member of members) {
+    if (project.bindings.links.some(({ from, to }) => from.path === path && group && sameScheduleKey(from, group) &&
+        from.valueColumn === member.column &&
+        to.path === member.path && to.field === member.field)) continue
+    targets.push({ path: member.path ?? member.label, field: member.field,
+      issues: [{ code: 'missing-binding', column: member.column, message: '联合交付成员联动缺失或已解绑，保留当前稿。' }] })
+  }
   return checkedTablePlan(project, targets)
 }
 
@@ -177,7 +289,7 @@ async function bindText(model: LinkageProjectSnapshot, project: ProjectData, bin
     const { path, key, ref, prefix = '', suffix = '' } = binding
     const source = project.files[path]
     if (typeof source !== 'string') throw new Error('缺少看板源文 ' + path)
-    const target = textTarget(path, key, source)
+    const target = textTarget(path, key, source, undefined, project.files)
     targets.set(binding, target)
     const { assetId, sheet, cell } = ref
     const text = readLinkedCell(before.snapshot.inspection.sheets, ref)
@@ -230,10 +342,16 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   const { snapshot } = result
   const edits = [...(content && structuralWorkbookEdits(content)) ?? [], ...result.rowMoves ?? []]
   const moves = { format: 'xlsx' as const, edits }
+  const group = groupFor(scheduleGroups(project.bindings), path)
   const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)
-  const keyed = project.bindings.links.some(link => link.from.path === path && link.from.keyColumn)
+  const keyed = group || project.bindings.links.some(link => link.from.path === path && link.from.keyColumn)
   const before = keyed ? await adapters.workbook(request) : undefined
   if (edits.length) {
+    if (group) {
+      const next = shiftEmbeddedWorkbookRef({ sheet: group.sheet, range: '' }, moves)
+      if (!next) throw new LinkageConflictError('操作会删除在用的排期工作表 ' + group.sheet)
+      group.sheet = next.sheet
+    }
     project.canvas = { ...base.canvas, blocks: base.canvas.blocks.map(block => {
       const view = block.officeView
       if (block.path !== path || view?.format !== 'xlsx') return block
@@ -246,7 +364,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
     if (entry) entry.edits.push(...edits)
     else history.push({ path, edits })
   }
-  const plan = before && relocateSchedule(project, base, path, before, result, refs)
+  const plan = before && relocateSchedule(project, base, path, group, before, result, refs)
   let notices: string[]
   try {
     notices = await projectConsumers(project, path, request, refs, moves, result, adapters, before)

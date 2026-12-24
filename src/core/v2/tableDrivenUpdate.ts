@@ -1,10 +1,9 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
-import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { embeddedWorkbookCell, type EmbeddedWorkbookResult, type ScheduleKey } from '../../shared/workbench/embeddedWorkbook'
 import { visiblePoint } from '../../shared/workbench/officeCellValue'
 import { cellName, position, rangeContains } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
-import { textTarget } from './guolingLinkageTargets'
+import { controlledTextOverwritten, textTarget } from './guolingLinkageTargets'
 
 export type { ScheduleKey }
 type Value = string | number
@@ -221,7 +220,7 @@ export function reconcileFieldUpdate({ baseline, current, expected, freeform }: 
   return current === baseline ? 'update' : 'conflict'
 }
 
-type Target = Comparison & { path: string; field: string; issues?: Issue[]; prefix?: string; suffix?: string }
+type Target = Comparison & { path: string; field: string; issues?: Issue[]; prefix?: string; suffix?: string; badge?: string }
 type Difference = Target & { status: ReturnType<typeof reconcileFieldUpdate> }
 type Review = { path: string; field: string; current: Value; status: 'needs-review' }
 export type HtmlTablePlan = {
@@ -258,14 +257,14 @@ export function planTableFields(files: Record<string, string | Uint8Array>, targ
     let span: ReturnType<typeof textTarget> | undefined
     if (typeof source === 'string') {
       if (/\.html?$/i.test(path)) pages.add(path)
-      try { span = textTarget(path, field, source) } catch { /* missing or ambiguous field */ }
+      try { span = textTarget(path, field, source, input.badge, files) } catch { /* missing, hidden or ambiguous field */ }
     }
     const current = span?.current
     // The live value cannot change the adopted type. Only DOM text and explicit captions stringify.
     const format = (value?: Value) => value === undefined || span?.kind === 'record' && !prefix && !suffix
       ? value : prefix + value + suffix
     const baseline = format(input.baseline), expected = format(input.expected)
-    if (span?.kind === 'text' && pages.has(path) && typeof source === 'string' && overwrittenText(source, span.start)) {
+    if (span?.kind === 'text' && pages.has(path) && controlledTextOverwritten(files, path, field, span.start)) {
       conflicts.push({ ...input, baseline, current, expected, status: 'conflict', issues: [...input.issues ?? [],
         { code: 'script-overwrite', column: field, message: '页面脚本会覆写此处文本，请重新定位实际数据来源。' }] })
       continue
