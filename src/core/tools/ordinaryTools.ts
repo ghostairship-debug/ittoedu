@@ -26,7 +26,7 @@ export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true �
 const definitions = [
   { name: 'file.list', description: '列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿含未存修改。detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。project 用相对路径或 section 查结构。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: '读当前稿含未存修改。detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。project 用相对路径或 section 查结构。full、refresh 仅用于 source=project 按 path 读工程文件。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },

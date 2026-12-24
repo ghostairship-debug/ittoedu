@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import type { ToolResult, ToolTarget } from '../../../shared/workbench/tools'
 import path from 'node:path'
 import { z } from 'zod'
-import { isAgentFileMutation, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { agentFileSchemas, isAgentFileMutation, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { officeCardMutationSchema } from '../../../core/tools/OfficeContentTools'
 import { isOrdinaryTool, ordinaryToolCapability } from '../../../core/tools/ordinaryTools'
@@ -24,7 +24,7 @@ import type { InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import type { DocumentKind } from '../../../shared/workbench/document'
 import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
-type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
+type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills' | 'initialToolProfile'>
 type ContextDocumentKind = DocumentKind | 'glx-v2'
 /** Only explicit task metadata and referenced files select a domain. Open tabs and prose do not. */
 export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): TaskCapabilityProfile {
@@ -51,8 +51,9 @@ function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'co
 export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): InitialToolProfile {
   const profile = executionContextCapabilityProfile(input, documentKinds)
   if (profile === 'office') return profile
-  // A planning stage or explicit general task stays general even with a focused domain source.
-  if (coursewarePlanningStage(input) || input.capabilityProfile === 'general') return 'general'
+  if (coursewarePlanningStage(input)) return 'general'
+  if (profile === 'general' && input.initialToolProfile === 'workflow-html') return input.initialToolProfile
+  if (input.capabilityProfile === 'general') return 'general'
   if (input.contentOutput) {
     const focus = targetContextToolProfile(input.contentOutput.target)
     return focus === 'general' ? profile : focus
@@ -89,7 +90,7 @@ export async function createRunToolContext(
   runId: string, permission: ExecutionPermissionMode, input: ExecutionStart,
   profile: InitialToolProfile, inheritedWorkflow: boolean, signal: AbortSignal,
 ) {
-  const [{ toolRegistration, toolEffectNames, familyOfTool, initialHostToolVisible, isFocusedToolProfile },
+  const [{ toolRegistration, toolEffectNames, familyOfTool, initialHostToolVisible, isFocusedToolProfile, describeInput },
     { loadToolsDefinition, loadToolsSchema, requestedTools }, { workbenchServiceSchemas }, { workflowTool },
     { agentFileTools }, { programmaticTools }, { taskNoteTool }] = await Promise.all([
     import('../../../core/tools/ToolCatalog.js'), import('../../../core/tools/ToolRegistration.js'),
@@ -99,6 +100,7 @@ export async function createRunToolContext(
   ])
   signal.throwIfAborted()
   const frozen = gateway.isFrozenReviewRun(runId)
+  const workflowHtml = profile === 'workflow-html'
   const writable = permission !== 'read-only'
   const card = input.fileContext?.officeCard
   const format = card && path.extname(card.path).slice(1).toLowerCase()
@@ -113,15 +115,18 @@ export async function createRunToolContext(
     if (files && input.workspaceRoot) for (const tool of agentFileTools)
       if (allowed(tool.name) && (writable || !isAgentFileMutation(tool.name))) host.set(tool.name, tool)
     for (const name of host.keys()) if (initialHostToolVisible(name, profile)) visible.add(name)
-    if (input.orchestration || input.workflow || inheritedWorkflow) visible.add(workflowTool.name)
+    if (!workflowHtml && (input.orchestration || input.workflow || inheritedWorkflow)) visible.add(workflowTool.name)
     if (card) await gateway.loadToolFamilies(runId, [], writable
       ? ['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate'] : ['office.inspect'], signal)
   }
 
+  let fileReadExpanded = false
   async function definitions() {
     const current = new Map<string, ModelToolDefinition>()
     for (const { name, description, schema } of await gateway.describeRun(runId)) {
       if (frozen ? !frozenReviewToolNames.has(name) : !allowed(name)) continue
+      // The gateway can supply a message-only delegate even without native delegation.
+      if (workflowHtml && name === 'delegate.agent' && !visible.has(name)) continue
       const inputSchema = officeCardMutationSchema(name, format, card?.selection) ?? schema as ModelToolDefinition['inputSchema']
       const config = { inheritedModel: input.selection.model, maxConcurrentNative: input.nativeConcurrencyLimit ?? null }
       current.set(name, { name, inputSchema, description: name === 'delegate.agent'
@@ -132,6 +137,10 @@ export async function createRunToolContext(
       const tool = host.get(name)
       if (tool) current.set(name, tool)
     }
+    if (workflowHtml && !fileReadExpanded && current.has('file.read')) current.set('file.read', {
+      name: 'file.read', description: '按工作区相对路径读取当前稿。offset、limit 按 UTF-16 计，续读用 cursor=nextCursor。',
+      inputSchema: describeInput(agentFileSchemas['file.read']) as ModelToolDefinition['inputSchema'],
+    })
     return [...current.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
   const tools = await definitions()
@@ -143,7 +152,7 @@ export async function createRunToolContext(
   }
   async function refresh(active: RunningTask) {
     assertActive(active)
-    if (active.record.workflow) visible.add(workflowTool.name)
+    if (!workflowHtml && active.record.workflow) visible.add(workflowTool.name)
     const next = await definitions()
     assertActive(active)
     tools.splice(0, tools.length, ...next)
@@ -179,7 +188,8 @@ export async function createRunToolContext(
     }
     const available = await gateway.loadToolFamilies(runId, families, names, active.controller.signal)
     assertActive(active)
-    for (const name of host.keys()) {
+    if (workflowHtml) fileReadExpanded = true
+    for (const name of workflowHtml ? [...host.keys(), 'delegate.agent'] : host.keys()) {
       const family = familyOfTool(name)
       if (names.includes(name) || family && families.includes(family)) visible.add(name)
     }
@@ -201,6 +211,7 @@ export async function createRunToolContext(
 
   async function guidance({ delegated, coursewareMethod, delivery }: { delegated: boolean; coursewareMethod: boolean; delivery: string }) {
     const messages: ModelChatMessage[] = []
+    if (workflowHtml) return messages
     const add = (content: string) => messages.push({ role: 'system', content })
     if (input.workflow && input.orchestration === 'workflow')
       add('画布工作图已绑定。依据节点保存回执交付已写入的文件，不重复生成或另存。明确标注仅作候选的文件留在内部。其余成果依照原任务授权核对并交付，指出尚未保存或无法验证的项目。不要重新启动同一张图。')
