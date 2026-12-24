@@ -1385,7 +1385,7 @@ const checkPage = { name: 'view.check' as const, input: { path: 'index.html', de
   steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
 
 function previewPage(documents: DocumentHostService,
-  mode: 'ok' | 'warning' | 'error' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
+  mode: 'ok' | 'warning' | 'error' | 'initial-error' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
   root?: string, onClick?: (documentId: string) => Promise<string>) {
   let viewport = { width: 390, height: 844 }
   documents.tools.configureHostServices({ ...(root && { deliveries: new DocumentDeliveryService({
@@ -1402,12 +1402,13 @@ function previewPage(documents: DocumentHostService,
       if (typeof mode === 'function' && !clicked)
         viewport = (action.input as { viewport?: typeof viewport }).viewport ?? viewport
       const broken = typeof mode === 'function' ? mode(revision, viewport.width) : mode === 'broken-image'
+      const level = mode === 'initial-error' && revision === 0 ? 'error' : mode
       const text = !clicked ? '计数' : onClick ? await onClick(documentId) : mode === 'unverified' ? '计数' : '1'
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
         viewport,
         ...(broken && { observationIssues: [{ kind: 'image-load-failed' as const, target: 'cover' }] }),
-        errors: mode === 'error' || mode === 'warning'
-          ? [{ level: mode, message: mode === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
+        errors: level === 'error' || level === 'warning'
+          ? [{ level, message: level === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
         ...(clicked && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
     },
@@ -1735,6 +1736,22 @@ it.each(['html.create', 'file.write'] as const)('hands over a text fragment matc
   expect(await service.events.findEvent(run.input.conversationId, run.runId + ':terminal'))
     .toMatchObject({ type: 'run.end', data: { status: 'partial', remainingGoal: run.remainingGoal } })
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
+it('repairs a load failure before dispatching the original steps once', async () => {
+  const bad = '<script>counter()</script>'
+  const content = submitPage.input.content.replace('</body>', bad + '</body>')
+  const { send, documents, workspace, requests } = await fixture([
+    { ...submitPage, input: { ...submitPage.input, content } },
+    { name: 'file.patch', input: { path: 'index.html', oldText: bad, newText: '' } }])
+  const clicked = vi.fn(async () => (await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).includes(bad) ? '计数' : '1')
+  previewPage(documents, 'initial-error', workspace.rootPath, clicked)
+  const run = await send('创建能点击加一的计数网页。')
+  expect(requests).toHaveLength(2)
+  expect(JSON.stringify(requests[1].messages)).toContain('counter is undefined')
+  expect(clicked).toHaveBeenCalledTimes(1)
+  expect(run.tools.filter(t => t.call.name === 'view.check')).toMatchObject([
+    { result: { data: { check: { status: 'passed' } } } }])
 })
 
 it('returns a runtime error during the load check to the author', async () => {

@@ -283,6 +283,9 @@ export async function createAndReviewPage<T extends ReviewTool>(
     },
     check: steps ? async () => {
       if (effective && effective.status !== 'verified') return false
+      // Keep the steps for the repaired page. An unverified click on the broken
+      // page would make replay unsafe and prevent the load error from being fixed.
+      if (frames.some(frame => frame.observationFailure)) return false
       let input
       try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: saved!.purpose ?? 'required',
         ...(saved!.viewport && { viewport: saved!.viewport }), detail: 'state' }) }
