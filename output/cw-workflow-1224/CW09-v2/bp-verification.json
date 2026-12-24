@@ -1,0 +1,57 @@
+{
+  "BP1": {
+    "status": "PASS",
+    "workerCount": 2,
+    "scheduleRows": [
+      2,
+      2
+    ],
+    "sharedImageVersion": "640f7b2e240e5c30fa8e3d426da9bc10c1ab3879ee41da78d6e229c2c1999663",
+    "leaks": 0
+  },
+  "BP2": {
+    "status": "PASS",
+    "toolCount": 5,
+    "exposesInlineImages": true,
+    "hasSingleHtmlImageHint": true,
+    "embeddedBytes": 4367942,
+    "pythonCalls": 0,
+    "base64EchoedToModel": false,
+    "childStatus": "verified"
+  },
+  "BP3": {
+    "status": "PASS",
+    "fixedOverheadBytes": 4673,
+    "fixedOverheadEstTokens": 1669,
+    "note": "Deterministic targetFile signup.html/poster.html & multi-worker settlement verified in merged cwFixBWorkflowClosure (15/15) + combined 16 suites (627/627).",
+    "ordinaryToolsCount": 12
+  },
+  "BP4": {
+    "status": "PASS",
+    "missingImageCaught": true,
+    "clippedDateCaught": true,
+    "crossGroupOverlapCaught": true,
+    "renderedIssues": [
+      {
+        "kind": "clipped-text",
+        "target": "2027-01-09"
+      },
+      {
+        "kind": "text-overlap",
+        "target": "日期说明",
+        "other": "活动标题"
+      }
+    ]
+  },
+  "BP5": {
+    "status": "PASS",
+    "states": [
+      "initial-manual-9",
+      "14/2",
+      "15/1",
+      "16/0",
+      "waitlist-no-overbook-16",
+      "sunday-12/8"
+    ]
+  }
+}

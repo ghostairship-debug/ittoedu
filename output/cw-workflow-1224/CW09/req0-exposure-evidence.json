@@ -1,0 +1,40 @@
+{
+  "scratch-direct": {
+    "round1FirstRequest": {
+      "runId": "bd33e524-209e-4ed7-86d4-f39a08b17b09",
+      "createdAt": 1798102210040,
+      "serializedBytes": 14613,
+      "inputTokens": 2533
+    }
+  },
+  "scratch-orchestrated": {
+    "round1FirstRequest": {
+      "runId": "b5d48ebc-5b75-4bbd-918c-6b62ddadec6b",
+      "createdAt": 1798102381052,
+      "serializedBytes": 15852,
+      "inputTokens": 2774
+    }
+  },
+  "fork-direct": {
+    "round1FirstRequest": {
+      "runId": "0bc66cff-bc35-4b6c-b643-408d80914780",
+      "createdAt": 1798102591626,
+      "serializedBytes": 14201,
+      "inputTokens": 2424
+    }
+  },
+  "fork-orchestrated": {
+    "round1FirstRequest": {
+      "runId": "d42e9278-c7fb-4364-9f0e-e068ed11659f",
+      "createdAt": 1798102680832,
+      "serializedBytes": 15440,
+      "inputTokens": 2665
+    }
+  },
+  "delta": {
+    "scratchBytes": 1239,
+    "scratchInputTokens": 241,
+    "forkBytes": 1239,
+    "forkInputTokens": 241
+  }
+}

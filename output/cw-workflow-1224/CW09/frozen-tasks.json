@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 2,
+  "frozenAt": "2026-12-24",
+  "status": "frozen-offline-prep",
+  "note": "未见题集（与艺术节完全隔离）。同一主任务（社区读书会）同时从零首作与带未存手改当前稿分叉分别记账；科学实验开放日作为独立保留新题，仅在主对照获得经核实净收益后用于外部基线对比。在线执行前须获用户当次授权与预算确认。",
+  "tasks": [
+    {
+      "id": "CW09-T1-SCRATCH",
+      "taskGroup": "reading-club",
+      "title": "社区读书会双件（起点 A：从零首作）",
+      "startKind": "from-scratch",
+      "totalGoals": 2,
+      "successDefinition": "报名页与竖版内联 SVG 海报两件均完成真实保存与离线实开；事实与 reading-club-schedule.v1.xlsx 一致且零私有字段泄露；完成 2 次局部改版（重排+已报 14->13 仅刷新报名页且海报零写入零生图；改日期 2027-01-09->2027-01-16 撤销/重做/保存/冷开双件同步）；支持断模接手且无失败/硬否决。",
+      "deliverables": [
+        { "role": "signup-page", "kind": "html", "consumes": ["公开场次日期", "余位", "候补规则", "共享主图"] },
+        { "role": "vertical-poster", "kind": "inline-svg-html", "consumes": ["公开场次日期", "公开场次名", "共享主图"] }
+      ],
+      "excludedPrivateFields": ["领读人电话", "内部经费备注", "非公开名单"],
+      "authorizedInputs": {
+        "workbook": "reading-club-schedule.v1.xlsx",
+        "illustration": "reading-club-hero.png"
+      },
+      "revisions": [
+        { "step": 1, "action": "重排表格并把周六场已报人数由 14 改为 13（余位 2 -> 3），仅刷新报名页，海报零写入零生图" },
+        { "step": 2, "action": "活动日期由 2027-01-09 改为 2027-01-16，撤销、重做、授权保存并冷开，两件同步并各自实开独立导出件" }
+      ],
+      "budgetCap": {
+        "maxModelCalls": 24,
+        "maxUncachedInputTokens": 120000,
+        "maxOutputTokens": 24000,
+        "maxImageGenerations": 2,
+        "maxWallClockMinutes": 15,
+        "maxEstimatedCostUsd": 2.0
+      },
+      "unacceptableRegressions": {
+        "handEditLoss": 0,
+        "wrongVersionEvidence": 0,
+        "privateFieldLeak": 0,
+        "coreGoalDrop": 0,
+        "maxLatencyRegressionRatio": 1.35,
+        "maxCostRegressionRatio": 1.35
+      }
+    },
+    {
+      "id": "CW09-T1-FORK",
+      "taskGroup": "reading-club",
+      "title": "社区读书会双件（起点 B：同一当前稿含未存手改分叉续改）",
+      "startKind": "fork-from-current-draft-with-unsaved-edits",
+      "totalGoals": 2,
+      "successDefinition": "从与首作同题的同一份未存手改快照分叉（保留自定义副标题与徽章微调），完成 2 次续改（满额规则修订期间源表升版不覆盖新版且海报沿用；同字段手改冲突与断模接手保留差异与未交付项），零手改丢失、零错版证据、零私有泄露。",
+      "initialDraftState": {
+        "dirty": true,
+        "unsavedHandEdits": ["报名页自定义副标题", "海报徽章位置微调", "工作簿已存在新版源表但尚未同步"],
+        "note": "直接组与实验组从完全相同的未存快照分叉；若外部基线无法直接读取未存稿，提供等价快照并单列人工装配时间。"
+      },
+      "deliverables": [
+        { "role": "signup-page", "kind": "html", "consumes": ["公开场次日期", "余位", "候补规则", "共享主图"] },
+        { "role": "vertical-poster", "kind": "inline-svg-html", "consumes": ["公开场次日期", "公开场次名", "共享主图"] }
+      ],
+      "excludedPrivateFields": ["领读人电话", "内部经费备注", "非公开名单"],
+      "authorizedInputs": {
+        "workbook": "reading-club-schedule.v2.xlsx",
+        "illustration": "reading-club-hero.png"
+      },
+      "revisions": [
+        { "step": 1, "action": "续改报名页候补规则期间源表升至 v3，迟到旧结果不覆盖新版、不受影响海报沿用" },
+        { "step": 2, "action": "同字段手改冲突与断开模型后接手，保留差异与未交付项，不虚构独立成功" }
+      ],
+      "budgetCap": {
+        "maxModelCalls": 24,
+        "maxUncachedInputTokens": 120000,
+        "maxOutputTokens": 24000,
+        "maxImageGenerations": 0,
+        "maxWallClockMinutes": 15,
+        "maxEstimatedCostUsd": 2.0
+      },
+      "unacceptableRegressions": {
+        "handEditLoss": 0,
+        "wrongVersionEvidence": 0,
+        "privateFieldLeak": 0,
+        "coreGoalDrop": 0,
+        "maxLatencyRegressionRatio": 1.35,
+        "maxCostRegressionRatio": 1.35
+      }
+    }
+  ],
+  "reservedExternalBaselineTask": {
+    "id": "CW09-EXT-SCIENCE",
+    "taskGroup": "science-open-day",
+    "title": "科学实验开放日双件（保留新题，仅在主对照获净收益后用于外部基线）",
+    "status": "deferred-until-direct-vs-orchestrated-signal",
+    "trigger": "仅在实验组相对直接组出现经核实的正收益后，才启用该保留新题对比裸 API 与可用正常工具的独立强 Agent（ACP 仅在专项研究时增设）。"
+  },
+  "arms": [
+    {
+      "id": "direct",
+      "label": "直接组（关闭事前发现与图组合）",
+      "workflowDiscoveryEnabled": false,
+      "sameModelInputToolsPermissionsGrants": true
+    },
+    {
+      "id": "orchestrated",
+      "label": "实验组（自然语言自行触发 CW06/CW07/CW08，未触发仍计入实验组）",
+      "workflowDiscoveryEnabled": true,
+      "sameModelInputToolsPermissionsGrants": true
+    }
+  ]
+}

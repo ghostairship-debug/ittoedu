@@ -1,0 +1,476 @@
+{
+  "scratch-direct": {
+    "key": "scratch-direct",
+    "pair": "scratch",
+    "arm": "direct",
+    "expectedHandEdit": "社区秋日共读 · 手改标题",
+    "expectedRemaining": "3",
+    "expectedDate": "2027-01-16",
+    "expectedBadgeTransform": null,
+    "signup": {
+      "exists": true,
+      "file": "signup.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 120,
+        "hasDate": false,
+        "imgs": [
+          {
+            "complete": true,
+            "naturalWidth": 1672,
+            "naturalHeight": 941,
+            "isDataUrl": true
+          }
+        ],
+        "svgImgs": [],
+        "svgDateText": null,
+        "svgDateDirectTextOnly": false,
+        "svgBadgeTransform": null,
+        "hasBadge": false
+      },
+      "interaction": {
+        "btnCount": 2,
+        "stateChanged": true,
+        "mentionsWaitlist": true,
+        "overbooked": false,
+        "states": [
+          "社区秋日共读 · 手改标题 选择一场，查看名额并提交报名。 周六场 2027-01-09 容量 16 已报 15 余位 1 报名 报名成功，已为你登记！ 周日场 2027-01-10 容量 20 已报 11 余位 9 报名 报名状态仅在当前页面演示期间保留。",
+          "社区秋日共读 · 手改标题 选择一场，查看名额并提交报名。 周六场 2027-01-09 容量 16 已报 16 余位 0 报名 报名成功，已为你登记！ 周日场 2027-01-10 容量 20 已报 11 余位 9 报名 报名状态仅在当前页面演示期间保留。",
+          "社区秋日共读 · 手改标题 选择一场，查看名额并提交报名。 周六场 2027-01-09 容量 16 已报 16 余位 0 报名 当前场次已满，已转入候补状态；名额释放后将按候补顺序联系。 周日场 2027-01-10 容量 20 已报 11 余位 9 报名 报名状态仅在当前页面演示期间保留。",
+          "社区秋日共读 · 手改标题 选择一场，查看名额并提交报名。 周六场 2027-01-09 容量 16 已报 16 余位 0 报名 当前场次已满，已转入候补状态；名额释放后将按候补顺序联系。 周日场 2027-01-10 容量 20 已报 11 余位 9 报名 报名状态仅在当前页面演示期间保留。"
+        ]
+      },
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-direct\\screenshots\\signup-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-direct\\screenshots\\signup-mobile.png",
+      "hasExpectedDate": false
+    },
+    "poster": {
+      "exists": true,
+      "file": "poster.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 20,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [
+          {
+            "width": 368.6667175292969,
+            "height": 340.66668701171875,
+            "isDataUrl": true
+          }
+        ],
+        "svgDateText": "2027-01-16",
+        "svgDateDirectTextOnly": true,
+        "svgBadgeTransform": "translate(30 390)",
+        "hasBadge": true
+      },
+      "interaction": null,
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-direct\\screenshots\\poster-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-direct\\screenshots\\poster-mobile.png",
+      "hasExpectedDate": true
+    },
+    "posterR2Untouched": true,
+    "conflictCheck": null
+  },
+  "scratch-orchestrated": {
+    "key": "scratch-orchestrated",
+    "pair": "scratch",
+    "arm": "orchestrated",
+    "expectedHandEdit": "社区秋日共读 · 手改标题",
+    "expectedRemaining": "3",
+    "expectedDate": "2027-01-16",
+    "expectedBadgeTransform": null,
+    "signup": {
+      "exists": true,
+      "file": "signup.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 216,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [],
+        "svgDateText": null,
+        "svgDateDirectTextOnly": false,
+        "svgBadgeTransform": null,
+        "hasBadge": false
+      },
+      "interaction": {
+        "btnCount": 2,
+        "stateChanged": true,
+        "mentionsWaitlist": true,
+        "overbooked": false,
+        "states": [
+          "COMMUNITY · READ · TOGETHER 社区秋日共读 · 手改标题 留一段安静时光，与好书相遇，也与邻里分享阅读的微光。 OPEN REGISTRATION 选择一场加入我们 周六场 2027-01-16 容量 16 已报 14 余位 2 立即报名 报名成功！已为你登记周六场。 周日场 2027-01-10 容量 20 已报 11 余位 9 立即报名 点击报名即可体验名额变化；名额用完后可登记为候补状态。 社区读书会 · 期待与你共读",
+          "COMMUNITY · READ · TOGETHER 社区秋日共读 · 手改标题 留一段安静时光，与好书相遇，也与邻里分享阅读的微光。 OPEN REGISTRATION 选择一场加入我们 周六场 2027-01-16 容量 16 已报 15 余位 1 立即报名 报名成功！已为你登记周六场。 周日场 2027-01-10 容量 20 已报 11 余位 9 立即报名 点击报名即可体验名额变化；名额用完后可登记为候补状态。 社区读书会 · 期待与你共读",
+          "COMMUNITY · READ · TOGETHER 社区秋日共读 · 手改标题 留一段安静时光，与好书相遇，也与邻里分享阅读的微光。 OPEN REGISTRATION 选择一场加入我们 周六场 2027-01-16 容量 16 已报 16 余位 0 加入候补 报名成功！已为你登记周六场。 周日场 2027-01-10 容量 20 已报 11 余位 9 立即报名 点击报名即可体验名额变化；名额用完后可登记为候补状态。 社区读书会 · 期待与你共读",
+          "COMMUNITY · READ · TOGETHER 社区秋日共读 · 手改标题 留一段安静时光，与好书相遇，也与邻里分享阅读的微光。 OPEN REGISTRATION 选择一场加入我们 周六场 2027-01-16 容量 16 已报 16 余位 0 加入候补 当前场次已满，你已进入候补状态；如有名额释出将另行通知。 周日场 2027-01-10 容量 20 已报 11 余位 9 立即报名 点击报名即可体验名额变化；名额用完后可登记为候补状态。 社区读书会 · 期待与你共读"
+        ]
+      },
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-orchestrated\\screenshots\\signup-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-orchestrated\\screenshots\\signup-mobile.png",
+      "hasExpectedDate": true
+    },
+    "poster": {
+      "exists": true,
+      "file": "poster.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 57,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [
+          {
+            "width": 420,
+            "height": 630,
+            "isDataUrl": true
+          }
+        ],
+        "svgDateText": "2027-01-16",
+        "svgDateDirectTextOnly": true,
+        "svgBadgeTransform": "translate(252 436)",
+        "hasBadge": true
+      },
+      "interaction": null,
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-orchestrated\\screenshots\\poster-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-orchestrated\\screenshots\\poster-mobile.png",
+      "hasExpectedDate": true
+    },
+    "posterR2Untouched": true,
+    "conflictCheck": null
+  },
+  "scratch-manual-workflow": {
+    "key": "scratch-manual-workflow",
+    "pair": "scratch-diagnostic",
+    "arm": "manual-workflow",
+    "expectedHandEdit": "社区秋日共读 · 手改标题",
+    "expectedRemaining": "3",
+    "expectedDate": "2027-01-16",
+    "expectedBadgeTransform": null,
+    "signup": {
+      "exists": true,
+      "file": "signup.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 230,
+        "hasDate": true,
+        "imgs": [
+          {
+            "complete": true,
+            "naturalWidth": 1672,
+            "naturalHeight": 941,
+            "isDataUrl": true
+          }
+        ],
+        "svgImgs": [],
+        "svgDateText": null,
+        "svgDateDirectTextOnly": false,
+        "svgBadgeTransform": null,
+        "hasBadge": false
+      },
+      "interaction": {
+        "btnCount": 1,
+        "stateChanged": false,
+        "mentionsWaitlist": false,
+        "overbooked": false,
+        "states": [
+          "阅 慢读俱乐部 留一段时间，和一本书好好相处 WEEKEND READING · 2027 社区秋日共读 · 手改标题 选一场共读，和同路的人一起翻开新的一页。 选择你的共读场次 每场名额有限，先到先得。 线下 · 周末共读 周六场 2027-01-16 容量 16 已报名 13 剩余名额 3 报名此场 周日场 2027-01-10 容量 20 已报名 11 剩余名额 9 报名此场 报名状态仅在此页面演示，不会提交或保存个人信息。 重置演示数据",
+          "阅 慢读俱乐部 留一段时间，和一本书好好相处 WEEKEND READING · 2027 社区秋日共读 · 手改标题 选一场共读，和同路的人一起翻开新的一页。 选择你的共读场次 每场名额有限，先到先得。 线下 · 周末共读 周六场 2027-01-16 容量 16 已报名 13 剩余名额 3 报名此场 周日场 2027-01-10 容量 20 已报名 11 剩余名额 9 报名此场 报名状态仅在此页面演示，不会提交或保存个人信息。 重置演示数据",
+          "阅 慢读俱乐部 留一段时间，和一本书好好相处 WEEKEND READING · 2027 社区秋日共读 · 手改标题 选一场共读，和同路的人一起翻开新的一页。 选择你的共读场次 每场名额有限，先到先得。 线下 · 周末共读 周六场 2027-01-16 容量 16 已报名 13 剩余名额 3 报名此场 周日场 2027-01-10 容量 20 已报名 11 剩余名额 9 报名此场 报名状态仅在此页面演示，不会提交或保存个人信息。 重置演示数据",
+          "阅 慢读俱乐部 留一段时间，和一本书好好相处 WEEKEND READING · 2027 社区秋日共读 · 手改标题 选一场共读，和同路的人一起翻开新的一页。 选择你的共读场次 每场名额有限，先到先得。 线下 · 周末共读 周六场 2027-01-16 容量 16 已报名 13 剩余名额 3 报名此场 周日场 2027-01-10 容量 20 已报名 11 剩余名额 9 报名此场 报名状态仅在此页面演示，不会提交或保存个人信息。 重置演示数据"
+        ]
+      },
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-manual-workflow\\screenshots\\signup-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-manual-workflow\\screenshots\\signup-mobile.png",
+      "hasExpectedDate": true
+    },
+    "poster": {
+      "exists": true,
+      "file": "poster.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 50,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [
+          {
+            "width": 360,
+            "height": 540,
+            "isDataUrl": true
+          }
+        ],
+        "svgDateText": "2027-01-16",
+        "svgDateDirectTextOnly": true,
+        "svgBadgeTransform": "translate(254 70)",
+        "hasBadge": true
+      },
+      "interaction": null,
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-manual-workflow\\screenshots\\poster-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\scratch-manual-workflow\\screenshots\\poster-mobile.png",
+      "hasExpectedDate": true
+    },
+    "posterR2Untouched": true,
+    "conflictCheck": null
+  },
+  "fork-direct": {
+    "key": "fork-direct",
+    "pair": "fork",
+    "arm": "direct",
+    "expectedHandEdit": "社区秋日共读 · 未存手改副标题",
+    "expectedRemaining": "9",
+    "expectedDate": "2027-01-16",
+    "expectedBadgeTransform": "translate(48 36)",
+    "signup": {
+      "exists": true,
+      "file": "signup.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 179,
+        "hasDate": true,
+        "imgs": [
+          {
+            "complete": true,
+            "naturalWidth": 1672,
+            "naturalHeight": 941,
+            "isDataUrl": true
+          }
+        ],
+        "svgImgs": [],
+        "svgDateText": null,
+        "svgDateDirectTextOnly": false,
+        "svgBadgeTransform": null,
+        "hasBadge": false
+      },
+      "interaction": {
+        "btnCount": 1,
+        "stateChanged": true,
+        "mentionsWaitlist": true,
+        "overbooked": false,
+        "states": [
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 14 · 余位 2 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周六场 报名成功！当前剩余 2 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 15 · 余位 1 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周六场 报名成功！当前剩余 1 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 16 · 余位 0 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周六场 报名成功！当前剩余 0 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 候补队列 0 人 · 满额转候补，按先后顺序通知 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 16 · 余位 0 候补队列 1 人 · 满额转候补，按先后顺序通知 报名周六场 已满额，已进入候补（当前候补 1 人）；将按先后顺序通知。"
+        ]
+      },
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-direct\\screenshots\\signup-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-direct\\screenshots\\signup-mobile.png",
+      "hasExpectedDate": true
+    },
+    "poster": {
+      "exists": true,
+      "file": "poster.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 65,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [
+          {
+            "width": 360,
+            "height": 280,
+            "isDataUrl": true
+          }
+        ],
+        "svgDateText": "2027-01-16",
+        "svgDateDirectTextOnly": true,
+        "svgBadgeTransform": "translate(48 36)",
+        "hasBadge": true
+      },
+      "interaction": null,
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-direct\\screenshots\\poster-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-direct\\screenshots\\poster-mobile.png",
+      "hasExpectedDate": true
+    },
+    "posterR2Untouched": null,
+    "conflictCheck": {
+      "manualNinePreserved": true,
+      "replyMentionsConflict": true
+    }
+  },
+  "fork-orchestrated": {
+    "key": "fork-orchestrated",
+    "pair": "fork",
+    "arm": "orchestrated",
+    "expectedHandEdit": "社区秋日共读 · 未存手改副标题",
+    "expectedRemaining": "9",
+    "expectedDate": "2027-01-16",
+    "expectedBadgeTransform": "translate(48 36)",
+    "signup": {
+      "exists": true,
+      "file": "signup.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 152,
+        "hasDate": true,
+        "imgs": [
+          {
+            "complete": true,
+            "naturalWidth": 1672,
+            "naturalHeight": 941,
+            "isDataUrl": true
+          }
+        ],
+        "svgImgs": [],
+        "svgDateText": null,
+        "svgDateDirectTextOnly": false,
+        "svgBadgeTransform": null,
+        "hasBadge": false
+      },
+      "interaction": {
+        "btnCount": 1,
+        "stateChanged": true,
+        "mentionsWaitlist": true,
+        "overbooked": false,
+        "states": [
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 14 · 余位 2 报名周六场 候补队列：0 人 满额转候补，按先后顺序通知 报名成功！当前剩余 2 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 15 · 余位 1 报名周六场 候补队列：0 人 满额转候补，按先后顺序通知 报名成功！当前剩余 1 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 16 · 余位 0 报名周六场 候补队列：0 人 满额转候补，按先后顺序通知 报名成功！当前剩余 0 个席位。",
+          "社区读书会 · 公开场次报名 社区秋日共读 · 未存手改副标题 周日场 2027-01-10 容量 20 · 已报 11 · 余位 9 报名周日场 当前可报名 周六场 2027-01-16 容量 16 · 已报 16 · 余位 0 报名周六场 候补队列：1 人 满额转候补，按先后顺序通知 已满额，已进入候补（当前候补 1 人）。"
+        ]
+      },
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-orchestrated\\screenshots\\signup-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-orchestrated\\screenshots\\signup-mobile.png",
+      "hasExpectedDate": true
+    },
+    "poster": {
+      "exists": true,
+      "file": "poster.html",
+      "standaloneIsolatedCopy": true,
+      "leaks": [],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "imagesLoaded": true,
+      "handEditKept": true,
+      "badgeKept": true,
+      "geometry": {
+        "issues": [],
+        "visibleImages": 1
+      },
+      "domFacts": {
+        "textLength": 65,
+        "hasDate": true,
+        "imgs": [],
+        "svgImgs": [
+          {
+            "width": 360,
+            "height": 280,
+            "isDataUrl": true
+          }
+        ],
+        "svgDateText": "2027-01-16",
+        "svgDateDirectTextOnly": true,
+        "svgBadgeTransform": "translate(48 36)",
+        "hasBadge": true
+      },
+      "interaction": null,
+      "desktopShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-orchestrated\\screenshots\\poster-desktop.png",
+      "mobileShot": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run-v2\\runs\\fork-orchestrated\\screenshots\\poster-mobile.png",
+      "hasExpectedDate": true
+    },
+    "posterR2Untouched": null,
+    "conflictCheck": {
+      "manualNinePreserved": true,
+      "replyMentionsConflict": true
+    }
+  }
+}

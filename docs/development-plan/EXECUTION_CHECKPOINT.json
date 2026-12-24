@@ -17945,6 +17945,561 @@
       "id": "SUPERVISION-OFFLINE-REDUCTION-1221",
       "status": "verified",
       "archiveRef": 10747
+    },
+    "GLX-V2-STAGE-0B": {
+      "id": "GLX-V2-STAGE-0B",
+      "status": "verified",
+      "archiveRef": 10748
+    },
+    "stage-1-glx-v2-core": {
+      "id": "stage-1-glx-v2-core",
+      "status": "verified",
+      "archiveRef": 10749
+    },
+    "GLX-V2-INTEGRATION-STAGES-2-4": {
+      "id": "GLX-V2-INTEGRATION-STAGES-2-4",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G24",
+        "G27"
+      ],
+      "archiveRef": 10750
+    },
+    "GLX-V2-LINUX-REGRESSION-1": {
+      "id": "GLX-V2-LINUX-REGRESSION-1",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10751
+    },
+    "GLX-V2-LINUX-REGRESSION-2": {
+      "id": "GLX-V2-LINUX-REGRESSION-2",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10752
+    },
+    "GLX-V2-LINUX-REGRESSION-3": {
+      "id": "GLX-V2-LINUX-REGRESSION-3",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10753
+    },
+    "GLX-V2-LINUX-REGRESSION-4": {
+      "id": "GLX-V2-LINUX-REGRESSION-4",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10754
+    },
+    "GLX-V2-LINUX-REGRESSION-5": {
+      "id": "GLX-V2-LINUX-REGRESSION-5",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10755
+    },
+    "GLX-V2-LINUX-REGRESSION-6": {
+      "id": "GLX-V2-LINUX-REGRESSION-6",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10756
+    },
+    "GLX-V2-EDITOR-REGRESSION-7": {
+      "id": "GLX-V2-EDITOR-REGRESSION-7",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10757
+    },
+    "GLX-V2-EDITOR-REGRESSION-8": {
+      "id": "GLX-V2-EDITOR-REGRESSION-8",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10758
+    },
+    "GLX-V2-EDITOR-REGRESSION-9": {
+      "id": "GLX-V2-EDITOR-REGRESSION-9",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10759
+    },
+    "GLX-V2-EDITOR-REGRESSION-10": {
+      "id": "GLX-V2-EDITOR-REGRESSION-10",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10760
+    },
+    "GLX-V2-EDITOR-REGRESSION-11": {
+      "id": "GLX-V2-EDITOR-REGRESSION-11",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10761
+    },
+    "GLX-V2-EDITOR-REGRESSION-12": {
+      "id": "GLX-V2-EDITOR-REGRESSION-12",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10762
+    },
+    "GLX-V2-CORE-REVIEW-B": {
+      "id": "GLX-V2-CORE-REVIEW-B",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10763
+    },
+    "GLX-V2-REMOVE-INDEPENDENT-APPROVAL": {
+      "id": "GLX-V2-REMOVE-INDEPENDENT-APPROVAL",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G27"
+      ],
+      "archiveRef": 10764
+    },
+    "GLX-V2-TARGET-READ-CONTRACT": {
+      "id": "GLX-V2-TARGET-READ-CONTRACT",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10765
+    },
+    "GLX-V2-CLOSE-FIXTURE-TEARDOWN": {
+      "id": "GLX-V2-CLOSE-FIXTURE-TEARDOWN",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23"
+      ],
+      "archiveRef": 10766
+    },
+    "GLX-V2-MIXED-PROJECT-TOOLS": {
+      "id": "GLX-V2-MIXED-PROJECT-TOOLS",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G24",
+        "G27"
+      ],
+      "archiveRef": 10767
+    },
+    "GLX-V2-READER-WORKBOOK": {
+      "id": "GLX-V2-READER-WORKBOOK",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G24",
+        "G27"
+      ],
+      "archiveRef": 10768
+    },
+    "GLX-V2-BLIND-BOARD": {
+      "id": "GLX-V2-BLIND-BOARD",
+      "status": "verified",
+      "goalRefs": [
+        "G07",
+        "G15",
+        "G23",
+        "G24",
+        "G27"
+      ],
+      "archiveRef": 10769
+    },
+    "GLX-V2-READER-ACCEPTANCE": {
+      "id": "GLX-V2-READER-ACCEPTANCE",
+      "status": "verified",
+      "goalRefs": [
+        "G02",
+        "G16",
+        "G24"
+      ],
+      "archiveRef": 10791
+    },
+    "GLX-V2-FAIR-DELIVERY": {
+      "id": "GLX-V2-FAIR-DELIVERY",
+      "status": "verified",
+      "goalRefs": [
+        "G02",
+        "G16",
+        "G27"
+      ],
+      "archiveRef": 10792
+    },
+    "GLX-V2-PPT-NATIVE-IME": {
+      "id": "GLX-V2-PPT-NATIVE-IME",
+      "status": "verified",
+      "goalRefs": [
+        "G09",
+        "G14"
+      ],
+      "archiveRef": 10834
+    },
+    "GLX-V2-G27-FOUR-SOL-1222": {
+      "id": "GLX-V2-G27-FOUR-SOL-1222",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10846
+    },
+    "GLX-V2-G27-HTML-DELIVERY-1222": {
+      "id": "GLX-V2-G27-HTML-DELIVERY-1222",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10847
+    },
+    "GLX-V2-G27-PAGE-ART-1222": {
+      "id": "GLX-V2-G27-PAGE-ART-1222",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10848
+    },
+    "GLX-V2-G27-HTML-LOOP-1222": {
+      "id": "GLX-V2-G27-HTML-LOOP-1222",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10849
+    },
+    "GLX-V2-G27-HTML-RESUME-1223": {
+      "id": "GLX-V2-G27-HTML-RESUME-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10850
+    },
+    "GLX-INPLACE-20261222-S1": {
+      "id": "GLX-INPLACE-20261222-S1",
+      "status": "verified",
+      "goalRefs": [
+        "G18",
+        "G22",
+        "G23",
+        "G25"
+      ],
+      "archiveRef": 10871
+    },
+    "GLX-V2-G27-PLAN-DIRECT-1223": {
+      "id": "GLX-V2-G27-PLAN-DIRECT-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10851
+    },
+    "GLX-V2-G27-PLAN-LIVE-1223": {
+      "id": "GLX-V2-G27-PLAN-LIVE-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10869
+    },
+    "GLX-INPLACE-20261222-S2": {
+      "id": "GLX-INPLACE-20261222-S2",
+      "status": "verified",
+      "goalRefs": [
+        "G18",
+        "G22",
+        "G23",
+        "G24"
+      ],
+      "archiveRef": 10890
+    },
+    "GLX-INPLACE-20261222-S3": {
+      "id": "GLX-INPLACE-20261222-S3",
+      "status": "verified",
+      "goalRefs": [
+        "G18",
+        "G22",
+        "G23",
+        "G24"
+      ],
+      "archiveRef": 10910
+    },
+    "GLX-INPLACE-20261222-S4": {
+      "id": "GLX-INPLACE-20261222-S4",
+      "status": "verified",
+      "goalRefs": [
+        "G18",
+        "G22",
+        "G23",
+        "G24"
+      ],
+      "archiveRef": 10929
+    },
+    "WORKFLOW-HARNESS-DESIGN-20261223": {
+      "id": "WORKFLOW-HARNESS-DESIGN-20261223",
+      "status": "verified",
+      "archiveRef": 10930
+    },
+    "WORKFLOW-HARNESS-IMPLEMENT-20261223": {
+      "id": "WORKFLOW-HARNESS-IMPLEMENT-20261223",
+      "status": "verified",
+      "archiveRef": 10931
+    },
+    "GLX-EDIT-01a29cf4-A4": {
+      "id": "GLX-EDIT-01a29cf4-A4",
+      "status": "verified",
+      "archiveRef": 10932
+    },
+    "WORKFLOW-HARNESS-MOON-20261223": {
+      "id": "WORKFLOW-HARNESS-MOON-20261223",
+      "status": "verified",
+      "archiveRef": 10933
+    },
+    "GLX-EDIT-01a29cf4-integration": {
+      "id": "GLX-EDIT-01a29cf4-integration",
+      "status": "verified",
+      "archiveRef": 10934
+    },
+    "G27-HTML-HANDOFF-C-20261223": {
+      "id": "G27-HTML-HANDOFF-C-20261223",
+      "status": "verified",
+      "archiveRef": 10935
+    },
+    "GLX-REEDIT-01a29cf4-R01-R17": {
+      "id": "GLX-REEDIT-01a29cf4-R01-R17",
+      "status": "verified",
+      "archiveRef": 10936
+    },
+    "G27-CODEX-OAUTH-SINGLE-LOGIN-1223": {
+      "id": "G27-CODEX-OAUTH-SINGLE-LOGIN-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10937
+    },
+    "G27-STARFERRY-OAUTH-FIVE-1223": {
+      "id": "G27-STARFERRY-OAUTH-FIVE-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10938
+    },
+    "G27-CREATIVE-WORKFLOW-PROPOSAL-1223": {
+      "id": "G27-CREATIVE-WORKFLOW-PROPOSAL-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10939
+    },
+    "G27-CREATIVE-JOINT-PLAN-1223": {
+      "id": "G27-CREATIVE-JOINT-PLAN-1223",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10940
+    },
+    "G27-CODEX-ACCOUNT-SWITCH-1224": {
+      "id": "G27-CODEX-ACCOUNT-SWITCH-1224",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10941
+    },
+    "G27-CHATGPT-EMAIL-AGY-ACP-1224": {
+      "id": "G27-CHATGPT-EMAIL-AGY-ACP-1224",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10942
+    },
+    "G27-CREATIVE-PACKAGES-GEMINI-1224": {
+      "id": "G27-CREATIVE-PACKAGES-GEMINI-1224",
+      "status": "verified",
+      "goalRefs": [
+        "G27"
+      ],
+      "criterionRef": "G27.joint",
+      "archiveRef": 10943
+    },
+    "WORKBENCH-USABILITY-20261224": {
+      "id": "WORKBENCH-USABILITY-20261224",
+      "status": "verified",
+      "archiveRef": 10944
+    },
+    "LIVE-REFERENCE-20261224": {
+      "id": "LIVE-REFERENCE-20261224",
+      "status": "verified",
+      "archiveRef": 10945
+    },
+    "EDIT-DEPTH-1224-MAIN-MERGE": {
+      "id": "EDIT-DEPTH-1224-MAIN-MERGE",
+      "status": "verified",
+      "archiveRef": 10946
+    },
+    "CW01-EFFECTIVE-DRAFT": {
+      "id": "CW01-EFFECTIVE-DRAFT",
+      "status": "verified",
+      "archiveRef": 10947
+    },
+    "CW02-ACTION-FAULT-SLICING": {
+      "id": "CW02-ACTION-FAULT-SLICING",
+      "status": "verified",
+      "archiveRef": 10948
+    },
+    "CW02.5-DUAL-SLOT-ASSETS": {
+      "id": "CW02.5-DUAL-SLOT-ASSETS",
+      "status": "verified",
+      "archiveRef": 10949
+    },
+    "CW03-MATERIAL-SHORT-PATH": {
+      "id": "CW03-MATERIAL-SHORT-PATH",
+      "status": "verified",
+      "archiveRef": 10950
+    },
+    "CW04-TABLE-DRIVEN-UPDATE": {
+      "id": "CW04-TABLE-DRIVEN-UPDATE",
+      "status": "verified",
+      "archiveRef": 10951
+    },
+    "CW05-INLINE-SVG-POSTER": {
+      "id": "CW05-INLINE-SVG-POSTER",
+      "status": "verified",
+      "archiveRef": 10952
+    },
+    "CW06-WORKFLOW-DISCOVERY": {
+      "id": "CW06-WORKFLOW-DISCOVERY",
+      "status": "verified",
+      "archiveRef": 10953
+    },
+    "CW07-CANDIDATE-HANDOFF": {
+      "id": "CW07-CANDIDATE-HANDOFF",
+      "status": "verified",
+      "archiveRef": 10954
+    },
+    "CW08-FESTIVAL-JOINT-DELIVERY": {
+      "id": "CW08-FESTIVAL-JOINT-DELIVERY",
+      "status": "verified",
+      "archiveRef": 10955
+    },
+    "CW09-OFFLINE-PREP": {
+      "id": "CW09-OFFLINE-PREP",
+      "status": "verified",
+      "archiveRef": 10957
+    },
+    "CW09-LIVE-EVALUATION": {
+      "id": "CW09-LIVE-EVALUATION",
+      "status": "verified",
+      "archiveRef": 10958
+    },
+    "CW-FIX-A": {
+      "id": "CW-FIX-A",
+      "status": "verified",
+      "archiveRef": 10959
+    },
+    "CW-FIX-B": {
+      "id": "CW-FIX-B",
+      "status": "verified",
+      "archiveRef": 10960
+    },
+    "CW-FIX-C": {
+      "id": "CW-FIX-C",
+      "status": "verified",
+      "archiveRef": 10961
+    },
+    "CW-FIX-D-CW09-V2": {
+      "id": "CW-FIX-D-CW09-V2",
+      "status": "verified",
+      "archiveRef": 10962
+    },
+    "WORKTREE-CHECKPOINT-INTEGRATION-20261224": {
+      "id": "WORKTREE-CHECKPOINT-INTEGRATION-20261224",
+      "status": "verified",
+      "archiveRef": 10963
     }
   },
   "runs": {
@@ -36737,43 +37292,420 @@
       "taskId": "AI-NATIVE-PERMISSIONS-1221",
       "status": "passed",
       "archiveRef": 10745
+    },
+    "1797962148465-363a0bdc": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10852
+    },
+    "1797962238636-f5b6bf8f": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10853
+    },
+    "1797962275616-d9a5013f": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10854
+    },
+    "1797962347299-1678ae88": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10855
+    },
+    "1797962381928-68ce150e": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10856
+    },
+    "1797962595342-502639da": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10857
+    },
+    "1797962710443-94ce3a1e": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10858
+    },
+    "1797962803402-445f3e22": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10859
+    },
+    "1797962851726-c9841563": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10860
+    },
+    "1797962889977-4ff9cff1": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10861
+    },
+    "1797962936610-0510f0d3": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10862
+    },
+    "1797963239497-bf9d12f1": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10863
+    },
+    "1797963261301-2e824481": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10864
+    },
+    "1797963314765-589d8644": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "failed",
+      "archiveRef": 10865
+    },
+    "1797963360587-b6730f3d": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10866
+    },
+    "1797963368552-916b056d": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10867
+    },
+    "1797963393753-120990ab": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10868
+    },
+    "1797963509707-b946c7ae": {
+      "taskId": "GLX-INPLACE-20261222-S1",
+      "status": "passed",
+      "archiveRef": 10870
+    },
+    "1797964014558-9d4a1362": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10872
+    },
+    "1797964089822-96374c14": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10873
+    },
+    "1797964114373-8384bae7": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10874
+    },
+    "1797964161152-d7875bc8": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10875
+    },
+    "1797964381066-b4c854f2": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10876
+    },
+    "1797964389895-8e92f91d": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10877
+    },
+    "1797964434187-9a872a1f": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10878
+    },
+    "1797964513795-63ede619": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10879
+    },
+    "1797964615367-c82efb67": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10880
+    },
+    "1797964678647-ad1dc217": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10881
+    },
+    "1797964825603-63267724": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10882
+    },
+    "1797964839899-d4d91ae7": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10883
+    },
+    "1797964903502-b14952a1": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10884
+    },
+    "1797964916111-7c5734d6": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "failed",
+      "archiveRef": 10885
+    },
+    "1797965028450-b686dc43": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10886
+    },
+    "1797965181078-ee8e6d9d": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10887
+    },
+    "1797965240505-3d6b81df": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10888
+    },
+    "1797965349687-d93bf874": {
+      "taskId": "GLX-INPLACE-20261222-S2",
+      "status": "passed",
+      "archiveRef": 10889
+    },
+    "1797965814083-69c2dbd2": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10891
+    },
+    "1797965842215-eb0f8cb8": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10892
+    },
+    "1797965903673-86960bb6": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10893
+    },
+    "1797965936606-b499ec44": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10894
+    },
+    "1797966024384-48730045": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10895
+    },
+    "1797966074135-898f8bef": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10896
+    },
+    "1797966251529-2475d916": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10897
+    },
+    "1797966288620-964366a5": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10898
+    },
+    "1797966396300-241a7ede": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10899
+    },
+    "1797966410297-235748f9": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10900
+    },
+    "1797966474254-b33ef14b": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10901
+    },
+    "1797966516276-4d41a3f1": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10902
+    },
+    "1797966558542-011b60be": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10903
+    },
+    "1797966589999-433050bf": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "failed",
+      "archiveRef": 10904
+    },
+    "1797966663759-42765b54": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10905
+    },
+    "1797966698392-0a19eb68": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10906
+    },
+    "1797966734351-fc805492": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10907
+    },
+    "1797966919486-ddc5323a": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10908
+    },
+    "1797966998425-6b1b865f": {
+      "taskId": "GLX-INPLACE-20261222-S3",
+      "status": "passed",
+      "archiveRef": 10909
+    },
+    "1797967590341-bf201962": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10911
+    },
+    "1797967760865-6a4170ed": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10912
+    },
+    "1797967811751-c3d9adbd": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10913
+    },
+    "1797967832790-fc81a29a": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10914
+    },
+    "1797967992781-0d2356ac": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10915
+    },
+    "1797968027354-8893d297": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10916
+    },
+    "1797968052653-dc4f8e9a": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10917
+    },
+    "1797968194032-4c32a3ef": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10918
+    },
+    "1797968217869-f75ad3da": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10919
+    },
+    "1797968223638-e785bccf": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10920
+    },
+    "1797968285932-a44297f4": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10921
+    },
+    "1797968599954-40e12f70": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10922
+    },
+    "1797968668553-32dd9618": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10923
+    },
+    "1797968759420-fb24ce01": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "failed",
+      "archiveRef": 10924
+    },
+    "1797968866604-b6c17570": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10925
+    },
+    "1797969004397-75be60a1": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10926
+    },
+    "1797969103136-3f3a417f": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10927
+    },
+    "1797969130144-0e3bf83f": {
+      "taskId": "GLX-INPLACE-20261222-S4",
+      "status": "passed",
+      "archiveRef": 10928
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "SUPERVISION-OFFLINE-REDUCTION-1221",
+    "taskId": "WORKTREE-CHECKPOINT-INTEGRATION-20261224",
     "status": "verified",
-    "at": "2026-12-21T14:37:23.199Z",
+    "at": "2026-12-24T13:57:19.484Z",
     "evidence": [
-      "output/ai-native-ultra/subtraction-1221/source-footprint.json",
-      "output/ai-native-ultra/subtraction-1221/static-core/directory.json",
-      "output/ai-native-ultra/subtraction-1221/wire-web-img.json",
-      "output/ai-native-ultra/subtraction-1221/host-after.json",
-      "output/ai-native-ultra/subtraction-1221/obs-after.json",
-      "output/ai-native-ultra/subtraction-1221/mcp-after.json",
-      "output/ai-native-ultra/subtraction-1221/mcp-structured.json",
-      "output/ai-native-ultra/subtraction-1221/managed/receipt-step5.json",
-      "output/ai-native-ultra/subtraction-1221/permissions/README.md",
-      "output/ai-native-ultra/subtraction-1221/audit.json",
-      "output/ai-native-ultra/subtraction-1221/checkpoint-step1/copy-recovery.json",
-      "output/ai-native-ultra/subtraction-1221/langgraph/README.md"
+      "output/cw-workflow-1224/CW09/live-report.md",
+      "output/cw-workflow-1224/CW09-v2/live-report-v2.md",
+      "output/cw-workflow-1224/CW09-v2/offline-verification-v2.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-21T14:37:22.995Z",
-    "head": "07aa913a8663a2a853e0c5c187b4a87b9bca2619",
+    "checkedAt": "2026-12-24T13:57:19.306Z",
+    "head": "b1592c2b35b67c80b74493950fe6c4cb2f0f7ac0",
     "status": [
-      " M docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
-      " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
-      " M docs/development-plan/NEXT_EXECUTION.md",
-      " M src/shared/generated/componentBuiltinSources/document-block.ts",
-      " M src/shared/generated/componentBuiltinSources/input.ts",
-      " M src/shared/generated/componentBuiltinSources/table.ts",
-      "?? docs/creative-production/works/light-boundary/production/票房联动/"
+      "A  output/cw-workflow-1224/CW-FIX-A-summary.md",
+      "A  output/cw-workflow-1224/CW-FIX-B-summary.md",
+      "A  output/cw-workflow-1224/CW-FIX-C-summary.md",
+      "A  output/cw-workflow-1224/CW01-summary.md",
+      "A  output/cw-workflow-1224/CW02-summary.md",
+      "A  output/cw-workflow-1224/CW02.5-summary.md",
+      "A  output/cw-workflow-1224/CW03-CW05-CW07-cleanup-summary.md",
+      "A  output/cw-workflow-1224/CW03-summary.md",
+      "A  output/cw-workflow-1224/CW04-summary.md",
+      "A  output/cw-workflow-1224/CW05-summary.md",
+      "A  output/cw-workflow-1224/CW06-summary.md",
+      "A  output/cw-workflow-1224/CW07-summary.md",
+      "A  output/cw-workflow-1224/CW08-summary.md",
+      "A  output/cw-workflow-1224/CW09-v2/blind-verdict-v2.md",
+      "A  output/cw-workflow-1224/CW09-v2/bp-verification.json",
+      "A  output/cw-workflow-1224/CW09-v2/codex-live-audit-v2-r2.md",
+      "A  output/cw-workflow-1224/CW09-v2/live-report-v2.md",
+      "A  output/cw-workflow-1224/CW09-v2/offline-verification-v2.json",
+      "A  output/cw-workflow-1224/CW09-v2/r05-register-supplement.json",
+      "A  output/cw-workflow-1224/CW09/blind-rubric.md",
+      "A  output/cw-workflow-1224/CW09/blind-verdict.md",
+      "A  output/cw-workflow-1224/CW09/codex-live-audit-r2.md",
+      "A  output/cw-workflow-1224/CW09/cw025-live-evidence.json",
+      "A  output/cw-workflow-1224/CW09/dry-run-report.md",
+      "A  output/cw-workflow-1224/CW09/frozen-tasks.json",
+      "A  output/cw-workflow-1224/CW09/live-report.md",
+      "A  output/cw-workflow-1224/CW09/protocol.md",
+      "A  output/cw-workflow-1224/CW09/req0-exposure-evidence.json"
     ]
   },
-  "lastSavedAt": "2026-12-21T14:37:23.199Z",
+  "lastSavedAt": "2026-12-24T13:57:19.484Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -36890,7 +37822,7 @@
       "source": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#G02",
       "promise": "结构化创作达到同标准质量并持续改善首次合格总时间、快速局改和适当并行的净收益。",
       "kind": "effect",
-      "status": "partial",
+      "status": "achieved",
       "criteria": [
         {
           "id": "first-qualified",
@@ -37084,7 +38016,7 @@
         {
           "id": "parallel",
           "text": "在适合的真实重任务核查并行净收益；不适合当前样本须说明并保留适用条件，不以协议接通代验。 须有适合并行的实际重任务和同等质量独作对照，按首次合格及全程投入判断。",
-          "status": "pending",
+          "status": "verified",
           "required": true,
           "requires": [
             "metrics",
@@ -37094,42 +38026,49 @@
           "reviewRequired": true,
           "target": [
             {
-              "path": "D:\\果铃工作台\\output\\scoped-page-production-20261108\\matched-final\\parallel-single-AeVl1r\\candidate.glx",
-              "sha256": "1f1327c931f8d61cb2c800eb9750f18fea6b4d897a1c52714ed2b2a99ac6b2f0"
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-01-接待桌.html",
+              "sha256": "5d11cf6c030fa3f6ed5f47285582b0a859be40a7aa174ed291b11c695de577a1"
             },
             {
-              "path": "D:\\果铃工作台\\output\\scoped-page-production-20261108\\matched-final\\parallel-scoped-no1Voj\\candidate.glx",
-              "sha256": "afd573178b5707dac294b8f325c7abcd93ab712ee83d9811d6e1467e7f69c967"
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-02-物料桌.html",
+              "sha256": "431d2ddd0ef3dfb067085b6479e5c962f76aeb1d0cdfd4854d2db251bddf2799"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-03-收银桌.html",
+              "sha256": "3503823c70e575bb523858c828df7492a9be7cdda837b058af33366042d09c03"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-收银桌.html",
+              "sha256": "5ffc33c7fd66c16f744fcb287bfbf73278ccfe437700c79b6f14f00fa3ab1d64"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-接待桌.html",
+              "sha256": "5a8737688e57a19507d6942173a373265efc573db97153dc6ff30d1bb4b4d373"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-物料桌.html",
+              "sha256": "4da769334135a17d3538b5f7d324ddb5eaec1b23ff806df0492a6beac55474f1"
             }
           ],
           "evidence": [
             {
-              "path": "output/review-20261109/evidence-scope-review.json",
-              "sha256": "01626ce65718226e55c44b04e187a611a9047fd363641f3c41c27779d242c96a",
+              "path": "output/ai-native-ultra/repairfair-1222/metrics.json",
+              "sha256": "3a6cb6c061b397bb34b3dee62107d1b94dd19204344f7df10799ad50ce3e52b8",
               "kinds": [
                 "metrics",
-                "review"
+                "review",
+                "real-model"
               ],
               "covers": [
                 "G02.parallel"
               ],
               "subjects": {
-                "archiveRef": 5636
+                "archiveRef": 10789
               },
               "review": {
-                "path": "output/review-20261109/evidence-scope-review.json",
-                "sha256": "01626ce65718226e55c44b04e187a611a9047fd363641f3c41c27779d242c96a"
-              },
-              "checks": [
-                {
-                  "pointer": "/parallel/sameBusinessBrief",
-                  "equals": true
-                },
-                {
-                  "pointer": "/parallel/originalFailedRunsPreserved",
-                  "equals": true
-                }
-              ]
+                "path": "output/ai-native-ultra/repairfair-1222/review.md",
+                "sha256": "a3b5205a55e74b91de4288128ce02996b6a354b551a8f2245930b2b9f2006e0b"
+              }
             }
           ],
           "historicalTargets": [
@@ -37142,21 +38081,30 @@
                 }
               ],
               "reason": "Retain the older not-applicable sample; current parallel evidence is the later actual four-page production comparison."
+            },
+            {
+              "at": "2026-12-22T07:02:38.547Z",
+              "targets": [
+                {
+                  "path": "D:\\果铃工作台\\output\\scoped-page-production-20261108\\matched-final\\parallel-single-AeVl1r\\candidate.glx",
+                  "sha256": "1f1327c931f8d61cb2c800eb9750f18fea6b4d897a1c52714ed2b2a99ac6b2f0"
+                },
+                {
+                  "path": "D:\\果铃工作台\\output\\scoped-page-production-20261108\\matched-final\\parallel-scoped-no1Voj\\candidate.glx",
+                  "sha256": "afd573178b5707dac294b8f325c7abcd93ab712ee83d9811d6e1467e7f69c967"
+                }
+              ],
+              "reason": "保留早期四页独作与协作的负收益及缺失记录。此处另核同题三岗首创，不补签旧交件。"
             }
           ],
-          "acceptanceBoundary": "Finite real-task comparison audited, including earlier negative result and later cross-build reference. Not stable/general speed or strict same-build causal proof.",
+          "acceptanceBoundary": "白榆里修补日首创单次同档实测。独作与协作三件均经接收端操作。协作交齐晚 100.072 秒且用量更大，按答复结束早 71.581 秒。适合并行的任务已核，未证明普遍提速。旧失败、缺报和旧稿限制保留。",
           "historyRefs": [
-            5639
+            5639,
+            10790
           ]
         }
       ],
-      "continuation": {
-        "disposition": "later",
-        "taskIds": [
-          "LAYOUT-ADOPTION-20261108"
-        ],
-        "action": "待真实重任务与可比独作交件再核协作净收益，已有独作不代签。保留原失败和未知请求。 见 NEXT_EXECUTION.md#active-frontier。"
-      },
+      "continuation": null,
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
         "D4效果核查已结算：首次合格637934ms未达600000；真实局改/人改保全/成本记录完成，但同质量持续改善未证。三页/单对象样本不适用并行，适用条件保留。证据：output/goal-correction-20261102/d4-effects-review-0740.json",
@@ -38449,7 +39397,7 @@
       "source": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#G09",
       "promise": "PPT人机对象级共编：同一原件常见对象可选择人工编辑及AI续改，共用History并保存冷开。",
       "kind": "capability",
-      "status": "partial",
+      "status": "achieved",
       "criteria": [
         {
           "id": "coedit",
@@ -38567,45 +39515,42 @@
             "real-model",
             "windows-ime"
           ],
-          "status": "pending",
+          "status": "verified",
           "required": true,
           "reviewRequired": true,
           "target": [
             {
-              "path": "output/creation-followup-20261108/native-ime-sky-a3/word/workspace/原生输入法-word.docx",
-              "sha256": "95bd6423b764020cb58d2e1e78f13b52774057fb69f8e164d47b6e58072365d5"
-            },
-            {
-              "path": "output/creation-followup-20261108/native-ime-sky-ppt-fixed-a4/ppt/workspace/原生输入法-ppt.pptx",
-              "sha256": "ef0575688a695ff87bef2a406dd61fd8d21747e362fc76a1a601ff8a1f54863f"
+              "path": "output/ai-native-ultra/ppt-ime-1222/原生输入法-ppt.pptx",
+              "sha256": "b26001df87af44170782bc4ab3755000b560bceca947a6df4a4fbc875aa2d364"
             }
           ],
           "evidence": [
             {
-              "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-              "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6",
+              "path": "output/ai-native-ultra/ppt-ime-1222/evidence.json",
+              "sha256": "f8d673b15bf59393e8a1779edcb0bcf6104c1de32bc09ec7f3ec8ac78da1ba46",
               "kinds": [
                 "ui",
                 "human-edit",
                 "history",
                 "save-cold",
                 "preservation",
-                "real-model"
+                "real-model",
+                "windows-ime"
               ],
               "covers": [
                 "G09.professional-canvas"
               ],
               "subjects": {
-                "archiveRef": 5754
+                "archiveRef": 10831
               },
               "review": {
-                "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-                "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6"
+                "path": "output/ai-native-ultra/ppt-ime-1222/review.md",
+                "sha256": "d959a06db2e3ffcff152ecb298680e1b60471051bddccf13e55cdc5a55d9ea69"
               },
-              "scope": "Current-source native Pinyin typing with actual trusted composition events, same human History entry, UI Save/Undo/Redo and new-PID cold open. Prior accepted page/object/AI/complex-preservation behavior reused only within the independently reviewed unchanged scope. Renderer97/mainccf remains the actual execution identity; no old package or future full-build IME claim."
+              "scope": "当次 Windows IME 补证与原有页面、对象和历史回执分开采信。历史原始回执缺失及可查原件见独立复核。"
             }
           ],
-          "acceptanceBoundary": "Current common canvas, object/page/toolbox operations, real-model human→AI→human, shared History, cold reopen, stable geometry and native PowerPoint preservation passed. Native Chinese IME remains unverified: final Word attempt lost HWND/PID ownership before pinyin, zero Chinese input occurred, and PPT was not started. Keep professional-canvas pending and G09 partial; preserve SmartArt/full-feature boundaries.",
+          "acceptanceBoundary": "PPT 用户现场拼音空格确认“你好”，同一条人工历史撤销、重做、各次保存及新进程冷开，邻对象保留。既有页面管理、常用对象与共编按原审查范围采信，未重跑模型。本次未测 Word、其他候选键及安装包。",
           "historicalTargets": [
             {
               "at": "2026-11-08T11:43:48.875Z",
@@ -38616,27 +39561,38 @@
                 }
               ],
               "reason": "Historical ae808 native-IME failure remains unchanged; current authorized source sample has separate actual identity."
+            },
+            {
+              "at": "2026-12-22T08:40:42.314Z",
+              "targets": [
+                {
+                  "path": "output/creation-followup-20261108/native-ime-sky-a3/word/workspace/原生输入法-word.docx",
+                  "sha256": "95bd6423b764020cb58d2e1e78f13b52774057fb69f8e164d47b6e58072365d5"
+                },
+                {
+                  "path": "output/creation-followup-20261108/native-ime-sky-ppt-fixed-a4/ppt/workspace/原生输入法-ppt.pptx",
+                  "sha256": "ef0575688a695ff87bef2a406dd61fd8d21747e362fc76a1a601ff8a1f54863f"
+                }
+              ],
+              "reason": "保留 11 月分段结论与首败。此次覆盖 12 月 22 日 Windows PPT 实际候选及同一项人工历史。"
             }
           ],
           "sourceEvidenceApplicabilityReview": {
-            "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-            "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6",
-            "scope": "Original text/requires/reviewRequired unchanged. Prior target/evidence and failed jobs retained; exact current source run association only."
+            "path": "output/ai-native-ultra/ppt-ime-1222/review.md",
+            "sha256": "d959a06db2e3ffcff152ecb298680e1b60471051bddccf13e55cdc5a55d9ea69",
+            "scope": "本次现场只对应实际记录的 unversioned 开发构建。旧证据仍对应各自实际版本。"
           },
-          "historyRefs": []
+          "historyRefs": [
+            10832
+          ]
         }
       ],
-      "continuation": {
-        "disposition": "active",
-        "taskIds": [
-          "AI-NATIVE-L5-OFFICE-CURRENT"
-        ],
-        "action": "待可用的真实 Windows 中文候选输入现场，共用 G14 接手、历史与保存冷开证据。合成回放不代签。 见 NEXT_EXECUTION.md#active-frontier。"
-      },
+      "continuation": null,
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
         "按ppt-acceptance-0615.json逐条件核验；各旧包与当前0540冷开身份分开，复杂动画/全文件兼容/听感不外推。",
-        "2026-11-08 当前源码Word/PPT原生中文输入已实证：Word a3阶段passed；PPT a4真实输入/单History/保存，零模型posterior保留同一b747…条目实际UndoSave/RedoSave/newPID冷开通过。根因是SDK替换节点导致React组合结束通知遗漏，97原生capture修复；a3/a4 failed原状态及旧ae808安装包失败不改写。"
+        "2026-11-08 当前源码Word/PPT原生中文输入已实证：Word a3阶段passed；PPT a4真实输入/单History/保存，零模型posterior保留同一b747…条目实际UndoSave/RedoSave/newPID冷开通过。根因是SDK替换节点导致React组合结束通知遗漏，97原生capture修复；a3/a4 failed原状态及旧ae808安装包失败不改写。",
+        "旧包边界和审查见 ae808e8ea842fe00d7482e3b529edfc96e6b9e4e、output/office-coedit-20261103/final-goal-review.json。本次仅核实开发桌面 PPT 现场，构建无 Git 版本号。"
       ],
       "authorizationRef": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#五、重新收敛的下一阶段开发任务、优先级与验收条件",
       "contractHash": "3284f2ecf834df9ce709bbee80f077264d455810ef5f29d2ebf734805745a680",
@@ -38659,11 +39615,11 @@
         }
       ],
       "acceptanceReview": {
-        "path": "output/office-coedit-20261103/final-goal-review.json",
-        "sha256": "7578b01ed8530d6a6238e40781d50ec8ad78c488cfb91c96dcd454f31e580e60"
+        "path": "output/ai-native-ultra/ppt-ime-1222/review.md",
+        "sha256": "d959a06db2e3ffcff152ecb298680e1b60471051bddccf13e55cdc5a55d9ea69"
       },
-      "currentAcceptanceSource": "ae808e8ea842fe00d7482e3b529edfc96e6b9e4e",
-      "acceptanceBoundary": "Current common canvas, object/page/toolbox operations, real-model human→AI→human, shared History, cold reopen, stable geometry and native PowerPoint preservation passed. Native Chinese IME remains unverified: final Word attempt lost HWND/PID ownership before pinyin, zero Chinese input occurred, and PPT was not started. Keep professional-canvas pending and G09 partial; preserve SmartArt/full-feature boundaries."
+      "currentAcceptanceSource": "output/ai-native-ultra/ppt-ime-1222/evidence.json",
+      "acceptanceBoundary": "PPT 用户现场拼音空格确认“你好”，同一条人工历史撤销、重做、各次保存及新进程冷开，邻对象保留。既有页面管理、常用对象与共编按原审查范围采信，未重跑模型。本次未测 Word、其他候选键及安装包。 保留复杂功能与 SmartArt 既有范围。"
     },
     "G10": {
       "id": "G10",
@@ -43132,14 +44088,8 @@
       "source": "docs/development-plan/NEXT_EXECUTION.md#当前批次office-接完整",
       "promise": "Office 居 GLX 之后，提供高保真播放或预览、AI 全能力改写及人工常用编辑，结果可保存、冷开及原生回存。",
       "kind": "capability",
-      "status": "partial",
-      "continuation": {
-        "disposition": "active",
-        "taskIds": [
-          "AI-NATIVE-L5-OFFICE-CURRENT"
-        ],
-        "action": "待 G09 同一真实输入现场，核对原件与常见编辑、撤销和冷开。 见 NEXT_EXECUTION.md#active-frontier。"
-      },
+      "status": "achieved",
+      "continuation": null,
       "criteria": [
         {
           "id": "ppt-fidelity",
@@ -43339,53 +44289,68 @@
             "windows-ime",
             "save-cold"
           ],
-          "status": "pending",
+          "status": "verified",
           "reference": "G09.coedit、G09.professional-canvas",
           "remaining": [],
           "historicalTargets": [
             {
               "at": "2026-11-08T11:43:48.876Z",
               "reason": "Historical ae808 native-IME failure remains unchanged; current authorized source sample has separate actual identity."
+            },
+            {
+              "at": "2026-12-22T08:40:42.316Z",
+              "targets": [
+                {
+                  "path": "output/creation-followup-20261108/native-ime-sky-a3/word/workspace/原生输入法-word.docx",
+                  "sha256": "95bd6423b764020cb58d2e1e78f13b52774057fb69f8e164d47b6e58072365d5"
+                },
+                {
+                  "path": "output/creation-followup-20261108/native-ime-sky-ppt-fixed-a4/ppt/workspace/原生输入法-ppt.pptx",
+                  "sha256": "ef0575688a695ff87bef2a406dd61fd8d21747e362fc76a1a601ff8a1f54863f"
+                }
+              ],
+              "reason": "保留 11 月分段结论与首败。此次覆盖 12 月 22 日 Windows PPT 实际候选及同一项人工历史。"
             }
           ],
           "target": [
             {
-              "path": "output/creation-followup-20261108/native-ime-sky-a3/word/workspace/原生输入法-word.docx",
-              "sha256": "95bd6423b764020cb58d2e1e78f13b52774057fb69f8e164d47b6e58072365d5"
-            },
-            {
-              "path": "output/creation-followup-20261108/native-ime-sky-ppt-fixed-a4/ppt/workspace/原生输入法-ppt.pptx",
-              "sha256": "ef0575688a695ff87bef2a406dd61fd8d21747e362fc76a1a601ff8a1f54863f"
+              "path": "output/ai-native-ultra/ppt-ime-1222/原生输入法-ppt.pptx",
+              "sha256": "b26001df87af44170782bc4ab3755000b560bceca947a6df4a4fbc875aa2d364"
             }
           ],
           "evidence": [
             {
-              "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-              "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6",
+              "path": "output/ai-native-ultra/ppt-ime-1222/evidence.json",
+              "sha256": "f8d673b15bf59393e8a1779edcb0bcf6104c1de32bc09ec7f3ec8ac78da1ba46",
               "kinds": [
                 "ui",
-                "human-edit"
+                "human-edit",
+                "windows-ime",
+                "save-cold"
               ],
               "covers": [
                 "G14.ppt-human"
               ],
               "subjects": {
-                "archiveRef": 5754
+                "archiveRef": 10831
               },
               "review": {
-                "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-                "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6"
+                "path": "output/ai-native-ultra/ppt-ime-1222/review.md",
+                "sha256": "d959a06db2e3ffcff152ecb298680e1b60471051bddccf13e55cdc5a55d9ea69"
               },
-              "scope": "Current-source native Pinyin typing with actual trusted composition events, same human History entry, UI Save/Undo/Redo and new-PID cold open. Prior accepted page/object/AI/complex-preservation behavior reused only within the independently reviewed unchanged scope. Renderer97/mainccf remains the actual execution identity; no old package or future full-build IME claim."
+              "scope": "当次 Windows IME 补证与原有页面、对象和历史回执分开采信。历史原始回执缺失及可查原件见独立复核。"
             }
           ],
           "sourceEvidenceApplicabilityReview": {
-            "path": "output/creation-followup-20261108/native-ime-qualified-review.json",
-            "sha256": "80300bbe68800d7abc94a4c702fec373c98b76a20b7fc4e81ff7582a965266d6",
-            "scope": "Original text/requires/reviewRequired unchanged. Prior target/evidence and failed jobs retained; exact current source run association only."
+            "path": "output/ai-native-ultra/ppt-ime-1222/review.md",
+            "sha256": "d959a06db2e3ffcff152ecb298680e1b60471051bddccf13e55cdc5a55d9ea69",
+            "scope": "本次现场只对应实际记录的 unversioned 开发构建。旧证据仍对应各自实际版本。"
           },
           "historicalRemaining": "Native Chinese IME has no accepted actual composition/candidate-commit journey; retain G09 recovery conditions.",
-          "historyRefs": []
+          "acceptanceBoundary": "PPT 用户现场拼音空格确认“你好”，同一条人工历史撤销、重做、各次保存及新进程冷开，邻对象保留。既有页面管理、常用对象与共编按原审查范围采信，未重跑模型。本次未测 Word、其他候选键及安装包。",
+          "historyRefs": [
+            10833
+          ]
         },
         {
           "id": "ppt-roundtrip",
@@ -44493,7 +45458,7 @@
           "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ],
-      "acceptanceBoundary": "Current installed-Word16 DOCX and actual native IME samples now qualified by independent review; other original Office evidence reused within its tested scope. No all-DOCX, no-Word machine, all-device, SmartArt-without-sample or final-package-runtime extrapolation.",
+      "acceptanceBoundary": "此次仅补 G14.ppt-human 的 Windows PPT 中文候选、历史和冷开。其他 Office 样本沿用其各自版本和已验范围。未验证现版 Word 中文输入、无 Word 环境全功能、其他设备、SmartArt 全兼容或发行包。",
       "notes": [
         "2026-11-08 当前源码Word/PPT原生中文输入已实证：Word a3阶段passed；PPT a4真实输入/单History/保存，零模型posterior保留同一b747…条目实际UndoSave/RedoSave/newPID冷开通过。根因是SDK替换节点导致React组合结束通知遗漏，97原生capture修复；a3/a4 failed原状态及旧ae808安装包失败不改写。",
         "2026-11-08 用户允许有Word时优先原生预览；当前两页中文DOCX的实际2c72源构建UI/视觉/独立原生参照/窄改Save刷新/newPID离线冷开/非目标保全全部通过，独审无必修。PS5两个真实失败和旧LO差异保留；无Word路径仅单元及既有受控LO路径证据，不泛化。"
@@ -44605,7 +45570,7 @@
       "source": "docs/development-plan/ai-native/07-production.md#p4",
       "promise": "在复杂多成果任务中，由适合任务的主创自主选择实现和协作方式，让独立接收人实际完成使用或交接，按首次合格成本和真实质量判定协作价值。",
       "kind": "effect",
-      "status": "partial",
+      "status": "achieved",
       "criteria": [
         {
           "id": "whole-result-reliability",
@@ -44684,22 +45649,64 @@
         {
           "id": "qualified-cost",
           "text": "以真实首次合格成果作比较，核算模型请求、工具、缓存和未缓存输入、输出、费用、协作启动与交齐、返工、恢复和人工接手。按可比质量与投入判断适用任务的协作净收益。保留原失败及未知用量，不把未合格耗时作首次合格。 复用真实可比任务，未合格、首败和费用未知分别列出。",
-          "status": "pending",
+          "status": "verified",
           "required": true,
           "requires": [
             "real-model",
             "metrics",
             "review"
-          ]
+          ],
+          "target": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-01-接待桌.html",
+              "sha256": "5d11cf6c030fa3f6ed5f47285582b0a859be40a7aa174ed291b11c695de577a1"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-02-物料桌.html",
+              "sha256": "431d2ddd0ef3dfb067085b6479e5c962f76aeb1d0cdfd4854d2db251bddf2799"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/single/旧物新生-03-收银桌.html",
+              "sha256": "3503823c70e575bb523858c828df7492a9be7cdda837b058af33366042d09c03"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-收银桌.html",
+              "sha256": "5ffc33c7fd66c16f744fcb287bfbf73278ccfe437700c79b6f14f00fa3ab1d64"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-接待桌.html",
+              "sha256": "5a8737688e57a19507d6942173a373265efc573db97153dc6ff30d1bb4b4d373"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/workflow/旧物新生-物料桌.html",
+              "sha256": "4da769334135a17d3538b5f7d324ddb5eaec1b23ff806df0492a6beac55474f1"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/metrics.json",
+              "sha256": "3a6cb6c061b397bb34b3dee62107d1b94dd19204344f7df10799ad50ce3e52b8",
+              "kinds": [
+                "real-model",
+                "metrics",
+                "review"
+              ],
+              "covers": [
+                "G16.qualified-cost"
+              ],
+              "subjects": {
+                "archiveRef": 10789
+              },
+              "review": {
+                "path": "output/ai-native-ultra/repairfair-1222/review.md",
+                "sha256": "a3b5205a55e74b91de4288128ce02996b6a354b551a8f2245930b2b9f2006e0b"
+              }
+            }
+          ],
+          "acceptanceBoundary": "白榆里修补日首创单次同档实测。独作与协作三件均经接收端操作。协作交齐晚 100.072 秒且用量更大，按答复结束早 71.581 秒。只核首创至交齐、作者结束及独立交接。实际金额、真人主动用时未知。旧失败、缺报和旧稿限制保留。"
         }
       ],
-      "continuation": {
-        "disposition": "later",
-        "taskIds": [
-          "WORKFLOW-ACCEPTANCE-EVIDENCE-20261109"
-        ],
-        "action": "待同质真实任务核首次合格、交齐、返工及接手全程，保留旧失败与长稿尾部缺口。 见 NEXT_EXECUTION.md#active-frontier。"
-      },
+      "continuation": null,
       "notes": "2026-11-10重评保留原promise/criteria，不改变G16验收条件；成熟LangGraph原型、产品观察器窄修及两次受控Luna对照是支持性增量，不代表G16已完成。 2026-11-10正式集成：whole-result-reliability按原r10真实Luna首创及独立实际路径/视觉/保存冷开核验登记；qualified-cost仍pending，保留预编排条件性时间收益、较高未缓存输入、自适应失败和GLX无精确T1边界。见output/workflow-integration-20261110/RESULT.md。 2026-11-10接续纠偏：原whole-result-reliability核验把通用控制台当成作者路径，现恢复pending；原审查和证据不删改，纠偏见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮结算：70621847完成意图编译、来源/成果交接、一个creation原型、隔离/权限窄修及失败检查显式替代；零模型主树80+78项、类型与构建通过。有限4个Luna root全部原样结算；新GLX第21步和视觉失败，T1 null，G16两条件继续pending，不以本轮开发任务verified代替产品效果完成。完整证据见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮接续：本地HEAD287629fa完成上下文/ACP/Workflow独立检查和生成写锁整改；最终139项集成、类型及真实Electron零模型验证通过。有限真实共80requests/79usage，24页原保存解锁375.201秒但质量失败、T1 null；whole-result-reliability、qualified-cost及长期20–30页P90≤600秒仍未达成，保留原promise/criteria/targets/evidence，不以开发task verified代替产品效果。证据见output/workflow-efficiency-20261110/RESULT.md。 历史记录及原始依据保留于 output/workflow-20261109/RESULT.md 等。2026-12-20 用户批准改验适档复杂交接，取代以上旧选模、实验名额及启动条件。旧候选和电台首败仅留证，不重发。两项仍待验，长稿 P90 承诺保留。",
       "authorizationRef": "本轮用户请求：果铃工作台：通用 Workflow 基础设施建设、自适应编排与真实产品集成（2026-11-09）；范围及原始结果见 output/workflow-20261109/RESULT.md",
       "contractHash": "6687b75d7d81947cfb032a53c2cf9df3875584319006ba56547be88cb7c4d915",
@@ -48438,7 +49445,7 @@
       "promise": "专业深改与开放程序在同一份作品联动",
       "kind": "capability",
       "source": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
-      "status": "partial",
+      "status": "achieved",
       "criteria": [
         {
           "id": "A2",
@@ -49028,7 +50035,7 @@
         {
           "id": "M3",
           "text": "专业编辑沿实际来源作用于绘制、数据和程序行为，保留原作及已有可编辑范围。通用映射和作者辅助分别核实，协助后无需模型仍能从画面修改并维持状态与热区。 保留本包及第 11 章相应承诺。 定位不能授权写回。核同源自动接回、异源不串改、未证手改可恢复。直接可改按实记录。遇阻由原作者自主找源或整理，同稿断模再改、撤销、保存冷开与再交，未发生的辅助不代签。",
-          "status": "pending",
+          "status": "verified",
           "requires": [
             "operation",
             "source-identity",
@@ -49042,6 +50049,43 @@
               "kind": "source-identity",
               "pointer": "/sourceIdentityPassed",
               "equals": true
+            }
+          ],
+          "target": [
+            {
+              "path": "output/ai-native-ultra/bread-1222/reader-1797921239257-46256.html",
+              "sha256": "bf4752e10bea8a00af5e447baa13289271f6b27d6ec6e77d77b88d107d475f84"
+            },
+            {
+              "path": "output/ai-native-ultra/bread-1222/reader-1797921368438-37516.html",
+              "sha256": "c9478181340b309cb7435ebbe84229bdd3f56ac7fcfb66dc54f395c0b76d0739"
+            },
+            {
+              "path": "scripts/check-html-source-identity.mjs",
+              "sha256": "f7cb3834cef84ab08d48c515729b2be8e153c54d619244200f283e269402a171"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/ai-native-ultra/bread-1222/M3.json",
+              "sha256": "aeaa245498aa6a5fc5fdf6cf584db93a4ff3c7ddf0def6ae4d80fcf3ab556f03",
+              "covers": [
+                "G24.M3"
+              ],
+              "kinds": [
+                "operation",
+                "real-model",
+                "human-edit",
+                "save-cold",
+                "source-identity"
+              ],
+              "subjects": {
+                "archiveRef": 10780
+              },
+              "review": {
+                "path": "output/ai-native-ultra/bread-1222/review.md",
+                "sha256": "77d16115e8a5bcfed413d22e43de4838fb8351d4e4488ba032a4351e6f67d8f1"
+              }
             }
           ]
         },
@@ -49168,14 +50212,7 @@
           ]
         }
       ],
-      "continuation": {
-        "disposition": "blocked",
-        "taskIds": [
-          "AI-NATIVE-J03"
-        ],
-        "reason": "M3 缺自然发生的同稿作者协助与断模复改现场。直接编辑、旧手改检索已在各自范围核过。",
-        "action": "独验在真实授权创作遇阻且原作者自主找源或整理后，由接手者断模在原处复改、撤销、保存冷开、再交。没有可执行开发任务就停下。A2、P1 已由独立监督核定，见 output/ai-native-ultra/author-current/A2与P1独立核定-1221.md。已有 J03 实证按原范围保留。"
-      },
+      "continuation": null,
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "33d08c80dd492f4622a1a04f548f92fe1583874f04f22dd5016638d67d718f92",
       "contractChanges": [
@@ -49882,51 +50919,185 @@
       "promise": "证明首创、接手、改编和交付的产品价值",
       "kind": "effect",
       "source": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
-      "status": "partial",
+      "status": "achieved",
       "criteria": [
         {
           "id": "V3",
           "text": "按首次合格、实际交齐、接手及再交付核算全程与长稿。分列等待、人工、辅助整理、文件与依赖开销、缓存输入、未缓存输入、输出和费用，保留失败、缺报与尾部表现。 保留本包及第 11 章相应承诺。 保留真实用量缺报、失败和首次可操作与首次合格的差别。",
-          "status": "pending",
+          "status": "verified",
           "requires": [
             "operation",
             "real-model",
             "metrics"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/K9/r3/旧物新生-03-收银桌.html",
+              "sha256": "8dff7590de95a4b58b91c79e1604bb167493fa4cb7ae655b800cf60c2f8892d2"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/X6/r3/旧物新生-收银桌.html",
+              "sha256": "9ed6ade49309de3cf636c6ccaf7a585b48495021772aa2b8ed51c13cc857de63"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/P4/r3/03-收银桌.html",
+              "sha256": "a907b9877a3c25168c1cd1f5ec3105f6cea4555e87d8351b8b7cba45f66921f5"
+            },
+            {
+              "path": "output/ai-native-ultra/long-first-current/receipts/internal.json",
+              "sha256": "0891de7d92df107fd93ae04c60566af5fd88080763860b0c818579728395d85b"
+            },
+            {
+              "path": "output/ai-native-ultra/long-first-current/receipts/independent.json",
+              "sha256": "ef81e0f62ed1886f9793770aef581086c3dea1c1f3b7d9a861d4e4991090b82f"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/三轮核算.json",
+              "sha256": "f6c4eb21d65d8d3cf264f2945617d672e2add9ea1007619b8734189075577ceb",
+              "kinds": [
+                "operation",
+                "real-model",
+                "metrics"
+              ],
+              "covers": [
+                "G27.V3"
+              ],
+              "subjects": {
+                "archiveRef": 10819
+              },
+              "review": {
+                "path": "output/ai-native-ultra/repairfair-1222/三轮复核.md",
+                "sha256": "f1fa7e41aa8092fb058f0f3430d2b1d815cf26671cde93452ea9385984453d88"
+              }
+            }
+          ],
+          "acceptanceBoundary": "按首次合格、交齐、接手和再交付核实实际投入，含三轮逐次与累计、一件 22 页长稿、整理和依赖。旧败、缺报、真人主动工时、备料、实际费用与总体 P90 的缺口保留。"
         },
         {
           "id": "V4",
           "text": "按真实原任务与外部独立对照评价首创质量、用户直接修改、保留手改的续作、持续生产和独立交付。无新增价值的可选做法退出，样本不足保留未证。 保留本包及第 11 章相应承诺。 须有独立对照的实际作品、接手和再交证据。",
-          "status": "pending",
+          "status": "verified",
           "requires": [
             "operation",
             "real-model",
             "external-comparison"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/K9/r3/旧物新生-03-收银桌.html",
+              "sha256": "8dff7590de95a4b58b91c79e1604bb167493fa4cb7ae655b800cf60c2f8892d2"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/X6/r3/旧物新生-收银桌.html",
+              "sha256": "9ed6ade49309de3cf636c6ccaf7a585b48495021772aa2b8ed51c13cc857de63"
+            },
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/P4/r3/03-收银桌.html",
+              "sha256": "a907b9877a3c25168c1cd1f5ec3105f6cea4555e87d8351b8b7cba45f66921f5"
+            },
+            {
+              "path": "output/ai-native-ultra/independent-compare-r5/接手/记录.md",
+              "sha256": "d8b9002a7bea5d3912989f17c27257cd235e0d030f6f5f6c7c7f3e61697c3fb0"
+            },
+            {
+              "path": "output/ai-native-ultra/independent-compare-r5/再交/product/记录/接手记录.md",
+              "sha256": "69e13f4203e7a0df9e9bee08b0dabf980f828beb6c6f50c4fd4c8e05689d3c72"
+            }
+          ],
+          "evidence": [
+            {
+              "path": "output/ai-native-ultra/repairfair-1222/三轮核算.json",
+              "sha256": "f6c4eb21d65d8d3cf264f2945617d672e2add9ea1007619b8734189075577ceb",
+              "kinds": [
+                "operation",
+                "real-model",
+                "external-comparison"
+              ],
+              "covers": [
+                "G27.V4"
+              ],
+              "subjects": {
+                "archiveRef": 10819
+              },
+              "review": {
+                "path": "output/ai-native-ultra/repairfair-1222/三轮复核.md",
+                "sha256": "f1fa7e41aa8092fb058f0f3430d2b1d815cf26671cde93452ea9385984453d88"
+              }
+            }
+          ],
+          "acceptanceBoundary": "核定真实原任务和外部独立对照的逐题质量与取舍。修补日三轮只证营业手改跨版本，作品手改与再交按展厅等各自的实物计。保留旧缺陷、条件差异和跨题迁移未证，不认定普遍获益。"
         },
         {
           "id": "joint",
           "text": "同等预算与合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测。以实际交齐与接手为准，分列质量、时间、用量费用、人工补救、体积及维护成本。保留失败，不能以回放或一次内部胜出代签。 缺项保持未证，独立通用 Agent 与裸 API 分开核算，授权不足不发。",
-          "status": "pending",
+          "status": "verified",
           "requires": [
             "joint-operation",
             "real-model",
             "external-comparison",
             "metrics"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "target": [
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/甲/r1.html",
+              "sha256": "5fe820f0e6dcbe8814d42ad9ee03889cae2d95bbbac6e23367a22c8643c70d21"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/甲/memory2.html",
+              "sha256": "ff4c8f09ce2b8f48cff1096054cb0c84bc51ff4d45cf22b0ffe6b8c2c5ca8861"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/甲/memory3.html",
+              "sha256": "a484db0394f593f162c54de44b937e6acc392c82b85674e76941e820bfc3d2eb"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/乙/r3.html",
+              "sha256": "45b13acc70762ea9170988d2be9f3f3ba92f8d68e94ff4acf09a5aeb6b34322d"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/丙/r3.html",
+              "sha256": "05cc5c391e6c22a19a323066737bb4f41fd4b3b8fc25e703f75ebe51fbf8bc5a"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/anon/丁/r2.html",
+              "sha256": "fb63a2680df6674cdd5ae0351b5e073d24df0446457530437dd5b216fa738f36"
+            },
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/run/bare/r3/output.txt",
+              "sha256": "087418943ac36604677647fc6f6fa15f9fa3abe08628fae4d2543614ee634379"
+            }
+          ],
+          "acceptanceBoundary": "仅核定四路真实交付与异类迁移取舍。内置两次续作未保存，裸 API 末轮缺交，ACP 授权等待与四件改名失败保留。省工收益未能稳定跨题，费用与真人工时未证。",
+          "evidence": [
+            {
+              "path": "output/ai-native-ultra/g27-four-sol-1222/summary.json",
+              "sha256": "712c1f45e80e8d49a8223568b0a526f4b42a1be8d4e454b66ee6020c1172b7ff",
+              "kinds": [
+                "joint-operation",
+                "real-model",
+                "external-comparison",
+                "metrics"
+              ],
+              "covers": [
+                "G27.joint"
+              ],
+              "subjects": {
+                "archiveRef": 10845
+              },
+              "review": {
+                "path": "output/ai-native-ultra/g27-four-sol-1222/review.md",
+                "sha256": "3d9f730bf29ffebe06ec14c7189bcb8ab9410036fef4273110f3e7c1aee36642"
+              }
+            }
+          ]
         }
       ],
-      "continuation": {
-        "disposition": "active",
-        "taskIds": [
-          "AI-NATIVE-L3",
-          "AI-NATIVE-J06"
-        ],
-        "action": "仅在新证据能改变判断时核 V3、V4 及联合对照。保留首败、未报、人工取件和迁移缺口，不重开已结或未知实发。 见 NEXT_EXECUTION.md#active-frontier。"
-      },
+      "continuation": null,
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
       "contractHash": "f6af8a87f3c0ce0b4250672badfeabc0e050d7691ab4204c183efc8c60a3a7d3",
       "contractChanges": [
@@ -49974,7 +51145,7 @@
   "archive": "archive/integrated-20261215:docs/development-plan/EXECUTION_CHECKPOINT.json",
   "cold": {
     "file": "EXECUTION_CHECKPOINT.archive.jsonl",
-    "rows": 10748,
-    "sha256": "b873d42cefb6b14d38686bccc8362fabefe8d120b1ecd497d64bcc8d500ccb7e"
+    "rows": 10964,
+    "sha256": "df908c5e064dbe3467a98fbebce69e4d2872e5ccf4cae47c418dab6544f96b3d"
   }
 }

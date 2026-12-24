@@ -1,0 +1,98 @@
+{
+  "experiment": "CW02.5-dual-slot-live-concurrency",
+  "creditedToOrchestration": false,
+  "ranAt": "2026-12-24T08:48:44.277Z",
+  "configuredModel": "gpt-image-2.6-flare",
+  "maxConcurrency": 2,
+  "wallMs": 29985,
+  "summedMs": 58785,
+  "overlapMs": 28800,
+  "parallelSpeedupRatio": 1.96,
+  "heroCopiedToFixtures": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run\\fixtures\\reading-club-hero.png",
+  "assembledAssets": [
+    {
+      "id": "background",
+      "role": "background",
+      "status": "ready",
+      "applied": true,
+      "jobId": "cw025-background-1798102094275"
+    },
+    {
+      "id": "character",
+      "role": "character",
+      "status": "ready",
+      "applied": true,
+      "jobId": "cw025-character-1798102094275"
+    }
+  ],
+  "slotTimings": [
+    {
+      "slotId": "background",
+      "jobId": "cw025-background-1798102094275",
+      "status": "ready",
+      "startedAtMs": 1798102094275,
+      "endedAtMs": 1798102123075,
+      "elapsedMs": 28800,
+      "actualModels": [
+        "gpt-image-2-codex"
+      ],
+      "configuredModel": "gpt-image-2.6-flare",
+      "usage": {
+        "input_tokens": 61,
+        "input_tokens_details": {
+          "image_tokens": 0,
+          "text_tokens": 61
+        },
+        "output_tokens": 515,
+        "output_tokens_details": {
+          "image_tokens": 515,
+          "text_tokens": 0
+        },
+        "total_tokens": 576
+      },
+      "savedFile": {
+        "path": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run\\cw025\\cw025-bg.png",
+        "byteLength": 3275938,
+        "width": 1672,
+        "height": 941,
+        "mimeType": "image/png",
+        "resourceId": "image_640f7b2e240e5c30fa8e3d426da9bc10c1ab3879ee41da78d6e229c2c1999663"
+      },
+      "failure": null
+    },
+    {
+      "slotId": "character",
+      "jobId": "cw025-character-1798102094275",
+      "status": "ready",
+      "startedAtMs": 1798102094275,
+      "endedAtMs": 1798102124260,
+      "elapsedMs": 29985,
+      "actualModels": [
+        "gpt-image-2-codex"
+      ],
+      "configuredModel": "gpt-image-2.6-flare",
+      "usage": {
+        "input_tokens": 54,
+        "input_tokens_details": {
+          "image_tokens": 0,
+          "text_tokens": 54
+        },
+        "output_tokens": 915,
+        "output_tokens_details": {
+          "image_tokens": 915,
+          "text_tokens": 0
+        },
+        "total_tokens": 969
+      },
+      "savedFile": {
+        "path": "D:\\Guoling-Acceptance\\cw-workflow-1224\\CW09\\live-run\\cw025\\cw025-char.png",
+        "byteLength": 2725415,
+        "width": 1254,
+        "height": 1254,
+        "mimeType": "image/png",
+        "resourceId": "image_f4b2b0b230da1b563567ac7209e841253a9c3cc2c35d35a3ba439ea91e6ec0f5"
+      },
+      "failure": null
+    }
+  ]
+}
