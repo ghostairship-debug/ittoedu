@@ -14,6 +14,7 @@ type Snapshot = Projection & { url?: string }
 type Settings = Map<string, string | boolean>
 type Props = Projection & {
   url: string; committed?: Projection
+  requestFull?(revision: number): void
   shared?: SharedPage
   path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string; stateId?: string | null
   onError(message: string): void
@@ -40,7 +41,7 @@ export function GlxLiveFrame(props: Props) {
   return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} settings={settings} />
 }
 
-function Instance({ url, committed, path, pageId, stateId, active, playing, livePage, shared, onError, reload, settings, ...compiled }:
+function Instance({ url, committed, requestFull, path, pageId, stateId, active, playing, livePage, shared, onError, reload, settings, ...compiled }:
   Props & { reload(): void; settings: RefObject<Settings | undefined> }) {
   const { source, project, revision } = committed ?? compiled
   const frame = useRef<HTMLIFrameElement>(null)
@@ -98,7 +99,11 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
   }, [ready, livePage, play, stateId, project, pageId])
 
   useLayoutEffect(() => {
-    if (!active || !ready || pending || committed && failed) return
+    if (!active || !ready || pending) return
+    if (committed && failed) {
+      requestFull?.(revision)
+      return
+    }
     // Once page structure changes, the old program no longer implements
     // the selected card. A paused trial must not strand the author there.
     function replaceProgram() {
@@ -121,7 +126,12 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
     const uncertain = failure?.uncertain
     const rejected = (reason: string) => {
       // Only a URL for this exact revision can authorize a navigation.
-      if (committed) return
+      if (committed) {
+        // Remember the unsupported transition. Once its URL arrives, avoid
+        // another full diff and use the same recovery as a rejected patch.
+        if (requestFull) fail({ revision, reason, uncertain })
+        return
+      }
       if (newProgram) return replaceProgram()
       if (started.current) fail({ revision, url, reason, uncertain })
       else reload()
@@ -138,7 +148,7 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
     }
     fail(undefined)
     setApplied(next)
-  }, [active, ready, pending, stale, syncing, !!committed, failed, url, source, project, revision, applied, failure, path, pageId, reload, playing, !!shared, settings])
+  }, [active, ready, pending, stale, syncing, !!committed, failed, url, source, project, revision, applied, failure, path, pageId, reload, playing, !!shared, settings, requestFull])
 
   useLayoutEffect(() => {
     if (!pending) return

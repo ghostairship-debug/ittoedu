@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { writeHtmlTextOverrides } from '../../src/shared/html/liveEdit'
 import { captureDocumentHtml, prepareDocumentSave } from '../../src/main/workbench/documentSourceResources'
 import * as worker from '../../src/main/workbench/htmlImport/htmlResourceAnalysis'
+import { htmlSaveAnalysis } from '../../src/main/workbench/htmlImport/htmlSaveAnalysis'
+import { createHtmlPreviewResourceCollector } from '../../src/main/workbench/htmlPreview/htmlPreviewResources'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -28,6 +30,18 @@ it('reuses dependency facts across interleaved tabs, inert JSON, displayed recor
   expect(output.html).toContain('Different length')
   expect(output.html).toContain('gl-live-reader')
   expect(output.diagnostics).toEqual([])
+  expect(run).toHaveBeenCalledTimes(3)
+})
+
+it('shares the entry scan with a simultaneous preview but never shares changed resource addresses', async () => {
+  const run = vi.spyOn(worker, 'analyzeHtmlResources')
+  const collect = createHtmlPreviewResourceCollector(undefined, undefined, htmlSaveAnalysis('parallel.html'))
+  const source = '<img src="https://example.org/first.png">'
+  const [urls] = await Promise.all([collect(source, '.'), save('parallel', source)])
+  expect(urls).toEqual([{ url: 'https://example.org/first.png', usage: 'image' }])
+  expect(run).toHaveBeenCalledTimes(1)
+  const [other] = await Promise.all([collect(source.replace('first', 'second'), '.'), save('parallel', source.replace('first', 'third'))])
+  expect(other).toEqual([{ url: 'https://example.org/second.png', usage: 'image' }])
   expect(run).toHaveBeenCalledTimes(3)
 })
 

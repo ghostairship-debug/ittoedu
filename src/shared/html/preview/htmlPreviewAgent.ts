@@ -1431,6 +1431,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.edit-mode' && typeof message.enabled === 'boolean'
       && typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 256) {
       const previousMode = editMode
+      const previousLocateOnly = locateOnly
       try {
         finishPreviewDrag()
         editMode = message.enabled
@@ -1441,11 +1442,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         selected = null; editingHandle = null; hovered = null; confirmed.clear()
         if (editMode) discoverTargets()
         else { scanId = ''; if (discoveryFrame) win.cancelAnimationFrame(discoveryFrame); discoveryFrame = 0; drawMarkers() }
-        frameBridge.setEditMode(editMode)
+        frameBridge.setEditMode(editMode, locateOnly)
         send({ event: 'edit-mode-ready', requestId: message.requestId, enabled: editMode })
       } catch (error) {
         editMode = previousMode
-        try { frameBridge.setEditMode(previousMode) } catch { /* Report the original preparation failure, not a second rollback error. */ }
+        locateOnly = previousLocateOnly
+        try { frameBridge.setEditMode(previousMode, previousLocateOnly) } catch { /* Report the original preparation failure, not a second rollback error. */ }
         send({ event: 'edit-mode-error', requestId: message.requestId, enabled: message.enabled,
           message: error instanceof Error ? error.message : '预览编辑未能准备完成，可重试或在源码中继续。' })
       }

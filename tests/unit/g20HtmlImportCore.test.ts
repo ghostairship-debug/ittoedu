@@ -98,6 +98,24 @@ describe('extractHtmlResources', () => {
     expect(result.html).not.toContain('base64,')
   })
 
+  it('keeps canonical padding rules, escaped CSS and trailing text when extracting embedded media', () => {
+    for (const payload of ['YQ==', 'YQ', 'Y Q=\n=', 'YWI=', 'YWI']) {
+      const result = extractHtmlResources({ html: `<img src="data:image/png;base64,${payload}">` })
+      expect([...result.resources[0].bytes]).toEqual(payload.startsWith('YW') ? [97, 98] : [97])
+    }
+    for (const payload of ['YR==', 'YR', 'YWJ=', 'YWJ', 'YQ=', 'YQ=A', 'A', '==', 'YQ===']) {
+      const html = `<img src="data:image/png;base64,${payload}">`
+      const result = extractHtmlResources({ html })
+      expect(result.resources).toEqual([])
+      expect(result.html).toBe(html)
+    }
+    const css = String.raw`/*url(ignore.png)*/a{content:"x\"y";background:URL('data:image/png;base64,YQ==') url(./also\).jpg)}`
+    const result = extractHtmlResources({ html: `<style>${css}</style>` })
+    expect(result.resources).toHaveLength(1)
+    expect(result.html).toContain(String.raw`content:"x\"y";background:url('cw-resource:`)
+    expect(result.localReferences).toEqual(['also).jpg'])
+  })
+
   it('extracts a link icon data URI', () => {
     const uri = dataUri(png, 'image/png')
     const result = extractHtmlResources({ html: `<link rel="icon" href="${uri}">` })

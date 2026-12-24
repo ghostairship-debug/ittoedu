@@ -4,6 +4,7 @@ import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from './htmlSou
 import { isFunction, property, syntax, type Syntax } from './programRouteSyntax'
 import { authoredTextScripts, textSinkRegions } from './observedTextSources'
 import { constantHtmlRender } from './programTextBindings'
+import { splice } from './programRouteSource'
 import { matchesLiteralText } from './htmlSourceLocator'
 
 // Both the producer adapter and the emitted comments are software, so
@@ -137,11 +138,10 @@ export function markTextOrigins(source: string, records?: Record<string, Compone
     inserts.push({ at: start, text: '/*cw-sink*/((' + renderOrigin.toString() + ').bind(null,/*cw-end*/' })
     inserts.push({ at: end, text: '/*cw-sink*/,' + args + '))/*cw-end*/' })
   }
-  for (const { at, text } of inserts.sort((a, b) => b.at - a.at)) {
-    source = source.slice(0, at) + text + source.slice(at)
-    changes?.push({ from: at, to: at, inserted: text.length })
-  }
-  return source
+  const patches = inserts.map(({ at, text }) => ({ start: at, end: at, text }))
+  const marked = splice(source, patches)!
+  if (changes) for (const { start, end, text } of patches) changes.push({ from: start, to: end, inserted: text.length })
+  return marked
 }
 
 /** Return a source field, never a candidate with an optional destination. */

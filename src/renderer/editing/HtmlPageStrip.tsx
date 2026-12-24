@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { ArrowLeft, ArrowRight, Copy, ListOrdered, Trash2, X } from 'lucide-react'
 import type { ProgramRouteEdit, ProgramRoutes } from '../../shared/html/programRoutes'
-import { htmlPageStructure, pageActionTitle, sectionOutline, type OutlineEntry } from './htmlPageStructure'
+import { htmlPageStructure, pageActionTitle, sectionOutline, type OutlineEntry, type PageStructure } from './htmlPageStructure'
+import { analyzeHtmlPages } from './pageAnalysis'
 import './htmlPageStrip.css'
 
 interface Props {
@@ -24,12 +25,27 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
   const flow = useMemo(() => sectionOutline(source, original, manage), [source, original, manage])
   const items: readonly OutlineEntry[] = flow?.items ?? original
   const kind = items[0]?.kind
-  const labels = JSON.stringify(items.filter(x => x.kind === kind).map(x => x.title))
   const owner = items[0] && 'owner' in items[0] ? items[0].owner : undefined
-  const structure = useMemo(() => htmlPageStructure(source, items, program), [source, kind, labels, program, owner])
+  const labels = JSON.stringify([kind, owner, items.filter(x => x.kind === kind).map(x => x.title)])
+  // Navigation comes from the running page. Do not hold up that first paint
+  // or a text patch while deriving independent copy/delete/order controls.
+  const background = !nested && !program && source.length >= 256 * 1024 && !!kind
+    && kind !== 'heading' && kind !== 'segment' && kind !== 'sections'
+  const request = useMemo(() => background ? {} : undefined, [background, source, labels])
+  const [loaded, setLoaded] = useState<{ request: object; labels: string; value?: Omit<PageStructure, 'update'> }>()
+  useEffect(() => {
+    if (!request) return
+    const controller = new AbortController()
+    analyzeHtmlPages(source, items, controller.signal).then(value => setLoaded({ request, labels, value }), () => {
+      if (!controller.signal.aborted) setLoaded({ request, labels })
+    })
+    return () => controller.abort()
+  }, [request])
+  const local = useMemo(() => request ? undefined : htmlPageStructure(source, items, program), [request, source, labels, program])
+  const structure = request ? loaded?.labels === labels ? loaded.value : undefined : local
   if (!kind || kind === 'heading' && items.length === 1) return null
   const pages = structure?.pages
-  const locked = !!disabled || busy
+  const locked = !!disabled || busy || !!request && loaded?.request !== request
   const fixed = structure?.orderIssue
   const resizeIssue = fixed || structure?.structureIssue
   const noun = nested ? '分组' : '内页'
@@ -44,7 +60,7 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
     setBusy(true)
     setIssue('')
     try {
-      const next = structure.update(edit, removing?.redirect)
+      const next = (local ?? htmlPageStructure(source, items, program))?.update(edit, removing?.redirect)
       if (!next || next === source) throw new Error('无法同步修改原网页的页序或关联跳转，已保留原稿。')
       await onChange(next)
       setDeletion(undefined)
@@ -96,7 +112,7 @@ export function HtmlPageStrip({ source, items: original, program, disabled, copi
           onDragOver={e => { if (p) drop(e, index, false) }}
           onDragLeave={e => { delete e.currentTarget.dataset.drop }}
           onDrop={e => { if (p) drop(e, index, true) }}>
-          <button type="button" disabled={locked || item.disabled} aria-current={item.active ? 'page' : undefined}
+          <button type="button" disabled={disabled || busy || item.disabled} aria-current={item.active ? 'page' : undefined}
             title={pageActionTitle(item)} onClick={() => { setDeletion(undefined); onLocate(flow?.positions[position] ?? position) }}>
             <span className="glx-rail-text">{item.kind === 'segment' ? '段落 · ' : numbered && item.kind === kind ? position + 1 + ' · ' : ''}{item.title}</span>
           </button>

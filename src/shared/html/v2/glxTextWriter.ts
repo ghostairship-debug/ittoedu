@@ -2,6 +2,7 @@ import type { AnyNode } from 'acorn'
 import type { ProjectData } from '../../../core/v2/guolingProject'
 import { linkedEditorScripts } from '../pageSources'
 import { textRecordDeclarations } from '../programDataRows'
+import { splice } from '../programRouteSource'
 import { property, scripts, string, syntax } from '../programRouteSyntax'
 import { documentWrites, inlineTextWrites, textReplacement } from './documentWrites'
 
@@ -53,8 +54,7 @@ export function observeMutations(source: string, kind: 'html' | 'module', keys: 
     if (method === 'defineProperty' || method === 'deleteProperty' || method === 'set')
       observe((method === 'set' && node.arguments[3]) || node.arguments[0], string(node.arguments[1]))
   }
-  for (const { at, text } of insertions.sort((a,b) => b.at - a.at)) source = source.slice(0, at) + text + source.slice(at)
-  return source
+  return splice(source, insertions.map(({ at, text }) => ({ start: at, end: at, text })))!
 }
 
 // The frame reports script, assignment and record ordinals. It cannot supply a path

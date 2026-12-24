@@ -278,18 +278,20 @@ it('retains the current pointer range and word intent while its source target is
   let seq = 0
   const message = (body: object) => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow,
     data: { protocol: 1, leaseId: 'lease', loadId: 'load', seq: ++seq, ...body } }))
-  const target = (handle: string) => message({ event: 'targets', targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null,
+  const target = (handle: string, intent: 'select' | 'edit' = 'select') => message({ event: 'targets', intent, targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null,
     rawText: 'Editable heading', attributeName: null, rect: { x: 0, y: 0, width: 100, height: 40 }, scriptCreated: false,
-    selection: { anchor: 5, focus: 5 } }] })
+    selection: { anchor: 5, focus: 5, word: intent === 'edit' } }] })
   try {
     controller.setEditMode(true)
     target('old'); message({ event: 'selection', handle: 'old', anchor: 1, focus: 6 })
-    target('current'); message({ event: 'selection', handle: 'current', anchor: 5, focus: 5, word: true })
+    target('current'); target('current', 'edit')
+    expect(pending).toHaveLength(2)
+    message({ event: 'selection', handle: 'current', anchor: 5, focus: 5, word: true })
     message({ event: 'selection', handle: 'old', anchor: 0, focus: 2 })
     pending[1]!({ revision: 1, targets: [{ handle: 'current', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve()
     // Selection is a successful action even when only an AI quote is available.
-    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ resolved: expect.objectContaining({ status: 'not-editable' }),
+    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ intent: 'edit', resolved: expect.objectContaining({ status: 'not-editable' }),
       report: expect.objectContaining({ handle: 'current', selection: { anchor: 5, focus: 5, word: true } }) }), undefined, undefined)
     const count = onTarget.mock.calls.length
     pending[0]!({ revision: 1, targets: [{ handle: 'old', status: 'not-editable', reason: 'source-mismatch' }] })

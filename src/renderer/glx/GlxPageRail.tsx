@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, CornerDownRight,
   Ellipsis, Flag, FolderPlus, LayoutGrid, ListTree, Pencil, Plus, Search, Trash2, X, type LucideIcon,
@@ -9,6 +9,7 @@ import { inspectProgramRoutes } from '../../shared/html/programRoutes'
 import { duplicatePages, movePages, pageRestrictions, removalImpact, type Page, type RailEdit } from './glxPageOperations'
 import { DeletePages, PageDetails, PageContents, type PageLocator } from './GlxRailActions'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
+import { useGlxPageIndex } from './glxSharedPageSource'
 import { PageDemoButton, PageDemoSettings } from './GlxPageDemo'
 import { TeacherSettings } from './GlxTeacher'
 import './GlxPageRail.css'
@@ -49,6 +50,17 @@ export function GlxPageRail(props: Props) {
   const [folded, fold] = useState<string[]>([])
   const [localIds, setIds] = useState<string[]>([])
   const [editing, setEditing] = useState<Editing>()
+  // Start the actual preview (or its revision patch) before indexing the
+  // original for thumbnails and structural actions. IDs, title and order
+  // always come from the current deck; only the picture can lag one render.
+  const ready = useGlxPageIndex(project.files, page.view ? page.path : undefined)
+  const [indexed, markIndexed] = useState<ProjectData | null>(null)
+  useEffect(() => {
+    if (ready) startTransition(() => markIndexed(project))
+  }, [ready, project])
+  const prepared = ready && indexed === project || editing?.kind === 'options'
+  const previous = useMemo(() => !prepared && indexed && indexed.manifest.projectId === project.manifest.projectId
+    ? new Map(indexed.deck.pages.map(p => [p.id, p])) : undefined, [indexed, prepared, project.manifest.projectId])
   const [deletion, setDeletion] = useState<{ project: ProjectData; impact: ReturnType<typeof removalImpact> }>()
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -111,11 +123,15 @@ export function GlxPageRail(props: Props) {
     void run(() => onEdit(operations), selection.includes(page.id) ? page.id : selection[0], selection)
   }
   function duplicate(selection: string[]) {
+    const issue = !prepared && pageRestrictions(project, selection).copy
+    if (issue) return setNotice(issue)
     const { operations, copies } = duplicatePages(project, selection)
     void run(() => onEdit(operations), copies[0], copies)
   }
   function remove(selection: string[]) {
     if (!selection.length || selection.length === pages.length) return
+    const issue = !prepared && pageRestrictions(project, selection).remove
+    if (issue) return setNotice(issue)
     try {
       const impact = removalImpact(project, selection)
       close()
@@ -154,6 +170,7 @@ export function GlxPageRail(props: Props) {
   }
   function row(id: string) {
     const i = order.get(id)!, item = pages[i], active = id === page.id
+    const prior = previous?.get(id)
     const options = () => {
       if (editing?.kind === 'options' && editing.id === id) { close(); return }
       if (ids.includes(id) && multiple) choose(id, ids)
@@ -185,7 +202,7 @@ export function GlxPageRail(props: Props) {
           move(drag.ids, i + Number(dropAfter(event, i)))
         }}
         onDragEnd={() => setDrag(undefined)}>
-        <GlxPageThumbnail page={item} project={project} thumbnail={props.thumbnails?.[id]} />
+        <GlxPageThumbnail page={prior ?? item} project={prior && indexed ? indexed : project} thumbnail={props.thumbnails?.[id]} />
         <span className="glx-rail-label">
           <span className="glx-rail-number">{i + 1}
             {entry.id === id && <Flag size={12} aria-label="入口页" />}
@@ -249,10 +266,11 @@ export function GlxPageRail(props: Props) {
   const source = project.files[page.path]
   // The current page and the original are separate identities. The shared
   // view is already on the rail, so never build a second program navigator.
-  const program = useMemo(() => !page.view && typeof source === 'string' && /\.html?$/i.test(page.path)
-    ? inspectProgramRoutes(source) : undefined, [page.path, page.view, source])
+  const program = useMemo(() => prepared && !page.view && typeof source === 'string' && /\.html?$/i.test(page.path)
+    ? inspectProgramRoutes(source) : undefined, [page.path, page.view, source, prepared])
   const selection = JSON.stringify(ids)
-  const restrictions = useMemo(() => pageRestrictions(project, ids), [project, selection])
+  const restrictions = useMemo(() => prepared ? pageRestrictions(project, ids) : { copy: undefined, remove: undefined },
+    [project, selection, prepared])
   const commands = { ...props, page, ids, close, run, restrictions }
   const states = project.canvas.states.filter(s => s.pageId === page.id)
   const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
@@ -322,7 +340,7 @@ export function GlxPageRail(props: Props) {
         {action(ChevronLeft, '上一页', () => select(pages[index - 1].id), index === 0)}
         <span>{index + 1} / {pages.length}</span>
         {action(ChevronRight, '下一页', () => select(pages[index + 1].id), index === pages.length - 1)}
-        {!expanded && !multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
+        {(prepared || page.view) && !expanded && !multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
           (!page.view || page.view.kind === 'menu' || page.view.kind === 'tab') &&
           <PageContents key={page.id} rail={rail} source={source} program={program} page={page} readOnly={readOnly}
             onEdit={onEdit} run={run} onInnerPage={props.onInnerPage} />}

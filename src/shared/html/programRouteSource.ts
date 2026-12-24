@@ -6,13 +6,18 @@ import type { Scalar } from './programDataRows'
 export type Patch = { start: number; end: number; text: string }
 
 export function splice(source: string, patches: Patch[]) {
+  if (!patches.length) return source
+  // Keep offsets in the original source. Repeatedly slicing the modified
+  // string flattens all embedded media again at every instrumentation site.
+  const parts: string[] = []
   let boundary = source.length
   for (const patch of patches.sort((a, b) => b.start - a.start)) {
     if (patch.end > boundary) return
-    source = source.slice(0, patch.start) + patch.text + source.slice(patch.end)
+    parts.push(source.slice(patch.end, boundary), patch.text)
     boundary = patch.start
   }
-  return source
+  parts.push(source.slice(0, boundary))
+  return parts.reverse().join('')
 }
 
 export function literal(value: Scalar) {

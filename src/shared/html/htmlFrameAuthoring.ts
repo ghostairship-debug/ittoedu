@@ -188,7 +188,7 @@ export interface HtmlFrameAuthoringBridge {
   readonly domFactory?: typeof createDomAuthoring
   setRecords(records: Record<string, ComponentAuthorRecord>): void
   setSources(sources: HtmlFrameSources): void
-  setEditMode(enabled: boolean): void
+  setEditMode(enabled: boolean, locateOnly?: boolean): void
   setVisibility(active: boolean): void
   refresh(): void
   confirm(handles: string[], scanId?: string): void
@@ -203,7 +203,7 @@ export interface HtmlFrameAuthoringBridge {
   resourceReference(value: string, relativeBase?: string): string | undefined
   resolveResource(value: string): string | undefined
   matchesResource(reference: string, live: string, relativeBase?: string): boolean
-  controlState?(): { editMode: boolean; visible: boolean }
+  controlState?(): { editMode: boolean; visible: boolean; locateOnly?: boolean }
   dispose(): void
 }
 
@@ -248,6 +248,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   const urlAliases = new Map<string, string>(), aliasUrls = new Map<string, string>()
   const fileAliases = new Map<string, string>(), fileUrls = new Map<string, string>()
   let route = '', sourceChain: string[] = [], base = doc.baseURI, observe = false, editMode = initialControl?.editMode ?? false, visible = initialControl?.visible ?? true
+  let locateOnly = initialControl?.locateOnly ?? false
   let adapter: ReturnType<typeof createDomAuthoring> | undefined, disposed = false, scanQueued = false, childrenDirty = false, serial = 0, selected: string | null = null
   let marker: HTMLDivElement | undefined, confirmationScan: string | undefined
   let editingHandle: string | null = null
@@ -405,7 +406,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     state.recordsVersion = recordsVersion; state.sourcesVersion = sourcesVersion
     frame.contentWindow.postMessage({ protocol, type: 'state', route: state.route, base, sourcesChain: state.sources,
       ...(changedRecords ? { records } : {}), ...(changedSources ? { sources } : {}),
-      observe: !accessible, editMode, visible, ...(aliases ? { aliases } : {}) }, '*')
+      observe: !accessible, editMode, visible, locateOnly, ...(aliases ? { aliases } : {}) }, '*')
   }
   const broadcast = (type: string, values: Record<string, unknown> = {}) => {
     for (const [frame, state] of children) if (state.ready) frame.contentWindow?.postMessage({ protocol, type, ...values }, '*')
@@ -435,12 +436,16 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     if (!editMode || !visible) return
     const root = doc.createElement('div'); root.dataset.htmlPreviewEditMarkers = ''
     root.style.cssText = 'position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;'
-    adapter?.withReadScope(() => { for (const handle of new Set([...confirmed, ...(selected ? [selected] : [])])) {
-      if (handle === selected) continue // Selected chrome is drawn once by the workbench host.
-      const node = nodes.get(handle)
-      if (!node?.isConnected || !adapter?.painted(node)) continue
-      const bounds = localRect(node), element = doc.createElement('div'), active = handle === selected
-      element.style.cssText = `position:absolute!important;pointer-events:none!important;box-sizing:border-box!important;left:${bounds.x}px!important;top:${bounds.y}px!important;width:${bounds.width}px!important;height:${bounds.height}px!important;border:${active ? '2px solid #2563eb' : '1px dashed rgba(37,99,235,.55)'}!important;`
+    // Match the top-level preview. An outline needs only a visible, selectable
+    // node. Defer source binding, geometry and transport until a real hit.
+    const owner = adapter
+    owner?.withReadScope(() => { for (const node of locateOnly ? owner.targets() : Array.from(confirmed, handle => nodes.get(handle))) {
+      if (!node?.isConnected || selected && nodes.get(selected) === node) continue
+      const bounds = localRect(node)
+      if (!bounds.width || !bounds.height || bounds.x + bounds.width <= 0 || bounds.y + bounds.height <= 0
+        || bounds.x >= win.innerWidth || bounds.y >= win.innerHeight || !owner.painted(node)) continue
+      const element = doc.createElement('div')
+      element.style.cssText = `position:absolute!important;pointer-events:none!important;box-sizing:border-box!important;left:${bounds.x}px!important;top:${bounds.y}px!important;width:${bounds.width}px!important;height:${bounds.height}px!important;border:1px dashed rgba(37,99,235,.55)!important;`
       root.append(element)
     } })
     if (root.childElementCount) { doc.documentElement.append(root); marker = root }
@@ -449,6 +454,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     scanQueued = false
     if (!adapter || !editMode || !visible || disposed) return
     attachEvents()
+    if (locateOnly) { draw(); return }
     const targets = adapter.scan().flatMap(value => { const target = report(value.node); return target ? [target] : [] })
     for (let start = 0; start < targets.length; start += 64) emit('edit-targets', targets.slice(start, start + 64))
     draw()
@@ -467,7 +473,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     const offset = node && caretFactory(doc, node, x, y)
     selectingText = node && offset !== undefined ? { node, handle: value.handle, anchor: offset } : undefined
     if (offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(intent === 'edit' ? { word: true } : {}) }
-    selected = value.handle; draw()
+    selected = value.handle; if (locateOnly) schedule(); else draw()
     emit('targets', [value], intent)
     event.preventDefault(); event.stopImmediatePropagation()
   }
@@ -740,10 +746,11 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
           for (const state of children.values()) state.aliasesSent = false
         }
         observe = Boolean(value.observe)
-        if (editMode !== Boolean(value.editMode)) {
+        if (editMode !== Boolean(value.editMode) || locateOnly !== Boolean(value.locateOnly)) {
           confirmed.clear(); confirmationScan = undefined; selected = null
           selectingText = undefined; editingHandle = null; pointerTarget = undefined
         }
+        locateOnly = Boolean(value.locateOnly)
         editMode = Boolean(value.editMode); setVisible(Boolean(value.visible))
         if (!editMode) cursor('')
         // A hidden or read-only child will not schedule another marker pass.
@@ -810,7 +817,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         selected = nodes.has(value.handle) ? value.handle : null
         editingHandle = selected && value.editing === true && value.editable ? selected : null
         adapter?.suppressText(editingHandle ? nodes.get(editingHandle) : undefined)
-        draw(); broadcast('select', { handle: value.handle, editable: value.editable, editing: value.editing === true }); return
+        if (locateOnly) schedule(); else draw()
+        broadcast('select', { handle: value.handle, editable: value.editable, editing: value.editing === true }); return
       }
       if (value.type === 'preview') { adapter?.previewGeometry(value.authorKey, value.geometry ?? null); draw(); broadcast('preview', { authorKey: value.authorKey, geometry: value.geometry }); return }
     }
@@ -861,6 +869,11 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     }
   }
   const applyConfirmation = (handles: string[], scanId?: string) => {
+    if (locateOnly) {
+      // A saved, older child may still send full scans.
+      if (handles.length) broadcast('confirm', { handles, scanId })
+      return
+    }
     if (scanId !== undefined && scanId !== confirmationScan) { confirmed.clear(); confirmationScan = scanId }
     for (const handle of handles) if (nodes.has(handle)) confirmed.add(handle)
     draw(); broadcast('confirm', { handles, scanId })
@@ -891,7 +904,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     domFactory: factory,
     setRecords(value) { records = value; recordsVersion++; adapter?.refresh(); for (const frame of children.keys()) sendState(frame); schedule() },
     setSources(value) { sources = value; sourcesVersion++; registerResources(); for (const frame of children.keys()) sendState(frame) },
-    setEditMode(value) { if (editMode !== value) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined }
+    setEditMode(value, local = false) { if (editMode !== value || locateOnly !== local) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined }
+      locateOnly = local
       editMode = value; if (!value) { adapter?.suppressText(); cursor('') }; for (const frame of children.keys()) sendState(frame); schedule(); draw() },
     setVisibility(value) { setVisible(value); for (const frame of children.keys()) sendState(frame); draw() },
     refresh() { adapter?.refresh(); syncChildren(); for (const frame of children.keys()) sendState(frame); schedule() },
@@ -910,7 +924,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     resourceReference,
     resolveResource,
     matchesResource,
-    controlState: () => ({ editMode, visible }),
+    controlState: () => ({ editMode, visible, ...(locateOnly && { locateOnly }) }),
     dispose() {
       if (cursorSheet) doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(sheet => sheet !== cursorSheet)
       if (disposed) return; disposed = true; observer.disconnect(); win.removeEventListener('message', message)

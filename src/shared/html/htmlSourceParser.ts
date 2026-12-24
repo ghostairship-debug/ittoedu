@@ -33,8 +33,8 @@ export function readHtmlSourceDocument(source: string) {
   return document
 }
 
-/** A base64 resource in a script or stylesheet can cost parse5 a string
- * allocation per character. Shorten only long raw lines for tokenization.
+/** Embedded resources can cost parse5 a string allocation per character.
+ * Shorten long raw lines and unescaped media data URLs for tokenization.
  * Return the real text and original UTF-16 locations to both DOM adapters. */
 export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source: string, treeAdapter: TreeAdapter<T>): T['document'] {
   // TextDriver retains the UTF-8 BOM for lossless save. A browser consumes
@@ -47,8 +47,30 @@ export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source:
   const pieces: string[] = []
   const cuts: { at: number; removed: number }[] = []
   const bodies = new Map<number, { end: number; tag: string; text: string }>()
+  const media = new Map<number, { tag: string; name: string; value: string }>()
   let copied = 0, removed = 0
-  for (const { rawKind, span } of scanHtmlSource(source).tokens) {
+  function shorten(from: number, end: number) {
+    pieces.push(source.slice(copied, from), 'x')
+    copied = end
+    removed += end - from - 1
+    cuts.push({ at: end - removed, removed })
+  }
+  for (const { rawKind, span, name, attributes } of scanHtmlSource(source).tokens) {
+    if (attributes && span.end - span.start >= minimum &&
+        (name === 'img' || name === 'audio' || name === 'video' || name === 'source')) {
+      for (const attr of attributes) {
+        const value = attr.valueSpan
+        if (!attr.quote || !value || value.end - value.start < minimum ||
+            (attr.name !== 'src' && attr.name !== 'poster')) continue
+        const text = source.slice(value.start, value.end)
+        // Only HTML decoding matters here. The browser still receives the
+        // original attribute and decides whether the media itself is valid.
+        if (!/^data:(?:image|audio|video)\/[a-z0-9.+-]+;base64,/i.test(text) ||
+            text.includes('&') || text.includes('\0') || text.includes('\r') || text.includes('\n')) continue
+        media.set(attr.span.start - removed, { tag: name, name: attr.name, value: text })
+        shorten(value.start, value.end)
+      }
+    }
     if ((rawKind !== 'script' && rawKind !== 'style') || span.end - span.start < minimum) continue
     const text = source.slice(span.start, span.end)
     // Script double-escaped states and unterminated raw elements need the
@@ -58,10 +80,7 @@ export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source:
     for (const line of text.matchAll(/[^\r\n]+/g)) {
       if (line[0].length < longRun) continue
       const from = span.start + line.index
-      pieces.push(source.slice(copied, from), 'x')
-      copied = from + line[0].length
-      removed += line[0].length - 1
-      cuts.push({ at: copied - removed, removed })
+      shorten(from, from + line[0].length)
     }
     if (removed > before) bodies.set(span.start - before, { end: span.end - removed, tag: rawKind, text })
   }
@@ -101,6 +120,22 @@ export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source:
   for (const node of nodes) {
     const loc = treeAdapter.getNodeSourceCodeLocation(node)
     if (!loc) continue
+    if (media.size && loc.attrs && treeAdapter.isElementNode(node)) {
+      for (const attr of treeAdapter.getAttrList(node)) {
+        const at = loc.attrs[attr.name]?.startOffset
+        const saved = media.get(at)
+        if (!saved) continue
+        if (treeAdapter.getTagName(node) !== saved.tag || attr.name !== saved.name || attr.value !== 'x' ||
+            treeAdapter.getNamespaceURI(node) !== 'http://www.w3.org/1999/xhtml') return original()
+        // parse5 stores the attribute list directly. htmlparser2 returns a
+        // projection of its dictionary. Both need the original text.
+        if (node && typeof node === 'object' && 'attribs' in node && node.attribs && typeof node.attribs === 'object') {
+          (node.attribs as Record<string, string>)[attr.name] = saved.value
+        } else attr.value = saved.value
+        if (treeAdapter.getAttrList(node).find(a => a.name === attr.name)?.value !== saved.value) return original()
+        media.delete(at)
+      }
+    }
     const body = bodies.get(loc.startOffset)
     if (body && treeAdapter.isTextNode(node)) {
       const parent = treeAdapter.getParentNode(node)
@@ -118,5 +153,5 @@ export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source:
   }
   // A foreign-content, comment or malformed-tag context can disagree with
   // the scanner. Never return a shortened document in that case.
-  return bodies.size ? original() : document
+  return bodies.size || media.size ? original() : document
 }

@@ -121,7 +121,7 @@ function markupSlots(expr: AnyNode, multiple: boolean) {
 
 function index(source: string) {
   const entries = new Map<string, Writer[]>()
-  const { inputs, labels } = scripts(source, 'html', undefined, 'author')
+  const { inputs, labels } = scripts(source, 'html', undefined, 'interactive')
   if (!inputs.length) return entries
   const ast = syntax(inputs), model = documentWrites(source, ast, true)
   if (!model) return entries

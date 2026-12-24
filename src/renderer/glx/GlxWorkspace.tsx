@@ -79,18 +79,37 @@ type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
 const scopeOf = ({ documentId, epoch, revision }: DocumentSnapshot): GlxDocumentScope => ({ documentId, epoch, baseRevision: revision })
 
+function HtmlChangesButton({ source, undoDepth, path, disabled, onClick }: {
+  source: string; undoDepth: number; path: string; disabled: boolean; onClick(): void
+}) {
+  const changed = useMemo(() => hasHtmlChanges(source, undoDepth), [source, undoDepth])
+  return changed ? <button disabled={disabled} title={'查看本次修改，单独恢复文字或位置 · ' + path}
+    onClick={onClick}>本次修改</button> : null
+}
+
 function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: Frame, editing: boolean, enabled = true, project?: ProjectData) {
   const [preview, setPreview] = useState<{url?: string; revision?: number; project?: ProjectData; error?: string}>({})
   const [attempt, retry] = useState(0)
+  const [requested, requestFull] = useState<number>()
+  const current = project?.files[path], previous = preview.project?.files[path]
+  // Let the mounted editor try the committed change first. Its receipt
+  // makes compiling and registering another copy of the program unnecessary.
+  // A new mount always starts with a URL for the current document.
+  const local = editing && !!preview.url && typeof previous === 'string' && typeof current === 'string' &&
+    current !== previous && baseRevision !== requested
   useEffect(() => {
-    if (!enabled || project && preview.url && preview.revision === baseRevision && preview.project === project) return
+    if (!enabled || local || project && preview.url && preview.revision === baseRevision && preview.project === project) return
     let cancelled = false
     const glx = window.desktopAPI!.glx!
     void glx({ type: 'preview', documentId, epoch, baseRevision, pageId, blockId, path, editing })
       .then(url => { if (!cancelled) setPreview({url, revision: baseRevision, project}) }, error => { if (!cancelled) setPreview(old => ({ ...old, error: explain(error) })) })
     return () => { cancelled = true }
-  }, [documentId, epoch, baseRevision, pageId, blockId, path, editing, enabled, project, attempt])
-  return { ...preview, retry: () => { setPreview(current => ({ ...current, error: undefined })); retry(value => value + 1) } }
+  }, [documentId, epoch, baseRevision, pageId, blockId, path, editing, enabled, project, attempt, local])
+  return { ...preview, requestFull, retry: () => {
+    requestFull(baseRevision)
+    setPreview(current => ({ ...current, error: undefined }))
+    retry(value => value + 1)
+  } }
 }
 
 function Original({ project, active, playing, livePage, shared, stateId, onError, savingInline, ...frame }: Frame & {
@@ -123,7 +142,8 @@ function Original({ project, active, playing, livePage, shared, stateId, onError
     data-saving-inline={savingInline || undefined}
     data-awaiting={awaiting && !committed || undefined}>
     <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!} stateId={stateId} shared={shared}
-      committed={committed} active={active && (!awaiting || !!committed)} playing={playing} livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
+      committed={committed} requestFull={loaded.requestFull} active={active && (!awaiting || !!committed)} playing={playing}
+      livePage={livePage} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
     <DismissibleError className="glx-load-failure" message={loaded.error}>
       未能载入完整预览。<button type="button" onClick={loaded.retry}>重新载入预览</button>
     </DismissibleError>
@@ -966,9 +986,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           openBindings(seed && { ...seed, pageId, blockId: hit.blockId })
         }}><Link2 />数据联动</button>
         <button disabled={blocked} title="取出工程、对照修改和合回" onClick={() => openExternal(host.path)}>来源与外改</button>
-        {api.readOriginalHtml && typeof original === 'string' && /\.html?$/i.test(host.path) && hasHtmlChanges(original, snapshot.undoDepth) &&
-          <button disabled={blocked} title={'查看本次修改，单独恢复文字或位置 · ' + host.path}
-            onClick={() => afterInputs(() => setDialog({ path: host.path, pageId, blockId: placementId }))}>本次修改</button>}
+        {api.readOriginalHtml && typeof original === 'string' && /\.html?$/i.test(host.path) &&
+          <HtmlChangesButton source={original} undoDepth={snapshot.undoDepth} path={host.path} disabled={!!blocked}
+            onClick={() => afterInputs(() => setDialog({ path: host.path, pageId, blockId: placementId }))} />}
         {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
           <button onClick={() => setExample({ style: lastStyle, id: lastStyle.blockId })}>示范样式</button>}
         </>}

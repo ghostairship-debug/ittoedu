@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { backgroundForPage, blocksForPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
 import { representative, viewRepresentative, type Thumbnail } from './glxRepresentative'
 import { useGlxViewThumbnail } from './useGlxViewThumbnail'
+import { useGlxPageIndex } from './glxSharedPageSource'
 import { bytesToDataUrl } from '../export/base64'
 import type { Page } from './glxPageOperations'
 
@@ -66,7 +67,14 @@ function staticOriginal(files: ProjectData['files'], path: string, width: number
   fragment.querySelectorAll('img').forEach(node => {
     node.removeAttribute('srcset')
     const src = node.getAttribute('src')
-    if (!src || src.startsWith('data:image/')) return
+    if (!src) return
+    if (src.startsWith('data:image/')) {
+      // Avoid serializing and percent-encoding embedded pictures a second
+      // time. Only splice XML-safe data back into the inert SVG image.
+      if (src.length >= 128 * 1024 && !/[^A-Za-z0-9.+,;:/=_-]/.test(src))
+        node.setAttribute('src', marker + images.push(src))
+      return
+    }
     node.removeAttribute('src')
     const resolved = localPath(path, src)
     const url = resolved && image(files, resolved)
@@ -120,7 +128,9 @@ export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; pro
     return () => watcher.disconnect()
   }, [])
   const snapshot = page.thumbnail ? undefined : thumbnail
-  const visited = useGlxViewThumbnail(ref, visible && !snapshot && !page.thumbnail, project.files, page)
+  const wantView = visible && !snapshot && !page.thumbnail
+  const ready = useGlxPageIndex(project.files, wantView && page.view ? page.path : undefined)
+  const visited = useGlxViewThumbnail(ref, ready && wantView, project.files, page)
   const state = page.thumbnail?.kind === 'state'
     ? project.canvas.states.find(s => s.pageId === page.id && s.id === page.thumbnail?.id)
     : project.canvas.states.find(s => s.pageId === page.id && s.initial)
@@ -130,7 +140,7 @@ export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; pro
     <span className="glx-rail-thumbnail" style={{ aspectRatio: page.width / page.height, backgroundColor: color }}>
       {visible && (snapshot ? <img src={snapshot} draggable={false} alt="" /> : <>
         {background && <Original files={project.files} path={background} width={page.width} height={page.height} />}
-        {visited ? <img src={visited} draggable={false} alt="" /> :
+        {!ready ? null : visited ? <img src={visited} draggable={false} alt="" /> :
           <Original files={project.files} path={page.path} width={page.width} height={page.height} target={page.thumbnail} page={page.view ? page : undefined} />}
         {layers.map(({ id, path, frame: f, rotation, opacity }) => <span key={id} style={{
           position: 'absolute', left: f.x / page.width * 100 + '%', top: f.y / page.height * 100 + '%',

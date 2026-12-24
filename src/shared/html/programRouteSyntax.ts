@@ -32,7 +32,7 @@ export function exceedsScriptBudget(code: string) {
   return false
 }
 
-type Analysis = 'complete' | 'interactive' | 'writers' | 'author'
+type Analysis = 'complete' | 'interactive' | 'writers'
 function scriptType(attrs: readonly HtmlAttributeSpan[]) {
   if (attrs.some(a => a.name === 'src')) return
   const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
@@ -46,18 +46,36 @@ export function hasLargeScript(html: string) {
   return scanHtmlSource(html).tokens.some((t, i, tokens) => {
     if (t.rawKind !== 'script' || t.span.end - t.span.start <= interactiveTokenLimit) return false
     const type = scriptType(tokens[i - 1].attributes ?? [])
-    return (type === 'module' || type === 'script') && exceedsScriptBudget(html.slice(t.span.start, t.span.end))
+    if (type !== 'module' && type !== 'script') return false
+    const facts = scriptFacts(html, t.span.start)
+    return facts.overBudget ??= exceedsScriptBudget(html.slice(t.span.start, t.span.end))
   })
 }
 
-function inspectBody(code: string, mode: Analysis) {
+// Consecutive editor passes can read the same page in different modes.
+// Share only the parser's read-only facts for the exact HTML and offset.
+// Each pass still applies its own admission rules and owns its Script list.
+type ScriptFacts = { overBudget?: boolean; root?: AnyNode }
+let recent: WeakRef<{ source: string; blocks: Map<number, ScriptFacts> }> | undefined
+function scriptFacts(source: string, offset: number) {
+  let doc = recent?.deref()
+  if (doc?.source !== source) {
+    doc = { source, blocks: new Map() }
+    recent = new WeakRef(doc)
+  }
+  let facts = doc.blocks.get(offset)
+  if (!facts) doc.blocks.set(offset, facts = {})
+  return facts
+}
+
+function inspectBody(code: string, mode: Analysis, facts?: ScriptFacts) {
   if (mode === 'complete') return true
   // A previous preview pass can enlarge an admitted script or add its own
   // toString() adapter. Do not drop that script on a later pass: doing so
   // would shift the writer and record ordinals of every subsequent script.
   if (mode === 'writers' && /\/\*cw-sink\*\/|<!--cw-text:t\d+-|globalThis\.__(?:guolingText|glxTextWriter|glxCanvas)\b/.test(code))
     return true
-  if (exceedsScriptBudget(code)) return false
+  if (facts ? (facts.overBudget ??= exceedsScriptBudget(code)) : exceedsScriptBudget(code)) return false
   // Code copied into another realm is data as well as executable text.
   // Do not add editor references to a serialized function's source.
   return mode !== 'writers' || !/\btoString\s*(?:\(|\.\s*(?:call|apply)\b)/.test(code)
@@ -72,10 +90,14 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
   const opaque: { from: number; to: number }[] = []
   const labels = new Map<string, string>()
   const read = (input: Input, module = false) => {
-    if (inspectBody(input.code, mode)) try {
-      inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root: parse(input.code, {
+    const facts = kind === 'html' && !input.attribute && input.code.length > interactiveTokenLimit
+      ? scriptFacts(html, input.offset) : undefined
+    if (inspectBody(input.code, mode, facts)) try {
+      const root = facts?.root ?? parse(input.code, {
         ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: !!input.attribute,
-      }) })
+      })
+      if (facts) facts.root = root
+      inputs.push({ ...input, module, documentSource: kind === 'html' ? html : entryHtml, root })
       return
     } catch { /* Unfinished JavaScript is opaque to this analysis. */ }
     opaque.push({ from: input.offset, to: input.attribute?.valueSpan?.end ?? input.offset + input.code.length })
@@ -93,9 +115,9 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
         offset: token.span.start, dataId: attrs.find(a => a.name === 'id')?.decodedValue ?? '' })
       if (type !== 'module' && type !== 'script') continue
       const code = html.slice(token.span.start, token.span.end)
-      // A generated replay adapter cannot supply the author's data. Skip it
-      // only for source lookup, keeping the original offsets and writer IDs.
-      if (mode === 'author' && (attrs.some(a => a.name === 'id' && legacyConsumerId.test(a.decodedValue ?? '')) ||
+      // Replay adapters supply neither author data nor page actions. Skip
+      // them before tokenizing, in the same order on projection and write.
+      if (mode !== 'complete' && (attrs.some(a => a.name === 'id' && legacyConsumerId.test(a.decodedValue ?? '')) ||
         legacyRuleScript.test(code))) continue
       read({ code, offset: token.span.start }, type === 'module')
     }
@@ -116,14 +138,16 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
  * parameter and the page cursor often all have the same one-letter name. */
 export function syntax(inputs: Script[]) {
   const nodes: AnyNode[] = []
-  const parents = new Map<AnyNode, AnyNode>()
-  const scripts = new Map<AnyNode, Script>()
-  type Scope = Map<string, AnyNode | null>
-  const global: Scope = new Map()
-  const scopes = new Map<AnyNode, Scope>()
+  // Ordinary expression nodes share their lexical scope. Walk only real
+  // scope boundaries for each reference, even in deeply nested bundles.
+  type Scope = { outer?: Scope; names?: Map<string, AnyNode | null> }
+  const global: Scope = {}
+  const context = new Map<AnyNode, { parent?: AnyNode; script: Script; frame: Scope }>()
   function add(scope: Scope, id: AnyNode) {
-    if (id.type === 'Identifier') scope.set(id.name, scope.has(id.name) ? null : id)
-    else if (id.type === 'AssignmentPattern') add(scope, id.left)
+    if (id.type === 'Identifier') {
+      const names = scope.names ??= new Map()
+      names.set(id.name, names.has(id.name) ? null : id)
+    } else if (id.type === 'AssignmentPattern') add(scope, id.left)
     else if (id.type === 'RestElement') add(scope, id.argument)
     else if (id.type === 'ArrayPattern') {
       for (const item of id.elements) if (item) add(scope, item)
@@ -132,23 +156,22 @@ export function syntax(inputs: Script[]) {
     }
   }
   function walk(script: Script, node: AnyNode, parent?: AnyNode, frame = global) {
-    if (parent) parents.set(node, parent)
-    scripts.set(node, script)
     nodes.push(node)
     if (node.type === 'VariableDeclarator') add(frame, node.id)
     if (node.type === 'ImportDeclaration') for (const item of node.specifiers) add(frame, item.local)
     if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) add(frame, node.id)
     if (node.type === 'CatchClause' && node.param) {
-      frame = new Map()
+      frame = { outer: frame }
       add(frame, node.param)
     }
     if (isFunction(node) || node.type === 'BlockStatement' || node.type === 'ForStatement' || node.type === 'ForOfStatement'
-      || node.type === 'Program' && (script.module || script.attribute)) frame = new Map()
+      || node.type === 'Program' && (script.module || script.attribute)) frame = { outer: frame }
     if (isFunction(node)) {
       for (const param of node.params) add(frame, param)
       if (node.type === 'FunctionExpression' && node.id) add(frame, node.id)
     }
-    scopes.set(node, frame)
+    context.set(node, { parent, script, frame })
+    if (node.type === 'Identifier' || node.type === 'Literal') return
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) { for (const child of value) if (child?.type) walk(script, child, node, frame) }
       else if (value?.type) walk(script, value, node, frame)
@@ -156,27 +179,24 @@ export function syntax(inputs: Script[]) {
   }
   for (const script of inputs) walk(script, script.root)
   function bindingAt(node: AnyNode, name: string) {
-    let current: AnyNode | undefined = node
-    while (current) {
-      const scope = scopes.get(current)!
-      if (scope.has(name)) return scope.get(name)
-      current = parents.get(current)
+    for (let scope: Scope | undefined = context.get(node)!.frame; scope; scope = scope.outer) {
+      const declaration = scope.names?.get(name)
+      if (declaration !== undefined) return declaration
     }
-    return global.get(name)
   }
   function ref(node: AnyNode): string | undefined {
     if (node.type === 'Identifier') {
       const id = bindingAt(node, node.name)
-      if (id) return scripts.get(id)!.offset + ':' + id.start
+      if (id) return key(id)
     } else if (node.type === 'MemberExpression') {
       const owner = ref(node.object), key = property(node.property, node.computed)
       if (owner && key) return owner + '/' + JSON.stringify(key)
     }
   }
-  const script = (node: AnyNode) => scripts.get(node)!
+  const script = (node: AnyNode) => context.get(node)!.script
   const source = (node: AnyNode) => script(node).code.slice(node.start, node.end)
   const key = (node: AnyNode) => script(node).offset + ':' + node.start
-  const parent = (node: AnyNode) => parents.get(node)
+  const parent = (node: AnyNode) => context.get(node)?.parent
   function enclosing(node: AnyNode) {
     let current = parent(node)
     while (current && !isFunction(current) && current.type !== 'Program') current = parent(current)

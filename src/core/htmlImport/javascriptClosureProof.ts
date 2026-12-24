@@ -1,14 +1,19 @@
+import { changesMetaUrl } from '../../shared/html/modules/moduleMetadata'
 import { propertyName, recognizeReact1927, type JsNode } from './frameworks/react1927'
 import type { RemoteReference } from './types'
 
 type Usage = RemoteReference['usage']
 type Scope = { parent?: Scope; functionScope: boolean; bindings: Map<string, Binding> }
-type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate: boolean }
+type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate: boolean; references?: JsNode[] }
 type Value = { kind: 'string'; node: JsNode } | { kind: 'object'; fields: Map<string, Value> } | { kind: 'union'; values: Value[] } | { kind: 'non-resource' } | { kind: 'unknown' }
 export type ClosureProof = { kind: 'proven-state' } | { kind: 'proven-resource'; literals: JsNode[] } | { kind: 'unknown' }
+export const LOCAL_MEDIA_RESOLVER_PREFIX = '__cwLocalMedia'
 export interface JavaScriptClosureProof {
   /** One preorder for all phases; indexing does not copy or rewrite source. */
   nodes: readonly JsNode[]
+  /** Whole-script names used by resource rewriting, alongside lexical scope facts. */
+  names: { declarations: Map<string, number>; ambiguous: Set<string>; resolverNames: Set<string>;
+    mutableMetaUrl: boolean; mediaDeclarators: JsNode[] }
   parentOf(node: JsNode): JsNode | undefined
   inInert(node: JsNode): boolean
   /** Literal record fields and host-element children not consulted by any
@@ -54,13 +59,20 @@ const parentOf = (node: IndexedNode) => node[owner]
 const bindingOf = (node: IndexedNode) => node[resolved]
 const isReference = (node: IndexedNode) => node[reference] === true
 
-export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set()): JavaScriptClosureProof {
+export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set(), acornSource?: string): JavaScriptClosureProof {
   const program: Scope = { functionScope: true, bindings: new Map() }
   const allNodes: JsNode[] = [], calls: JsNode[] = [], writes: JsNode[] = [], properties: JsNode[] = []
   const identifiers: IndexedNode[] = [], scopes: Scope[] = []
   const inertNodes = new Set<JsNode>()
   const inInert = (node: JsNode) => inertNodes.size !== 0 && inertNodes.has(node)
-  const bind = (id: JsNode, declaration: JsNode, scope: Scope, initial?: JsNode) => {
+  const declarations = new Map<string, number>(), ambiguous = new Set<string>(), resolverNames = new Set<string>()
+  const mediaDeclarators: JsNode[] = []
+  let mutableMetaUrl = false
+  // The URL rewriter needs conservative script-wide name counts as well as
+  // lexical bindings. Share this one destructuring walk. A write, parameter
+  // or catch binding makes a name ambiguous even in a nested scope.
+  const bind = (id: JsNode | undefined, declaration: JsNode, scope?: Scope, initial?: JsNode) => {
+    if (!id) return
     if (id.type !== 'Identifier') {
       if (id.type === 'ArrayPattern') for (const child of id.elements as Array<JsNode | null>) { if (child) bind(child, declaration, scope) }
       if (id.type === 'ObjectPattern') for (const prop of id.properties as JsNode[]) bind((prop.type === 'RestElement' ? prop.argument : prop.value) as JsNode, declaration, scope)
@@ -68,13 +80,25 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       if (id.type === 'RestElement') bind(id.argument as JsNode, declaration, scope)
       return
     }
-    const name = String(id.name), previous = scope.bindings.get(name)
+    const name = String(id.name)
+    if (declaration.type === 'VariableDeclarator' || declaration.type === 'FunctionDeclaration' ||
+        declaration.type === 'FunctionExpression' || declaration.type === 'ClassDeclaration' ||
+        declaration.type === 'ClassExpression' || declaration.type === 'ImportDeclaration')
+      declarations.set(name, (declarations.get(name) ?? 0) + 1)
+    else ambiguous.add(name)
+    if (!scope) return
+    const previous = scope.bindings.get(name)
     if (previous) previous.duplicate = true
     else scope.bindings.set(name, { declaration, initial, scope, duplicate: false })
   }
   const index = (node: IndexedNode, scope: Scope, parent?: JsNode, inert = false) => {
     node[owner] = parent
     allNodes.push(node)
+    if (root.sourceType !== 'script') mutableMetaUrl ||= changesMetaUrl(node)
+    if (node.type === 'AssignmentExpression') bind(node.left as JsNode, node)
+    else if (node.type === 'UpdateExpression') bind(node.argument as JsNode, node)
+    else if ((node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id) bind(node.id as JsNode, node)
+    else if (node.type === 'ImportDeclaration') for (const specifier of node.specifiers as JsNode[]) bind(specifier.local as JsNode, node)
     if (inertCalls.size && inertCalls.has(node)) inert = true
     if (inert) inertNodes.add(node)
     if (node.type === 'CallExpression') calls.push(node)
@@ -89,8 +113,32 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       scope = { parent: scope, functionScope: false, bindings: new Map() }
       if (node.type === 'CatchClause' && node.param) bind(node.param as JsNode, node, scope)
     }
-    if (node.type === 'Identifier') { identifiers.push(node); scopes.push(scope) }
+    if (node.type === 'Identifier') {
+      identifiers.push(node)
+      scopes.push(scope)
+      const name = String(node.name)
+      if (name.startsWith(LOCAL_MEDIA_RESOLVER_PREFIX)) resolverNames.add(name)
+    }
+    // Acorn's hot expression and leaf nodes have fixed child fields.
+    // Other syntax (including typed identifiers) uses the full field walk.
+    if (acornSource !== undefined) switch (node.type) {
+      case 'Identifier': case 'Literal': case 'PrivateIdentifier': case 'ThisExpression': case 'TemplateElement':
+        return
+      case 'MemberExpression':
+        index(node.object as JsNode, scope, node, inert)
+        index(node.property as JsNode, scope, node, inert)
+        return
+      case 'AssignmentExpression': case 'BinaryExpression': case 'LogicalExpression':
+        index(node.left as JsNode, scope, node, inert)
+        index(node.right as JsNode, scope, node, inert)
+        return
+      case 'CallExpression': case 'NewExpression':
+        index(node.callee as JsNode, scope, node, inert)
+        for (const argument of node.arguments as JsNode[]) index(argument, scope, node, inert)
+        return
+    }
     if (node.type === 'VariableDeclarator') {
+      mediaDeclarators.push(node)
       let owner = scope
       if (parent?.kind === 'var') while (!owner.functionScope && owner.parent) owner = owner.parent
       bind(node.id as JsNode, node, owner, node.init as JsNode | undefined)
@@ -98,11 +146,11 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     // Walk only own ESTree fields. No child array per node and no second
     // recursive walk to reconstruct the same order.
     for (const key in node) {
-      if (!Object.hasOwn(node, key)) continue
       const value = node[key]
+      if (!value || typeof value !== 'object' || !Object.hasOwn(node, key)) continue
       if (Array.isArray(value)) {
         for (const child of value) if (child && typeof child.type === 'string') index(child, scope, node, inert)
-      } else if (value && typeof value === 'object' && typeof (value as JsNode).type === 'string') index(value as JsNode, scope, node, inert)
+      } else if (typeof (value as JsNode).type === 'string') index(value as JsNode, scope, node, inert)
     }
   }
   index(root, program)
@@ -133,7 +181,6 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   // Resolve only after all declarations, including hoisted and shadowing
   // bindings, have been seen. Subsequent passes use direct indexed facts.
-  const referencesByBinding = new Map<Binding, JsNode[]>()
   for (let i = 0; i < identifiers.length; i++) {
     const node = identifiers[i], name = String(node.name)
     let binding: Binding | undefined
@@ -145,11 +192,11 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     node[reference] = referenceKind(node)
     if (!node[reference]) continue
     if (!binding) continue
-    const references = referencesByBinding.get(binding)
-    if (references) references.push(node); else referencesByBinding.set(binding, [node])
+    if (binding.references) binding.references.push(node)
+    else binding.references = [node]
   }
-  const referencesOf = (binding: Binding): readonly JsNode[] => referencesByBinding.get(binding) ?? []
-  const audited = recognizeReact1927(root)
+  const referencesOf = (binding: Binding): readonly JsNode[] => binding.references ?? []
+  const audited = recognizeReact1927(root, acornSource)
   const libraryBindings = new Set<Binding>()
   if (audited) for (const declaration of audited.declarations.values()) {
     const binding = bindingOf(declaration.id as JsNode)
@@ -801,6 +848,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   return {
     nodes: allNodes, parentOf, inInert,
+    names: { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators },
     unusedDisplayText() {
       const slots: JsNode[] = []
       const add = (value: JsNode) => {

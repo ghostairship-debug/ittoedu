@@ -27,6 +27,7 @@ import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
 import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
+import { prepareHtmlResourceAnalysis } from './htmlImport/htmlResourceAnalysis'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
@@ -634,7 +635,9 @@ export class DocumentHostService {
       if (attachTab) this.attachTab(session.documentId)
       return this.attach(session)
     }
-    const { version, bytes } = await readDriverInput(canonical, kind)
+    const reading = readDriverInput(canonical, kind)
+    if (kind === 'text' && /\.html?$/i.test(canonical)) prepareHtmlResourceAnalysis()
+    const { version, bytes } = await reading
     if (version === null) throw new Error('文档已不存在')
     let observation: HtmlDiskObservation | undefined
     const session = await this.registry.open({ kind: 'file', path: canonical, version, bindingVersion: 1 }, async () => {

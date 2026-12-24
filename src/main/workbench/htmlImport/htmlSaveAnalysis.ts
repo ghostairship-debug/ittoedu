@@ -44,6 +44,19 @@ function dependencySource(source: string) {
 type References = Pick<ExtractHtmlResourcesResult, 'diagnostics' | 'remoteReferences' | 'localReferences'>
 type Summary = { source: string; ranges: NonNullable<ExtractHtmlResourcesResult['textRanges']>; references: References }
 const recent = new Map<string, Summary>()
+const pending = new Map<string, { source: string; result: Promise<ExtractHtmlResourcesResult> }>()
+
+// A script edit may require both a fresh preview and a save. Share only
+// the pure first pass. Each caller still reads its own local dependencies,
+// and may append its own diagnostics without changing the other result.
+async function analyzeEntry(key: string, source: string, input: ExtractHtmlResourcesInput) {
+  const active = pending.get(key)
+  if (active?.source === source) return structuredClone(await active.result)
+  const result = analyzeHtmlResources({ ...input, html: source, collectTextRanges: true })
+  pending.set(key, { source, result })
+  try { return await result }
+  finally { if (pending.get(key)?.result === result) pending.delete(key) }
+}
 
 // Reuse the last analysis of each open file across display text edits. Every
 // intervening character of JS and every literal or tag delimiter must match.
@@ -70,7 +83,7 @@ export function htmlSaveAnalysis(key: string) {
     const source = dependencySource(input.html)
     let summary = recent.get(key)
     if (!summary || !sameInputs(summary, source)) {
-      const result = await analyzeHtmlResources({ ...input, html: source, collectTextRanges: true })
+      const result = await analyzeEntry(key, source, input)
       const { diagnostics, remoteReferences, localReferences, textRanges } = result
       if (localReferences.length || diagnostics.some(d => d.code === 'missing-relative-directory')) return result
       summary = { source, ranges: textRanges ?? [], references: { diagnostics, remoteReferences, localReferences } }

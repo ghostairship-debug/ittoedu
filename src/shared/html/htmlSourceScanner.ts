@@ -103,7 +103,8 @@ export function parseHtmlStartTag(source: string, index: number): HtmlStartTag |
         quote = source[j] as '"' | "'"
         j += 1
         const valueStart = j
-        while (j < source.length && source[j] !== quote) j += 1
+        const close = source.indexOf(quote, j)
+        j = close < 0 ? source.length : close
         valueSpan = { start: valueStart, end: j }
         decodedValue = decodeHtmlEntities(source.slice(valueStart, j))
         if (source[j] === quote) j += 1

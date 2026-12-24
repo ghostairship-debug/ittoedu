@@ -238,7 +238,7 @@ export function collectionTabs(ast: Syntax, binding: Identifier) {
     if (isFunction(fn) && fn.params[0]) rows.add(fn.params[0])
   }
   const pinned = new Set<string>()
-  const duplicatePatches: Patch[] = []
+  const selected: Identifier[] = []
   for (const find of finds) {
     const callback = find.arguments[0], test = returned(callback)
     if (!isFunction(callback) || test?.type !== 'BinaryExpression' || !['===','=='].includes(test.operator)) return
@@ -252,16 +252,20 @@ export function collectionTabs(ast: Syntax, binding: Identifier) {
     const declaration = fallback?.type === 'LogicalExpression' ? ast.parent(fallback) : fallback
     if (declaration?.type === 'VariableDeclarator' && declaration.id.type === 'Identifier') {
       rows.add(declaration.id)
-      for (const flat of flattened) duplicatePatches.push(...rangePatches(ast, flat, declaration.id, identity))
+      selected.push(declaration.id)
     }
   }
-  const resources = assetKeys(ast, binding, identity, rows)
   return {
     identity, label, navigation, structureIssue: undefined,
     deleteIssue: (id: string) => pinned.has(id) ? '程序按固定标识访问此页，请先修改对应引用。' : undefined,
     duplicatePatches(id: string, copy: string) {
-      const patches = duplicatePatches.slice()
-      for (const use of resources) {
+      // Resolving range selectors and asset aliases walks the entire script.
+      // Only a duplicate needs these patches. Ordinary page discovery, text
+      // edits, reorder and deletion need just the stable keys and pins above.
+      const patches: Patch[] = []
+      for (const row of selected)
+        for (const flat of flattened) patches.push(...rangePatches(ast, flat, row, identity))
+      for (const use of assetKeys(ast, binding, identity, new Set(rows))) {
         const patch = use(id, copy)
         if (patch) patches.push(patch)
       }

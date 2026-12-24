@@ -7,6 +7,7 @@ import { parseHtmlSourceDocument, parseHtmlSourceWithAdapter } from '../../src/s
 import { markTextOrigins } from '../../src/shared/html/htmlTextOrigin'
 import { hasLargeScript, scripts, syntax } from '../../src/shared/html/programRouteSyntax'
 import { dispatchRoutes } from '../../src/shared/html/programRouteDispatch'
+import { splice } from '../../src/shared/html/programRouteSource'
 import { observeInlineText, observedTextField, observedTextSetup } from '../../src/shared/html/observedText'
 
 function open(source: string) {
@@ -14,6 +15,46 @@ function open(source: string) {
   onTestFinished(() => window.close())
   return window
 }
+
+it('ignores replay internals before indexing actions and text without moving author offsets', () => {
+  const author = "const note = 'cw-html-frame-bootstrap'; window.reader.go('next')"
+  const html = '<script id="cw-html-frame-bootstrap">const helper = 1</script>' +
+    '<script>' + author + '</script><script id="cw-html-authoring-consumer">helper()</script>'
+  const { inputs, opaque } = scripts(html, 'html', undefined, 'interactive')
+  expect(inputs.map(s => [s.offset, s.code])).toEqual([[html.indexOf(author), author]])
+  expect(opaque).toEqual([])
+  expect(scripts(html, 'html', undefined, 'writers').inputs.map(s => s.offset)).toEqual([html.indexOf(author)])
+  expect(scripts(html).inputs).toHaveLength(3)
+})
+
+it('keeps lexical owners and ambiguous shadows distinct across scripts, modules and inline handlers', () => {
+  const input = '<script>const x=1</script><button onclick="x"></button>' +
+    '<script>function root(x){ function other(x,x){ miss(x) } hit(x) } outside(x)</script>' +
+    '<script type="module">const x=2; inside(x)</script>'
+  const ast = syntax(scripts(input).inputs)
+  const refs = ast.nodes.filter(n => n.type === 'Identifier' && n.name === 'x')
+  const bindings = refs.map(n => ast.bindingAt(n, 'x'))
+  expect(bindings).toEqual([refs[0], refs[0], refs[2], null, null, null, refs[2], refs[0], refs[8], refs[8]])
+  expect(ast.script(refs[1]).attribute?.name).toBe('onclick')
+  expect(ast.parent(refs[6])?.type).toBe('CallExpression')
+})
+
+it('keeps large-script admission mode-specific and invalidates a same-length text edit', () => {
+  const block = '<script>const label="ORIGINAL";' + 'void 0;'.repeat(22000) + '</script>'
+  const source = block + '<script>show()</script>'
+  const all = scripts(source)
+  expect(all.inputs).toHaveLength(2)
+  expect(hasLargeScript(source)).toBe(true)
+  const writers = scripts(source, 'html', undefined, 'writers')
+  expect(writers.inputs.map(s => s.code)).toEqual(['show()'])
+  expect(scripts(source).inputs).toHaveLength(2)
+  const changed = scripts(source.replace('ORIGINAL', 'MODIFIED'))
+  const program = changed.inputs[0].root
+  expect(program.type === 'Program' && program.body[0]).toMatchObject({ declarations: [{ init: { value: 'MODIFIED' } }] })
+  // The offsets in another document with the same script length do not
+  // carry stale references back to the previous revision.
+  expect(changed.inputs[0].offset).toBe(all.inputs[0].offset)
+})
 
 it('tracks a small first write beside an untouched bundle, even on a page full of data', () => {
   const payload = 'a'.repeat(300000)
@@ -74,6 +115,21 @@ it('keeps a Blob serializer pristine and evaluates a bridge-free expression exac
 it('does not resolve a renderer graph for an ordinary indexed value', () => {
   const ast = syntax(scripts('<script>const a=1,b=2; use([a,b][index])</script>').inputs)
   expect(dispatchRoutes({ ...ast, ref() { throw new Error('no invocation to resolve') } })).toEqual([])
+})
+
+it('keeps nested insertions at the same offset in application order and rejects overlaps', () => {
+  const media = 'x'.repeat(200000)
+  const source = media + 'a()'
+  const at = media.length
+  expect(splice(source, [
+    { start: at, end: at, text: 'inner(' },
+    { start: at, end: at, text: 'outer(' },
+    { start: source.length, end: source.length, text: '))' },
+  ])).toBe(media + 'outer(inner(a()))')
+  expect(splice(source, [
+    { start: at, end: at + 2, text: 'b' },
+    { start: at + 1, end: at + 3, text: 'c' },
+  ])).toBeUndefined()
 })
 
 it('retains text, templates, attributes and both adapter indices after embedded media', () => {

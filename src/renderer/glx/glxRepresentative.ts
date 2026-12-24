@@ -60,8 +60,9 @@ export function representative(source: string, target: Thumbnail): Representativ
 
 // A group shares one decoded document, one DOM index and one analysis. Only
 // materialize the requested section, not a serialized copy of every sibling.
-const groupViews = new WeakMap<SharedPageSource, ReturnType<typeof groupView>>()
-function groupView(source: string, plan: SharedPageSource) {
+type SharedIndex = Omit<SharedPageSource, 'update'>
+const groupViews = new WeakMap<SharedIndex, ReturnType<typeof groupView>>()
+function groupView(source: string, plan: SharedIndex) {
   const html = nativeFrameSource(source)?.html ?? source
   const dom = plan.pages.some(p => /^@\d+$/.test(p.id)) ? indexHtmlElements(html).elements : []
   const byStart = new Map(dom.map(node => [node.full.start, node]))

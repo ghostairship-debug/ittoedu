@@ -1,4 +1,5 @@
 import { nativeFrameSource } from '../../../shared/html/nativeFrameSource'
+import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { innerPageControls, programPageControl } from '../../../shared/html/preview/htmlInnerPages'
 import { revealSlides } from '../../../shared/html/v2/glxRevealSlides'
@@ -9,10 +10,12 @@ import { previewPageRoutes } from '../../../shared/html/v2/previewPageRoutes'
  * receives the temporary link alongside the actual program's setter. */
 export function previewPageProjection(source: string) {
   const native = nativeFrameSource(source)
-  let html = native?.html ?? source
+  // A verified single-document export has no outer author fields. Its
+  // embedded player is not a text writer and the child owns all bindings.
+  let html = native?.html ?? markTextOrigins(source)
   const { cursor, program, menu } = previewPageRoutes(html, next => { html = next })
   const plan = JSON.stringify({program,menu}).replaceAll('<', '\\u003c')
-  if (!native) return { html, setup: program || menu.length
+  if (!native) return { html, native: false, setup: program || menu.length
     ? '<script>window[Symbol.for("guoling.preview.pages")]={...' + plan + ',readCursor:' + cursor + '}</script>' : '' }
   const setup = `((readCursor) => {
     const __name = fn => fn, { program, menu } = ${plan};
@@ -39,7 +42,7 @@ export function previewPageProjection(source: string) {
   const tokens = scanHtmlSource(html).tokens
   const at = (tokens.find(t => t.kind === 'start-tag' && t.name === 'head') ??
     tokens.find(t => t.kind === 'start-tag' && t.name === 'html'))?.span.end
-  if (!at) return { html: source, setup: '' }
+  if (!at) return { html: source, native: true, setup: '' }
   html = html.slice(0, at) + '<script>' + setup + '</script>' + html.slice(at)
-  return { html: native.replace(html), setup: '<script>window[Symbol.for("guoling.preview.pages")]={native:true}</script>' }
+  return { html: native.replace(html), native: true, setup: '<script>window[Symbol.for("guoling.preview.pages")]={native:true}</script>' }
 }

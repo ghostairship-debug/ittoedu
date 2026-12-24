@@ -87,7 +87,7 @@ function caption(ast: Syntax, resolve: (node: AnyNode) => AnyNode, expression: A
 
 function labels(source: string) {
   const entries = new Map<string, Writer>()
-  const { inputs, labels } = scripts(source, 'html', undefined, 'author')
+  const { inputs, labels } = scripts(source, 'html', undefined, 'interactive')
   if (!inputs.length) return entries
   const ast = syntax(inputs)
   const model = documentWrites(source, ast, true)

@@ -17,36 +17,46 @@ function createWorker(): Worker {
     : new Worker(entry, { execArgv: [] })
 }
 
+function startSlot(): Slot {
+  const worker = createWorker()
+  const current: Slot = { worker }
+  slots.push(current)
+  worker.on('message', (reply: { ok: boolean; result: ExtractHtmlResourcesResult; error?: { message: string; name?: string } }) => {
+    const job = current.job
+    if (!job) return
+    current.job = undefined
+    worker.unref()
+    if (reply.ok) job.resolve(reply.result)
+    else job.reject(new Error(`HTML 资源分析未完成：${reply.error?.message ?? '分析进程没有返回结果'}`))
+    drain()
+  })
+  const failed = (error: Error) => {
+    const index = slots.indexOf(current)
+    if (index < 0) return
+    slots.splice(index, 1)
+    current.job?.reject(new Error(`HTML 资源分析进程已退出：${error.message}`))
+    current.job = undefined
+    void worker.terminate()
+    drain()
+  }
+  worker.on('error', failed)
+  worker.on('exit', code => failed(new Error(`exit ${code}`)))
+  worker.unref()
+  return current
+}
+
+// Overlap loading the parser with the first HTML read. Only the actual job
+// owns error reporting, and no extra worker is started when a pool exists.
+export function prepareHtmlResourceAnalysis(): void {
+  if (!slots.length) try { startSlot() } catch { /* drain retries on demand */ }
+}
+
 function drain(): void {
   while (waiting.length) {
     let slot = slots.find(value => !value.job)
     if (!slot && slots.length < 2) {
-      let worker: Worker
-      try { worker = createWorker() }
+      try { slot = startSlot() }
       catch (error) { waiting.shift()!.reject(new Error(`HTML 资源分析未能启动：${error instanceof Error ? error.message : String(error)}`)); continue }
-      slot = { worker }
-      slots.push(slot)
-      const current = slot
-      worker.on('message', (reply: { ok: boolean; result: ExtractHtmlResourcesResult; error?: { message: string; name?: string } }) => {
-        const job = current.job
-        if (!job) return
-        current.job = undefined
-        worker.unref()
-        if (reply.ok) job.resolve(reply.result)
-        else job.reject(new Error(`HTML 资源分析未完成：${reply.error?.message ?? '分析进程没有返回结果'}`))
-        drain()
-      })
-      const failed = (error: Error) => {
-        const index = slots.indexOf(current)
-        if (index < 0) return
-        slots.splice(index, 1)
-        current.job?.reject(new Error(`HTML 资源分析进程已退出：${error.message}`))
-        current.job = undefined
-        void worker.terminate()
-        drain()
-      }
-      worker.on('error', failed)
-      worker.on('exit', code => failed(new Error(`exit ${code}`)))
     }
     if (!slot) return
     const job = waiting.shift()!

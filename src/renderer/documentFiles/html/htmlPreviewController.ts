@@ -14,6 +14,14 @@ import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
+type PendingSelection = {
+  handle: string
+  selection?: HtmlTargetReport['selection']
+  report: HtmlTargetReport
+  revision: number
+  bindingVersion: number
+  response?: Promise<{ revision: number; targets: HtmlPreviewResolvedTarget[] }>
+}
 export type HtmlSelectedTarget = { report: HtmlTargetReport; resolved: HtmlPreviewResolvedTarget; intent?: 'select' | 'edit' }
 type FormattedRun = { operationId: string; handle: string; elementStart: number; text: string }
 export type HtmlReloadField = HtmlTargetReport | FormattedRun
@@ -81,7 +89,7 @@ export class HtmlPreviewController {
   private contentEditing = false
   private writing = 0
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
-  private resolvingSelection: { handle: string; selection?: HtmlTargetReport['selection'] } | null = null
+  private resolvingSelection: PendingSelection | null = null
   private requestSerial = 0
   private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
   private modeRequest: { requestId: string; enabled: boolean } | null = null
@@ -426,11 +434,20 @@ export class HtmlPreviewController {
       this.select(null, undefined, probes); return
     }
     const report = targets[0]!
-    const selection = this.resolvingSelection = { handle: report.handle, selection: report.selection }
     const revision = this.revision
+    const previous = this.resolvingSelection
+    const selection: PendingSelection = { handle: report.handle, selection: report.selection, report, revision, bindingVersion: this.bindingVersion }
+    this.resolvingSelection = selection
     try {
-      const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
-        leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+      // Both presses and the double click may arrive before the first
+      // source lookup finishes. A caret move changes only the editor intent.
+      // Every source, writer, geometry or revision change still rebinds.
+      selection.response = previous?.response && previous.revision === revision && previous.bindingVersion === this.bindingVersion
+        && previous.handle === report.handle && equalComponentValue({ ...previous.report, selection: undefined }, { ...report, selection: undefined })
+        ? previous.response
+        : window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+          leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+      const response = await selection.response
       if (!this.active || serial !== this.requestSerial) return
       if (selection.selection) report.selection = selection.selection
       if (revision !== this.revision || response.revision !== revision) {

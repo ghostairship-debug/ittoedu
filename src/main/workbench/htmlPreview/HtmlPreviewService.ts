@@ -2,10 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { projectSiteEntry } from '../../../core/htmlImport/siteEntry'
+import { htmlSaveAnalysis } from '../htmlImport/htmlSaveAnalysis'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
@@ -156,11 +156,11 @@ function notFound(method: string): Response { return htmlPreviewResponse('Not fo
 export function injectEarlyPreviewAgent(source: string, script: string, observe: boolean): string {
   // Author scripts must retain the same ordinals as in the document. Install
   // the preview-only frame bridge and writer lookup after instrumenting them.
-  const author = markTextOrigins(refreshHtmlAuthoringConsumer(source, undefined, { editing: true }))
+  const author = refreshHtmlAuthoringConsumer(source, undefined, { editing: true })
   // The writer instrumentation wraps assignments such as title.textContent,
   // obscuring the program's original page table and guard.
   const pages = previewPageProjection(author)
-  const observed = observe ? observeInlineText(pages.html) : pages.html
+  const observed = observe && !pages.native ? observeInlineText(pages.html) : pages.html
   const page = decorateHtmlFrameAuthoring(observed)
   const setup = observed === pages.html ? '' : `<script>${observedTextSetup}</script>`
   // Run before authored scripts so the agent can distinguish static DOM nodes
@@ -300,7 +300,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           const document = await this.options.readOpenedSource!(filename)
           if (document) openedDocuments.set(filename, document)
           return document
-        }, files: openedSources })
+        }, files: openedSources }, htmlSaveAnalysis(binding.path))
       collectResources = source => collect(source, rootRealPath)
       readLocalFiles = collect.localFiles
     } else {
