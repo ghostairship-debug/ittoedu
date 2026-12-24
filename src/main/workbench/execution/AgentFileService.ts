@@ -591,13 +591,21 @@ export class AgentFileService implements AgentFilePort {
   }
   /** A path chosen as material follows the same live source as file.read.
    * Explicit disk inputs and already delivered attachments keep their own versions. */
-  async readCurrentMaterial(context: AgentFileContext, raw: string) {
+  async readCurrentMaterial(context: AgentFileContext, raw: string,
+    expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>) {
     const filename = await this.authorizeTaskInput(context, raw)
     const opened = await this.host.readOpenedSource(filename, { refresh: true, assertActive: context.assertActive })
     context.assertActive?.()
     if (opened && isSourceDocumentModel(opened.model)) {
       return { path: filename, name: path.basename(filename), version: sourceDocumentVersion(opened),
         bytes: new TextEncoder().encode(opened.model.source) }
+    }
+    if (/\.pdf$/i.test(filename)) {
+      const source = await this.filenameOrDirectory(context, filename, false)
+      context.assertActive?.()
+      const material = await this.host.readCurrentPdfMaterial(source, expected, context.assertActive)
+      context.assertActive?.()
+      return { path: source, name: path.basename(source), ...material }
     }
     return this.readAuthorizedFile(context, filename)
   }

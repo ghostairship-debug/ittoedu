@@ -38,6 +38,9 @@ import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
 import type { WorkflowProductContract } from '../../shared/workbench/workflow'
 import { validateWorkflowProduct, workflowProductFormat } from './WorkflowIntent'
 
+/** Trusted code only. Neither the sealed text nor the assembled bytes enter a tool call. */
+export type WorkflowArtifactAssembler = (text: string) => Promise<Uint8Array>
+
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
 export interface HostToolServices {
   /** The document owner proves a saved source and an opened document share identity; this grants no access. */
@@ -386,12 +389,16 @@ export class HostToolCoordinator {
     await this.services.materials.admit(runId, sourceIds)
   }
   async saveArtifact(runId: string, operationId: string, _requestDigest: string, input: HostArtifactSaveInput,
-    product?: WorkflowProductContract): Promise<ToolResult> {
+    product?: WorkflowProductContract, assemble?: WorkflowArtifactAssembler): Promise<ToolResult> {
     const run = this.writableRun(runId), service = this.services.artifacts
     if (!service) return this.serviceUnavailable('成果文件保存服务尚未接入')
     const previous = await service.lookup(runId, operationId)
     if (previous) return { kind: 'read', data: previous }
+    if (assemble && (product || !input.destination))
+      throw new ToolError('workflow-product-contract', '装配需要明确的交付路径')
     const resolved = resolveArtifactSource(await this.artifactSaveInput(runId, input, Boolean(product)))
+    if (assemble && resolved.kind !== 'delegation')
+      throw new ToolError('workflow-product-contract', '装配仅接受已封存的委派正文')
     if (product && (resolved.kind !== 'delegation' || resolved.name !== product.file
       || resolved.destination.replace(/\\/g, '/') !== product.file))
       throw new ToolError('workflow-product-contract', '正式发布必须使用原作业声明的文件及目标路径')
@@ -405,15 +412,25 @@ export class HostToolCoordinator {
       : resolved.kind === 'compute' ? await this.readComputeArtifact(runId, resolved.job, resolved.name)
         : await this.readDelegationArtifact(runId, resolved.job, resolved.name)
     if (!source) throw new Error('图片资源引用无效')
+    let bytes = source.bytes
     const format = product && workflowProductFormat(product)
-    if (product && format) {
+    if (assemble || (product && format)) {
+      if (assemble && (!('candidateComplete' in source) || source.candidateComplete !== true))
+        throw new ToolError('workflow-product-contract', '委派正文尚未确认完整，未装配')
       let text: string
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(source.bytes) }
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
       catch { throw new ToolError('workflow-product-contract', '声明的文本成果不是有效 UTF-8，原成果保留') }
       if (text.includes('\0')) throw new ToolError('workflow-product-contract', '声明的文本成果含有 NUL，原成果保留')
-      validateWorkflowProduct({ ...product, format }, text)
+      if (product && format) validateWorkflowProduct({ ...product, format }, text)
+      if (assemble) {
+        this.writableRun(runId)
+        bytes = await assemble(text)
+        this.writableRun(runId)
+        if (!(bytes instanceof Uint8Array) || !bytes.byteLength)
+          throw new ToolError('workflow-product-contract', '装配未生成可交付的文件')
+      }
     }
-    return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes: source.bytes, prepareParent: true,
+    return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes, prepareParent: true,
       approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.writableRun(runId) } }) }
   }
   async preflightArtifactSave(runId: string, input: HostArtifactSaveInput, normalizeRelative = false) {

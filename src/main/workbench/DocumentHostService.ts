@@ -44,6 +44,7 @@ import { app } from 'electron'
 import { diagnosticLog } from '../diagnosticLog'
 import { DocumentInputRecovery } from './DocumentInputRecovery'
 import type { MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
+import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
 import { matchesSavedDocument } from './execution/savedDocumentBinding'
 
 function canonicalKey(filename: string): string {
@@ -416,6 +417,26 @@ export class DocumentHostService {
   setOfficeRenderer(render?: OfficeRenderer): void { this.officeRenderer = render }
   setMediaCopyPreparer(prepare?: (source: string, kind: 'file' | 'directory') => Promise<readonly MediaFileDraftInput[]>): void {
     this.mediaCopyPreparer = prepare
+  }
+
+  /** The caller authorizes this exact path first. A chat reference pins the PDF base,
+   * while the unsaved gestures belong to the editor and must not be saved by a read. */
+  async readCurrentPdfMaterial(filename: string, expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>,
+    assertActive?: () => void) {
+    const drafts = await this.mediaCopyPreparer?.(filename, 'file') ?? []
+    assertActive?.()
+    if (drafts.length > 1) throw new Error('此 PDF 有多个打开的当前稿，请确认要使用的版本。')
+    const draft = drafts[0]
+    const binding = draft ? this.artifacts.resolveBinding(draft.binding) : await this.artifacts.bind(filename)
+    if (canonicalKey(binding.path) !== canonicalKey(filename)
+      || (expected?.fileVersion !== undefined && expected.fileVersion !== binding.fileVersion)
+      || (expected?.bindingVersion !== undefined && expected.bindingVersion !== binding.bindingVersion))
+      throw new Error('引用的 PDF 位置或版本已改变，请重新选择。')
+    if (!draft?.operations.length) return { version: binding.fileVersion, bytes: await this.artifacts.read(binding) }
+    const [copy] = await this.fileCoordinator.withFileAccess(() => this.artifacts.captureCopyContent(filename, 'file', drafts))
+    if (!copy) throw new Error('读取期间 PDF 位置已改变，请重新选择。')
+    // Re-encoding a PDF can change metadata. Version the editor's inputs, not its serialization.
+    return { version: `pdf-draft:${documentDigest([binding.fileVersion, draft.operations])}`, bytes: copy.bytes }
   }
 
   /** The original input owner confirms its draft before Main captures an already-open source. */

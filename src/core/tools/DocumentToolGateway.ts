@@ -4,7 +4,7 @@ import type { ProjectEditInput } from '../v2/projectEdit'
 import { glxEditTargets } from './GlxEditScope'
 import { projectSummary } from '../v2/guolingProject'
 import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
-import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
+import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices, type WorkflowArtifactAssembler } from './HostToolServices'
 import { nativeTaskDelivery, nativeAgentMessage } from './NativeTaskDelivery'
 import { hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifactTools'
 import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
@@ -2116,6 +2116,17 @@ export class DocumentToolGateway implements ToolGateway {
       throw new ToolError('invalid-operation', '成果合同只能用于正式发布')
     return this.executeCall(runId, callId, input, (operationId, requestDigest, call) =>
       this.invoke(runId, operationId, requestDigest, { name: 'file.save', input: call.input }, input, undefined, undefined, product))
+  }
+
+  /** The engine preflights and approves this same file.save. The assembler is never model input. */
+  executeWorkflowAssemblySave(runId: string, callId: string, input: ModelToolCall,
+    assemble: WorkflowArtifactAssembler): Promise<ToolResult> {
+    if (ordinaryToolEffect(input.name, input.input) !== 'artifact-save' || typeof assemble !== 'function')
+      throw new ToolError('invalid-operation', '委派装配只能用于成果保存')
+    return this.executeCall(runId, callId, input, async (operationId, requestDigest, call) => {
+      if (this.run(runId).grant.frozenReview) throw new ToolError('not-authorized', '此任务只可观察冻结候选')
+      return this.hostTools.saveArtifact(runId, operationId, requestDigest, hostArtifactSaveSchema.parse(call.input), undefined, assemble)
+    })
   }
 
   /** Resolve a historical web location after admitting the original model call identity. */

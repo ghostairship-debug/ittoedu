@@ -84,6 +84,59 @@ it('rebinds an open PDF inside a moved directory and retains its unsaved edit fo
   await expect(fs.access(original)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('reads only an authorized PDF draft and versions its unsaved gestures independently of the disk', async () => {
+  const h = await fixture()
+  const source = path.join(h.root, 'outside.pdf')
+  const pdf = await PDFDocument.create()
+  pdf.addPage([120, 80]); pdf.addPage([80, 80])
+  await fs.writeFile(source, await pdf.save())
+  const draft = await h.open(source), binding = draft.read().base.binding
+  const context = { runId: 'read-pdf', workspaceRoot: h.directory, permission: 'read-only' as const }
+  let captures = 0
+  h.host.setMediaCopyPreparer(async (filename, kind) => {
+    captures++
+    expect([filename, kind]).toEqual([source, 'file'])
+    return [draft.captureCopyDraft()]
+  })
+  await expect(h.host.agentFiles.readCurrentMaterial(context, source, binding)).rejects.toMatchObject({ code: 'file-not-authorized' })
+  expect(captures).toBe(0)
+  const bound = { ...context, boundPaths: [source] }
+  const read = () => h.host.agentFiles.readCurrentMaterial(bound, source, binding)
+  expect((await read()).version).toBe(binding.fileVersion)
+  await draft.apply({ type: 'pdf.rotate-page', page: 0, degrees: 90 })
+  const rotated = await read()
+  expect(rotated.version).not.toBe(binding.fileVersion)
+  expect((await read()).version).toBe(rotated.version)
+  expect((await PDFDocument.load(rotated.bytes)).getPage(0).getRotation().angle).toBe(90)
+  await draft.apply({ type: 'pdf.delete-page', page: 1 })
+  const trimmed = await read()
+  expect(trimmed.version).not.toBe(rotated.version)
+  expect((await PDFDocument.load(trimmed.bytes)).getPageCount()).toBe(1)
+  await draft.undo()
+  expect((await read()).version).toBe(rotated.version)
+  const disk = await h.host.agentFiles.readAuthorizedFile(bound, source)
+  expect(disk.version).toBe(binding.fileVersion)
+  expect((await PDFDocument.load(disk.bytes)).getPage(0).getRotation().angle).toBe(0)
+  expect(draft.read().operations).toHaveLength(1)
+})
+
+it('rejects stale PDF references, mismatched editor paths and changed draft bases', async () => {
+  const h = await fixture()
+  const filename = path.join(h.directory, 'original.pdf'), other = path.join(h.directory, 'other.pdf')
+  const pdf = await PDFDocument.create(); pdf.addPage([120, 80]); await fs.writeFile(filename, await pdf.save())
+  await fs.copyFile(filename, other)
+  const draft = await h.open(filename), binding = draft.read().base.binding
+  const context = { runId: 'stale-pdf', workspaceRoot: h.directory, permission: 'workspace' as const }
+  const files = h.host.agentFiles
+  await expect(files.readCurrentMaterial(context, filename, { fileVersion: 'stale' })).rejects.toThrow('版本已改变')
+  await expect(files.readCurrentMaterial(context, filename, { bindingVersion: binding.bindingVersion + 1 })).rejects.toThrow('版本已改变')
+  h.host.setMediaCopyPreparer(async () => [draft.captureCopyDraft()])
+  await draft.apply({ type: 'pdf.rotate-page', page: 0, degrees: 90 })
+  await expect(files.readCurrentMaterial(context, other)).rejects.toThrow('位置或版本已改变')
+  pdf.addPage([90, 90]); await fs.writeFile(filename, await pdf.save())
+  await expect(files.readCurrentMaterial(context, filename, binding)).rejects.toThrow('磁盘文件已改变')
+})
+
 it('copies a pending media gesture as current bytes inside the file lock without saving or waiting for its preview', async () => {
   const h = await fixture()
   const source = path.join(h.directory, 'picture.png'), destination = path.join(h.directory, 'copy')

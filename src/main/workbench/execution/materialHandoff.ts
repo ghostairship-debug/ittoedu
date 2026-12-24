@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { savedTable } from './tableWorkflow'
+import { savedPdf } from './pdfWorkflow'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
@@ -429,6 +430,13 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
   const covered: { source: string; sourceVersion: string }[] = []
   const verified = new Map<string, string>()
   for (const node of record.workflow!.definition.nodes) {
+    if (node.kind === 'tool' && node.call.name === 'file.save') {
+      const pdf = savedPdf(record.workflow!, node, output(node.id))
+      // An intentionally selected subset is legal. Only the parent can decide
+      // whether a partial selection satisfies the user's request.
+      if (pdf?.omitted.length) return false
+      for (const ref of pdf?.sources ?? []) verified.set(ref.path, ref.fileVersion ?? ref.version)
+    }
     if (node.kind === 'tool' && node.call.name === 'office.create') {
       const table = savedTable(node, output(node.id))
       if (table?.documentId) {

@@ -103,6 +103,7 @@ import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
 import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableReference, tableSourceChanged, tableTool, tableWorkflowHint } from './tableWorkflow'
+import { compilePdfWorkflow, pdfAssembly, pdfReferences, pdfRequest, pdfSaveCall, pdfTool } from './pdfWorkflow'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
@@ -1588,21 +1589,24 @@ export class ExecutionEngine {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
-      const { choices, ...request } = libraryInputSchema.parse(expandTableRequest(tool.call.input, instruction))
+      const pdf = pdfRequest(tool.call.input)
+      const { choices, ...request } = pdf ? { choices: undefined, goals: [{ goal: instruction }] }
+        : libraryInputSchema.parse(expandTableRequest(tool.call.input, instruction))
       const pending = active.pendingWorkflowDiscovery
       if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
       const { workspaceRoot, fileContext } = record.input
       const { signal } = active.controller
       // Prepare and compose against one catalog revision, including on a supplement.
       const table = !choices && requestsTable(request)
-      const items = !table && this.options.prepareWorkflowMaterials && workspaceRoot
+      const items = !pdf && !table && this.options.prepareWorkflowMaterials && workspaceRoot
         ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
       const lookup = items ? await this.options.prepareWorkflowMaterials!({
         workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext, items, signal,
         permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
         assertActive: () => signal.throwIfAborted(),
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
-      const match = table ? await compileTableWorkflow(request, active, this.options.files)
+      const match = pdf ? await compilePdfWorkflow(pdf, active, this.options.files)
+        : table ? await compileTableWorkflow(request, active, this.options.files)
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
         choices && pending ? { previous: pending.decision, choices } : undefined)
@@ -2002,6 +2006,7 @@ export class ExecutionEngine {
               else throw new Error('LangGraph 不执行旧主助手阶段')
               if (active.ordinary && call.name === 'office.create')
                 call = await composeTableCall(definition, call, active, this.options.files)
+              if (call.name === 'file.save') call = pdfSaveCall(definition, call)
               if (record.taskContinuedFrom && call.name === 'artifact.save' && plannedWorkflowProduct(state.definition, definition)) call.name = 'file.save'
               const glx = await bindGlxWorkflowNode(record, definition.id, call, sources, this.options.gateway,
                 async (binding, documentId) => {
@@ -3330,8 +3335,10 @@ export class ExecutionEngine {
       const canCompose = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
         && permission !== 'read-only' && !options?.delegatedBy && !scoped.length && this.options.workflowLibrary
       const table = canCompose && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
+      const pdf = canCompose && this.options.files?.readCurrentMaterial && pdfReferences(frozen)
       const library = canCompose && await canCompose.hasEnabled(frozen.workspaceId!)
       const methodTool = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool
+        : pdf ? pdfTool(library ? libraryTool : undefined, history.length > 0)
         : library ? libraryTool : undefined
       if (methodTool) tools = [...tools, methodTool]
       // A resumed page can already have a partial file. Offer exclusive creation
@@ -4947,6 +4954,7 @@ export class ExecutionEngine {
       ? graph.definition.nodes.find(value => graph.nodes[value.id]?.runId === record.runId && graph.nodes[value.id]?.callId === tool.callId)
       : undefined
     const product = graph && node ? plannedWorkflowProduct(graph.definition, node) : undefined
+    const assemble = node && pdfAssembly(node, tool.call, active, this.options.files)
     if (record.frozenReview && tool.state !== 'returned') {
       const review = record.frozenReview, prior = record.tools.slice(0, record.tools.indexOf(tool))
       const actions = previewActionCount(tool.call)
@@ -5388,6 +5396,8 @@ export class ExecutionEngine {
               // A lone image request can return its ready resource directly. Keep parallel work asynchronous.
               const waitForResult = imageRequest(tool.call) && (tool.origin === 'host' || !record.tools.some(t => t !== tool && t.requestId === tool.requestId))
               tool.result = await this.options.gateway.executeOrdinaryExternal(record.runId, tool.callId, tool.call, webSource, waitForResult, beforeDispatch)
+            } else if (assemble) {
+              tool.result = await assemble(this.options.gateway, tool.callId)
             } else if (product) {
               tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
             } else if (route === 'gateway') {

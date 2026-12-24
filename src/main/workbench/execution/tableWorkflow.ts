@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
-import type { AgentFileContext, AgentFileService } from '../../../core/tools/AgentFileTools'
+import type { AgentFileService } from '../../../core/tools/AgentFileTools'
+import { readPresetMaterial, type PresetRun as TableRun } from './presetMaterial'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -54,27 +55,15 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 export function requestsTable(input: WorkflowComposition) {
   return input.goals.some(goal => goal.use === method)
 }
-type TableRun = {
-  record: ExecutionRunRecord
-  controller: AbortController
-  permission: AgentFileContext['permission']
-  boundPaths: AgentFileContext['boundPaths']
-  readOnlyRoots?: AgentFileContext['readOnlyRoots']
-}
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
   documentId: z.string().optional() })
 type Pin = z.infer<typeof pinSchema>
 
 async function readTable(run: TableRun, files?: AgentFileService, pin?: Pin) {
-  const { record: { runId, input }, controller: { signal } } = run
-  const ref = tableReference(input, run.record.documentPaths)
-  if (!ref || !files?.readCurrentMaterial || !input.workspaceRoot || run.permission === 'read-only')
+  const ref = tableReference(run.record.input, run.record.documentPaths)
+  if (!ref)
     throw new Error('请在可写工作区引用一份要制成工作簿的完整 JSON 表格。')
-  signal.throwIfAborted()
-  const source = await files.readCurrentMaterial({ runId, workspaceRoot: input.workspaceRoot, permission: run.permission,
-    boundPaths: run.boundPaths, readOnlyRoots: run.readOnlyRoots, signal, assertActive: () => signal.throwIfAborted(),
-    conversationHomeRoot: input.conversationHomeRoot, conversationHome: input.conversationHome }, ref.path)
-  signal.throwIfAborted()
+  const source = await readPresetMaterial(run, files, ref.path)
   if ((ref.version && source.version !== ref.version) || (pin && (ref.path !== pin.source || source.version !== pin.version)))
     throw new Error('制表期间原始数据已变更，未保存过时的工作簿。')
   return { source: ref.path, version: source.version, bytes: source.bytes, ...(ref.documentId ? { documentId: ref.documentId } : {}) }
