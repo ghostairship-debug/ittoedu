@@ -148,11 +148,14 @@ export function effectiveTextField(path: string, source: string, files: Record<s
   // A matching authored placeholder can be hidden by a runtime write,
   // including a write of exactly the same text. Never edit that placeholder.
   if (external) return external
-  const field = inlineField(source, hit)
+  const field = inlineField(source, hit, files)
   return { path, field, ...field?.program }
 }
 
-export function inlineField(source: string, hit: EditorHit) {
+// Selection, confirmation and commit inspect the same source. Retain only
+// immutable syntax for that project snapshot, never a previous hit or value.
+const inspected = new WeakMap<object, { source: string; tree: ReturnType<typeof inspectHtmlSource>; formulas: ReturnType<typeof formulaFields> }>()
+export function inlineField(source: string, hit: EditorHit, files?: Record<string, string | Uint8Array>) {
   if (!hit.text || hit.latex !== undefined) return
   if (hit.live?.workbookCell && hit.text === hit.live.text) {
     const cell = readerWorkbookField(source, hit.live)
@@ -162,7 +165,12 @@ export function inlineField(source: string, hit: EditorHit) {
   if (row?.text) return row.text
   if (hit.observedText) return observedField(source, hit) ?? liveTextField(source, hit)
   if (hit.staticRun === false || row) return liveTextField(source, hit)
-  const tree = inspectHtmlSource(source)
+  let analysis = files && inspected.get(files)
+  if (!analysis || analysis.source !== source) {
+    analysis = { source, tree: inspectHtmlSource(source), formulas: formulaFields(source) }
+    if (files) inspected.set(files, analysis)
+  }
+  const { tree, formulas } = analysis
   // A rendered data row can change places without changing its text or DOM shape.
   // For static markup, also check the key instead of matching by sibling index.
   if (hit.list && !hit.origin) {
@@ -170,5 +178,5 @@ export function inlineField(source: string, hit: EditorHit) {
     const item = host >= 0 ? elementAt(tree, hit.path.slice(0, host + 2)) : undefined
     if (item?.attributes['data-' + hit.list.attribute] !== hit.list.key) return liveTextField(source, hit)
   }
-  return fieldAt(source, tree, hit, formulaFields(source))
+  return fieldAt(source, tree, hit, formulas)
 }

@@ -898,7 +898,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       return null
     }
     const pending: InlineSubmission = { target, source: inputSource, value, composing: false,
-      result: submit().catch(() => {
+      result: textDrafts.submitInline(target, inputSource, submit).catch(() => {
         if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。')
         return null
       }).finally(() => { if (inlineSubmitting.current === pending) inlineSubmitting.current = null }) }
@@ -923,11 +923,14 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const inlineDraft = inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable'
     ? textDrafts.find(inlineTarget, inlineSource) : undefined
   useLayoutEffect(() => {
-    if (!programInput || !(programField || program?.choices.length || inlineTarget?.report.observedText || liveText
-      || lease.development?.running && inlineTarget?.report.jsxCall) || !inlineDraft) return
+    // Save and blur share one pending submission. The active field must
+    // receive its preview patch before recovery retires its saved draft.
+    // A hidden or stale frame has no current hit. Its static input can
+    // still be recovered against the original source span.
+    if (!programInput || !active || departing || !inlineDraft || stale && !liveText && !program) return
     programInput.current = () => inlineComposing ? Promise.resolve(false) : finishInlineRef.current(inlineDraft.value)
     return () => { programInput.current = null }
-  }, [programInput, programField, program, liveText, inlineTarget, inlineDraft, inlineComposing, lease.development?.running])
+  }, [programInput, active, departing, inlineDraft, inlineComposing, stale, liveText, program])
   // A style or geometry override alone still allows a source-backed text edit.
   const displayOnly = selected?.report.kind === 'text' && selected.resolved.status === 'editable'
     && liveText !== 'source' && (Boolean(selected.resolved.locator.authoring) || selectedOverrides?.text !== undefined)

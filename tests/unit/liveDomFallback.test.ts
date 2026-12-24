@@ -6,6 +6,8 @@ import { liveTarget } from '../../src/shared/html/liveTarget'
 import { createHtmlProjection } from '../../src/shared/html/htmlFrameAuthoring'
 import { markGlxStaticText } from '../../src/shared/html/v2/glxStaticText'
 import { jsonListField } from '../../src/shared/html/jsonTextRecords'
+import { inlineField } from '../../src/renderer/glx/glxInlineTarget'
+import { editorHit } from '../../src/renderer/glx/glxSourceEditing'
 
 it('edits the scalar in a parsed list, retaining its type and closure on cold open', () => {
   const src = `<script id="catalog" type="application/json">{"sizes":[32,48],"other":48}</script>
@@ -36,6 +38,35 @@ it('distinguishes a computed reset from an identical HTML initializer', () => {
   const proof = win.eval('window.__glxStaticText') as { (text: Node | null): boolean; replaced(text: Node | null): boolean }
   expect(proof.replaced(win.document.querySelector('b')!.firstChild)).toBe(true)
   expect(proof(win.document.querySelector('strong')!.firstChild)).toBe(true)
+})
+
+it('ignores obsolete GLX descendants after a subtree redraw but retains static and program text', () => {
+  const source = `<html><head></head><body>
+    <section><span><strong>0</strong></span></section>
+    <aside><b>Ready</b></aside><footer>Ready</footer><main></main>
+    <script>
+      for (const box of document.querySelectorAll('section')) box.innerHTML = '<span><strong>' + [].length + '</strong></span>'
+      document.querySelector('aside').innerHTML = '<b>Ready</b>'
+      document.querySelector('main').innerHTML = '<i>Extra</i>'
+    </script></body></html>`
+  const win = open(markGlxStaticText(source))
+  const proof = win.eval('window.__glxStaticText') as { (text: Node): boolean | undefined; replaced(text: Node): boolean }
+  const hit = (selector: string) => {
+    const el = win.document.querySelector(selector)!, node = el.firstChild!
+    const path = []
+    for (let p: Element | null = el; p; p = p.parentElement)
+      path.unshift({ name: p.localName, index: p.parentElement ? Array.from(p.parentElement.children).indexOf(p) : 0,
+        id: p.id, className: p.className })
+    return editorHit.parse({ type: 'glx.edit.hit', request: 1, path, box: path, text: node.nodeValue, live: observe(el),
+      staticRun: proof(node), replacedRun: proof.replaced(node), display: 'inline', translate: 'none',
+      inverse: [1, 0, 0, 1], rect: { x: 0, y: 0, width: 50, height: 20 } })
+  }
+  const weight = hit('strong')
+  expect(weight.replacedRun).toBe(true)
+  expect(inlineField(source, weight)).toBeUndefined()
+  expect(hit('i').replacedRun).toBe(false)
+  expect(inlineField(source, hit('footer'))?.replace('Done')).toBe(source.replace('<footer>Ready', '<footer>Done'))
+  expect(inlineField(source, hit('b'))?.replace('Wait')).toBe(source.replace("'<b>Ready</b>'", "'<b>Wait</b>'"))
 })
 
 function open(source: string) {

@@ -2,10 +2,15 @@ import type { AnyNode } from 'acorn'
 import { encode } from './liveLiteral'
 import { number, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 import { documentWrites, textReplacement } from './v2/documentWrites'
+import { templateCaptionField } from './templateCaption'
+import { listItems, optionLabels, repeatedWrites } from './documentCaptionWrites'
+import { escapeHtmlText } from './htmlSourceEscaping'
+import { decodeHtmlEntities } from './htmlSourceScanner'
 
 type Span = { from: number; to: number; quote?: string }
 type Text = Span & { text: string }
 type Caption = { left?: Text; right?: Text; scalar?: Text; expression: Span; fragments?: Text[] }
+type Writer = { captions: Caption[]; fixed: string[]; html: boolean; label?: Text & { separator: string } }
 const decimal = /-?\d+(?:\.\d+)?/g
 
 function span(ast: Syntax, node: AnyNode, quoted = false): Span {
@@ -81,34 +86,62 @@ function caption(ast: Syntax, resolve: (node: AnyNode) => AnyNode, expression: A
 }
 
 function labels(source: string) {
-  const entries = new Map<string, Caption>()
-  const { inputs, labels } = scripts(source, 'html', undefined, 'interactive')
+  const entries = new Map<string, Writer>()
+  const { inputs, labels } = scripts(source, 'html', undefined, 'author')
   if (!inputs.length) return entries
   const ast = syntax(inputs)
   const model = documentWrites(source, ast, true)
   if (!model) return entries
-  const taken = new Set<string>()
+  const branches = (n: AnyNode): AnyNode[] => n.type === 'ConditionalExpression'
+    ? [...branches(n.consequent), ...branches(n.alternate)] : [n]
+  const add = (selector: string, expressions: AnyNode[], html = false) => {
+    const captions: Caption[] = [], fixed: string[] = []
+    if (!entries.has(selector)) for (const expr of expressions.flatMap(branches)) {
+      const text = string(expr)
+      if (text != null) { fixed.push(text); continue }
+      const row = caption(ast, model.resolve, expr)
+      if (!row) continue
+      if (html) {
+        if (!row.fragments) continue
+        for (const part of row.fragments) part.text = decodeHtmlEntities(part.text)
+      }
+      captions.push(row)
+    }
+    entries.set(selector, { captions, fixed, html })
+  }
+  const taken = new Map<string, number>()
+  for (const { target: { part: { id } } } of model.assignments)
+    if (id) taken.set(id, (taken.get(id) ?? 0) + 1)
   const replaced = new Set(model.assignments.filter(textReplacement).map(w => w.target.elementPath.join('/')))
   for (const write of model.assignments) {
     const { node, target, prop, possible } = write
     const id = target.part.id
-    if (!id || !labels.get(id)) continue
-    if (taken.has(id)) { entries.delete(id); continue }
-    taken.add(id)
-    if (possible || !['textContent', 'innerText'].includes(prop) || node.type !== 'AssignmentExpression' ||
-      node.operator !== '=' || ast.script(node).attribute) continue
-    const value = caption(ast, model.resolve, node.right)
-    if (!value || target.elementPath.some((_, i, p) => replaced.has(p.slice(0, i).join('/')))) continue
-    entries.set(id, value)
+    if (!id || !labels.get(id) || taken.get(id) !== 1) continue
+    if (possible || node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.script(node).attribute) continue
+    if (target.elementPath.some((_, i, p) => replaced.has(p.slice(0, i).join('/')))) continue
+    if (prop === 'innerHTML') {
+      for (const expr of branches(node.right)) {
+        const list = listItems(ast, model, expr)
+        if (list) add('#' + id + ' > ' + list.path, list.values, true)
+      }
+    } else if (prop === 'textContent' || prop === 'innerText') add('#' + id, [node.right])
+  }
+  for (const row of repeatedWrites(ast, model)) {
+    if (row.selector.startsWith('#') && !row.selector.includes(' > ') && !labels.get(row.selector.slice(1))) continue
+    add(row.selector, row.expression ? [row.expression] : [])
+  }
+  for (const { selector, literal, text, separator } of optionLabels(ast, model)) {
+    const label = entries.has(selector) ? undefined : { ...span(ast, literal, true), text, separator }
+    entries.set(selector, { captions: [], fixed: [], html: false, label })
   }
   return entries
 }
 
 // Several hit tests share a draft. Retain only source offsets and decoded
 // fragments, without keeping the document or script syntax trees alive.
-let cached: { source: string; captions: Map<string, Caption> } | undefined
+let cached: { source: string; captions: Map<string, Writer> } | undefined
 
-function compoundField(source: string, value: string, parts: Text[]) {
+function compoundField(source: string, value: string, parts: Text[], html = false) {
   const numeric = /-?\d+(?:(?:\.\d+)|(?::\d+)+)?/g
   const before = [...value.matchAll(numeric)]
   const slots: number[] = []
@@ -137,7 +170,7 @@ function compoundField(source: string, value: string, parts: Text[]) {
         const text = next.slice(left ? left.index + left[0].length : 0, right?.index)
         const part = parts[i]
         if (text === part.text) continue
-        const literal = part.quote ? encode(text, part.quote)
+        const literal = part.quote ? encode(html ? escapeHtmlText(text) : text, part.quote)
           : '"' + encode(text, '"') + '" + (' + source.slice(part.from, part.to) + ')'
         updated = updated.slice(0, part.from) + literal + updated.slice(part.to)
       }
@@ -147,11 +180,44 @@ function compoundField(source: string, value: string, parts: Text[]) {
 }
 
 export function documentNumberField(source: string, selector: string, value: string) {
-  if (!/^#[\p{L}\p{N}_-]+$/u.test(selector) || !/\d/.test(value) ||
-    !source.includes('textContent') && !source.includes('innerText')) return
+  if (!/\d/.test(value) || !/textContent|innerText|innerHTML|output/.test(source)) return
   if (cached?.source !== source) cached = { source, captions: labels(source) }
-  const row = cached.captions.get(selector.slice(1))
-  if (!row) return
+  const path = selector.replace(/:nth-child\(\d+\)/g, '').replace(/^(#[\p{L}\p{N}_-]+)(?:\[data-[\w-]+="[^"]*"\])+(?= > )/u, '$1')
+  const entries = cached.captions
+  let hit: Writer | undefined
+  for (let suffix = path; suffix;) {
+    const match = entries.get(suffix)
+    if (match && hit) return
+    if (match) hit = match
+    const i = suffix.indexOf(' > ')
+    if (i < 0) break
+    suffix = suffix.slice(i + 3)
+  }
+  if (!hit) return
+  const { captions, fixed, html, label } = hit
+  if (label && value.startsWith(label.text + label.separator)) {
+    const rest = value.slice(label.text.length)
+    return {
+      from: label.from, to: label.to, value, override: false, linkedNumber: true,
+      program: { record: '程序原文', key: '标签（保留动态读数）' },
+      replace(next: string) {
+        if (next === value) return source
+        if (!next.endsWith(rest) || !next.slice(0, -rest.length).trim())
+          throw new Error('请保留程序生成的读数和单位，只修改前面的标签。')
+        return source.slice(0, label.from) + encode(next.slice(0, -rest.length), label.quote!) + source.slice(label.to)
+      },
+    }
+  }
+  if (fixed.includes(value)) return
+  const candidates = captions.flatMap(row => {
+    if (html) return row.fragments ? compoundField(source, value, row.fragments, true) ?? [] : []
+    return matchNumber(source, value, row) ??
+      (row.fragments && !row.scalar ? templateCaptionField(source, value, row.fragments) : undefined) ?? []
+  })
+  return candidates.length === 1 ? candidates[0] : undefined
+}
+
+function matchNumber(source: string, value: string, row: Caption) {
   const { left, right, scalar, expression } = row
   const before = value.match(decimal)
   if (before && before.length > 1 && row.fragments && !scalar)

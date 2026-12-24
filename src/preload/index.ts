@@ -351,6 +351,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
       ...(options?.sourceChangeHints ? { sourceChangeHints: options.sourceChangeHints } : {}) }),
     lookup: (documentId, operationId) => invoke(IPC_CHANNELS.documents, { type: 'lookup', documentId, operationId }),
     save: (documentId, path) => invoke(IPC_CHANNELS.documents, { type: 'save', documentId, ...(path ? { path } : {}) }),
+    saveKnownRevision: (documentId, epoch, revision) => invoke(IPC_CHANNELS.documents, { type: 'save', documentId, known: { epoch, revision } }),
     inspectCourseSources: (documentId, epoch) => invoke(IPC_CHANNELS.documents, { type: 'inspect-course-sources', documentId, epoch }),
     previewOfficeCopy: (documentId, epoch, directory) => invoke(IPC_CHANNELS.documents, { type: 'preview-office-copy', documentId, epoch, directory }),
     saveIndependentCopy: (documentId, epoch, office) => invoke(IPC_CHANNELS.documents, { type: 'independent-course-copy', documentId, epoch, office }),

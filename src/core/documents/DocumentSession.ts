@@ -11,11 +11,20 @@ import { documentEqual } from './documentEqual'
 import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHasUnsavedChanges, documentHistorySourceRanges, isolateRecoveryHistory } from './documentStateEffects'
 import { sourceEditsFromChanges, type SourceEdit, type SourceRangeChange } from '../../shared/document/sourceMerge'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof } from '../../shared/workbench/documentSave'
-import { retainDocumentResourceBytes } from '../drivers/resources'
+import { cloneDocumentResources, retainDocumentResourceBytes } from '../drivers/resources'
 import type { GlxV2Driver } from '../drivers/GlxV2Driver'
 
 function glxDriver(driver: DocumentDriver): GlxV2Driver | undefined {
   return 'saveContainer' in driver ? driver as GlxV2Driver : undefined
+}
+
+// Strings are immutable. structuredClone otherwise copies the entire HTML
+// (including embedded media) every time a consumer asks for a snapshot.
+function detachedModel(model: DocumentModel): DocumentModel {
+  // GLX can carry large byte views. Plain files use the same resource
+  // representation as disk observation, including map prototypes.
+  const resources = model.resources.glx ? cloneDocumentResources(model.resources) : structuredClone(model.resources)
+  return { kind: model.kind, source: model.source, resources }
 }
 
 export interface CreateDocumentSession {
@@ -118,7 +127,7 @@ export class DocumentSession {
     const state: DurableDocumentState = {
       schemaVersion: 3, disposition: 'active', documentId: input.documentId, epoch: input.epoch, sequence: 0,
       revision, savedRevision: input.saved ? revision : null,
-      binding: structuredClone(input.binding), model: structuredClone(model),
+      binding: structuredClone(input.binding), model: detachedModel(model),
       past: [], future: [], operations: [], stoppedRuns: [],
     }
     if (input.saved) state.savedModel = state.model
@@ -187,7 +196,7 @@ export class DocumentSession {
 
   readSavedModel(): DocumentModel | undefined {
     const model = this.state.savedModel ?? (this.state.savedRevision !== null ? this.modelAtRevision(this.state.savedRevision) : undefined)
-    return model ? structuredClone(model) : undefined
+    return model ? detachedModel(model) : undefined
   }
 
   /** A frozen export can read a retained revision without changing the active document or History. */
@@ -195,11 +204,11 @@ export class DocumentSession {
     if (!Number.isSafeInteger(revision) || revision < 0 || revision > this.state.revision) return
     const model = this.modelAtRevision(revision)
     if (!model) return
-    return structuredClone({ ...this.readIdentity(), revision,
-      model,
+    return { ...this.readIdentity(), revision,
+      model: detachedModel(model),
       dirty: revision === this.state.revision ? documentHasUnsavedChanges(this.state) : this.state.savedRevision !== revision,
       saving: false, recoverable: true,
-      undoDepth: this.state.past.length, redoDepth: this.state.future.length })
+      undoDepth: this.state.past.length, redoDepth: this.state.future.length }
   }
 
   readSavedSource(): string | undefined {
@@ -246,16 +255,16 @@ export class DocumentSession {
   }
 
   read(): DocumentSnapshot {
-    return structuredClone({
+    return {
       documentId: this.state.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
-      binding: this.state.binding, model: this.state.model,
+      binding: structuredClone(this.state.binding), model: detachedModel(this.state.model),
       dirty: documentHasUnsavedChanges(this.state), saving: this.saving,
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       saveError: this.saveError, recovered: this.recovered,
-      ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: this.state.recoveryDiagnostics } : {}),
+      ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
       ...this.readUndoHead(),
-    })
+    }
   }
 
   subscribe(listener: (event: DocumentEvent) => void): () => void {
@@ -319,11 +328,11 @@ export class DocumentSession {
     this.notifyVersion()
     const head = this.readHead(), model = this.state.model
     const { kind: _kind, projectId: _projectId, ...facts } = head
-    const update = !model.resources.glx && effect && createDocumentModelUpdate(effect)
+    const update = effect && createDocumentModelUpdate(effect)
     for (const listener of this.listeners) {
       // A disconnected/throwing view cannot turn a durable success into a retry.
       let snapshot: DocumentSnapshot | undefined
-      try { listener({ type: 'changed', head, get snapshot() { return snapshot ??= structuredClone({ ...facts, model }) },
+      try { listener({ type: 'changed', head, get snapshot() { return snapshot ??= { ...structuredClone(facts), model: detachedModel(model) } },
         ...(update ? { update: { baseRevision: baseRevision ?? head.revision - 1, baseSequence: head.sequence - 1, model: update } } : {}),
         ...(operationId ? { operationId } : {}) }) } catch { /* view owns its failure */ }
     }
@@ -331,7 +340,8 @@ export class DocumentSession {
 
   private notifyCommit(commit: CommittedDocumentOperation): void {
     if (!this.commitListeners.size) return
-    const detached = structuredClone(commit)
+    const detached = { before: detachedModel(commit.before), after: detachedModel(commit.after),
+      ...structuredClone({ operation: commit.operation, result: commit.result }) }
     for (const listener of this.commitListeners) {
       try { listener(detached) } catch { /* Durable success cannot become a replay. */ }
     }
@@ -636,7 +646,7 @@ export class DocumentSession {
       const loaded = await load(this.read())
       this.driver.validate(loaded.model)
       const next = nextState(this.state)
-      const candidate = { ...structuredClone(loaded.model), resources: retainDocumentResourceBytes(loaded.model.resources, next.model.resources) }
+      const candidate = { ...loaded.model, resources: retainDocumentResourceBytes(loaded.model.resources, next.model.resources) }
       if (!!candidate.resources.glx !== !!this.glx) throw new Error('磁盘格式已改变，当前稿已保留')
       const before = this.state.model
       const denied = this.authoringGuard?.(before, candidate)
@@ -670,7 +680,7 @@ export class DocumentSession {
             result: { status: 'applied', documentId: next.documentId, operationId, beforeRevision, revision: next.revision, persistence: 'recoverable' }, before, after: next.model }
         }
         next.binding = { ...binding, version: loaded.version }
-        if (loaded.diskModel || loaded.matchesDisk) next.savedModel = structuredClone(loaded.diskModel ?? loaded.model)
+        if (loaded.diskModel || loaded.matchesDisk) next.savedModel = detachedModel(loaded.diskModel ?? loaded.model)
         next.savedRevision = loaded.matchesDisk && (diskRevision === undefined || diskRevision === next.revision)
           && documentDigest(next.model) === documentDigest(loaded.model) ? next.revision : null
         next.sequence += 1
@@ -713,7 +723,7 @@ export class DocumentSession {
             const original = this.modelAtRevision(proof.savedRevision)
             const savedModel = proof.savedModel ?? (this.persistence.prepareSave ? undefined : original)
             if (!savedModel) throw new Error('保存查证缺少实际保存模型，已保留当前稿')
-            next.savedModel = structuredClone(savedModel)
+            next.savedModel = detachedModel(savedModel)
             next.model = { ...next.model, resources: next.revision === proof.savedRevision ? next.savedModel.resources
               : original ? capturedResources(next.model, original, next.savedModel) : next.model.resources }
             const denied = this.authoringGuard?.(this.state.model, next.model)

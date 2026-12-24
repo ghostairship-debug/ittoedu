@@ -35,6 +35,10 @@ function staticOriginal(files: ProjectData['files'], path: string, width: number
     fragment.append(summary)
   } else template.innerHTML = display?.projection ?? source
   fragment.querySelectorAll('script, iframe, frame, object, embed, base, meta, title, video, audio, source').forEach(n => n.remove())
+  // Keep original image bytes out of the DOM and XML serializer. The only
+  // substitutions below are our own encoded data URLs, never author markup.
+  const images: string[] = []
+  const marker = crypto.randomUUID()
   fragment.querySelectorAll('img').forEach(node => {
     node.removeAttribute('srcset')
     const src = node.getAttribute('src')
@@ -42,7 +46,7 @@ function staticOriginal(files: ProjectData['files'], path: string, width: number
     node.removeAttribute('src')
     const resolved = localPath(path, src)
     const url = resolved && image(files, resolved)
-    if (url) node.setAttribute('src', url)
+    if (url) node.setAttribute('src', marker + images.push(url))
   })
   fragment.querySelectorAll('link').forEach(node => {
     const ref = node.getAttribute('href')
@@ -57,15 +61,26 @@ function staticOriginal(files: ProjectData['files'], path: string, width: number
   if (!fragment.textContent?.trim() && !fragment.querySelector('img,svg')) return
   const markup = new XMLSerializer().serializeToString(fragment)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><body xmlns="http://www.w3.org/1999/xhtml" style="margin:0;width:100%;height:100%"><style>*{animation:none!important;transition:none!important}</style>${markup}</body></foreignObject></svg>`
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  if (!images.length) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  const parts = svg.split(new RegExp(marker + '([0-9]+)'))
+  for (let i = 1; i < parts.length; i += 2) parts[i] = images[Number(parts[i]) - 1]
+  return new Blob(parts, { type: 'image/svg+xml;charset=utf-8' })
 }
 
 function Original({ files, path, width, height, target }: {
   files: ProjectData['files']; path: string; width: number; height: number; target?: Thumbnail
 }) {
-  const url = useMemo(() => {
+  const drawing = useMemo(() => {
     try { return staticOriginal(files, path, width, height, target) } catch { return undefined }
   }, [files, path, width, height, target])
+  const [objectUrl, setObjectUrl] = useState<string>()
+  useEffect(() => {
+    if (!(drawing instanceof Blob)) return
+    const url = URL.createObjectURL(drawing)
+    setObjectUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [drawing])
+  const url = drawing instanceof Blob ? objectUrl : drawing
   const [failed, fail] = useState<string>()
   return url && failed !== url ? <img draggable={false} alt="" src={url} onError={() => fail(url)} />
     : <span className="glx-rail-fallback">{path.split('.').at(-1)?.toUpperCase()}</span>

@@ -40,7 +40,17 @@ const capture = `<script>(() => {
   };
   // A script can replace the initializer with an equal value (e.g. zero
   // votes). Retain program mapping but don't offer the dead initializer.
-  globalThis.__glxStaticText.replaced = node => !positions.has(node) && textParents.has(node.parentNode);
+  globalThis.__glxStaticText.replaced = node => {
+    if (positions.has(node)) return false;
+    if (textParents.has(node.parentNode)) return true;
+    // innerHTML may replace the entire subtree, including the text's parent.
+    // Only a child occupying an original element slot can alias old markup.
+    for (let el = node.parentElement; el && !positions.has(el); el = el.parentElement) {
+      const parent = el.parentElement, count = counts.get(parent);
+      if (count) return Array.prototype.indexOf.call(parent.children, el) < count;
+    }
+    return false;
+  };
   globalThis.__glxStaticText.edit = (node, value) => {
     invalidate(observer.takeRecords());
     node.data = value;

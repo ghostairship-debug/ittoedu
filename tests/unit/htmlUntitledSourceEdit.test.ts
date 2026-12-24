@@ -45,6 +45,25 @@ async function draft(source: string, resources: DocumentResources = { assets: {}
   return { session, context, service, current, edit }
 }
 
+it('edits a computed output label through its value setter even when the host is static', async () => {
+  const source = '<html><body><output id="net">Due 4</output><script>' +
+    'window.reprice=n=>document.getElementById("net").value="Due "+(n*2);reprice(2)</script></body></html>'
+  const authoring = { authorKey: 'net', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'output', index: 0 }], textIndex: 0, baseline: 'Due 4' } } }
+  const target = { ...paragraph, authoring, rawText: 'Due 4',
+    domPath: [...paragraph.domPath.slice(0, 2), { name: 'output', index: 0 }], live: {
+      selector: '#net', tag: 'output', index: 0, isolated: true, text: 'Due 4', display: 'inline',
+      movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { edit, current } = await draft(source)
+  expect(await edit(target, { kind: 'text', value: 'Total 4' })).toMatchObject({ status: 'applied', patch: { recompute: true } })
+  expect(current()).toContain('<output id="net">Due 4</output>')
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    window.reprice(5)
+    expect(window.document.querySelector('output')!.value).toBe('Total 10')
+  } finally { window.close() }
+})
+
 it('saves a single keyed copy of a shared caption, follows a reorder, and retires the reader on restore', async () => {
   const source = '<html><body><main></main><script>const rows=[{id:"a"},{id:"b"}];' +
     'function draw(){ document.querySelector("main").innerHTML = rows.map(row => `<article data-key="${row.id}"><b>Click</b></article>`).join("") }draw()</script></body></html>'

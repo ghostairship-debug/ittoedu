@@ -257,7 +257,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     setMode('preview')
   }
   const [changingBar, setChangingBar] = useState(false)
-  const playback = useMemo(() => hasAnimationControls(committedSource), [committedSource])
+  const playback = useMemo(() => hasAnimationControls(committedSource, analysis.scan.tokens), [committedSource, analysis])
   const offerPlayback = useMemo(() => playback || /@(?:-webkit-)?keyframes\b|\banimation(?:-name)?\s*:|<link\b[^>]*\bstylesheet\b/i.test(committedSource),
     [committedSource, playback])
   async function togglePlayback() {

@@ -1,6 +1,7 @@
 import { changesMetaUrl, isMetaUrl } from '../../shared/html/modules/moduleMetadata'
-import { parseHtmlStartTag, readHtmlRawText } from '../../shared/html/htmlSourceScanner'
+import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { isHtmlTextReader } from '../../shared/html/liveEdit'
 import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
@@ -716,7 +717,8 @@ type JavaScriptAnalysis = {
 /** This cache contains no filenames, bytes, permission decisions or rewritten URLs. */
 export type JavaScriptAnalysisCache = Map<'script' | 'module' | 'typed', Map<string, JavaScriptAnalysis>>
 
-function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本', typed = false): string {
+function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本', typed = false,
+  inline?: { at: number; ranges: NonNullable<ExtractHtmlResourcesResult['textRanges']> }): string {
   type Node = JavaScriptNode
   // Retain offsets into the author's source. Only the delivery compiler emits JS.
   const syntax = (body: string): Node => {
@@ -1030,7 +1032,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     }
     writeString(value, rewriteUrl(url, name, usage))
   }
-  const visit = (node: Node, withinInertPolyfill = false) => {
+  const visit = (node: Node, withinInertPolyfill = false, parent?: Node) => {
     if (handled.has(node)) return
     moduleMediaUrl(node)
     // An authored HTML image template can name an actual local directory while
@@ -1038,7 +1040,38 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     // media directory; do not infer arbitrary strings or execute the program.
     if (node.type === 'TemplateLiteral') {
       const expressions = node.expressions as Node[], quasis = node.quasis as Array<Node & { value: { cooked: string | null } }>
-      const template = quasis.map((part, index) => (part.value.cooked ?? '') + (index < expressions.length ? `__cw_media_${index}__` : '')).join('')
+      const hole = (index: number) => `__cw_media_${index}__`
+      const template = quasis.map((part, index) => (part.value.cooked ?? '') + (index < expressions.length ? hole(index) : '')).join('')
+      // An output assignment can start or end with a caption next to a
+      // computed value. Only project literal portions of text nodes, never
+      // the interpolation, markup, an attribute, or a URL template.
+      const display = inline && parent?.type === 'AssignmentExpression' && parent.operator === '=' &&
+        parent.right === node && ['innerHTML', 'outerHTML', 'innerText', 'textContent'].includes(memberName(parent.left as Node) ?? '')
+      if (inline && expressions.length && (display || template.includes('<') && template.includes('>'))) {
+        const { tokens, diagnostics } = scanHtmlSource(template)
+        let part = 0, offset = 0
+        if (!diagnostics.length) for (const token of tokens) {
+          if (token.kind !== 'text') continue
+          const { start, end } = token.span
+          if (template[start - 1] !== '>' && !(display && start === 0)) continue
+          if (template[end] !== '<' && !(display && end === template.length)) continue
+          while (part < quasis.length && offset < end) {
+            const literal = quasis[part], cooked = literal.value.cooked ?? ''
+            const limit = offset + cooked.length
+            const left = Math.max(start, offset), right = Math.min(end, limit)
+            if ((display || left === start && right === end) && left < right && right - left <= 1024 &&
+                cooked === code.slice(literal.start, literal.end)) {
+              const text = template.slice(left, right)
+              if (text.trim() && isPlainRecordText(text)) {
+                const at = inline.at + literal.start - offset
+                inline.ranges.push({ start: at + left, end: at + right })
+              }
+            }
+            if (limit >= end) break
+            offset = limit + hole(part++).length
+          }
+        }
+      }
       if (template.includes('<img')) {
         const inspectTemplate = (element: DefaultTreeAdapterTypes.Node): void => {
           if ('tagName' in element && element.tagName === 'img') {
@@ -1190,10 +1223,14 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const value = node[key]
       if (Array.isArray(value)) {
         for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') visit(child as Node, childInInertPolyfill)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') visit(value as Node, childInInertPolyfill)
+      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') visit(value as Node, childInInertPolyfill, node)
     }
   }
   visit(root)
+  if (inline) for (const slot of closureProof.unusedDisplayText()) {
+    if (slot.end - slot.start > 1024 || !isPlainRecordText(code.slice(slot.start + 1, slot.end - 1))) continue
+    inline.ranges.push({ start: inline.at + slot.start + 1, end: inline.at + slot.end - 1 })
+  }
   if (closureProof.networkCalls.some(node => !capturedFetch.has(node))) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   if (dynamicUrls.size) {
     const insertion = (root.body as Node[]).find(statement => !statement.directive)?.start ?? code.length
@@ -1365,7 +1402,12 @@ function keptStyleAttributes(attrs: ParsedAttr[]): ParsedAttr[] {
   return attrs.filter(attribute => ['media', 'title', 'id', 'class', 'nonce'].includes(attribute.name)).map(attribute => ({ ...attribute }))
 }
 
-function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false): string {
+/** Preserve JS quoting, template syntax, HTML tokenizer state and URL-shaped
+ * strings. Only ranges excluded by the dependency analysis can vary. */
+export const isPlainRecordText = (text: string) => !/[\r\n\u2028\u2029\x00\\<>`${}/:]/.test(text)
+
+function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false,
+  ranges?: ExtractHtmlResourcesResult['textRanges']): string {
   const priorFetchBase = sink.fetchBase
   if (!embedded && priorFetchBase !== undefined) sink.fetchBase = baseDir
   // HTML's first base applies to references before it too. Parse only markup,
@@ -1614,9 +1656,10 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       }
       if (!inlined && !src?.hasValue) {
         const baseKind = javascriptKind(attributeBy(tag.attrs, 'type')?.hasValue ? attributeBy(tag.attrs, 'type')!.rawValue : null)
-        body = neutralizeScriptClose(baseKind === 'other'
+        body = neutralizeScriptClose(baseKind === 'other' || isHtmlTextReader(html, tagStart, raw.closeEnd)
           ? body
-          : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`))
+          : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`, false,
+            ranges && { at: tag.end, ranges }))
       }
       const start = tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, false) : html.slice(tagStart, tag.end)
       parts.push(start, body)
@@ -1649,7 +1692,10 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   sink.javascriptAnalysisCache = input.javascriptAnalysisCache
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
-  const html = transformHtml(projectSiteEntry(input.html), sink, siblings)
-  return { html, ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
+  const site = projectSiteEntry(input.html)
+  const ranges: ExtractHtmlResourcesResult['textRanges'] = input.collectTextRanges && site === input.html ? [] : undefined
+  const html = transformHtml(site, sink, siblings, '', false, ranges)
+  ranges?.sort((a, b) => a.start - b.start)
+  return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }
 }

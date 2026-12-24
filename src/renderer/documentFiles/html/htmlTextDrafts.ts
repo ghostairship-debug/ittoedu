@@ -153,6 +153,7 @@ export class HtmlTextDrafts {
   private drafts: readonly HtmlTextDraft[] = []
   private sequence = 0
   private readonly listeners = new Set<() => void>()
+  private readonly submitting = new Set<number>()
   private prepared: PreparedTextDrafts[] = []
   private analysis: HtmlSourceAnalysis | undefined
   setAnalysis(value: HtmlSourceAnalysis) { this.analysis = value }
@@ -251,6 +252,15 @@ export class HtmlTextDrafts {
     if (draft?.value === value) this.discard(draft.id)
   }
 
+  // The committed snapshot can arrive before the editor receives its write
+  // receipt. Only that editor can retire the submitted value or continue typing.
+  async submitInline<T>(target: HtmlSelectedTarget, source: string, submit: () => Promise<T>): Promise<T> {
+    const draft = target.report.live && this.find(target, source)
+    if (!draft?.live) return submit()
+    this.submitting.add(draft.id)
+    try { return await submit() } finally { this.submitting.delete(draft.id) }
+  }
+
   reconcile(source: string): void {
     let drafts = this.drafts
     // Called with committed source only. Typing after Save remains a new draft
@@ -267,7 +277,7 @@ export class HtmlTextDrafts {
     }
     const next = distinctDrafts(drafts.flatMap(draft => {
       if (draft.observedText || draft.program) return [draft]
-      if (draft.live && draft.source === source) return [draft]
+      if (draft.live && (draft.source === source || this.submitting.has(draft.id))) return [draft]
       // Alternatives stay pending, but their addresses must follow disjoint
       // edits so they still compete with newer snapshots of the same field.
       if (draft.alternative && draft.source === source) return [draft]

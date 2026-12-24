@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HtmlDocumentEditor, type HtmlDocumentEditorHandle } from '../../src/renderer/documentFiles/html/HtmlDocumentEditor'
 import { CanvasPlainTextEditor } from '../../src/renderer/ui/CanvasPlainTextEditor'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import * as liveEdit from '../../src/shared/html/liveEdit'
 import { EditorView } from '@codemirror/view'
 
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
@@ -52,7 +53,8 @@ it('finishes editing after a rejected field while retaining its input, and keeps
     rawText: 'old', attributeName: null, rect: { x: 20, y: 20, width: 80, height: 20 }, scriptCreated: false,
     selection: { anchor: 1, focus: 1 }, textStyle: { 'font-family': 'Georgia', 'white-space': 'normal' } }] })
   const input = await screen.findByRole('textbox', { name: '编辑此处文字' })
-  expect(input.style.fontFamily).toBe('Georgia'); expect(input.style.whiteSpace).toBe('normal')
+  // Multiline editing preserves the user's line breaks, even over normal HTML text.
+  expect(input.style.fontFamily).toBe('Georgia'); expect(input.style.whiteSpace).toBe('pre-wrap')
   input.textContent = 'retained input'; fireEvent.input(input)
   fireEvent.click(within(screen.getByRole('toolbar', { name: 'HTML 分页' })).getByRole('button', { name: '完成编辑' }))
   await waitFor(() => expect(view.request().enabled).toBe(false))
@@ -101,6 +103,54 @@ it('patches an exact selected text change despite an unrelated malformed tail, w
   await waitFor(() => expect(view.messages.mock.calls.map(([message]) => message)).toContainEqual(expect.objectContaining({
     type: 'html-preview.patch', handle: 'field', value: 'new', expected: 'old',
   })))
+  expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.open')).toHaveLength(1)
+})
+
+it.each(['static', 'generated'])('saves an active %s title once without re-parsing its pending draft', async kind => {
+  const generated = kind === 'generated'
+  const initial = generated ? '<main></main><script>document.querySelector("main").innerHTML="<p class=title>old</p>"</script>' : source
+  const view = await preview(initial)
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  await waitFor(() => expect(view.request().enabled).toBe(true)); view.acknowledge()
+  const authoring = { authorKey: 'title', record: { kind: 'text', overrides: {},
+    binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: 'old' } } }
+  const live = { tag: 'p', selector: '.title', text: 'old', index: 0, display: 'block', movable: true,
+    rotatable: true, translate: 'none', rotate: 'none', scale: 'none' }
+  if (generated) view.workspaceFiles.mockResolvedValueOnce({ revision: 1, targets: [{ status: 'editable', handle: 'field',
+    locator: { revision: 1, authoring, liveText: 'source', targetKind: 'text', valueSpan: null, expectedRaw: 'old' } }] } as never)
+  view.send({ event: 'targets', intent: 'edit', targets: [{ handle: 'field', kind: 'text', domPath: [{ name: 'p', index: 0 }],
+    sectionOrder: null, rawText: 'old', attributeName: null, rect: { x: 20, y: 20, width: 80, height: 20 },
+    scriptCreated: generated, ...(generated && { live, authoring }) }] })
+  const input = await screen.findByRole('textbox', { name: '编辑此处文字' })
+  input.textContent = 'new title'; fireEvent.input(input)
+  const next = initial.replace('old', 'new title')
+  const lookup = vi.spyOn(liveEdit, 'liveField')
+  let release!: () => void
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  view.workspaceFiles.mockImplementationOnce(async () => {
+    await receipt
+    return { status: 'applied', revision: 2, patch: { kind: 'text', handle: 'field', value: 'new title' } } as never
+  }).mockResolvedValueOnce({ revision: 2, targets: [{ handle: 'field', status: 'editable', locator: {
+    revision: 2, targetKind: 'text', valueSpan: { start: 3, end: 12 }, expectedRaw: 'new title',
+  } }] } as never)
+  const save = () => view.ref.current!.prepare()
+  let saving!: ReturnType<typeof save>, repeat!: ReturnType<typeof save>
+  act(() => { saving = save(); repeat = save() })
+  const edits = () => view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')
+  expect(edits()).toHaveLength(1)
+  expect(edits()[0]![0]).toMatchObject({ target: 'field', change: { kind: 'text', value: 'new title' } })
+  view.mounted.rerender(<HtmlDocumentEditor {...view.props} source={next} committed={{ ...view.props.committed, revision: 2,
+    model: { ...view.props.committed.model, source: next } }} />)
+  expect(lookup).not.toHaveBeenCalled()
+  await act(async () => {
+    release()
+    for (const prepared of await Promise.all([saving, repeat]))
+      expect(prepared).toMatchObject({ ready: true, source: next })
+  })
+  expect(edits()).toHaveLength(1)
+  expect(screen.queryByRole('textbox', { name: '编辑此处文字' })).toBeNull()
+  expect(view.messages.mock.calls.map(([message]) => message).filter(message => message.type === 'html-preview.patch'))
+    .toEqual([expect.objectContaining({ handle: 'field', expected: 'old', value: 'new title' })])
   expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.open')).toHaveLength(1)
 })
 

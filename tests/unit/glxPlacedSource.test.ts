@@ -34,6 +34,20 @@ async function setup(entry = html, extra: Record<string, string | Uint8Array> = 
   return { ...h, change }
 }
 
+it('applies source ranges to the chosen placement only on the exact original revision', async () => {
+  const h = await setup()
+  const from = html.indexOf('天文')
+  const request = { type: 'source', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    path: here.path, edit: here, source: '星空', range: { from, to: from + 2 }, headOnly: true }
+  await expect(operateGlx(h.host, undefined!, { ...request, range: { from, to: html.length + 1 } })).rejects.toThrow()
+  const receipt = await operateGlx(h.host, undefined!, request)
+  expect(receipt).not.toHaveProperty('model')
+  const data = h.snapshot(), copy = data.canvas.blocks[0].path
+  expect(data.files).toMatchObject({ [here.path]: html, [copy]: replacement })
+  await expect(operateGlx(h.host, undefined!, request)).rejects.toThrow('工程已更新')
+  expect((await h.history('undo')).files[copy]).toBeUndefined()
+})
+
 it('detaches a view in place, preserves its workbook and stores the complete edit in one undo step', async () => {
   const h = await setup(html, { '原表.xlsx': await roster() })
   const before = h.snapshot()

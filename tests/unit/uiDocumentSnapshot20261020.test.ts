@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
+import { applyDocumentModelUpdate, createDocumentAcceptedChange, createDocumentModelUpdate } from '../../src/core/documents/documentStateEffects'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import type { DocumentModel, DocumentSnapshot } from '../../src/shared/workbench/document'
 import { uiDocumentEvent, uiDocumentResult, uiDocumentSnapshot } from '../../src/main/workbench/uiDocumentSnapshot'
@@ -29,6 +30,35 @@ function bounded(value: DocumentModel) {
 }
 
 describe('UI document resource backing', () => {
+  it('sends only changed GLX files while preserving the exact media map of the base', () => {
+    const before = model()
+    before.resources.glx = { media: {} }
+    const asset = before.resources.assets.asset
+    const after = { ...before, resources: { ...before.resources, glx: { media: {} },
+      assets: { asset, 'page.html': new TextEncoder().encode('new') } } }
+    const update = createDocumentModelUpdate(createDocumentAcceptedChange(before, after))!
+    expect(Object.keys(update.resources.assets)).toEqual(['page.html'])
+    const applied = applyDocumentModelUpdate(before, update)
+    expect(applied.resources.assets.asset).toBe(asset)
+    expect(applied).toEqual(after)
+    const changed = { ...after, resources: { ...after.resources, glx: { media: {
+      video: { digest: 'a'.repeat(64), size: 2, chunkSize: 65536 as const, mime: 'video/mp4', storageRef: 'a' },
+    } } } }
+    expect(createDocumentModelUpdate(createDocumentAcceptedChange(before, changed))).toBeUndefined()
+  })
+
+  it('acknowledges an unchanged saved revision without sending its source and assets back', () => {
+    const saved = { ...snapshot(), sequence: 3, dirty: false }
+    const known = { epoch: saved.epoch, revision: saved.revision }
+    const request = { type: 'save' as const, documentId: saved.documentId, known }
+    const reply = uiDocumentResult(request, saved)
+    expect(reply).toMatchObject({ revision: 0, sequence: 3, kind: 'text', dirty: false })
+    expect(reply).not.toHaveProperty('model')
+    for (const change of [{ dirty: true }, { epoch: 'reopened' }, { revision: 1 }])
+      expect(uiDocumentResult(request, { ...saved, ...change })).toHaveProperty('model.source', saved.model.source)
+    expect(uiDocumentResult({ type: 'save', documentId: saved.documentId }, saved)).toHaveProperty('model')
+  })
+
   it('copies exact view bytes from both resource containers without changing the Session or source snapshot', async () => {
     const session = await DocumentSession.create({ documentId: 'document', epoch: 'epoch', model: model(),
       binding: { kind: 'untitled', suggestedName: 'draft.txt' } }, new TextDriver(), {

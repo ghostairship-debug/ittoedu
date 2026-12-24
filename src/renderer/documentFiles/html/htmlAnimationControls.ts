@@ -14,8 +14,9 @@ function controlScripts(source: string, tokens: readonly HtmlSourceToken[]) {
   })
 }
 
-export function hasAnimationControls(source: string): boolean {
-  return source.includes(marker) && controlScripts(source, scanHtmlSource(source).tokens).length > 0
+export function hasAnimationControls(source: string, tokens?: readonly HtmlSourceToken[]): boolean {
+  if (!tokens && !source.includes(marker)) return false
+  return controlScripts(source, tokens ?? scanHtmlSource(source).tokens).length > 0
 }
 
 /** Only a marked script is owned here. Don't reserialize the author's document. */

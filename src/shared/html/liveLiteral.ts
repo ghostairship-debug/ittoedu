@@ -13,6 +13,12 @@ type Tag = {
   positionKey?: boolean; toggles?: Set<string>; recordClass?: boolean; idParts?: [string, string]
 }
 type Range = { from: number; to: number }
+type Label = Range & { quote: string; text: string; record?: boolean }
+type Run = Label | AnyNode
+type Caption = {
+  path: Tag[]; left: Label[]; right: Label[]; prefix: string; suffix: string
+  repeated: boolean; owner?: number; fallback?: string
+}
 type Attribute = '"' | "'" | ''
 type ChildFactory = { callee: string; method: string }
 type Entry = Range & { text: string; path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; numeric?: boolean; formatted?: FormattedNumber; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string }
@@ -423,7 +429,9 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
   // for a computed message, even if its first caption happens to match.
   const created = new Map<AnyNode, { tag: Tag; values: AnyNode[]; replaced?: boolean }>()
   const out = new Map<AnyNode, { host?: Tag; repeated: boolean }>()
-  const writes = new Set<string>()
+  // Distinguish the template that produces a host's first text node from a
+  // different assignment to the same host. Store only unique source offsets.
+  const writes = new Map<string, number | undefined>()
   const toggles = new Set<string>()
   const returns = new Map<AnyNode, AnyNode[]>()
   const appended = new Map<AnyNode, AnyNode[]>()
@@ -539,7 +547,8 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
         sinks.push({ value: n.right, host: prop === 'innerHTML' && n.operator === '=' ? element?.tag ?? host(n.left.object) : undefined })
       if (prop && /^(textContent|innerText|outerText|innerHTML|outerHTML)$/.test(prop)) {
         const selector = receiver(n.left.object)
-        if (selector) writes.add(selector)
+        if (selector) writes.set(selector, !writes.has(selector) && prop === 'innerHTML' && n.operator === '='
+          ? ast.script(n.right).offset + n.right.start : undefined)
       }
     } else if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression') {
       const method = keyOf(n.callee)
@@ -555,7 +564,7 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
       if (element && method === 'replaceChildren') element.replaced = true
       if (method === 'replaceChildren') {
         const selector = receiver(n.callee.object)
-        if (selector) writes.add(selector)
+        if (selector) writes.set(selector, undefined)
       }
       if (method && /^(insertAdjacentHTML|write|writeln|html|createContextualFragment|parseFromString|setHTML)$/.test(method)) {
         const value = n.arguments[method === 'insertAdjacentHTML' ? 1 : 0]
@@ -637,7 +646,7 @@ function rawOffset(raw: string, cooked: string, at: number) {
 function indexSource(html: string) {
   const index: Index = new Map(), images: Index = new Map()
   const unresolved: Tag[][] = []
-  const captions: { path: Tag[]; prefix: string; suffix: string; left?: Range & { quote: string }; right?: Range & { quote: string } }[] = []
+  const captions: Caption[] = []
   const hosts = new Map<string, Tag>()
   const ast = syntax(renderScripts(html, hosts))
   const { out, writes, created, renderedCalls, toggles, repeatedSites, classRecords, labels } = renderOutputs(ast, hosts)
@@ -898,6 +907,41 @@ function indexSource(html: string) {
   // A conditional fragment can be returned inside another template. Preserve
   // enclosing roles, including IDs built from a stable record property.
   const embedded = new Map<AnyNode, Tag[]>()
+  function labelLiteral(node: AnyNode) {
+    const text = node.type === 'TemplateElement' ? node.value.cooked : string(node)
+    if (text == null || /<[a-z!/]/i.test(text)) return
+    const trim = node.type === 'TemplateElement' ? 0 : 1
+    const from = start(node)
+    return { from: from + trim, to: from + node.end - node.start - trim,
+      quote: trim ? html[from] : '`', text: decodeHtmlEntities(text) }
+  }
+  // Expand labels on the two sides of a conditional statically. An arithmetic
+  // operand stays opaque and is never replaced by the number seen on screen.
+  function branchParts(node: AnyNode): Run[] {
+    const label = labelLiteral(node)
+    if (label) return label.text ? [label] : []
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 1) {
+      const [left, right] = node.quasis.map(labelLiteral)
+      if (left && right) return [left, node.expressions[0], right]
+    }
+    if (node.type === 'BinaryExpression' && node.operator === '+') {
+      const right = labelLiteral(node.right)
+      if (right) return [...branchParts(node.left), right]
+      const left = labelLiteral(node.left)
+      if (left) return [left, node.right]
+    }
+    return [node]
+  }
+  function enclosingPath(path: Tag[], args: AnyNode[]) {
+    return path.map(tag => {
+      const id = tag.attrs.get('id')?.match(/^([^\0]*)\0(\d+)\0([^\0]*)$/)
+      const key = id && args[+id[2]]
+      if (!id || !key || !/^(id|key|uid|uuid|code|slug)$/.test(keyOf(key) ?? '')) return tag
+      const owner = { ...tag, idParts: [id[1], id[3]] as [string, string] }
+      slots.set(owner, args)
+      return owner
+    })
+  }
   function enclose(expr: AnyNode, path: Tag[], args: AnyNode[]) {
     if (expr.type === 'ConditionalExpression') {
       enclose(expr.consequent, path, args)
@@ -913,14 +957,7 @@ function indexSource(html: string) {
       else for (const stmt of fn.body.body)
         if (stmt.type === 'ReturnStatement' && stmt.argument) enclose(stmt.argument, path, args)
     } else if (expr.type === 'BinaryExpression' && expr.operator === '+' || expr.type === 'Literal' || expr.type === 'TemplateLiteral') {
-      embedded.set(expr, path.map(tag => {
-        const id = tag.attrs.get('id')?.match(/^([^\0]*)\0(\d+)\0([^\0]*)$/)
-        const key = id && args[+id[2]]
-        if (!id || !key || !/^(id|key|uid|uuid|code|slug)$/.test(keyOf(key) ?? '')) return tag
-        const owner = { ...tag, idParts: [id[1], id[3]] as [string, string] }
-        slots.set(owner, args)
-        return owner
-      }))
+      embedded.set(expr, enclosingPath(path, args))
     }
   }
   const combined = new Set<AnyNode>()
@@ -993,6 +1030,64 @@ function indexSource(html: string) {
       const offset = (i: number) => part.from + rawOffset(part.raw, part.text, i - part.at)
       return { from: offset(at), to: offset(to), quote: part.quote }
     }
+    function addCaption(value: string, at: number, first: boolean) {
+      const runs: Run[] = []
+      let cursor = 0
+      function capture(end: number) {
+        if (cursor === end) return true
+        const part = literal(at + cursor, at + end)
+        if (!part) return false
+        runs.push({ ...part, text: decodeHtmlEntities(value.slice(cursor, end)) })
+        return true
+      }
+      for (const marker of value.matchAll(/\0(\d+)\0/g)) {
+        const expr = args[+marker[1]]
+        if (!expr || !capture(marker.index)) return
+        runs.push(expr)
+        cursor = marker.index + marker[0].length
+      }
+      if (!capture(value.length)) return
+      const base = enclosingPath(path, args)
+      const owner = first && output?.host === path.at(-1) ? start(root) : undefined
+      function submit(seq: Run[], fallback?: string, scope?: Scope) {
+        const expressions = seq.filter((part): part is AnyNode => 'type' in part)
+        if (!expressions.length) return
+        // A labelled calculation may begin with a property of the very
+        // record that supplies the DOM key. Bind that exact property rather
+        // than searching the document for the rendered name.
+        if (expressions.length === 2 && expressions[0] === seq[0]) {
+          for (const row of entryScopes(expressions[0], path, loop) ?? []) {
+            const field = read(expressions[0], row)
+            const name = field && labelLiteral(field)
+            if (field && name?.text && ast.parent(field)?.type === 'Property' &&
+              !suppliesKey(path, args, row, field))
+              submit([{ ...name, record: true }, ...seq.slice(1)], fallback, row)
+          }
+          return
+        }
+        if (expressions.length !== 1) return
+        const i = seq.indexOf(expressions[0])
+        const left = seq.slice(0, i) as Label[], right = seq.slice(i + 1) as Label[]
+        const prefix = left.map(p => p.text).join(''), suffix = right.map(p => p.text).join('')
+        if (!/\p{L}/u.test(prefix + suffix)) return
+        const concrete = bindPath(base, args, scope, loop)
+        if (scope) {
+          const row = classRows.get(scope)!
+          const index = base.indexOf(row.tag)
+          if (index < 0) return
+          concrete[index] = { ...concrete[index], required: 'class' }
+        }
+        captions.push({ path: concrete, prefix, suffix, left, right, repeated, owner, fallback })
+      }
+      const branch = runs.findIndex(run => 'type' in run && run.type === 'ConditionalExpression')
+      const expr = runs[branch]
+      if (!expr || !('type' in expr) || expr.type !== 'ConditionalExpression') return submit(runs)
+      for (const candidate of [expr.consequent, expr.alternate]) {
+        const other = candidate === expr.consequent ? expr.alternate : expr.consequent
+        submit([...runs.slice(0, branch), ...branchParts(candidate), ...runs.slice(branch + 1)],
+          runs.length === 1 ? labelLiteral(other)?.text : undefined)
+      }
+    }
     for (const token of scanHtmlSource(content).tokens) {
       const depth = path.length
       const position = token.kind === 'start-tag' && !args.length && !segment ? (counts[depth] = (counts[depth] ?? 0) + 1) : undefined
@@ -1028,6 +1123,7 @@ function indexSource(html: string) {
         if (!trimmed) continue
         const match = slot.exec(trimmed)
         if (match && args[+match[1]]) {
+          if (args[+match[1]].type === 'ConditionalExpression') addCaption(value, token.span.start, first)
           enclose(args[+match[1]], path, args)
           expression(args[+match[1]], path, true, args, undefined, repeated)
           continue
@@ -1039,13 +1135,7 @@ function indexSource(html: string) {
           unresolved.push(path.slice())
           // Keep the expression in a mixed run. Its literal neighbours can
           // have a single source even when the value changes every frame.
-          const slots = value.split(/\0\d+\0/)
-          if (!repeated && slots.length === 2 && /\p{L}/u.test(slots.join(''))) {
-            const [left, right] = slots
-            captions.push({ path: bindPath(path.slice(), args, undefined, loop), prefix: decodeHtmlEntities(left), suffix: decodeHtmlEntities(right),
-              left: left ? literal(token.span.start, token.span.start + left.length) : undefined,
-              right: right ? literal(token.span.end - right.length, token.span.end) : undefined })
-          }
+          addCaption(value, token.span.start, first)
           continue
         }
         const at = token.span.start + value.indexOf(trimmed)
@@ -1155,6 +1245,7 @@ function matches(path: Tag[], target: Pick<Target, 'tag' | 'selector'>, exact?: 
       const tag = path[cursor]
       const test = (row: Map<string, string>) =>
         (!tag.required || tag.required === 'id' && !!id && id === row.get('id')
+          || tag.required === 'class' && row.get('class')?.split(/\s+/).every(c => classes.includes(c))
           || attributes.some(([key, value]) => key === tag.required && row.get(key) === value))
         && (!id || row.get('id') === id || !exact && tag.idParts && id.startsWith(tag.idParts[0]) &&
           id.endsWith(tag.idParts[1]) && id.length > tag.idParts[0].length + tag.idParts[1].length)
@@ -1223,7 +1314,7 @@ export function literalTextOwner(source: string) {
       if (proof.duplicate || entry.path.some(node => node.positionKey)) return null
       if (conflicted(unresolved, entry, target) ||
         found && (found.from !== entry.from || found.to !== entry.to || found.text !== entry.text)) return
-      for (const written of writes) if (written === tag || matches(entry.path, { tag, selector: written })) return
+      for (const written of writes.keys()) if (written === tag || matches(entry.path, { tag, selector: written })) return
       found = entry
     }
     if (uncertain) return
@@ -1241,30 +1332,52 @@ export function replacedCaption(source: string, target: Target) {
 export function captionAroundNumber(source: string, target: Target) {
   if (!/\d/.test(target.text) || !/\p{L}/u.test(target.text)) return
   const { captions, writes } = cached(source)
-  const hits = captions.filter(c => target.text.startsWith(c.prefix) && target.text.endsWith(c.suffix) && matches(c.path, target))
+  const hits = captions.filter(c => target.text !== c.fallback && target.text.startsWith(c.prefix) &&
+    target.text.endsWith(c.suffix) && /^-?\d+(?:\.\d+)?$/.test(target.text.slice(c.prefix.length, target.text.length - c.suffix.length))
+    && matches(c.path, target, undefined, true))
   if (hits.length !== 1) return
-  const { prefix, suffix, left, right, path } = hits[0]
+  const { prefix, suffix, left, right, path, owner, repeated } = hits[0]
   const run = target.text.slice(prefix.length, target.text.length - suffix.length)
-  if (!/^-?\d+(?:\.\d+)?$/.test(run) || !left && !right || prefix && !left || suffix && !right) return
   const numeric = /-?\d+(?:\.\d+)?/g
   const initial = Array.from(target.text.matchAll(numeric))
   const token = initial.findIndex(item => item.index === prefix.length && item[0] === run)
   if (token < 0) return
-  for (const selector of writes)
+  for (const [selector, writer] of writes) {
+    if (owner != null && writer === owner) continue
     if (selector === target.tag || matches(path, { tag: target.tag, selector })) return
-  return { from: (left ?? right)!.from, to: (right ?? left)!.to,
-    value: target.text, override: false, linkedNumber: true, program: { record: '程序原文', key: '文字（保留动态数字）' },
+  }
+  const labels = [...left, ...right]
+  const key = repeated ? (labels.some(part => part.record) ? '记录名和共用文案' : '共用文案') : '文字'
+  return { from: Math.min(...labels.map(p => p.from)), to: Math.max(...labels.map(p => p.to)),
+    value: target.text, override: false, linkedNumber: true, program: { record: '程序原文', key: key + '（保留动态数字）' },
     replace(value: string) {
       if (value === target.text) return source
       const numbers = Array.from(value.matchAll(numeric))
       const at = numbers[token]?.index
       if (at === undefined || initial.length !== numbers.length || numbers.some((item, i) => item[0] !== initial[i][0]) ||
-          !left && value.slice(0, at) !== prefix || !right && value.slice(at + run.length) !== suffix)
+          !left.length && value.slice(0, at) !== prefix || !right.length && value.slice(at + run.length) !== suffix)
         throw new Error('请保留程序生成的数字，只修改旁边的文字。')
-      let next = source
-      if (right) next = next.slice(0, right.from) + encode(escapeHtmlText(value.slice(at + run.length)), right.quote) + next.slice(right.to)
-      if (left) next = next.slice(0, left.from) + encode(escapeHtmlText(value.slice(0, at)), left.quote) + next.slice(left.to)
-      return next
+      const updates: Label[] = []
+      function change(parts: Label[], before: string, after: string) {
+        if (before === after) return
+        let pos = 0
+        for (const part of parts) {
+          const lead = before.slice(0, pos)
+          pos += part.text.length
+          const tail = before.slice(pos)
+          if (after.length < lead.length + tail.length || !after.startsWith(lead) || !after.endsWith(tail)) continue
+          const text = after.slice(lead.length, after.length - tail.length)
+          if (part.record && (/<|\r/.test(text) || decodeHtmlEntities(text) !== text))
+            throw new Error('记录名称会同时用于网页和纯文字，请使用普通文字。')
+          updates.push({ ...part, text })
+          return
+        }
+        throw new Error('请分开修改相邻的文案。')
+      }
+      change(left, prefix, value.slice(0, at))
+      change(right, suffix, value.slice(at + run.length))
+      return updates.sort((a, b) => b.from - a.from).reduce((text, p) => text.slice(0, p.from) +
+        encode(p.record ? p.text : escapeHtmlText(p.text), p.quote) + text.slice(p.to), source)
     } }
 }
 
@@ -1285,7 +1398,7 @@ export function liveLiteral(source: string, target: Target): (Range & {
   const hits = index.get(text)?.filter(entry => matches(entry.path, target, undefined, !!entry.formatted))
   if (!hits?.length || conflicted(unresolved, hits[0], target)) return
   const { from, to, shared, quote, html, local } = hits[0]
-  for (const selector of writes)
+  for (const selector of writes.keys())
     if (selector === target.tag || matches(hits[0].path, { tag: target.tag, selector })) return
   if (hits.some(hit => hit.from !== from || hit.to !== to || hit.html !== html)) return
   const replaceMarkup = !shared && hits[0].splittable

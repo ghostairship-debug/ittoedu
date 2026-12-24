@@ -1,4 +1,5 @@
 import type { DocumentCommand, DocumentDriver, DocumentModel } from '../../shared/workbench/document'
+import { splitsSurrogate } from '../../shared/document/sourceMerge'
 import { cloneDocumentResources, emptyDocumentResources, validateDocumentResources } from './resources'
 
 /** Decode failure is recognizable before the host wraps it for IPC. */
@@ -10,9 +11,11 @@ export class TextEncodingError extends Error {
   }
 }
 
+const wellFormed = (String.prototype as { isWellFormed?(): boolean }).isWellFormed
 function sourceIsValid(source: string): void {
   if (typeof source === 'string' && source.includes(String.fromCharCode(0))) throw new TextEncodingError('文件含二进制零字节，不能作为 UTF-8 源文编辑')
-  if (typeof source !== 'string' || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(source)) throw new TypeError('纯文本必须是有效 Unicode 源文')
+  if (typeof source !== 'string' || (wellFormed ? !wellFormed.call(source) : /[\uD800-\uDFFF]/u.test(source)))
+    throw new TypeError('纯文本必须是有效 Unicode 源文')
 }
 
 export const createTextDriver = (): DocumentDriver => new TextDriver()
@@ -39,24 +42,28 @@ export class TextDriver implements DocumentDriver {
     if (detached) this.validate(model)
     text(model)
     let source: string
-    if (command.type === 'markdown.replace') source = command.source
-    else if (command.type === 'markdown.splice') {
+    if (command.type === 'markdown.replace') {
+      source = command.source
+      sourceIsValid(source)
+    } else if (command.type === 'markdown.splice') {
       const { from, to, text: insert } = command
       sourceIsValid(insert)
       if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from || to > model.source.length) {
         throw new RangeError('纯文本修改范围已失效')
       }
-      sourceIsValid(model.source.slice(0, from))
-      sourceIsValid(model.source.slice(to))
+      // The current model and inserted text are already valid. Only the
+      // actual cut positions can introduce an unpaired surrogate.
+      if (splitsSurrogate(model.source, from) || splitsSurrogate(model.source, to))
+        throw new TypeError('纯文本必须是有效 Unicode 源文')
       source = model.source.slice(0, from) + insert + model.source.slice(to)
     } else throw new TypeError('纯文本 Driver 不支持该操作')
-    sourceIsValid(source)
     const resources = command.resources ?? model.resources
     if (command.resources) validateDocumentResources(resources)
     return { kind: 'text', source, resources: detached ? cloneDocumentResources(resources) : resources }
   }
   withRevision(model: DocumentModel, revision: number): DocumentModel {
-    this.validate(model)
+    // Session calls this only with a validated command result or history.
+    text(model)
     if (!Number.isSafeInteger(revision) || revision < 0) throw new RangeError('文档版本无效')
     return model
   }

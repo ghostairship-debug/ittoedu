@@ -25,7 +25,7 @@ import { GlxLockedError } from '../../core/glx/auxiliary'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
-import { createDocumentJournal, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
+import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
@@ -569,7 +569,7 @@ export class DocumentHostService {
     for (const filename of filenames) {
       try {
         const real = await fs.realpath(filename), stat = await fs.stat(filename, { bigint: true })
-        facts.set(filename, `${real}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`)
+        facts.set(filename, `${real}:${documentFileStamp(stat)}`)
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; facts.set(filename, 'missing') }
     }
     return facts
@@ -693,11 +693,13 @@ export class DocumentHostService {
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
     if (previous && previous.path === snapshot.binding.path
-      && await this.unchangedDiskObservation(previous, knownVersion === undefined))
+      && await this.unchangedDiskObservation(previous, knownVersion === undefined)) {
+      if (!previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version)
+        return { bindingVersion: snapshot.binding.bindingVersion, version: previous.version, model: null }
       return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }),
         version: previous.version, ...(previous.dependenciesChanged && { dependenciesChanged: true }),
-        model: !previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version
-          ? null : structuredClone(previous.model) }
+        model: structuredClone(previous.model) }
+    }
     let captured: HtmlDiskObservation | undefined
     const { version, model } = await this.readDisk(snapshot.binding.path, snapshot.kind, observation => {
       captured = observation
@@ -806,6 +808,7 @@ export class DocumentHostService {
     const base = { saveId, documentId, epoch: initial.epoch }
     let observedRevision = initial.revision, terminal = false, enteredSession = false
     let savingProjectId: string | undefined
+    let verifiedStamp: string | undefined
     let documentName = initial.binding.kind === 'file' ? path.basename(initial.binding.path) : initial.binding.suggestedName
     const observer: DocumentSaveObserver = progress => {
       onProgress?.(progress)
@@ -823,6 +826,9 @@ export class DocumentHostService {
           && prepared.binding.bindingVersion === progress.binding.bindingVersion && prepared.binding.version === progress.binding.version
           && this.registry.has(documentId) && this.registry.get(documentId) === session) {
           const observation = this.sourceDiskObservation(prepared.model, prepared.binding, prepared.publication, prepared.sources, prepared.directoryDependency)
+          verifiedStamp = prepared.stamp
+          if (observation && verifiedStamp && !observation.dependencies.size)
+            observation.physical = new Map([[observation.path, `${observation.path}:${verifiedStamp}`]])
           if (observation) this.htmlDiskObservations.set(session, observation)
           else this.htmlDiskObservations.delete(session)
         }
@@ -850,7 +856,7 @@ export class DocumentHostService {
             binding: saved.binding, warnings: [...(receipt.warnings ?? [])] })
         } catch { throw error }
       }
-      if (saved.binding.kind === 'file') await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version)
+      if (saved.binding.kind === 'file') await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version, verifiedStamp)
       await this.refreshInputBinding(saved)
       return saved
     }).catch(error => {

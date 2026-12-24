@@ -28,6 +28,14 @@ export function uiDocumentEvent(event: DocumentEvent): DocumentHostEvent {
 
 /** These are the document API's declared carriers, not an arbitrary JSON walk. */
 export function uiDocumentResult(input: DocumentHostRequest, result: unknown): unknown {
+  if (input.type === 'save' && input.known) {
+    const snapshot = result as DocumentSnapshot
+    if (!snapshot.dirty && snapshot.sequence !== undefined && snapshot.epoch === input.known.epoch &&
+      snapshot.documentId === input.documentId && snapshot.revision === input.known.revision) {
+      const { model, ...head } = snapshot
+      return { ...head, kind: model.kind }
+    }
+  }
   switch (input.type) {
     case 'list':
     case 'recoverable':

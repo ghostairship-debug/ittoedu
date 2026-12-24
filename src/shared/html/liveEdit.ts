@@ -5,6 +5,8 @@ import { liveClone } from './liveClone'
 import { compiledTextField } from './compiledTextField'
 import { documentTitleField } from './v2/documentWrites'
 import { documentNumberField } from './documentNumberField'
+import { selectedRecordField } from './selectedRecordField'
+import { tableOutputLabel } from './tableOutputLabel'
 import { jsonListField } from './jsonTextRecords'
 import { readerWorkbookField } from './readerWorkbook'
 import { liveReactRecord, liveTargetSchema, type LiveTarget } from './liveTarget'
@@ -38,6 +40,14 @@ const reader = (react: boolean) => readerStart + 'd=document.getElementById("gl-
   '}));o.observe(document.documentElement,{attributeFilter:[...k],childList:true,characterData:true,characterDataOldValue:!!g.size,subtree:true});' +
   'd.glTake=(s,i,v,g)=>{const n=a.findIndex(r=>r.selector===s&&r.index===i&&r.after===v&&JSON.stringify(g)===JSON.stringify(r.guard));' +
   'if(n<0)return;const r=a.splice(n,1)[0];if(!a.length)o.disconnect();return r.before}})()</script>'
+
+// Only our exact reader writes Text.data without touching any resource URL.
+// A modified script, even with the same id, needs normal dependency analysis.
+export function isHtmlTextReader(source: string, start: number, end: number) {
+  if (!source.startsWith(readerStart, start)) return false
+  const block = source.slice(start, end)
+  return block === reader(false) || block === reader(true)
+}
 
 export type HtmlTextOverride = { selector: string; index: number; before: string; after: string; guard?: LiveTarget['guard']; detached?: boolean }
 const key = (r: Pick<HtmlTextOverride, 'selector' | 'index' | 'guard'>) => r.index + ':' + r.selector + (r.guard ? ':' + JSON.stringify(r.guard) : '')
@@ -187,6 +197,10 @@ export function liveField(source: string, target?: LiveTarget, options?: { nativ
     if (title) return title
     const numberField = target.isolated && index === 0 && documentNumberField(source, selector, value)
     if (numberField) return numberField
+    const selected = selectedRecordField(source, target)
+    if (selected) return selected
+    const linkedLabel = tableOutputLabel(source, target)
+    if (linkedLabel) return linkedLabel
     const list = target.isolated && index === 0 && jsonListField(source, selector, value)
     if (list) return list
     const caption = captionAroundNumber(source, { tag: target.tag, selector, text: value, index })

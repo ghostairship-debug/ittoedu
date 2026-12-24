@@ -481,7 +481,7 @@ export class DocumentFileSession {
           try { await this.submit(source, this.group?.id) }
           catch (error) { this.deferredHistoryInput = true; throw error }
         } else if (this.pendingAttachments.size) await this.submit(this.state.source, this.group?.id)
-        if (readCurrent) await this.projection.drain()
+        if (readCurrent) await this.projection.synchronize()
         else await this.projection.flushInput()
         if (!skipHistoryTask || !this.deferredHistoryInput) break
       }
@@ -504,13 +504,17 @@ export class DocumentFileSession {
       this.update({ saving: true, error: null })
       try {
         this.saveCapture = undefined
-        const untitled = this.committedDocument?.binding.kind === 'untitled'
-        const saved = untitled ? await this.documents.saveWithDialog(this.projection!.documentId) : await this.documents.save(this.projection!.documentId)
+        const current = this.committedDocument!
+        const untitled = current.binding.kind === 'untitled'
+        const saved = untitled ? await this.documents.saveWithDialog(current.documentId)
+          : this.documents.saveKnownRevision ? await this.documents.saveKnownRevision(current.documentId, current.epoch, current.revision)
+          : await this.documents.save(current.documentId)
         if (!saved) return false
-        this.receiveSavedSource(saved)
+        this.receiveSavedSource('model' in saved ? saved : { ...saved, model: current.model })
         if (untitled) this.poll()
         this.project()
-        const disk = await this.documents.observeFile(this.projection!.documentId)
+        const disk = await this.documents.observeFile(this.projection!.documentId,
+          saved.binding.kind === 'file' ? saved.binding.version : undefined)
         await this.observe(disk)
         this.schedule()
         return true

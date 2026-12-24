@@ -6,6 +6,8 @@ export const liveTargetSchema = z.object({
   selector: z.string().min(1).max(2048).regex(/^(?:[\p{L}\p{N}_\-.#:()> ]|\[(?:data-[a-z-]+|aria-label)="[\p{L}\p{N}_.:/@+% ，、·（）-]{0,192}"\])+$/u),
   tag: z.string(), text: z.string().optional(), index: z.int().nonnegative().optional(), isolated: z.boolean().optional(),
   localText: z.boolean().optional(),
+  selectValues: z.array(z.object({ id: z.string(), value: z.string() })).optional(),
+  textSlotCount: z.int().positive().optional(),
   ordinal: z.boolean().optional(),
   workbookCell: z.object({
     block: z.string().min(1), page: z.string().min(1),
@@ -228,7 +230,12 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
     !(el as HTMLElement).style?.getPropertyPriority('translate') && el.getClientRects().length === 1
   const rotatable = movable && !(el as HTMLElement).style?.getPropertyPriority('rotate') &&
     (!style.rotate || style.rotate === 'none' || /^[-+.\de]+deg$/i.test(style.rotate))
-  const index = node?.nodeType === 3 ? Array.from(el.childNodes).filter(child => child.nodeType === 3).findIndex(child => child === node) : -1
+  const slots = node?.nodeType === 3 ? Array.from(el.childNodes).filter(child => child.nodeType === 3) : []
+  const index = slots.findIndex(child => child === node)
+  // A renderer can select a source record via a separate drop-down. Take
+  // just the selected keys on text hits, without inspecting form inputs.
+  const selectValues = index >= 0 && el.id ? Array.from(doc.querySelectorAll<HTMLSelectElement>('select[id]'))
+    .filter(s => s.id && !s.multiple && s.selectedIndex >= 0).map(s => ({ id: s.id, value: s.value })) : []
   // A generated id ending in a loop counter is no stronger than nth-child
   // when every record has the same caption and no other key.
   if (!guard && index >= 0 && /#[\w-]+-\d+(?: > |$)/.test(selector)) {
@@ -292,6 +299,8 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
     }
   }
   return { selector, tag: el.localName, display: style.display, movable, rotatable,
+    ...(selectValues.length && { selectValues }),
+    ...(index >= 0 && !isolated && el.id && { textSlotCount: slots.length }),
     ...(workbookCell && { workbookCell }),
     translate: style.translate || 'none', rotate: style.rotate || 'none', scale: style.scale || 'none',
     ...(guard && { guard }),

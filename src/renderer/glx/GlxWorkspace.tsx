@@ -2,6 +2,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, GitFork, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, Save, Search, Send, SquarePen, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../ui/DismissibleError'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
+import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
+import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { blockOnPage, blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
@@ -89,13 +91,14 @@ function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: 
   return { ...preview, retry: () => { setPreview(current => ({ ...current, error: undefined })); retry(value => value + 1) } }
 }
 
-function Original({ project, active, playing, livePage, stateId, onError, ...frame }: Frame & {
+function Original({ project, active, playing, livePage, stateId, onError, savingInline, ...frame }: Frame & {
   stateId?: string | null
+  savingInline: boolean
   project: ProjectData; active: boolean; playing: boolean; livePage: boolean; onError(message: string): void
 }) {
   const html = /\.html?$/i.test(frame.path)
   // A newer revision may be compiling. Never pair its source with the previous frame's URL.
-  const loaded = usePreview(frame, html, active, project)
+  const loaded = usePreview(frame, html, active && !savingInline, project)
   const source = loaded.project?.files[frame.path]
   if (!loaded.url) return loaded.error ? <div className="glx-preview-error" data-path={frame.path} data-block={frame.blockId}>
     <DismissibleError message={loaded.error} />
@@ -187,6 +190,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [focus, setFocus] = useState<Focus>()
   const [imageId, setImageId] = useState<string>()
   const [editing, showEditing] = useState(false)
+  const [savingInline, setSavingInline] = useState(false)
   const dirtyInput = useRef(false)
   const markInput = useCallback((owner: string, dirty: boolean) => {
     const owners = inputOwners.current
@@ -249,6 +253,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     for (const listener of listeners.current) listener()
   }, [documentId])
   const refresh = useCallback(async () => {
+    const current = latest.current?.snapshot
+    if (current && api.readHead) {
+      const { kind, projectId: _projectId, ...head } = await api.readHead(documentId)
+      if (head.epoch === current.epoch && head.revision === current.revision && kind === current.model.kind) {
+        const snapshot = { ...head, model: current.model }
+        receive(snapshot)
+        return snapshot
+      }
+    }
     const snapshot = await api.read(documentId)
     receive(snapshot)
     return snapshot
@@ -276,11 +289,19 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     } catch (e) { report(e); return false }
   }, [refresh, report])
   const save = useCallback(async (saveAs = false) => {
+    // Recompiling the preview of the newly committed source shares the main
+    // thread with persistence. Keep the previous, non-editable frame mounted
+    // until the save has settled, then refresh to the latest revision.
+    const inline = !saveAs && inputOwners.current.has('inline')
+    if (inline) setSavingInline(true)
     try {
       if (!await drain()) return false
-      const result = await api.saveWithDialog(documentId, saveAs)
+      const current = latest.current!.snapshot
+      const result = !saveAs && current.binding.kind === 'file' && api.saveKnownRevision
+        ? await api.saveKnownRevision(documentId, current.epoch, current.revision)
+        : await api.saveWithDialog(documentId, saveAs)
       if (!result) return false
-      receive(result)
+      receive('model' in result ? result : { ...result, model: current.model })
       setError('')
       return true
     } catch (e) {
@@ -288,6 +309,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       // A new failure, even with the same message, gets a fresh close button.
       setError(previous => ({ saveAs, message: explain(e), attempt: typeof previous === 'string' ? 1 : previous.attempt + 1 }))
       return false
+    } finally {
+      if (inline) setSavingInline(false)
     }
   }, [api, documentId, drain, receive])
   const history = useCallback(async (type: 'undo' | 'redo', fromEditor = false) => {
@@ -426,8 +449,19 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       if (event.type === 'closed') return
       const header = event.type === 'changed' ? event.snapshot : event.head
       if (header.documentId !== documentId) return
+      const current = latest.current?.snapshot
       if (event.type === 'changed') receive(event.snapshot, event.operationId)
-      else void refresh().catch(e => { if (attached) report(e) })
+      else if (event.type === 'updated' && current && current.epoch === event.head.epoch &&
+        current.revision === event.baseRevision && current.sequence === event.baseSequence) {
+        const { kind: _kind, projectId: _projectId, ...facts } = event.head
+        try { receive({ ...facts, model: applyDocumentModelUpdate(current.model, event.model) }, event.operationId) }
+        catch { void refresh().catch(e => { if (attached) report(e) }) }
+      }
+      else if (event.type === 'state' && latest.current && latest.current.snapshot.epoch === event.head.epoch &&
+        latest.current.snapshot.revision === event.head.revision) {
+        const { kind: _kind, projectId: _projectId, ...facts } = event.head
+        receive({ ...facts, model: latest.current.snapshot.model })
+      } else void refresh().catch(e => { if (attached) report(e) })
     })
     const flush = async () => {
       if (!await drain()) throw new Error('请先处理正在编辑的原件。')
@@ -511,8 +545,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const edit = await sharedSource.choose(placement, path)
     const before = latest.current?.snapshot
     if (!before || before.humanEditingBlocked || before.revision !== expectedRevision) throw new Error('原稿已更新，请重新定位这一处。')
-    const result = await track(glx({ type: 'source', ...scopeOf(before), path, source, edit }))
-    receive(result)
+    const original = latest.current!.project.files[path]
+    const change = typeof original === 'string' && documentSourceReplacement(original, source)
+    const content = change ? { source: change.text, range: { from: change.from, to: change.to } } : { source }
+    const result = await track(glx({ type: 'source', ...scopeOf(before), path, ...content, edit, headOnly: true as const }))
+    // The normal change event already delivered the committed source. If the
+    // reply wins the race (or an event was missed), read the authoritative copy.
+    if ('model' in result) receive(result as DocumentSnapshot)
+    else if (latest.current?.snapshot.revision !== result.revision) await refresh()
     setError('')
     const current = latest.current!.project
     const target = placement.blockId
@@ -939,7 +979,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
                 ? <GlxMediaSlot {...scope} path={path} pageId={item.id} blockId={blockId} project={project}
                     media={snapshot.model.resources.glx?.media[path]} owner={visible}
                     playing={visible && preview && shown && active && !suspended} onError={setError} />
-                : <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project}
+                : <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project} savingInline={savingInline}
                   stateId={visible ? stateId : paused?.stateId}
                   pageId={item.id} path={path} blockId={blockId} active={active && !suspended && (visible || !!(focus?.liveHost && focus.ownerPageId === item.id))}
                   livePage={shown && (visible && preview || paused?.pageId === item.id) || presenter.isLive(item.id, blockId)}

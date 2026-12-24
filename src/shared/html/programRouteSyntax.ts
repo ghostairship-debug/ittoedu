@@ -1,5 +1,6 @@
 import { parse, tokenizer, type AnyNode } from 'acorn'
 import { scanHtmlSource, type HtmlAttributeSpan } from './htmlSourceScanner'
+import { legacyConsumerId, legacyRuleScript } from './v2/legacyReplay'
 
 type Input = { code: string; offset: number; attribute?: HtmlAttributeSpan; label?: string }
 export type Script = Input & { root: AnyNode; module: boolean; documentSource?: string; dataId?: string }
@@ -31,7 +32,7 @@ export function exceedsScriptBudget(code: string) {
   return false
 }
 
-type Analysis = 'complete' | 'interactive' | 'writers'
+type Analysis = 'complete' | 'interactive' | 'writers' | 'author'
 function scriptType(attrs: readonly HtmlAttributeSpan[]) {
   if (attrs.some(a => a.name === 'src')) return
   const type = attrs.find(a => a.name === 'type')?.decodedValue?.toLowerCase().trim()
@@ -91,7 +92,12 @@ export function scripts(html: string, kind: 'html' | 'module' = 'html', entryHtm
       if (type === 'json') data.push({ code: html.slice(token.span.start, token.span.end),
         offset: token.span.start, dataId: attrs.find(a => a.name === 'id')?.decodedValue ?? '' })
       if (type !== 'module' && type !== 'script') continue
-      read({ code: html.slice(token.span.start, token.span.end), offset: token.span.start }, type === 'module')
+      const code = html.slice(token.span.start, token.span.end)
+      // A generated replay adapter cannot supply the author's data. Skip it
+      // only for source lookup, keeping the original offsets and writer IDs.
+      if (mode === 'author' && (attrs.some(a => a.name === 'id' && legacyConsumerId.test(a.decodedValue ?? '')) ||
+        legacyRuleScript.test(code))) continue
+      read({ code, offset: token.span.start }, type === 'module')
     }
     if (token.kind !== 'start-tag') continue
     const id = token.attributes?.find(a => a.name === 'id')?.decodedValue

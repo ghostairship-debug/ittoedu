@@ -1,4 +1,4 @@
-import type { DocumentSnapshot } from './document'
+import type { DocumentSnapshot, DocumentSnapshotHead } from './document'
 import type { RecentProjectEntry } from '../ipcTypes'
 import type { GlxTransferRequest } from '../../core/v2/glxTransfer'
 import type { GlxImageChange } from './glxImageDisplay'
@@ -33,7 +33,7 @@ export type GlxAction =
   | { type: 'preview'; pageId: string; path?: string; blockId?: string; editing?: boolean }
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
   | { type: 'project'; operations: ProjectEditInput['operations'] }
-  | { type: 'source'; path: string; source: string; edit?: GlxSourceEdit }
+  | { type: 'source'; path: string; source: string; range?: { from: number; to: number }; edit?: GlxSourceEdit; headOnly?: boolean }
   | { type: 'sources'; changes: GlxSourceChange[]; operations?: ProjectEditInput['operations'] }
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
@@ -59,6 +59,7 @@ export type GlxDesktopRequest = { type: 'new'; title?: string }
   | (GlxAction & GlxDocumentScope)
 
 export type GlxDesktopResponse<T extends GlxDesktopRequest> =
+  T extends { type: 'source'; headOnly: true } ? DocumentSnapshotHead :
   T extends { type: 'recent-projects' } ? RecentProjectEntry[] :
   T extends { type: 'pick-original' } ? string | null :
   T extends { type: 'open' } ? DocumentSnapshot | 'locked' :

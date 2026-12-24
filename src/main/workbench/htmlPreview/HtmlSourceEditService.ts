@@ -1,4 +1,5 @@
-import type { DocumentOperation, DocumentOperationResult, DocumentResources, DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentCommand, DocumentOperation, DocumentOperationResult, DocumentResources, DocumentSnapshot } from '../../../shared/workbench/document'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { scanHtmlSource, indexHtmlElements } from '../../../shared/html/htmlSourceScanner'
 import type { HtmlPreviewEditOutcome, HtmlPreviewRequest, HtmlPreviewResolvedTarget } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
@@ -33,6 +34,14 @@ type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
 type SourceEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit-source' }>
 type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget }
 type Splice = { from: number; to: number; text: string }
+
+// The command is bound to a checked revision. Send the actual replacement
+// once, leaving the editor's precise textChanges intact for range mapping.
+function sourceCommand(source: string, updated: string, resources?: DocumentResources): DocumentCommand {
+  const edit = documentSourceReplacement(source, updated)
+  return edit ? { type: 'markdown.splice', ...edit, ...(resources && { resources }) }
+    : { type: 'markdown.replace', source: updated, ...(resources && { resources }) }
+}
 
 /** Use the measured parent matrix even for a generated object. Only its
  * address differs from a static element. Repeated gestures compose with a
@@ -158,7 +167,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
         operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
         textChanges: { source: edit.changes, flow: [] },
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: updated } } })
+        mutation: { type: 'command', command: sourceCommand(source, updated) } })
       if (result.status === 'unchanged') return { status: 'unchanged', revision: result.revision }
       if (result.status !== 'applied') return { status: 'rejected', reason: 'conflict' }
       return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true, reload: true }
@@ -198,11 +207,15 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       }
       const child = framePath && (!chain || chain === '[]') ? retained.frames?.get(framePath) : undefined
       const html = child?.html ?? model.source
-      // A static worksheet cell and its script snapshot are one source edit,
-      // even if the current preview has not replaced the table yet.
+      // An output.value assignment can replace the text in a static element
+      // without marking it as script-created. Require a native writer before
+      // preferring that assignment to the placeholder.
+      const output = report.live?.tag === 'output' && !report.scriptCreated && !framePath && report.kind === 'text'
+        ? liveField(html, report.live, { nativeOnly: true }) : undefined
       if (report.kind === 'text' && report.authoring?.record.kind === 'text' && (!chain || chain === '[]') &&
-          report.live?.workbookCell && report.live.text === report.rawText && !report.observedText && !framePath &&
-          !context.lease.development?.running && readerWorkbookField(html, report.live)) {
+          report.live && report.live.text === report.rawText && !report.observedText && !framePath &&
+          !context.lease.development?.running && (report.live.workbookCell && readerWorkbookField(html, report.live) ||
+            output && !output.override && 'linkedNumber' in output && output.linkedNumber)) {
         resolved = { handle: report.handle, status: 'editable', locator: { ...identity, targetKind: 'text',
           elementSpan: { start: 0, end: 0 }, valueSpan: null, expectedRaw: report.rawText, attributeName: null,
           authoring: report.authoring, liveText: 'source' } }
@@ -260,7 +273,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         } catch { return { status: 'rejected', reason: 'not-editable' } }
       }
       if ((!range || address.liveRange) && address.authoring && report.live &&
-        (report.scriptCreated || change.kind === 'text' && address.liveText === 'source' && report.live.workbookCell)
+        (report.scriptCreated || change.kind === 'text' && address.liveText === 'source')
         && (!nested || child) && !context.lease.development?.running
         && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText
           || change.kind === 'image' && address.liveImage)) {
@@ -303,7 +316,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         if (child) updated = child.replace(updated)
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
-          mutation: { type: 'command', command: { type: 'markdown.replace', source: updated } } })
+          mutation: { type: 'command', command: sourceCommand(source, updated) } })
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
           : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
@@ -442,7 +455,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
           textChanges: { source: changes, flow: [] },
-          mutation: { type: 'command', command: { type: 'markdown.replace', source: updated, ...(resources && { resources }) } } })
+          mutation: { type: 'command', command: sourceCommand(source, updated, resources) } })
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
           : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
@@ -463,7 +476,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
           textChanges: { source: edit.changes, flow: [] },
-          mutation: { type: 'command', command: { type: 'markdown.replace', source: edit.source } } })
+          mutation: { type: 'command', command: sourceCommand(source, edit.source) } })
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision } : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true, patch: { handle: request.target, kind: record.report.kind, value: record.report.rawText } }
       }
@@ -531,7 +544,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
         operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
         textChanges: { source: changes, flow: [] },
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: updated } } })
+        mutation: { type: 'command', command: sourceCommand(source, updated) } })
       if (result.status !== 'applied') {
         return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
           : { status: 'rejected', reason: 'conflict' }

@@ -28,7 +28,9 @@ export class UnresolvedHtmlAuthoringEdit extends Error {
 }
 
 function softwareRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
-  if (!source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes(HTML_IMAGE_LAYOUT_ID) && !source.includes('cw-html-frame-bootstrap') && !source.includes('__cwPageTextOverrides')) return []
+  // Editor views already index this revision. Check actual tags there instead
+  // of scanning the entire embedded media pool for each software marker.
+  if (!tokens && !source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes(HTML_IMAGE_LAYOUT_ID) && !source.includes('cw-html-frame-bootstrap') && !source.includes('__cwPageTextOverrides')) return []
   return indexHtmlElements(source, tokens?.() ?? scanHtmlSource(source).tokens).elements.filter(element =>
     element.endTag && (element.name === 'script' && [HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, HTML_IMAGE_LAYOUT_ID, 'cw-html-frame-bootstrap'].includes(element.id ?? '')
       || element.name === 'script' && !element.id && legacyRuleScript.test(source.slice(element.content.start, element.content.end))

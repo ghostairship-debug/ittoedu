@@ -5,14 +5,15 @@ import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { bitmapEditSource, prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
-import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
+import { splitsSurrogate } from '../../../shared/document/sourceMerge'
 import { editImageFile } from '../mediaFiles/imageFileEditing'
 import { glxImageChangeSchema } from '../../../shared/workbench/glxImageDisplay'
 import { prepareImageResource } from '../admittedImageResource'
 import { GlxError, isGlxV2 } from '../../../core/glx/container'
 import { UserFacingError } from '../../../shared/errors'
 import { readSelectedPresentation } from '../../pptImportService'
-import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
+import { bindingsSchema, parseProject, sourcePath } from '../../../core/v2/guolingProject'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
 import { glxImageExtensions, glxImportExtensions } from '../../../shared/workbench/glxDesktop'
@@ -54,7 +55,8 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('open'), path: id, passphrase: id.optional() }),
   z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
   z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
-  z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(),
+  z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string(), headOnly: z.boolean().optional(),
+    range: z.strictObject({ from: z.int().nonnegative(), to: z.int().nonnegative() }).optional(),
     edit: z.strictObject({ pageId: id, blockId: id.optional(), path: sourcePath, scope: z.enum(['one', 'all']) }).optional() }),
   z.strictObject({ type: z.literal('sources'), ...scope,
     changes: z.array(z.strictObject({ path: sourcePath, before: z.string().optional(), after: z.string(),
@@ -129,6 +131,29 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   }
   const { documentId, epoch, baseRevision } = input
   const session = host.registry.get(documentId)
+  // Resolve the edit on the Session queue against the exact revision used by
+  // the editor. No detached project round trip is needed for a text command.
+  if (input.type === 'source') {
+    const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId: randomUUID(),
+      requestDigest: documentDigest(input) }, ({ model, revision }) => {
+      if (revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
+      const data = modelToProjectData(model), before = data.files[input.path]
+      if (typeof before !== 'string') throw new Error('该原件不能以文本形式修改。')
+      let source = input.source
+      if (input.range) {
+        const { from, to } = input.range
+        if (from > to || to > before.length || splitsSurrogate(before, from) || splitsSurrogate(before, to))
+          throw new Error('原件修改范围已失效，请重新选择。')
+        source = before.slice(0, from) + source + before.slice(to)
+      }
+      if (before === source) return model
+      if (input.edit) editPlacedSource(data, input.path, source, input.edit)
+      else data.files[input.path] = source
+      return projectDataToGlxModel(parseProject(data), model)
+    })
+    if ('code' in result) throw Object.assign(new Error(result.message), { code: result.code, status: result.status })
+    return input.headOnly ? session.drainHead() : uiDocumentSnapshot(session.read())
+  }
   const snapshot = await session.drain()
   if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
   if (input.type === 'protection') return session.glx.encryption === 'passphrase'
@@ -242,11 +267,7 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
       { actor: 'human', expectedRevision: baseRevision })
   } else {
     let data = project.snapshot()
-    if (input.type === 'source') {
-      if (typeof data.files[input.path] !== 'string') throw new Error('该原件不能以文本形式修改。')
-      if (input.edit) editPlacedSource(data, input.path, input.source, input.edit)
-      else data.files[input.path] = input.source
-    } else if (input.type === 'sources') {
+    if (input.type === 'sources') {
       // Stage every file and placement on one detached snapshot. A missing before only creates a file.
       const changed = new Set<string>()
       for (const { path, before, after, copy, trial } of input.changes) {

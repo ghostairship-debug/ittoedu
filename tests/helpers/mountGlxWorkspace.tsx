@@ -11,6 +11,10 @@ import { glxProjectGateway } from './glxProjectGateway'
 export async function mountGlxWorkspace() {
   // Node's structuredClone returns host-realm bytes even in jsdom.
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  if (!HTMLElement.prototype.scrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView') })
+  }
   vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer))
   onTestFinished(() => { vi.unstubAllGlobals() })
   const h = await glxProjectGateway({ 'notes.html': '<main>讲义</main>' })

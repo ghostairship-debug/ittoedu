@@ -253,6 +253,11 @@ export class GlxV2Driver implements DocumentDriver {
     assertModel(result)
     return result
   }
+  // The text driver already detaches incoming resources. Session does not
+  // need to clone both the outgoing and incoming project around this call.
+  applyValidated(model: DocumentModel, command: DocumentCommand): DocumentModel {
+    return this.apply(model, command)
+  }
   withRevision(model: DocumentModel, revision: number): DocumentModel {
     assertModel(model)
     return text.withRevision(model, revision)

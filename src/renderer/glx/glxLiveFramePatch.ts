@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { readerMathFields } from '../../shared/document/readerMath'
+import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { renderDocumentMath } from '../../shared/document/render'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { usesToc } from '../../core/v2/chapterOperations'
@@ -46,8 +47,9 @@ export function sameFrameInputs(a: ProjectData, b: ProjectData, path: string, pa
     // depends on its destination ID/path, not the destination HTML body.
     if (/\.html?$/i.test(key) && typeof old === 'string' && typeof next === 'string' &&
         a.deck.pages.some(p => p.path === key)) return !(embeds ??= canEmbedPage(a.files[path]) || canEmbedPage(b.files[path]))
-    return old instanceof Uint8Array && next instanceof Uint8Array && old.length === next.length &&
-      old.every((value, i) => value === next[i])
+    if (!(old instanceof Uint8Array && next instanceof Uint8Array && old.length === next.length)) return false
+    for (let i = 0; i < old.length; ++i) if (old[i] !== next[i]) return false
+    return true
   })
 }
 
@@ -146,11 +148,10 @@ const liveHistory = new WeakMap<HTMLIFrameElement, LiveHistory>()
 export function rememberLivePatches(frame: HTMLIFrameElement, from: string, to: string, patches: FramePatch[], reverse: FramePatch[]) {
   const existing = liveHistory.get(frame)
   const history: LiveHistory = existing?.source === from ? existing : { source: from, cursor: 0, changes: [] }
-  let offset = 0, left = from.length, right = to.length
-  while (offset < left && offset < right && from.charCodeAt(offset) === to.charCodeAt(offset)) offset++
-  while (left > offset && right > offset && from.charCodeAt(left - 1) === to.charCodeAt(right - 1)) { left--; right-- }
+  const change = documentSourceReplacement(from, to)
+  if (!change) return
   history.changes.length = history.cursor
-  history.changes.push({ offset, removed: from.slice(offset, left), added: to.slice(offset, right), patches, reverse })
+  history.changes.push({ offset: change.from, removed: from.slice(change.from, change.to), added: change.text, patches, reverse })
   liveHistory.set(frame, history)
 }
 function knownPatches(frame: HTMLIFrameElement, before: string, after: string) {

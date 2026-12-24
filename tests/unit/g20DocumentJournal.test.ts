@@ -11,6 +11,8 @@ import { recordDocumentJournalPayload } from '../../src/main/workbench/documentJ
 import { journalIdentity } from '../../src/main/workbench/JournalBindingIndex'
 import { markdownReferences, readDocumentMarkdownResources } from '../../src/main/workbench/documentSourceResources'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
+import * as container from '../../src/core/glx/container'
+import { createDocumentStateTransition } from '../../src/core/documents/documentStateEffects'
 import { createMarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { parseDocumentMarkdown } from '../../src/shared/document/markdown'
 import type { DocumentModel, DurableDocumentState } from '../../src/shared/workbench/document'
@@ -38,6 +40,20 @@ function state(documentId = 'document-a', sequence = 0): DurableDocumentState {
     binding: { kind: 'untitled', suggestedName: '未命名.md' }, model: model(), past: [], future: [], operations: [], stoppedRuns: [] }
 }
 const journalFile = (directory: string, id: string) => path.join(directory, `${createHash('sha256').update(id).digest('hex')}.journal`)
+it('recovers the saved source from the accepted revision, retaining a distinct in-flight save', async () => {
+  const { directory, journal } = await fixture()
+  const before: DurableDocumentState = { ...state(), schemaVersion: 3, model: model('first') }
+  await journal.append(before)
+  const saved = { ...before, sequence: 1, savedRevision: 0, savedModel: model('first') }
+  const delta = createDocumentStateTransition(before, saved)
+  expect(delta.savedModel).toEqual({ current: true })
+  await journal.appendTransition!(delta, saved)
+  await waitForBindingIndex(journalFile(directory, saved.documentId), saved.sequence)
+  expect((await createDocumentJournal({ directory }).recover(saved.documentId))?.savedModel).toEqual(saved.model)
+  const concurrent = { ...saved, model: model('second'), revision: 1 }
+  expect(createDocumentStateTransition(before, concurrent).savedModel).toEqual({ model: saved.model })
+})
+
 async function waitForBindingIndex(filename: string, sequence: number) {
   await expect.poll(async () => {
     try {
@@ -193,6 +209,26 @@ describe('G20 durable document journal', () => {
     const recovered = await createDocumentJournal({ directory }).recover(documentId)
     expect(recovered).toMatchObject({ savedRevision: 1, binding: { kind: 'file', path: filename, bindingVersion: 1 } })
     expect(recovered?.binding.kind === 'file' && recovered.binding.version).toBe(await readDocumentFileVersion(filename, 'text'))
+  })
+
+  it('preserves an external edit to an already-read prefix during the final text version check', async () => {
+    const { root, journal } = await fixture(), filename = path.join(await fs.realpath(root), 'lesson.html')
+    const tail = 'x'.repeat(128 * 1024)
+    await fs.writeFile(filename, 'original' + tail)
+    await fs.utimes(filename, 1, 1)
+    const binding = { kind: 'file' as const, path: filename, version: await readDocumentFileVersion(filename, 'text'), bindingVersion: 1 }
+    const draft: DocumentModel = { kind: 'text', source: 'my title', resources: { assets: {}, components: {} } }
+    await journal.append({ ...state('doc', 1), binding, model: draft })
+    const readVersion = container.glxFileVersion
+    vi.spyOn(container, 'glxFileVersion').mockImplementation(async (target, held) => {
+      const version = await readVersion(target, held)
+      // Deliver the stale digest after another writer has overwritten only the prefix.
+      if (target === filename && !held) await fs.writeFile(filename, 'external', { flag: 'r+' })
+      return version
+    })
+    await expect(journal.save({ documentId: 'doc', revision: 1, binding, model: draft, bytes: bytes(draft.source) }))
+      .rejects.toMatchObject({ publication: 'not-published', code: 'file-conflict' })
+    expect(await fs.readFile(filename, 'utf8')).toBe('external' + tail)
   })
 
   it('saves the captured revision, preserves Save As originals and refuses external file changes', async () => {

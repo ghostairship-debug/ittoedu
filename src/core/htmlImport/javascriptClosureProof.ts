@@ -7,6 +7,9 @@ type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate:
 type Value = { kind: 'string'; node: JsNode } | { kind: 'object'; fields: Map<string, Value> } | { kind: 'union'; values: Value[] } | { kind: 'non-resource' } | { kind: 'unknown' }
 export type ClosureProof = { kind: 'proven-state' } | { kind: 'proven-resource'; literals: JsNode[] } | { kind: 'unknown' }
 export interface JavaScriptClosureProof {
+  /** Literal record fields and host-element children not consulted by any
+   * resource consumer. Call only after visiting all consumers. */
+  unusedDisplayText(): JsNode[]
   internalSink(node: JsNode): ClosureProof
   /** Reuse the same finite CSS value proof for ordinary DOM setters and React props. */
   cssInput(node: JsNode): ClosureProof
@@ -260,8 +263,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       || (node.operator === '+' && numeric(node.left as JsNode) && numeric(node.right as JsNode))
     return false
   }
+  const evaluated = new WeakSet<JsNode>()
   const evaluate = (node: JsNode, seen = new Set<Binding>(), budget = 64): Value => {
     if (budget <= 0) return UNKNOWN
+    if (node.type === 'Literal' || node.type === 'TemplateLiteral') evaluated.add(node)
     if (numeric(node) || (node.type === 'Literal' && (node.value === null || typeof node.value === 'boolean'))) return { kind: 'non-resource' }
     if (node.type === 'TemplateLiteral' && (node.expressions as JsNode[]).length > 0
       && (node.expressions as JsNode[]).every(numeric)
@@ -792,6 +797,35 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (!alias && !member) capabilityErrors.push(node)
   }
   return {
+    unusedDisplayText() {
+      const slots: JsNode[] = []
+      const add = (value: JsNode) => {
+        if (!evaluated.has(value) && (value.type === 'Literal' && typeof value.value === 'string' ||
+          value.type === 'TemplateLiteral' && !(value.expressions as JsNode[]).length)) slots.push(value)
+      }
+      for (const node of allNodes) {
+        if (node.type !== 'Property' || node.computed || node.kind !== 'init' || inLibrary(node)) continue
+        const record = parents.get(node)
+        if (!record || record.type !== 'ObjectExpression') continue
+        const container = parents.get(record)
+        const value = node.value as JsNode
+        if (container?.type === 'ArrayExpression') { add(value); continue }
+        if (container?.type !== 'CallExpression' || keyOf(node.key as JsNode) !== 'children') continue
+        // Compiled JSX text can be a single child or mixed with nested JSX.
+        // Retain component inputs, attributes, style and executable children.
+        const [tag, props] = container.arguments as JsNode[]
+        const callee = unwrap(container.callee as JsNode)
+        const name = callee.type === 'Identifier' ? String(callee.name) : propertyName(callee)
+        if (props !== record || !['jsx', 'jsxs', 'jsxDEV', 'createElement'].includes(name ?? '')) continue
+        const host = tag.type === 'Literal' ? tag.value : tag.type === 'TemplateLiteral' && !(tag.expressions as JsNode[]).length
+          ? (tag.quasis as Array<{ value: { cooked: string } }>)[0].value.cooked : null
+        if (typeof host !== 'string' || !/^[a-z][a-z0-9]*$/.test(host) || host === 'style' || host === 'script') continue
+        if (value.type === 'ArrayExpression') {
+          for (const child of value.elements as Array<JsNode | null>) if (child) add(child)
+        } else add(value)
+      }
+      return slots
+    },
     frameworkError,
     resourceInputs,
     exclusiveDefinitions,

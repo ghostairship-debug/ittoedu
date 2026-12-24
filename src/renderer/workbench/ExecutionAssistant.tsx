@@ -738,10 +738,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string; status?: string }>()
     void Promise.all(documents.map(async reference => {
       try {
-        const snapshot = await documentsAPI.read(reference.documentId)
+        // A save updates the reference badge, not the selected HTML field.
+        // Only excerpts and named project placements need the full model.
+        const needsModel = reference.selection?.some(target =>
+          target.kind === 'markdown-range' || target.kind === 'course-instance' || target.kind === 'course-surface')
+        const snapshot = !needsModel && documentsAPI.readHead
+          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId)
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).at(-1) || '已绑定文档' : snapshot.binding.suggestedName
         const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined
-        return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference), details: { path, location: documentReferenceLocation(reference, snapshot) },
+        return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference),
+          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
       } catch { return { id: reference.documentId, name: documentNames[reference.documentId] ?? '原文档', identity: referenceIdentity(reference), issue: '原文档尚未打开' } }
     })).then(entries => { if (!disposed) {
