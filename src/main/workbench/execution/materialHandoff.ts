@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { pageTableSource, savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
+import { imageReference, savedImageExport } from './imageExportWorkflow'
 import { workflowMaterialPin } from './workspaceWorkflowMaterials'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -433,6 +434,12 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
   for (const node of record.workflow!.definition.nodes) {
     if (node.kind === 'tool' && node.call.name === 'file.save') {
       const pdf = savedPdf(record.workflow!, node, output(node.id))
+      const image = savedImageExport(node, output(node.id))
+      if (image) {
+        const ref = imageReference(record.input)
+        if (!ref || ref.path !== image.source) return false
+        verified.set(ref.path, ref.fileVersion ?? image.version)
+      }
       // An intentionally selected subset is legal. Only the parent can decide
       // whether a partial selection satisfies the user's request.
       if (pdf?.omitted.length) return false

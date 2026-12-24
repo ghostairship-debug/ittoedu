@@ -1,7 +1,10 @@
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import type { PresetRead } from './presetMaterial'
+import type { PresetRead, PresetRun } from './presetMaterial'
+import type { ModelToolCall } from '../../../shared/workbench/tools'
+import type { WorkflowNode } from '../../../shared/workbench/workflow'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import { preparePdfEntry } from './pdfWorkflow'
+import { compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEntry } from './pdfWorkflow'
+import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
 import { prepareTableEntry } from './tableWorkflow'
 import { generalEntry } from './htmlCreation'
 
@@ -16,15 +19,31 @@ export function presetMenu(tool: ModelToolDefinition, read?: ModelToolDefinition
 
 /** Only the material that fits in the first request is offered for direct composition.
  * Ineligible or unreadable material must not block a question or an ordinary edit. */
-export async function presetEntry(kind: 'table' | 'pdf', run: PresetRead, files?: AgentFileService) {
+export async function presetEntry(kind: 'table' | 'pdf' | 'image', run: PresetRead, files?: AgentFileService) {
   // Automatic focus is useful for choosing the full workflow, but it does
   // not request that the current contents be sent before the user asks.
   const { documents, fileContext } = run.record.input
   if (documents.some(d => !d.pinned) || fileContext?.references.some(ref => !ref.pinned)) return
   try {
-    const entry = await (kind === 'table' ? prepareTableEntry : preparePdfEntry)(run, files)
+    const entry = await ({ table: prepareTableEntry, pdf: preparePdfEntry, image: prepareImageEntry })[kind](run, files)
     if (entry.summary.length <= 2400) return entry
   } catch {
     run.controller.signal.throwIfAborted()
   }
+}
+
+export function mediaPreset(input: unknown) {
+  const pdf = pdfRequest(input)
+  const image = pdf ? undefined : imageExportRequest(input)
+  if (!pdf && !image) return
+  return (run: PresetRun, files: AgentFileService | undefined, entry: { callId: string; versions?: string[] }) =>
+    pdf ? compilePdfWorkflow(pdf, run, files, entry) : compileImageExport(image!, run, files, entry)
+}
+
+export function presetSaveCall(node: WorkflowNode, call: ModelToolCall) {
+  return imageSaveCall(node, call) ?? pdfSaveCall(node, call)
+}
+
+export function presetAssembly(node: WorkflowNode, call: ModelToolCall, run: PresetRun, files?: AgentFileService) {
+  return imageAssembly(node, call, run, files) ?? pdfAssembly(node, call, run, files)
 }

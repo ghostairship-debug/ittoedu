@@ -103,8 +103,9 @@ import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
 import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableReference, tableSourceChanged, tableTool, tableWorkflowHint } from './tableWorkflow'
-import { compilePdfWorkflow, pdfAssembly, pdfReferences, pdfRequest, pdfSaveCall, pdfTool } from './pdfWorkflow'
-import { presetEntry, presetMenu } from './presetEntry'
+import { pdfReferences, pdfTool } from './pdfWorkflow'
+import { imageReference } from './imageExportWorkflow'
+import { mediaPreset, presetAssembly, presetEntry, presetMenu, presetSaveCall } from './presetEntry'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
@@ -1129,7 +1130,7 @@ export class ExecutionEngine {
       if (node.call.name === 'workflow' || !creationHost && !known.has(node.call.name))
         throw new Error(`工作流节点 ${node.id} 引用未注册或不可嵌套的工具 ${node.call.name}`)
       if (!workflowReferencedNodes(node).length) {
-        const call = node.call.name === 'file.save' ? pdfSaveCall(node, node.call)
+        const call = node.call.name === 'file.save' ? presetSaveCall(node, node.call)
           : active.ordinary && node.call.name === 'office.create'
             ? await composeTableCall(node, node.call, active, this.options.files) : node.call
         if (isOrdinaryTool(call.name)) parseOrdinaryInput(call.name, glxWorkflowWriteInput(call) ?? call.input)
@@ -1594,8 +1595,8 @@ export class ExecutionEngine {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
-      const pdf = pdfRequest(tool.call.input)
-      const { choices, ...request } = pdf ? { choices: undefined, goals: [{ goal: instruction }] }
+      const media = mediaPreset(tool.call.input)
+      const { choices, ...request } = media ? { choices: undefined, goals: [{ goal: instruction }] }
         : libraryInputSchema.parse(expandTableRequest(tool.call.input, instruction))
       const pending = active.pendingWorkflowDiscovery
       if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
@@ -1603,7 +1604,7 @@ export class ExecutionEngine {
       const { signal } = active.controller
       // Prepare and compose against one catalog revision, including on a supplement.
       const table = !choices && requestsTable(request)
-      const items = !pdf && !table && this.options.prepareWorkflowMaterials && workspaceRoot
+      const items = !media && !table && this.options.prepareWorkflowMaterials && workspaceRoot
         ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
       const lookup = items ? await this.options.prepareWorkflowMaterials!({
         workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext, items, signal,
@@ -1611,7 +1612,7 @@ export class ExecutionEngine {
         assertActive: () => signal.throwIfAborted(),
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
       const versions = active.presetVersions
-      const match = pdf ? await compilePdfWorkflow(pdf, active, this.options.files, { callId: tool.callId, versions })
+      const match = media ? await media(active, this.options.files, { callId: tool.callId, versions })
         : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, versions })
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
@@ -2012,7 +2013,7 @@ export class ExecutionEngine {
               else throw new Error('LangGraph 不执行旧主助手阶段')
               if (active.ordinary && call.name === 'office.create')
                 call = await composeTableCall(definition, call, active, this.options.files)
-              if (call.name === 'file.save') call = pdfSaveCall(definition, call)
+              if (call.name === 'file.save') call = presetSaveCall(definition, call)
               if (record.taskContinuedFrom && call.name === 'artifact.save' && plannedWorkflowProduct(state.definition, definition)) call.name = 'file.save'
               const glx = await bindGlxWorkflowNode(record, definition.id, call, sources, this.options.gateway,
                 async (binding, documentId) => {
@@ -3182,7 +3183,8 @@ export class ExecutionEngine {
         && frozen.fileContext.openFiles.every(file => file.documentId === single?.documentId && !file.focus)
       // Paths, versions and focus names are host bindings. Only the bound worker has the workbook to publish them.
       const fileContext = textOnly || onlyCurrentProgram || hasStudioMaterials(studioSource) ? '' : formatExecutionFileContext(frozen.fileContext)
-      if (fileContext) automatic.push({ role: 'system', content: fileContext })
+      const fileMessage = fileContext ? { role: 'system' as const, content: fileContext } : undefined
+      if (fileMessage) automatic.push(fileMessage)
       const taskSkillSources = new Map<number, { kind: 'runtime'; id: string }>()
       for (const entry of taskSkills) {
         const prepared = formatTaskSkillContext(entry)
@@ -3342,6 +3344,7 @@ export class ExecutionEngine {
         && permission !== 'read-only' && !options?.delegatedBy && !scoped.length && this.options.workflowLibrary
       const table = canCompose && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
       const pdf = canCompose && this.options.files?.readCurrentMaterial && pdfReferences(frozen)
+      const image = canCompose && this.options.files?.readCurrentMaterial && imageReference(frozen)
       const library = canCompose && await canCompose.hasEnabled(frozen.workspaceId!)
       const methodTool = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool(history.length > 0)
         : pdf ? pdfTool(library ? libraryTool : undefined, history.length > 0)
@@ -3357,9 +3360,14 @@ export class ExecutionEngine {
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (methodTool) pageMenu?.push(methodTool)
-      const entry = (table || pdf) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
-        ? await presetEntry(table ? 'table' : 'pdf', { record: { runId, input: frozen, documentPaths },
+      const entry = (table || pdf || image) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
+        ? await presetEntry(table ? 'table' : pdf ? 'pdf' : 'image', { record: { runId, input: frozen, documentPaths },
           controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
+      if (entry && !methodTool) tools = [...tools, entry.tool]
+      // One fixed image needs a name, not the host's version tokens. Keep
+      // discovery details for other open files and explicit selections.
+      if (entry && image && fileMessage && frozen.fileContext?.openFiles.every(f => f.path === image.path && !f.focus && !f.documentId))
+        fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(image.path)
       if (entry) automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + entry.summary })
       const entryMenu = entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
@@ -3864,12 +3872,18 @@ export class ExecutionEngine {
       const prior = await active.approval.pending
       if (prior === 'stopped' || prior === 'steering') return prior
     }
+    if (active.stopped) return 'stopped'
+    if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) return 'steering'
+    if (allowAll && active.approveAll) return 'allow'
     // Open the approval before anyone can see it, so an immediate decision or stop always finds it.
     let settle!: (decision: ApprovalDecision | 'stopped' | 'steering') => void
+    // Publish the task decision before the next queued save can ask.
     const pending = new Promise<ApprovalDecision | 'stopped' | 'steering'>(resolve => { settle = resolve })
+      .then(decision => {
+        if (decision === 'allow-all' && allowAll) active.approveAll = true
+        return decision
+      })
     active.approval = { callId, settle, pending }
-    if (active.stopped) settle('stopped')
-    else if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) settle('steering')
     const waiting = allowAll ? '等待你批准修改' : '等待你批准' + label
     await this.event(record, 'run-state', 'run.state', { status: 'waiting', phase: 'user', label: waiting })
     const startedAt = this.now()
@@ -3879,7 +3893,6 @@ export class ExecutionEngine {
     const endedAt = this.now()
     active.pageWaits.push({ callId, startedAt, endedAt })
     if (active.approval?.callId === callId) active.approval = undefined
-    if (decision === 'allow-all' && allowAll) active.approveAll = true
     if (decision !== 'stopped' && decision !== 'steering') {
       await this.event(record, callId, 'tool', { toolName, label, status: decision === 'deny' ? 'denied' : 'approved', decision }, 'append', undefined, endedAt)
       if (!active.stopped && !active.approval) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
@@ -4966,7 +4979,7 @@ export class ExecutionEngine {
       ? graph.definition.nodes.find(value => graph.nodes[value.id]?.runId === record.runId && graph.nodes[value.id]?.callId === tool.callId)
       : undefined
     const product = graph && node ? plannedWorkflowProduct(graph.definition, node) : undefined
-    const assemble = node && pdfAssembly(node, tool.call, active, this.options.files)
+    const assemble = node && presetAssembly(node, tool.call, active, this.options.files)
     if (record.frozenReview && tool.state !== 'returned') {
       const review = record.frozenReview, prior = record.tools.slice(0, record.tools.indexOf(tool))
       const actions = previewActionCount(tool.call)
@@ -5158,9 +5171,11 @@ export class ExecutionEngine {
         }
         const nativePreflight = this.options.gateway.nativeDocumentActionPreflight?.(record.runId, tool.callId, tool.call, tool.effectTargets)
         const nativeRejection = nativePreflight && typeof nativePreflight === 'object' ? nativePreflight : undefined
-        const reason = nativeRejection || preflightError || batchPreflight || browserApprovalError || browserTaskAuthorized ? null : this.approvalReason(active, tool)
-          ?? ((fileMutationNames.has(tool.call.name) || isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect') && active.permission === 'workspace' && filePreflight?.outside ? 'outside-workspace' : null)
-          ?? (artifactPreflight?.approvalRequired ? artifactPreflight.outsideWorkspace ? 'outside-workspace' : 'ask' : null)
+        const outside = (artifactPreflight?.approvalRequired && artifactPreflight.outsideWorkspace)
+          || (filePreflight?.outside && (active.permission === 'workspace' || active.permission === 'ask')
+            && (fileMutationNames.has(tool.call.name) || isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect'))
+        const reason = nativeRejection || preflightError || batchPreflight || browserApprovalError || browserTaskAuthorized ? null
+          : outside ? 'outside-workspace' : this.approvalReason(active, tool) ?? (artifactPreflight?.approvalRequired ? 'ask' : null)
         const decision = reason ? await this.requestApproval(active, tool, reason,
           filePreflight?.paths ?? (local ? [local.cwd, ...local.sources.map(source => source.name)] : artifactPreflight ? [artifactPreflight.path] : undefined), python?.preview, local) : 'allow'
         if (decision === 'steering') { await this.cancelUnstartedForSteering(active, tool); return }

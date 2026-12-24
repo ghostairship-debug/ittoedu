@@ -99,9 +99,9 @@ it.skipIf(process.platform !== 'win32')('approves exact local commands, freezes 
       expect(input.sources[0]).toMatchObject({ source: 'numbers.txt', text: '[99]' })
       return response(payload, 100, [], 'numbers.txt 显示当前数值为99；仅提供候选，不修改来源。')
     }
+    // This text workspace has no GLX or HTML document to export.
     expect(payload.tools.map((tool: { function: { name: string } }) => tool.function.name))
-      .toEqual(ordinaryTools.map(tool => modelToolWireName(tool.name)))
-    expect(payload.tools).toHaveLength(12)
+      .toEqual(ordinaryTools.filter(tool => tool.name !== 'document.export').map(tool => modelToolWireName(tool.name)))
     if (parentPayloads.length) expect(payload.tools).toEqual(parentPayloads[0].tools)
     if (payload.model === 'replacement-model') {
       const turn = ++commandTurn

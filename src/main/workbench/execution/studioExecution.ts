@@ -13,6 +13,7 @@ import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { workflowOutputValue } from './workflowExecution'
 import { savedTable } from './tableWorkflow'
 import { savedPdf } from './pdfWorkflow'
+import { savedImageExport } from './imageExportWorkflow'
 
 const choicesSchema = z.array(z.strictObject({ index: z.int().nonnegative(), use: z.string().regex(/^.+@[1-9]\d*$/) }))
 export const libraryInputSchema = workflowCompositionSchema.extend({ choices: choicesSchema.optional() })
@@ -133,7 +134,9 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
     if (result?.kind !== 'read') return
     const table = savedTable(node, result)
     const pdf = savedPdf(state, node, result)
+    const image = savedImageExport(node, result)
     if (table) lines.push('已保存 ' + table.name, ...table.issues)
+    else if (image) lines.push('已另存 ' + image.destination)
     else if (pdf) lines.push(`已保存 ${pdf.destination}，共 ${pdf.pages} 页。采用了 ${pdf.used.join('、')}。`)
     else if (file && result.data?.status === 'written') lines.push('已保存 ' + file)
     else if (explicitSelection && node.kind === 'worker' && node.singlePass && node.product
