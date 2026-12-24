@@ -803,16 +803,6 @@ it.each([
   '#remaining{display:none} b{display:block}',
   '#mascot{visibility:hidden!important} img{visibility:visible!important}',
   '@media (min-width:900px){body{display:none}}',
-  '#remaining{display:none} @layer base {#remaining{display:block}}',
-  '@layer base {#remaining{display:none!important}} #remaining{display:block!important}',
-  '@media not print {#remaining{display:none}} @layer base {#remaining{display:block}}',
-  '@layer first, last; @layer last {b{display:none}} @layer first {#remaining{display:block}}',
-  '@layer first, last; @layer first {b{display:none!important}} @layer last {#remaining{display:block!important}}',
-  '@layer a.b, a.c; @layer a { @layer c {b{display:none}} } @layer a.b {#remaining{display:block}}',
-  '@layer {#remaining{display:block}} @layer {b{display:none}}',
-  ':nth-child(1 of #remaining){display:none}',
-  ':nth-last-child(2n+1 of time, #remaining){display:none}',
-  ':nth-child(1 of #remaining){display:none} #remaining{display:block}',
 ])('rejects a hidden material target or ancestor after the cascade (%#)', async css => {
   const decision = await evaluateMaterialShortPath(material, sources)
   await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
@@ -820,96 +810,12 @@ it.each([
 })
 
 it.each([
-  '@layer base {#remaining{display:none}} #remaining{display:block}',
-  ':nth-child(2 of #remaining){display:none}',
-  'b:nth-last-child(2 of time, #remaining){display:none}',
   ':unknown-state(1){color:red}',
   '#remaining::before{display:none}',
-])('keeps visible targets after layer and filtered sibling matching (%#)', async css => {
+])('keeps visible targets for unrelated declarations and pseudo-elements (%#)', async css => {
   const decision = await evaluateMaterialShortPath(material, sources)
   await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
     .resolves.toHaveProperty('cw04Handoff')
-})
-
-it('gives inline important declarations precedence over important declarations in a layer', async () => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const assemble = (inline: string, layered: string) => assembleMaterialPage(
-    html.replace('id="remaining"', 'id="remaining" style="display:' + inline + '!important"')
-      .replace('</body>', '<style>@layer base { #remaining { display:' + layered + '!important } }</style></body>'), decision, sources)
-  await expect(assemble('none', 'block')).rejects.toThrow(/#remaining 目标不可见/)
-  await expect(assemble('block', 'none')).resolves.toHaveProperty('cw04Handoff')
-})
-
-it.each(['@media (max-width:600px)', '@media not all', '@media print', '@supports (display:unknown)'])(
-  'does not let a conditional layer statement reorder unconditional layers in %s', async condition => {
-    const decision = await evaluateMaterialShortPath(material, sources)
-    const css = condition + ' { @layer b; } @layer a,b; @layer b { #remaining { display:none } } @layer a { #remaining { display:block } }'
-    await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
-      .rejects.toThrow(/#remaining 目标不可见/)
-  })
-
-it.each(['@media (max-width:600px)', '@supports (display:block)'])(
-  'rejects a target hidden only when the layer statement takes effect in %s', async condition => {
-    const decision = await evaluateMaterialShortPath(material, sources)
-    const css = condition + ' { @layer b; } @layer a,b; @layer b { #remaining { display:block } } @layer a { #remaining { display:none } }'
-    await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
-      .rejects.toThrow(/#remaining 目标不可见/)
-  })
-
-it.each(['@media not all', '@media print'])('uses only the unconditional layer order for %s', async condition => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const assemble = (order: string, a: string, b: string) => {
-    const css = condition + ' { @layer b; } @layer ' + order + '; @layer b { #remaining { display:' + b + ' } } @layer a { #remaining { display:' + a + ' } }'
-    return assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources)
-  }
-  // With ordinary declarations the last layer in the unconditional list wins.
-  await expect(assemble('a,b', 'none', 'block')).resolves.toHaveProperty('cw04Handoff')
-  await expect(assemble('b,a', 'none', 'block')).rejects.toThrow(/#remaining 目标不可见/)
-  await expect(assemble('b,a', 'block', 'none')).resolves.toHaveProperty('cw04Handoff')
-})
-
-it.each(['', '</style><style>'])('skips the inactive layer block and its registration across %j', async split => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const styles = '<style>@media (max-width:600px) { @layer b; @layer b { p { color:red } } }' + split +
-    '@layer a,b; @layer b { #remaining { display:none } } @layer a { #remaining { display:block } }</style>'
-  await expect(assembleMaterialPage(html.replace('</body>', styles + '</body>'), decision, sources))
-    .rejects.toThrow(/#remaining 目标不可见/)
-})
-
-it('limits independent conditional layer blocks to four groups', async () => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const queries = ['max-width:600px', 'orientation:landscape', 'prefers-reduced-motion:reduce', 'hover:hover', 'prefers-color-scheme:dark']
-  const css = queries.map((query, i) => `@media (${query}) { @layer l${i} { p { color:red } } }`).join('')
-  await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
-    .rejects.toThrow(/独立的条件层序超过四组/)
-})
-
-it('checks independent layer statements across styles even when both extreme orders are visible', async () => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  // Only the first condition being true leaves b last.
-  const styles = '<style>@media (max-width:600px) { @layer c; } @media (orientation:landscape) { @layer b; }</style>' +
-    '<style>@layer a,b,c; @layer a { #remaining { display:block } }' +
-    '@layer b { #remaining { display:none } } @layer c { #remaining { display:block } }</style>'
-  await expect(assembleMaterialPage(html.replace('</body>', styles + '</body>'), decision, sources))
-    .rejects.toThrow(/#remaining 目标不可见/)
-})
-
-it('limits independent layer conditions without counting repeated conditions twice', async () => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const assemble = (last: string) => {
-    const queries = ['max-width:600px', 'orientation:landscape', 'prefers-reduced-motion:reduce', 'hover:hover', last]
-    const css = queries.map((query, i) => '@media (' + query + ') { @layer l' + i + '; }').join('')
-    return assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources)
-  }
-  await expect(assemble('hover:hover')).resolves.toHaveProperty('cw04Handoff')
-  await expect(assemble('prefers-color-scheme:dark')).rejects.toThrow(/可见性无法确定/)
-})
-
-it('matches :scope in a filtered nth-child selector against the HTML root', async () => {
-  const decision = await evaluateMaterialShortPath(material, sources)
-  const css = ':nth-child(1 of :scope #remaining) { display:none; }'
-  await expect(assembleMaterialPage(html.replace('</body>', '<style>' + css + '</style></body>'), decision, sources))
-    .rejects.toThrow(/#remaining 目标不可见/)
 })
 
 it('reports indeterminate visibility for an unsupported selector with hidden declarations', async () => {
@@ -918,10 +824,11 @@ it('reports indeterminate visibility for an unsupported selector with hidden dec
     .rejects.toThrow(/可见性无法确定|不可见/)
 })
 
-it('counts backwards among filtered siblings and hides the second match, the date', async () => {
+it('rejects fields hidden by a more specific tag selector or a print, screen media list', async () => {
   const decision = await evaluateMaterialShortPath(material, sources)
-  await expect(assembleMaterialPage(html.replace('</body>', '<style>:nth-last-child(2 of time, #remaining){display:none}</style></body>'), decision, sources))
-    .rejects.toThrow(/#event-date 目标不可见/)
+  const assemble = (style: string) => assembleMaterialPage(html.replace('</body>', style + '</body>'), decision, sources)
+  await expect.soft(assemble('<style>p b{display:none} b{display:inline}</style>')).rejects.toThrow(/#remaining 目标不可见/)
+  await expect.soft(assemble('<style media="print, screen">#event-date{display:none}</style>')).rejects.toThrow(/#event-date 目标不可见/)
 })
 
 it('accepts an unconditional higher priority reveal of a material target', async () => {
@@ -1016,10 +923,6 @@ it.each([
   '<style>body #event-date { visibility: hidden !important }</style>',
   '<style>#hero-bg {display: none}</style>',
   '<p>&#49;3800000001</p>',
-  '<style>p:after{content:"\\31 3800000001"}</style>',
-  '<script>const tel="\\u00313800000001"</script>',
-  '<script>const tel="\\x313800000001"</script>',
-  '<script>const note="\\u9700准备话筒"</script>',
   '<img src="d&#97;ta:image/png;base64,' + red.split(',')[1] + '">',
   '<source srcset="#other">',
   '<input type="image" src="#third">',

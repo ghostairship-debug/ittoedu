@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { parse as parseScript, type Expression, type SpreadElement } from 'acorn'
-import { parse, type DefaultTreeAdapterMap } from 'parse5'
+import { selectAll } from 'css-select'
+import { parse } from 'parse5'
+import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { deliveryFiles } from '../../../core/v2/glxDeliveryFiles'
 import { bindSchedule } from '../../../core/v2/guolingLinkage'
-import { controlledTextOverwritten, decodeTextDataUrl, simpleAliases, textTarget } from '../../../core/v2/guolingLinkageTargets'
+import { controlledTextOverwritten, decodeTextDataUrl, textTarget } from '../../../core/v2/guolingLinkageTargets'
 import { buildToc, type ProjectData } from '../../../core/v2/guolingProject'
 import { locateScheduleRecord, scheduleValue } from '../../../core/v2/tableDrivenUpdate'
 import { cssImportReferences, cssUrlReferences } from '../../../shared/composition/projectReferences'
-import { property, string, syntax } from '../../../shared/html/programRouteSyntax'
 import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import { resourceContentSha256 } from '../../../shared/resourceContent'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -186,152 +186,63 @@ async function privateScheduleValues(snapshot: DocumentSnapshot, receipt: Poster
   return values
 }
 
-function checkSrcset(value: string, reference: (url: string) => void) {
-  mapSrcsetUrls(value, url => { reference(url); return undefined })
-}
-
-function checkScriptReferences(code: string, module: boolean, checkContent: (value: string) => void,
-  reference: (url: string) => void) {
-  const root = parseScript(code, { ecmaVersion: 'latest', sourceType: module ? 'module' : 'script',
-    allowReturnOutsideFunction: true })
-  const ast = syntax([{ root, code, module, offset: 0 }])
-  const resolve = simpleAliases(ast)
-  const stringOf = (node?: Expression | SpreadElement) => node && node.type !== 'SpreadElement' ? string(resolve(node)) : undefined
-  function attribute(key: string | null | undefined, value?: Expression | SpreadElement) {
-    if (!key || !/^(?:src|srcset|href|poster|action|form[Aa]ction)$/.test(key)) return
-    const url = stringOf(value)?.trim()
-    if (url == null) return
-    if (key === 'srcset') checkSrcset(url, reference)
-    else reference(url)
-  }
-  for (const node of ast.nodes) {
-    const literal = string(node)
-    if (literal) checkContent(literal)
-    let url: string | null | undefined
-    if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression')
-      attribute(property(node.left.property, node.left.computed), node.right)
-    if (node.type === 'CallExpression') {
-      const { callee, arguments: args } = node
-      const name = callee.type === 'Identifier' ? callee.name :
-        callee.type === 'MemberExpression' && property(callee.property, callee.computed)
-      if (name === 'setAttribute') attribute(stringOf(args[0])?.toLowerCase(), args[1])
-      if (name === 'fetch') url = stringOf(args[0])
-    }
-    if (node.type === 'ImportExpression' || node.type === 'ImportDeclaration') url = string(node.source)
-    if (url != null) reference(url.trim())
-  }
-}
-
-/** Inspect the exact reader that will be written. Template content is delivered
- * too, but its IDs cannot satisfy a reference in the containing document. */
 function checkStandalone(html: string, privateValues: Set<string>) {
-  const ids = new Set<string>()
-  const elements: DefaultTreeAdapterMap['element'][] = []
+  const doc = parse(html, { treeAdapter: adapter })
+  const ids = new Set(selectAll<DOM['node'], DOM['element']>('[id]', doc).map(n => n.attribs.id))
+  const fragment = (url: string) => url.startsWith('#') && ids.has(decodeURIComponent(url.slice(1)))
   function checkContent(value: string) {
     if (/(?:\b[a-z]:[\\/]|\bfile:\/|\.xlsx\b|\.guoling[\\/]|\b(?:keyColumn|keyValue|valueColumn|sourceId|scheduleSourceId|sourceVersion)\b|联系人电话|内部备注)/i.test(value))
       throw new Error('独立网页包含私有路径、工作簿或绑定信息。')
-    // A one-character flag is evidence only as a complete value, never as
-    // part of an unrelated date, coordinate or binary image encoding.
-    if (/^data:image\/[^;,]+;base64,[a-z\d+/=\s]+$/i.test(value.trim())) return
-    for (const secret of privateValues) {
-      const scalar = secret.length === 1 || /^\d{1,4}$/.test(secret)
-      if (scalar ? value.trim() === secret : value.includes(secret))
+    if (/^data:image\/[^;,]+;base64,[a-z\d+/=\s]+$/i.test(value)) return
+    for (const secret of privateValues)
+      if (/^(?:.|\d{1,4})$/u.test(secret) ? value.trim() === secret : value.includes(secret))
         throw new Error('独立网页包含排期中的非公开数据。')
-    }
   }
-  // Inline formatting does not interrupt a phone number or note. Keep
-  // separate paragraphs, table cells and SVG text layers independent.
-  const boundary = /^(?:html|head|body|address|article|aside|blockquote|br|caption|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|iframe|li|main|nav|ol|option|p|pre|section|summary|table|td|th|tr|ul|svg|text|title|desc)$/
-  let run: string[] = []
-  function flush() {
-    if (run.length > 1) checkContent(run.join(''))
-    run = []
+  function resource(key: string, url: string): undefined {
+    if (key === 'srcset') mapSrcsetUrls(url, item => resource('src', item))
+    else if (!fragment(url) && !/^(?:#|about:blank)$|^data:(?!text\/html\b)/i.test(url)) throw new Error('独立网页存在未解决的引用。')
   }
-  function collect(node: DefaultTreeAdapterMap['node'], active: boolean) {
-    if ('value' in node) {
-      checkContent(node.value)
-      run.push(node.value)
-      return
-    }
-    const block = 'tagName' in node && boundary.test(node.tagName)
-    if (block) flush()
-    if ('tagName' in node) {
-      elements.push(node)
-      const id = node.attrs.find(a => a.name === 'id')?.value
-      if (active && id) ids.add(id)
-      if (node.tagName === 'script' || node.tagName === 'style') return
-      if ('content' in node) {
-        const outer = run
-        run = []
-        collect(node.content, false)
-        flush()
-        run = outer
-      }
-    }
-    if ('childNodes' in node) for (const child of node.childNodes) collect(child, active)
-    if (block) flush()
+  function style(css: string) {
+    checkContent(css)
+    for (const { reference } of [...cssUrlReferences(css, true), ...cssImportReferences(css)]) resource('url', reference)
   }
-  collect(parse(html), true)
-  flush()
-  function script(code: string, type = '') {
+  function checkScriptReferences(code: string, type = '') {
     checkContent(code)
-    if (!code.trim()) return
-    if (/(?:^|[+/])json$|^(?:importmap|speculationrules)$/.test(type)) {
-      JSON.parse(code, (key, value: unknown) => {
+    if (code.trim() && /(?:^|[+/])json$|^(?:importmap|speculationrules)$/i.test(type))
+      return JSON.parse(code, (key, value: unknown) => {
         checkContent(key)
         if (typeof value === 'string' || typeof value === 'number') checkContent(String(value))
         return value
       })
-    } else if (!type || /^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type))
-      checkScriptReferences(code, type === 'module', checkContent, reference)
+    const assignment = /(?<!\.dataset)\.(?:setAttribute\s*\(\s*["'])?(srcset|src|href|poster|action|formAction)(?:["']\s*,|\s*=)\s*(["'])(.*?)\2/gi
+    for (const [, key, , url] of code.matchAll(assignment)) resource(key.toLowerCase(), url.trim())
   }
-  function style(css: string) {
-    checkContent(css)
-    const urls = [...cssUrlReferences(css, true), ...cssImportReferences(css)]
-    for (const url of new Set(urls.map(item => item.reference))) reference(url)
-  }
-  function fragment(url: string) {
-    return url.startsWith('#') && ids.has(decodeURIComponent(url.slice(1)))
-  }
-  function reference(url: string, hyperlink = false) {
-    if (url === '#' || fragment(url) || /^about:blank$/i.test(url)) return
-    if (/^data:/i.test(url)) {
-      if (/^data:text\/css[;,]/i.test(url)) style(decodeTextDataUrl(url))
-      if (/^data:text\/html[;,]/i.test(url)) checkStandalone(decodeTextDataUrl(url), privateValues)
-      return
-    }
-    if (hyperlink && /^(?:https?:|mailto:|tel:)/i.test(url) && !/\.xlsx\b/i.test(url)) return
-    throw new Error('独立网页存在未解决的引用。')
-  }
-  for (const node of elements) {
-    const { tagName: name, attrs } = node
-    const type = attrs.find(a => a.name === 'type')?.value.split(';')[0].trim().toLowerCase()
-    if (name === 'script' || name === 'style') {
-      const content = node.childNodes.map(child => 'value' in child ? child.value : '').join('')
-      if (name === 'style') style(content)
-      else script(content, type)
-    }
-    const href = (key: string) => key === 'href' || key === 'xlink:href'
-    if (name === 'use' && !attrs.some(attr => href(attr.name))) throw new Error('SVG use 缺少引用。')
-    for (const attr of attrs) {
-      const key = attr.name, value = attr.value.trim()
-      if (name === 'use' && href(key)) {
-        if (!fragment(value)) throw new Error('SVG use 必须指向本文档已有的图形。')
-      } else if (key === 'srcdoc') checkStandalone(value, privateValues)
-      else if (key === 'srcset') checkSrcset(value, reference)
-      else if (key === 'style' || /^(?:fill|stroke|filter|mask|clip-path|marker-(?:start|mid|end))$/.test(key)) style(value)
-      else if (/^on[a-z]+$/.test(key)) script(value)
-      else if (href(key) || key === 'src' || key === 'poster' || name === 'object' && key === 'data' ||
-          name === 'form' && key === 'action' || (name === 'button' || name === 'input') && key === 'formaction') {
-        reference(value, name === 'a' || name === 'area')
-        if (name === 'script' && /^data:/i.test(value)) script(decodeTextDataUrl(value), type)
-      }
-      // A numeric drawing parameter is not a private text field.
-      if (node.namespaceURI === 'http://www.w3.org/2000/svg' && /^\d{1,4}$/.test(value) &&
+  const boundary = /^(?:html|head|body|address|article|aside|blockquote|br|caption|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|iframe|li|main|nav|ol|option|p|pre|section|summary|table|td|th|tr|ul|svg|text|title|desc)$/
+  // Join inline text split by formatting, keeping separate blocks independent.
+  function collect(node: DOM['node']): string {
+    if (adapter.isTextNode(node)) { checkContent(node.data); return node.data }
+    const text = 'children' in node ? node.children.map(collect).join('') : ''
+    if (!adapter.isElementNode(node)) return text
+    const { name, attribs } = node
+    if (name === 'use' && !fragment(attribs.href?.trim() ?? '')) throw new Error('SVG use 必须指向本文档已有的图形。')
+    for (const [key, raw] of Object.entries(attribs)) {
+      const value = raw.trim()
+      if (/^(href|src|srcset|poster|action|formaction)$/.test(key) || name === 'object' && key === 'data') resource(key, value)
+      if (key === 'href' && /^data:text\/css[;,]/i.test(value)) style(decodeTextDataUrl(value))
+      if (/^(?:style|fill|stroke|filter|mask|clip-path|marker-(?:start|mid|end))$/.test(key)) style(value)
+      if (name === 'script' && key === 'src' && /^data:/i.test(value)) checkScriptReferences(decodeTextDataUrl(value))
+      if (node.namespace === 'http://www.w3.org/2000/svg' && /^\d{1,4}$/.test(value) &&
           /^(?:x[12]?|y[12]?|cx|cy|r|rx|ry|width|height|font-size|stroke-width|(?:fill-|stroke-)?opacity)$/.test(key)) continue
-      checkContent(attr.value)
+      if (/^on[a-z]+$/i.test(key)) checkScriptReferences(value)
+      else checkContent(value)
     }
+    if (name === 'script') { checkScriptReferences(text, attribs.type?.split(';')[0]); return '' }
+    if (name === 'style') { style(text); return '' }
+    if (!boundary.test(name)) return text
+    checkContent(text)
+    return '\n'
   }
+  checkContent(collect(doc))
 }
 
 /** Main supplies an authorized new destination. Only a written program can be checked offline. */

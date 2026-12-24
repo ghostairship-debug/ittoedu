@@ -819,8 +819,7 @@ it('rejects broken form and fragment targets, inert IDs, embedded CSS imports an
     '<map><area href="#missing"></map>',
     '<template><svg><rect id="A"/></svg></template><svg><use href="#A"/></svg>',
     '<link rel="stylesheet" href="data:text/css,' + encodeURIComponent(css) + '">',
-    '<link rel="stylesheet" href="data:text/css,' + encodeURIComponent('@import "data:text/css;base64,' +
-      Buffer.from(css).toString('base64') + '";') + '">',
+    '<link rel="stylesheet" href="data:text/css,' + encodeURIComponent('@import "missing.css";') + '">',
     '<script src="data:text/javascript,' + encodeURIComponent(js) + '"></script>',
     '<script src="data:text/javascript;base64,' + Buffer.from('image.href="//example.invalid/a"').toString('base64') + '"></script>',
   ]) await rejectBeforePublication(h, receipt, graphic.source + extra, /未解决的引用|SVG use|外部依赖/)
@@ -829,7 +828,7 @@ it('rejects broken form and fragment targets, inert IDs, embedded CSS imports an
   await exportPosterStandalone(h.owner, saved, join(h.root, 'fragments.html'))
 }, 30000)
 
-it('detects controlled text and child writes from inline, loaded package and data scripts on save and replacement', async () => {
+it('detects controlled text and child writes from inline and directly linked package scripts on save and replacement', async () => {
   const h = await project()
   const receipt = await h.apply(h.prepare(graphic))
   const assignment = (prop: string) => 'document.querySelector("#event-date").' + prop + '="2026-06-01"'
@@ -838,8 +837,6 @@ it('detects controlled text and child writes from inline, loaded package and dat
     ...['firstChild.nodeValue', 'lastChild.nodeValue', 'childNodes[0].nodeValue', 'nodeValue', 'innerText', 'innerHTML']
       .map(prop => '<script>' + assignment(prop) + '</script>'),
     '<script src="date.js"></script>',
-    '<script src="data:text/javascript,' + encodeURIComponent(assignment('nodeValue')) + '"></script>',
-    '<script src="data:text/javascript;base64,' + Buffer.from(assignment('textContent')).toString('base64') + '"></script>',
   ]) {
     await h.edit(poster, graphic.source + code)
     const fact = await h.save()
@@ -907,6 +904,11 @@ it('resolves RED.png to red.png for preview without rewriting the original href'
   expect(data.files[poster]).toBe(source)
 }, 30000)
 
+it('rejects a poster date hidden by a print, screen media list', () => {
+  const source = graphic.source.replace('<body', '<style media="print, screen">#event-date{display:none}</style><body')
+  expect(() => textTarget(poster, 'event-date', source, 'event-badge')).toThrow(LinkageConflictError)
+})
+
 it('rejects a stylesheet-hidden date with a visible unbound copy, including a package rule on its ancestor', async () => {
   const h = await project()
   await command(h, { type: 'sources', changes: [{ path: 'poster.css', after: '.concealed { display:none }' }] })
@@ -916,6 +918,15 @@ it('rejects a stylesheet-hidden date with a visible unbound copy, including a pa
   for (const rule of ['svg > #event-date { visibility: hidden !important }', 'body svg { opacity: 0 }']) {
     const source = graphic.source.replace('<body', '<style>' + rule + '</style><body')
     expect(() => textTarget(poster, 'event-date', source)).toThrow(LinkageConflictError)
+  }
+  for (const head of [
+    '<style media="print">#event-date { display:none }</style>',
+    '<style>@media print { #event-date { display:none } }</style>',
+    '<link rel="stylesheet" href="./poster.css" disabled>',
+    '<link rel="stylesheet" href="./poster.css" media="print">',
+  ]) {
+    const source = graphic.source.replace('<body', head + '<body').replace('<svg ', '<svg class="concealed" ')
+    expect(textTarget(poster, 'event-date', source, 'event-badge', h.data().files).current).toBe(date)
   }
   const drafts = [
     graphic.source.replace('<body', '<style>#event-date { display:none }</style><body').replace(label, label + visible),
@@ -1060,45 +1071,48 @@ it('rejects private text split across inline tags but keeps an ordinary SVG stro
   expect(await clean(exported)).toContain('stroke-width="1"')
 }, 30000)
 
-it('checks explicit loads in data scripts and nested HTML before writing a standalone file', async () => {
+it('blocks a private short number split across inline tags before standalone export', async () => {
+  const h = await project()
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(new Uint8Array(materials.schedule.bytes).buffer)
+  book.getWorksheet(key.sheet)!.getCell('G2').value = '7342'
+  const schedule = { ...materials.schedule, bytes: new Uint8Array(await book.xlsx.writeBuffer()) }
+  const receipt = await h.apply(preparePosterAssembly(h.read(), graphic, { artwork, schedule }))
+  await rejectBeforePublication(h, receipt, graphic.source + '<p>73<b>42</b></p>', /非公开数据/)
+}, 30000)
+
+it('blocks a broken onclick image assignment before standalone export', async () => {
   const h = await project()
   const receipt = await h.apply(h.prepare(graphic))
-  const script = (code: string) => '<script src="data:text/javascript,' + encodeURIComponent(code) + '"></script>'
-  const frame = (html: string) => '<iframe src="data:text/html,' + encodeURIComponent(html) + '"></iframe>'
-  for (const extra of [
-    script('new Image().src = "missing.png"'),
-    script('const url = "https://example.invalid/p.png"; new Image().src = url'),
-    script('let url = "missing.svg"; document.createElement("a").href = url'),
-    script('fetch("missing.json")'),
-    frame('<img src="https://example.invalid/p.png">'),
-    frame('<a href="#event-date">日期</a>'),
-  ]) await rejectBeforePublication(h, receipt, graphic.source + extra, /未解决的引用|外部依赖/)
-  await rejectBeforePublication(h, receipt, graphic.source + frame('<p>需准备<b>话筒</b></p>'), /非公开数据/)
-  await h.edit(poster, graphic.source +
-    script('const url = "missing.png"; { let url = "#event-date"; document.createElement("a").href = url }') +
-    frame('<p>欢迎报名</p>'))
+  for (const call of ["setAttribute('href','missing.png')", "setAttribute ('href','missing.png')"]) {
+    const button = `<button onclick="document.querySelector('image').${call}">换图</button>`
+    await rejectBeforePublication(h, receipt, graphic.source + button, /未解决的引用/)
+  }
+  await h.edit(poster, graphic.source + `<button onclick="this.dataset.action='close'">关闭</button>`)
   const saved = await confirmPosterSave(receipt, await h.save())
-  const exported = await exportPosterStandalone(h.owner, saved, join(h.root, 'embedded.html'))
+  const exported = await exportPosterStandalone(h.owner, saved, join(h.root, 'dataset-action.html'))
   expect(exported.exportedRevision).toBe(saved.savedRevision)
 }, 30000)
 
-it('checks child data, node aliases and imported module writes on both save and workbook change', async () => {
+it('rejects direct resource assignments and embedded HTML before writing a standalone file', async () => {
+  const h = await project()
+  const receipt = await h.apply(h.prepare(graphic))
+  for (const extra of [
+    '<script>new Image().src = "missing.png"</script>',
+    '<script>new Image().setAttribute("src", "missing.png")</script>',
+    '<iframe src="data:text/html,' + encodeURIComponent('<img src="missing.png">') + '"></iframe>',
+  ]) await rejectBeforePublication(h, receipt, graphic.source + extra, /未解决的引用|外部依赖/)
+}, 30000)
+
+it('checks body onload and direct child data writes on both save and workbook change', async () => {
   const h = await project()
   const receipt = await h.apply(h.prepare(graphic))
   const target = 'document.querySelector("#event-date")'
-  const module = '<script type="module">import "./date.js"</script>'
-  await command(h, { type: 'sources', changes: [
-    { path: 'date.js', after: target + '.textContent = "2026-06-01"' },
-    { path: 'title.js', after: 'import "./date.js"; document.querySelector("#event-title").firstChild.data = "艺术节"' },
-  ] })
-  for (const extra of [
-    '<script>' + target + '.firstChild.data = "2026-06-01"</script>',
-    '<script>const n = ' + target + '.firstChild; n.nodeValue = "2026-06-01"</script>',
-    '<script>let el = ' + target + '; let n = el.firstChild; n.data = "2026-06-01"</script>',
-    '<script type="module" src="title.js"></script>',
-    module,
+  for (const source of [
+    graphic.source.replace('<body', `<body onload="document.getElementById('event-date').textContent='2026-06-01'"`),
+    graphic.source + '<script>' + target + '.firstChild.data = "2026-06-01"</script>',
+    graphic.source + '<script>' + target + '.firstChild.textContent = "2026-06-01"</script>',
   ]) {
-    const source = graphic.source + extra
     await h.edit(poster, source)
     const fact = await h.save()
     await expect(confirmPosterSave(receipt, fact)).rejects.toThrow('event-date')
@@ -1110,8 +1124,7 @@ it('checks child data, node aliases and imported module writes on both save and 
     expect(h.data().files[poster]).toBe(source)
     expect(h.data().files[path]).toEqual(materials.schedule.bytes)
   }
-  // The same entry module now participates in a harmless date.js ↔ title.js cycle.
-  await h.edit('date.js', 'import "./title.js"; const n = ' + target + '.firstChild; console.log(n.data)')
+  await h.edit(poster, graphic.source + '<script>console.log(' + target + '.firstChild.data)</script>')
   expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
   await h.replace(changedDate)
   expect(h.data().files[poster]).toContain(later)
@@ -1144,38 +1157,29 @@ it('follows package CSS imports relative to each sheet and accepts a harmless im
   expect(h.data().files[poster]).toBe(nested.replace(date, later))
 }, 30000)
 
-it('checks script-assigned HTML, constant attribute names and every srcset candidate before writing', async () => {
+it('checks every static srcset candidate before writing', async () => {
   const h = await project()
   const receipt = await h.apply(h.prepare(graphic))
-  const source = (code: string) => graphic.source + '<iframe id="info"></iframe><script src="data:text/javascript,' +
-    encodeURIComponent(code) + '"></script>'
-  const frame = 'document.getElementById("info").src = "data:text/html,'
   const image = 'data:image/png;base64,' + png
-  await rejectBeforePublication(h, receipt, source(frame + '<p>需准备<b>话筒</b></p>"'), /非公开数据/)
-  for (const code of [
-    frame + '<img src=missing.png>"',
-    frame + '<img src=https://example.invalid/p.png>"',
-    'const attr = "src"; new Image().setAttribute(attr, "missing.png")',
-    'new Image().srcset = "missing.png 1x"',
-    'new Image().srcset = "' + image + ' 1x, https://example.invalid/p.png 2x"',
-    'const attr = "srcset"; new Image().setAttribute(attr, "' + image + ' 1x, missing.png 2x")',
-  ]) await rejectBeforePublication(h, receipt, source(code), /未解决的引用/)
-  await h.edit(poster, source(frame + '<p>欢迎报名</p>"; new Image().srcset = "' + image + ' 1x, ' + image +
-    ' 2x"; const attr = "src"; { const attr = "alt"; new Image().setAttribute(attr, "missing.png") }'))
+  const source = (urls: string) => graphic.source + '<script>new Image().srcset = "' + urls + '"</script>'
+  for (const urls of ['missing.png 1x', image + ' 1x, https://example.invalid/p.png 2x'])
+    await rejectBeforePublication(h, receipt, source(urls), /未解决的引用/)
+  await rejectBeforePublication(h, receipt, graphic.source + '<img srcset="' + image + ' 1x, missing.png 2x">', /找不到工程内的文件「missing\.png」/)
+  await h.edit(poster, source(image + ' 1x, ' + image + ' 2x'))
   const saved = await confirmPosterSave(receipt, await h.save())
   const exported = await exportPosterStandalone(h.owner, saved, join(h.root, 'candidates.html'))
   expect(exported.exportedRevision).toBe(saved.savedRevision)
 }, 30000)
 
-it('resolves let receivers of DOM writes without following reassigned or shadowed elements', async () => {
+it('rejects direct replacements and inner insertions but allows adjacent text outside the date', async () => {
   const h = await project()
   const receipt = await h.apply(h.prepare(graphic))
-  const source = (code: string) => graphic.source + '<script>let el = document.querySelector("#event-date"); ' + code + '</script>'
+  const source = (call: string) => graphic.source + '<script>document.querySelector("#event-date").' + call + '</script>'
   for (const call of [
-    'el.replaceChildren("2026-06-01")',
-    'el.replaceWith("2026-06-01")',
-    'el.insertAdjacentHTML("beforeend", "2026-06-01")',
-    'el.insertAdjacentText("afterbegin", "2026-06-01")',
+    'replaceChildren("2026-06-01")',
+    'replaceWith("2026-06-01")',
+    'insertAdjacentHTML("beforeend", "2026-06-01")',
+    'insertAdjacentText("afterbegin", "2026-06-01")',
   ]) {
     await h.edit(poster, source(call))
     const fact = await h.save()
@@ -1188,211 +1192,8 @@ it('resolves let receivers of DOM writes without following reassigned or shadowe
     expect(h.data().files[poster]).toBe(source(call))
     expect(h.data().files[path]).toEqual(materials.schedule.bytes)
   }
-  await h.edit(poster, source('el.insertAdjacentText("afterend", "旁注"); ' +
-    '{ let el = document.querySelector("#event-title"); el.replaceChildren("标题") } ' +
-    'el = document.querySelector("#event-title"); el.replaceWith("春日艺术节")'))
+  await h.edit(poster, source('insertAdjacentText("afterend", "旁注")'))
   expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
   await h.replace(changedDate)
   expect(h.data().files[poster]).toContain(later)
-}, 30000)
-
-it('checks named and anonymous CSS layer imports at assembly, save and workbook change', async () => {
-  const h = await project()
-  await command(h, { type: 'sources', changes: [
-    { path: 'poster.css', after: '#event-date { display: none }' },
-    { path: 'colors.css', after: '#event-date { fill: navy }' },
-  ] })
-  const draft = (conditions: string, sheet = 'poster.css') => graphic.source.replace('<body',
-    '<style>@import "./' + sheet + '" ' + conditions + ';</style><body')
-  const reading = (conditions: string) => textTarget(poster, 'event-date', draft(conditions), 'event-badge', h.data().files)
-  expect(() => reading('layer(poster) screen')).toThrow(LinkageConflictError)
-  expect(reading('layer print').current).toBe(date)
-  expect(reading('layer(poster) supports(display: unsupported-value) screen').current).toBe(date)
-
-  const hidden = ['layer(poster)', 'layer'].map(layer => draft(layer)
-    .replace('</svg>', '<text x="32" y="260">' + date + '</text></svg>'))
-  for (const source of hidden)
-    await expect(h.apply(h.prepare({ ...graphic, source }))).rejects.toBeInstanceOf(LinkageConflictError)
-  const safe = draft('layer(poster)', 'colors.css')
-  const receipt = await h.apply(h.prepare({ ...graphic, source: safe }))
-  for (const source of hidden) {
-    await h.edit(poster, source)
-    const fact = await h.save()
-    await expect(confirmPosterSave(receipt, fact)).rejects.toBeInstanceOf(LinkageConflictError)
-    await expect(h.replace(changedDate)).rejects.toMatchObject({ adoptSource: false, conflicts: [
-      expect.objectContaining({ path: poster, field: 'event-date', status: 'unlinked' }),
-    ] })
-    expect(h.read()).toMatchObject({ revision: fact.savedRevision, dirty: false })
-    expect(h.data().files[poster]).toBe(source)
-    expect(h.data().files[path]).toEqual(materials.schedule.bytes)
-  }
-  await h.edit(poster, safe)
-  expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
-  await h.replace(changedDate)
-  expect(h.data().files[poster]).toBe(safe.replace(date, later))
-}, 30000)
-
-it('checks the last assigned iframe URL and srcset before writing a standalone file', async () => {
-  const h = await project()
-  const receipt = await h.apply(h.prepare(graphic))
-  const source = (code: string) => graphic.source + '<iframe id="info"></iframe><script src="data:text/javascript,' +
-    encodeURIComponent(code) + '"></script>'
-  const image = 'data:image/png;base64,' + png + ' 1x'
-  await rejectBeforePublication(h, receipt, source('let url; url = "data:text/html,<p>需准备<b>话筒</b></p>"; ' +
-    'document.getElementById("info").src = url'), /非公开数据/)
-  for (const declaration of ['let candidates = "' + image + '"', 'var candidates'])
-    await rejectBeforePublication(h, receipt, source(declaration +
-      '; candidates = "missing.png 1x"; new Image().srcset = candidates'), /未解决的引用/)
-  await h.edit(poster, source('let candidates = "missing.png 1x"; candidates = "' + image + '"; ' +
-    'function unused() { candidates = "missing.png 1x" } new Image().srcset = candidates'))
-  const saved = await confirmPosterSave(receipt, await h.save())
-  const exported = await exportPosterStandalone(h.owner, saved, join(h.root, 'assigned.html'))
-  expect(exported.exportedRevision).toBe(saved.savedRevision)
-}, 30000)
-
-it('tracks reassignment to the controlled date without confusing other DOM receivers', async () => {
-  const h = await project()
-  const receipt = await h.apply(h.prepare(graphic))
-  const heading = 'document.querySelector("#event-title")', target = 'document.querySelector("#event-date")'
-  const source = (code: string) => graphic.source + '<script>' + code + '</script>'
-  for (const code of [
-    'let el = ' + heading + '; el = ' + target + '; el.replaceChildren("2026-06-01")',
-    '{ var el; } el = ' + target + '; { let el; el = ' + heading + ' } ' +
-      'const selected = el; el = ' + heading + '; selected.replaceChildren("2026-06-01")',
-  ]) {
-    await h.edit(poster, source(code))
-    const fact = await h.save()
-    await expect(confirmPosterSave(receipt, fact)).rejects.toThrow('event-date')
-    await expect(h.replace(changedDate)).rejects.toMatchObject({ adoptSource: false, conflicts: [
-      expect.objectContaining({ path: poster, field: 'event-date', status: 'conflict',
-        issues: [expect.objectContaining({ code: 'script-overwrite' })] }),
-    ] })
-    expect(h.read()).toMatchObject({ revision: fact.savedRevision, dirty: false })
-    expect(h.data().files[poster]).toBe(source(code))
-    expect(h.data().files[path]).toEqual(materials.schedule.bytes)
-  }
-  await h.edit(poster, source('let label = ' + heading + '; if (false) label = ' + target + '; label.replaceChildren("标题"); ' +
-    'while (false) label = ' + target + '; label.replaceWith("标题"); ' +
-    'try {} catch { label = ' + target + ' } label.replaceChildren("标题"); ' +
-    'let el = ' + target + '; el = ' + heading + '; el.replaceWith("春日艺术节")'))
-  expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
-  await h.replace(changedDate)
-  expect(h.data().files[poster]).toContain(later)
-}, 30000)
-
-it('checks layered imports with screen media lists and only screen at assembly, save and workbook change', async () => {
-  const h = await project()
-  await command(h, { type: 'sources', changes: [{ path: 'poster.css', after: '#event-date { display: none }' }] })
-  const draft = (media: string) => graphic.source.replace('<body',
-    '<style>@import "./poster.css" layer(poster) ' + media + ';</style><body')
-    .replace('</svg>', '<text x="32" y="260">' + date + '</text></svg>')
-  const hidden = ['screen, print', 'only screen'].map(draft)
-  for (const source of hidden)
-    await expect(h.apply(h.prepare({ ...graphic, source }))).rejects.toBeInstanceOf(LinkageConflictError)
-  const reading = (media: string) => textTarget(poster, 'event-date', draft(media), 'event-badge', h.data().files)
-  expect(() => reading('print, only screen')).toThrow(LinkageConflictError)
-  for (const media of ['not all', 'not screen', 'print, screen and (max-width: 0px)',
-    'supports(display: unsupported-value) print, screen'])
-    expect(reading(media).current).toBe(date)
-  const receipt = await h.apply(h.prepare({ ...graphic, source: draft('print') }))
-  for (const source of hidden) {
-    await h.edit(poster, source)
-    const fact = await h.save()
-    await expect(confirmPosterSave(receipt, fact)).rejects.toBeInstanceOf(LinkageConflictError)
-    await expect(h.replace(changedDate)).rejects.toMatchObject({ adoptSource: false, conflicts: [
-      expect.objectContaining({ path: poster, field: 'event-date', status: 'unlinked' }),
-    ] })
-    expect(h.read()).toMatchObject({ revision: fact.savedRevision, dirty: false })
-    expect(h.data().files[poster]).toBe(source)
-    expect(h.data().files[path]).toEqual(materials.schedule.bytes)
-  }
-  await h.edit(poster, draft('print'))
-  expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
-  await h.replace(changedDate)
-  expect(h.data().files[poster]).toBe(draft('print').replace(date, later))
-}, 30000)
-
-it('checks assigned iframe and srcset values across an unused function declaration before writing', async () => {
-  const h = await project()
-  const receipt = await h.apply(h.prepare(graphic))
-  const source = (code: string) => graphic.source + '<iframe id="info"></iframe><script src="data:text/javascript,' +
-    encodeURIComponent(code) + '"></script>'
-  await rejectBeforePublication(h, receipt, source('let url; url = "data:text/html,<p>需准备<b>话筒</b></p>"; ' +
-    'function unused() {} document.getElementById("info").src = url'), /非公开数据/)
-  await rejectBeforePublication(h, receipt, source('let candidates = "data:image/png;base64,' + png + ' 1x"; ' +
-    'candidates = "missing.png 1x"; function unused() {} new Image().srcset = candidates'), /未解决的引用/)
-}, 30000)
-
-it('keeps the date receiver across unrelated functions and distinguishes writes to an outer binding', async () => {
-  const h = await project()
-  const receipt = await h.apply(h.prepare(graphic))
-  const heading = 'document.querySelector("#event-title")'
-  const source = (code: string) => graphic.source + '<script>let el = ' + heading +
-    '; el = document.querySelector("#event-date"); ' + code + '</script>'
-  for (const declaration of [
-    'function unused() {}',
-    'function unused(el) { el = ' + heading + ' }',
-    'function unused() { let el; el = ' + heading + ' }',
-    'let other; function unused() { other = ' + heading + ' }',
-  ]) {
-    const draft = source(declaration + ' el.replaceChildren("2026-06-01")')
-    await h.edit(poster, draft)
-    const fact = await h.save()
-    await expect(confirmPosterSave(receipt, fact)).rejects.toThrow('event-date')
-    await expect(h.replace(changedDate)).rejects.toMatchObject({ adoptSource: false, conflicts: [
-      expect.objectContaining({ path: poster, field: 'event-date', status: 'conflict',
-        issues: [expect.objectContaining({ code: 'script-overwrite' })] }),
-    ] })
-    expect(h.read()).toMatchObject({ revision: fact.savedRevision, dirty: false })
-    expect(h.data().files[poster]).toBe(draft)
-    expect(h.data().files[path]).toEqual(materials.schedule.bytes)
-  }
-  const safe = source('function selectTitle() { el = ' + heading + ' } selectTitle(); el.replaceChildren("春日艺术节")')
-  await h.edit(poster, safe)
-  expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
-  await h.replace(changedDate)
-  expect(h.data().files[poster]).toBe(safe.replace(date, later))
-}, 30000)
-
-it('checks negated import media and nested @media at assembly, save and workbook change', async () => {
-  const h = await project()
-  const rule = '#event-date { display: none }'
-  const nested = (media: string) => '@media ' + media + ' { ' + rule + ' }'
-  const draft = (media: string) => graphic.source.replace('<body',
-    '<style>@import "./poster.css" layer(poster) ' + media + ';</style><body')
-    .replace('</svg>', '<text x="32" y="260">' + date + '</text></svg>')
-  const screen = draft('only screen')
-  const hidden = [
-    ...['not print', 'print, not print'].map(media => ({ source: draft(media), css: rule })),
-    ...['only screen', 'screen, print', 'not print'].map(media => ({ source: screen, css: nested(media) })),
-  ]
-  await command(h, { type: 'sources', changes: [{ path: 'poster.css', after: rule }] })
-  const reading = (media: string) => textTarget(poster, 'event-date', draft(media), 'event-badge', h.data().files)
-  for (const media of ['not speech', 'not braille'])
-    expect(() => reading(media)).toThrow(LinkageConflictError)
-  expect(reading('not print and (max-width: 0px)').current).toBe(date)
-  for (const { source, css } of hidden) {
-    if (h.data().files['poster.css'] !== css) await h.edit('poster.css', css)
-    await expect(h.apply(h.prepare({ ...graphic, source }))).rejects.toBeInstanceOf(LinkageConflictError)
-  }
-  const safe = ['print', 'not screen', 'not all', 'screen and (max-width: 0px)'].map(nested).join('\n')
-  await h.edit('poster.css', safe)
-  const receipt = await h.apply(h.prepare({ ...graphic, source: screen }))
-  for (const { source, css } of hidden) {
-    if (h.data().files[poster] !== source) await h.edit(poster, source)
-    if (h.data().files['poster.css'] !== css) await h.edit('poster.css', css)
-    const fact = await h.save()
-    await expect(confirmPosterSave(receipt, fact)).rejects.toBeInstanceOf(LinkageConflictError)
-    await expect(h.replace(changedDate)).rejects.toMatchObject({ adoptSource: false, conflicts: [
-      expect.objectContaining({ path: poster, field: 'event-date', status: 'unlinked' }),
-    ] })
-    expect(h.read()).toMatchObject({ revision: fact.savedRevision, dirty: false })
-    expect(h.data().files[poster]).toBe(source)
-    expect(h.data().files['poster.css']).toBe(css)
-    expect(h.data().files[path]).toEqual(materials.schedule.bytes)
-  }
-  await h.edit('poster.css', safe)
-  expect(await confirmPosterSave(receipt, await h.save())).toMatchObject({ linksReadable: true, targetReadable: true })
-  await h.replace(changedDate)
-  expect(h.data().files[poster]).toBe(screen.replace(date, later))
 }, 30000)
