@@ -216,7 +216,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   async function flush(includeScripts = false) {
     const current = await activeDraft()
     if (current && !current.ready) return false
-    if (includeScripts && pendingScripts.length && !await htmlEditor.current?.saveScripts()) return false
+    if (includeScripts && htmlEditor.current && !await htmlEditor.current.saveScripts()) return false
     return session.flush()
   }
   async function saveAs() {

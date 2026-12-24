@@ -46,3 +46,19 @@ it('uses the exact DOM write destination and the constant actually imported by t
   files['src/main.js'] += '; document.getElementById("title").innerText="标题"'
   expect(locate(files, '../src/main.js')).toBeUndefined()
 })
+
+it('resolves only the picked text node next to inline markup in Vue and JSX', () => {
+  const live = { tag: 'h1', text: '标题', index: 1 } as EditorHit['live']
+  for (const [path, start, end] of [['app.vue', '<template>', '</template>'], ['panel.tsx', 'export const Panel = () => ', '']]) {
+    const source = start + '<h1 id="title">标题<small>注</small>标题</h1>' + end
+    const html = '<div id="root"></div><script type="module" src="/' + path + '"></script>'
+    const hit = { path: [{ name: 'body', index: 0 }, { name: 'h1', id: 'title', index: 0 }], text: '标题', live } as EditorHit
+    const files = { [path]: source }
+    expect(programSourceAt('index.html', html, files, hit)).toEqual({
+      path, from: source.lastIndexOf('标题'), to: source.lastIndexOf('标题') + 2,
+    })
+    expect(programSourceAt('index.html', html, files, { ...hit, live: undefined })).toBeUndefined()
+    files[path] = source.replace('<small>', path.endsWith('.vue') ? '<small v-if="ok">' : '{ok && <small>注</small>}<small>')
+    expect(programSourceAt('index.html', html, files, hit)).toBeUndefined()
+  }
+})

@@ -28,10 +28,14 @@ export const previewRemote = `
  * Keep program instances and their local state alive during every rewind. */
 export function readerPresentation(project: ProjectData) {
   const routes = project.canvas.routes?.filter(route => route.stops.length) ?? []
-  const choices = routes.map((r, i) => '<button data-route="' + i + '">' + escapeHtml(r.name) + '</button>').join('')
-  const steps = routes.map(r => r.stops.map(s => ({ id: s.cameraId, items: s.revealBlockIds ?? [] })))
+  const gated = project.deck.pages.some(page => page.requires)
+  const choices = routes.map((r, i) => '<button data-route="' + i + '">' + escapeHtml(r.name) +
+    (r.initial ? '（默认）' : '') + '</button>').join('')
+  const names = new Map(project.canvas.cameras.map(c=>[c.id,c.name]))
+  const steps = routes.map(r => r.stops.map(s => ({ id: s.cameraId, label:s.label || names.get(s.cameraId), items: s.revealBlockIds ?? [] })))
   const controls = keySettings + (!choices ? '' : `<details id="present-route"><summary>讲解路线</summary><div>${choices}</div></details>
   <div id="present-steps" hidden><button id="present-prev">上一步</button>
+  <select id="present-picker" aria-label="定位停靠点" style="max-width:min(45vw,220px);font:inherit"></select>
   <span role="status"></span>
   <button id="present-next">下一步</button><button id="present-start">重播本页</button>
   <button id="present-skip">跳过本页</button><button id="present-end">结束讲解</button></div>`)
@@ -43,7 +47,7 @@ export function readerPresentation(project: ProjectData) {
     const keyDirection = (${presentationKey.toString()})
     function bindRemote(doc,frame) {
       doc.defaultView.addEventListener('keydown',event=>{
-        if (frame?.closest('[hidden]')) return
+        if (frame?.closest('[hidden],[data-band-hidden],[inert]')) return
         const step = keyDirection(event,remote)
         if (!step) return
         if (remote.mode === 'command') {
@@ -61,6 +65,8 @@ export function readerPresentation(project: ProjectData) {
     const routes = ${JSON.stringify(steps)}
     const reveal = (${presentationProjection.toString()})
     const bar = byId('present-steps'), status = bar.querySelector('[role=status]')
+    const picker = byId('present-picker')
+    picker.onchange = () => present(picker.selectedIndex)
     const original = new Map()
     let order, position, count, presenting
     function restore() {
@@ -83,6 +89,7 @@ export function readerPresentation(project: ProjectData) {
     function present(n,total = 0) {
       if (!order[n]) return
       const {camera,items} = order[n]
+      ${gated ? 'if (!canVisit(camera.pageId)) { picker.selectedIndex = position; return }' : ''}
       const page = pageFor(camera.pageId)
       restore()
       const {hiddenBlockIds,shownBlockIds} = reveal(order,n,total)
@@ -93,6 +100,7 @@ export function readerPresentation(project: ProjectData) {
         block.hidden = hiddenBlockIds.includes(id)
       }
       position = n
+      picker.selectedIndex = n
       count = total
       bar.hidden = false
       status.textContent = '第 ' + (n+1) + '/' + order.length + ' 站' + (items.length ? ' · 展开 ' + total + '/' + items.length : '')
@@ -112,7 +120,10 @@ export function readerPresentation(project: ProjectData) {
     }
     for (const button of byId('present-route').querySelectorAll('[data-route]')) {
       button.onclick = () => {
-        order = routes[button.dataset.route].map(({id,items}) => {
+        ${gated ? 'if (!canVisit(cameras.find(c => c.id === routes[button.dataset.route][0].id).pageId)) return' : ''}
+        picker.replaceChildren()
+        order = routes[button.dataset.route].map(({id,label,items},index) => {
+          picker.add(new Option((index+1) + ' · ' + label,String(index)))
           const camera = cameras.find(item => item.id === id)
           return {camera:{...camera,blockId:camera.block?.dataset.block},items}
         })

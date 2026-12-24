@@ -5,9 +5,17 @@ import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { cssImportReferences, cssUrlReferences } from '../../shared/composition/projectReferences'
 import { htmlOwner, localReference } from '../../shared/html/v2/glxLocalReference'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
+import { slideMediaExtensions } from '../../shared/workbench/glxDelivery'
+import { fileResourceMime } from '../../shared/document/fileResourceMime'
 
 type Format = 'reader' | 'pdf' | 'pptx' | 'docx'
 type Difference = { pageId: string; blockId?: string; label: string; path: string; notes: string[] }
+
+function mediaNote(format: Format, video: boolean, name: string, eligible: boolean) {
+  const title = (video ? '视频' : '音频') + name
+  if (format === 'pptx' && eligible) return title + '可完整嵌入时由演示软件控制播放，不保留网页混音、字幕和触发条件'
+  return title + (format === 'docx' ? '不带入讲义' : video ? '只保留静态画面' : '无法播放')
+}
 
 // Inspect only the chosen originals. This is a notice, never an export gate.
 function sourceChanges(path: string, html: string, files: ProjectData['files'], format: Format) {
@@ -57,8 +65,12 @@ function sourceChanges(path: string, html: string, files: ProjectData['files'], 
     const name = label ? '「' + label + '」' : ''
     if (tag === 'script' && (!attr('type') || /module|javascript/i.test(attr('type')!)))
       messages.add(format === 'docx' ? '动态内容只提取打开时的正文和图片' : '脚本互动仅保留打开时的画面')
-    if (tag === 'audio') messages.add('音频' + name + '无法播放')
-    if (tag === 'video') messages.add('视频' + name + (format === 'docx' ? '不带入讲义' : '只保留静态画面'))
+    if (tag === 'audio' || tag === 'video') {
+      const src = attr('src')
+      const mime = src && (/^data:([^;,]+);/i.exec(src)?.[1]?.toLowerCase() ?? fileResourceMime(src))
+      messages.add(mediaNote(format, tag === 'video', name,
+        !attrs.some(item => item.name === 'muted') && (!mime || !!slideMediaExtensions[mime])))
+    }
     if (tag === 'canvas' || tag === 'svg') messages.add((tag === 'canvas' ? '画布' : '矢量图') + name +
       (format === 'docx' ? '不带入讲义' : format === 'pptx' ? '合入底图' : '只保留静态画面'))
     if (tag === 'button' || attrs.some(item => item.name === 'data-jump' || item.name === 'onclick'))
@@ -87,11 +99,13 @@ export function glxDeliveryChanges(project: ProjectData, format: Format, cameraI
         }
         if (format !== 'reader') {
           if (block?.onClick && !block.onClick.disabled) notes.push('点击操作不生效')
-          if (/\.(mp3|wav|m4a|ogg|opus|aac)$/i.test(path)) notes.push('音频无法播放')
-          if (/\.(mp4|webm|mov|m4v)$/i.test(path)) notes.push(format === 'docx' ? '视频不带入讲义' : '视频只保留静态画面')
+          if (/\.(mp3|wav|m4a|ogg|opus|aac|mp4|webm|mov|m4v)$/i.test(path)) {
+            const eligible = !!slideMediaExtensions[fileResourceMime(path)] && !block?.clip && !block?.media?.muted &&
+              block?.media?.volume !== 0 && !block?.rotation && !camera?.rotation
+            notes.push(mediaNote(format, /\.(mp4|webm|mov|m4v)$/i.test(path), '', eligible))
+          }
           if (/\.xlsx$/i.test(path)) notes.push('只保留公开单元格的当前值')
           if (/\.(pptx|docx)$/i.test(path)) notes.push('仅提取当前视图，原件中的动画和批注不随文稿交付')
-          if (format === 'pptx' && (block?.rotation || camera?.rotation)) notes.push('旋转区域合入底图')
           if (format === 'docx' && !block && backgroundForPage(project, page).image) notes.push('页面背景不带入讲义')
         }
       }

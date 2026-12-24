@@ -1,0 +1,12 @@
+.glx-reference-pin,
+.glx-surface-block[data-reference-pinned] {
+  outline: 2px dashed var(--violet, #8150bc);
+  outline-offset: 3px;
+}
+.glx-reference-pin {
+  position: absolute;
+  z-index: 2147480000;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-radius: 3px;
+}

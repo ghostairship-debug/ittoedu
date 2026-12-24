@@ -521,6 +521,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     return { revision: result.revision, entry: target?.path }
   }
   const inline = useGlxInline({
+    sourcePath: focus?.textSource ? focus.path : undefined,
     active: active && !preview && !map && !focus && !suspended && !search && !dialog && !imageBlock, project, pageId,
     revision: snapshot?.revision, readOnly: snapshot?.humanEditingBlocked, onDirtyChange: inlineDirty,
     onBindings: seed => openBindings({ ...seed, pageId }),
@@ -566,9 +567,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     onSelect: value => { setPicked(undefined); select(value) },
   })
   const clipboard = useGlxClipboard({
-    root, project, pageId, stateId, snapshot, selected, track, receive, onSelect: select, onError: setError,
+    root, project, pageId, stateId, snapshot, selected, track, receive,
+    onSelect: value => { setPicked(undefined); select(value) }, onError: setError,
     active: active && !preview && !map && !focus && !suspended && !dialog && !search && !inline.editing &&
-      !picked && !imageBlock && !snapshot?.humanEditingBlocked,
+      !imageBlock && !snapshot?.humanEditingBlocked,
     onTransfer: source => afterInputs(() => { setInitialTransfer(source); setMaterialPoint(undefined); setDialog('transfer') }),
     onLocate: (id, ids) => locate(id, undefined, ids),
   })
@@ -950,7 +952,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           motionFiles={{ path: host.path, files: project.files, revision: snapshot.revision, onWrite: (changes, revision) =>
             withMotionSelection(changes, () => writeSources(changes, revision)) }}
           getFrame={() => activeHolder()?.querySelector<HTMLIFrameElement>(':scope > .glx-surface-original iframe.glx-frame')}
-          gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, states: project.canvas.states, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
+          gestures={{ fromFlow: !!returnMap && behaviorMode === 'action', cameras: project.canvas.cameras, states: project.canvas.states,
+            variables: project.deck.variables, onTry: () => tryFrom(pageId), onPick: inline.pickTarget,
             onRelocate: next => {
               if (hit && latest.current) setPicked({ ...hit, hit: next, revision: latest.current.snapshot.revision })
             },
@@ -969,12 +972,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       <div className="glx-pages-slot" hidden={!rail}>
         <GlxPageRail project={project} pageId={pageId} readOnly={blocked || preview}
           selectedPages={selectedPages} onSelectPages={value => { railChoice.current = value; setSelectedPages(value) }} onLocate={locate} onCamera={camera} onState={scene}
-          onInnerPage={target => afterInputs(() => {
+          onInnerPage={(target, done) => afterInputs(() => {
             const source = project.files[page.path]
-            if (typeof source !== 'string' || latest.current?.project.files[page.path] !== source)
+            if (typeof source !== 'string' || latest.current?.project.files[page.path] !== source) {
+              done?.(false)
               return setError('原稿已更新，请从当前页带重新定位。')
+            }
             viewProps.onSelect([])
-            locateInnerPage(root.current, source, target, setError, () => updateInnerView(n => n + 1))
+            locateInnerPage(root.current, source, target, setError, () => updateInnerView(n => n + 1), done)
           })}
           onPage={id => {
             if (!inline.editing && inputOwners.current.size === 1 && inputOwners.current.has('inspector')) onPage(id)

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { backgroundForPage, blockOnPage, buildToc, id, parseProject, type ProjectData } from './guolingProject'
+import { gestureVariableUses } from '../../shared/html/v2/glxGesture'
+import { backgroundForPage, blockOnPage, buildToc, id, pageRequirements, parseProject, projectPageRequirements, type ProjectData } from './guolingProject'
 import { deliveryFiles } from './glxDeliveryFiles'
 import { projectDeliveryRoutes } from './glxDeliveryRoutes'
 import { redirectPlacement } from './placementCopies'
@@ -135,6 +136,13 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
   const { blocks } = draft.canvas, { pages } = draft.deck
   if (!blocks.length && !pages.length) throw new Error('请先选择要复制的对象或页面。')
   const next = structuredClone(destination)
+  if (source.deck.variables?.length) {
+    const used = new Set(pages.flatMap(p => pageRequirements(p.requires)).flatMap(group => group.variables?.map(v => v.name) ?? []))
+    for (const path of html) for (const {name} of gestureVariableUses(draft.files[path])) used.add(name)
+    for (const item of source.deck.variables)
+      if (used.has(item.name) && !next.deck.variables?.some(v => v.name === item.name))
+        (next.deck.variables ??= []).push(item)
+  }
   const media = new Map<string, string>()
   for (const path of files) {
     if (source.manifest.media?.includes(path)) media.set(path, rename(path))
@@ -194,11 +202,8 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
       outlets(page, old)
       if (old.nextPageId && remap.has(old.nextPageId)) page.nextPageId = remap.get(old.nextPageId)
       if (page.thumbnail?.kind === 'state') page.thumbnail.id = newId(page.thumbnail.id)
-      if (page.requires) {
-        const keys = page.requires.states.filter(id => source.canvas.states.some(s => s.id === id && remap.has(s.pageId)))
-        if (keys.length) page.requires.states = keys.map(newId)
-        else delete page.requires
-      }
+      if (page.requires) projectPageRequirements(page,id => remap.get(id),id =>
+        source.canvas.states.some(s => s.id === id && remap.has(s.pageId)) ? newId(id) : undefined)
       if (page.background?.image) page.background.image = rename(page.background.image)
       delete page.flowPosition
       page.id = newId(page.id)

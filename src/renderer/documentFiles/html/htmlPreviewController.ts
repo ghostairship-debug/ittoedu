@@ -535,7 +535,7 @@ export class HtmlPreviewController {
     }
     // Native style changes use the same source-to-frame patch as undo and
     // redo. A second transient record would apply the drag twice.
-    const nativeStyle = change.kind === 'geometry' || change.kind === 'style'
+    const nativeStyle = change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange)
     if (!nativeStyle) this.events.onEditing()
     this.writing++
     try {
@@ -549,6 +549,9 @@ export class HtmlPreviewController {
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
           this.events.onApplied(result.revision, result.patch, target.report.rawText)
+          // Splitting a template creates new text nodes with new addresses.
+          // The frame reports the styled word directly after replacing it.
+          if (result.patch.format) return result
         }
         // A resize can remeasure the selected field while Main applies the edit.
         // Keep its latest box only when the passive report still names the

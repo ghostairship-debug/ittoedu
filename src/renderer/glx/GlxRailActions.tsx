@@ -3,9 +3,10 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, GripVertical, Pencil, 
 import { blocksForPage, id, type ProjectData } from '../../core/v2/guolingProject'
 import { independentPages } from '../../core/v2/independentPages'
 import { sourceUsages } from '../../core/v2/glxSourceUsage'
-import { applyProgramRouteEdit, applyProgramRouteEdits, inspectProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
+import { applyProgramRouteEdit, applyProgramRouteEdits, type ProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
 import { removalImpact, removePages, type Page, type RailEdit, type Redirect } from './glxPageOperations'
 import { GlxPageTemplate } from './GlxPageTemplate'
+import { stepThumbnails, type Thumbnail } from './glxRepresentative'
 import { observeInnerOutline, readingHeadings, type InnerPageTarget } from './glxInnerPages'
 import type { HtmlPanel } from '../../shared/html/v2/htmlPanelNavigation'
 
@@ -13,7 +14,7 @@ export interface PageLocator {
   onLocate?(pageId: string, blockId: string): void
   onCamera?(id: string): void
   onState?(id: string): void
-  onInnerPage?(target: InnerPageTarget): void
+  onInnerPage?(target: InnerPageTarget, done?: (ok: boolean) => void): void
 }
 
 interface Actions extends PageLocator {
@@ -71,10 +72,11 @@ function InnerStrip({ label, children }: { label: string; children: ReactNode })
   </nav>
 }
 
-export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onInnerPage, strip, rail }:
+export function ProgramPages({ source, program, path, readOnly, onEdit, run, copies, onInnerPage, strip, rail, onThumbnail }:
   Pick<Actions, 'readOnly' | 'onEdit' | 'run' | 'onInnerPage'> &
-  { source: string; path: string; copies: number; strip?: boolean; rail?: RefObject<HTMLElement | null> }) {
-  const program = useMemo(() => inspectProgramRoutes(source), [source])
+  { source: string; program: ProgramRoutes | undefined; path: string; copies: number; strip?: boolean; rail?: RefObject<HTMLElement | null>
+    onThumbnail?(target: Thumbnail): void }) {
+  const thumbnails = useMemo(() => program && onThumbnail ? stepThumbnails(source, program) : [], [program, source, !!onThumbnail])
   const showHeadings = !program && !!onInnerPage
   const headings = useMemo(() => showHeadings ? readingHeadings(source) : [], [showHeadings, source])
   const [panels, setPanels] = useState<HtmlPanel[]>([])
@@ -170,6 +172,8 @@ export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onIn
       <button title="上移内页" disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowUp size={13} /></button>
       <button title="下移内页" disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowDown size={13} /></button>
       <button title="复制内页" disabled={readOnly || !!program.structureIssue || !p.copyId} onClick={() => submit({ kind: 'duplicate', id: p.id })}><Copy size={13} /></button>
+      {onThumbnail && thumbnails[i] && <button type="button" disabled={readOnly}
+        aria-label={'用作缩略图 · ' + p.title} onClick={() => onThumbnail(thumbnails[i]!)}>缩略图</button>}
       <button title={p.deleteIssue || '删除内页'} disabled={readOnly || !!program.structureIssue || !!p.deleteIssue}
         onClick={() => { setRedirect({}); setRemove(toRemove === p.id ? '' : p.id) }}><Trash2 size={13} /></button>
       {toRemove === p.id && <>
@@ -193,8 +197,9 @@ export function ProgramPages({ source, path, readOnly, onEdit, run, copies, onIn
   </details>
 }
 
-export function PageDetails({ page, project, readOnly, onLocate, onCamera, onState, onInnerPage, rail, close, run, onEdit, settings, ids, reveal,
+export function PageDetails({ page, program, project, readOnly, onLocate, onCamera, onState, onInnerPage, rail, close, run, onEdit, settings, ids, reveal,
   rename, remove, entry, duplicate, setEntry }: Actions & {
+    program: ProgramRoutes | undefined
     settings: ReactNode
     rail?: RefObject<HTMLElement | null>
     reveal(): void
@@ -248,7 +253,8 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
     {onState && project.canvas.states.filter(s => s.pageId === page.id).map(s =>
       <button className="glx-rail-anchor" key={s.id} onClick={() => locate(() => onState(s.id))}>已有步骤 · {s.name}</button>)}
     {typeof source === 'string' && /\.html?$/i.test(page.path) &&
-      <ProgramPages source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run} copies={uses.length} rail={rail}
+      <ProgramPages source={source} program={program} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run} copies={uses.length} rail={rail}
+        onThumbnail={thumbnail => run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: { thumbnail } }]))}
         onInnerPage={onInnerPage && (target => locate(() => onInnerPage(target)))} />}
     </>}
   </div>

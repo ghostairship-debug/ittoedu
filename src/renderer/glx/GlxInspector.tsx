@@ -409,7 +409,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       <select aria-label="工程原件" value={source} title={source} onChange={event => setPicked(event.target.value)}>
         {sources.map(path => <option key={path}>{path}</option>)}
       </select>
-      {props.onMaterials && <button type="button" disabled={readOnly} onClick={props.onMaterials}>打开素材库</button>}
+      {props.onMaterials && <button type="button" disabled={readOnly} onClick={() => props.onMaterials?.()}>打开素材库</button>}
       <div className="glx-inspector__actions">
         <button type="button" disabled={readOnly} onClick={() => onOpen(source)}><FilePenLine size={13} />打开原件</button>
         <button type="button" disabled={readOnly || !placeable} onClick={() => place(source)}><Plus size={13} />放到本页</button>

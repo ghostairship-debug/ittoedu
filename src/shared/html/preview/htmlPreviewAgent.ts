@@ -69,6 +69,7 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
 
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
+  format?: import('../generatedTextFormat').GeneratedFormat
   live?: HtmlProjectionAddress & { restore?: boolean } }
   & ({ handle: string; kind: 'text' | 'image' }
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
@@ -144,7 +145,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       const value = descriptor.get!.call(this)
       if (value && !suppressed && !readingPreview && this.isConnected) {
         const script = doc.currentScript
-        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap') pageReads.add(this)
+        if (script?.id !== 'cw-html-authoring-consumer' && script?.id !== 'cw-html-frame-bootstrap' && script?.id !== 'gl-live-reader') pageReads.add(this)
       }
       return value
     } : descriptor.get
@@ -205,10 +206,30 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       })
     }
     method(win.Element.prototype, 'replaceChildren', self => mark(self))
-    method(win.Element.prototype, 'insertAdjacentHTML', (self, args) => {
-      const position = String(args[0]).toLowerCase()
-      mark(position === 'beforebegin' || position === 'afterend' ? (self as Element).parentNode : self)
-    })
+    // Replacing an icon or inserting a badge leaves the original caption
+    // beside it intact. Only the nodes in the inserted interval are new.
+    for (const name of ['outerHTML', 'insertAdjacentHTML'] as const) {
+      const owner = win.Element.prototype, slot = name === 'outerHTML' ? 'set' : 'value'
+      const descriptor = Object.getOwnPropertyDescriptor(owner, name), native = descriptor?.[slot]
+      if (!descriptor?.configurable || typeof native !== 'function') continue
+      Object.defineProperty(owner, name, { ...descriptor, [slot]: function (this: Element, ...args: unknown[]) {
+        if (suppressed) return Reflect.apply(native, this, args)
+        const position = name === 'outerHTML' ? 'replace' : String(args[0]).toLowerCase()
+        const inside = position === 'afterbegin' || position === 'beforeend'
+        const parent = inside ? this : this.parentNode
+        const before = inside ? (position === 'afterbegin' ? null : this.lastChild)
+          : position === 'afterend' ? this : this.previousSibling
+        const after = inside ? (position === 'beforeend' ? null : this.firstChild)
+          : position === 'beforebegin' ? this : this.nextSibling
+        const result = Reflect.apply(native, this, args)
+        for (let child = before ? before.nextSibling : parent?.firstChild; child && child !== after; child = child.nextSibling) {
+          mark(child)
+          if (capturing && child instanceof win.Element) inserted.add(child)
+        }
+        return result
+      } })
+      restores.push(() => Object.defineProperty(owner, name, descriptor))
+    }
     method(win.Element.prototype, 'setAttribute', (self, args) => {
       if (self instanceof win.HTMLImageElement && ['src', 'srcset', 'sizes'].includes(String(args[0]).toLowerCase())) mark(self)
     })
@@ -223,7 +244,6 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
       return self
     }, true)
     if (win.ShadowRoot) setter(win.ShadowRoot.prototype, 'innerHTML', self => self, true)
-    setter(win.Element.prototype, 'outerHTML', self => (self as Element).parentNode)
     setter(win.HTMLElement.prototype, 'innerText', self => self, true)
     setter(win.HTMLImageElement.prototype, 'src', self => self)
     method(win.Document.prototype, 'write', () => { documentWritten = true })
@@ -353,6 +373,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     return element?.isConnected ? element : undefined
   }
   const projection = createHtmlProjection(doc)
+  // A saved display override can remount between edits. Its own comparison
+  // must not be mistaken for a read by the author's program.
+  const reader = doc.getElementById('gl-live-text') as (Element & { glRead?: RuntimeNodeTracking['previewRead'] }) | null
+  if (reader) reader.glRead = tracking.previewRead
   function patchNode(message: Patch) {
     if (message.live) return projection.find(message.live)
     if (message.handle !== undefined) return nodes.get(message.handle)
@@ -386,7 +410,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     ? previousConsumer : undefined
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
-  const authoring = inheritedConsumer ?? createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
+  const authoring = inheritedConsumer ?? tracking.previewRead(() => createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
     records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
@@ -395,7 +419,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     originalText: node => authorWindow.__cwPageTextOverrides?.originalText(node),
     claimText: (node, text) => authorWindow.__cwPageTextOverrides?.setLocalText(node, text),
     onDocumentsChanged: () => queueMicrotask(() => { if (!disposed) { syncDocuments(); scheduleDiscovery() } }),
-  })
+  }))
   // Mutation delivery can run between the canonical records and the patch
   // receipt. Its own reads do not mean the page cached an old value.
   authoring.setObservationScope?.(tracking.withoutTracking)
@@ -753,7 +777,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     send({ event: 'inspection-lost' })
   }
   const observer = new MutationObserver(records => {
-    if (projection.changes.size) tracking.withoutTracking(() => projection.remount(records))
+    if (projection.active()) tracking.withoutTracking(() => projection.remount(records))
     // Keep the first value, even after several page switches. A script can
     // add a class to an existing section without creating a different page.
     for (const record of records) if (record.attributeName === 'class' && !tracking.sourceClasses.has(record.target))
@@ -1394,7 +1418,26 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pagination.restore({ pageIndex: message.index, perPageScroll: Math.max(0, message.scroll) })
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
-      if (message.live?.restore) {
+      if (message.format) {
+        const format = message.format
+        if (format.frame) { frameBridge.projectFormat?.(format); return }
+        let styled: Text | null | undefined
+        tracking.withoutTracking(() => { styled = projection.applyFormat(format) })
+        if (styled === null) return
+        const value = styled && report(styled, true)
+        if (!value) {
+          win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+            handle: message.handle, ok: false }, '*')
+          return
+        }
+        if (selected === message.handle || !selected) {
+          selected = value.handle
+          send({ event: 'targets', targets: [value], intent: 'select' })
+        }
+        scheduleDiscovery()
+        return
+      }
+      if (message.live?.restore && projection.legacyReader()) {
         win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
           handle: message.handle, ok: false }, '*')
         return
@@ -1411,11 +1454,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return
       }
       const node = patchNode(message)
-      if (message.live && !message.live.selector.includes(':nth-child(')) {
-        projection.remember(message.live, message.expected, message.value)
-        // Undo and redo may target a field on another page of this program.
-        if (!node) return
-      }
+      const live = message.live && (message.live.guard || !message.live.selector.includes(':nth-child(')) ? message.live : undefined
+      // Undo and redo may target a field on another page of this program.
+      if (!node && live) return projection.remember(live, message.expected, message.value)
       if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords && Object.keys(message.authoringRecords).length) {
         // Nested records own the projection, including the entry-relative image
         // base. A raw patch here would resolve replacement URLs in the child.
@@ -1434,7 +1475,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // their responsive-attribute checks below.
       const textAlreadyApplied = message.kind === 'text' && node?.nodeType === Node.TEXT_NODE && current === message.value
       if (!node?.isConnected || current === null || !textAlreadyApplied && current !== message.expected
-        || isText(node) && message.expected !== message.value && tracking.readByPage(node)) {
+        || isText(node) && message.expected !== message.value && tracking.readByPage(node)
+          && !(live && projection.restoring(live, message.expected, message.value))) {
         win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
           handle: message.handle, ok: false }, '*')
         return
@@ -1464,6 +1506,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         }
       }
       tracking.withoutTracking(() => {
+      if (live) projection.remember(live, message.expected, message.value)
       if (typeof message.authoringAnchor === 'string' && message.authoringAnchor) {
         const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
         if (element && element.getAttribute('data-cw-author-key') !== message.authoringAnchor) element.setAttribute('data-cw-author-key', message.authoringAnchor)
@@ -1557,6 +1600,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (authorWindow.__cwHtmlAuthoringConsumer === authoring) delete authorWindow.__cwHtmlAuthoringConsumer
     }
     paragraphInput?.resume()
+    if (reader) delete reader.glRead
     tracking.destroy()
   }
 }

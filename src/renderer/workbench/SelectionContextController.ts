@@ -15,6 +15,8 @@ interface SelectionTargetView {
 }
 
 export interface SelectionCapture {
+  /** Renderer projection only. These locations must never become write scopes. */
+  pinnedPoints?: NonNullable<ExecutionDocumentReference['canvasPoint']>[]
   documentId: string
   epoch: string
   revision: number
@@ -207,7 +209,13 @@ export class SelectionContextController {
       const matching = [old, manual].find(value => value?.epoch === reference.epoch && value.revision === reference.revision && JSON.stringify(value.targets) === JSON.stringify(reference.selection))
       const previous = next.get(reference.documentId)
       const capture = matching ?? { documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision, targets: structuredClone(reference.selection), label: `选中 ${reference.selection.length} 处内容` }
-      next.set(reference.documentId, previous ? { ...capture, targets: [...previous.targets, ...capture.targets.filter(target => !previous.targets.some(value => JSON.stringify(value) === JSON.stringify(target)))] } : capture)
+      const point = reference.canvasPoint
+      const pinnedPoints = [...previous?.pinnedPoints ?? [], ...(point?.rendered ? [point] : [])]
+      const merged = previous ? { ...capture, targets: [...previous.targets, ...capture.targets.filter(target =>
+        !previous.targets.some(value => JSON.stringify(value) === JSON.stringify(target)))] } : capture
+      if (merged.pinnedPoints || pinnedPoints.length) next.set(reference.documentId, { ...merged,
+        pinnedPoints: pinnedPoints.length ? pinnedPoints : undefined })
+      else next.set(reference.documentId, merged)
     }
     if (JSON.stringify([...next]) === JSON.stringify([...this.pinned])) return
     this.pinned = next; this.notify()

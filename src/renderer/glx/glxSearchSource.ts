@@ -5,7 +5,7 @@ import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { decodeHtmlEntities, parseHtmlStartTag, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { programDataDeclarations } from '../../shared/html/programDataRows'
-import { previewSetter, scripts, syntax } from '../../shared/html/programRouteSyntax'
+import { previewSetter, property, scripts, syntax } from '../../shared/html/programRouteSyntax'
 import { analyzeRouteSyntax } from '../../shared/html/programRoutes'
 import { sectionRoutes } from '../../shared/html/programSectionRoutes'
 import type { InnerPageTarget } from './glxInnerPages'
@@ -66,15 +66,37 @@ function programFields(source: string, path: string, html: boolean, add: Add, fi
   if (script) add({ kind: 'issue', issue: 'unverified', label: '程序运行路径待试走',
     value: '脚本已解析。请在试运行中检查必经分支的点击、触摸与失败重试。', from: script.offset, to: script.offset })
   const ast = syntax(inputs)
+  const program = analyzeRouteSyntax(ast, labels)
+  const sections = !program && html ? sectionRoutes(source, ast)?.routes : undefined
+  const routes = program ?? sections
+  const direct = html && (program?.previewBinding || program?.cursor && previewSetter(ast, program.cursor) || sections?.previewFunction)
+  // A list outside the renderer can still supply its rows. Only offer a
+  // destination if the same lexical binding is iterated by a single view.
+  const owner = new Map<string,number>()
+  if (direct && program) {
+    const views = new Map(program.pages.map((page,index) => [page.node,index]))
+    for (const node of ast.nodes) {
+      if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression'
+        || !['map','forEach'].includes(property(node.callee.property,node.callee.computed) ?? '')) continue
+      const binding = ast.ref(node.callee.object)
+      if (!binding) continue
+      let scope = ast.enclosing(node)
+      while (scope && !views.has(scope)) scope = ast.enclosing(scope)
+      if (!scope) continue
+      const index = views.get(scope)!
+      owner.set(binding, owner.has(binding) && owner.get(binding) !== index ? -1 : index)
+    }
+  }
   const ranges = new Set<number>()
-  for (const { model, values } of programDataDeclarations(ast)) {
+  for (const { model, values, binding } of programDataDeclarations(ast)) {
+    const index = owner.get(binding) ?? -1
     model.rows.forEach((row, i) => {
       for (const field of row.fields) {
         const span = values[i].get(field.key)
         if (!span || ranges.has(span.start)) continue
         ranges.add(span.start)
         add({ kind: field.reading ? 'data' : 'program', label: [model.name, row.title, field.key, field.source].filter(Boolean).join(' · '),
-          value: String(field.value), from: span.start, to: span.end })
+          value: String(field.value), from: span.start, to: span.end, ...(index >= 0 && { innerPage:{ index } }) })
       }
     })
   }
@@ -86,10 +108,6 @@ function programFields(source: string, path: string, html: boolean, add: Add, fi
         add({ kind: 'program', label: '程序文字', value: entry.text, from: loc.start, to: loc.end })
     }
   }
-  const program = analyzeRouteSyntax(ast, labels)
-  const sections = !program && html ? sectionRoutes(source, ast)?.routes : undefined
-  const routes = program ?? sections
-  const direct = html && (program?.cursor && previewSetter(ast, program.cursor) || sections?.previewFunction)
   for (const row of routes?.fixed ?? [])
     add({ kind: 'program', label: '程序跳转', value: row.label + ' → ' + (row.title ?? row.target) })
   const pages = (routes?.pages ?? []).map((row, index) => {
@@ -112,7 +130,7 @@ function programFields(source: string, path: string, html: boolean, add: Add, fi
     }
     const page = pages[lo - 1]
     if (!page || field.to > page.to) continue
-    if (direct) field.innerPage = { index: page.index }
+    if (direct && !(field.innerPage && 'disclosure' in field.innerPage)) field.innerPage = { index: page.index }
     if (field.value.trim() === routes?.pages[page.index].title) titles.add(page.index)
   }
   // Synthesized labels have no source span. The whole section would swallow
@@ -145,7 +163,7 @@ export function searchSource(path: string, source: string, links: Set<string>, r
   const fields: SearchField[] = [], refs: { ref: string; hidden: boolean; from?: number; to?: number; module?: boolean }[] = []
   const ends = new Map<number, number>()
   const headings: { from: number; end: number; target?: InnerPageTarget }[] = []
-  let headingIndex = 0, areaIndex = 0
+  let headingIndex = 0, areaIndex = 0, disclosureIndex = 0
   const actions: { target: string; from: number; to: number }[] = []
   const add = (field: SearchField) => fields.push(field)
   const reference = (raw: string | undefined, hidden = false, from?: number, to?: number, module?: boolean) => {
@@ -194,6 +212,8 @@ export function searchSource(path: string, source: string, links: Set<string>, r
       const action = sourcePageAction({ kind: 'element', name, key: label, attributes: attrs, children: [] })
       if (action) actions.push({ target: action.target, from: loc.startOffset, to: loc.endOffset })
     }
+    const disclosure = name === 'dialog' || name === 'details' ? disclosureIndex++ : undefined
+    const firstChild = fields.length
     hidden ||= 'hidden' in attrs || attrs['aria-hidden'] === 'true' || (name === 'dialog' && !('open' in attrs)) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? '')
     if (!refsOnly && loc) {
@@ -239,6 +259,15 @@ export function searchSource(path: string, source: string, links: Set<string>, r
       }
     }
     for (const child of node.childNodes) visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id), end)
+    if (disclosure !== undefined && !('open' in attrs) && (name === 'dialog' || name === 'details')) {
+      for (let i = firstChild; i < fields.length; i++) {
+        const field = fields[i]
+        if (field.innerPage || field.kind !== 'text' || !field.value.trim() || field.placeholder) continue
+        if (field.label.includes(' · ') || name === 'details' && /^summary(?:#|$)/.test(field.label)) continue
+        field.hidden = true
+        field.innerPage = { index: disclosure, disclosure: { name, id: attrs.id ?? '', text: field.value.trim().slice(0, 160) } }
+      }
+    }
   }
   try {
     const html = /\.html?$/i.test(path)

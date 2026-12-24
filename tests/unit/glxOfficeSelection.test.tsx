@@ -53,6 +53,9 @@ it('opens the exact slide part and inserts the requested order into the page rai
     onClose={() => {}} onPlace={onPlace} revision={h.session.revision}
     inspect={async () => ({ ...data, bytes: undefined })} edit={async () => { throw new Error('没有原件改动') }} />)
   expect(await screen.findByLabelText('幻灯片文字')).toHaveValue('时间')
+  fireEvent.click(screen.getByText('分页说明与各页编辑范围'))
+  expect(await screen.findByText(/第 2 张 · 可改文字 1 处/)).toHaveTextContent('可调位置')
+  expect(screen.getByText(/跨幻灯片跳转和换页效果/)).toBeVisible()
   fireEvent.change(screen.getByLabelText('要放置的幻灯片页码'), { target: { value: '3、1' } })
   fireEvent.click(screen.getByRole('button', { name: '逐张插入为新页' }))
   await waitFor(() => expect(onPlace).toHaveBeenCalledWith([

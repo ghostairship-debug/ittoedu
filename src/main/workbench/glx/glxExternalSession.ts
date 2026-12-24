@@ -13,10 +13,12 @@ export interface ExternalState {
   material?: { key: string; request: GlxTransferRequest; projectId: string }
   initial?: Originals
   base?: Originals
+  adoptedAt?: number
+  previous?: Map<string, Originals>
   media?: Record<string, MediaBlobRef>
   upstream?: { documentId: string; epoch: string; sourcePath: string; projectId: string; filename?: string }
   pending?: { incoming: Originals; plan?: ReturnType<typeof prepareExternalMerge> }
-  pin?: ReturnType<typeof prepareExternalMerge>
+  pin?: ReturnType<typeof prepareExternalMerge> & { incoming: Originals; versionId?: string }
   stop?: () => void
   following?: Promise<void>
 }

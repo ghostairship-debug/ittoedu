@@ -2,6 +2,7 @@ import type { AnyNode } from 'acorn'
 import { selectOne } from 'css-select'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { parseHtmlSourceWithAdapter } from '../htmlSourceParser'
+import { escapeHtmlText } from '../htmlSourceEscaping'
 import { isFunction, property, scripts, string, syntax, type Syntax } from '../programRouteSyntax'
 
 export type AuthorScenePart = { tag: string; id: string; path: number[] }
@@ -114,7 +115,36 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
     const hit = destination(lookup)
     if (hit) assignments.push({ node, prop, ...hit })
   }
-  return { resolve, assignments }
+  return { resolve, assignments, destination, query, targets }
+}
+
+/** A plain label populated from the document title has one editable source.
+ * Keep the assignment so that reloads and the browser tab use the same text. */
+export function documentTitleField(html: string, selector: string, value: string) {
+  if (!html.includes('document.title') || !value.trim()) return
+  const ast = syntax(scripts(html, 'html').inputs)
+  const model = documentWrites(html, ast, true)
+  const label = model?.query(selector)
+  if (!model || !label) return
+  const address = model.targets.get(label)
+  if (!address) return
+  const writers = model.assignments.filter(w => w.target === address)
+  if (writers.length !== 1 || writers[0].possible || !['textContent', 'innerText'].includes(writers[0].prop)) return
+  const write = writers[0].node
+  if (write.type !== 'AssignmentExpression' || write.operator !== '=') return
+  const rhs = model.resolve(write.right)
+  if (rhs.type !== 'MemberExpression' || property(rhs.property,rhs.computed) !== 'title' ||
+    rhs.object.type !== 'Identifier' || rhs.object.name !== 'document' || ast.bindingAt(rhs, 'document')) return
+  if (ast.nodes.some(node => node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression' &&
+    node.left.object.type === 'Identifier' && node.left.object.name === 'document' &&
+    property(node.left.property, node.left.computed) === 'title')) return
+  const title = model.query('head > title')
+  const text = title?.children[0]
+  if (title?.children.length !== 1 || text?.type !== 'text' || text.data.trim().replace(/\s+/g, ' ') !== value ||
+    text.startIndex == null || text.endIndex == null) return
+  const from = text.startIndex, to = text.endIndex
+  return { from, to, value, program: { record: '网页标题', key: '文字' }, override: false,
+    replace: (next: string) => html.slice(0, from) + escapeHtmlText(next) + html.slice(to) }
 }
 
 export function inlineTextWrites(html: string, mode: 'complete' | 'interactive' = 'complete') {

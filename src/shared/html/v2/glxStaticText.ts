@@ -55,6 +55,23 @@ const capture = `<script>(() => {
   };
 })();</script>`
 
+// A connected source element can be copied into the place that a later,
+// identically named source sibling will occupy. Keep the copy out of source
+// paths even if the parser has not encountered that sibling yet.
+const copies = `<script>(() => {
+  document.currentScript.remove();
+  const clone = Node.prototype.cloneNode;
+  const roots = new WeakSet();
+  Node.prototype.cloneNode = function(deep) {
+    const result = clone.apply(this, arguments);
+    if (this.isConnected && this.nodeType === 1) {
+      roots.add(result);
+      globalThis.__glxCopies = roots;
+    }
+    return result;
+  };
+})();</script>`
+
 export function markGlxStaticText(html: string) {
   if (!/<script\b/i.test(html)) return html
   const first = scanHtmlSource(html).tokens.find(token => {
@@ -62,5 +79,7 @@ export function markGlxStaticText(html: string) {
     const type = token.attributes?.find(a => a.name === 'type')?.decodedValue?.trim().split(';')[0]
     return !type || /^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)
   })
-  return first ? html.slice(0, first.span.start) + capture + html.slice(first.span.start) : html
+  if (!first) return html
+  const track = html.includes('cloneNode') || /<script\b[^>]*\bsrc\s*=/i.test(html)
+  return html.slice(0, first.span.start) + (track ? copies : '') + capture + html.slice(first.span.start)
 }

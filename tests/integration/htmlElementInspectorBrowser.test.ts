@@ -116,6 +116,47 @@ it.each(['原生','脚本生成'])('HTML %s独立段落末尾回车后续写，�
   })
 }, 25000)
 
+it.each(['HTML', 'SVG'])('动态 %s 原生选词样式保留交互、重挂、撤销重做和离线结果', async kind => {
+  const label = kind === 'SVG' ? '<svg width=550 height=80><text id=target x=20 y=46>春日散步</text></svg>'
+    : '<p id=target>春日散步<br>看看小溪</p>'
+  const word = kind === 'SVG' ? 'tspan' : 'span'
+  await withInspector(`<style>#target{font:400 28px sans-serif}</style><input><main></main>
+    <script>function paint(){document.querySelector("main").innerHTML=${JSON.stringify(label)}}paint()</script>`,
+    async ({ page, host, initial, filename }) => {
+      const frame = page.frameLocator('iframe[title="HTML 预览"]'), field = frame.locator('#target')
+      await frame.locator('input').fill('保留我')
+      await page.getByRole('button', {name:'编辑',exact:true}).click()
+      await field.dblclick({position:{x:14,y:14}})
+      const input = page.getByRole('textbox',{name:'编辑此处文字'})
+      await input.waitFor()
+      await page.keyboard.press('Control+Home')
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.getByText('选中文字',{exact:true}).waitFor()
+      await page.keyboard.press('Control+b')
+      const selected = field.locator(word)
+      await expect.poll(() => selected.allTextContents()).toEqual(['春日'])
+      expect(await selected.evaluate(el => getComputedStyle(el).fontWeight)).toBe('700')
+      expect(await field.evaluate(el => getComputedStyle(el).fontWeight)).toBe('400')
+      await field.evaluate(() => Reflect.get(window,'paint')())
+      await expect.poll(() => selected.allTextContents()).toEqual(['春日'])
+      expect(await frame.locator('input').inputValue()).toBe('保留我')
+      await field.evaluate(el => el.remove())
+      await page.locator('.html-preview-pane').focus()
+      await page.keyboard.press('Control+z')
+      await expect.poll(async () => (await host.internalAPI.read(initial.documentId)).undoDepth).toBe(0)
+      await frame.locator('main').evaluate(() => Reflect.get(window,'paint')())
+      await expect.poll(() => selected.count()).toBe(0)
+      await page.keyboard.press('Control+y')
+      await expect.poll(() => selected.allTextContents()).toEqual(['春日'])
+      await host.internalAPI.save(initial.documentId)
+      const reopened = await page.context().browser()!.newPage({offline:true})
+      await reopened.setContent(await fs.readFile(filename, 'utf8'))
+      expect(await reopened.locator('#target ' + word).allTextContents()).toEqual(['春日'])
+      if (kind === 'HTML') expect(await reopened.locator('#target').innerText()).toBe('春日散步\n看看小溪')
+    })
+}, 25000)
+
 it('从 HTML 画面为脚本生成的同文实例缩字、设排版和改颜色，保存后只作用于本条', async () => {
   const source = `<style>p{width:137px;height:52px;font:32px/42px sans-serif;overflow:hidden;padding:6px}</style>
     <main></main><script>document.querySelector('main').innerHTML=['one','two'].map(k=>

@@ -7,44 +7,162 @@ import type { HtmlPreviewRequest } from '../workbench/htmlPreview'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { mapSrcsetUrls } from './responsiveImage'
-import { liveTarget } from './liveTarget'
+import { liveTarget, liveReactRecord } from './liveTarget'
+import type { GeneratedFormat } from './generatedTextFormat'
 
 type HtmlPreviewTargetReport = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>['targets'][number]
 
-export type HtmlProjectionAddress = { selector: string; index?: number; frame?: string }
+export type HtmlProjectionAddress = { selector: string; index?: number; frame?: string; guard?: import('./liveTarget').LiveTarget['guard'] }
 type Projection = HtmlProjectionAddress & { before: string; after: string }
 
 // The running program may still hold its original literals until a reload.
 // Replay only a submitted edit, at one unambiguous address and original value.
 // The same rules apply when a section or its entire child document is rebuilt.
-export function createHtmlProjection(doc: Document) {
+export function createHtmlProjection(doc: Document, readRecord = liveReactRecord) {
   const changes = new Map<string, Projection>()
-  const find = ({ selector, index }: HtmlProjectionAddress) => {
+  const formats = new Map<string, GeneratedFormat>()
+  const rememberFormat = (format: GeneratedFormat) => {
+    const key = JSON.stringify([format.frame, format.selector, format.index, format.before])
+    if (format.reverse) formats.delete(key)
+    else formats.set(key, format)
+  }
+  function applyFormat(format: GeneratedFormat) {
+    const matches = doc.querySelectorAll(format.selector)
+    // An undo may arrive after switching to a different program panel.
+    // Retire or re-arm just this word without restarting the program.
+    if (!matches.length) {
+      rememberFormat(format)
+      return null
+    }
+    if (matches.length !== 1) return
+    const parent = matches[0]!
+    const children = Array.from(parent.childNodes).filter(n => n.nodeType !== 8)
+    const svg = parent.namespaceURI === 'http://www.w3.org/2000/svg'
+    const tag = svg ? 'tspan' : 'span'
+    if (format.reverse) {
+      // Never unwrap an authored child, a changed word or a new record.
+      let index = 0, start = -1
+      for (let offset = 0; offset < children.length; offset++) {
+        if (index === format.index && format.pieces.every(({ text, style }, i) => {
+          const node = children[offset + i]
+          if (node?.textContent !== text) return false
+          if (!style) return node.nodeType === 3
+          return node.nodeType === 1 && (node as Element).localName === tag && node.childNodes.length === 1 &&
+            node.firstChild?.nodeType === 3 && (node as Element).attributes.length === 1 && (node as Element).getAttribute('style') === style
+        })) {
+          if (start !== -1) return
+          start = offset
+        }
+        if (children[offset]!.nodeType === 3 && ++index > format.index) break
+      }
+      if (start < 0) return
+      const text = doc.createTextNode(format.before)
+      children[start]!.before(text)
+      for (const child of children.slice(start, start + format.pieces.length)) child.remove()
+      rememberFormat(format)
+      return text
+    }
+    const original = children.filter(n => n.nodeType === 3)[format.index]
+    if (!original || original.nodeValue !== format.before) return
+    let styled: Text | undefined
+    const parts = format.pieces.map(piece => {
+      const text = doc.createTextNode(piece.text)
+      if (!piece.style) return text
+      const span = svg ? doc.createElementNS('http://www.w3.org/2000/svg', 'tspan') : doc.createElement('span')
+      span.setAttribute('style', piece.style)
+      span.append(text)
+      styled ??= text
+      return span
+    })
+    if (!styled) return
+    original.replaceWith(...parts)
+    rememberFormat(format)
+    return styled
+  }
+  const find = ({ selector, index, guard }: HtmlProjectionAddress) => {
     const matches = doc.querySelectorAll(selector)
     if (matches.length !== 1) return
     const element = matches[0]!
+    if (guard && 'react' in guard) {
+      if (readRecord(element) !== guard.react) return
+    } else if (guard) {
+      let label: Element | null | undefined = element
+      for (let i = 0; i < guard.up; i++) label = label?.parentElement
+      for (const i of guard.path) label = label?.children[i]
+      if (label?.textContent !== guard.text) return
+    }
     if (index === undefined) return element.localName === 'img' ? element as HTMLImageElement : undefined
     return Array.from(element.childNodes).filter((node): node is Text => node.nodeType === 3)[index]
   }
-  const remember = (address: HtmlProjectionAddress, expected: string, after: string) => {
-    if (address.selector.includes(':nth-child(')) return
-    const key = [address.frame, address.selector, address.index].join('/')
-    const before = changes.get(key)?.before ?? expected
+  const mounted = new WeakMap<Projection, Text | HTMLImageElement>()
+  const keyOf = (address: HtmlProjectionAddress) => JSON.stringify([address.frame, address.selector, address.index, address.guard])
+  const reader = () => (doc.getElementById('gl-live-text') as (Element & {
+    glTake?: (selector: string, index: number, expected: string, guard: HtmlProjectionAddress['guard']) => string | undefined
+  }) | null)?.glTake
+  const restoring = (address: HtmlProjectionAddress, expected: string, value: string) => {
+    const current = changes.get(keyOf(address))
+    return current?.after === expected && current.before === value
+  }
+  const legacyReader = () => !!doc.getElementById('gl-live-reader') && !reader()
+  const remember = (address: HtmlProjectionAddress, expected: string, after: string, forward = false) => {
+    const key = keyOf(address)
+    // The cold-open reader owns existing records until their first edit.
+    // Transfer just this record, so undo to its actual original can retire it.
+    const before = changes.get(key)?.before ?? (!forward && address.index !== undefined
+      ? reader()?.(address.selector, address.index, expected, address.guard) : undefined) ?? expected
     if (before === after) changes.delete(key)
-    else changes.set(key, { ...address, before, after })
+    else {
+      const change = { ...address, before, after }
+      changes.set(key, change)
+      const node = !forward && find(address)
+      if (node) mounted.set(change, node)
+    }
   }
   const apply = (change: Projection) => {
     const node = find(change)
-    if (node?.nodeType === 3 && node.nodeValue === change.before) node.nodeValue = change.after
-    if (node && 'getAttribute' in node && node.getAttribute('src') === change.before) node.setAttribute('src', change.after)
+    if (!node) return
+    const owner = changes.get(keyOf(change))
+    if (owner) mounted.set(owner, node)
+    if (node.nodeType === 3 && node.nodeValue === change.before) node.nodeValue = change.after
+    if ('getAttribute' in node && node.getAttribute('src') === change.before) node.setAttribute('src', change.after)
   }
-  const remount = (records: MutationRecord[]) => {
+  function attributes() {
+    const keys = new Set(['id', 'src'])
+    if ([...changes.values()].some(c => c.guard && 'react' in c.guard)) {
+      keys.add('class')
+      keys.add('aria-selected')
+    }
+    for (const item of [...changes.values(), ...formats.values()])
+      for (const m of item.selector.matchAll(/\[(data-[a-z-]+|aria-label)=/g)) keys.add(m[1])
+    return [...keys]
+  }
+  function remount(records: MutationRecord[]) {
+    const rebound = records.some(r => r.type === 'attributes' &&
+      (r.attributeName === 'id' || r.attributeName === 'aria-label' || r.attributeName?.startsWith('data-')) ||
+      Array.from(r.removedNodes).some(n => n.nodeType === 1)) ||
+      [...changes.values()].some(item => item.guard && records.some(r =>
+        r.type !== 'attributes' || r.attributeName === 'class' || r.attributeName === 'aria-selected'))
+    // Virtual lists can reuse a node and swap only its record key. Release
+    // every old address before applying the new ones, including two-way swaps.
+    if (rebound) for (const item of changes.values()) {
+      const node = mounted.get(item)
+      if (!node || node === find(item)) continue
+      if (node.nodeType === 3 && node.nodeValue === item.after) node.nodeValue = item.before
+      if ('getAttribute' in node && node.getAttribute('src') === item.after) node.setAttribute('src', item.before)
+      mounted.delete(item)
+    }
     for (const item of changes.values()) {
-      if (records.some(r => r.addedNodes.length || r.type === 'characterData' && r.target.nodeValue === item.before
+      if (rebound || records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1 || n.nodeValue === item.before)
+        || r.type === 'characterData' && r.target.nodeValue === item.before
         || r.attributeName === 'src' && (r.target as Element).getAttribute('src') === item.before)) apply(item)
     }
+    for (const format of formats.values()) {
+      if (rebound || records.some(r => r.addedNodes.length || r.type === 'characterData' && r.target.nodeValue === format.before))
+        applyFormat(format)
+    }
   }
-  return { changes, find, remember, apply, remount }
+  const active = () => changes.size > 0 || formats.size > 0
+  return { changes, find, remember, apply, remount, attributes, legacyReader, restoring, active, applyFormat, formats, rememberFormat }
 }
 
 export type HtmlFrameSources = Record<string, { html: string; base: string; resources?: Record<string, string> }>
@@ -63,6 +181,7 @@ export interface HtmlFrameAuthoringBridge {
   previewGeometry(authorKey: string, geometry: ComponentAuthorRecord['overrides']['geometry'] | null): void
   isRemoteHandle(handle: string): boolean
   project?(address: HtmlProjectionAddress, expected: string, value: string): void
+  projectFormat?(format: GeneratedFormat): void
   onTargets(listener: (event: HtmlFrameTargetEvent) => void): () => void
   shadowRoot(host: Element): ShadowRoot | null | undefined
   resourceReference(value: string, relativeBase?: string): string | undefined
@@ -90,14 +209,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   captureFactory: typeof installHtmlBlobCapture = installHtmlBlobCapture,
   frameFactory: typeof createAuthoringFrameGeometry = createAuthoringFrameGeometry,
   caretFactory: typeof authoringCaretOffset = authoringCaretOffset,
-  identify: typeof liveTarget = liveTarget, createProjection: typeof createHtmlProjection = createHtmlProjection): HtmlFrameAuthoringBridge {
+  identify: typeof liveTarget = liveTarget, createProjection: typeof createHtmlProjection = createHtmlProjection,
+  readRecord: typeof liveReactRecord = liveReactRecord): HtmlFrameAuthoringBridge {
   const win = targetDocument.defaultView as Window & typeof globalThis & { __cwHtmlFrameAuthoring?: HtmlFrameAuthoringBridge }
   const previous = win.__cwHtmlFrameAuthoring
   if (previous && !replaceExisting) return previous
   const initialControl = previous?.controlState?.()
   previous?.dispose()
   const doc = targetDocument, protocol = 'cw-html-frame-authoring', roots = new WeakMap<Element, ShadowRoot>()
-  const projection = createProjection(doc)
+  const projection = createProjection(doc, readRecord)
   const listeners = new Set<(event: HtmlFrameTargetEvent) => void>()
   const frameGeometry = frameFactory()
   const children = new Map<HTMLIFrameElement, { route: string; source: string; sources: string[]; ready: boolean; aliasesSent?: boolean; token?: string; deltaState?: boolean; recordsVersion?: number; sourcesVersion?: number }>()
@@ -283,12 +403,12 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     if (!handle) { handle = `html-frame-${token}-${++serial}`; handles.set(node, handle); nodes.set(handle, node) }
     const textStyle = adapter?.textStyle(node)
     const field = node.nodeType === 1 ? node as Element : node.parentElement
-    const live = hit && field ? identify(field, node) : undefined
+    const live = hit && field ? identify(field, node, readRecord) : undefined
     const geometry = adapter?.geometry(node)
     const owner = geometry?.control ? field?.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
       : geometry?.textBlock ? field?.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
         : field?.localName === 'tspan' ? field.closest('text') : field
-    const liveBox = live && geometry && owner ? owner === field ? live : identify(owner) : undefined
+    const liveBox = live && geometry && owner ? owner === field ? live : identify(owner, undefined, readRecord) : undefined
     return { handle, kind: value.record.kind, domPath: [], sectionOrder: null,
       rawText: isImage(node) ? node.getAttribute('src') ?? '' : node.nodeValue ?? '', attributeName: isImage(node) ? 'src' : null,
       rect: bounds, scriptCreated: true, authoring: { authorKey: value.authorKey, record: value.record }, bindingStatus: value.bindingStatus,
@@ -408,7 +528,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   // Serialized callbacks lose the launcher's keepNames closure, including
   // when a nested document is created later from a Blob.
-  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}));})();`
+  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}),(${readRecord.toString()}));})();`
   // The portable bootstrap has no module loader; retain the shared srcset
   // candidate semantics here rather than splitting data URL commas.
   const mapSrcset = (srcset: string, resolve: (value: string) => string | undefined) => {
@@ -598,13 +718,21 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       }
       if (value.type === 'confirm') { applyConfirmation(value.handles, value.scanId); return }
       if (value.type === 'project') {
-        const change: Projection = value.change
-        if (!route || change?.frame !== route || typeof change.after !== 'string') return
-        projection.remember(change, change.before, change.after)
-        projection.apply(change)
+        if (value.format) {
+          const format: GeneratedFormat = value.format
+          if (!route || format.frame !== route) return
+          const styled = projection.applyFormat(format)
+          const target = styled && !value.replay && report(styled, true)
+          if (target) emit('targets', [target], 'select')
+        } else {
+          const change: Projection = value.change
+          if (!route || change?.frame !== route || typeof change.after !== 'string') return
+          projection.remember(change, change.before, change.after)
+          projection.apply(change)
+        }
         // Observe text and image writes only while there is an edit to replay.
-        observer.observe(doc, { subtree: true, childList: true, ...(projection.changes.size
-          ? { characterData: true, attributes: true, attributeFilter: ['src'] } : {}) })
+        observer.observe(doc, { subtree: true, childList: true, ...(projection.active()
+          ? { characterData: true, attributes: true, attributeFilter: projection.attributes() } : {}) })
         adapter?.refresh(); schedule()
         return
       }
@@ -626,6 +754,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       state.ready = true; sendState(frame)
       for (const change of projection.changes.values()) if (change.frame === state.route)
         frame.contentWindow?.postMessage({ protocol, type: 'project', change }, '*')
+      for (const format of projection.formats.values()) if (format.frame === state.route)
+        frame.contentWindow?.postMessage({ protocol, type: 'project', format, replay: true }, '*')
       return
     }
     if (value.type === 'selection' && typeof value.handle === 'string'
@@ -664,7 +794,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   win.addEventListener('message', message)
   const observer = new win.MutationObserver(changes => {
-    if (route && projection.changes.size) {
+    if (route && projection.active()) {
       projection.remount(changes)
       if (!changes.some(change => change.type === 'childList')) return
     }
@@ -699,8 +829,13 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     },
     previewGeometry(authorKey, geometry) { adapter?.previewGeometry(authorKey, geometry ?? null); broadcast('preview', { authorKey, geometry }); draw() },
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
+    projectFormat(format) {
+      projection.rememberFormat(format)
+      for (const [frame, state] of children) if (state.ready && state.route === format.frame)
+        frame.contentWindow?.postMessage({ protocol, type: 'project', format }, '*')
+    },
     project(address, expected, next) {
-      projection.remember(address, expected, next)
+      projection.remember(address, expected, next, true)
       for (const [frame, state] of children) if (state.ready && state.route === address.frame)
         frame.contentWindow?.postMessage({ protocol, type: 'project', change: { ...address, before: expected, after: next } }, '*')
     },
@@ -733,7 +868,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
 }
 
 export function htmlFrameAuthoringBootstrapSource(): string {
-  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
+  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}),(${liveReactRecord.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
 }
 
 export function htmlFrameBase(tokens: readonly HtmlSourceToken[]) {

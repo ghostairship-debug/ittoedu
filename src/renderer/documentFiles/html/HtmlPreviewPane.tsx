@@ -25,12 +25,14 @@ import './htmlPreview.css'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { commitProgramEdit, programModules } from './htmlProgramSources'
 import { editInlineViteText } from './HtmlJsxTextEditor'
+import type { EditedModule } from './commitHtmlSource'
 import { programTextReader, type ProgramTextChoice, type ProgramTextHit } from '../../../shared/html/programTextBindings'
 import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../shared/html/authorTransform'
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
 import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { canAddressHtmlField, htmlFieldAddress } from './HtmlTargetAiButton'
+import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
@@ -100,6 +102,7 @@ export interface HtmlPreviewPaneProps {
   onSave?(): void
   /** True while the preview tab is shown; stale source refreshes on activation. */
   active?: boolean
+  sourceOpen?: boolean
   toolbarLeading?: ReactNode
   pendingSourceDraft?: boolean
   /** A structure operation may proceed after unapplied text is durably retained. */
@@ -110,12 +113,13 @@ export interface HtmlPreviewPaneProps {
   target?: HtmlEditingTarget | null
   onTargetChange?(target: HtmlEditingTarget | null): void
   onOpenDocument?(path: string): Promise<void>
+  onModuleEdit?(module: EditedModule): void
   onRevealSource?(address: HtmlSourceAddress): void
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
 export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
-  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onRevealSource }: HtmlPreviewPaneProps) {
+  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
@@ -307,7 +311,14 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     }).finally(() => { if (live) setAppliedSelection(undefined) })
     return () => { live = false }
   }, [appliedSelection, active, committed.documentId, committed.epoch, committed.revision, analysis])
-  const canInspect = active && frameReady && !stale && !modeIssue && !modePending && !pendingSourceDraft && !retainedDrafts.length
+  const inspectorSource = useRef<HtmlSourceAddress | null>(null)
+  const inspectable = frameReady && !stale && !modeIssue && !modePending && !pendingSourceDraft && !retainedDrafts.length
+  const canInspect = active && inspectable
+  // Keep the inspector's chosen layer, clue and local fields in the hidden
+  // preview only while viewing that very range. A new draft retires it.
+  const sameOrigin = !!inspectorSource.current && target?.revision === committed.revision &&
+    target.source?.from === inspectorSource.current.from && target.source.to === inspectorSource.current.to
+  const keepInspector = canInspect || !!(sourceOpen && inspectable && sameOrigin)
   useEffect(() => {
     const iframe = frame.current, broker = controller.current
     if (!canInspect || !iframe || !broker) return
@@ -315,8 +326,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [canInspect, analysis, committed.revision, lease.loadId])
   useEffect(() => {
     setPicked(undefined)
-    if (!canInspect) setInspecting(false)
-  }, [canInspect, committed.revision])
+    if (!keepInspector) setInspecting(false)
+  }, [keepInspector, committed.revision])
   const [structureOpen, setStructureOpen] = useState(false)
   const [showChanges, setShowChanges] = useState(false)
   const historyApi = documents ?? window.desktopAPI?.documents
@@ -682,7 +693,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         patchedText = reverse.patch.kind === 'text'
         if (reverse.patch.lineBreaks && frame.current)
           void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
-        instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords })
+        instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+          ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
         setResponsiveNotice(null)
       } else if (forward) {
         patchedText = forward.patch.kind === 'text'
@@ -749,6 +761,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [active, frameReady, lease.leaseId, lease.loadId])
   useEffect(() => {
     const instance = controller.current
+    if (sameOrigin && target && keepInspector) {
+      locatedTarget.current = targetStamp(target, lease.loadId)
+      if (active) inspectorSource.current = null
+      return
+    }
     if (!active || !target) { locatedTarget.current = null; return }
     if (!frameReady || target.revision !== committed.revision || !instance) return
     const stamp = targetStamp(target, lease.loadId)
@@ -763,7 +780,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       const path = node && htmlNodePath(analysis.structure.roots, node.key)
       if (node && path) instance.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
     } else if (target.authorKey) instance.selectAuthor(target.authorKey)
-  }, [active, frameReady, target, analysis, committed.revision, lease.loadId])
+  }, [active, frameReady, target, analysis, committed.revision, lease.loadId, sameOrigin, keepInspector])
   useEffect(() => {
     if (active && stale && !inlineComposing && !contentEditing) refreshPreservingView()
   }, [active, stale, inlineComposing, contentEditing, lease.url])
@@ -839,6 +856,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             return null
           }
           setEditedModule(edited)
+          onModuleEdit?.(edited)
           broker.patch({ handle: target.report.handle, kind: 'text', expected: target.report.rawText, value: submitted })
         } else if (field) {
           if (target.report.observedText && !await broker.currentWriter(target)) break
@@ -1100,11 +1118,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         && selected.report.live?.text === selected.report.rawText
         ? selected.report.live : undefined}
       disabled={pendingChanges} onClose={() => setShowChanges(false)} onLocate={onRevealSource}
-      onRestore={next => commitHtmlSource(committed, next, historyApi)} />}
+      onRestore={async next => { await commitHtmlSource(committed, next, historyApi) }} />}
     {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
     {editedModule && <p role="status" className="html-preview-pane__notice">
-      已改到 {editedModule.name} 当前稿。在源码标签保存或撤销，导出时选择“构建当前稿”。
+      已改到 {editedModule.name} 当前稿。{onModuleEdit && '点“保存网页和脚本”一起保存。'}在源码标签撤销，导出时选择“构建当前稿”。
       {onOpenDocument && <button type="button" onClick={() => void onOpenDocument(editedModule.path)}>打开源码</button>}
       <button type="button" onClick={() => setEditedModule(undefined)}>知道了</button>
     </p>}
@@ -1150,8 +1168,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+        {active && editMode && frameReady && !stale && <HtmlPinnedReferences key={lease.loadId}
+          committed={committed} frame={frame} controller={controller} view={canvas} />}
         {imageDrop.overlay}
-        {(inspecting || picked && !selected && editMode) && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
+        {(inspecting || picked && !selected && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
           onTextTarget={setInspectedText}
           close={() => { setInspecting(false); setPicked(undefined) }}
@@ -1164,7 +1184,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             locatedTarget.current = value ? targetStamp(value, lease.loadId) : null
             targetPublisher.current?.(value)
           }}
-          reveal={onRevealSource ? address => { setInspecting(false); setPicked(undefined); onRevealSource(address) } : undefined} />}
+          reveal={onRevealSource ? address => { inspectorSource.current = address; onRevealSource(address) } : undefined} />}
         {selected && selectedBox && active && editMode && <div aria-label="HTML 对象选框"
           style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
             position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>

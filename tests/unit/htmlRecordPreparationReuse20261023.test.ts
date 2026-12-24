@@ -1,5 +1,6 @@
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { legacyHtml } from '../helpers/legacyHtml'
+import { expectMountedParagraphImage } from '../helpers/htmlParagraphLayout'
 import { expect, it, vi } from 'vitest'
 import * as scanner from '../../src/shared/html/htmlSourceScanner'
 import { analyzeHtmlAuthoringRecords, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources, refreshHtmlAuthoringConsumer, updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
@@ -113,7 +114,7 @@ it('keeps a merged caption editable without playing back an empty override', () 
   expect(next).toContain('>Again</p>')
   expect(next).not.toContain('cw-html-authoring-consumer')
   const placed = updateHtmlParagraphLayout(merged.replace('</body>', '<p><img style="--flow-bilateral:1"></p></body>'))
-  expect(placed).toContain('layout.mount(img)')
+  expectMountedParagraphImage(placed)
   expect(placed).not.toContain('__cwHtmlAuthoringConsumer')
   expect(readHtmlAuthoringRecords(placed)).toEqual({})
   expect(placed).toContain('>Changed</p>')

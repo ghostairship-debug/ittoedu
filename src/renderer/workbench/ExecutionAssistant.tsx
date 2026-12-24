@@ -1781,11 +1781,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await captureDocuments(true, false)
       if (!stillOwned()) return
       if (!captured.length) throw new Error('当前没有打开的文档，原引用仍保留。')
-      if (requireSelection && !captured.some(value => glxFocusLabel(value) || value.selection?.length || value.glxSelection?.blockIds.length)) throw new Error('当前没有有效选区，原引用仍保留。')
       const split = splitComposerReferences(captured)
       const added = wholeDocument ? captured.map(wholeDocumentReference)
         : requireSelection && captured.some(glxFocusLabel) ? captured.filter(glxFocusLabel)
-        : requireSelection ? split.filter(reference => reference.selection?.some(target => target.kind !== 'course-surface'))
+        : requireSelection ? automaticComposerReferences(captured).filter(reference => reference.canvasPoint?.rendered ||
+          reference.selection?.some(target => target.kind !== 'course-surface'))
         : split.filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface')
       if (!added.length) throw new Error('当前没有有效选区，原引用仍保留。')
       const base = documentsRef.current.filter(reference => !captured.some(value => value.documentId === reference.documentId

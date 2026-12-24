@@ -121,9 +121,10 @@ function respectPinnedScopes(references: ExecutionDocumentReference[]) {
 }
 export function mergeAutomaticReferences(current: readonly ExecutionDocumentReference[], automatic: readonly ExecutionDocumentReference[], removed: ReadonlySet<string> = new Set()): ExecutionDocumentReference[] {
   const merged = new Map<string, ExecutionDocumentReference>()
-  // Pinning a page fixes its scope. Only a current automatic reference can supply a click.
+  // A page alone follows the current click. An explicitly captured inline
+  // reference keeps its own rendered context, even after switching pages.
   const pins = current.filter(item => item.pinned).map(item => {
-    const pin = item.canvasPoint ? { ...item, canvasPoint: undefined } : item
+    const pin = item.canvasPoint && !item.canvasPoint.rendered ? { ...item, canvasPoint: undefined } : item
     if (pin.glxSelection && !pin.selection && !isRegionLocation(pin) && !automatic.some(reference => reference.documentId === pin.documentId
       && reference.epoch === pin.epoch && reference.glxSelection?.pageId === pin.glxSelection?.pageId
       && JSON.stringify(reference.glxSelection?.blockIds) === JSON.stringify(pin.glxSelection?.blockIds)))
@@ -135,7 +136,7 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
     const target = glxFocusLabel(reference) ? referenceIdentity(reference) : JSON.stringify([reference.documentId, reference.selection ?? []])
     const fixed = merged.get(target)
     if (!fixed) merged.set(target, reference)
-    else if (!reference.pinned && reference.canvasPoint && fixed.epoch === reference.epoch)
+    else if (!reference.pinned && reference.canvasPoint && !fixed.canvasPoint?.rendered && fixed.epoch === reference.epoch)
       merged.set(target, { ...fixed, canvasPoint: reference.canvasPoint })
   }
   return respectPinnedScopes([...merged.values()])
@@ -212,7 +213,7 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
       const item = binding.context?.map(value => value.value).join(' / ')
         || binding.path.findLast(step => step.attributes?.value)?.attributes?.value
         || Object.entries(scope ?? {}).find(([key]) => key.startsWith('dom:'))?.[1]
-      return [targetLabel(target), item || target.authorKey].join(' · ')
+      return item ? [targetLabel(target), item].join(' · ') : targetLabel(target)
     }
     return targetLabel(target)
   })

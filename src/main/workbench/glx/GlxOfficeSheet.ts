@@ -1,29 +1,49 @@
-type Box = { x: number; y: number; w: number; h: number }
+import { slideMediaExtensions } from '../../../shared/workbench/glxDelivery'
+
+type Box = { x: number; y: number; w: number; h: number; rotate?: number }
 export type OfficeItem =
   | { kind: 'text'; box: Box; text: string; paragraph: number; heading: number; color: string; bold: boolean;
-      italic: boolean; font: string; size: number; multiline: boolean }
+      italic: boolean; font: string; size: number; spacing: number; multiline: boolean; underline: boolean; strike: boolean;
+      shadow?: { color: string; opacity: number; offset: number; angle: number; blur: number } }
   | { kind: 'image'; box: Box; data: string; title: string }
+  | { kind: 'fill'; box: Box; color: string; opacity: number; radius: number }
+  | { kind: 'media'; box: Box; title: string; src: string; tag: 'audio' | 'video'; extension: string; cover?: string }
   | { kind: 'table'; rows: string[][] }
-export type OfficeSheet = { width: number; height: number; items: OfficeItem[]; warnings: string[] }
+type OfficeFrame = { path: number[]; matrix: number[]; bounds: Box; owner: string; at: number }
+export type OfficeSheet = { width: number; height: number; items: OfficeItem[]; warnings: string[]; frames: OfficeFrame[] }
 
 // Runs inside the same offline window as printing. Only the prepared view
 // contributes content, including the live results of generated HTML and edits.
-async function readSheet(index: number, flow: boolean): Promise<OfficeSheet> {
+async function readSheet(index: number, flow: boolean, types: Record<string, string>, extensions: Record<string, string>, sub?: OfficeFrame): Promise<OfficeSheet> {
   const sheets = document.querySelectorAll<HTMLElement>('body > article')
-  const sheet = sheets[index]!
-  // Keep frame layouts alive. display:none would restart CSS entrances
-  // and allow the previous page's compositor surface to reach the slide.
-  for (const node of sheets) Object.assign(node.style, { position: 'fixed', inset: '0 auto auto 0', opacity: node === sheet ? '1' : '0' })
-  const scale = Math.min(innerWidth / sheet.offsetWidth, innerHeight / sheet.offsetHeight)
-  Object.assign(sheet.style, { transformOrigin: '0 0', transform: 'scale(' + scale + ')' })
+  const sheet = sub ? document.body : sheets[index]!
+  if (sub) {
+    for (const animation of document.getAnimations()) animation.pause()
+    await document.fonts.ready
+  } else {
+    // Keep frame layouts alive. display:none would restart CSS entrances
+    // and allow the previous page's compositor surface to reach the slide.
+    for (const node of sheets) Object.assign(node.style, { position: 'fixed', inset: '0 auto auto 0',
+      opacity: node === sheet ? '1' : '0', pointerEvents: node === sheet ? 'auto' : 'none' })
+    const scale = Math.min(innerWidth / sheet.offsetWidth, innerHeight / sheet.offsetHeight)
+    Object.assign(sheet.style, { transformOrigin: '0 0', transform: 'scale(' + scale + ')' })
+  }
   const paper = sheet.getBoundingClientRect()
   const width = Math.min(innerWidth, Math.round(paper.width)), height = Math.min(innerHeight, Math.round(paper.height))
-  const items: OfficeItem[] = [], warnings = new Set<string>()
+  const items: OfficeItem[] = [], warnings = new Set<string>(), frames: OfficeFrame[] = []
   const intersect = (a: Box, b: Box) => {
     const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
     return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y }
   }
   const groups = new Map<Element, number>()
+  const hex = (parts: string[]) => parts.map(value => Number(value).toString(16).padStart(2, '0')).join('')
+  const shadowOf = (value: string, scale: number) => {
+    const match = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px$/.exec(value)
+    if (!match) return
+    const x = Number(match[5]), y = Number(match[6])
+    return { color: hex(match.slice(1, 4)), opacity: Number(match[4] ?? 1), offset: Math.hypot(x, y) * scale,
+      angle: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, blur: Number(match[7]) * scale }
+  }
   let nextParagraph = 0
   const face = (names: string, text: string) => {
     const first = names.split(',')[0]!.replace(/["']/g, '').trim()
@@ -31,27 +51,58 @@ async function readSheet(index: number, flow: boolean): Promise<OfficeSheet> {
     if (/\p{Script=Han}/u.test(text)) return first === 'serif' ? 'SimSun' : 'Microsoft YaHei'
     return first === 'monospace' ? 'Consolas' : first === 'serif' ? 'Times New Roman' : 'Arial'
   }
-  function visit(root: Element, view: { x: number; y: number; sx: number; sy: number }, boundary: Box, owner: string) {
+  function visit(root: Element, view: DOMMatrixReadOnly, boundary: Box, owner: string, path: number[]) {
     const doc = root.ownerDocument, win = doc.defaultView!
     const ranges: Range[] = []
-    const rect = (bounds: DOMRect): Box => ({ x: view.x + bounds.left * view.sx, y: view.y + bounds.top * view.sy,
-      w: bounds.width * view.sx, h: bounds.height * view.sy })
+    const extracted: HTMLElement[] = []
+    const pictures: Box[] = []
+    const fills: HTMLElement[] = []
+    const styledRuns = new Set<HTMLElement>()
+    const indices = new Map(Array.from({ length: win.length }, (_, i) => [win[i], i] as const))
+    const covered = (element: Element, bounds: DOMRect) => {
+      if (flow) return false
+      const front = doc.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+      return !!front && !element.contains(front) && !front.contains(element)
+    }
+    const center = (bounds: DOMRect) => view.transformPoint({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 })
+    const rect = (bounds: DOMRect): Box => {
+      const point = center(bounds)
+      const w = Math.abs(view.a) * bounds.width + Math.abs(view.c) * bounds.height
+      const h = Math.abs(view.b) * bounds.width + Math.abs(view.d) * bounds.height
+      return { x: point.x - w / 2, y: point.y - h / 2, w, h }
+    }
     const fits = (box: Box, clip: Box) => box.x >= clip.x - 1 && box.y >= clip.y - 1 &&
       box.x + box.w <= clip.x + clip.w + 1 && box.y + box.h <= clip.y + clip.h + 1
-    function walk(element: Element, clip: Box, parent: string) {
+    function walk(element: Element, clip: Box, parent: string, axes: DOMMatrixReadOnly) {
       const tag = element.localName
-      if (['script', 'style', 'head', 'template', 'noscript', 'audio', 'video', 'canvas', 'svg', 'textarea', 'select'].includes(tag)) return
+      if (['script', 'style', 'head', 'template', 'noscript', 'canvas', 'svg', 'textarea', 'select'].includes(tag)) return
       const css = win.getComputedStyle(element)
       if (css.display === 'none' || css.visibility === 'hidden' || css.opacity === '0') return
       const block = element.getAttribute('data-block') || parent
       const label = (block || '页面') + (element.id ? ' / #' + element.id : '')
-      const box = rect(element.getBoundingClientRect())
+      const bounds = element.getBoundingClientRect(), box = rect(bounds)
+      // Browser rectangles already include all translations. Only the linear
+      // part of the transform is needed to recover orientation and scale.
+      if (css.rotate && css.rotate !== 'none') axes = axes.rotate(parseFloat(css.rotate))
+      if (css.scale && css.scale !== 'none') {
+        const [x, y = x] = css.scale.split(' ').map(Number)
+        axes = axes.scale(x, y)
+      }
+      if (css.transform !== 'none') {
+        const t = new DOMMatrixReadOnly(css.transform)
+        axes = axes.multiply(new DOMMatrixReadOnly([t.a, t.b, t.c, t.d, 0, 0]))
+        if (!flow && !t.is2D) { warnings.add(label + '的三维区域已合入底图'); return }
+      }
+      const projection = view.multiply(axes)
+      const sx = Math.hypot(projection.a, projection.b), sy = Math.hypot(projection.c, projection.d)
+      if (!sx || !sy) return
+      const angle = (Math.atan2(projection.b, projection.a) * 180 / Math.PI + 360) % 360
+      const rotate = angle < .001 || angle > 359.999 ? undefined : angle
       if (!flow) {
-        const transform = css.transform === 'none' ? undefined : new DOMMatrixReadOnly(css.transform)
-        if (transform && (transform.b || transform.c || transform.a < 0 || transform.d < 0 || !transform.is2D) ||
-            css.rotate && css.rotate !== 'none' && css.rotate !== '0deg' || css.filter !== 'none' ||
+        if (projection.a * projection.d - projection.b * projection.c < 0 ||
+            Math.abs(projection.a * projection.c + projection.b * projection.d) > .001 * sx * sy || css.filter !== 'none' ||
             css.clipPath !== 'none' || Number(css.opacity) < .999) {
-          warnings.add(label + '的旋转、裁剪或特效区域已合入底图')
+          warnings.add(label + '的变形、裁剪或特效区域已合入底图')
           return
         }
         if (css.overflow !== 'visible' && css.display !== 'contents') clip = intersect(clip, box)
@@ -60,11 +111,44 @@ async function readSheet(index: number, flow: boolean): Promise<OfficeSheet> {
       if (tag === 'iframe') {
         const frame = element as HTMLIFrameElement
         const child = frame.contentDocument?.body
-        if (child && frame.offsetWidth && frame.offsetHeight) {
-          const sx = box.w / frame.offsetWidth, sy = box.h / frame.offsetHeight
-          visit(child, { x: box.x + frame.clientLeft * sx, y: box.y + frame.clientTop * sy, sx, sy },
-            intersect(clip, box), block)
+        const position = frame.contentWindow && indices.get(frame.contentWindow)
+        if (position != null && frame.offsetWidth && frame.offsetHeight) {
+          const point = center(bounds)
+          const inner = new DOMMatrixReadOnly([projection.a, projection.b, projection.c, projection.d, point.x, point.y])
+            .translate(frame.clientLeft - frame.offsetWidth / 2, frame.clientTop - frame.offsetHeight / 2)
+          const target = [...path, position], boundsInSheet = intersect(clip, box)
+          if (child) visit(child, inner, boundsInSheet, block, target)
+          else frames.push({ path: target, matrix: [inner.a, inner.b, inner.c, inner.d, inner.e, inner.f],
+            bounds: boundsInSheet, owner: label, at: items.length })
         } else warnings.add(label + '的嵌入网页无法单独提取')
+        return
+      }
+      if (tag === 'audio' || tag === 'video') {
+        if (flow || !box.w || !box.h || covered(element, bounds)) return
+        const media = element as HTMLMediaElement
+        const selected = [...media.querySelectorAll('source')].find(source => source.src === media.currentSrc)
+        const src = selected?.getAttribute('src') ?? media.getAttribute('src') ?? ''
+        const mime = /^data:([^;,]+);base64,/i.exec(src)?.[1]?.toLowerCase() ?? types[src]
+        const extension = mime && extensions[mime]
+        const title = media.title || media.getAttribute('aria-label') || label
+        if (!extension || !mime?.startsWith(tag + '/') || rotate || media.defaultMuted || media.dataset.volume === '0' ||
+            media.dataset.clipStart != null || !fits(box, clip)) {
+          warnings.add(title + '的' + (tag === 'audio' ? '音频' : '视频') + '有剪辑、静音、旋转、裁切或格式限制，仅保留静态画面')
+          return
+        }
+        let cover: string | undefined
+        if (tag === 'video' && media.readyState >= 2 && (media as HTMLVideoElement).videoWidth) {
+          const video = media as HTMLVideoElement
+          try {
+            const canvas = doc.createElement('canvas')
+            canvas.width = Math.min(video.videoWidth, Math.ceil(box.w * 2))
+            canvas.height = Math.min(video.videoHeight, Math.ceil(box.h * 2))
+            canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height)
+            cover = canvas.toDataURL('image/png')
+          } catch { /* PowerPoint supplies a playback icon without a poster. */ }
+        }
+        items.push({ kind: 'media', src, box, tag, extension, title, cover })
+        extracted.push(media)
         return
       }
       if (flow && tag === 'table') {
@@ -76,73 +160,144 @@ async function readSheet(index: number, flow: boolean): Promise<OfficeSheet> {
       }
       if (tag === 'img') {
         const img = element as HTMLImageElement
-        if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight) return
+        if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight || covered(element, bounds)) return
         const title = img.alt || img.title || label
-        if (!flow && (!fits(box, clip) || !['fill', 'contain'].includes(css.objectFit) ||
-            css.borderRadius !== '0px' || css.boxShadow !== 'none' || css.objectPosition !== '50% 50%')) {
+        const position = css.objectPosition.split(' ')
+        const corners = [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]
+        if (!flow && (rotate && !fits(box, clip) || !['fill', 'contain', 'cover'].includes(css.objectFit) ||
+            css.boxShadow !== 'none' || position.length !== 2 || position.some(p => !/^-?[\d.]+%$/.test(p)) ||
+            corners.some(r => !/^[\d.]+(?:px|%)$/.test(r)) || img.clientWidth !== img.offsetWidth ||
+            img.clientHeight !== img.offsetHeight || [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].some(v => parseFloat(v)))) {
           warnings.add(title + '的图片样式保留在底图中')
           return
         }
         try {
           const canvas = doc.createElement('canvas')
-          const ratio = Math.min(1, 2 * Math.max(box.w, box.h) / Math.max(img.naturalWidth, img.naturalHeight))
-          canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio))
-          canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio))
-          canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
-          if (css.objectFit === 'contain' || flow) {
-            const ratio = Math.min(box.w / img.naturalWidth, box.h / img.naturalHeight)
-            const w = img.naturalWidth * ratio, h = img.naturalHeight * ratio
-            Object.assign(box, { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h })
+          const iw = img.offsetWidth, ih = img.offsetHeight
+          if (!iw || !ih) return
+          let w = iw, h = ih, left = 0, top = 0
+          if (flow || css.objectFit !== 'fill') {
+            const fit = !flow && css.objectFit === 'cover' ? Math.max : Math.min
+            const ratio = fit(iw / img.naturalWidth, ih / img.naturalHeight)
+            w = img.naturalWidth * ratio
+            h = img.naturalHeight * ratio
+            left = (iw - w) * parseFloat(position[0]!) / 100
+            top = (ih - h) * parseFloat(position[1]!) / 100
           }
-          items.push({ kind: 'image', title, data: canvas.toDataURL('image/png'), box })
-          if (!flow) img.style.setProperty('visibility', 'hidden', 'important')
+          if (flow) {
+            box.w = w
+            box.h = h
+            left = top = 0
+          } else if (rotate) {
+            const point = center(bounds)
+            Object.assign(box, { x: point.x - iw * sx / 2, y: point.y - ih * sy / 2, w: iw * sx, h: ih * sy, rotate })
+          }
+          // Embed only the visible crop. The image remains replaceable in
+          // PowerPoint without exposing the rest of a camera's source.
+          const crop = flow || rotate ? box : intersect(box, clip)
+          if (crop.w <= 0 || crop.h <= 0) return
+          const scaleX = flow ? 1 : box.w / iw, scaleY = flow ? 1 : box.h / ih
+          canvas.width = Math.max(1, Math.ceil(Math.min(2 * crop.w, img.naturalWidth * crop.w / (w * scaleX))))
+          canvas.height = Math.max(1, Math.ceil(Math.min(2 * crop.h, img.naturalHeight * crop.h / (h * scaleY))))
+          const ctx = canvas.getContext('2d')!
+          ctx.scale(canvas.width / crop.w, canvas.height / crop.h)
+          ctx.translate(box.x - crop.x, box.y - crop.y)
+          ctx.scale(scaleX, scaleY)
+          if (!flow && css.borderRadius !== '0px') {
+            ctx.roundRect(0, 0, iw, ih, corners.map(r => r.endsWith('%')
+              ? { x: iw * parseFloat(r) / 100, y: ih * parseFloat(r) / 100 } : parseFloat(r)))
+            ctx.clip()
+          }
+          ctx.drawImage(img, left, top, w, h)
+          items.push({ kind: 'image', title, data: canvas.toDataURL('image/png'), box: crop })
+          if (!flow) { extracted.push(img); pictures.push(crop) }
         } catch { warnings.add(title + (flow ? '的图片无法带入讲义' : '的图片保留在底图中')) }
         return
       }
+      // A caption panel on top of a lifted photo would otherwise be
+      // buried in the slide background. Keep its fill in the same layer.
+      if (!flow && pictures.length && !rotate && fits(box, clip) && css.backgroundImage === 'none' &&
+          css.boxShadow === 'none' && css.borderWidth === '0px' && /^[\d.]+px$/.test(css.borderRadius)) {
+        const fill = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(css.backgroundColor)
+        if (fill && Number(fill[4] ?? 1) > 0 && pictures.some(pic => fits(box, pic))) {
+          items.push({ kind: 'fill', box, color: hex(fill.slice(1, 4)), opacity: Number(fill[4] ?? 1),
+            radius: parseFloat(css.borderRadius) * Math.min(sx, sy) })
+          fills.push(element as HTMLElement)
+        }
+      }
       if (tag === 'br') { nextParagraph++; groups.clear(); return }
       for (const node of element.childNodes) {
-        if (node.nodeType === 1) { walk(node as Element, clip, block); continue }
+        if (node.nodeType === 1) { walk(node as Element, clip, block, axes); continue }
         if (node.nodeType !== 3 || !node.textContent?.trim()) continue
         const range = doc.createRange()
         range.selectNodeContents(node)
-        const bounds = rect(range.getBoundingClientRect())
-        if (!bounds.w || !bounds.h) continue
-        const text = css.whiteSpace.startsWith('pre') ? node.textContent : node.textContent.replace(/\s+/g, ' ')
+        const local = range.getBoundingClientRect(), bounds = rect(local)
+        if (!bounds.w || !bounds.h || covered(element, local)) continue
+        const raw = css.whiteSpace.startsWith('pre') ? node.textContent : node.textContent.replace(/\s+/g, ' ')
+        const text = css.textTransform === 'uppercase' ? raw.toUpperCase() : css.textTransform === 'lowercase' ? raw.toLowerCase() : raw
         const color = css.color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)
-        if (!flow && (!fits(bounds, clip) || !color || css.writingMode !== 'horizontal-tb' || css.textShadow !== 'none' ||
-            css.textTransform !== 'none' || !win.CSS.highlights)) {
+        const shadow = shadowOf(css.textShadow, sy)
+        if (!flow && (!fits(bounds, clip) || !color || css.writingMode !== 'horizontal-tb' || css.textShadow !== 'none' && !shadow ||
+            !['none', 'uppercase', 'lowercase'].includes(css.textTransform) || !win.CSS.highlights)) {
           const overlap = intersect(bounds, clip)
           if (overlap.w > 0 && overlap.h > 0) warnings.add(label + '的特殊样式或裁切文字保留在底图中')
           continue
+        }
+        if (!flow && rotate) {
+          // Recover the local text rectangle from its transformed bounds.
+          // At a 45° diagonal the bounds alone do not determine both sides.
+          const a = Math.abs(axes.a), b = Math.abs(axes.b), c = Math.abs(axes.c), d = Math.abs(axes.d)
+          const determinant = a * d - b * c
+          const w = sx * (local.width * d - local.height * c) / determinant
+          const h = sy * (local.height * a - local.width * b) / determinant
+          if (Math.abs(determinant) < .00001 || !(w > 0 && h > 0) || b && range.getClientRects().length > 1) {
+            warnings.add(label + '的斜排文字保留在底图中')
+            continue
+          }
+          const point = center(local)
+          Object.assign(bounds, { x: point.x - w / 2, y: point.y - h / 2, w, h, rotate })
         }
         const group = element.closest('h1,h2,h3,h4,h5,h6,p,li,div,article,blockquote,section,body') ?? element
         if (!groups.has(group)) groups.set(group, nextParagraph++)
         items.push({ kind: 'text', text: flow ? text : text.trim(), paragraph: groups.get(group)!,
           heading: /^h[1-6]$/.test(group.localName) ? Number(group.localName[1]) : 0, box: bounds,
-          size: parseFloat(css.fontSize) * (flow ? 1 : view.sy), bold: Number(css.fontWeight) >= 600,
+          size: parseFloat(css.fontSize) * (flow ? 1 : sy), bold: Number(css.fontWeight) >= 600,
+          spacing: (parseFloat(css.letterSpacing) || 0) * sx,
           italic: css.fontStyle === 'italic', font: face(css.fontFamily, text),
-          color: color?.slice(1).map(value => Number(value).toString(16).padStart(2, '0')).join('') ?? '111111',
+          color: color ? hex(color.slice(1)) : '111111', shadow,
+          underline: css.textDecorationLine.includes('underline'), strike: css.textDecorationLine.includes('line-through'),
           multiline: range.getClientRects().length > 1 })
-        if (!flow) ranges.push(range)
+        if (!flow) {
+          ranges.push(range)
+          if (shadow || css.textDecorationLine !== 'none') styledRuns.add(element as HTMLElement)
+        }
       }
     }
-    walk(root, boundary, owner)
+    walk(root, boundary, owner, new DOMMatrixReadOnly())
+    for (const node of extracted) node.style.setProperty('visibility', 'hidden', 'important')
+    for (const node of fills) node.style.setProperty('background-color', 'transparent', 'important')
+    // Chromium paints the authored glyph shadow below a transparent custom
+    // highlight. Suppress its source after reading the editable run.
+    for (const node of styledRuns) {
+      node.style.setProperty('text-shadow', 'none', 'important')
+      node.style.setProperty('text-decoration-color', 'transparent', 'important')
+    }
     if (ranges.length) {
       // Hide just the editable runs in the captured background. Highlight
       // ranges leave layout, line breaks and surrounding decoration intact.
       const style = doc.createElement('style')
-      style.textContent = '::highlight(glx-export){color:transparent!important;text-shadow:none!important}'
+      style.textContent = '::highlight(glx-export){color:transparent!important;text-decoration-color:transparent!important;text-shadow:none!important}'
       doc.head.append(style)
       const highlight = new win.Highlight()
       for (const range of ranges) highlight.add(range)
       win.CSS.highlights.set('glx-export', highlight)
     }
   }
-  visit(sheet, { x: 0, y: 0, sx: 1, sy: 1 }, { x: 0, y: 0, w: width, h: height }, '')
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  return { width, height, items, warnings: [...warnings] }
+  visit(sheet, new DOMMatrixReadOnly(sub?.matrix), sub?.bounds ?? { x: 0, y: 0, w: width, h: height }, sub?.owner ?? '', sub?.path ?? [])
+  if (!sub) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  return { width, height, items, warnings: [...warnings], frames }
 }
 
-export function glxOfficeSheetScript(index: number, flow: boolean) {
-  return '(' + readSheet.toString() + ')(' + index + ',' + flow + ')'
+export function glxOfficeSheetScript(index: number, flow: boolean, types: Record<string, string> = {}, sub?: OfficeFrame) {
+  return '(' + readSheet.toString() + ')(...' + JSON.stringify([index, flow, types, slideMediaExtensions, sub]) + ')'
 }

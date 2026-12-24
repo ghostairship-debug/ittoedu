@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, CornerDownRight,
   Ellipsis, Flag, FolderPlus, LayoutGrid, ListTree, Pencil, Plus, Search, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { chapterMembers, chapterOperations, usesToc, type ChapterAction } from '../../core/v2/chapterOperations'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { inspectProgramRoutes } from '../../shared/html/programRoutes'
 import { duplicatePages, movePages, removalImpact, type Page, type RailEdit } from './glxPageOperations'
 import { DeletePages, PageDetails, ProgramPages, type PageLocator } from './GlxRailActions'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
+import { PageDemoButton, PageDemoSettings } from './GlxPageDemo'
 import { TeacherSettings } from './GlxTeacher'
 import './GlxPageRail.css'
 
@@ -244,8 +246,12 @@ export function GlxPageRail(props: Props) {
   const path = chapterOf(page)
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
-  const commands = { ...props, page, ids, close, run }
   const source = project.files[page.path]
+  // Strip, page options and demo settings share one parse of the current
+  // source. Changing a thumbnail or opening the menu never reparses the JS.
+  const program = useMemo(() => typeof source === 'string' && /\.html?$/i.test(page.path)
+    ? inspectProgramRoutes(source) : undefined, [page.path, source])
+  const commands = { ...props, page, ids, close, run, program }
   const states = project.canvas.states.filter(s => s.pageId === page.id)
   const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
     <span>缩略图</span><select aria-label="缩略图代表画面" disabled={readOnly}
@@ -314,6 +320,7 @@ export function GlxPageRail(props: Props) {
         {action(ChevronLeft, '上一页', () => select(pages[index - 1].id), index === 0)}
         <span>{index + 1} / {pages.length}</span>
         {action(ChevronRight, '下一页', () => select(pages[index + 1].id), index === pages.length - 1)}
+        {!!page.demo && <PageDemoButton key={page.id} {...props} page={page} program={program} />}
       </div>
       {expanded && <label><Search size={15} /><input aria-label="搜索页面和章节" placeholder="搜索页面和章节"
         value={search} onChange={e => setSearch(e.target.value)} /></label>}
@@ -339,7 +346,7 @@ export function GlxPageRail(props: Props) {
         {expanded && settings}
       </div>
       {!multiple && typeof source === 'string' && /\.html?$/i.test(page.path) &&
-        <ProgramPages key={page.id} strip rail={rail} source={source} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
+        <ProgramPages key={page.id} strip rail={rail} source={source} program={program} path={page.path} readOnly={readOnly} onEdit={onEdit} run={run}
           copies={[...pages, ...project.canvas.blocks].filter(item => item.path === page.path).length}
           onInnerPage={props.onInnerPage && (target => { switchView('strip'); props.onInnerPage?.(target) })} />}
     </>}
@@ -352,7 +359,8 @@ export function GlxPageRail(props: Props) {
       {nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
         chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: ids }))}
     </div>}
-    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} rail={rail} settings={<>{!expanded && settings}{representative}</>}
+    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} rail={rail} settings={<>{!expanded && settings}{representative}
+      {!multiple && <PageDemoSettings {...props} page={page} program={program} run={commit => void run(commit, undefined, undefined, true)} />}</>}
       reveal={() => switchView('strip')} run={(commit, next) => void run(commit, next, undefined, !next)}
       rename={() => rename(page.id)} duplicate={() => duplicate(ids)} remove={() => remove(ids)}
       entry={entry.id === page.id} setEntry={setEntry} />}

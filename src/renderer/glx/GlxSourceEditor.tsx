@@ -667,7 +667,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   const binding = useMemo(() => {
     if (!project || !hit) return
     const seed = bindingAtPoint(project, path, hit)
-    if (seed && (seed.targetPath !== path || seed.targetField?.startsWith('记录 · ') ||
+    if (seed && (seed.mode === 'publicCells' || seed.targetPath !== path || seed.targetField?.startsWith('记录 · ') ||
         project.bindings.links.some(({ to }) => to.path === seed.targetPath && to.field === seed.targetField))) return seed
   }, [project, hit, path])
   const origin = binding && project?.bindings.links.find(({ to }) => to.path === binding.targetPath && to.field === binding.targetField)?.from
@@ -765,7 +765,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
       {table && <button type="button" disabled={blocked} onClick={() => select(table, '原表读数')}>编辑原表读数</button>}
       {html && onBindings && !(origin && hit?.list) && (binding || selection?.label === '选中文字' || selection?.label === '原表读数') && <button disabled={blocked} type="button"
         title={dirty ? '先应用当前修改' : '查看来源、建立或更换此处的单元格联动'} onClick={bindPickedText}>
-        <Link2 /><span>{origin ? '查看数据来源' : '数据联动'}</span></button>}
+        <Link2 /><span>{origin || binding?.mode === 'publicCells' ? '查看数据来源' : '数据联动'}</span></button>}
       {html && onOrganize && <button disabled={blocked} className="glx-source-organize"
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
@@ -895,7 +895,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
         {html && <GlxDataFigureSettings source={base.source} disabled={blocked || playing} onApply={next => void commit(next)} />}
         {(programDirty || (html ? /<script\b/i.test(base.source) : /\.[cm]?js$/i.test(path))) &&
           <GlxProgramFields source={base.source} html={html} program={program} issue={setIssue}
-            path={path} project={project} onBindings={onBindings} input={programInput}
+            path={path} project={project} onBindings={onBindings} input={programInput} range={sourceRange}
             blocked={dirty || busy || stale || playing} onPending={setProgramDirty} commit={async next => {
               applyingProgram.current = true
               try { return await commit(next) }

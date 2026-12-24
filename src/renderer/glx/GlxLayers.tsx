@@ -72,9 +72,12 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     event.preventDefault()
     setGuide(undefined)
     const items = dragItems(event.dataTransfer.getData('application/x-glx-layer'))
-    if (items.some(b => b.pageId !== target.pageId || layer(b) !== layer(target))) return
-    if (items.some(b => groupPath(b).includes(path.at(-1)!))) return
-    void commit(moveGroups(blocks, items, path).flatMap(({ block, path }) => membership(block, path)))
+    if (!items.length || items.some(b => b.pageId !== target.pageId || layer(b) !== layer(target))) return
+    // A member can be pulled up to an ancestor. Only a complete folder
+    // dropped into itself or its own descendant has no valid destination.
+    if (path.length && !blocks.some(b => groupPath(b).includes(path.at(-1)!) && !items.includes(b))) return
+    const operations = moveGroups(blocks, items, path).flatMap(({ block, path }) => membership(block, path))
+    if (operations.length) void commit(operations)
   }
   function startRename(b: Block) {
     if (!readOnly && !b.locked && visible(b.id)) {
@@ -153,7 +156,11 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     const name = /^[0-9a-f]{8}-/i.test(groupId) ? '编组 ' + node.index : groupId
     const closed = folded.has(key) && !search && !filter
     return <div key={key} style={path.length > 1 ? { marginLeft: 12 } : undefined}>
-      <div className="glx-layer glx-layer-folder" onDragOver={e => e.preventDefault()} onDrop={event => !readOnly && moveInto(event, all[0], path)}>
+      <div className="glx-layer glx-layer-folder" draggable={!readOnly && all.every(b => editable(b) && visible(b.id))}
+        onDragStart={event => {
+          pick(all)
+          event.dataTransfer.setData('application/x-glx-layer', all[0].id)
+        }} onDragOver={e => e.preventDefault()} onDrop={event => !readOnly && moveInto(event, all[0], path)}>
         <button type="button" title={(closed ? '展开' : '收起') + name} aria-expanded={!closed}
           onClick={() => { const next = new Set(folded); if (closed) next.delete(key); else next.add(key); setFolded(next) }}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button>
@@ -178,7 +185,9 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         const items = found.filter(b => layer(b) === scope)
         if (!items.length) return null
         return <div key={scope} role="group" aria-label={title}>
-          <small>{title}　{items.length}</small>{treeNodes.filter(node => layer('id' in node ? node : node.members[0]) === scope).map(tree)}
+          <small title="拖到这里移出编组，保留子组" onDragOver={event => event.preventDefault()}
+            onDrop={event => !readOnly && moveInto(event,items[0],[])}>{title}　{items.length}</small>
+          {treeNodes.filter(node => layer('id' in node ? node : node.members[0]) === scope).map(tree)}
         </div>
       })}
       {!found.length && <p>{search || filter ? '没有匹配项。' : '从工程原件选择内容放到本页。'}</p>}

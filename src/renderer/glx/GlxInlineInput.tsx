@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from '
 import { Check, PanelsTopLeft, X } from 'lucide-react'
 import type { TextRun, TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { flowRichTextSegments } from '../../shared/flowRichTextSegments'
+import { generatedFormatField } from '../../shared/html/generatedTextFormat'
 import { applyTextRunEdits, applyTextRunStyle, captureTextRunInputEdit, planTextRunRemap, type TextRunInputCapture } from '../../shared/textRuns'
 import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../editing/quickbar/SelectionQuickBar'
 import { TextFormatControls, type TextFormatState } from '../editing/quickbar/TextFormatControls'
@@ -58,10 +59,12 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   const [selected, select] = useState([0, 0]), [preview, show] = useState(false)
   const [composing, compose] = useState(false)
   const { hit, placement, field } = draft, run = hit.inline, rect = run ?? hit.rect
-  const format = useMemo(() => draft.program
-    ? draft.program.path === placement.path && hit.live?.isolated && !hit.path.some(step => step.name === 'svg')
-      ? { kind: 'live' as const } : undefined
-    : inlineFormatTarget(placement.source, hit, field), [draft])
+  const format = useMemo(() => {
+    if (!draft.program) return inlineFormatTarget(placement.source, hit, field)
+    if (draft.program.path !== placement.path || !hit.live) return
+    const range = field.override === false && !!generatedFormatField(placement.source, hit.live)
+    if (range || hit.live.isolated) return { kind: 'live' as const, svg: /^(text|tspan|textpath)$/i.test(hit.live.tag), range }
+  }, [draft])
   const line = run?.lineHeight || rect.height || 20
   const height = Math.max(line, rect.height)
   const style: CSSProperties | undefined = detached ? undefined : {
@@ -113,7 +116,7 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
   function patch(value: TextRunStyle) {
     if (busy || draft.composing || draft.formatIssue || !format) return
     const [start, end] = range()
-    if (format.kind === 'live') {
+    if (format.kind === 'live' && (!format.range || start === end)) {
       if (start !== end && (start || end !== Array.from(draft.value).length)) {
         onError('这处程序文案的格式作用于整项。请全选文字或收起选区。')
         return
@@ -169,13 +172,16 @@ export function GlxInlineInput({ draft, busy, detached, onDirty, onSubmit, onCan
       {draft.formatIssue ? <QuickBarButton label="清除本次格式" text="清除本次格式" onClick={() => {
         draft.runs = []; draft.formatIssue = undefined; update(area.current!)
       }} /> : format ? <TextFormatControls value={formatState} onStyle={patch} onToggle={toggle}
-        highlight={format.kind !== 'text' || !format.svg}
-        scope={format.kind === 'record' || format.kind === 'live' ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
+        highlight={format.kind === 'record' || !format.svg}
+        scope={format.kind === 'record' || format.kind === 'live' && !format.range ? '本条' : selected[1] > selected[0] ? (selected[1] - selected[0]) + ' 字' : '选词'}
         onStep={n => patch({ fontSize: Math.max(8, Math.min(400, (Number(formatState.fontSize) || 16) + n)) })} />
         : <QuickBarLabel>{draft.program
           ? [draft.program.path, draft.program.record, draft.program.key].join(' · ')
           : '仅改文字 · 样式由程序控制'}</QuickBarLabel>}
-      {(format?.kind === 'text' && !format.svg && inlineBoxPath(hit) || format?.kind === 'live' && hit.live?.display !== 'inline') &&
+      {!!draft.runs.length && !draft.formatIssue && <QuickBarButton label="清除本次格式" text="清除本次格式" onClick={() => {
+        draft.runs = []; update(area.current!); area.current?.focus()
+      }} />}
+      {(format?.kind === 'text' && !format.svg && inlineBoxPath(hit) || format?.kind === 'live' && !format.svg && hit.live?.isolated && hit.live.display !== 'inline') &&
         <QuickBarPopoverButton label="文字框排版" text="排版" icon={<PanelsTopLeft size={14} />}>
           {close => <div className="text-box-layout"><fieldset>
             <TextBoxLayoutPanel single writingMode={run?.writingMode}

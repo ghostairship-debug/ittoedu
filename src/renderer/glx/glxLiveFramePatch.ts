@@ -136,36 +136,71 @@ function prose(nodes: Tree.ChildNode[], inline: boolean): FrameProse[] | undefin
 // Never infer a visual update from a difference in arbitrary program code.
 type Caption = Extract<FramePatch, { kind: 'caption' }>
 type LocalSheet = Extract<FramePatch, { kind: 'local-sheet' }>
-const captions = new WeakMap<HTMLIFrameElement, { from: string; to: string; patches: (Caption | LocalSheet)[] }>()
+// Keep the current source and small changed ranges, not a copy of every
+// multi-megabyte program. A history edge is used only if it reproduces the
+// requested source exactly, in either direction.
+type LiveChange = { offset: number; removed: string; added: string; patches: FramePatch[]; reverse: FramePatch[] }
+type LiveHistory = { source: string; cursor: number; changes: LiveChange[] }
+const liveHistory = new WeakMap<HTMLIFrameElement, LiveHistory>()
+
+export function rememberLivePatches(frame: HTMLIFrameElement, from: string, to: string, patches: FramePatch[], reverse: FramePatch[]) {
+  const existing = liveHistory.get(frame)
+  const history: LiveHistory = existing?.source === from ? existing : { source: from, cursor: 0, changes: [] }
+  let offset = 0, left = from.length, right = to.length
+  while (offset < left && offset < right && from.charCodeAt(offset) === to.charCodeAt(offset)) offset++
+  while (left > offset && right > offset && from.charCodeAt(left - 1) === to.charCodeAt(right - 1)) { left--; right-- }
+  history.changes.length = history.cursor
+  history.changes.push({ offset, removed: from.slice(offset, left), added: to.slice(offset, right), patches, reverse })
+  liveHistory.set(frame, history)
+}
+function knownPatches(frame: HTMLIFrameElement, before: string, after: string) {
+  const history = liveHistory.get(frame)
+  if (!history || history.source !== before && history.source !== after) return
+  // A frame may ask for the same transition twice before its receipt.
+  const repeat = history.source === after
+  for (const undo of [false, true]) {
+    const step = history.changes[history.cursor - Number(repeat ? !undo : undo)]
+    if (!step) continue
+    const { offset, removed, added } = step
+    const from = undo ? added : removed, to = undo ? removed : added
+    if (!before.startsWith(from, offset) || before.slice(0, offset) + to + before.slice(offset + from.length) !== after) continue
+    history.source = after
+    if (!repeat) history.cursor += undo ? -1 : 1
+    return undo ? step.reverse : step.patches
+  }
+}
+
 function localSheet(before: string, after: string): LocalSheet | undefined {
   const sheet = entryStyleChanges(before, after)?.[0]
   if (sheet?.live && !/url\s*\(|@import/i.test(sheet.css))
     return { kind: 'local-sheet', before: sheet.expected, after: sheet.css }
 }
 export function rememberLiveCaption(frame: HTMLIFrameElement, from: string, to: string, target: LiveTarget, after: string, textOnly: string) {
-  if (target.index === undefined || !target.text || !after || target.text === after) return
-  const patches: (Caption | LocalSheet)[] = [{ kind: 'caption', selector: target.selector, index: target.index, before: target.text, after }]
+  if (target.index === undefined || !target.text || target.text === after) return
+  const patches: (Caption | LocalSheet)[] = [{ kind: 'caption', selector: target.selector, index: target.index, guard: target.guard, before: target.text, after }]
   if (to !== textOnly) {
     const sheet = localSheet(textOnly, to)
     if (!sheet) return
     patches.push(sheet)
   }
-  captions.set(frame, { from, to, patches })
+  rememberLivePatches(frame, from, to, patches, patches.map(patch => ({ ...patch, before: patch.after, after: patch.before })))
 }
 
 /** Authored leaves, inline formatting and ordinary paragraph layout.
  * No program source or event handlers are sent into the sandbox. */
 export function framePatches(before: string, after: string, project: ProjectData, owner: string, frame?: HTMLIFrameElement): FramePatch[] | undefined {
   if (before === after) return []
-  const caption = frame && captions.get(frame)
-  if (caption) {
-    const { from, to, patches } = caption
-    if (before === from && after === to) return patches
-    if (before === to && after === from) return patches.map(patch => ({ ...patch, before: patch.after, after: patch.before }))
-  }
+  const known = frame && knownPatches(frame, before, after)
+  if (known) return known
   if (hasLiveStyles(before) || hasLiveStyles(after)) {
     const sheet = localSheet(before, after)
-    if (sheet) return [sheet]
+    if (sheet) {
+      if (frame && liveHistory.has(frame)) {
+        rememberLivePatches(frame, before, after, [sheet], [{ ...sheet, before: sheet.after, after: sheet.before }])
+        return knownPatches(frame, before, after)
+      }
+      return [sheet]
+    }
   }
   const changes: FramePatch[] = []
   const attrs = (node: Tree.Element) => new Map(node.attrs.map(a => [a.name, a.value]))

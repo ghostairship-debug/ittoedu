@@ -13,6 +13,7 @@ export function copyScene(states: Scene[], source: Scene): Scene {
   // The original keeps the entry flag and any IDs referenced by authored controls.
   return { id: crypto.randomUUID(), name, pageId: source.pageId,
     ...(source.background && { background: { ...source.background } }),
+    ...(source.skipDemo && { skipDemo: true }),
     ...(source.visibleBlockIds && { visibleBlockIds: [...source.visibleBlockIds] }) }
 }
 

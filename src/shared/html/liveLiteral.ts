@@ -4,11 +4,15 @@ import { decodeHtmlEntities, HTML_VOID_ELEMENTS, scanHtmlSource } from './htmlSo
 import { isFunction, number, property, string, syntax, type Script, type Syntax } from './programRouteSyntax'
 import { legacyConsumerId, legacyRuleScript } from './v2/legacyReplay'
 
-type Target = { tag: string; text: string; selector: string }
-type Tag = { name: string; attrs: Map<string, string>; position?: number; rows?: Map<string, string>[] }
+type Target = { tag: string; text: string; selector: string; index?: number }
+type Tag = {
+  name: string; attrs: Map<string, string>; position?: number; rows?: Map<string, string>[]
+  positionKey?: boolean; toggles?: Set<string>; recordClass?: boolean; idParts?: [string, string]
+}
 type Range = { from: number; to: number }
 type Attribute = '"' | "'" | ''
-type Entry = Range & { path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; local?: boolean }
+type ChildFactory = { callee: string; method: string }
+type Entry = Range & { path: Tag[]; quote: string; html: boolean; shared: boolean; attr?: Attribute; local?: boolean; firstText?: boolean; splittable?: boolean; factory?: ChildFactory; jsxLiteral?: boolean; mount?: string }
 type Index = Map<string, Entry[]>
 type Scope = Map<AnyNode, AnyNode>
 
@@ -53,9 +57,10 @@ function renderScripts(html: string, hosts: Map<string, Tag>) {
     const offset = token.span.start, code = html.slice(offset, token.span.end)
     if (legacyRuleScript.test(code)) continue
     const renders = jsx.test(code) || markup.test(code)
+      || /\.\s*(?:append|prepend)\s*\(/.test(code) && /\bconst\s+[\w$]+\s*=\s*document\s*\.\s*createElement\s*\(\s*['"`]/.test(code)
       || /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(code) && /<(?!(?:body|head|html|script|style)>)[a-z][\w-]*>[^<]+<\//i.test(code)
     // A classic script may declare the record used by the next renderer.
-    if (renders || type !== 'module' && /^\s*(?:const|let|var)\s+[\w$]+\s*=\s*[[{'"\x60]/.test(code))
+    if (renders || type !== 'module' && /^(?:\s|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*(?:const|let|var)\s+[\w$]+\s*=\s*[[{'"\x60]/.test(code))
       candidates.push({ code, offset, module: type === 'module', renders })
   }
   const scripts: Script[] = []
@@ -81,7 +86,7 @@ function field(node: AnyNode | undefined, key: string) {
 // Follow declarations, direct parameter passing and projections of literal rows.
 // No expression is executed. In particular, a displayed value alone never
 // chooses a record or an unrelated copy of the same phrase elsewhere.
-function records(ast: Syntax) {
+function records(ast: Syntax, renderedCalls: Map<AnyNode, Set<AnyNode>>) {
   const calls = new Map<AnyNode, AnyNode | null>()
   const repeatedFunctions = new Set<AnyNode>()
   const scalarNames = new Set<string>()
@@ -132,6 +137,29 @@ function records(ast: Syntax) {
     const choices: Choice[] = []
     const value = read(node, scope, [], 0, choices)
     if (value) return [{ value, scope }]
+    const param = binding(node), parent = param && ast.parent(param)
+    const fn = parent?.type === 'AssignmentPattern' ? ast.parent(parent) : parent
+    if (param && fn?.type === 'FunctionDeclaration' && !scope.has(param)) {
+      const arg = fn.params.findIndex(p => p === param || p === parent)
+      const sites = renderedCalls.get(fn)
+      if (arg >= 0 && sites?.size) {
+        // A reused rendering function may receive different static fragments
+        // from each page. Follow only calls whose return reaches a markup sink.
+        const candidates: { value: AnyNode; scope: Scope }[] = []
+        for (const site of sites) {
+          if (site.type !== 'CallExpression' || site.arguments.some(a => a.type === 'SpreadElement')) return []
+          if (!site.arguments[arg]) {
+            if (parent?.type === 'AssignmentPattern' && string(parent.right) !== '') return []
+            continue
+          }
+          const local = new Map(scope).set(param, site.arguments[arg])
+          const literal = read(node, local)
+          if (!literal || string(literal) == null) return []
+          candidates.push({ value: literal, scope: local })
+        }
+        return candidates
+      }
+    }
     const choice = choices[0]
     if (!choice || choice.list.type !== 'ArrayExpression') return []
     return choice.list.elements.flatMap(row => {
@@ -174,9 +202,15 @@ function records(ast: Syntax) {
     }
     if (node.type === 'MemberExpression') {
       const key = keyOf(node)
-      return key == null ? undefined : next(node.object, [key, ...keys])
+      if (key != null) return next(node.object, [key, ...keys])
+      if (!node.computed) return
+      const index = number(next(node.property, []))
+      if (index != null && Number.isSafeInteger(index) && index >= 0) return next(node.object, [String(index), ...keys])
+      return
     }
     if (!keys.length) return node
+    if (node.type === 'ArrayExpression' && /^(0|[1-9]\d*)$/.test(keys[0]) && !node.elements.some(row => row?.type === 'SpreadElement'))
+      return next(node.elements[Number(keys[0])] ?? undefined, keys.slice(1))
     if (node.type === 'ObjectExpression') return next(field(node, keys[0]), keys.slice(1))
     if (node.type === 'CallExpression' && keyOf(node.callee) === 'assign' && node.callee.type === 'MemberExpression'
       && node.callee.object.type === 'Identifier' && node.callee.object.name === 'Object') {
@@ -192,14 +226,28 @@ function records(ast: Syntax) {
     if (node?.type !== 'CallExpression' || node.callee.type !== 'MemberExpression'
       || !['map', 'forEach'].includes(keyOf(node.callee) ?? '')) return
     const fn = node.arguments[0]
-    if (isFunction(fn) && fn.params[0]?.type === 'Identifier')
-      return { param: fn.params[0], body: fn.body, list: node.callee.object }
+    if (isFunction(fn) && (fn.params[0]?.type === 'Identifier' || fn.params[0]?.type === 'ArrayPattern'))
+      return { param: fn.params[0], index: fn.params[1], body: fn.body, list: node.callee.object }
   }
 
   function rows(loop: NonNullable<ReturnType<typeof map>>, scope = new Map<AnyNode, AnyNode>()): Scope[] {
     return reads(loop.list, scope).flatMap(({ value: list, scope: local }) => {
-      if (list.type === 'ArrayExpression')
-        return list.elements.flatMap(row => row && row.type !== 'SpreadElement' ? [new Map(local).set(loop.param, row)] : [])
+      if (list.type === 'ArrayExpression') {
+        const indexed = loop.index?.type === 'Identifier' && !list.elements.some(row => row?.type === 'SpreadElement')
+        return list.elements.flatMap((row, i) => {
+          if (!row || row.type === 'SpreadElement') return []
+          const current = new Map(local).set(loop.param, row)
+          if (loop.param.type === 'ArrayPattern' && row.type === 'ArrayExpression' &&
+            !row.elements.some(el => el?.type === 'SpreadElement')) {
+            loop.param.elements.forEach((element, k) => {
+              const cell = row.elements[k]
+              if (element?.type === 'Identifier' && cell) current.set(element, cell)
+            })
+          }
+          if (indexed && loop.index) current.set(loop.index, { type: 'Literal', value: i, start: loop.index.start, end: loop.index.end })
+          return [current]
+        })
+      }
       const projection = map(list)
       if (!projection || local.has(projection.param)) return []
       const inner = rows(projection, new Map(local).set(projection.param, projection.body))
@@ -225,11 +273,21 @@ function records(ast: Syntax) {
         || /^(For(Of|In)?|While|DoWhile)Statement$/.test(p.type)) return p
     }
   }
-  function scopes(loop?: AnyNode) {
+  function scopes(loop?: AnyNode): Scope[] | undefined {
     if (!loop) return
     if (!contexts.has(loop)) {
       const info = map(loop)
-      contexts.set(loop, info && rows(info))
+      contexts.set(loop, undefined)
+      if (info) {
+        // A nested list (group.map or group.items.map) reads the enclosing
+        // callback's actual row. Independent loops do not form a cross product.
+        let owner = info.list
+        while (owner.type === 'MemberExpression') owner = owner.object
+        const outer = context(loop)
+        const parentRow = binding(owner)
+        const depends = parentRow && parentRow === map(outer)?.param
+        contexts.set(loop, depends ? scopes(outer)?.flatMap(scope => rows(info, scope)) : rows(info))
+      }
     }
     return contexts.get(loop)
   }
@@ -304,14 +362,43 @@ function imageTable(ast: Syntax, access: AnyNode) {
 // Start with an actual markup consumer. A string that resembles the current
 // DOM, such as a sample, unused fallback or help text, is not an edit source.
 function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
+  // One binding per created node. A later assignment can reuse the element
+  // for a computed message, even if its first caption happens to match.
+  const created = new Map<AnyNode, { tag: Tag; values: AnyNode[]; replaced?: boolean }>()
   const out = new Map<AnyNode, { host?: Tag; repeated: boolean }>()
   const writes = new Set<string>()
+  const toggles = new Set<string>()
   const returns = new Map<AnyNode, AnyNode[]>()
   const appended = new Map<AnyNode, AnyNode[]>()
   const sinks: { value: AnyNode; host?: Tag }[] = []
   const declaration = (n: AnyNode) => {
     const id = n.type === 'Identifier' && ast.bindingAt(n, n.name)
     return id ? ast.parent(id) : undefined
+  }
+  // Some charts render one row per own property and use that property
+  // name as a CSS class. A state class by itself is never a record key.
+  function classKeys(n: AnyNode) {
+    if (n.type !== 'BinaryExpression' || n.operator !== '+' || n.right.type !== 'Identifier') return
+    const prefix = string(n.left)
+    if (!prefix?.trim() || !/\s$/.test(prefix)) return
+    const id = ast.bindingAt(n.right, n.right.name)
+    const pattern = id && ast.parent(id)
+    if (pattern?.type !== 'ArrayPattern' || pattern.elements[0] !== id) return
+    const declarator = ast.parent(pattern)
+    const declarationNode = declarator && ast.parent(declarator)
+    const loop = declarationNode && ast.parent(declarationNode)
+    if (declarationNode?.type !== 'VariableDeclaration' || declarationNode.kind !== 'const' || loop?.type !== 'ForOfStatement') return
+    const right = loop.right
+    if (right.type !== 'CallExpression' || right.callee.type !== 'MemberExpression' || keyOf(right.callee) !== 'entries' ||
+      right.callee.object.type !== 'Identifier' || right.callee.object.name !== 'Object' || ast.bindingAt(right, 'Object')) return
+    const collection = right.arguments[0], ref = collection && declaration(collection)
+    const rows = ref?.type === 'VariableDeclarator' ? ref.init : collection
+    if (rows?.type !== 'ObjectExpression') return
+    const keys = rows.properties.flatMap(p => {
+      const key = p.type === 'Property' && property(p.key, p.computed)
+      return key && /^[\p{L}_-][\p{L}\p{N}_-]*$/u.test(key) ? [key] : []
+    })
+    if (keys.length) return keys.map(key => new Map([['class', prefix + key]]))
   }
   function receiver(n: AnyNode, depth = 0): string | undefined {
     if (depth > 8) return
@@ -331,6 +418,11 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     if (!selector) return
     const method = callName(n)
     if (method === 'getElementById') return '#' + selector
+    const owner = declaration(n.callee)
+    const getter = owner?.type === 'VariableDeclarator' ? owner.init : owner
+    if (getter && isFunction(getter) && getter.params[0]?.type === 'Identifier' && getter.body.type === 'CallExpression' &&
+      callName(getter.body) === 'getElementById' && getter.body.arguments[0]?.type === 'Identifier' &&
+      getter.body.arguments[0].name === getter.params[0].name) return '#' + selector
     if (method === 'getElementsByClassName') return '.' + selector
     if (method === 'querySelector' || method === 'querySelectorAll' || method === '$') return selector
   }
@@ -342,7 +434,13 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     return hosts.get('\0' + selector)
   }
   for (const n of ast.nodes) {
-    if (n.type === 'ReturnStatement' && n.argument) {
+    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init?.type === 'CallExpression'
+      && n.init.callee.type === 'MemberExpression' && keyOf(n.init.callee) === 'createElement'
+      && n.init.callee.object.type === 'Identifier' && n.init.callee.object.name === 'document' && !ast.bindingAt(n, 'document')) {
+      const name = string(n.init.arguments[0])?.toLowerCase(), owner = ast.parent(n)
+      if (name && owner?.type === 'VariableDeclaration' && owner.kind === 'const' && !/^(script|style|img)$/.test(name))
+        created.set(n.id, { tag: { name, attrs: new Map() }, values: [] })
+    } else if (n.type === 'ReturnStatement' && n.argument) {
       const fn = ast.enclosing(n)
       if (fn) {
         const list = returns.get(fn) ?? []
@@ -358,14 +456,38 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
       }
     } else if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression') {
       const prop = keyOf(n.left)
+      const ref = created.size > 0 && n.left.object.type === 'Identifier' && ast.bindingAt(n.left.object, n.left.object.name)
+      const element = ref ? created.get(ref) : undefined
+      if (element && prop) {
+        if (prop === 'className' || prop === 'id') {
+          const key = prop === 'className' ? 'class' : prop, value = string(n.right)
+          if (key === 'class') {
+            const identity = n.operator === '=' ? classKeys(n.right) : undefined
+            element.tag.rows = identity
+            element.tag.recordClass = !!identity
+          }
+          if (value && n.operator === '=') element.tag.attrs.set(key, value)
+          else element.tag.attrs.delete(key)
+        }
+        if (/^(textContent|innerText|outerText|outerHTML)$/.test(prop) || prop === 'innerHTML' && element.values.length)
+          element.replaced = true
+      }
       if (prop === 'innerHTML' || prop === 'outerHTML' || prop === 'srcdoc')
-        sinks.push({ value: n.right, host: prop === 'innerHTML' && n.operator === '=' ? host(n.left.object) : undefined })
+        sinks.push({ value: n.right, host: prop === 'innerHTML' && n.operator === '=' ? element?.tag ?? host(n.left.object) : undefined })
       if (prop && /^(textContent|innerText|outerText|innerHTML|outerHTML)$/.test(prop)) {
         const selector = receiver(n.left.object)
         if (selector) writes.add(selector)
       }
     } else if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression') {
       const method = keyOf(n.callee)
+      if ((method === 'toggle' || method === 'add') && keyOf(n.callee.object) === 'classList') {
+        const token = string(n.arguments[0])
+        if (token) toggles.add(token)
+      }
+      const ref = created.size > 0 && n.callee.object.type === 'Identifier' && ast.bindingAt(n.callee.object, n.callee.object.name)
+      const element = ref ? created.get(ref) : undefined
+      if (element && (method === 'append' || method === 'prepend')) element.values.push(...n.arguments)
+      if (element && method === 'replaceChildren') element.replaced = true
       if (method === 'replaceChildren') {
         const selector = receiver(n.callee.object)
         if (selector) writes.add(selector)
@@ -378,6 +500,7 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
   }
   // A second path identifies sharing. Further paths cannot change it.
   const visits = new Map<AnyNode, number>()
+  const renderedCalls = new Map<AnyNode, Set<AnyNode>>()
   function collect(n: AnyNode, owner?: Tag) {
     const count = visits.get(n) ?? 0
     if (count >= 2) return
@@ -404,14 +527,22 @@ function renderOutputs(ast: Syntax, hosts: Map<string, Tag>) {
     } else if (n.type === 'CallExpression') {
       if (n.callee.type === 'MemberExpression' && keyOf(n.callee) === 'join') collect(n.callee.object, owner)
       else if (n.callee.type === 'MemberExpression' && keyOf(n.callee) === 'map' && n.arguments[0]) collect(n.arguments[0], owner)
-      else collect(n.callee, owner)
+      else if (n.callee.type === 'MemberExpression' && n.callee.computed && n.callee.object.type === 'ArrayExpression') {
+        // A table of page renderers invoked by the current page index.
+        for (const entry of n.callee.object.elements) if (entry && (entry.type === 'Identifier' || isFunction(entry))) collect(entry, owner)
+      } else {
+        const fn = declaration(n.callee)
+        if (fn?.type === 'FunctionDeclaration')
+          renderedCalls.set(fn, (renderedCalls.get(fn) ?? new Set()).add(n))
+        collect(n.callee, owner)
+      }
     } else if (isFunction(n)) {
       if (n.body.type !== 'BlockStatement') collect(n.body, owner)
       else for (const value of returns.get(n) ?? []) collect(value, owner)
     }
   }
   for (const sink of sinks) collect(sink.value, sink.host)
-  return { out, writes }
+  return { out, writes, created, renderedCalls, toggles }
 }
 
 // Template offsets in Acorn refer to the raw source. A CRLF or an escaped
@@ -433,18 +564,18 @@ function indexSource(html: string) {
   const unresolved: Tag[][] = []
   const hosts = new Map<string, Tag>()
   const ast = syntax(renderScripts(html, hosts))
-  const { out, writes } = renderOutputs(ast, hosts)
-  const { read, reads, escaped, context, scopes, reused } = records(ast)
+  const { out, writes, created, renderedCalls, toggles } = renderOutputs(ast, hosts)
+  const { read, reads, escaped, context, scopes, reused } = records(ast, renderedCalls)
   const start = (node: AnyNode) => ast.script(node).offset + node.start
   function add(text: string, path: Tag[], range: Range, quote: string, markup: boolean, shared: boolean,
-    attr?: Attribute) {
+    attr?: Attribute, splittable = false) {
     const image = path.at(-1)?.name === 'img'
     if (image && shared) return
     const target = image ? images : index
     const key = image ? text : normalized(text)
     if (!key || !path.length) return
     const entries = target.get(key) ?? []
-    const entry: Entry = { ...range, path: path.slice(), quote, html: markup, shared, attr }
+    const entry: Entry = { ...range, path: path.slice(), quote, html: markup, shared, attr, splittable }
     entries.push(entry)
     target.set(key, entries)
     return entry
@@ -514,13 +645,25 @@ function indexSource(html: string) {
       }
       if (scope) return { ...tag, attrs: attributes(scope) }
       const rows = scopes(loop)
-      const result = rows?.length ? { ...tag, rows: rows.map(attributes) } : tag
+      const result: Tag = { ...tag, rows: rows?.length ? rows.map(attributes) : undefined }
+      const callback = loop?.type === 'CallExpression' ? loop.arguments[0] : undefined
+      const index = callback && isFunction(callback) ? callback.params[1] : undefined
+      // data-key can be the map callback's position. Swapping two records
+      // would make an override on such an address follow the wrong record.
+      result.positionKey = keys.some(([key, value]) => {
+        if (!/^(?:id|data-(?:[a-z]+-)*(?:id|key|uid|uuid|code|slug|v|row|item|value))$/.test(key)) return false
+        const slotArg = args[+slot.exec(value)![1]]
+        const arg = slotArg && (escaped(slotArg) ?? slotArg)
+        if (index?.type !== 'Identifier' || arg?.type !== 'Identifier' || arg.name !== index.name) return false
+        result.rows?.forEach((row, i) => row.set(key, String(i)))
+        return true
+      })
       bound.set(tag, result)
       return result
     })
   }
 
-  function expression(expr: AnyNode, path: Tag[], markup: boolean, args: AnyNode[] = [], attr?: Attribute, repeated = false) {
+  function expression(expr: AnyNode, path: Tag[], markup: boolean, args: AnyNode[] = [], attr?: Attribute, repeated = false, factory?: ChildFactory) {
     const unwrapped = markup ? escaped(expr) : undefined
     const node = unwrapped ?? expr
     const loop = context(expr)
@@ -531,12 +674,22 @@ function indexSource(html: string) {
       const text = string(literal), from = start(literal)
       if (text == null || seen.has(from)) continue
       seen.add(from)
-      const shared = reused(literal) || (!!loop || repeated) && direct.length > 0
+      const parameter = node.type === 'Identifier' && ast.bindingAt(node, node.name)
+      const perCall = parameter && scope.has(parameter) && direct.length > 0
+      const shared = reused(literal) || (!!loop || repeated) && direct.length > 0 && !perCall
       const concrete = bindPath(path, args, shared ? undefined : scope, loop)
       const encode = markup && !unwrapped
+      if (encode && attr === undefined && /<[a-z]/i.test(text)) {
+        addMarkup(literal, concrete, shared)
+        continue
+      }
       const entry = add(encode ? decodeHtmlEntities(text) : text, concrete, {
         from: from + 1, to: from + literal.end - literal.start - 1,
       }, html[from], encode, shared, encode ? attr : undefined)
+      if (entry && !markup && node === literal) {
+        entry.jsxLiteral = true
+        if (factory && !shared) entry.factory = factory
+      }
       if (entry && path.at(-1)?.name !== 'img' && node !== literal) {
         // Distinct views may display the same record. Two placements in a
         // single render are separate instances, even with separate maps.
@@ -552,34 +705,95 @@ function indexSource(html: string) {
     if (!seen.size) unresolved.push(path.slice())
   }
 
-  function markup(node: AnyNode) {
-    const output = out.get(node)
+  // A conditional fragment can be returned inside another template. Preserve
+  // enclosing roles, including IDs built from a stable record property.
+  const embedded = new Map<AnyNode, Tag[]>()
+  function enclose(expr: AnyNode, path: Tag[], args: AnyNode[]) {
+    if (expr.type === 'ConditionalExpression') {
+      enclose(expr.consequent, path, args)
+      enclose(expr.alternate, path, args)
+    } else if (expr.type === 'BinaryExpression' && expr.operator === '+' || expr.type === 'Literal' || expr.type === 'TemplateLiteral') {
+      embedded.set(expr, path.map(tag => {
+        const id = tag.attrs.get('id')?.match(/^([^\0]*)\0(\d+)\0([^\0]*)$/)
+        const key = id && args[+id[2]]
+        if (!id || !key || !/^(id|key|uid|uuid|code|slug)$/.test(keyOf(key) ?? '')) return tag
+        return { ...tag, idParts: [id[1], id[3]] as [string, string] }
+      }))
+    }
+  }
+  const combined = new Set<AnyNode>()
+  function addMarkup(node: AnyNode, container?: Tag[], shared = false) {
+    const output = container ? { repeated: shared, host: undefined } : out.get(node)
     if (!output) return
     const loop = context(node)
     const repeated = output.repeated || reused(node) || !!loop
-    const args = node.type === 'TemplateLiteral' ? node.expressions : []
-    const quasis = node.type === 'TemplateLiteral' ? node.quasis : [node]
+    // A renderer may distribute the same empty-state markup to several
+    // permanent panes. Keep this separate from rows in a recycled list.
+    let mount: string | undefined
+    if (loop?.type === 'CallExpression' && keyOf(loop.callee) === 'forEach') {
+      const fn = loop.arguments[0]
+      let parent = ast.parent(node)
+      while (parent?.type === 'LogicalExpression' || parent?.type === 'ConditionalExpression') parent = ast.parent(parent)
+      if (parent?.type === 'AssignmentExpression' && parent.left.type === 'MemberExpression' &&
+        keyOf(parent.left) === 'innerHTML' && parent.left.object.type === 'Identifier' && isFunction(fn) &&
+        fn.params[0]?.type === 'Identifier' && ast.bindingAt(parent, parent.left.object.name) === fn.params[0]) {
+        const list = loop.callee.type === 'MemberExpression' && loop.callee.object
+        const selector = list && list.type === 'CallExpression' && string(list.arguments[0])
+        if (selector && /^\.[\w-]+$/.test(selector)) mount = selector
+      }
+    }
+    // Parse a concatenation once, keeping every literal's own raw source
+    // coordinates. Dynamic parts are opaque slots, never evaluated here.
+    let root = node
+    if (!container && node.type === 'Literal') {
+      let parent = ast.parent(root)
+      while (parent?.type === 'BinaryExpression' && parent.operator === '+') {
+        root = parent
+        parent = ast.parent(root)
+      }
+      if (root !== node) {
+        if (combined.has(root)) return
+        combined.add(root)
+      }
+    }
+    const args: AnyNode[] = []
+    const parts: { from: number; raw: string; at: number; text: string; quote: string }[] = []
     let content = ''
-    const parts = quasis.map((q, i) => {
-      const text = (q.type === 'TemplateElement' ? q.value.cooked : string(q)) ?? ''
-      const from = start(q) + (q.type === 'TemplateElement' ? 0 : 1)
-      const raw = html.slice(from, start(q) + q.end - q.start - (q.type === 'TemplateElement' ? 0 : 1))
-      const at = content.length
-      content += text
-      if (args[i]) content += '\0' + i + '\0'
-      return { from, raw, at, text }
+    function append(q: AnyNode) {
+      const text = q.type === 'TemplateElement' ? q.value.cooked : string(q)
+      if (q.type === 'BinaryExpression' && q.operator === '+') {
+        append(q.left)
+        append(q.right)
+      } else if (text != null) {
+        const from = start(q) + (q.type === 'TemplateElement' ? 0 : 1)
+        const raw = html.slice(from, start(q) + q.end - q.start - (q.type === 'TemplateElement' ? 0 : 1))
+        parts.push({ from, raw, at: content.length, text, quote: html[start(q.type === 'TemplateElement' ? node : q)] })
+        content += text
+      } else content += '\0' + (args.push(q) - 1) + '\0'
+    }
+    if (node.type === 'TemplateLiteral') node.quasis.forEach((q, i) => {
+      append(q)
+      if (node.expressions[i]) content += '\0' + (args.push(node.expressions[i]) - 1) + '\0'
     })
-    const path: Tag[] = output.host ? [output.host] : []
+    else append(root)
+    const enclosure = container ?? embedded.get(root)
+    const path: Tag[] = enclosure ? enclosure.slice() : output.host ? [output.host] : []
     const counts: number[] = []
+    const textParents = new Set<Tag>()
+    const segment = ast.parent(node)?.type === 'BinaryExpression'
+    const branches = (value: AnyNode): string => value.type === 'ConditionalExpression'
+      ? branches(value.consequent) + ' ' + branches(value.alternate) : string(value) ?? ''
     let partIndex = 0
-    function offset(at: number) {
+    function literal(at: number, to: number) {
       while (parts[partIndex + 1]?.at <= at) partIndex++
       const part = parts[partIndex]
-      return part.from + rawOffset(part.raw, part.text, at - part.at)
+      if (!part || at < part.at || to > part.at + part.text.length) return
+      const offset = (i: number) => part.from + rawOffset(part.raw, part.text, i - part.at)
+      return { from: offset(at), to: offset(to), quote: part.quote }
     }
     for (const token of scanHtmlSource(content).tokens) {
       const depth = path.length
-      const position = token.kind === 'start-tag' && !args.length ? (counts[depth] = (counts[depth] ?? 0) + 1) : undefined
+      const position = token.kind === 'start-tag' && !args.length && !segment ? (counts[depth] = (counts[depth] ?? 0) + 1) : undefined
       if (token.kind === 'start-tag' && token.name === 'img' && !token.attributes?.some(a => a.name === 'srcset')
         && path.at(-1)?.name !== 'picture') {
         const src = token.attributes?.find(a => a.name === 'src')
@@ -589,23 +803,40 @@ function indexSource(html: string) {
         if (match && args[+match[1]]) expression(args[+match[1]], route, true, args, src.quote, repeated)
         else if (!src.decodedValue.includes('\0') && !repeated) {
           const { start: from, end: to } = src.valueSpan
-          add(src.decodedValue, route, { from: offset(from), to: offset(to) }, html[start(node)], true, false, src.quote)
+          const piece = literal(from, to)
+          if (piece) add(src.decodedValue, route, piece, piece.quote, true, false, src.quote)
         }
       } else if (token.kind === 'start-tag' && !token.selfClosing && !HTML_VOID_ELEMENTS.has(token.name!)) {
-        path.push({ name: token.name!, position, attrs: new Map(token.attributes?.map(a => [a.name, a.decodedValue ?? ''])) })
+        const attrs = new Map(token.attributes?.map(a => [a.name, a.decodedValue ?? '']))
+        const roles = attrs.get('class')
+        if (roles?.includes('\0')) attrs.set('class', roles.replace(/\0(\d+)\0/g, (marker, i) =>
+          args[+i]?.type === 'ConditionalExpression' ? branches(args[+i]) : marker))
+        path.push({ name: token.name!, position, attrs, toggles })
       } else if (token.kind === 'end-tag') {
         for (let p = path.length - 1; p >= 0; p--) if (path[p].name === token.name) { path.length = p; break }
         counts.length = path.length + 1
       } else if (token.kind === 'text' && path.length) {
+        const parent = path.at(-1)!
+        const first = !textParents.has(parent)
+        textParents.add(parent)
         const value = content.slice(token.span.start, token.span.end)
         const trimmed = value.trim()
         if (!trimmed) continue
         const match = slot.exec(trimmed)
-        if (match && args[+match[1]]) { expression(args[+match[1]], path, true, args, undefined, repeated); continue }
+        if (match && args[+match[1]]) {
+          enclose(args[+match[1]], path, args)
+          expression(args[+match[1]], path, true, args, undefined, repeated)
+          continue
+        }
         if (trimmed.includes('\0')) { unresolved.push(path.slice()); continue }
         const at = token.span.start + value.indexOf(trimmed)
-        add(decodeHtmlEntities(trimmed), bindPath(path, args, undefined, loop), { from: offset(at), to: offset(at + trimmed.length) },
-          html[start(node)], true, repeated)
+        const piece = literal(at, at + trimmed.length)
+        if (piece) {
+          const entry = add(decodeHtmlEntities(trimmed), bindPath(path, args, undefined, loop), piece,
+            piece.quote, true, repeated, undefined, true)
+          if (entry && first) entry.firstText = true
+          if (entry && mount) entry.mount = mount
+        }
       }
     }
   }
@@ -616,7 +847,7 @@ function indexSource(html: string) {
     if (n.type === 'TemplateLiteral' && ast.parent(n)?.type !== 'TaggedTemplateExpression'
       && n.quasis.some(q => /<[a-z]/i.test(q.value.raw))
       || n.type === 'Literal' && typeof n.value === 'string' && /<[a-z]/i.test(n.value)) {
-      markup(n)
+      addMarkup(n)
     }
     if (n.type !== 'CallExpression') continue
     const name = callName(n)
@@ -650,7 +881,17 @@ function indexSource(html: string) {
     const children = field(props, 'children')
     const values = children?.type === 'ArrayExpression' ? children.elements
       : children ? [children] : name === 'createElement' ? n.arguments.slice(2) : []
-    for (const value of values) if (value && value.type !== 'CallExpression') expression(value, path, false, propsArgs)
+    // Reuse the same factory only for a direct string child. Never put
+    // element calls into a data object or duplicate a computed callee.
+    const callee = html.slice(start(n.callee), start(n.callee) + n.callee.end - n.callee.start)
+    const childFactory = values.length === 1 && name !== 'jsxDEV' &&
+      /^(?:0\s*,\s*)?[$\w]+(?:\.[$\w]+)*$/.test(callee) ? { callee, method: name } : undefined
+    for (const value of values) if (value && value.type !== 'CallExpression') expression(value, path, false, propsArgs, undefined, false, childFactory)
+  }
+  for (const { tag, values, replaced } of created.values()) {
+    if (!tag.attrs.size || !values.length) continue
+    if (replaced) unresolved.push([tag])
+    else for (const value of values) expression(value, [tag], false)
   }
   resolveShared()
   return { index, images, unresolved, writes }
@@ -658,8 +899,11 @@ function indexSource(html: string) {
 
 // Roles with the same full ancestry may alternate fixed and computed
 // output. An unrelated view using the same leaf class is not that role.
-function conflicted(unresolved: Tag[][], entry: Entry, target: Pick<Target, 'tag' | 'selector'>) {
+function conflicted(unresolved: Tag[][], entry: Entry, target: Pick<Target, 'tag' | 'selector' | 'index'>) {
   return unresolved.some(path => path.length === entry.path.length
+    // A fixed leading run cannot be a later computed sibling of the
+    // same start tag. Never grant this exception by matching text alone.
+    && !(entry.firstText && target.index === 0 && path.at(-1) === entry.path.at(-1))
     && path.every((tag, i) => tag.name === entry.path[i].name
       && tag.attrs.get('id') === entry.path[i].attrs.get('id')
       && tag.attrs.get('class') === entry.path[i].attrs.get('class'))
@@ -688,8 +932,12 @@ function matches(path: Tag[], target: Pick<Target, 'tag' | 'selector'>) {
     for (; cursor >= 0; cursor--) {
       const tag = path[cursor]
       const attrs = (tag.rows ?? [tag.attrs]).find(row =>
-        (!id || row.get('id') === id)
-        && classes.every(k => row.get('class')?.split(/\s+/).includes(k))
+        (!id || row.get('id') === id || tag.idParts && id.startsWith(tag.idParts[0]) &&
+          id.endsWith(tag.idParts[1]) && id.length > tag.idParts[0].length + tag.idParts[1].length)
+        // An extra state class toggled by this program is not a second
+        // template. Still require a matching class from the actual markup.
+        && classes.every(k => row.get('class')?.split(/\s+/).includes(k) || tag.toggles?.has(k) &&
+          classes.some(c => row.get('class')?.split(/\s+/).includes(c)))
         && attributes.every(([key, value]) => !row.has(key) || row.get(key) === value || slot.test(row.get(key)!)))
       if (attrs && (!name || name === tag.name) && (!position || tag.position == null || tag.position === Number(position))) {
         if (id || classes.length || attributes.some(([key, value]) => attrs.get(key) === value)) anchored = true
@@ -720,7 +968,13 @@ function cached(source: string) {
 
 export function liveLiteral(source: string, target: Target): (Range & {
   replace: (value: string) => string
+  replaceMarkup?: (markup: string) => string
+  factory?: ChildFactory
   shared?: boolean
+  positionKey?: boolean
+  jsxLiteral?: boolean
+  keyedClass?: boolean
+  mount?: string
 }) | undefined {
   const text = normalized(target.text)
   if (!text || !target.selector) return
@@ -731,7 +985,17 @@ export function liveLiteral(source: string, target: Target): (Range & {
   for (const selector of writes)
     if (selector === target.tag || matches(hits[0].path, { tag: target.tag, selector })) return
   if (hits.some(hit => hit.from !== from || hit.to !== to || hit.html !== html)) return
-  return { from, to, shared, replace(value) {
+  const replaceMarkup = !shared && hits[0].splittable
+    ? (markup: string) => source.slice(0, from) + encode(markup, quote) + source.slice(to)
+    : undefined
+  const keyedClass = shared && hits[0].path.some(tag => tag.recordClass && tag.rows?.some(row => {
+    const keys = row.get('class')!.trim().split(/\s+/)
+    return target.selector.split(' > ').some(part => {
+      const classes = part.split(':')[0].split('.').slice(1)
+      return keys.every(key => classes.includes(key))
+    })
+  }))
+  return { from, to, shared, keyedClass, mount: hits[0].mount, jsxLiteral: hits[0].jsxLiteral, positionKey: shared && hits[0].path.some(tag => tag.positionKey), replaceMarkup, factory: !shared && !local ? hits[0].factory : undefined, replace(value) {
     if (shared || value === target.text) return source
     const encoded = encode(html ? escapeHtmlText(value) : value, local ? '"' : quote)
     return source.slice(0, from) + (local ? '"' + encoded + '"' : encoded) + source.slice(to)

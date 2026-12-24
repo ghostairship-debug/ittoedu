@@ -3,7 +3,7 @@ import { decodeHtmlEntities, indexHtmlElements, parseHtmlStartTag, scanHtmlSourc
 import type { HtmlJsxText } from '../preview/contracts'
 import { arrayOwner, exportedConstant, ownField, unwrap, type JsxModule } from './jsxData'
 
-type TemplateLookup = { tag: string; value: string; call: { child: number; count: number; vueKey?: string | number } }
+type TemplateLookup = { tag: string; value: string; call: { child: number; count: number; vueKey?: string | number; textIndex?: number } }
 export type VueImport = (request: string) => JsxModule | undefined
 type Span = Omit<HtmlJsxText, 'name' | 'path' | 'line' | 'source'> & { module?: JsxModule }
 
@@ -21,7 +21,11 @@ function attribute(source: string, element: HtmlElementIndexEntry, name: string)
   return parseHtmlStartTag(source, element.startTag.start)?.attributes.find(a => a.name === name)
 }
 
-function setupConstant(script: Node, variable: string, imported?: VueImport) {
+type Binding = { value: Node; module?: JsxModule }
+
+function setupConstant(script: Node, variable: string, imported?: VueImport, seen = new Set<string>()): Binding | undefined {
+  if (seen.has(variable)) return
+  seen.add(variable)
   // A const binding does not freeze its members. After an assignment such as
   // [rows[0].id, rows[1].id] = ... the visible key can name a different row.
   function targets(input: Node | null): boolean {
@@ -38,10 +42,36 @@ function setupConstant(script: Node, variable: string, imported?: VueImport) {
     }
   }
   if (walk(script, node => {
+    if (node.type === 'CallExpression') {
+      const fn = node.callee as Node
+      if (fn.type === 'MemberExpression' && targets(fn.object as Node) &&
+        (fn.computed || /^(?:reverse|sort|splice|push|pop|unshift|shift|fill|copyWithin)$/.test(String((fn.property as Node).name)))) return true
+    }
     if (['AssignmentExpression', 'ForInStatement', 'ForOfStatement'].includes(node.type)) return targets(node.left as Node)
     if (node.type === 'UpdateExpression' || node.type === 'UnaryExpression' && node.operator === 'delete')
       return targets(node.argument as Node)
   })) return
+  // Follow a literal record or array through aliases and a fixed subscript.
+  // A reactive selection, computed result or spread has no stable source offset.
+  function resolve(input: Node): Binding | undefined {
+    const node = unwrap(input)
+    if (node.type === 'Identifier') return setupConstant(script, String(node.name), imported, new Set(seen))
+    if (node.type !== 'MemberExpression') return { value: node }
+    const parent = resolve(node.object as Node)
+    if (!parent) return
+    const property = node.property as Node
+    const literal = node.computed ? resolve(property)?.value : undefined
+    const key = !node.computed ? property.name : literal?.type === 'Literal' ? literal.value : undefined
+    if (typeof key === 'string') {
+      const value = ownField(parent.value, key)
+      return value && { ...parent, value }
+    }
+    if (typeof key !== 'number' || !Number.isSafeInteger(key) || key < 0 || parent.value.type !== 'ArrayExpression') return
+    const items = parent.value.elements as (Node | null)[]
+    if (items.some(n => n?.type === 'SpreadElement')) return
+    const row = items[key]
+    return row ? { ...parent, value: unwrap(row) } : undefined
+  }
   for (const statement of script.body as Node[]) {
     if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
       const spec = (statement.specifiers as Node[]).find(s => (s.local as Node).name === variable && s.importKind !== 'type')
@@ -51,8 +81,19 @@ function setupConstant(script: Node, variable: string, imported?: VueImport) {
       return module && typeof name === 'string' ? exportedConstant(module, name) : undefined
     }
     if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
-      const decl = (statement.declarations as Node[]).find(d => (d.id as Node).name === variable)
-      if (decl?.init) return { value: unwrap(decl.init as Node), module: undefined }
+      for (const decl of statement.declarations as Node[]) {
+        if (!decl.init) continue
+        const pattern = decl.id as Node
+        if (pattern.name === variable) return resolve(decl.init as Node)
+        if (pattern.type !== 'ObjectPattern') continue
+        const property = (pattern.properties as Node[]).find(p => p.type === 'Property' && !p.computed &&
+          (p.value as Node).type === 'Identifier' && (p.value as Node).name === variable)
+        if (!property) continue
+        const key = property.key as Node
+        const owner = resolve(decl.init as Node)
+        const value = owner && ownField(owner.value, String(key.name ?? key.value))
+        return value && { ...owner, value }
+      }
     }
   }
 }
@@ -134,9 +175,9 @@ export function templateText(source: string, at: number, lookup: TemplateLookup,
   while (root.parent !== null) root = elements[root.parent]!
   if (root.name !== 'template' || attribute(source, root, 'src') || attribute(source, root, 'lang')) return
   const span = prepared?.text.get(host.content.start)
-  if (span && span.end === host.content.end && call.child === 0 && call.count === 1)
+  if (span && span.end === host.content.end && call.child === 0 && call.count === 1 && !call.textIndex)
     return resolveText(source, elements, index, span, lookup, imported)
-  if (prepared) return
+  if (prepared && call.textIndex === undefined) return
   const children = elements.filter(e => e.parent === index)
   // A conditional sibling can change the DOM index. Never use it to select
   // between two equal text runs, even if the observed child count matches.
@@ -145,8 +186,10 @@ export function templateText(source: string, at: number, lookup: TemplateLookup,
   const direct = tokens.filter(t => t.span.start >= host.content.start && t.span.end <= host.content.end
     && !children.some(e => t.span.start > e.full.start && t.span.start < e.full.end)
     && (t.kind !== 'text' || source.slice(t.span.start, t.span.end).trim()))
-  const token = direct[call.child]
-  if (direct.length !== call.count || token?.kind !== 'text') return
+  // The GLX bridge reports an ordinal among direct text nodes. Vite reports
+  // the DOM child ordinal and count from the mounted component.
+  const token = call.textIndex === undefined ? direct[call.child] : direct.filter(t => t.kind === 'text')[call.textIndex]
+  if ((call.textIndex === undefined && direct.length !== call.count) || token?.kind !== 'text') return
   return resolveText(source, elements, index, token.span, lookup, imported)
 }
 

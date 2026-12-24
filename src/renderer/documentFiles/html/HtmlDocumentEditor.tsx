@@ -8,7 +8,7 @@ import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
 import { hasAnimationControls, setAnimationControls } from './htmlAnimationControls'
-import { commitHtmlSource, currentScript } from './commitHtmlSource'
+import { commitHtmlSource, currentScript, type EditedModule } from './commitHtmlSource'
 import { HtmlTextDrafts } from './htmlTextDrafts'
 import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from './htmlEditingTarget'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -47,22 +47,32 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
   const [mode, setMode] = useState<'preview' | 'source'>('preview')
   const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
+  // A development frame can disappear before the user clicks Save. Track
+  // only modules edited on this page, not every draft in the Vite project.
+  const modules = useMemo(() => new Map<string, EditedModule>(), [committed.documentId, committed.epoch])
+  const pendingScripts = useCallback(() => {
+    const local = previewLease?.openScripts?.filter(s => s.dirty && !modules.has(s.documentId)) ?? []
+    return [...local, ...modules.values()]
+  }, [previewLease?.openScripts, modules])
+  const publishScripts = useCallback(() => onPendingScriptsChange?.(pendingScripts().map(s => s.name)),
+    [onPendingScriptsChange, pendingScripts])
+  useEffect(publishScripts, [publishScripts])
   useEffect(() => {
-    onPendingScriptsChange?.(previewLease?.openScripts?.filter(script => script.dirty).map(script => script.name) ?? [])
-  }, [previewLease?.openScripts, onPendingScriptsChange])
-  useEffect(() => {
-    if (!previewLease?.openScripts?.some(script => script.dirty)) return
-    return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
-      if (event.type === 'closed') return
-      const head = event.type === 'changed' ? event.snapshot : event.head
-      if (head.dirty || head.saving || head.saveError) return
-      const saved = previewLease.openScripts?.find(script => script.documentId === head.documentId
+    return (documents ?? window.desktopAPI?.documents)?.subscribe?.(event => {
+      const head = event.type === 'closed' ? event : event.type === 'changed' ? event.snapshot : event.head
+      const edited = modules.get(head.documentId)
+      if (edited?.epoch === head.epoch && (!('dirty' in head) || !head.dirty && !head.saving && !head.saveError && head.revision >= edited.revision)) {
+        modules.delete(head.documentId)
+        publishScripts()
+      }
+      if (!('dirty' in head) || head.dirty || head.saving || head.saveError) return
+      const saved = previewLease?.openScripts?.find(script => script.documentId === head.documentId
         && script.epoch === head.epoch && script.revision === head.revision && script.dirty)
       if (saved) setLease(existing => existing?.openScripts?.includes(saved)
         ? { ...existing, openScripts: existing.openScripts.map(script => script === saved ? { ...script, dirty: false } : script) }
         : existing)
     })
-  }, [documents, previewLease?.openScripts])
+  }, [documents, previewLease?.openScripts, modules, publishScripts])
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
@@ -135,14 +145,18 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     const prepared = textDrafts.prepare(current.source, sourceChangeHints)
     return prepared.ready && sourceChangeHints.length ? { ...prepared, sourceChangeHints } : prepared
   }, saveScripts: async () => {
-    if (!previewLease?.openScripts?.length) return true
+    const pending = pendingScripts()
+    if (!pending.length) return true
     setViewIssue(null)
     try {
-      for (const script of previewLease.openScripts) {
-        if (!script.dirty || !(await currentScript(previewLease, script)).dirty) continue
-        const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
-        if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
+      for (const script of pending) {
+        if ((await currentScript(previewLease, script)).dirty) {
+          const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
+          if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
+        }
+        if (modules.get(script.documentId) === script) modules.delete(script.documentId)
       }
+      publishScripts()
       return true
     } catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)); return false }
   }, clearSelection: () => { sourceEditor.current?.clearSelection(); window.getSelection()?.removeAllRanges(); selectTarget(null) },
@@ -152,7 +166,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       setMode('source')
       sourceEditor.current?.revealRange(range)
       return true
-    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents])
+    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents, pendingScripts, modules, publishScripts])
 
   const binding = committed.binding
   const documentId = committed.documentId
@@ -277,7 +291,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </>}
     <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
     {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
-      title={playback ? '移除播放条，保留网页原有动画' : '为打开时自动播放且有结束时间的 CSS 动画添加暂停、拖看与倒放。没有这类动画时不显示播放条。'}>
+        title={playback ? '移除播放条，保留网页原有动画' : '控制开场 CSS 动画的暂停、拖看与倒放。只有循环动画时可拖看完整一轮。'}>
       {playback ? '移除播放条' : '添加播放条'}
     </button>}
     {portable.button}
@@ -310,6 +324,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
+        sourceOpen={active && mode === 'source'}
+        onModuleEdit={edited => { modules.set(edited.documentId, edited); publishScripts() }}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}

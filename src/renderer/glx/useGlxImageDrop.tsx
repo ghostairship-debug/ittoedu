@@ -199,7 +199,9 @@ export function useGlxImageDrop(props: Props) {
     const viewport = viewportPage(node, page.id)?.closest<HTMLElement>('.glx-surface-viewport')
     if (!viewport) return
     function locate(event: Screen) { return placement(node!, page!, event) }
-    function remember(event: PointerEvent) { anchor.current = locate(event) }
+    // Text and screenshots use the last canvas click. Moving the mouse to
+    // the toolbar must not relocate a paste or measure the page on each move.
+    function remember(event: PointerEvent) { if (event.button === 0) anchor.current = locate(event) }
     function target(event: DragEvent) {
       const id = (event.target as Element)?.closest?.<HTMLElement>('.glx-surface-block')?.dataset.blockId
       const item = id && project!.canvas.blocks.find(item => item.id === id)
@@ -250,7 +252,6 @@ export function useGlxImageDrop(props: Props) {
       void track(readImageTransfer(event.clipboardData, media).then(input => apply(input, at))).catch(fail)
     }
     viewport.addEventListener('pointerdown', remember)
-    viewport.addEventListener('pointermove', remember)
     viewport.addEventListener('dragover', over)
     viewport.addEventListener('dragleave', leave)
     viewport.addEventListener('drop', drop)
@@ -258,7 +259,6 @@ export function useGlxImageDrop(props: Props) {
     return () => {
       leave()
       viewport.removeEventListener('pointerdown', remember)
-      viewport.removeEventListener('pointermove', remember)
       viewport.removeEventListener('dragover', over)
       viewport.removeEventListener('dragleave', leave)
       viewport.removeEventListener('drop', drop)

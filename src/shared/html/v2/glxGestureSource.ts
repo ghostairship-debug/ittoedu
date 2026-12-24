@@ -32,13 +32,14 @@ function text(node: Node) {
 }
 function literal(node: Node) {
   const value = number(node) ?? (node?.type === 'Literal' ? node.value : undefined)
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw unknown()
+  if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw unknown()
   return value
 }
 
 // Extract candidate operands. We check the rest of the tree, including the
 // receiver, event wiring and branch guards, against the writer below.
 function action(node: Node): GlxAction {
+  if (node?.type === 'LogicalExpression' && node.operator === '&&') node = node.right
   if (node?.type === 'AssignmentExpression')
     return { kind: literal(node.right) ? 'hide' : 'show', target: text(call(member(node.left).subject).arguments[0]) }
   const { callee, arguments: [first, second] } = call(node)
@@ -55,6 +56,8 @@ function action(node: Node): GlxAction {
   }
   const { name, subject } = member(callee)
   switch (name) {
+    case 'setVariable': case 'addVariable': return { kind: name, target: text(first), value: literal(second) }
+    case 'clearVariable': return { kind: name, target: text(first) }
     case 'back': return { kind: 'back' }
     case 'then': {
       if (first?.type !== 'Identifier' || first.name !== 'confirmPptStep') throw unknown()
@@ -72,6 +75,11 @@ function action(node: Node): GlxAction {
 }
 
 function condition(node: Node): GlxCondition {
+  if (node?.type === 'AwaitExpression') {
+    const {callee,arguments:[name,op,value]} = call(node.argument)
+    if (member(callee).name !== 'testVariable') throw unknown()
+    return { source:'variable', target:text(name), op:text(op) as GlxCondition['op'], value:literal(value) }
+  }
   const [input, compare] = call(node).arguments
   if (compare?.type !== 'ArrowFunctionExpression' || compare.body.type !== 'BinaryExpression') throw unknown()
   const test = { op: compare.body.operator.slice(0, 2) as GlxCondition['op'], value: literal(compare.body.right) }

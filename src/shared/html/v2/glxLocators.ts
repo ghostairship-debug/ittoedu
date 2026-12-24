@@ -77,14 +77,16 @@ export function watchGlxLocators(port: MessagePort, control: string, paint: type
       const w = Math.min(right, r.right) - l, h = Math.min(bottom, r.bottom) - t
       if (w < 1 || h < 1) return
       // A central probe alone loses a visible object behind a small label.
+      let imageAbove = false
       function exposed(u: number, v: number) {
         const top = document.elementFromPoint(l + u * w, t + v * h)
         if (!top) return false
+        if (top instanceof HTMLImageElement) imageAbove = true
         return top === el || (!text && el.contains(top)) || (text && top.contains(el))
       }
       const box: GlxLocator = [l, t, l + w, t + h]
       if (exposed(.5, .5) || exposed(.15, .15) || exposed(.85, .85)) boxes.push(box)
-      else if (text && getComputedStyle(el).pointerEvents === 'none') passive.push({ el, box })
+      else if (text && (imageAbove || getComputedStyle(el).pointerEvents === 'none')) passive.push({ el, box })
     }
     for (const el of visible) {
       if (!el.isConnected) continue
@@ -111,7 +113,7 @@ export function watchGlxLocators(port: MessagePort, control: string, paint: type
       }
       if (getComputedStyle(el).pointerEvents !== 'none') mark(el, el.getBoundingClientRect())
     }
-    // Labels can extend beyond a button and pass input to the image below.
+    // A label can pass input through, or be visible through a hole in an image.
     // Use the click resolver's paint order only for these exceptional runs,
     // batching the read without touching inline styles or re-triggering discovery.
     if (passive.length) {

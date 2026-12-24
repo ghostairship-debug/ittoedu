@@ -29,7 +29,8 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
     })
   }, [paused, pageId, project, stateId])
   const [trail, setTrail] = useState<GlxTrailStep[]>([])
-  const history = useMemo(() => createGlxHistory(), [project?.manifest.projectId])
+  const history = useMemo(() => createGlxHistory(project?.deck.variables),
+    [project?.manifest.projectId, JSON.stringify(project?.deck.variables)])
   const held = useRef<ReturnType<typeof pausePlacementClicks> | undefined>(undefined)
   const release = useCallback(() => { held.current?.(); held.current = undefined }, [])
   useEffect(() => release, [history, release])
@@ -61,11 +62,12 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
     if (!active || !project || !pageId || !owner) return
     const navigate = (event: MessageEvent, completed?: Command) => {
       const value = event.data
-      if (!['glx.navigate','glx.office.active','glx.branch','glx.ppt.step'].includes(value?.type)) return
+      if (!['glx.navigate','glx.office.active','glx.branch','glx.ppt.step','glx.variable'].includes(value?.type)) return
       const frames = Array.from(owner.querySelectorAll<HTMLIFrameElement>('.glx-frame')).filter(frame =>
         !frame.closest('[hidden],[inert]') && !frame.dataset.stale)
       const sender = frames.find(frame => frame.contentWindow === event.source)
       if (!sender) return
+      if (value.type === 'glx.variable') return history.variable(event)
       const holder = sender.closest<HTMLElement>('[data-block-id]')
       const block = holder?.dataset.blockId
       if (value.type === 'glx.ppt.step') {

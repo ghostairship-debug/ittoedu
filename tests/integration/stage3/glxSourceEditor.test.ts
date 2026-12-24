@@ -353,6 +353,32 @@ function editorPicker(page: Page) {
   }
 }
 
+it('在同文原件之间插入克隆项，不把克隆项当作原文末项', async () => {
+  const path = 'index.html'
+  const source = '<!doctype html><main><article><h2>图鉴</h2><small>早</small></article>' +
+    '<script>const item=document.querySelector("article").cloneNode(true);' +
+    'item.querySelector("small").textContent="午"; document.querySelector("main").appendChild(item)</script>' +
+    '<article><h2>图鉴</h2><small>晚</small></article></main>'
+  const app = await glxOfficeSession({ [path]: source })
+  const browser = await launchTestChromium()
+  try {
+    const project = app.snapshot(), page = await browser.newPage()
+    let body = await renderGlxSource(project, path, { editing: true, renderOffice: async () => '', mediaUrl: () => '' })
+    await page.route('https://editor.test/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: route.request().url().endsWith('/preview') ? body : '<iframe width="640" height="450" sandbox="allow-scripts" src="/preview"></iframe>' }))
+    await page.goto('https://editor.test/')
+    const pick = editorPicker(page)
+    const copy = editorHit.parse(await pick('article:nth-of-type(2) h2', 1))
+    expect(copy.staticRun).toBe(false)
+    const field = effectiveTextField(path, source, project.files, copy).field!
+    project.files[path] = field.replace('午间图鉴')
+    body = await renderGlxSource(project, path, { editing: false, renderOffice: async () => '', mediaUrl: () => '' })
+    expect(body).not.toContain('__glxCopies')
+    await page.reload()
+    expect(await page.frameLocator('iframe').locator('h2').allInnerTexts()).toEqual(['图鉴','午间图鉴','图鉴'])
+  } finally { await browser.close() }
+}, 20_000)
+
 it('首屏和重置分支同文时，只提交当前文字的真实来源，保存重开后两条分支各自生效', async () => {
   const path = 'index.html'
   const html = `<!doctype html><body><p id="line">出发</p><button>重置</button>

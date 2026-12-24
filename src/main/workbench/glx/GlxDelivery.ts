@@ -250,9 +250,22 @@ export async function deliverGlxFile(parent: BrowserWindow, session: DocumentSes
   const destination = choice?.filePath
   if (destination && path.extname(destination).toLowerCase() !== '.' + file) throw new Error('请保留 .' + file + ' 扩展名。')
   assertCurrent(await session.drain(), snapshot)
-  const { result, project, selected } = await compileReader(session, snapshot, { scope: request.scope, renderOffice, profile: 'safe' }, request)
+  const { result, project, selected, handles } = await compileReader(session, snapshot, { scope: request.scope, renderOffice, profile: 'safe' }, request)
   const { printGlxReader } = await import('./GlxPrint.js')
-  const receipt = await printGlxReader(parent, result.html, project, request, { document: session, media: selected },
+  // The rendered page may only refer back to the resources already selected
+  // for this export. No page-supplied URL is opened by the desktop.
+  const officeMedia = request.output === 'pptx' && selected.size ? {
+    types: Object.fromEntries([...selected].map(([url, id]) => [url, handles[id]!.mime])),
+    async read(url: string) {
+      const id = selected.get(url)
+      if (!id) throw new Error('当前取景没有这项媒体。')
+      const ref = handles[id]!
+      const chunks: Uint8Array[] = []
+      for await (const chunk of streamGlxMedia(session, ref)) chunks.push(chunk)
+      return 'data:' + ref.mime + ';base64,' + Buffer.concat(chunks).toString('base64')
+    },
+  } : undefined
+  const receipt = await printGlxReader(parent, result.html, project, request, { document: session, media: selected, officeMedia },
     () => assertCurrent(session.read(), snapshot))
   if (!receipt) return null
   const warnings = [...result.diagnostics, ...receipt.warnings]

@@ -20,14 +20,21 @@ function open(recovery?: GlxInspectorProps['recovery']) {
     bindings: { links: [] },
   })
   const ref = createRef<GlxInspectorHandle>(), dirty = vi.fn(), error = vi.fn(), locate = vi.fn()
+  const materials = vi.fn()
   const edit = vi.fn<GlxInspectorProps['onEdit']>(async () => {})
   const view = (pageId: string) => <GlxInspector ref={ref} project={project} pageId={pageId} selected={[pageId + '-block']}
     onSelect={vi.fn()} onEdit={edit} onOpen={vi.fn()} onCamera={vi.fn()} onState={vi.fn()}
-    recovery={recovery} onDirtyChange={dirty} onError={error} onLocate={locate} />
+    recovery={recovery} onDirtyChange={dirty} onError={error} onLocate={locate} onMaterials={materials} />
   const mounted = render(view('one'))
-  return { edit, dirty, error, locate, project, unmount: mounted.unmount, page: (id: string) => mounted.rerender(view(id)),
+  return { edit, dirty, error, locate, project, materials, unmount: mounted.unmount, page: (id: string) => mounted.rerender(view(id)),
     width: () => screen.getByLabelText<HTMLInputElement>('对象宽'), flush: () => ref.current!.flush() }
 }
+
+it('opens the material library without passing the inspector click as canvas coordinates', () => {
+  const h = open()
+  fireEvent.click(screen.getByRole('button', { name: '打开素材库' }))
+  expect(h.materials).toHaveBeenCalledExactlyOnceWith()
+})
 
 it('shares the receipt for blur, page selection, save and close, retaining newer typing', async () => {
   const h = open()

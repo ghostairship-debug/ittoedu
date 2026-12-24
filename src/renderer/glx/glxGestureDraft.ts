@@ -15,6 +15,7 @@ export const actionLabels: Record<GlxAction['kind'], string> = {
   page: '前往页面', camera: '切换镜头', back: '返回来处', show: '显示', hide: '隐藏', toggle: '切换显隐',
   animate: '播放动画', play: '播放媒体', pause: '暂停媒体', togglePlayback: '切换播放与暂停', outlet: '触发出口', event: '发送事件',
   pptStep: 'PPT 放映步骤', state: '切换状态',
+  setVariable:'设置共享变量', addVariable:'增减共享变量', clearVariable:'清除共享变量',
 }
 export const directions = { left: '向左', right: '向右', up: '向上', down: '向下' }
 export const nodeActions = new Set(['show', 'hide', 'toggle', 'play', 'pause', 'togglePlayback'])
@@ -91,7 +92,7 @@ export function gestureReferences(rule: GlxGesture) {
   if (rule.trigger.target) targets.add(rule.trigger.target)
   for (const {when,actions} of rule.branches) {
     for (const condition of when ?? [])
-      if (condition.source !== 'event' && condition.source !== 'cell') targets.add(condition.target)
+      if (!['event','cell','variable'].includes(condition.source)) targets.add(condition.target)
     for (const action of actions) {
       if (action.element) targets.add(action.element)
       if (action.target && nodeActions.has(action.kind)) targets.add(action.target)
@@ -110,8 +111,15 @@ export function gestureWarnings(view: GestureView, rule: GlxGesture, before?: Gl
   if (other) notes.add('同一对象已有相同触发。可以在原互动中增加动作或分支。')
   for (const [i,branch] of rule.branches.entries()) {
     let navigation = false
+    const writes = new Set<string>()
     for (const a of branch.actions) {
       if (a.nextClick) navigation = false
+      if (a.nextClick || !a.parallel) writes.clear()
+      if (!a.disabled && a.target && a.kind.endsWith('Variable')) {
+        if (writes.has(a.target)) notes.add('同时修改变量「' + a.target + '」，请确认是否应按顺序接续。')
+        if (navigation) notes.add('切页后变量可能不会写入。建议先修改变量再前往目标页。')
+        writes.add(a.target)
+      }
       if (a.disabled || !['page','camera','state','back','outlet'].includes(a.kind)) continue
       if (navigation) notes.add('第 ' + (i+1) + ' 个分支同一步有多个去向。切页后后续动作可能无法执行。')
       navigation = true
@@ -134,7 +142,7 @@ function mapTargets(rule: GlxGesture, map: (selector: string) => string) {
   if (rule.trigger.target) rule.trigger.target = map(rule.trigger.target)
   for (const branch of rule.branches) {
     for (const condition of branch.when || []) {
-      if (condition.source !== 'event' && condition.source !== 'cell') condition.target = map(condition.target)
+      if (!['event','cell','variable'].includes(condition.source)) condition.target = map(condition.target)
     }
     for (const action of branch.actions) {
       if (action.kind === 'animate' && action.element) action.element = map(action.element)

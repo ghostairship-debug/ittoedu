@@ -1,6 +1,11 @@
 import { scanHtmlSource } from './htmlSourceScanner'
+import { flattenHtmlSourceNodes, inspectHtmlSource } from './htmlSourceStructure'
 import { liveLiteral } from './liveLiteral'
-import { liveTargetSchema, type LiveTarget } from './liveTarget'
+import { liveClone } from './liveClone'
+import { compiledTextField } from './compiledTextField'
+import { documentTitleField } from './v2/documentWrites'
+import { readerWorkbookField } from './readerWorkbook'
+import { liveReactRecord, liveTargetSchema, type LiveTarget } from './liveTarget'
 
 const styleStart = '<style id="gl-live-style">'
 const localLayer = '@layer gl-live{'
@@ -11,18 +16,27 @@ const textEnd = '</script>'
 // Recycled DOM nodes can change their record key without changing text.
 // Observe just the key attributes in use. Ignore unrelated counters even
 // when the app replaces their Text nodes on every tick.
-const reader = '<script id="gl-live-reader">(()=>{const a=JSON.parse(document.getElementById("gl-live-text").textContent),' +
-  'b=new Set(a.map(r=>r.before)),k=new Set(["id"]);for(const r of a)for(const m of r.selector.matchAll(/\\[(data-[a-z-]+)=/g))k.add(m[1]);' +
-  'function apply(){for(const r of a){const t=r.node;if(t&&(!t.isConnected||!t.parentElement.matches(r.selector))){' +
-  'if(t.isConnected&&t.data===r.after)t.data=r.before;r.node=null}}' +
-  'for(const r of a){const e=document.querySelectorAll(r.selector);if(e.length!==1)continue;' +
+const readerStart = '<script id="gl-live-reader">(()=>{const '
+const reader = (react: boolean) => readerStart + 'd=document.getElementById("gl-live-text"),a=JSON.parse(d.textContent),' +
+  'b=new Set(a.map(r=>r.before)),g=new Set(a.map(r=>r.guard?.text).filter(Boolean)),k=new Set(["id"]);for(const r of a)for(const m of r.selector.matchAll(/\\[(data-[a-z-]+|aria-label)=/g))k.add(m[1]);' +
+  (react ? 'const record=' + liveReactRecord.toString() + ';k.add("class");k.add("aria-selected");' : '') +
+  'function ok(e,g){if(!g)return true;' + (react ? 'if(g.react)return record(e)===g.react;' : '') +
+  'for(let i=0;i<g.up;i++)e=e?.parentElement;' +
+  'for(const i of g.path)e=e?.children[i];return e?.textContent===g.text}' +
+  'function apply(){for(const r of a){const t=r.node;if(t&&(!t.isConnected||!t.parentElement.matches(r.selector)||!ok(t.parentElement,r.guard))){' +
+  'if(t.data===r.after)t.data=r.before;r.node=null}}' +
+  'for(const r of a){const e=document.querySelectorAll(r.selector);if(e.length!==1||!ok(e[0],r.guard))continue;' +
   'const t=Array.from(e[0].childNodes).filter(n=>n.nodeType===3)[r.index];if(t&&t.data===r.before){t.data=r.after;r.node=t}}}' +
-  'apply();new MutationObserver(m=>{if(m.some(x=>x.type==="attributes"||b.has(x.target.nodeValue)||' +
-  'Array.from(x.addedNodes).some(n=>n.firstChild||b.has(n.nodeValue))))apply()})' +
-  '.observe(document.documentElement,{attributeFilter:[...k],childList:true,characterData:true,subtree:true})})()</script>'
+  'apply();const o=new MutationObserver(m=>(d.glRead??(f=>f()))(()=>{if(!d.isConnected)return o.disconnect();' +
+  (react ? 'apply()' : 'if(m.some(x=>x.type==="attributes"||b.has(x.target.nodeValue)||g.has(x.target.nodeValue)||g.has(x.oldValue)||' +
+    'Array.from(x.removedNodes).some(n=>n.firstChild||g.has(n.nodeValue))||' +
+    'Array.from(x.addedNodes).some(n=>n.firstChild||g.has(n.nodeValue)||b.has(n.nodeValue))))apply()') +
+  '}));o.observe(document.documentElement,{attributeFilter:[...k],childList:true,characterData:true,characterDataOldValue:!!g.size,subtree:true});' +
+  'd.glTake=(s,i,v,g)=>{const n=a.findIndex(r=>r.selector===s&&r.index===i&&r.after===v&&JSON.stringify(g)===JSON.stringify(r.guard));' +
+  'if(n<0)return;const r=a.splice(n,1)[0];if(!a.length)o.disconnect();return r.before}})()</script>'
 
-type Override = { selector: string; index: number; before: string; after: string }
-const key = (r: Pick<Override, 'selector' | 'index'>) => r.index + ':' + r.selector
+type Override = { selector: string; index: number; before: string; after: string; guard?: LiveTarget['guard'] }
+const key = (r: Pick<Override, 'selector' | 'index' | 'guard'>) => r.index + ':' + r.selector + (r.guard ? ':' + JSON.stringify(r.guard) : '')
 
 function region(source: string, start: string, end: string) {
   if (!source.includes(start)) return
@@ -57,16 +71,21 @@ export function readHtmlTextOverrides(source: string) {
   try { rows = JSON.parse(range.value) }
   catch { throw new Error('局部文字记录已变化，请核对原文。') }
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row.selector !== 'string' ||
-    typeof row.before !== 'string' || typeof row.after !== 'string' || !Number.isSafeInteger(row.index) || row.index < 0))
+    typeof row.before !== 'string' || typeof row.after !== 'string' || !Number.isSafeInteger(row.index) || row.index < 0 ||
+    !liveTargetSchema.shape.guard.safeParse(row.guard).success))
     throw new Error('局部文字记录已变化，请核对原文。')
   return rows.map(r => ({ ...r, id: key(r) }))
 }
 
 function saveOverrides(source: string, rows: Override[]) {
-  const records = rows.map(({ selector, index, before, after }) => ({ selector, index, before, after }))
-  const block = records.length ? textStart + JSON.stringify(records).replace(/</g, '\\u003c') + textEnd + reader : ''
+  const records = rows.map(({ selector, index, before, after, guard }) => ({ selector, index, before, after, guard }))
+  const block = records.length ? textStart + JSON.stringify(records).replace(/</g, '\\u003c') + textEnd + reader(records.some(r => r.guard && 'react' in r.guard)) : ''
   const old = region(source, textStart, textEnd)
-  if (old && source.startsWith(reader, old.to)) old.to += reader.length
+  if (old && source.startsWith(readerStart, old.to)) {
+    const end = source.indexOf(textEnd, old.to)
+    if (end < 0) throw new Error('局部文字读取代码已变化，请核对原文。')
+    old.to = end + textEnd.length
+  }
   return update(source, old, block)
 }
 
@@ -74,23 +93,58 @@ export function removeHtmlTextOverride(source: string, id: string) {
   return saveOverrides(source, readHtmlTextOverrides(source).filter(r => r.id !== id))
 }
 
+// Several target probes share one immutable draft. Keep just this revision,
+// including the common case of an empty overlay table on multi-MB HTML.
+let projected: { source: string; rows: ReturnType<typeof readHtmlTextOverrides> } | undefined
+
+function fixedPane(source: string, selector: string, mount?: string) {
+  if (!mount) return false
+  const [owner, pane, child] = selector.split(' > ')
+  if (pane !== mount || !child || !/^\.[\w-]+$/.test(owner)) return false
+  const elements = flattenHtmlSourceNodes(inspectHtmlSource(source).roots)
+  const matches = (name: string) => (node: typeof elements[number]) =>
+    node.kind === 'element' && node.attributes.class?.split(/\s+/).includes(name.slice(1))
+  const parents = elements.filter(matches(owner))
+  return parents.length === 1 && parents[0].children.filter(matches(pane)).length === 1 &&
+    elements.filter(matches(pane)).length > 1
+}
+
 export function liveField(source: string, target?: LiveTarget) {
   if (!target?.text || target.index === undefined || !liveTargetSchema.safeParse(target).success) return
-  const { text: value, selector, index } = target
-  const rows = readHtmlTextOverrides(source)
-  const current = rows.find(row => row.selector === selector && row.index === index)
+  const compiled = compiledTextField(source, target)
+  if (compiled) return compiled
+  if (target.workbookCell) {
+    const cell = readerWorkbookField(source, target)
+    if (cell) return cell
+  }
+  const { text: value, selector, index, guard } = target
+  if (projected?.source !== source) projected = { source, rows: readHtmlTextOverrides(source) }
+  const { rows } = projected
+  const current = rows.find(row => row.id === key({ selector, index, guard }))
   if (current && current.after !== value) return
   const before = current?.before ?? value
   // Re-prove the source when editing an existing local difference. A change
   // in the underlying data must not silently apply to a different record.
-  const field = liveLiteral(source, { tag: target.tag, selector, text: before })
-  if (!field) return
-  if (!current && !field.shared) return { ...field, value, override: false, program: { record: '程序原文', key: '文字' } }
-  if (selector.includes(':nth-child(') || !/(?:#|\[data-(?:[\w-]+-)?(?:id|key|uid|uuid|value|code|slug|v|row|item)="[^"]+)/.test(selector)) return
+  const field = liveLiteral(source, { tag: target.tag, selector, text: before, index })
+  if (!field) {
+    const copy = !current && liveClone(source, target)
+    if (copy) return { ...copy, value, override: false, program: { record: '程序原文', key: '文字' } }
+    if (!current && target.isolated) return documentTitleField(source, selector, value)
+    return
+  }
+  const react = guard && 'react' in guard
+  // A JSX child literal in a record-scoped component is one shared source
+  // across those records. A resolved data property still edits its own row.
+  if (!current && !field.shared && !(react && field.jsxLiteral)) return { ...field, value, override: false, program: { record: '程序原文', key: '文字' } }
+  // A row number alone identifies a slot, including across paged lists.
+  if (!guard && (field.positionKey || /\[data-(?:v|row|item)="\d+"\]/.test(selector) &&
+    !/(?:#|\[data-(?:[\w-]+-)?(?:id|key|uid|uuid|code|slug)="[^"]+)/.test(selector))) return
+  if (!react && (selector.includes(':nth-child(') || !field.keyedClass && !/(?:#|\[(?:aria-label|data-(?:[\w-]+-)?(?:id|key|uid|uuid|value|code|slug|v|row|item))="[^"]+)/.test(selector)
+    && !fixedPane(source, selector, field.mount))) return
   return { from: field.from, to: field.to, value, override: true, program: { record: '仅此处', key: '文字' },
     replace(after: string) {
       const others: Override[] = rows.filter(row => row !== current)
-      if (after !== before) others.push({ selector, index, before, after })
+      if (after !== before) others.push({ selector, index, before, after, guard })
       return saveOverrides(source, others)
     } }
 }

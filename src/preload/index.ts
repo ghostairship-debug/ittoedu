@@ -179,6 +179,22 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   throw error
 }
 
+// Tabs share one IPC subscription while retaining independent unsubscriptions.
+function subscribeToChanges<T>(channel: string) {
+  const listeners = new Set<(event: T) => void>()
+  const receive = (_event: Electron.IpcRendererEvent, event: T) => {
+    for (const listener of [...listeners]) listener(event)
+  }
+  return (listener: (event: T) => void) => {
+    const notify = (event: T) => listener(event)
+    if (!listeners.size) ipcRenderer.on(channel, receive)
+    listeners.add(notify)
+    return () => {
+      if (listeners.delete(notify) && !listeners.size) ipcRenderer.removeListener(channel, receive)
+    }
+  }
+}
+
 const desktopAPI = Object.freeze<DesktopAPI>({
   externalMcp: {
     status: () => invoke(IPC_CHANNELS.externalMcp, { type: 'status' }),
@@ -350,11 +366,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     recoverySummaries: () => invoke(IPC_CHANNELS.documents, { type: 'recovery-summaries' }),
     restore: (documentId, mode) => invoke(IPC_CHANNELS.documents, { type: 'restore', documentId, ...(mode ? { mode } : {}) }),
     discardRecovery: documentId => invoke(IPC_CHANNELS.documents, { type: 'discard-recovery', documentId }),
-    subscribe: listener => {
-      const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/workbench/document').DocumentHostEvent) => listener(event)
-      ipcRenderer.on(IPC_CHANNELS.documentEvent, receive)
-      return () => { ipcRenderer.removeListener(IPC_CHANNELS.documentEvent, receive) }
-    },
+    subscribe: subscribeToChanges<import('../shared/workbench/document').DocumentHostEvent>(IPC_CHANNELS.documentEvent),
   },
   lessonMaterials: {
     selectSource: input => invoke(IPC_CHANNELS.lessonMaterial, { operation: 'select', ...input }),
@@ -403,11 +415,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   mediaFiles: input => invoke(IPC_CHANNELS.mediaFiles, input),
   saveFileArtifactAs: input => invoke(IPC_CHANNELS.saveFileArtifactAs, input),
   releaseMediaFileDraft: binding => invoke(IPC_CHANNELS.mediaFileRelease, binding),
-  onWorkspaceFilesChanged: listener => {
-    const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/workbench/workspaceFiles').WorkspaceFilesChange) => listener(event)
-    ipcRenderer.on(IPC_CHANNELS.workspaceFilesChanged, receive)
-    return () => { ipcRenderer.removeListener(IPC_CHANNELS.workspaceFilesChanged, receive) }
-  },
+  onWorkspaceFilesChanged: subscribeToChanges<import('../shared/workbench/workspaceFiles').WorkspaceFilesChange>(IPC_CHANNELS.workspaceFilesChanged),
   lesson: (input) => invoke(IPC_CHANNELS.lesson, input),
   legacyPpt: (input) => invoke(IPC_CHANNELS.legacyPpt, input),
   captureAuthoringObservation: (input) => invoke(IPC_CHANNELS.captureAuthoringObservation, input),

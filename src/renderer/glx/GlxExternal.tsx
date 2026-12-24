@@ -108,7 +108,7 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
     <section className="modal glx-external" role="dialog" aria-modal="true" aria-label="来源与外改" aria-busy={busy}
       ref={panel} tabIndex={-1} onKeyDown={keyboard}>
       <header>
-        <h2 className="modal__title">{review?.pin ? '固定到关联时版本' : review ? session?.material ? '审阅跨稿更新' : '核对外改' : '来源与外改'}</h2>
+        <h2 className="modal__title">{review?.pin ? '固定到所选版本' : review ? session?.material ? '审阅跨稿更新' : '核对外改' : '来源与外改'}</h2>
         <small className="glx-external-grow">{hasDraft ? '草稿仍在编辑器中。这里只核对已应用的内容。' : project.manifest.title}</small>
         {!review && <button disabled={busy} onClick={() => send({ action: 'inspect' })}><RefreshCw size={14} />刷新记录</button>}
         <button autoFocus disabled={busy} onClick={onClose} aria-label="关闭来源与外改"><X size={16} /></button>
@@ -116,7 +116,8 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
       {review ? <GlxExternalReview key={review.reviewId} review={review} busy={busy} error={error} message={message}
         material={session?.material}
         stale={review.revision !== scope.baseRevision} onReference={reference} onBack={back}
-        onRecover={() => send({ action: review.pin ? 'pin' : 'recover', sessionId: review.sessionId })}
+        onRecover={() => send(review.pin ? { action: 'pin', sessionId: review.sessionId, versionId: review.versionId }
+          : { action: 'recover', sessionId: review.sessionId })}
         onApply={decisions => send({ action: 'apply', reviewId: review.reviewId, decisions })} /> : <>
         <div className="glx-external-body" inert={busy}>
           <aside aria-label="来源记录">
@@ -126,7 +127,7 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
           </aside>
           {session ? <ExternalSession key={session.sessionId} session={session} send={send} onReference={reference} />
             : <NewExternal key={String(link)} link={link} send={send} files={files} path={path}
-              streaming={project.manifest.media?.includes(path)} destinations={upstreams ?? []} />}
+              streaming={project.manifest.media?.includes(path)} media={project.manifest.media} destinations={upstreams ?? []} />}
         </div>
         <footer>
           {error ? <DismissibleError className="glx-external-grow" message={error} onDismiss={() => setError('')} />

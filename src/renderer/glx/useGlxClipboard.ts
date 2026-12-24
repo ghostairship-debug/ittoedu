@@ -139,7 +139,7 @@ export function useGlxClipboard(props: Props) {
   const live = useRef(props)
   const pending = useRef(false)
   const at = useRef<{ pageId: string; x: number; y: number } | undefined>(undefined)
-  useLayoutEffect(() => { at.current = undefined }, [pageId, snapshot?.epoch])
+  useLayoutEffect(() => { at.current = undefined }, [active, pageId, stateId, snapshot?.epoch])
   useLayoutEffect(() => {
     const receiveTransfer = () => {
       if (copied?.source.cut && copied.source.documentId === snapshot?.documentId) setNotice({ ticket: copied })

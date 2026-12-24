@@ -1,4 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
+import type { Variable } from '../../shared/workbench/glxVariables'
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { writeGlxGesture, type GlxBranch, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
@@ -13,6 +14,7 @@ import './glxGestureEditor.css'
 
 export interface GlxGestureHandle { flush(): Promise<boolean> }
 export type GlxGestureOptions = {
+  variables?: readonly Variable[]
   fromFlow?: boolean
   cameras?: readonly { id:string; pageId:string; name?:string; title?:string }[]
   states?: readonly { id:string; pageId:string; name:string; sourceIds?: string[] }[]
@@ -37,7 +39,7 @@ function collision(view:GestureView, selector?:string) {
     !!attrs.href && attrs.href !== '#' || view.responses(selector).some(e => e.site.event === 'click' && !e.site.classTarget))
 }
 
-export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFrame, cameras, states, cells, fromFlow,
+export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFrame, cameras, states, cells, variables, fromFlow,
   onSource, onDirtyChange, onCode, onTry, onPick, onRelocate, ref }:Props) {
   const live = useMemo(() => {
     const view = gestureView(source,hit)
@@ -69,7 +71,8 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const found = expanded && term ? view.all.filter(g => {
     const actions = g.branches.flatMap(b => b.actions)
     return [describe(g), g.trigger.name, g.selector, view.available.get(g.selector)?.label,
-      ...actions.flatMap(a => [actionLabels[a.kind], a.target, a.target && view.available.get(a.target)?.label,
+      ...g.branches.flatMap(b => b.when?.flatMap(c => [c.target, c.value]) ?? []),
+      ...actions.flatMap(a => [actionLabels[a.kind], a.target, a.value, a.target && view.available.get(a.target)?.label,
         a.kind === 'state' && states?.find(s => s.id === a.target)?.name,
         a.kind === 'page' && pages.find(p => p.id === a.target)?.title])]
       .join(' ').toLocaleLowerCase().includes(term)
@@ -202,7 +205,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     const base:GlxGesture=current || {selector:view.key,trigger:{kind:canAddClick?'click':'enter'},branches:[{actions:[]}]}
     setBatch({base,prior:draft,before:draft ? draft.before : current})
   }
-  const environment = { view, pages, pageId, cameras, states, cells, picking:picking?.id,
+  const environment = { view, pages, pageId, cameras, states, cells, variables, picking:picking?.id,
     selector:rule?.selector,canStep:rule?.trigger.kind==='click' && rule.selector!=='body',
     pick:onPick ? (id:string, change:(key:string)=>void, role?:PickRole) => pick(id,change,false,role) : undefined,
     pickPpt:onPick ? (id:string, change:(item:PptStep)=>void) => pick(id,()=>{},false,'appearance',{
@@ -236,7 +239,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     {expanded && <GestureContext.Provider value={environment}>
       <fieldset disabled={locked}>
         {!draft && !!view.all.length && <>
-          <input type="search" aria-label="搜索原件互动" placeholder="搜索对象、动作和去向" value={query}
+          <input type="search" aria-label="搜索原件互动" placeholder="搜索对象、变量、动作和去向" value={query}
             onChange={e => search(e.currentTarget.value)}/>
           {(term || !!found.length) && <details key={term ? 'search' : 'refs'} open={!!term}>
             <summary>{term ? '匹配互动' : '引用选中对象的互动'} · {found.length}</summary>

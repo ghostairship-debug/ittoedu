@@ -62,6 +62,54 @@ export const instanceTextSetup = `function instanceTextScope(node, hosts, writes
 
 const encode = (value: string | number) => JSON.stringify(value).replace(/</g, '\\u003c')
 
+// A fixed caption in a loop can be shared even when filtering leaves just
+// one visible row. Use the existing receiver, never run its query again.
+export function literalOwner(ast: Syntax, literal: AnyNode) {
+  let receiver: string | undefined
+  for (let n = ast.parent(literal); n; n = ast.parent(n)) {
+    const member = n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' ? n.left :
+      n.type === 'CallExpression' && n.callee.type === 'MemberExpression' &&
+      ['append', 'prepend'].includes(property(n.callee.property, n.callee.computed) ?? '') ? n.callee : undefined
+    if (member?.object.type === 'Identifier') {
+      const name = member.object.name, binding = ast.bindingAt(literal, name)
+      const decl = binding && ast.parent(binding)
+      const statement = decl && ast.parent(decl)
+      if (decl?.type === 'VariableDeclarator' && decl.id === binding && decl.end < literal.start &&
+        statement?.type === 'VariableDeclaration' && statement.kind === 'const') receiver = name
+    }
+    if (n.type === 'ForOfStatement' && n.left.type === 'VariableDeclaration' && n.left.kind === 'const') {
+      const id = n.left.declarations[0].id
+      if (id.type === 'Identifier' && ast.bindingAt(literal, id.name) === id && n.right.type === 'ArrayExpression') {
+        const keys = n.right.elements.map(string)
+        if (keys.every(Boolean) && new Set(keys).size === keys.length) return { name: id.name, keys }
+      }
+      break
+    }
+    if (n.type === 'ForStatement' || n.type === 'ForInStatement') break
+    if (n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration' || n.type === 'ArrowFunctionExpression') {
+      const call = ast.parent(n)
+      if (call?.type !== 'CallExpression' || call.arguments[0] !== n || call.callee.type !== 'MemberExpression' ||
+        !['forEach', 'map', 'flatMap'].includes(property(call.callee.property, call.callee.computed) ?? '')) return
+      break
+    }
+    if (n.type === 'Program' || n.type === 'WithStatement') return
+  }
+  if (receiver) return { name: receiver }
+}
+
+export function instanceCaption(html: string, ast: Syntax, literal: AnyNode, at: { from: number; to: number },
+  owner: NonNullable<ReturnType<typeof literalOwner>>, instance: { attribute: string; value: string }) {
+  const { name, keys } = owner, { attribute, value } = instance
+  if (keys ? attribute !== 'item' || !keys.includes(value) : !/^(?:id|data-id|data-key|aria-label)$/.test(attribute)) return
+  const compare = (keys ? name : name + '.getAttribute(' + encode(attribute) + ')') + ' === ' + encode(value)
+  const parent = ast.parent(literal)
+  const guarded = parent?.type === 'ConditionalExpression' && parent.consequent === literal && ast.source(parent.test) === compare
+  return (replacement: string) => {
+    const next = guarded ? encode(replacement) : '(' + compare + ' ? ' + encode(replacement) + ' : ' + ast.source(literal) + ')'
+    return html.slice(0, at.from) + next + html.slice(at.to)
+  }
+}
+
 function objectFields(node: AnyNode | null) {
   if (node?.type !== 'ObjectExpression') return
   const fields = new Map<string, AnyNode>()

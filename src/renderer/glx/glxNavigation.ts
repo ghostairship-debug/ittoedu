@@ -1,5 +1,6 @@
 import { blockOnPage, blockVisibleForReader, entryPage, initialCamera, type ProjectData } from '../../core/v2/guolingProject'
 import { glxJourney } from '../../shared/workbench/glxJourney'
+import { glxVariables } from '../../shared/workbench/glxVariables'
 
 type NavigationCommand = {
   pageId?: string; step?: number; when?: unknown; stateId?: string; cameraId?: string; restart?: boolean; outlet?: string; back?: boolean
@@ -47,20 +48,38 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
 }
 
 /** One journey per trial, independent of page order and manual editor navigation. */
-export function createGlxHistory() {
-  const history = glxJourney()
+export function createGlxHistory(defaults?: ProjectData['deck']['variables']) {
+  const variables = glxVariables(defaults)
+  const history = glxJourney(variables)
+  function variable(event: MessageEvent) {
+    const port = event.ports[0]
+    if (!port) return
+    const { method, args } = event.data
+    const api = variables.api
+    if (typeof method === 'string' && Object.hasOwn(api,method) && Array.isArray(args))
+      port.postMessage(Reflect.apply(api[method as keyof typeof api], null, args))
+    else port.postMessage(false)
+    port.close()
+  }
   function resolve(project: ProjectData, pageId: string, stateId: string | null | undefined, cameraId: string | undefined,
     command: NavigationCommand, blockId?: string, report?: (message: string) => void): Destination | undefined {
     const { canvas, deck } = project
     const state = canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
     const current = { pageId, cameraId: cameraId ?? initialCamera(project, pageId, state ?? null)?.id ?? '', stateId: state?.id }
     if (state) history.visited.add(state.id)
+    function blocked(id:string) {
+      return id === pageId ? undefined : history.blocked(deck.pages.find(p => p.id === id)?.requires,pageId)
+    }
     let returning = false
     const target = resolveGlxNavigation(project, pageId, stateId, command, blockId, () => {
       returning = true
-      const prior = history.back(current, visit => deck.pages.some(p => p.id === visit.pageId))
+      let reason:string | undefined
+      const prior = history.back(current, visit => deck.pages.some(p => p.id === visit.pageId), visit => {
+        reason = blocked(visit.pageId)
+        return !reason
+      })
       if (!prior) {
-        report?.('没有可返回的来处。请从作品的实际入口试走一次。')
+        report?.(reason ?? '没有可返回的来处。请从作品的实际入口试走一次。')
         return
       }
       const scene = canvas.states.find(s => s.pageId === prior.pageId && s.id === prior.stateId)
@@ -72,7 +91,7 @@ export function createGlxHistory() {
     if (!target || returning) return target
     if (target.restart) history.clear()
     else {
-      const message = target.pageId !== pageId && history.blocked(deck.pages.find(p => p.id === target.pageId)?.requires)
+      const message = blocked(target.pageId)
       if (message) { report?.(message); return }
       const nextState = target.stateId ? canvas.states.find(s => s.id === target.stateId) : undefined
       const nextCamera = target.cameraId ?? (target.reset ? initialCamera(project, target.pageId, nextState)?.id ?? '' : current.cameraId)
@@ -80,5 +99,5 @@ export function createGlxHistory() {
     }
     return target
   }
-  return { resolve, clear: history.clear }
+  return { resolve, clear: history.clear, variable }
 }

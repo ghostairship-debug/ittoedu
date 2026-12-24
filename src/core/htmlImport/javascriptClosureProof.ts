@@ -15,6 +15,7 @@ export interface JavaScriptClosureProof {
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
+  forwardsFetch(node: JsNode): boolean
   memberName(node: JsNode): string | undefined
   capabilityErrors: JsNode[]
   /** fetch/Worker/... 等"做网络副作用而不是闭包破坏"的调用点;以 warning 报告而非否决导入。 */
@@ -693,7 +694,39 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (['ArrayExpression', 'ObjectExpression'].includes(binding.initial.type)) return binding
     return localContainer(binding.initial, new Set(seen).add(binding))
   }
-  const dataReceiver = (node: JsNode): boolean => !!localContainer(node)
+  // A tokenizer, for example, can keep its current record in a class field.
+  // Only treat .data as a record write if all assignments in that class use
+  // plain records/null. A DOM <object> stored in the field is still a URL sink.
+  const recordFields = new Map<JsNode, Map<string, boolean>>()
+  const classOf = (node: JsNode): JsNode | undefined => {
+    for (let parent = parents.get(node); parent; parent = parents.get(parent)) {
+      if (parent.type === 'ClassBody') return parent
+      if (['FunctionExpression', 'FunctionDeclaration'].includes(parent.type) && parents.get(parent)?.type !== 'MethodDefinition') break
+    }
+    return undefined
+  }
+  const fieldName = (node: JsNode) => node.type === 'MemberExpression' && (node.object as JsNode).type === 'ThisExpression'
+    ? memberName(node) : undefined
+  const dataReceiver = (node: JsNode): boolean => {
+    if (localContainer(node)) return true
+    const field = fieldName(node), parent = parents.get(node)
+    if (!field || !parent || parent.object !== node || memberName(parent) !== 'data') return false
+    const owner = classOf(node)
+    return !!owner && recordFields.get(owner)?.get(field) === true
+  }
+  // Browser facades expose fetch as a pass-through with a scoped AbortSignal.
+  // No request exists at the definition. Analyze each facade.fetch use as usual.
+  const forwardsFetch = (callee: JsNode): boolean => {
+    const call = parents.get(callee), fn = call && parents.get(call), prop = fn && parents.get(fn)
+    if (callee.type !== 'MemberExpression' || call?.type !== 'CallExpression' || fn?.type !== 'ArrowFunctionExpression'
+      || fn.body !== call || prop?.type !== 'Property' || prop.computed || keyOf(prop.key as JsNode) !== 'fetch') return false
+    const [url, options] = call.arguments as JsNode[], [first, second] = fn.params as JsNode[]
+    if (first?.type !== 'Identifier' || url?.type !== 'Identifier' || url.name !== first.name
+      || second?.type !== 'Identifier' || options?.type !== 'ObjectExpression') return false
+    const fields = options.properties as JsNode[]
+    return fields.some(item => item.type === 'SpreadElement' && (item.argument as JsNode).name === second.name)
+      && fields.some(item => item.type === 'Property' && !item.computed && keyOf(item.key as JsNode) === 'signal')
+  }
   // The local data binding index above does not include module specifiers.
   const conversions = new Set(['String', 'Number', 'Boolean', 'BigInt'])
   for (const statement of root.body as JsNode[]) if (statement.type === 'ImportDeclaration') {
@@ -728,6 +761,18 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (inLibrary(node) || inInert(node)) continue
     const parent = parents.get(node)
     if (!parent) continue
+    if (node.type === 'AssignmentExpression' || node.type === 'PropertyDefinition') {
+      const field = node.type === 'PropertyDefinition' ? keyOf(node.key as JsNode) : fieldName(node.left as JsNode)
+      const owner = field && classOf(node)
+      if (field && owner) {
+        const fields = recordFields.get(owner) ?? new Map<string, boolean>()
+        const value = (node.type === 'PropertyDefinition' ? node.value : node.right) as JsNode | undefined
+        if (node.operator && node.operator !== '=' || value && value.type !== 'ObjectExpression' && !(value.type === 'Literal' && value.value === null))
+          fields.set(field, false)
+        else if (value?.type === 'ObjectExpression' && !fields.has(field)) fields.set(field, true)
+        recordFields.set(owner, fields)
+      }
+    }
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && isReference(node) && !bindingOf(node) ? String(node.name) : undefined
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
@@ -757,6 +802,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     networkCalls,
     styleReceiver,
     dataReceiver,
+    forwardsFetch,
     memberName,
     cssInput: node => cssProof(evaluate(node)),
     urlInput: node => resourceProof(evaluate(node)),

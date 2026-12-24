@@ -1,5 +1,6 @@
-import { blocksForPage, blockVisibleForReader, entryPage, visualFrame, type ProjectData } from '../v2/guolingProject'
+import { blocksForPage, blockVisibleForReader, entryPage, pageRequirements, visualFrame, type ProjectData } from '../v2/guolingProject'
 import { glxJourney } from '../../shared/workbench/glxJourney'
+import { glxVariables } from '../../shared/workbench/glxVariables'
 import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
 import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { usesToc } from '../v2/chapterOperations'
@@ -7,6 +8,7 @@ import { escapeHtml, srcdocFragmentClick } from './html'
 import { gestureEvidence, readerPlacements } from './placement'
 import { progressControl, readerProgress } from './progress'
 import { previewRemote, readerPresentation } from './presentation'
+import { readerPageDemo } from './pageDemo'
 import { mountTeacher, teacherLabels } from '../../shared/workbench/glxTeacher'
 import { mixControl } from './media'
 import { lensSource, visibleAtZoom, watchLens, webLens } from '../../shared/workbench/glxLens'
@@ -319,6 +321,15 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     const reader = window.reader = {go, previous: () => send({step:-1}), next: () => send({step:1}),
       restart: () => send({restart:true}), back: (event, site) => { claim(); send({back:true},event,site) },
       outlet: (id, event, site) => { claim(); send({outlet:id},event,site) }}
+    for (const method of ['testVariable','setVariable','readVariable','addVariable','clearVariable']) {
+      reader[method] = (...args) => new Promise(resolve => {
+        const {port1,port2} = new MessageChannel()
+        const stop = value => { clearTimeout(timeout); port1.close(); resolve(value) }
+        const timeout = setTimeout(() => stop(false),5000)
+        port1.onmessage = event => stop(event.data)
+        parent.postMessage({type:'glx.variable',method,args},'*',[port2])
+      })
+    }
     ${canvas.blocks.some(b => /\.pptx$/i.test(b.path)) ? previewPpt : ''}
     ${next ? `reader.jump = () => go(${JSON.stringify(next)})` : ''}
     ${canvas.cameras.length ? `const cameras = ${targets(canvas.cameras)}
@@ -328,6 +339,12 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
     ${code}
     ${selectors ? "document.addEventListener('click', action)" : ''}
   })();`
+}
+
+export function variableRuntime(deck: Deck, documents: string[]) {
+  if (!deck.variables?.length && !deck.pages.some(p => p.requires && pageRequirements(p.requires).some(group => group.variables?.length)) &&
+    !documents.some(source => /(?:test|set|read|add|clear)Variable\b/.test(source))) return ''
+  return `(${glxVariables.toString()})(${JSON.stringify(deck.variables ?? [])})`
 }
 
 /** Emit only the selected controls and their handlers. go() is shared by
@@ -351,6 +368,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const cameraMenu = cameras && showControls, stateMenu = states && showControls
   const { code, selectors, scoped } = authoredActions(project)
   const present = presentation && loading !== 'print' ? readerPresentation(project) : undefined
+  const demo = loading !== 'print' ? readerPageDemo(project) : undefined
   const teacher = loading === 'print' ? undefined : deck.teacher
   const mix = loading === 'print' ? '' : mixControl(project)
   const webCamera = loading !== 'print' && canvas.cameras.some(c => c.follow)
@@ -365,10 +383,12 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
     stateMenu && choices('state', '状态', canvas.states),
     progress && progressControl,
     present?.controls,
+    demo?.control,
     linear && fixed && '<button id="jump"></button>',
     linear && relative && '<button id="back">上一页</button><button id="next">下一页</button>',
   ].filter(Boolean).join('')
   const gated = loading !== 'print' && pages.some(p => p.requires)
+  const variables = variableRuntime(deck, documents)
   const controls = (buttons ? '<nav>' + buttons + '</nav>' : '') +
     (gated ? '<button id="blocked" hidden aria-live="polite" title="点击关闭" style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90vw;padding:.75em 1.2em;color:white;background:#20354a;border:0;border-radius:10px;font:16px system-ui;cursor:pointer"></button>' : '')
   const styles = (buttons ? 'nav{position:fixed;bottom:8px;right:8px;left:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;pointer-events:none}' +
@@ -387,12 +407,13 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       const byId = id => document.getElementById(id)
       const pageFor = id => pages.find(page => page.dataset.page === id)
       let active, index, visit
-      const journey = (${glxJourney.toString()})()
+      ${variables ? 'const variables = ' + variables : ''}
+      const journey = (${glxJourney.toString()})(${variables ? 'variables' : ''})
       ${gated ? `const requirements = new Map(${JSON.stringify(pages.filter(p => p.requires).map(p => [p.id,p.requires]))})
       const message = byId('blocked')
       message.onclick = () => message.hidden = true
       function canVisit(id) {
-        const reason = active && id !== active.dataset.page && journey.blocked(requirements.get(id))
+        const reason = active && id !== active.dataset.page && journey.blocked(requirements.get(id),active.dataset.page)
         message.hidden = !reason
         if (reason) message.textContent = reason + '  ×'
         return !reason
@@ -426,14 +447,18 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       function notifyFrame(frame) {
         const visible = !frame.closest('[hidden],[data-band-hidden]')
         const view = frame.contentDocument?.defaultView
+        function notify(event) {
+          ${progress && variables ? 'if (visit?.restoring) event.glxRestore = true' : ''}
+          view?.dispatchEvent(event)
+        }
         if (loaded.get(frame) !== visible) {
           loaded.set(frame, visible)
-          view?.dispatchEvent(new Event(visible ? 'glx.pageshow' : 'glx.pagehide'))
+          notify(new Event(visible ? 'glx.pageshow' : 'glx.pagehide'))
         }
         ${states ? `const id = visible && frame.closest('[data-page]').dataset.state
         if (enteredState.get(frame) !== id) {
           enteredState.set(frame,id)
-          if (id) view?.dispatchEvent(new CustomEvent('glx.statechange',{ detail:{id,sourceIds:states.find(s=>s.id===id)?.sourceIds} }))
+          if (id) notify(new CustomEvent('glx.statechange',{ detail:{id,sourceIds:states.find(s=>s.id===id)?.sourceIds} }))
         }` : ''}
       }
       function visibility(page) {
@@ -470,14 +495,14 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         }
         if (changed) visibility(active)` : ''}
       }
-      function go(id, camera, returning = false) {
+      function go(id, camera, returning = false${progress && variables ? ', restoring = false' : ''}) {
         ${loading === 'print' ? 'return false' : ''}
         const page = pageFor(id)
         if (!page) throw new Error('未知页面 ' + id)
         ${gated ? 'if (!returning && !canVisit(id)) return false' : ''}
         ${present?.routes ? 'endPresentation()' : ''}
         visit?.finish(false)
-        const next = visit = {}
+        const next = visit = {${progress && variables ? 'restoring' : ''}}
         next.ready = new Promise(resolve => { next.finish = resolve })
         const pageChanged = active !== page
         ${cameras ? `if (!returning && camera === undefined)
@@ -494,6 +519,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         active = page
         ${gated ? 'if (page.dataset.state) journey.visited.add(page.dataset.state)' : ''}
         index = pages.indexOf(page)
+        ${demo ? 'pageDemo(index, pageChanged)' : ''}
         page.hidden = false
         ${teacher ? `teacher.show(id${present?.routes ? `,order && {
           previous: byId('present-prev').disabled, next: byId('present-next').disabled,
@@ -516,13 +542,15 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         mountPage(page).then(ok => {
           if (visit !== next) return
           visibility(page)
+          ${progress && variables ? 'next.restoring = false' : ''}
           next.finish(ok && visit === next)
         })
         return next.ready
       }
       const reader = window.reader = {go:id => go(id), ready: () => visit.ready, restart: () => location.reload(), outlet() {}}
+      ${variables ? 'Object.assign(reader,variables.api)' : ''}
       reader.back = () => {
-        const visit = journey.back(current(), () => true)
+        const visit = journey.back(current(), () => true${gated ? ',item => canVisit(item.pageId)' : ''})
         if (!visit) return false
         ${states ? 'if (visit.stateId) show(states.find(s => s.id === visit.stateId))' : ''}
         go(visit.pageId, ${cameras ? 'cameras.find(c => c.id === visit.cameraId && !c.block?.hidden)' : 'undefined'}, true)
@@ -629,6 +657,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       }
       ${loading === 'print' ? `reader.prepareSheet = id => mountPage(pageFor(id))` : `
       ${present?.runtime ?? ''}
+      ${demo?.script ?? ''}
       ${teacher ? `const teacher = (${mountTeacher.toString()})(document.body,${JSON.stringify(teacher)},
         ${JSON.stringify(pages.map(({id,title})=>({id,title})))},${JSON.stringify(teacherLabels)},(key,target) => {
           ${present?.routes ? `if (order) {
@@ -640,7 +669,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           if (key === 'next') return reader.next?.()
           go(target ?? pages[${entry}].dataset.page)
         })` : ''}
-      ${progress ? readerProgress(project, states, cameras) : ''}
+      ${progress ? readerProgress(project, states, cameras, !!variables) : ''}
       go(pages[${entry}].dataset.page)
       ${loading === 'all' ? 'for (const page of pages) if (page !== active) mountPage(page)' : ''}
       addEventListener('resize', fit)

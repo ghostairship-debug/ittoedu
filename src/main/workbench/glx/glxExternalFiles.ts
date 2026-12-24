@@ -5,7 +5,7 @@ import { basename, extname, join } from 'node:path'
 import { Zip, ZipDeflate, ZipPassThrough, unzipSync } from 'fflate'
 import { assertSourcePath, sourceIndex } from '../../../core/v2/projectPaths'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
-import { originalDependencies } from '../../../core/v2/glxTransfer'
+import { checkoutDependencies } from './glxExternalDependencies'
 import { projectDocumentSchemas } from '../../../core/v2/guolingProject'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
@@ -13,7 +13,7 @@ import type { GlxExternalCommand, GlxExternalResult } from '../../../shared/work
 import type { DocumentHostService } from '../DocumentHostService'
 import { compareExternal, decodeExternalFile } from './GlxExternal'
 import { externalSessions, installExternalSession, type ExternalState } from './glxExternalSession'
-import { persistExternal } from './glxExternalHistory'
+import { persistExternal, retainedMedia } from './glxExternalHistory'
 import { originals, originalBytes, type Originals } from './glxExternalMerge'
 
 async function* projectArchive(owner: DocumentSession, files: Originals, media: Record<string, MediaBlobRef>) {
@@ -35,7 +35,8 @@ async function* projectArchive(owner: DocumentSession, files: Originals, media: 
     const { streamGlxMedia } = await import('../media/glxMedia.js')
     const item = new ZipPassThrough(path)
     zip.add(item)
-    for await (const chunk of streamGlxMedia(owner, ref)) {
+    const chunksOfMedia = owner.glx?.mediaSource(ref) ? streamGlxMedia(owner, ref) : retainedMedia(owner, ref)
+    for await (const chunk of chunksOfMedia) {
       item.push(chunk, false)
       yield* chunks.splice(0)
     }
@@ -119,7 +120,8 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
     const model = command.action === 'checkout' ? readVersion(owner, snapshot, version) : undefined
     const project = model && (model === snapshot.model ? live : modelToProjectData(model))
     if (bundleEntry && project && !Object.hasOwn(project.files, bundleEntry)) throw new Error('所选版本不含这份原件。')
-    const scope = project && bundleEntry ? originalDependencies(project, new Set([bundleEntry])).files : undefined
+    const scope = project && bundleEntry && command.action === 'checkout'
+      ? checkoutDependencies(project, bundleEntry, command.additionalFiles) : undefined
     const files = !project ? state?.initial : scope ? Object.fromEntries(Object.entries(project.files).filter(([path]) => scope.has(path)))
       : originals(project, sourcePath)
     if (!files || sourcePath && !Object.hasOwn(files, sourcePath)) throw new Error('没有这份原件的可用基稿。')
@@ -176,7 +178,7 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
       filename = choice.filePaths[0]
     }
     if (!filename) throw new Error('请选择回件。')
-    const result = await readExternalFiles(filename, sourcePath, directory, snapshot.model.resources.glx?.media)
+    const result = await readExternalFiles(filename, sourcePath, directory, { ...state?.media, ...snapshot.model.resources.glx?.media })
     incoming = result.incoming
     warnings = result.warnings
   }

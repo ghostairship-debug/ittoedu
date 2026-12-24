@@ -18,9 +18,10 @@ import { renderDocumentMath } from '../../shared/document/render'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { ProjectData } from '../v2/guolingProject'
-import { assertSourcePath, sourceIndex } from '../v2/projectPaths'
+import { assertSourcePath, sourceIndex, SourcePathError } from '../v2/projectPaths'
 import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
+import { publicReadings } from './workbook'
 
 export const safeTransformOptions = Object.freeze({
   target: browserCompatibilityTarget,
@@ -131,7 +132,7 @@ export class ReaderSources {
     catch { this.externalHosts.add('未知地址') }
   }
   constructor(private project: ProjectData, private mediaUrl?: (path: string) => string,
-    readonly markTextOrigins?: (source: string) => string) {
+    readonly markTextOrigins?: (source: string) => string, private readonly preview = false) {
     this.resolve = sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? []])
   }
 
@@ -144,6 +145,10 @@ export class ReaderSources {
       if (file) return this.resolve(file)
     }
     return this.resolve(name)
+  }
+
+  providesWorkbook(owner: string) {
+    return publicReadings(this.project, owner).length > 0
   }
 
   pageLink(owner: string, ref: string, current?: string) {
@@ -184,7 +189,14 @@ export class ReaderSources {
 
   assetUrl(owner: string, ref: string) {
     const fragment = ref.indexOf('#')
-    return this.asset(this.path(owner, ref)) + (fragment < 0 ? '' : ref.slice(fragment))
+    try {
+      return this.asset(this.path(owner, ref)) + (fragment < 0 ? '' : ref.slice(fragment))
+    } catch (error) {
+      // Keep the rest of a partially copied page editable. Preserve the broken
+      // media element (alt text, error handlers), not a synthetic replacement.
+      if (this.preview && error instanceof SourcePathError && error.reason === 'missing-source') return 'data:,'
+      throw error
+    }
   }
 
   // The bundled script runs from a data URL. Resolve static asset URLs against
@@ -377,7 +389,10 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const script = name === 'script'
     const js = script && (!type || type === 'module' || /^(?:text|application)\/(?:java|ecma)script$/.test(type))
     const css = name === 'style' && (!type || type === 'text/css')
-    const metadata = attributes.some(a => editorAttribute.test(a.name))
+    // A standalone HTML can carry the only executable copy of its table.
+    // Drop it only when a linked workbook supplies this page's reader.
+    const metadata = attributes.some(a => editorAttribute.test(a.name) &&
+      !(js && a.name === 'data-guoling-workbook-snapshot' && !sources?.providesWorkbook(owner)))
     const legacyConsumer = script && (legacyConsumerId.test(attr('id')) || tokens[i + 1]?.kind === 'raw-text' && legacyRuleScript.test(slice(i + 1)))
     if (name === 'meta' && (metadata || editor.test(slice(i)))) continue
     if (script && (metadata || legacyConsumer || type === 'application/json' && tokens[i + 1]?.kind === 'raw-text' && editor.test(slice(i + 1)))) {

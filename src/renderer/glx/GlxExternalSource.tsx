@@ -20,14 +20,15 @@ function Returns({ session, sourcePath, send }: { session?: Session; sourcePath?
 }
 
 interface CreateProps {
-  files: string[]; path: string; destinations: Upstream[]; link: boolean; send: Send; streaming?: boolean
+  files: string[]; path: string; destinations: Upstream[]; link: boolean; send: Send; streaming?: boolean; media?: string[]
 }
 
-export function NewExternal({ files, path, destinations, link, send, streaming }: CreateProps) {
+export function NewExternal({ files, path, destinations, link, send, streaming, media }: CreateProps) {
   const [file, setFile] = useState(path)
   const [upstreamId, setUpstream] = useState('')
   const [version, setVersion] = useState<Session['version']>(link ? 'saved' : 'current')
   const [scope, setScope] = useState<'file' | 'related' | 'project'>(streaming ? 'project' : 'file')
+  const [additionalFiles, include] = useState<string[]>([])
   const sourcePath = !link && scope === 'project' ? undefined : file
   const candidates = destinations.filter(d => extension(d.sourcePath) === extension(file))
   const upstream = candidates.find(d => identity(d) === upstreamId)
@@ -40,7 +41,7 @@ export function NewExternal({ files, path, destinations, link, send, streaming }
       <button aria-pressed={scope === 'project'} onClick={() => setScope('project')}>完整工程 ZIP</button>
     </div>}
     {sourcePath && <label>工程内原件
-      <select value={file} onChange={e => { setFile(e.target.value); setUpstream('') }}>
+      <select value={file} onChange={e => { setFile(e.target.value); setUpstream(''); include([]) }}>
         {!valid && <option value={file} disabled>{file} · {streaming && file === path ? '流式媒体' : '已移除'}</option>}
         {files.map(name => <option key={name}>{name}</option>)}
       </select>
@@ -68,10 +69,20 @@ export function NewExternal({ files, path, destinations, link, send, streaming }
         }) })}><Link2 size={15} />{upstream ? '关联所选原件' : '选择文件并关联'}</button></div>
     </> : <>
       <p>{scope === 'project' ? '按工程原有目录取出源文件和已采用的资源。构建工具、外部服务等仍需原环境。'
-        : scope === 'related' ? '按原目录取出所选文件和可解析的工程内依赖，包括用到的完整上游工作簿。动态加载的文件可能需要另行取出。'
+        : scope === 'related' ? '按原目录取出工程内依赖，包括用到的完整工作簿。动态路径会带上同目录中与表达式匹配的文件。'
         : '只取出这一份。需要一并交出脚本、资源或关联工作簿时，请选原件与依赖 ZIP。'}取出的副本不会自动更新工程。</p>
+      {scope === 'related' && <details>
+        <summary>补充运行时才知道路径的文件{additionalFiles.length ? '（已选 ' + additionalFiles.length + ' 份）' : ''}</summary>
+        <label>一并取出
+          <select multiple value={additionalFiles} onChange={event => include(Array.from(event.target.selectedOptions, o => o.value))}>
+            {[...files, ...media ?? []].filter(name => name !== file).map(name => <option key={name}>{name}</option>)}
+          </select>
+        </label>
+      </details>}
       <div><button className="primary-button" disabled={!valid}
-        onClick={() => send({ action: 'checkout', version, sourcePath, ...(scope === 'related' && { dependencies: true }) })}>
+        onClick={() => send({ action: 'checkout', version, sourcePath, ...(scope === 'related' && {
+          dependencies: true, ...(additionalFiles.length > 0 && { additionalFiles }),
+        }) })}>
         <Download size={15} />{scope === 'project' ? '取出完整工程' : scope === 'related' ? '取出原件与依赖' : '取出副本'}</button></div>
       <div className="glx-external-box">
         <strong>已有外改文件</strong>
@@ -87,6 +98,7 @@ export function ExternalSession({ session, send, onReference }: {
 }) {
   const { sessionId, sourcePath, linked, paused, pending, revision, version, origin, material } = session
   const [removing, remove] = useState(false)
+  const [versionId, selectVersion] = useState('')
   const sourceVersion = versionLabel[version] + (revision === undefined ? '' : ' · 修订 ' + revision)
   const addReference = useGlxAiFocus(sourcePath ? {
     kind: 'external', path: sourcePath, label: material ? '跨稿副本' : linked ? '关联来源' : '取出副本',
@@ -107,13 +119,22 @@ export function ExternalSession({ session, send, onReference }: {
           : '继续核对 ' + pending + ' 处未合回手改'}</button></div>}
     </div>
     {material ? <>
-      <p>来源工程仍打开时，可以对照其已应用的当前稿，审阅原件和可解析的依赖。采用更新后保留本工程里的摆放和互动去向。</p>
+      <p>可审阅所选来源文件或已打开工程中的原件和依赖。来源工程打开时，以已应用的当前稿为准。采用更新后保留本工程里的摆放和互动去向。</p>
       {!pending && <div><button className="primary-button" onClick={() => send({ action: 'refresh', sessionId })}>
         <RefreshCw size={15} />审阅更新</button></div>}
     </> : linked ? <>
+      {!pending && !!session.versions?.length && <label>固定到哪一版
+        <select value={versionId} onChange={event => selectVersion(event.target.value)}>
+          <option value="">关联时版本</option>
+          {session.versions.map(({ id, at }, index, all) => <option key={id} value={id}>
+            {new Date(at).toLocaleString('zh-CN')} · 第 {all.length - index} 次更新
+          </option>)}
+        </select>
+      </label>}
       <div className="glx-external-row">
         {!pending && <button onClick={() => send({ action: 'refresh', sessionId })}><RefreshCw size={15} />手动核对</button>}
-        {!pending && session.hasBaseline && <button onClick={() => send({ action: 'pin', sessionId })}>固定到关联时版本</button>}
+        {!pending && session.hasBaseline && <button onClick={() => send({ action: 'pin', sessionId, versionId: versionId || undefined })}>
+          {versionId ? '固定到所选版本' : '固定到关联时版本'}</button>}
         <button onClick={() => send({ action: paused ? 'resume' : 'pause', sessionId })}>
           {paused ? <><Play size={15} />恢复跟随</> : <><Pause size={15} />暂停跟随</>}</button>
         <button onClick={() => send({ action: 'retarget', sessionId })}><FolderOpen size={15} />重选来源文件</button>
@@ -133,7 +154,8 @@ export function ExternalSession({ session, send, onReference }: {
         <Link2Off size={15} />{material ? '移除记录' : linked ? '断开并保留当前稿' : '移除取出记录'}</button>
     </div>
     {removing && <div className="glx-external-box">
-      <strong>移除后无法再从这里找回记录{pending ? '和 ' + pending + ' 处待处理差异' : ''}。工程当前稿保留。</strong>
+      <strong>移除后无法再从这里找回记录{session.versions?.length ? '、' + session.versions.length + ' 份关联历史' : ''}
+        {pending ? '和 ' + pending + ' 处待处理差异' : ''}。工程当前稿保留。</strong>
       <div className="glx-external-row">
         <button onClick={() => remove(false)}>保留记录</button>
         <button className="glx-external-warning" onClick={() => send({ action: 'unlink', sessionId })}>确认移除</button>

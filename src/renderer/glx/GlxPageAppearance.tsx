@@ -1,5 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { useState } from 'react'
+import { GlxPageVariables } from './GlxVariableList'
+import { PageRequirements } from './GlxPageRequirements'
 import { ImagePlus } from 'lucide-react'
 import { backgroundLayers, pageChapters, type BackgroundScope, type ProjectData } from '../../core/v2/guolingProject'
 import { assignedBackground, backgroundKey, editBackground } from '../../core/v2/glxBackground'
@@ -158,45 +160,10 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
       : !sources.length && <p>可选用工程中的图片文件。</p>}
     <DismissibleError message={importError} onDismiss={() => setImportError('')} />
     <PageTransition key={JSON.stringify([page.transition, reset])} page={page} forms={forms} />
-    {project.canvas.states.some(s => s.pageId !== page.id) &&
+    <GlxPageVariables project={project} pageId={page.id} forms={forms}/>
+    {(deck.pages.length > 1 || page.requires) &&
       <PageRequirements key={JSON.stringify([page.id,page.requires])} project={project} page={page} forms={forms}/>}
   </div>
-}
-
-function PageRequirements({ project, page, forms }: { project: ProjectData; page: Page; forms: InspectorForms }) {
-  const key = 'requires:' + page.id
-  const draft = forms.drafts.get(key)
-  const [reset, clear] = useState(0)
-  const selected = draft?.data.getAll('states') ?? page.requires?.states ?? []
-  const fallback = '请先完成前面的活动。'
-  return <details>
-    <summary>进入条件 · {selected.length ? selected.length + ' 项' : '不限'}</summary>
-    <form key={reset} {...forms.bindForm(key, form => forms.put({
-      key, label:'进入条件', pageId:page.id, data:new FormData(form),
-      prepare(fields,current) {
-        const latest = current.deck.pages.find(p => p.id === page.id)
-        if (!latest || JSON.stringify(latest.requires) !== JSON.stringify(page.requires)) throw new Error('进入条件已变化，请重新选择。')
-        const states = fields.getAll('states').map(String)
-        const match = fields.get('match') === 'any' ? 'any' as const : 'all' as const
-        const message = String(fields.get('message')).trim() || fallback
-        return [{ op:'page.update', pageId:page.id, patch:{ requires:states.length ? { states, match, message } : null } }]
-      },
-    }))}>
-      <small>从其他页进入前，需在本次阅读中到过指定状态。取消全部勾选即可解除。</small>
-      <label className="glx-setting">符合<select name="match" defaultValue={String(draft?.data.get('match') ?? page.requires?.match ?? 'all')}>
-        <option value="all">全部状态</option><option value="any">任一状态</option>
-      </select></label>
-      {project.canvas.states.filter(s => s.pageId !== page.id).map(s => <label key={s.id} style={{display:'block'}}>
-        <input type="checkbox" name="states" value={s.id} defaultChecked={selected.includes(s.id)}/>
-        {project.deck.pages.find(p => p.id === s.pageId)?.title} · {s.name}
-      </label>)}
-      <label>未达到时提示<input name="message" placeholder={fallback} defaultValue={String(draft?.data.get('message') ?? page.requires?.message ?? '')}/></label>
-      {draft && <div className="glx-inspector__actions">
-        <button type="button" onClick={() => { forms.discard(key); clear(n => n+1) }}>取消</button>
-        <button type="submit">应用进入条件</button>
-      </div>}
-    </form>
-  </details>
 }
 
 function PageTransition({ page, forms }: { page: Page; forms: InspectorForms }) {

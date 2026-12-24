@@ -28,17 +28,15 @@ const palette = (kind: Kind) => kind === 'color' || kind === 'font' || kind === 
 const checkScope = '检查可识别的源码、依赖、联动字段和出口，并列出当前预览已发生的错误。其他运行路径仍须试运行。'
 
 function exportReport(title: string, revision: number, rows: SearchMatch[], skipped: string[]) {
-  const lines = rows.map(row => [row.issue === 'error' ? '已发现' : '未验证', row.path,
-    row.line && '第 ' + row.line + ' 行',
-    row.places.map(p => p.title).join('、'), row.label, row.value].filter(Boolean).join('　'))
-  const blob = new Blob(['\uFEFF', [title + ' · 修订 ' + revision + ' · 当前筛选',
-    checkScope, ...lines,
-    ...skipped.map(path => '未解析大文件　' + path)].join('\r\n')], { type: 'text/plain;charset=utf-8' })
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = '工程检查.txt'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  const report = {
+    作品: title, 修订: revision, 检查范围: checkScope, 未解析的大文件: skipped,
+    当前筛选: rows.map(row => ({
+      状态: row.issue === 'error' ? '已发现' : '未验证', 原件: row.path, 行号: row.line,
+      使用处: row.places.map(p => p.title), 依据: row.label, 建议: row.value,
+    })),
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(report, null, 2))
+  return window.desktopAPI.exportBinary({ extension: 'json', suggestedName: title + ' · 工程检查', bytes })
 }
 
 function Preview({ row, replacement }: { row: SearchMatch; replacement?: string }) {
@@ -126,7 +124,10 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   const collectionName = kind === 'color' ? '工程色板' : '工程字体'
   const presets = style ? [...new Set(index.entries.filter(f => f.kind === kind &&
     (!targets || f.uses.some(p => targets.includes(p.pageId)))).map(f => f.value))] : []
-  const all = rows.filter(row => eligible(row) && !row.hidden && row.kind === (group ?? (style ? kind : 'text')))
+  const listing = filter === 'text' && !query
+  const term = listing ? picked[0]?.value.trim() : undefined
+  const all = rows.filter(row => eligible(row) && !row.hidden && row.kind === (group ?? (style ? kind : 'text')) &&
+    (!listing || term === row.value.trim()))
   const hasAll = all.length > 0 && all.every(row => selected.has(row.key))
   const fileSearch = commands?.find(item => item.label === '搜索工作空间文件')
   const commandsFound = filter !== 'all' ? [] : (commands ?? []).filter(item =>
@@ -227,12 +228,23 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
             onChange={e => pickPages(e.target.checked ? [...pages, p.id] : pages.filter(id => id !== p.id))} />{i + 1} · {p.title}</label>)}
         </div></details>}
         {check ? <><span>{errors} 个已发现问题 · {rows.length - errors} 个未验证</span>
-          <button onClick={() => exportReport(project.manifest.title, revision, rows, index.deferred)}><Download size={14} />导出清单</button></>
+          <button disabled={busy} onClick={async () => {
+            setBusy(true)
+            notify('')
+            try {
+              const saved = await exportReport(project.manifest.title, revision, rows, index.deferred)
+              if (saved) notify('检查清单已导出至 ' + saved.path)
+            } catch (err) { notify(err instanceof Error ? err.message : '未能导出检查清单，请重试。') }
+            finally { setBusy(false) }
+          }}><Download size={14} />导出清单</button></>
           : <><label><input type="checkbox" checked={shared} onChange={e => allowShared(e.target.checked)} />允许修改共用原件</label>
             <span>{rows.length} 条结果</span>
             {drafts && !!Object.keys(drafts).length && <span>未应用草稿可查找，替换请在源码中进行</span>}
-            {!!all.length && <button onClick={() => select(new Set(hasAll ? [] : [...selected, ...all.map(row => row.key)]))}>
-              {hasAll ? '取消全选' : '全选' + names[all[0].kind] + ' ' + all.length}</button>}</>}
+            {all.length > (listing ? 1 : 0) && <button onClick={() => {
+              const next = new Set(selected)
+              for (const row of all) if (hasAll) next.delete(row.key); else next.add(row.key)
+              select(next)
+            }}>{hasAll ? listing ? '取消同文选择' : '取消全选' : '全选' + (listing ? '同文' : names[all[0].kind]) + ' ' + all.length}</button>}</>}
       </div>
       {collection && !check && <div className="glx-find-palette" aria-label={collectionName}>
         <button disabled={busy || readOnly || !(replacement || query).trim()} onClick={() => updatePalette()}
@@ -273,6 +285,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
           <div><button className="glx-find-result" onClick={() => locate(row)} disabled={busy}>
             <small>{row.issue ? row.issue === 'error' ? '已发现' : '未验证' : names[row.kind]}
               {' · '}{row.label}{row.kind !== 'usage' && !row.binding && '　' + row.path}{row.line && ' · 第 ' + row.line + ' 行'}{row.hidden && ' · 初始隐藏'}{row.hidden && eligible(row) && ' · 请单独勾选'}
+              {row.occurrence && ' · 同文 ' + row.occurrence.index + '/' + row.occurrence.total}
               {row.reason && ' · ' + row.reason}</small>
             <Preview row={row} replacement={selected.has(row.key) ? replacement : undefined} />
           </button>
@@ -293,7 +306,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
               <button key={'inner-' + p.pageId} title={p.title} onClick={() => {
                 onClose()
                 onLocate({ path: row.path, pageId: p.pageId, innerPage: row.innerPage })
-              }}>打开内页</button>)}
+              }}>{'disclosure' in row.innerPage! ? row.innerPage.disclosure.name === 'dialog' ? '查看弹窗' : '展开段落' : '打开内页'}</button>)}
           </div>}</div>
         </article>)}
         {count < rows.length && <button onClick={() => show(count + 100)}>显示更多结果</button>}

@@ -25,6 +25,7 @@ function Editor() {
     canvas:{blocks:[], cameras:[], states:[]}}
   const inline = useGlxInline({ active:true, pageId:'1', revision:window.saved.length, project,
     onBindings:seed=>window.selectedReading=seed,
+    onAsk:target=>window.reference=target.hint,
     onError:error, onDirtyChange:()=>{}, onOpen:()=>error('unexpected source editor'),
     onCommit:async (name,next,revision)=>{
       if(name!==path||revision!==window.saved.length) throw Error('wrong target')
@@ -288,7 +289,7 @@ it('display:contents 下的可见文字有定位框，可原位改字且不展�
 it('网页空白拖框不会吸附邻近文字，框选和 Ctrl 加选都能整组移动热区并只提交一次', async () => {
   const html = `<!doctype html><style>body{margin:0;height:100vh}button,.cover{position:absolute;top:460px;width:80px;height:44px}
     #hint{left:360px} #off{left:450px} #restart{left:540px} #behind,.cover{left:630px}
-    .cover{background:white} #ghost{left:720px;opacity:0;pointer-events:none}</style>
+    .cover{background:white;pointer-events:none} #ghost{left:720px;opacity:0;pointer-events:none}</style>
     <button id="hint"><span>提示</span></button><button id="off" disabled>退回</button>
     <button id="restart"><span>重来</span></button><button id="behind">遮挡</button><div class="cover"></div>
     <button id="ghost">隐藏</button>`
@@ -331,6 +332,82 @@ it('网页空白拖框不会吸附邻近文字，框选和 Ctrl 加选都能整�
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 30000)
+
+it('同一按钮里可单框两个字段引用到 AI，拖动时点击区只移动一次', async () => {
+  const html = `<!doctype html><style>body{margin:0;height:100vh}
+    button{position:absolute;left:180px;top:120px;width:480px;height:160px}
+    span{position:absolute;top:30px;font-size:22px}</style>
+    <button><span style="left:35px">北岸</span><span style="left:138px">南岸</span><span style="left:310px">未选</span></button>`
+  const { page, browser, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    const pin = frame.contentFrame().locator('button')
+    await pin.waitFor()
+    const b = (await frame.boundingBox())!
+    const point = (x: number, y: number) => page.mouse.move(b.x + x*b.width/900, b.y + y*b.height/580)
+    await point(152, 100)
+    await page.mouse.down()
+    await point(400, 210)
+    await page.mouse.up()
+    await expect.poll(() => page.locator('.glx-inline-outline[data-selected=true]').count()).toBe(2)
+    await page.getByRole('button', { name:'引用到 AI' }).click()
+    const reference = await page.evaluate(() => Reflect.get(window,'reference'))
+    expect(reference).toMatch(/2 项.*北岸.*南岸/)
+    expect(reference).not.toContain('未选')
+    expect(await saved()).toHaveLength(0)
+    await point(238, 165)
+    await page.mouse.down()
+    await point(270, 165)
+    await page.mouse.up()
+    await expect.poll(() => pin.evaluate(el => Math.round(el.getBoundingClientRect().left))).toBe(212)
+    expect(await saved()).toHaveLength(1)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
+
+it('透明 PNG 的孔内可直接改底下文字，实色边与链接内的同图保留前景，框选只收可见项', async () => {
+  // An opaque 8x8 blue PNG, with the central 4x4 pixels cleared.
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAPElEQVR4AayPwQkAMAgDW2fqCB2qI3QoR3AnfUXEh34UghAuhND9opVoNecAv7OjkHMARv6DQF6CqrbCAAAA//840CY7AAAABklEQVQDAAp2JMma8wRaAAAAAElFTkSuQmCC'
+  const html = `<!doctype html><style>body{margin:0;height:100vh}img,button{position:absolute}
+    img{width:240px;height:240px;left:200px;top:150px} a img{left:560px}
+    button{left:280px;top:250px;width:78px;height:38px}</style>
+    <button id="exposed">港湾</button><button style="left:220px;top:160px">暗礁</button>
+    <img alt="图框" data-guoling-source-image="0" src="${png}">
+    <button style="left:640px">未选</button>
+    <a href="#detail"><img alt="链接" data-guoling-source-image="1" src="${png}"></a>`
+  const { page, browser, click, saved, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    await frame.contentFrame().locator('img').evaluateAll(images => Promise.all(images.map(el => (el as HTMLImageElement).decode())).then(() => true))
+    const b = (await frame.boundingBox())!
+    const point = (x: number, y: number) => page.mouse.move(b.x + x*b.width/900, b.y + y*b.height/580)
+    await point(470, 420)
+    await page.mouse.down()
+    await point(170, 130)
+    await page.mouse.up()
+    await expect.poll(() => page.locator('.glx-inline-outline[data-selected=true]').count()).toBe(2)
+    await page.keyboard.press('Escape')
+    await click('#exposed', true)
+    const input = page.getByLabel('原位编辑文字')
+    expect(await input.inputValue()).toBe('港湾')
+    await input.fill('渔港')
+    await input.press('Enter')
+    await expect.poll(async () => (await saved())[0]).toBe(html.replace('港湾','渔港'))
+    await page.locator('iframe[data-edit-revision="1"]:not([data-syncing])').waitFor()
+    await point(220, 270)
+    await page.mouse.down()
+    await page.mouse.up()
+    const replace = page.getByRole('button', { name:'替换图片' })
+    await replace.waitFor()
+    await page.keyboard.press('Escape')
+    await click('a img')
+    await replace.click()
+    await expect.poll(async () => (await saved())[1]).toContain('alt="链接" data-guoling-source-image="1" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE')
+    expect((await saved())[1]).toContain('alt="图框" data-guoling-source-image="0" src="'+png+'"')
+    expect(await page.locator('#error').textContent()).toBe('')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)
 
 it('组中第二枚按钮有独立定位热区时说明对象，第一枚也不落稿', async () => {
   const html = `<!doctype html><style>body{margin:0;height:100vh}button{position:absolute;top:200px;width:80px;height:44px}
@@ -622,6 +699,40 @@ it('整段剪贴带走内联原式和链接，切回段落对象仍能打开互�
   } finally { await browser.close() }
 },20000)
 
+it.each(['HTML', 'SVG'])('程序 %s 原位选词开关及撤回格式，保留输入、重绘和原件样式', async kind => {
+  const label = kind === 'SVG' ? '<svg width=540 height=90><text x=20 y=45 id=target>春日散步</text></svg>'
+    : '<p id=target>春日散步</p>'
+  const word = kind === 'SVG' ? 'tspan' : 'span'
+  const source = `<!doctype html><style>#target{font:400 30px sans-serif}</style><input><main></main>
+    <script>function paint(){document.querySelector("main").innerHTML=${JSON.stringify(label)}}paint()</script>`
+  const { page, browser, click, saved, errors } = await inlineHost(source)
+  try {
+    const frame = page.frameLocator('iframe'), field = frame.locator('#target')
+    await field.evaluate(() => { document.querySelector('input')!.value = '保留我' })
+    await click('#target', true)
+    const area = page.getByLabel('原位编辑文字')
+    await area.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0,2))
+    await area.press('Control+b')
+    await page.getByRole('button',{name:'清除本次格式'}).click()
+    await area.press('Control+i')
+    await area.press('Control+u')
+    await area.press('Enter')
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    expect(await frame.locator('input').inputValue()).toBe('保留我')
+    const selected = field.locator(word)
+    await expect.poll(() => selected.allTextContents()).toEqual(['春日'])
+    await field.evaluate(() => Reflect.get(window,'paint')())
+    await expect.poll(() => selected.allTextContents()).toEqual(['春日'])
+    const cold = await browser.newPage({ offline:true })
+    await cold.setContent((await saved())[0]!)
+    expect(await cold.locator('#target ' + word).evaluate(el => {
+      const css = getComputedStyle(el)
+      return [el.textContent, css.fontWeight, css.fontStyle, css.textDecorationLine]
+    })).toEqual(['春日','400','italic','underline'])
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20000)
+
 it('长文越过文内图片后，重新进入正文保留阅读位置和段末光标', async () => {
   const picture = '<img alt="标志" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E">'
   const paragraphs = Array.from({length: 35}, (_,i) => '<p>文字' + i + (i === 7 ? picture : '') + '</p>').join('')
@@ -663,6 +774,20 @@ it.each(['原生','脚本生成'])('%s独立文字框换行续写后热更新及
     await page.keyboard.press('Enter')
     await expect.poll(() => page.frameLocator('iframe').locator('p').innerText()).toBe('短行\n次行')
     expect((await saved())[0]).toMatch(/white-space:\s*pre-line/)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20000)
+
+it('含 BOM 和 head 的导入原件双击标题只回写选中文字', async () => {
+  const source = '\uFEFF<!doctype html><head><meta charset="utf-8"><title>原题</title></head>' +
+    '<body style="margin:60px"><header><h1>原题</h1></header></body>'
+  const { page, browser, click, saved, errors } = await inlineHost(source)
+  try {
+    await click('h1', true)
+    await page.getByLabel('原位编辑文字').press('Control+a')
+    await page.keyboard.insertText('新标题')
+    await page.keyboard.press('Enter')
+    await expect.poll(saved).toEqual([source.replace('<h1>原题', '<h1>新标题')])
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 20000)

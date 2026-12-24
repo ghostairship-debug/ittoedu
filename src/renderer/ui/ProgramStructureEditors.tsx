@@ -21,6 +21,7 @@ export type ProgramSection = {
   readings?: () => ProgramReading[]
   binding?(id: string, key: string): { origin?: string; open(): void } | undefined
   stage?(edit: ProgramStructureEdit, accepted: () => void): () => void
+  target?: { row: string; field: string }
   change(edit: ProgramStructureEdit): Promise<boolean>
 } & ({ routes: ProgramRoutes; list?: undefined } | { list: ProgramDataRows; routes?: undefined })
 
@@ -59,6 +60,14 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
   source: ProgramSection; draft?: Draft; setDraft(next?: Draft): void
 }) {
   const [selected, select] = useState<string>()
+  const targetField = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (source.target && !draft) select(source.target.row)
+  }, [source.target])
+  useLayoutEffect(() => {
+    if (source.target && source.target.row === selected)
+      targetField.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [source.target, selected])
   const [remove, setRemove] = useState<Removal>()
   const [busy, setBusy] = useState(false)
   const dragging = useRef<string | undefined>(undefined)
@@ -138,7 +147,8 @@ function ProgramRouteEditor({ source, blocked, onIssue, draft, setDraft }: Acces
     }
     const suggested = Object.keys(suggestions).length
     const refreshing = Object.keys(suggestions).some(key => changes?.[key]?.prefilled)
-    return <div key={id} className="program-route__control">
+    const match = source.target?.row === selected && id === 'field:' + source.target?.field
+    return <div key={id} ref={match ? targetField : undefined} className="program-route__control" data-located={match || undefined}>
       <label title={caption === label ? undefined : label}><span>{caption}</span>
         {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
         {input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,

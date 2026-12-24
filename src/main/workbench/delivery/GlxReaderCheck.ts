@@ -42,6 +42,7 @@ type ReaderWindowOptions = {
   source?: { document: DocumentSession; media: Map<string, string> }
   signal?: AbortSignal
   parent?: BrowserWindow
+  prepareAllSheets?: boolean
 }
 
 export async function checkGlxReader(html: string, options: ReaderWindowOptions = {}) {
@@ -52,7 +53,7 @@ export async function checkGlxReader(html: string, options: ReaderWindowOptions 
 
 /** Print and reader checks use the same isolated, offline session. No
  * workbench protocol, preload, cookies or filesystem access is granted. */
-export async function withGlxReaderWindow<T>(html: string, { source, signal, parent }: ReaderWindowOptions,
+export async function withGlxReaderWindow<T>(html: string, { source, signal, parent, prepareAllSheets }: ReaderWindowOptions,
   prepare: string, use: (contents: WebContents, ready: unknown, errors: string[]) => Promise<T>): Promise<T> {
   const electron = await import('electron')
   if (!electron.app?.isReady()) throw new Error('尚未连接桌面浏览器，无法进行加载自检。')
@@ -96,7 +97,10 @@ export async function withGlxReaderWindow<T>(html: string, { source, signal, par
         return contents.executeJavaScript(prepare)
       })(),
       new Promise<never>((_resolve, reject) => {
-        timeout = setTimeout(() => reject(new Error('读者网页加载自检超时')), 15000)
+        // Printing waits for every embedded program, font and decoded image,
+        // while a reader self-check only needs the first interactive view.
+        timeout = setTimeout(() => reject(new Error(prepareAllSheets
+          ? '分页准备超时。请确认网页可以离线打开，或分批导出。' : '读者网页加载自检超时')), prepareAllSheets ? 60000 : 15000)
         abort = () => reject(signal!.reason)
         signal?.addEventListener('abort', abort, { once: true })
       }),

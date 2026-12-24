@@ -44,11 +44,14 @@ export function flowTriggers(source: FlowSource | FlowEdge) {
 const label = (r: Route) => (names[r.trigger] ?? r.trigger) +
   (r.target ? ' ' + r.target : r.seconds !== undefined ? ' ' + r.seconds + ' 秒' : r.name ? ' ' + r.name : '')
 
-const effects: Record<string, string> = { show: '显示', hide: '隐藏', toggle: '切换', play: '播放', pause: '暂停', animate: '动画', event: '事件' }
+const effects: Record<string, string> = { show: '显示', hide: '隐藏', toggle: '切换', play: '播放', pause: '暂停', animate: '动画', event: '事件',
+  setVariable: '设置变量', addVariable: '增减变量', clearVariable: '清除变量' }
 function branchEffect(site: Route['site']) {
   if (!site) return
-  return site.gesture.branches[site.branch].actions.flatMap(action =>
-    !action.disabled && effects[action.kind] ? [effects[action.kind] + ' ' + action.target] : []).join('、') || undefined
+  const branch = site.gesture.branches[site.branch]
+  const reads = branch.when?.filter(c => c.source === 'variable').map(c => '检查变量 ' + c.target) ?? []
+  return [...reads,...branch.actions.flatMap(action =>
+    !action.disabled && effects[action.kind] ? [effects[action.kind] + ' ' + action.target] : [])].join('、') || undefined
 }
 
 export type FlowGraph = {

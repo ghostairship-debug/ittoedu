@@ -6,12 +6,13 @@ import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 
 export type OpenScript = NonNullable<HtmlPreviewLease['openScripts']>[number]
-export async function currentScript(lease: HtmlPreviewLease, script: OpenScript) {
+export type EditedModule = Pick<OpenScript, 'name' | 'documentId' | 'epoch' | 'revision'> & { path: string }
+export async function currentScript(lease: HtmlPreviewLease | null, script: OpenScript | EditedModule) {
   const current = await workbenchSelection.prepare(script.documentId)
-  const local = lease.localScripts?.find(item => item.name === script.name)
+  const local = 'path' in script ? script : lease?.localScripts?.find(item => item.name === script.name)
   if (!local || current.binding.kind !== 'file' || !sameWorkspacePath(current.binding.path, local.path)
     || current.epoch !== script.epoch || current.revision !== script.revision)
-    throw new Error(script.name + ' 已变化，请刷新预览后继续。')
+    throw new Error(script.name + ('path' in script ? ' 已变化，请在源码标签中核对并保存。' : ' 已变化，请刷新预览后继续。'))
   return current
 }
 
@@ -31,4 +32,5 @@ export async function commitHtmlSource(committed: DocumentSnapshot, source: stri
     actor: 'human', operationId: crypto.randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source,
       ...(member && { resources: replacePageSource(current.model.resources, member.path, member.text) }) } } })
   if ('message' in result) throw new Error(result.message)
+  return result.revision
 }

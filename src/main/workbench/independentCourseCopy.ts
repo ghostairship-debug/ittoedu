@@ -42,7 +42,8 @@ export async function previewOfficeCopy(documents: Documents, documentId: string
   if (snapshot.epoch !== epoch || !isGlxV2Model(snapshot.model)) throw new Error('工程已关闭或重开，请重新选择。')
   const { portableOfficeCopy } = await import('./portableOfficeCopy.js')
   const { summary } = await portableOfficeCopy(snapshot.model, officeSourceReader(snapshot.binding, directory))
-  return { ...summary, revision: snapshot.revision }
+  return { groups: [...summary.groups, ...summary.updates ?? []],
+    skipped: summary.skipped.filter(item => !item.refresh), revision: snapshot.revision }
 }
 
 async function externalFieldCount(model: DocumentModel) {

@@ -15,6 +15,51 @@ function open(source: string, editor = true) {
   return { get, window, hit }
 }
 
+it('keeps a loop caption local across second edits, filtered rows and state changes', () => {
+  const html = `<main></main><script>
+    const area = document.querySelector('main')
+    function show(ids, active) {
+      area.replaceChildren()
+      for (const id of ids) {
+        const control = document.createElement('button')
+        control.dataset.key = id
+        control.innerHTML = active === id ? 'Open' : 'Choose'
+        area.append(control)
+      }
+    }
+    show(['left','right'])
+  </script>`
+  const first = open(html)
+  const changed = observedTextField(html, first.hit('button:last-child'), 'Choose')!.replace('Go <')
+  const next = open(changed)
+  expect(next.get('main').textContent).toBe('ChooseGo <')
+  const again = observedTextField(changed, next.hit('button:last-child'), 'Go <')!.replace('Review')
+  expect(again.match(/getAttribute/g)).toHaveLength(1)
+  const saved = open(again, false)
+  saved.window.eval("show(['right','left'], 'right')")
+  expect(saved.get('main').textContent).toBe('OpenChoose')
+  saved.window.eval("show(['right','left'])")
+  expect(saved.get('main').textContent).toBe('ReviewChoose')
+  first.window.eval("show(['right'])")
+  const single = observedTextField(html, first.hit('button'), 'Choose')!.replace('New')
+  expect(open(single, false).get('main').textContent).toBe('ChooseNew')
+  first.window.eval("show(['left','left'])")
+  expect(observedTextField(html, first.hit('button'), 'Choose')).toBeUndefined()
+})
+
+it('edits the selected literal inside a fixed key loop without repeating the receiver call', () => {
+  const html = `<div id="front"></div><div id="back"></div><script>
+    let reads = 0
+    function target(k) { reads++; return document.getElementById(k) }
+    for (const key of ['front','back']) target(key).textContent = 'Empty'
+  </script>`
+  const next = observedTextField(html, open(html).hit('#front'), 'Empty')!.replace('Reserved')
+  const saved = open(next, false)
+  expect(saved.get('#front').textContent).toBe('Reserved')
+  expect(saved.get('#back').textContent).toBe('Empty')
+  expect(saved.window.eval('reads')).toBe(2)
+})
+
 it('uses the actual receiver and branch, even with identical rows, a dormant setter and reordered data', () => {
   const html = `<h1></h1><script>
     const el = document.querySelector('h1')

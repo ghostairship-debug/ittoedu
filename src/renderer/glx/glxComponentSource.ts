@@ -17,6 +17,7 @@ export function componentSourceAt(html: string, files: PageSource[], hit: Editor
   const leaf = hit.path.at(-1), value = hit.text
   if (!leaf || !value || hit.list) return
   const tag = leaf.name.toLowerCase()
+  const textIndex = hit.live?.tag === tag && hit.live.text === value ? hit.live.index : undefined
   const body = hit.path.findIndex(step => step.name === 'body')
   const path = hit.path.slice(body + 1)
   const originals = new Map(files.map(file => [file.path, file.text]))
@@ -65,7 +66,7 @@ export function componentSourceAt(html: string, files: PageSource[], hit: Editor
         const attrs = parseHtmlStartTag(text, e.startTag.start)?.attributes
         if (!attrs || attrs.some(a => /^(?:v-bind$|v-(?:text|html|for)$|(?:v-bind)?:id$)/.test(a.name)) ||
           !matches(e.id ?? '', attrs.find(a => a.name === 'class')?.decodedValue)) continue
-        add(templateText(text, e.startTag.start, { tag, value, call: { child: 0, count: 1 } }, imported, template))
+        add(templateText(text, e.startTag.start, { tag, value, call: { child: 0, count: 1, textIndex } }, imported, template))
       }
       continue
     }
@@ -89,8 +90,14 @@ export function componentSourceAt(html: string, files: PageSource[], hit: Editor
         const attr = (key: string) => (attrs.find(a => (a.name as Node).name === key)?.value as Node | undefined)?.value as string | undefined
         if (!matches(attr('id'), attr('className'))) return
         const children = (node.children as Node[]).filter(c => c.type !== 'JSXText' || String(c.value).trim())
-        const child = children[0]
-        if (children.length === 1 && child) resolve(child.type === 'JSXExpressionContainer' ? child.expression as Node : child)
+        if (children.length === 1 && !textIndex) {
+          const child = children[0]!
+          resolve(child.type === 'JSXExpressionContainer' ? child.expression as Node : child)
+        } else if (textIndex !== undefined && children.every(c => c.type === 'JSXText' ||
+            c.type === 'JSXElement' && /^[a-z]/.test(String(((c.openingElement as Node).name as Node).name)))) {
+          const child = children.filter(c => c.type === 'JSXText')[textIndex]
+          if (child) resolve(child)
+        }
       })
     } else if (body >= 0) {
       const { inputs } = scripts(text, 'module')

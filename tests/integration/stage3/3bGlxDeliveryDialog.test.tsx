@@ -259,7 +259,7 @@ it('locates a shared original without guessing a placement and retries against t
 
 it('embeds only the checked Office source in the live project without saving a separate copy', async () => {
   const previewOfficeCopy = vi.fn(async () => ({
-    revision: 4, skipped: [], groups: ['甲', '乙'].map(id => ({ id, kind: 'include', source: 'A.glx',
+    revision: 4, skipped: [], groups: ['甲', '乙'].map(id => ({ id, kind: 'include', source: 'A.glx', refresh: id === '乙',
       embedded: { projectId: 'A', assetId: id + '/报名.xlsx', name: '报名.xlsx' },
       consumers: [{ document: '通知.docx', count: 2, locations: ['正文'] }] })),
   }))
@@ -271,7 +271,9 @@ it('embeds only the checked Office source in the live project without saving a s
   choose('嵌入当前稿')
   const apply = screen.getByRole('button', { name: '将所选外链嵌入当前稿' })
   expect(apply).toBeDisabled()
-  fireEvent.click(await screen.findByRole('checkbox', { name: /乙\/报名.xlsx/ }))
+  const refresh = await screen.findByRole('checkbox', { name: /按来源更新下列文字并嵌入.*乙\/报名.xlsx/ })
+  expect(refresh).not.toBeChecked()
+  fireEvent.click(refresh)
   expect(screen.getByRole('checkbox', { name: /甲\/报名.xlsx/ })).not.toBeChecked()
   fireEvent.click(apply)
   expect(await screen.findByText('当前稿已嵌入 2 处引用')).toBeVisible()

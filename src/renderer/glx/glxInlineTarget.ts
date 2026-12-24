@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
+import { readerWorkbookField } from '../../shared/html/readerWorkbook'
 import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, observedField, liveTextField,
   type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
@@ -56,7 +57,7 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
 }
 
 const inlineBox = z.object({ type: z.literal('glx.edit.box.result'),
-  hits: z.array(z.object({ x: z.number(), y: z.number(), hit: editorHit })) })
+  hits: z.array(z.object({ x: z.number(), y: z.number(), hit: editorHit, field: z.boolean().optional() })) })
 
 export function requestInlineBox(p: InlinePlacement, rect: EditorHit['rect'], signal: AbortSignal) {
   return observeFrame(p.frame, signal, { type: 'glx.edit.box', left: rect.x, top: rect.y,
@@ -145,6 +146,10 @@ export function effectiveTextField(path: string, source: string, files: Record<s
 
 export function inlineField(source: string, hit: EditorHit) {
   if (!hit.text || hit.latex !== undefined) return
+  if (hit.live?.workbookCell && hit.text === hit.live.text) {
+    const cell = readerWorkbookField(source, hit.live)
+    if (cell) return cell
+  }
   const row = listFieldsAt(source, hit)
   if (row?.text) return row.text
   if (hit.observedText) return observedField(source, hit) ?? liveTextField(source, hit)
@@ -155,7 +160,7 @@ export function inlineField(source: string, hit: EditorHit) {
   if (hit.list && !hit.origin) {
     const host = hit.path.findIndex(s => s.id === hit.list!.host)
     const item = host >= 0 ? elementAt(tree, hit.path.slice(0, host + 2)) : undefined
-    if (item?.attributes['data-' + hit.list.attribute] !== hit.list.key) return
+    if (item?.attributes['data-' + hit.list.attribute] !== hit.list.key) return liveTextField(source, hit)
   }
   return fieldAt(source, tree, hit, formulaFields(source))
 }

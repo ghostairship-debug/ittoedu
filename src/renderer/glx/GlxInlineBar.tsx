@@ -18,8 +18,19 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
     const node = anchor.current, viewport = node?.closest<HTMLElement>('.glx-surface-viewport')
     if (!node || !viewport) return
     const host = node.closest('.glx-live-host')
+    const sheet = viewport.closest('.glx-sheet')
+    const panel = sheet?.querySelector<HTMLElement>(':scope > .glx-behavior-host')
     const measure = () => {
       const anchor = node.getBoundingClientRect()
+      // The first press can open the behavior inspector. Keep the second
+      // press and the resize/rotation handles in the same hit plane.
+      if (sheet && panel) {
+        const area = sheet.getBoundingClientRect()
+        const width = panel.offsetWidth, height = panel.offsetHeight
+        const overlaps = anchor.right + 48 > area.right - width - 12 && anchor.top - 21 < area.top + height + 12
+        const dock = !overlaps ? '' : anchor.bottom + 21 < area.bottom - height - 12 ? 'bottom' : 'left'
+        if (panel.dataset.dock !== dock) panel.dataset.dock = dock
+      }
       // The toolbar lives in a body portal. Give it the same on-screen
       // clearance as the handles of the path under this selection.
       const points = host?.querySelectorAll(':scope > .glx-time-path circle:is([data-point], [data-percent])')
@@ -28,12 +39,17 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
     }
     const resize = new ResizeObserver(measure), move = new MutationObserver(measure)
     resize.observe(node); resize.observe(viewport)
+    if (panel) resize.observe(panel)
     for (let element = node.parentElement; element && element !== viewport; element = element.parentElement)
       move.observe(element, element === host
         ? { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'cx', 'cy', 'transform'] }
         : { attributes: true, attributeFilter: ['style'] })
     measure()
-    return () => { resize.disconnect(); move.disconnect() }
+    return () => {
+      resize.disconnect()
+      move.disconnect()
+      if (panel) delete panel.dataset.dock
+    }
   }, [anchor, hit])
   if (!box?.anchor.width || box.anchor.right < box.bounds.left || box.anchor.left > box.bounds.right ||
       box.anchor.top > box.bounds.bottom || box.anchor.bottom < box.bounds.top) return null

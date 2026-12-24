@@ -12,11 +12,23 @@ function open(html: string) {
 }
 
 describe('live render literals', () => {
+  it('follows nested rows without flattening identical captions from different groups', () => {
+    const html = '<article></article><script>const groups=[{items:["同名","琥珀"]},{items:["同名","水晶"]}];' +
+      'document.querySelector("article").innerHTML=groups.map(g=>`<section>${g.items.map(x=>`<span class="item">${x}</span>`).join("")}</section>`).join("")</script>'
+    const find = (text: string) => liveLiteral(html, { selector: 'section > span.item', tag: 'span', text })
+    expect(find('同名')).toBeUndefined()
+    const updated = find('水晶')!.replace('方解石')
+    expect(Array.from(open(updated).querySelectorAll('span'), e => e.textContent)).toEqual(['同名', '琥珀', '同名', '方解石'])
+  })
+
   it('writes a cooked template segment without rewriting sibling markup, expressions or entities', () => {
     const html = '<main></main><script>document.querySelector("main").innerHTML = `\r\n' +
       '<div class="other">A &amp; B</div>\r\n' +
       '${true ? `<p class="note"> A &amp; B <br>second</p>` : ""}`</script>'
     const find = (source: string, text: string) => liveLiteral(source, { selector: '.note', tag: 'p', text })
+    const formatted = find(html, ' A & B ')!.replaceMarkup!('<span>A &amp; B</span>')
+    expect(open(formatted).querySelector('p > span')?.textContent).toBe('A & B')
+    expect(liveLiteral(formatted, { selector: '.note > span', tag: 'span', text: 'A & B' })?.replace('Again')).toContain('Again')
     const next = '简明 \\ ` ${oops} " & </script> <b>'
     const edited = find(html, ' A & B ')!.replace(next)
     const doc = open(edited)
@@ -53,6 +65,8 @@ describe('live render literals', () => {
     const shared = liveLiteral(html, { selector: 'article[data-key="a"] > .hint', tag: 'small', text: 'shared' })
     expect(shared?.shared).toBe(true)
     expect(shared?.replace('all')).toBe(html)
+    expect(shared?.replaceMarkup).toBeUndefined()
+    expect(hit.replaceMarkup).toBeUndefined()
   })
 
   it('follows JSX factory parents and lexical fields, including conditional class names', () => {

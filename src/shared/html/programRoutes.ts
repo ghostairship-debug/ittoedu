@@ -1,6 +1,7 @@
 import type { AnyNode, Node, VariableDeclarator } from 'acorn'
 import { string, number, property, isFunction, scripts, syntax, previewSetter, type Script, type Syntax } from './programRouteSyntax'
 import { dispatchRoutes } from './programRouteDispatch'
+import { programViewTable } from './programViewTable'
 import { sectionRoutes } from './programSectionRoutes'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { scalar, type Scalar } from './programDataRows'
@@ -10,6 +11,7 @@ import { scalar, type Scalar } from './programDataRows'
 export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
   previewFunction?: string
+  previewBinding?: { offset:number; name:string; cursor:string }
   previewSelector?: string
   name: string
   pages: { id: string; title: string; fields: { key: string; value: Scalar }[]; copyId?: string; deleteIssue?: string }[]
@@ -49,6 +51,7 @@ type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?:
 type IndexUse = { node: AnyNode; index: AnyNode; owner?: string }
 export interface RoutePlan {
   cursor?: string
+  previewBinding?: ProgramRoutes['previewBinding']
   pageReads?: AnyNode[]
   ordinalUses?: IndexUse[]
   name: string
@@ -387,6 +390,8 @@ function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
 }
 
 export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
+  const views = programViewTable(ast)
+  if (views) return { ...views, ast }
   const { nodes, ref, parent, enclosing, key, source } = ast
   const { table, position, assigned } = routeOrigins(ast)
   const arrays = nodes.filter((n): n is VariableDeclarator => n.type === 'VariableDeclarator'
@@ -681,7 +686,8 @@ export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
   const plan = source?.plan
   if (!plan) return source?.sections?.routes
   return {
-    previewFunction: plan.cursor && previewSetter(plan.ast, plan.cursor),
+    previewFunction: plan.previewBinding?.name ?? (plan.cursor && previewSetter(plan.ast, plan.cursor)),
+    ...(plan.previewBinding && { previewBinding:plan.previewBinding }),
     name: plan.name,
     pages: plan.pages.map(({ id, title, fields, copyId, deleteIssue }) => ({
       id, title, fields: fields.map(({ key, value }) => ({ key, value })), copyId, deleteIssue,

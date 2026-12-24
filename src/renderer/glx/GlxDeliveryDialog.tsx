@@ -339,6 +339,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
               <label>
                 <input type="checkbox" checked={selected.includes(group.id)}
                   onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} />
+                {group.refresh && '按来源更新下列文字并嵌入 · '}
                 {group.kind === 'embedded' ? '复用已有原件' : '收录完整原件'} · {group.source}
                 {group.embedded && ' · ' + group.embedded.assetId}
               </label>

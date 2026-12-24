@@ -1,23 +1,51 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { flattenHtmlSourceNodes, inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
+import { inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
+import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 
 export interface StyleExample { path: string; before: string; after: string; pageId: string; blockId?: string }
 const labels = { x: '横坐标', y: '纵坐标', w: '宽度', h: '高度' }
 const properties = ['font-family', 'font-size', 'font-weight', 'font-style', 'color', 'background-color',
-  'text-align', 'line-height', 'letter-spacing', 'padding', 'margin', 'gap', 'translate', 'transform', 'opacity']
+  'text-align', 'line-height', 'letter-spacing', 'padding', 'margin', 'gap', 'translate', 'rotate', 'scale', 'transform', 'opacity']
+
+function movement(axis: keyof typeof labels, from: number, to: number) {
+  const delta = to - from
+  const direction = { x: delta > 0 ? '右移' : '左移', y: delta > 0 ? '下移' : '上移',
+    w: delta > 0 ? '加宽' : '缩窄', h: delta > 0 ? '增高' : '降低' }
+  const px = (n: number) => Number(n.toFixed(2))
+  return direction[axis] + ' ' + px(Math.abs(delta)) + ' px（' + labels[axis] + ' ' + px(from) + ' → ' + px(to) + '）'
+}
 
 // Compare only authored declarations. A computed value could have come from another rule or media query.
-function styles(source: string) {
+function styles(source: string, from: number, to: number) {
   const tree = inspectHtmlSource(source)
-  const rows = tree.rules.map((r, i) => [r.context.join(' ') + ' ' + r.selector + ' · ' + (i + 1), r.declarations])
-  for (const node of flattenHtmlSourceNodes(tree.roots)) {
-    if (node.kind !== 'element' || !node.attributes.style) continue
-    rows.push([node.name + (node.attributes.id ? '#' + node.attributes.id : '') + ' · ' + node.key, node.attributes.style])
+  const rows: [string, string][] = []
+  const rules = new Map<string, number>()
+  for (const rule of tree.rules) {
+    const key = [...rule.context, rule.selector].join(' ')
+    const n = (rules.get(key) ?? 0) + 1
+    rules.set(key, n)
+    if (rule.address.from < to && rule.address.to > from) rows.push([key + (n === 1 ? '' : ' · ' + n), rule.declarations])
   }
+  // Offsets shift when a range becomes a span. Identify siblings within
+  // their parent so a longer declaration does not enlist the rest of the page.
+  function collect(nodes: HtmlSourceNode[], parent = '') {
+    const counts = new Map<string, number>()
+    for (const node of nodes) {
+      if (node.kind !== 'element') continue
+      const n = (counts.get(node.name) ?? 0) + 1
+      counts.set(node.name, n)
+      const target = node.attributes.id ? node.name + '#' + node.attributes.id :
+        parent + node.name + ':nth-of-type(' + n + ')'
+      if (node.attributes.style && node.address && node.address.from < to && (node.contentSpan?.from ?? node.address.to) > from)
+        rows.push([target, node.attributes.style])
+      collect(node.children, target + ' > ')
+    }
+  }
+  collect(tree.roots)
   const result = new Map<string, string>()
   const probe = document.createElement('span')
   for (const [selector, text] of rows) {
@@ -31,8 +59,10 @@ function styles(source: string) {
 }
 
 export function styleDifferences({ before, after }: StyleExample) {
-  const prior = styles(before)
-  return [...styles(after)].filter(([key, value]) => value !== prior.get(key))
+  const change = documentSourceReplacement(before, after)
+  if (!change) return []
+  const prior = styles(before, change.from, change.to)
+  return [...styles(after, change.from, change.from + change.text.length)].filter(([key, value]) => value !== prior.get(key))
     .map(([key, value]) => key + '　' + (prior.get(key) ?? '未指定') + ' → ' + value)
 }
 
@@ -50,7 +80,7 @@ export function GlxDemonstration({ snapshot, project, pageId, id, example, onClo
     if (example) return styleDifferences(example)
     if (!origin?.adjusted) return []
     const prior = origin.adjusted
-    return (Object.keys(prior) as (keyof typeof labels)[]).map(key => labels[key] + '　' + prior[key] + ' → ' + origin.frame[key])
+    return (Object.keys(prior) as (keyof typeof labels)[]).map(key => movement(key, prior[key]!, origin.frame[key]))
   }, [origin, example])
   const source = origin?.name ?? origin?.path ?? example?.path
   async function add(data: FormData) {

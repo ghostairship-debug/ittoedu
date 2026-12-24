@@ -13,7 +13,8 @@ import { locateInnerPage, locateRequestedPage } from '../../src/renderer/glx/glx
 import { searchSource } from '../../src/renderer/glx/glxSearchSource'
 import type { RailEdit } from '../../src/renderer/glx/glxPageOperations'
 import { glxEditorBridgeScript } from '../../src/shared/html/v2/glxEditorBridge'
-import { inspectProgramRoutes } from '../../src/shared/html/programRoutes'
+import { applyProgramRouteEdit, inspectProgramRoutes } from '../../src/shared/html/programRoutes'
+import { canPresentPages } from '../../src/core/v2/pageDemo'
 import { independentHtmlPages } from '../../src/shared/html/independentHtmlSlides'
 import { htmlPanelNavigation } from '../../src/shared/html/v2/htmlPanelNavigation'
 
@@ -35,13 +36,49 @@ function open(source: string) {
   fireEvent.load(frame)
   // jsdom does not deliver real cross-frame messages. Relay only the transport,
   // keeping the actual editor bridge and the work's own script in another window.
-  const { window } = new JSDOM(source, { runScripts: 'dangerously' })
-  window.eval(glxEditorBridgeScript(source))
+  let content = source
+  const setup = glxEditorBridgeScript(source, false, undefined, value => { content = value })
+  const { window } = new JSDOM(content, { runScripts: 'dangerously' })
+  window.eval(setup)
   const sent = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((data, options) => {
     window.dispatchEvent(new window.MessageEvent('message', { data, source: window.parent, ports: options?.transfer as MessagePort[] }))
   })
   return { window, sent, onEdit, onError, onPage, container, pageId, frame, project }
 }
+
+it('uses the private menu and rendered list without advancing an answer or exposing a reader setter', () => {
+  const source = `<main></main><nav></nav><script>(() => {
+    let pos=0; const hints=['甲','乙','丙'], tabs=['首幕','末幕'], shared=[{ x:'共用内容' }], cards=[{ name:'纸飞机' }]
+    const panels=[() => shared.map(v => v.x).join(''),
+      () => shared.map(v => v.x).join('') + cards.map(v => v.name).join('')]
+    function move(n) { pos=n; draw() }
+    function draw() {
+      document.querySelector('main').innerHTML=panels[pos]()
+      document.querySelector('nav').innerHTML=tabs.map((name,i)=>i===pos ? '<b>'+name+'</b>' : name).join('')
+    }
+    document.onkeydown=()=>move(pos+1)
+    draw()
+  })()</script>`
+  const routes = inspectProgramRoutes(source)!
+  expect(routes.pages.map(p => p.title)).toEqual(['首幕','末幕'])
+  expect(canPresentPages(routes)).toBe(false)
+  expect(applyProgramRouteEdit(source, { kind:'field', id:routes.pages[1].id, key:'label', value:'第二幕' }))
+    .toBe(source.replace("'末幕'", '"第二幕"'))
+  expect(inspectProgramRoutes(source.replace('pos=n;', 'pos=n+1;'))?.previewBinding).toBeUndefined()
+  expect(inspectProgramRoutes(source.replace('panels[pos]()', 'hints[pos]'))?.previewBinding).toBeUndefined()
+  const fields = searchSource('index.html', source, new Set()).fields
+  expect(fields.find(f => f.value === '共用内容')?.innerPage).toBeUndefined()
+  const field = fields.find(f => f.value === '纸飞机')!
+  expect(field.innerPage).toEqual({ index:1 })
+  const { window, onEdit, onError, container, pageId } = open(source)
+  try {
+    expect(window.move).toBeUndefined()
+    locateRequestedPage(container, pageId, 'index.html', source, field.innerPage!, onError)
+    expect(window.document.querySelector('main')?.textContent).toBe('共用内容纸飞机')
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  } finally { window.close() }
+})
 
 it('uses source positions for the matching section, including named regions and repeated text', async () => {
   const source = '<h1>序言</h1><section><h2>甲组</h2><p>再试</p></section><article aria-label="乙组"><p>再试</p></article>'
@@ -83,6 +120,31 @@ it.each(['independent', 'internal'])('locates a search hit in the actual %s prog
     frame.dataset.editRevision = '4'
     await Promise.resolve()
     expect(sent).toHaveBeenCalledTimes(1)
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  } finally { window.close() }
+})
+
+it('搜索时只展开所选原生弹窗或折叠段落，离开预览恢复原状且不执行按钮', async () => {
+  const source = '<details><summary>说明</summary><p>到齐</p></details><dialog id="hint"><p>到齐</p>' +
+    '<button onclick="window.chosen=true">确认</button></dialog>'
+  const { window, project, pageId, container, onEdit, onError } = open(source)
+  try {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    const dialog = window.document.querySelector('dialog')!, details = window.document.querySelector('details')!
+    render(<GlxSearch open project={project} pageId={pageId} revision={0} onEdit={vi.fn()} onClose={vi.fn()}
+      onLocate={item => locateRequestedPage(container, item.pageId!, item.path, source, item.innerPage!, onError)} />)
+    fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '到齐' } })
+    fireEvent.click(screen.getByText('查看弹窗'))
+    expect(dialog.open).toBe(true)
+    expect(details.open).toBe(false)
+    fireEvent.click(screen.getByText('展开段落'))
+    expect(dialog.open).toBe(false)
+    expect(details.open).toBe(true)
+    window.dispatchEvent(new window.MessageEvent('message', { source: window.parent,
+      data: { type:'glx.edit.control', playing:true, editable:false } }))
+    expect(details.open).toBe(false)
+    expect(window.chosen).toBeUndefined()
     expect(onEdit).not.toHaveBeenCalled()
     expect(onError).not.toHaveBeenCalled()
   } finally { window.close() }

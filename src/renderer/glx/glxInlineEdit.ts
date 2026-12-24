@@ -4,6 +4,8 @@ import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSource
 import { effectiveTextField, type InlinePlacement } from './glxInlineTarget'
 import { formatInlineBox, formatInlineSource, inlineBoxPath, inlineCss } from './glxInlineFormat'
 import { preserveTextBreaks, writeLiveStyle } from '../../shared/html/liveEdit'
+import { generatedFormatField } from '../../shared/html/generatedTextFormat'
+import { flowRichTextSegments } from '../../shared/flowRichTextSegments'
 import type { EditorHit } from './glxSourceEditing'
 import type { InlineDraft } from './GlxInlineInput'
 
@@ -101,9 +103,21 @@ export function prepareInlineEdit(edit: InlineDraft, current: Current, verified?
     ? preserveTextBreaks(active.live, field.value, edit.value) : undefined
   const style = edit.boxStyle
   if (program && (edit.runs.length || style || breaks)) {
-    if (path !== p.path || !active.live?.isolated || active.live.selector !== hit.live?.selector)
+    if (path !== p.path || !active.live || active.live.selector !== hit.live?.selector || active.live.index !== hit.live?.index ||
+      !active.live.isolated && (style || breaks))
       throw new Error('程序文字的位置已变化，请重新选择。')
-    const patch = edit.runs.length ? inlineCss(edit.runs[0]!.style) : {}
+    const pieces = flowRichTextSegments(edit.value, edit.runs)
+    const svg = /^(text|tspan|textpath)$/i.test(active.live.tag)
+    if (pieces.length > 1 || !active.live.isolated) {
+      const markup = next.override === false && generatedFormatField(html, active.live)
+      if (!markup || markup.from !== next.from || markup.to !== next.to)
+        throw new Error('这段文字仅能设置整项格式，请清除本次格式后再试。')
+      const split = markup.format(pieces.map(piece => ({ text: piece.text, patch: inlineCss(piece.style, svg) })))
+      if (!split) throw new Error('未找到所选文字，请重新选词。')
+      if (!style && !breaks) return { placement, revision, path, ...split }
+      return { placement, revision, path, source: writeLiveStyle(split.source, active.live, style ?? {}, breaks) }
+    }
+    const patch = edit.runs.length ? inlineCss(edit.runs[0]!.style, svg) : {}
     return { placement, revision, path, source: writeLiveStyle(updated, active.live, { ...patch, ...style }, breaks) }
   }
   const formatBox = !program && (style || breaks)

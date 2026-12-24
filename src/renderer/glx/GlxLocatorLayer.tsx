@@ -15,8 +15,8 @@ export function useGlxLocatorSelection(outline?: {
   useLayoutEffect(() => {
     if (!frame || !hit) return
     const paint = select.get(frame)
-    paint?.((group?.map(item => item.hit) ?? [hit]).flatMap(item =>
-      item.inline ? [item.inline, item.rect] : [item.rect]))
+    const rects = (item: EditorHit) => item.inline ? [item.inline, item.rect] : [item.rect]
+    paint?.(group?.flatMap(item => item.fields?.map(field => field.rect) ?? rects(item.hit)) ?? rects(hit))
     return () => paint?.([])
   }, [frame, hit, group])
 }

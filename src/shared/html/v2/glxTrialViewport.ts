@@ -4,22 +4,25 @@ import { gestureScripts } from './glxGestureSource'
 // In the sandbox window listeners on a free-form program may consume an event
 // without canceling it. Leave those gestures to the work; the host's pan grip
 // and zoom controls remain available even over a full-screen program.
-export function trialViewportScript(html: string) {
+export function trialViewportScript(html: string, localScript?:(src:string)=>string|undefined) {
   let pan = true, wheel = true
   const regions: string[] = []
   if (/<script\b/i.test(html)) {
     const handlers = gestureScripts(html)
     for (const token of scanHtmlSource(html).tokens) {
-      if (token.kind === 'start-tag' && token.name === 'script' && token.attributes?.some(a => a.name === 'src'))
-        return ''
-      if (token.rawKind !== 'script') continue
+      const src = token.kind === 'start-tag' && token.name === 'script'
+        ? token.attributes?.find(a=>a.name==='src')?.decodedValue : undefined
+      if (!src && token.rawKind !== 'script') continue
       const handler = handlers.find(script => token.span.start >= script.from && token.span.end <= script.to)
       if (handler?.rules) {
         if (handler.rules.some(rule => rule.enabled !== false &&
           ['click', 'dblclick', 'drag', 'drop', 'swipe'].includes(rule.trigger.kind))) regions.push(handler.selector)
         continue
       }
-      const code = html.slice(token.span.start, token.span.end)
+      // Apply the same input ownership check to a locally linked classic script.
+      // Unreadable sources and scripts with unknown dependencies retain all input.
+      const code = src ? localScript?.(src) : html.slice(token.span.start, token.span.end)
+      if (code === undefined || src && /\b(?:import|require)\b/.test(code)) return ''
       if (/\b(?:on)?(?:pointer|mouse|touch|drag)(?:down|start|move|up|end)\b/i.test(code) ||
         /(?:^|[^\w$.])(?:(?:window|document(?:\.body|\.documentElement)?)\s*\.\s*)?addEventListener\s*\(\s*["'`](?:dbl)?click\b/i.test(code)) pan = false
       if (/\b(?:on)?(?:mouse)?wheel\b/i.test(code)) wheel = false
@@ -67,15 +70,29 @@ function installTrialViewport(editable: () => boolean, pan: boolean, wheel: bool
   let panned: number | undefined
   // A drag that ends on its starting element still dispatches a native click
   // after pointerup. Consume only that pointer's activation, not the next press.
-  const reset = () => { last = undefined; panned = undefined }
+  const release = () => {
+    if (last?.pointerType==='touch') window.removeEventListener('touchmove',reserveTouch)
+    last = undefined
+  }
+  const reset = () => { release(); panned = undefined }
   window.addEventListener('pointerdown', reset, true)
   window.addEventListener('pointerdown', event => {
-    last = event.button === 0 && free(event) ? event : undefined
+    last = event.isPrimary && event.button === 0 && free(event) ? event : undefined
+    if (last?.pointerType==='touch') window.addEventListener('touchmove',reserveTouch,{passive:false})
   })
+  // A browser may cancel the pointer stream as soon as its scroll threshold
+  // is crossed. Only reserve a single touch that began in unused space.
+  function reserveTouch(event:TouchEvent) {
+    if (event.touches.length !== 1 || event.defaultPrevented || editable() || !getSelection()?.isCollapsed) {
+      release()
+      return
+    }
+    if (event.cancelable) event.preventDefault()
+  }
   window.addEventListener('pointermove', event => {
     if (!last || event.pointerId !== last.pointerId) return
     if (!event.isTrusted || !event.buttons || event.defaultPrevented || editable() || !getSelection()?.isCollapsed) {
-      last = undefined
+      release()
       return
     }
     // The frame itself moves. Client coordinates would feed that motion back.
@@ -94,6 +111,6 @@ function installTrialViewport(editable: () => boolean, pan: boolean, wheel: bool
   window.addEventListener('click', suppressActivation, true)
   window.addEventListener('dblclick', suppressActivation, true)
   window.addEventListener('pointercancel', reset, true)
-  window.addEventListener('pointerup', () => { last = undefined }, true)
+  window.addEventListener('pointerup',release,true)
   window.addEventListener('blur', reset)
 }

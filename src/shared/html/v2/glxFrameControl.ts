@@ -8,13 +8,14 @@ export type FramePatch = {
   path: FrameStep[]; child?: number; before: string; after: string
 } | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
   | { kind: 'local-sheet'; before: string; after: string }
-  | { kind: 'caption'; selector: string; index: number; before: string; after: string }
+  | { kind: 'caption'; selector: string; index: number; before: string; after: string; guard?: import('../liveTarget').LiveTarget['guard'] }
+  | { kind: 'caption-format'; format: import('../generatedTextFormat').GeneratedFormat }
   | { kind: 'record'; writer: number; record: number; field: number; before: string; after: string }
   | { kind: 'prose'; path: FrameStep[]; child: number; size: number; from: FrameProse[]; to: FrameProse[] }
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
 /** Serialized into the author sandbox. This function must be self-contained. */
-export function installGlxFrameControl(previewReveals = false) {
+export function installGlxFrameControl(previewReveals: boolean, createProjection: typeof import('../htmlFrameAuthoring').createHtmlProjection) {
   let editable = true, running = true
   // The first author view must allow selecting even the last paragraph.
   // Once trial begins, freezing must preserve the actual progression instead.
@@ -146,20 +147,13 @@ export function installGlxFrameControl(previewReveals = false) {
   // Keep the active tab, focus and playback position when editing a fixed
   // caption in a mounted program. Its script will run from the revised source
   // on the next load. Until then, only reconnect the same original text.
-  type Caption = Extract<FramePatch, { kind: 'caption' }>
-  const captions = new Map<string, Caption>()
-  function captionNode(caption: Caption) {
-    const found = document.querySelectorAll(caption.selector)
-    if (found.length !== 1) return
-    return Array.from(found[0].childNodes).filter((node): node is Text => node.nodeType === 3)[caption.index]
+  const projection = createProjection(document)
+  const redraw = new MutationObserver(projection.remount)
+  function observeProjection() {
+    if (projection.active()) redraw.observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: projection.attributes() })
+    else redraw.disconnect()
   }
-  const redraw = new MutationObserver(records => {
-    for (const caption of captions.values()) {
-      if (!records.some(r => r.addedNodes.length || r.type === 'characterData' && r.target.nodeValue === caption.before)) continue
-      const text = captionNode(caption)
-      if (text?.data === caption.before) text.data = caption.after
-    }
-  })
   function sync(patches: FramePatch[]) {
     const writes: (() => void)[] = [], checks: (() => boolean)[] = []
     const responsive = new Set<HTMLImageElement>()
@@ -216,18 +210,22 @@ export function installGlxFrameControl(previewReveals = false) {
         continue
       }
       if (patch.kind === 'caption') {
-        const node = captionNode(patch)
-        if (!node || node.data !== patch.before) throw Error()
-        const key = patch.index + ':' + patch.selector
-        const before = captions.get(key)?.before ?? patch.before
+        const node = projection.find(patch)
+        const absent = !node && (!!patch.guard || !document.querySelector(patch.selector))
+        if (projection.legacyReader() || !absent && (!node || node.nodeValue !== patch.before)) throw Error()
         writes.push(() => {
-          node.data = patch.after
-          if (patch.after === before) captions.delete(key)
-          else captions.set(key, { ...patch, before })
-          if (captions.size) redraw.observe(document.body, { childList: true, characterData: true, subtree: true })
-          else redraw.disconnect()
+          projection.remember(patch, patch.before, patch.after)
+          if (node) node.nodeValue = patch.after
+          observeProjection()
         })
-        checks.push(() => captionNode(patch)?.data === patch.after)
+        checks.push(() => absent || projection.find(patch)?.nodeValue === patch.after)
+        continue
+      }
+      if (patch.kind === 'caption-format') {
+        writes.push(() => {
+          if (projection.applyFormat(patch.format) === undefined) throw Error()
+          observeProjection()
+        })
         continue
       }
       if (patch.kind === 'record') {

@@ -97,3 +97,17 @@ it('retains text, templates, attributes and both adapter indices after embedded 
   const paragraph = body.children.at(-1)!
   expect(source.slice(paragraph.startIndex!, paragraph.endIndex!)).toBe('<p id="chosen" title="&amp;">Hello</p>')
 })
+
+it.each([0, 132000])('带 BOM 的 HTML 保留 head、正文及原文件字符位置（内联长度 %i）', size => {
+  const heading = '<h2>新标题</h2>'
+  const source = '\uFEFF<!doctype html><html><head><meta charset="utf-8"><style>p{background:url(data:,' +
+    'B'.repeat(size) + ')}</style></head><body>' + heading + '</body></html>'
+  const doc = parseHtmlSourceWithAdapter(source, adapter)
+  const html = doc.children.find(n => adapter.isElementNode(n))!
+  const body = html.children.find(n => adapter.isElementNode(n) && n.name === 'body')!
+  if (!adapter.isElementNode(body)) throw new Error('missing body')
+  expect(body.children).toHaveLength(1)
+  const h = body.children[0]
+  expect(source.slice(h.startIndex!, h.endIndex!)).toBe(heading)
+  expect(serialize(parseHtmlSourceDocument(source))).toContain('<body>' + heading + '</body>')
+})

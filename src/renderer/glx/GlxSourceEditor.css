@@ -157,6 +157,7 @@
 .glx-program-fields .course-page-tree__row { display: flex; align-items: center; gap: 4px }
 .glx-program-fields .course-page-tree__label { display: flex; gap: 5px; align-items: center; text-align: left; min-width: 0; flex: 1 }
 .glx-program-fields .course-page-tree__identity { overflow-wrap: anywhere; min-width: 0 }
+.glx-program-fields [data-located] { outline: 2px solid var(--source-accent); outline-offset: 3px; border-radius: 3px }
 .glx-source-field { display: flex; flex-direction: column; gap: 5px; overflow-wrap: anywhere }
 .glx-source-field, .glx-source-order, .glx-source-panel > button { flex: none }
 .glx-source-editor textarea {

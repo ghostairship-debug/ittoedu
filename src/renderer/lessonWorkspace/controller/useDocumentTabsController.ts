@@ -29,7 +29,7 @@ export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
   glxSelection?(): { pageId: string; blockIds: string[] } | undefined
   glxProject?(): import('../../../core/v2/guolingProject').ProjectData | undefined
   glxSelectedPages?(): string[]
-  glxPoint?(): { surfaceId: string; revision: number; x: number; y: number; rendered: string } | undefined
+  glxPoint?(): { surfaceId: string; stateId?: string | null; revision: number; x: number; y: number; rendered: string } | undefined
   session: Pick<SourceEditor['session'], 'documentId' | 'committedDocument' | 'subscribe' | 'drain' | 'dispose'
     | 'suspendForClose' | 'resumeAfterCloseCancelled'> & { getSnapshot(): { dirty: boolean } }
 }

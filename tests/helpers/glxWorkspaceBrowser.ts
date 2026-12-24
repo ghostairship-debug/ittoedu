@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, onTestFinished } from 'vitest'
@@ -39,6 +39,10 @@ const harness = `
 export async function glxWorkspaceBrowser(models: DocumentModel[]) {
   const bundle = await build({ stdin: { contents: harness, loader: 'tsx', resolveDir: process.cwd() },
     bundle: true, platform: 'browser', write: false, outdir: 'in-memory', jsx: 'automatic', logLevel: 'silent',
+    plugins: [{ name: 'workspace-url', setup(builder) {
+      builder.onLoad({ filter:/\.worker\.min\.mjs$/ }, async args => args.suffix === '?url'
+        ? { contents:await readFile(args.path), loader:'dataurl' } : undefined)
+    } }],
     define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl' } })
   const browser = await launchTestChromium()
   const dir = await mkdtemp(join(tmpdir(), 'workspace-browser-'))
@@ -76,7 +80,7 @@ export async function glxWorkspaceBrowser(models: DocumentModel[]) {
       body: '<!doctype html><style>body{margin:0}main{height:100vh}*{box-sizing:border-box}</style><main></main>' })
     const response = glxPreviewResponse(new Request(decodeURIComponent(url.slice(origin.length))))
     if (!response) return route.fulfill({ status: 410 })
-    return route.fulfill({ body: await response.text(), headers: Object.fromEntries(response.headers) })
+    return route.fulfill({ body: Buffer.from(await response.arrayBuffer()), headers: Object.fromEntries(response.headers) })
   })
   await page.goto(origin)
   for (const asset of bundle.outputFiles) {

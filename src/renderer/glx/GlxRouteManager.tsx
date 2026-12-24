@@ -1,6 +1,6 @@
 import { forwardRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, Copy, ListPlus, MapPin, Pencil, Play, Plus, Route, Trash2 } from 'lucide-react'
-import { cameraRoute, type ProjectData } from '../../core/v2/guolingProject'
+import { blockVisibleForReader, cameraRoute, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { insertStop, moveStop, retargetStop, revealCandidates, routeEdit, updateStop, type CameraRoute } from './glxRouteEdit'
 import { useGlxInspectorDrafts, type GlxInspectorHandle, type InspectorForms } from './useGlxInspectorDrafts'
@@ -57,6 +57,8 @@ function RoutePanel({ project, pageId, cameraId, readOnly, forms, routeId, onRou
   const selected = stops[index]
   const pageNames = new Map(project.deck.pages.map(p => [p.id, p.title]))
   const available = new Map(cameras.map(c => [c.id, c]))
+  const placements = new Map(project.canvas.blocks.map(b=>[b.id,b]))
+  const firstState = new Map(project.canvas.states.filter(s=>s.initial).map(s=>[s.pageId,s]))
   const current = cameras.find(c => c.id === cameraId) ?? cameras.find(c => c.pageId === pageId) ?? cameras[0]
   const addId = available.has(picked) ? picked : current?.id
   const key = 'route'
@@ -195,7 +197,11 @@ function RoutePanel({ project, pageId, cameraId, readOnly, forms, routeId, onRou
       <div className="glx-route-stops">
         {stops.map(({ label, cameraId }, i) => {
           const c = available.get(cameraId)
-          const text = c ? pageNames.get(c.pageId) + ' · ' + c.name : '镜头已失效，请重新指定'
+          const target = c?.blockId ? placements.get(c.blockId) : undefined
+          const missing = !c || !pageNames.has(c.pageId) || !!c.blockId && !target
+          const hidden = target && !blockVisibleForReader(target,firstState.get(c!.pageId))
+          const text = missing ? '镜头已失效，请重新指定' : pageNames.get(c.pageId) + ' · ' + c.name +
+            (hidden ? ' · 目标在本页初始状态隐藏' : '')
           if (inline && i === editing?.index) return <div key={i}>{editor}</div>
           return <div className="glx-route-line" inert={!!editing} key={i} draggable={!readOnly} data-drop={drop === i ? 'above' : i === stops.length - 1 && drop === stops.length ? 'below' : undefined}
             onDragStart={event => event.dataTransfer.setData('application/x-glx-stop', String(i))}
@@ -214,7 +220,8 @@ function RoutePanel({ project, pageId, cameraId, readOnly, forms, routeId, onRou
             }}>
             <button type="button" className="glx-route-stop" aria-pressed={index === i} title={text}
               onClick={() => visitStop(i)} onDoubleClick={() => c && onLocateCamera?.(cameraId)}>
-              <b>{i + 1}</b><span>{label || c?.name || '失效'}<small>{label ? text : c ? pageNames.get(c.pageId) : text}</small></span>
+              <b>{i + 1}</b><span>{label || c?.name || '失效'}<small>{missing ? text : hidden ? '初始状态隐藏 · ' + pageNames.get(c.pageId)
+                : label ? text : pageNames.get(c.pageId)}</small></span>
             </button>
             <button type="button" title={'编辑停靠 ' + (i + 1)} disabled={readOnly}
               onClick={() => { visitStop(i); edit({ item: route, index: i }) }}><Pencil size={13} /></button>

@@ -1,5 +1,6 @@
 import { scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
 import { gestureScripts, gestureSource } from './glxGestureSource'
+import type { VariableTest, VariableValue } from '../../workbench/glxVariables'
 
 export type GlxTrigger = {
   kind: 'click' | 'dblclick' | 'swipe' | 'drop' | 'drag' | 'enter' | 'state' | 'time' | 'ended' | 'animationend' | 'event'
@@ -10,6 +11,8 @@ export type GlxTrigger = {
 }
 export type GlxAction = {
   kind: 'page' | 'camera' | 'state' | 'back' | 'outlet' | 'show' | 'hide' | 'toggle' | 'play' | 'pause' | 'togglePlayback' | 'event' | 'animate' | 'pptStep'
+    | 'setVariable' | 'addVariable' | 'clearVariable'
+  value?: VariableValue
   target?: string
   /** For pptStep only, target is a placement ID and step is a 1-based click group. */
   step?: number
@@ -21,12 +24,12 @@ export type GlxAction = {
   delay?: number
 }
 export type GlxCondition = {
-  source: 'value' | 'checked' | 'text' | 'event' | 'cell'
+  source: 'value' | 'checked' | 'text' | 'event' | 'cell' | 'variable'
   target: string
   sheet?: string
   occurrence?: number
-  op: '==' | '!=' | '>' | '>=' | '<' | '<='
-  value: string | number | boolean
+  op: VariableTest['op']
+  value: VariableValue
 }
 export type GlxBranch = { when?: GlxCondition[]; match?: 'all' | 'any'; actions: GlxAction[] }
 export type GlxGesture = { selector: string; trigger: GlxTrigger; branches: GlxBranch[]; enabled?: boolean }
@@ -70,6 +73,18 @@ export function glxGestureSelector(source: string, start: number) {
 
 export function readGlxGestures(source: string): GlxGesture[] {
   return gestureScripts(source).flatMap(script => script.rules ?? [])
+}
+
+export function gestureVariableUses(source: string | Uint8Array) {
+  const uses:{name:string; selector:string; role:'condition'|'action'; disabled:boolean}[] = []
+  if (typeof source !== 'string' || !source.includes('Variable')) return uses
+  for (const {selector,enabled,branches} of readGlxGestures(source)) for (const branch of branches) {
+    for (const item of branch.when ?? []) if (item.source === 'variable')
+      uses.push({name:item.target,selector,role:'condition',disabled:enabled === false})
+    for (const item of branch.actions) if (item.target && item.kind.endsWith('Variable'))
+      uses.push({name:item.target,selector,role:'action',disabled:enabled === false || !!item.disabled})
+  }
+  return uses
 }
 
 export function writeGlxGesture(source: string, gesture: GlxGesture | null, previous?: GlxGesture): string {

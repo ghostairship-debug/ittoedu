@@ -2,12 +2,18 @@
   if (!document.getAnimations || !window.CSSAnimation) return
   // Keep the initial CSSAnimation objects. Once a short, non-filling animation
   // ends it disappears from getAnimations(), but it can still be sought.
-  const tracks = []
-  let clock, duration = 0
+  const tracks = [], loops = []
+  let clock, duration = 0, cycling = false, startOfCycle = 0
   for (const animation of document.getAnimations()) {
     if (!(animation instanceof CSSAnimation) || animation.timeline !== document.timeline ||
         animation.playState !== 'running' || animation.playbackRate !== 1) continue
     const end = animation.effect.getComputedTiming().endTime
+    if (end === Infinity) {
+      const timing = animation.effect.getTiming()
+      const period = timing.duration * (timing.direction.startsWith('alternate') ? 2 : 1)
+      if (Number.isFinite(period) && period > 0) loops.push({ animation, period })
+      continue
+    }
     if (!Number.isFinite(end) || end <= 0) continue
     tracks.push(animation)
     if (end > duration) { duration = end; clock = animation }
@@ -15,9 +21,26 @@
   if (!clock) {
     // A DOMContentLoaded or load handler may start the opening sequence.
     // Sample once after load, never subscribe to later interaction effects.
-    if (document.readyState !== 'complete')
+    if (document.readyState !== 'complete') {
       window.addEventListener('load', () => requestAnimationFrame(animationControls), { once: true })
-    return
+      return
+    }
+    // Keep decorative loops independent whenever there is a finite opening.
+    // On a loop-only page expose one complete cycle, including the return
+    // leg of alternate animations. Do not rewrite the author's iterations.
+    if (!loops.length) return
+    cycling = true
+    for (const { animation } of loops) tracks.push(animation)
+    chooseLoop()
+  }
+  function chooseLoop() {
+    // Interacting with one item can stop just that loop. Use a surviving
+    // opening track, without adopting an effect triggered by the response.
+    duration = 0
+    for (const { animation, period } of loops) {
+      if (period > duration && animation.playState !== 'idle') { duration = period; clock = animation }
+    }
+    if (duration) startOfCycle = Math.max(0, clock.effect.getTiming().delay)
   }
 
   const host = document.createElement('div')
@@ -54,7 +77,11 @@
   const time = find('span'), icon = play.querySelector('path')
   slider.max = String(duration / 1000)
   let frame, direction = 1, playing = true
-  const position = () => Math.min(duration, Math.max(0, clock.currentTime || 0))
+  const elapsed = () => Math.max(0, clock.currentTime || 0)
+  function position() {
+    const t = Math.max(0, elapsed() - startOfCycle)
+    return cycling && t > duration ? t % duration : Math.min(duration, t)
+  }
   function label(button, text) {
     button.title = text
     button.setAttribute('aria-label', text)
@@ -67,10 +94,20 @@
   function draw() {
     const seconds = position() / 1000
     slider.value = String(seconds)
-    time.textContent = seconds.toFixed(1) + ' / ' + (duration / 1000).toFixed(1) + ' s'
+    const readout = (cycling ? '↻ ' : '') + seconds.toFixed(1) + ' / ' + (duration / 1000).toFixed(1) + ' s'
+    if (time.textContent !== readout) time.textContent = readout
+  }
+  function hasClock() {
+    if (cycling && clock.playState === 'idle') {
+      chooseLoop()
+      slider.max = String(duration / 1000)
+    }
+    if (host.isConnected && clock.playState !== 'idle') return true
+    host.remove()
+    return false
   }
   function tick() {
-    if (!host.isConnected || clock.playState === 'idle') { host.remove(); return }
+    if (!hasClock()) return
     if (clock.playState === 'finished') {
       if (direction < 0) { pause(0, 1); return }
       playing = false
@@ -94,9 +131,10 @@
   }
   function run(rate) {
     cancelAnimationFrame(frame)
-    let at = position()
-    if (rate > 0 && at >= duration) at = 0
-    if (rate < 0 && at <= 0) at = duration
+    if (!hasClock()) return
+    let at = cycling ? elapsed() : position()
+    if (!cycling && rate > 0 && at >= duration) at = 0
+    if (rate < 0 && at <= startOfCycle) at = startOfCycle + duration
     const start = document.timeline.currentTime - at / rate
     playing = true
     direction = rate
@@ -110,8 +148,8 @@
     buttons()
     tick()
   }
-  slider.oninput = () => pause(slider.valueAsNumber * 1000, 1)
-  play.onclick = () => playing ? pause(position(), direction) : run(direction)
+  slider.oninput = () => { if (hasClock()) pause(startOfCycle + slider.valueAsNumber * 1000, 1) }
+  play.onclick = () => playing ? pause(cycling ? elapsed() : position(), direction) : run(direction)
   back.onclick = () => run(-direction)
   find('#reset').onclick = () => pause(0, 1)
   label(fold, '收起播放条')
@@ -119,6 +157,9 @@
     const closed = find('div').classList.toggle('folded')
     fold.setAttribute('aria-expanded', String(!closed))
     label(fold, closed ? '展开播放条' : '收起播放条')
+    // CSS playback runs on the document timeline even without UI updates.
+    if (closed) cancelAnimationFrame(frame)
+    else tick()
   }
   for (const type of ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown', 'keyup', 'input', 'change'])
     root.addEventListener(type, event => event.stopPropagation())

@@ -61,7 +61,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
     setBusy(true); setIssue(null)
     try {
       const selected = !wholeBox && range && isTextRunStyle(patch)
-      if (selected && target.resolved.status === 'editable' && !target.resolved.locator.valueSpan) {
+      if (selected && target.resolved.status === 'editable' && !target.resolved.locator.valueSpan && !target.resolved.locator.liveRange) {
         setIssue('此处格式作用于整项。请全选文字或收起选区。')
         return
       }

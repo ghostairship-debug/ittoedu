@@ -7,7 +7,7 @@ import { columnName, position, rangeBetween, rangeContains } from '../../shared/
 import { backgroundForPage, blocksForPage, blockVisibleForReader, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { readerMediaPlayback, renderMedia } from './media'
-import { readerNavigation, usesToc } from './navigation'
+import { readerNavigation, usesToc, variableRuntime } from './navigation'
 import { hasScopedReadings, placedReadings, precomputeWorkbook, workbookScript, type PublicSheets, type WorkbookAdapter } from './workbook'
 
 export { safeTransformOptions } from './html'
@@ -89,15 +89,17 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   const first = backgroundForPage(project, pages[0])
-  if (!options.forceShell && !options.readerProgress && !deck.teacher && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
-    !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
+  if (!options.forceShell && !options.readerProgress && !options.presentation && !deck.teacher && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
+    !pages[0].demo && !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
     // explicit outlet calls still need to return normally, even without a shell.
     const disconnected = glxBehaviorOutlets(source).length || source.includes('reader.back')
       ? 'window.reader??={outlet(){},back(){return false}};' : ''
     const enter = source.includes('glx.pageshow') ? "addEventListener('load',()=>dispatchEvent(new Event('glx.pageshow')),{once:true});" : ''
-    return { safe: await compileHtml(source, pages[0].path, sources, await script(disconnected + enter + workbookScript(sheets, pages[0].path))) }
+    const variables = variableRuntime(deck,[source])
+    const store = variables ? `(()=>{const __name=fn=>fn;Object.assign(window.reader??={},${variables}.api)})();` : ''
+    return { safe: await compileHtml(source, pages[0].path, sources, await script(disconnected + store + enter + workbookScript(sheets, pages[0].path))) }
   }
 
   const views = new Map<string, number>()

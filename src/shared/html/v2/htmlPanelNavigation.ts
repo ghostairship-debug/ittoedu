@@ -8,9 +8,8 @@ export interface HtmlPanel {
 
 /** Serialized into the editor frame. Read the actual mounted view on demand,
  * including compiled or deferred markup. Nothing here changes the author DOM. */
-export function htmlPanelNavigation(doc: Document) {
-  const visible = (node: Element) => !node.closest('[hidden],[inert],[aria-hidden="true"]')
-    && node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false
+export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc)) {
+  const { visible, confirmed, turn } = turns
   const label = (node: Element) => (node.getAttribute('aria-label')?.trim()
     || Array.from(node.childNodes, child => child.textContent).join(' ')).trim().replace(/\s+/g, ' ').slice(0, 100)
   const selected = (node: Element) => node.matches('[aria-selected=true],[aria-current]:not([aria-current=false])')
@@ -70,15 +69,6 @@ export function htmlPanelNavigation(doc: Document) {
     return rows
   }
   function read() { return entries().map(row => row.panel) }
-  // The author may commit after a timer or an animated transition. Recheck
-  // only the displayed state, inside the existing message receipt deadline.
-  async function confirmed(check: () => boolean) {
-    for (const delay of [16, 32, 64, 128, 256, 256]) {
-      if (check()) return true
-      await new Promise<void>(resolve => setTimeout(resolve, delay))
-    }
-    return check()
-  }
   async function locate(index: number, panel: HtmlPanel) {
     const match = () => {
       const row = entries(panel.kind === 'tab')[index]
@@ -104,6 +94,21 @@ export function htmlPanelNavigation(doc: Document) {
       return !id || !!target && visible(target)
     })
   }
+  return { read, locate, turn }
+}
+
+/** The editor and a user-started offline presentation use exactly the same
+ * test of the visible panel. No synthetic link or tab clicks are involved. */
+export function panelTurns(doc: Document) {
+  const visible = (node: Element) => !node.closest('[hidden],[inert],[aria-hidden="true"]')
+    && node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false
+  async function confirmed(check: () => boolean) {
+    for (const delay of [16, 32, 64, 128, 256, 256]) {
+      if (check()) return true
+      await new Promise<void>(resolve => setTimeout(resolve, delay))
+    }
+    return check()
+  }
   function turn(selector: string, index: number, count: number, show: (index: number) => unknown) {
     function current() {
       const nodes = Array.from(doc.querySelectorAll(selector))
@@ -118,5 +123,5 @@ export function htmlPanelNavigation(doc: Document) {
     if (before === index) return true
     return show(index) !== false && confirmed(() => current() === index)
   }
-  return { read, locate, turn }
+  return { visible, confirmed, turn }
 }

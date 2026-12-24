@@ -147,6 +147,7 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
   const [drafts, setDrafts] = useState(new Map<string, SlideDraft>())
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [preview, setPreview] = useState(''), [previewError, setPreviewError] = useState('')
+  const [notice, setNotice] = useState('')
   const selection = useRef(onSelectionChange); selection.current = onSelectionChange
   useEffect(() => {
     if (!slide) return
@@ -157,9 +158,10 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
   }, [slide?.part, shape?.shapeId, target, ambiguous, position])
   useEffect(() => {
     let current = true
-    setPreview(''); setPreviewError('')
+    setPreview(''); setPreviewError(''); setNotice('')
     if (!slide || !snapshot.bytes.length) return
-    void buildEmbeddedOfficeHtml(snapshot, { format: 'pptx', assetId: snapshot.binding.path, slidePart: slide.part })
+    void buildEmbeddedOfficeHtml(snapshot, { format: 'pptx', assetId: snapshot.binding.path, slidePart: slide.part },
+      detail => { if (current) setNotice(detail) })
       .then(html => { if (current) setPreview(html) }, reason => { if (current) setPreviewError(message(reason)) })
     return () => { current = false }
   }, [snapshot.bytes, slide?.part])
@@ -229,6 +231,7 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
       </> : <p>此页没有可直接改写的文本框。</p>}
       <DismissibleError message={error} onDismiss={() => setError('')} />
       <DismissibleError message={previewError}>原页预览失败，当前仅显示文字位置。</DismissibleError>
+      {notice && <small role="status">按单页展示时，{notice}</small>}
     </div>
   </div>
 })
@@ -560,14 +563,18 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       <summary>分页说明与各页编辑范围</summary>
       {privateFile ? <p>此处是独立副本。可从共享演示文稿分页插入。</p> :
       <p>{expand ? '首张留在本页，其余依次加入页栏。' : '所选幻灯片插在当前页之后，留空选取全部。'}
-        每页共用同一份 PPT，可叠放网页、文字和媒体。双击进入原件调整对象。母版和组合留在原件内。
+        每页共用同一份 PPT，可叠放网页、文字和媒体。双击进入原件，选「完整编辑」可调整对象。
+        母版、组合、备注留在原件内。分页后按工程页序播放，跨幻灯片跳转和换页效果仅在原件中保留。
         {props.project.deck.navigation === 'authored' && (props.project.deck.pages.length === 1
           ? '新增页面会启用读者前后翻页。' : '保留自定义跳转，新增页面可从读者目录进入。')}</p>}
+      {!!deck.missingSlides?.length && <p>原件缺少第 {deck.missingSlides.join('、')} 张，分页时仅加入可读取的幻灯片。</p>}
       {showSlides && deck.slides.map(slide => {
         const readOnly = slide.shapes.filter(shape => !shape.editable.length)
-        return <div key={slide.part}>第 {(slide.sourceIndex ?? slide.index) + 1} 张 · 有编辑项的对象 {slide.shapes.length - readOnly.length} 个
-          {readOnly.length > 0 && '，仅保留在原件中 ' + readOnly.map(shape => shape.name || shape.shapeId).join('、')}
-          {!!slide.animations?.length && '。含动画，请在试运行中核对播放效果。'}</div>
+        const count = (kind: PptxObjectInspection['editable'][number]) => slide.shapes.filter(shape => shape.editable.includes(kind)).length
+        return <div key={slide.part}>第 {(slide.sourceIndex ?? slide.index) + 1} 张 · 可改文字 {count('text')} 处，
+          可调位置 {count('transform')} 个，可改单元格的表 {count('tableCell')} 个，可换图 {count('replaceImage')} 处
+          {readOnly.length > 0 && '。只读对象有 ' + readOnly.map(shape => shape.name || shape.shapeId).join('、')}
+          {!!slide.animations?.length && '。含 ' + slide.animations.length + ' 项动画，请在试运行中核对播放效果。'}</div>
       })}
     </details>}
     <DismissibleError message={placeError} onDismiss={() => setPlaceError('')} />

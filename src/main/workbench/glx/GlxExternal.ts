@@ -12,9 +12,9 @@ import type { DocumentHostService } from '../DocumentHostService'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { createGlxProjectSession } from './GlxV2ProjectAdapter'
 import { readTransferSource } from './GlxTransfer'
-import { originals, prepareExternalMerge, type Originals } from './glxExternalMerge'
+import { originals, prepareExternalMerge, sameOriginal, type Originals } from './glxExternalMerge'
 import { existingExternalSessions, externalSessions, type ExternalState } from './glxExternalSession'
-import { bindExternalHistory, externalFilename, externalReady, persistExternal } from './glxExternalHistory'
+import { adoptSource, bindExternalHistory, externalFilename, externalReady, historicalSource, persistExternal } from './glxExternalHistory'
 
 export function decodeExternalFile(path: string, bytes: Uint8Array) {
   if (!isBinaryAsset(path, bytes)) {
@@ -24,18 +24,17 @@ export function decodeExternalFile(path: string, bytes: Uint8Array) {
   return bytes
 }
 
-export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot, incoming: Originals) {
+export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot, incoming: Originals, automatic = false) {
   state.pin = undefined
   const { sourcePath, sessionId } = state.info
   const plan = prepareExternalMerge({ sessionId, sourcePath, project: modelToProjectData(snapshot.model),
-    revision: snapshot.revision, base: state.base, incoming })
+    revision: snapshot.revision, base: state.base, incoming, automatic })
   state.pending = plan.review.items.length ? { incoming, plan } : undefined
   state.info.pending = plan.review.items.length
-  if (!state.pending && state.info.linked && !isDeepStrictEqual(incoming, state.base)) {
+  if (!state.pending && state.info.linked && sourcePath && !sameOriginal(incoming[sourcePath], state.base?.[sourcePath])) {
     // Both branches may have converged independently. Use that common version
     // for the next update, while retaining the initially adopted original.
-    state.initial ??= incoming
-    state.base = incoming
+    adoptSource(state, incoming)
   }
   state.info.message = state.info.pending ? '等待核对外部修改' : '没有未采用的更新'
   return plan.review
@@ -72,17 +71,20 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
   return next
 }
 
-function pinBaseline(state: ExternalState) {
+function pinBaseline(state: ExternalState, source: Originals, versionId?: string) {
   state.pin = undefined
-  state.base = state.initial
+  const path = state.info.sourcePath!
+  if (!sameOriginal(state.base?.[path], source[path])) adoptSource(state, source, true)
   state.info.paused = true
-  state.info.message = '已固定到关联时版本并保留所选手改，恢复跟随后可继续更新。'
+  const selected = state.info.versions?.find(v => v.id === versionId)
+  state.info.message = '已固定到' + (selected ? new Date(selected.at).toLocaleString('zh-CN') : '关联时版本') +
+    '并保留所选手改，恢复跟随后可继续更新。'
 }
 
 export async function applyExternal(owner: DocumentSession, state: ExternalState, snapshot: DocumentSnapshot,
   reviewId: string, decisions: GlxExternalDecision[], automatic = false) {
   const pin = state.pin?.review.reviewId === reviewId
-  const pending = pin ? { plan: state.pin, incoming: state.initial! } : state.pending
+  const pending = pin ? { plan: state.pin, incoming: state.pin!.incoming } : state.pending
   if (!pending?.plan || pending.plan.review.reviewId !== reviewId || pending.plan.review.revision !== snapshot.revision)
     throw new Error('当前稿已变化，请重新对照。')
   const result = pending.plan.apply(decisions)
@@ -95,7 +97,8 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
     if (owner.readIdentity().revision !== snapshot.revision) throw new Error('当前稿已变化，请重新对照。')
   }
   assertActive()
-  if (!isDeepStrictEqual(previous, next)) {
+  const changed = !isDeepStrictEqual(previous, next)
+  if (changed) {
     const session = createGlxProjectSession(owner, { actor: 'human', assertActive })
     await session.commit(next, snapshot.revision)
   }
@@ -105,13 +108,13 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
     if (state.base && Object.hasOwn(state.base, path)) accepted[path] = state.base[path]!
     else delete accepted[path]
   }
-  if (state.base || Object.keys(accepted).length) state.base = accepted
-  if (state.info.linked && !state.initial && !result.pending.size) state.initial = accepted
+  if (pin) pinBaseline(state, pending.incoming, state.pin?.versionId)
+  else if (state.info.linked && !result.pending.size) adoptSource(state, accepted)
+  else if (state.base || Object.keys(accepted).length) state.base = accepted
   state.pending = undefined
   state.info.pending = 0
-  state.info.message = '已核对并保留当前稿'
+  if (!pin) state.info.message = changed ? '已将所选更新合回当前稿' : '已核对并保留当前稿'
   if (result.pending.size) compareExternal(state, current, pending.incoming)
-  if (pin) pinBaseline(state)
   await persistExternal(owner, state)
   return current
 }
@@ -144,11 +147,15 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       const snapshot = await owner.drain()
       if (info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
       const previous = state.base
-      const review = compareExternal(state, snapshot, { [info.sourcePath!]: value })
+      const review = compareExternal(state, snapshot, { [info.sourcePath!]: value }, true)
       if (review.items.length && review.items.every(row => row.suggested !== 'defer'))
         await applyExternal(owner, state, snapshot, review.reviewId, [], true)
       else if (review.items.length || previous !== state.base) await persistExternal(owner, state)
-    } catch (error) { info.message = error instanceof Error ? error.message : '关联更新失败，保留当前稿。' }
+    } catch (error) {
+      info.message = (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+        ? '找不到来源文件，已保留当前稿。可选择保留的历史版本或重选来源。'
+        : error instanceof Error ? error.message : '关联更新失败，保留当前稿。'
+    }
   })()
   state.following = operation
   try { await operation }
@@ -229,13 +236,17 @@ export async function operateGlxExternal(window: BrowserWindow, host: DocumentHo
     if (state.pending) throw new Error('请先完成待处理的来源核对。')
     // A cancelled preview must never pause a live link or displace a return.
     const { sessionId, sourcePath } = state.info
+    const base = state.base
+    const incoming = command.versionId ? await historicalSource(owner, state, command.versionId) : state.initial
+    if (sessions.get(sessionId) !== state || base !== state.base || state.pending || owner.readIdentity().revision !== snapshot.revision)
+      throw new Error('关联或当前稿已变化，请重新选择版本。')
     const plan = prepareExternalMerge({ sessionId, sourcePath, project: modelToProjectData(snapshot.model),
-      revision: snapshot.revision, base: state.base, incoming: state.initial })
+      revision: snapshot.revision, base, incoming })
     if (plan.review.items.length) {
-      state.pin = plan
-      return result({ review: { ...plan.review, pin: true }, message: '确认后暂停跟随，保留选中的修改。' })
+      state.pin = { ...plan, incoming, versionId: command.versionId }
+      return result({ review: { ...plan.review, pin: true, versionId: command.versionId }, message: '确认后暂停跟随，保留选中的修改。' })
     }
-    pinBaseline(state)
+    pinBaseline(state, incoming, command.versionId)
     await persistExternal(owner, state)
     return result({ message: state.info.message })
   }

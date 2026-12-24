@@ -23,7 +23,7 @@ function initial(item: Item): Decision {
 
 function Compare({ item, material, pin }: { item: Item; material?: boolean; pin?: boolean }) {
   const { local, returned, base, merged } = item
-  const incoming = pin ? '关联时版本' : material ? '来源当前稿' : '外改稿'
+  const incoming = pin ? '所选版本' : material ? '来源当前稿' : '外改稿'
   const [showDiff, setShowDiff] = useState(() => Math.max(local?.length ?? 0, returned?.length ?? 0) > 400)
   return <>
     {!item.binary && local !== undefined && returned !== undefined && local !== returned && <details open={showDiff}
@@ -105,7 +105,7 @@ export function GlxExternalReview({ review, busy, stale, error, message, materia
             {item.choices.map(choice => <button key={choice} disabled={busy || stale}
               aria-pressed={decision.choice === choice} onClick={() => change(choice)}>
               <Check size={14} aria-hidden style={{ visibility: decision.choice === choice ? 'visible' : 'hidden' }} />
-              {review.pin && choice === 'returned' ? '采用关联时版本' : caption(item, choice, material)}
+              {review.pin && choice === 'returned' ? '采用所选版本' : caption(item, choice, material)}
             </button>)}
           </div>
           {decision.choice === 'copy' && <label>新副本在工程内的位置

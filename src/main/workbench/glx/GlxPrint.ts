@@ -5,6 +5,8 @@ import { UserFacingError } from '../../../shared/errors'
 import type { GlxDeliveryReceipt, GlxPrintRequest } from '../../../shared/workbench/glxDelivery'
 import { glxViewProjection } from '../../../shared/workbench/glxViewProjection'
 import { withGlxReaderWindow } from '../delivery/GlxReaderCheck'
+import type { OfficeMediaSource } from './GlxOfficeOutput'
+import type { OfficeSheet } from './GlxOfficeSheet'
 
 const paperMm = { A4: [210, 297], A3: [297, 420], Letter: [215.9, 279.4] }
 
@@ -118,7 +120,7 @@ export function glxPrintScript(plan: ReturnType<typeof glxPrintPlan>) {
 }
 
 export async function printGlxReader(parent: BrowserWindow, html: string, project: ProjectData, request: GlxPrintRequest,
-  source: { document: DocumentSession; media: Map<string, string> }, assertCurrent: () => void):
+  source: { document: DocumentSession; media: Map<string, string>; officeMedia?: OfficeMediaSource }, assertCurrent: () => void):
   Promise<(GlxDeliveryReceipt & { warnings: string[]; office?: Uint8Array }) | null> {
   const plan = glxPrintPlan(project, request)
   const warnings = [request.output === 'docx' ? '讲义由 Word 重新分页，保留正文、表格和普通图片。'
@@ -126,7 +128,7 @@ export async function printGlxReader(parent: BrowserWindow, html: string, projec
     : '每页或取景打印一张。动画、试算和交互仅保留加载时的静态画面。']
   const cropped = plan.sheets.flatMap((sheet, index) => sheet.cropped ? [index + 1] : [])
   if (cropped.length) warnings.push('第 ' + cropped.join('、') + ' 张超出纸张，边缘会被裁切。可改用适应纸张。')
-  return withGlxReaderWindow(html, { parent, source }, glxPrintScript(plan), async (contents, prepared, errors) => {
+  return withGlxReaderWindow(html, { parent, source, prepareAllSheets: true }, glxPrintScript(plan), async (contents, prepared, errors) => {
     const { scrolled, missingImages } = prepared as Awaited<ReturnType<typeof layOutSheets>>
     if (scrolled && request.output !== 'docx') warnings.push('第 ' + scrolled + ' 张含滚动内容，仅保留可见区域。')
     if (missingImages) warnings.push('第 ' + missingImages + ' 张有图片未能加载，请核对图片来源。')
@@ -135,7 +137,20 @@ export async function printGlxReader(parent: BrowserWindow, html: string, projec
     if (request.output === 'pptx' || request.output === 'docx') {
       const { glxOfficeOutput } = await import('./GlxOfficeOutput.js')
       const result = await glxOfficeOutput(plan, request.output, {
+        media: source.officeMedia,
         read: script => contents.executeJavaScript(script),
+        async readFrame(path, script) {
+          // The offline print window already owns these local subdocuments.
+          // Keep sandbox flags and the reader's same-origin policy intact.
+          let frame = contents.mainFrame
+          for (const position of path) {
+            const child = frame.frames[position]
+            if (!child || child.detached) return
+            frame = child
+          }
+          if (frame === contents.mainFrame || !/^(?:about:(?:srcdoc|blank)|blob:|data:text\/html)/i.test(frame.url)) return
+          return frame.executeJavaScript(script).catch(() => undefined) as Promise<OfficeSheet | undefined>
+        },
         capture: async (width, height) => {
           // A hidden desktop window can still return the previous slide
           // after rAF. Wait for the compositor before reading its pixels.

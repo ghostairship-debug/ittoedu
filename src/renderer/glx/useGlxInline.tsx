@@ -4,13 +4,16 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 import type { GlxSurfaceEmpty, GlxSurfaceProps, OpenPoint } from './GlxSurface'
 import { moveHits, replaceHitImage, type EditorHit } from './glxSourceEditing'
-import { checkMembers, distinctMembers, enclosedMembers, sameBox, type InlineMember } from './glxInlineSelection'
+import { checkMembers, distinctMembers, enclosedMembers, sameBox, selectedFields, selectionHint, type InlineMember } from './glxInlineSelection'
+import { Sparkles } from 'lucide-react'
+import { QuickBarButton, QuickBarLabel } from '../editing/quickbar/SelectionQuickBar'
+import { unionBoxes } from '../editing/quickbar/placeQuickBar'
 import { bytesToDataUrl } from '../export/base64'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 import { inlineCommitTarget, prepareInlineEdit, textConflict } from './glxInlineEdit'
 import { useGlxRecordPicker } from './useGlxRecordPicker'
 import { useGlxTable } from './useGlxTable'
-import { GlxInlineActions } from './GlxInlineBar'
+import { GlxInlineActions, GlxInlineBar } from './GlxInlineBar'
 import { programMedia } from './glxProgramMedia'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { connectedReading } from './GlxBindingsHtml'
@@ -21,7 +24,7 @@ import { GlxInlineGeometry } from './GlxInlineGeometry'
 import { useGlxInlineHover } from './useGlxInlineHover'
 import { useGlxLocatorSelection } from './GlxLocatorLayer'
 import { previewGlxGeometry } from './glxGeometryPreview'
-import { rememberLiveCaption } from './glxLiveFramePatch'
+import { rememberLiveCaption, rememberLivePatches } from './glxLiveFramePatch'
 import { blankHit, canPickRecord, canWriteFrame, effectiveTextField, inlinePlacement, requestInlineHit, restoreInlineSelection,
   type GlxInlineHit, type InlinePlacement } from './glxInlineTarget'
 import { GlxInlineInput, type InlineDraft } from './GlxInlineInput'
@@ -35,6 +38,7 @@ import './glxInline.css'
 export type { GlxInlineHit } from './glxInlineTarget'
 type Options = {
   active: boolean; readOnly?: boolean; pageId?: string; revision?: number; project?: ProjectData
+  sourcePath?: string
   onCommit(path: string, source: string, expectedRevision: number, placement: { pageId: string; blockId?: string; path: string }): Promise<void>
   onLocateSource?(path: string, range: { from: number; to: number }, blockId?: string): void
   onError(message: string): void; onDirtyChange(dirty: boolean): void
@@ -69,10 +73,12 @@ export function useGlxInline(options: Options) {
   const moved = useRef<{ placement: InlinePlacement; hit: EditorHit; group?: InlineMember[]
     program?: InlineDraft['program'] & { value: string } } | null>(null)
   const restoring = useRef<AbortController | null>(null)
+  const beforeSource = useRef<InlineMember | null>(null)
   const hover = useGlxInlineHover(options.active && !options.readOnly && !draft && !body && !picker.editing && !table.editing && !busy, options.project, options.revision)
   useGlxLocatorSelection(outline)
   const clearSelection = useCallback(() => {
     moved.current = null
+    beforeSource.current = null
     restoring.current?.abort()
     setMarquee(undefined)
     setOutline(undefined)
@@ -134,8 +140,12 @@ export function useGlxInline(options: Options) {
     return submit(async () => {
       const { placement: p, hit } = edit
       const verified = canWriteFrame(p.frame) ? await requestInlineHit(p, new AbortController().signal, hit.request) : undefined
-      const { path, source, revision, placement } = prepareInlineEdit(edit, latest.current, verified)
-      if (verified?.live && edit.field.override === false && path === p.path && p.source === latest.current.project?.files[path])
+      const result = prepareInlineEdit(edit, latest.current, verified)
+      const { path, source, revision, placement } = result
+      if ('format' in result && result.format && p.source === latest.current.project?.files[path])
+        rememberLivePatches(p.frame, p.source, source, [{ kind: 'caption-format', format: result.format }],
+          [{ kind: 'caption-format', format: { ...result.format, reverse: true } }])
+      if (verified?.live && edit.field.override !== undefined && path === p.path && p.source === latest.current.project?.files[path])
         rememberLiveCaption(p.frame, p.source, source, verified.live, edit.value, edit.field.replace(edit.value))
       if (verified && edit.program) moved.current = { placement: path === p.path ? { ...p, source } : p,
         hit: verified, program: { ...edit.program, value: edit.value } }
@@ -148,7 +158,14 @@ export function useGlxInline(options: Options) {
   useLayoutEffect(() => {
     setMarquee(undefined)
     setOutline(undefined)
-    const after = moved.current
+    // The same live frame moves to the source view and back. Re-hit the
+    // original element without focusing the canvas or reusing a stale rect.
+    if (options.sourcePath && outline?.selected && outline.placement.path === options.sourcePath)
+      beforeSource.current = outline
+    const previous = beforeSource.current
+    if (!options.sourcePath) beforeSource.current = null
+    const after: typeof moved.current = moved.current ?? (options.active && previous &&
+      previous.placement.pageId === options.pageId && previous.placement.revision === options.revision ? previous : null)
     moved.current = null
     if (after && options.active && !options.readOnly && options.revision !== undefined &&
         options.project?.files[after.placement.path] === after.placement.source) {
@@ -176,7 +193,7 @@ export function useGlxInline(options: Options) {
       })
     }
     return () => { gesture.current?.abort(); restoring.current?.abort() }
-  }, [options.active, options.pageId, options.revision, options.readOnly])
+  }, [options.active, options.pageId, options.revision, options.readOnly, options.sourcePath])
   useLayoutEffect(() => { latest.current.onHit?.(undefined) }, [options.active, options.pageId])
 
   function selectHit(p: InlinePlacement, hit: EditorHit) {
@@ -189,7 +206,7 @@ export function useGlxInline(options: Options) {
   function selectMembers(items: InlineMember[]) {
     const [first] = items
     if (!first) return clearSelection()
-    if (items.length === 1) return selectHit(first.placement, first.hit)
+    if (items.length === 1 && (first.fields?.length ?? 0) < 2) return selectHit(first.placement, first.hit)
     setOutline({ ...first, group: items, dx: 0, dy: 0, selected: true })
     latest.current.onHit?.(undefined)
   }
@@ -441,12 +458,23 @@ export function useGlxInline(options: Options) {
     const project = options.project
     if (outline.group) {
       const group = outline.group
+      const fields = selectedFields(group)
+      const bounds = unionBoxes(fields.map(({ rect }) => ({
+        left: rect.x, top: rect.y, width: rect.width, height: rect.height })))!
       return createPortal(<>
-        <div ref={anchor} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-          {group.map(({ hit: item }, i) => <div key={i} className="glx-inline-outline" data-selected={!!outline.selected}
-            data-moving={!!(dx || dy)} style={{ left: placement.left + item.rect.x + dx,
-              top: placement.top + item.rect.y + dy, width: item.rect.width, height: item.rect.height }}/>)}
+        <div ref={anchor} style={{ position: 'absolute', pointerEvents: 'none', ...bounds,
+          left: placement.left + bounds.left + dx, top: placement.top + bounds.top + dy }}>
+          {fields.map(({ rect }, i) => <div key={i} className="glx-inline-outline" data-selected={!!outline.selected}
+            data-moving={!!(dx || dy)} style={{ left: rect.x - bounds.left,
+              top: rect.y - bounds.top, width: rect.width, height: rect.height }}/>)}
         </div>
+        {outline.selected && !busy && options.onAsk && <GlxInlineBar anchor={anchor} label="网页多选工具" hit={hit}>
+          <QuickBarLabel>已选 {fields.length} 项</QuickBarLabel>
+          <QuickBarButton label="引用到 AI" text="AI" icon={<Sparkles size={14} />} onClick={() => {
+            if (!writable(placement, latest.current)) return options.onError(outdated)
+            options.onAsk?.({ ...target, hint: selectionHint(fields) })
+          }} />
+        </GlxInlineBar>}
         {outline.selected && !busy && <GlxInlineGeometry placement={placement} hit={hit} anchor={anchor}
           onMove={(x,y) => move(placement, hit, x, y, group)} onCancel={clearSelection} onError={options.onError} />}
       </>, placement.host)
@@ -531,6 +559,6 @@ export function useGlxInline(options: Options) {
     selectHit(placement, hit)
     if (text) editText(placement, hit, true)
   }
-  const selectionCount = outline?.selected ? outline.group?.length ?? 1 : draft ? 1 : 0
+  const selectionCount = outline?.selected ? outline.group?.reduce((n, item) => n + (item.fields?.length ?? 1), 0) ?? 1 : draft ? 1 : 0
   return { surface, overlay: <>{overlay()}{back}{picker.overlay}{table.overlay}</>, editing: !!draft || !!body || picker.editing || table.editing, flush, clearSelection, pickTarget, selectObject, selectionCount }
 }

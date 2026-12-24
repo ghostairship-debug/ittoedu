@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { programReadingKey, recordReadings } from '../../core/v2/guolingLinkageTargets'
-import { inspectProgramDataRows } from '../../shared/html/programDataRows'
+import { programListsAt } from '../../shared/html/programDataRows'
+import { exceedsScriptBudget, hasLargeScript } from '../../shared/html/programRouteSyntax'
 import type { ProgramRoutes } from '../../shared/html/programRoutes'
 import { editProgramStructure, type ProgramStructureEdit } from '../../shared/html/programStructure'
 import { ProgramStructureEditors, type ProgramSection } from '../ui/ProgramStructureEditors'
@@ -11,7 +12,7 @@ export type GlxProgramInput = { prepare(): string | undefined; accepted(): void 
 
 /** The same script fields, conditions and references used by standalone HTML.
  * Only the GLX source tab knows whether its current revision can be written. */
-export function GlxProgramFields({ source, html, program, blocked, commit, issue, onPending, input, project, path, onBindings }: {
+export function GlxProgramFields({ source, html, program, blocked, commit, issue, onPending, input, project, path, onBindings, range }: {
   source: string
   project?: ProjectData
   path: string
@@ -23,11 +24,26 @@ export function GlxProgramFields({ source, html, program, blocked, commit, issue
   issue(message: string): void
   onPending(pending: boolean): void
   input: { current: GlxProgramInput | undefined }
+  range?: { from: number; to: number }
 }) {
   const [opened, setOpened] = useState(false)
   const kind = html ? 'html' : 'module'
-  const lists = useMemo(() => opened ? inspectProgramDataRows(source, program?.name, kind) : [],
-    [opened, source, program, kind])
+  const panel = useRef<HTMLDetailsElement>(null)
+  const request = useMemo(() => range && { range, source }, [range])
+  const address = request?.source === source ? request.range : undefined
+  // Ordinary search navigation must not force a full parse of a bundle
+  // already deferred by interactive discovery. Opening the form still can.
+  const requested = useMemo(() => !!address && address.from < address.to &&
+    !(html ? hasLargeScript(source) : exceedsScriptBudget(source)), [address,source,html])
+  const analyze = opened || requested
+  const { lists, target } = useMemo(() => analyze ? programListsAt(source, program?.name, kind, address) : { lists: [], target:undefined },
+    [analyze, source, program, kind, address])
+  useLayoutEffect(() => {
+    if (target && panel.current) {
+      panel.current.open = true
+      setOpened(true)
+    }
+  }, [target])
   const canBind = !!onBindings && !!project && lists.length > 0 &&
     (project.bindings.links.some(link => link.to.path === path) || Object.keys(project.files).some(name => /\.xlsx$/i.test(name)))
   // Resolve the same unique record addresses as the existing GLX data dialog.
@@ -55,6 +71,7 @@ export function GlxProgramFields({ source, html, program, blocked, commit, issue
   }
   if (program) sections.push({ key: 'program', html: source, routes: program, change, stage })
   for (const list of lists) sections.push({ key: 'data:' + list.key, html: source, list, change, stage,
+    target: target?.group === list.key ? target : undefined,
     binding(id, field) {
       if (!targets || !project || !onBindings) return
       const key = programReadingKey(list.name + ' · ' + id, field)
@@ -64,7 +81,7 @@ export function GlxProgramFields({ source, html, program, blocked, commit, issue
         open: () => onBindings({ targetPath: path, targetField: key }) }
     },
   })
-  return <details className="glx-program-fields" onToggle={event => { if (event.currentTarget.open) setOpened(true) }}>
+  return <details ref={panel} className="glx-program-fields" onToggle={event => { if (event.currentTarget.open) setOpened(true) }}>
     <summary>程序字段与条件</summary>
     {opened && <>
       <ProgramStructureEditors sources={sections} blocked={blocked} onIssue={issue} onPending={onPending} />

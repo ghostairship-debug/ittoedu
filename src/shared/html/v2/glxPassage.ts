@@ -3,19 +3,14 @@ import { renderDocumentMath } from '../../document/render'
 import { applyHtmlSourceEdit } from '../htmlSourceEdits'
 import { escapeHtmlAttribute, escapeHtmlText } from '../htmlSourceEscaping'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
+import { selectedPassage, type Passage } from './glxPassageText'
 
-export type Passage = { source: string; from: number; to: number }
+export { selectedPassage, type Passage }
 export type PassageNote = { from: number; to: number; quote: string; text: string; stale: boolean }
 const noteStart = '<!--作者批注 '
 const literal = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 const noteComment = (quote: string, text: string, length: number, detached?: boolean) =>
   noteStart + literal({ quote, text, length, ...(detached && { detached: true }) }).replaceAll('-', '\\u002d') + '-->'
-
-export function selectedPassage({ source, from, to }: Passage) {
-  const text = source.slice(from, to)
-  return scanHtmlSource(text).tokens.filter(t => t.kind === 'text')
-    .map(t => decodeHtmlEntities(text.slice(t.span.start, t.span.end))).join('')
-}
 
 function checkRange({ source, from, to }: Passage, fill = false) {
   const { tokens } = scanHtmlSource(source)

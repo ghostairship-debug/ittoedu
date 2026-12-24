@@ -6,6 +6,7 @@ import { compileHtml, ReaderSources } from '../../../src/core/delivery/html'
 import { renderGlxSource } from '../../../src/main/workbench/glx/GlxPreview'
 import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { editProgramStructure, inspectProgramStructure } from '../../../src/shared/html/programStructure'
 import { canvasRecord } from '../../../src/shared/html/v2/glxCanvasRows'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -139,6 +140,45 @@ it('从画面拖动实际绘制记录，明确选择同移后一次改回外链�
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 25000)
+
+it('独立 HTML 在数据列表里改第二条的 x 并勾选同移，重开后点击范围随西门移动', async () => {
+  const source = html.replace('<script type="module" src="./map.js"></script>', '<script>' + map + '</script>')
+  const bundle = await build({ stdin: { contents: `
+    import { createRoot } from 'react-dom/client'
+    import { ProgramStructureEditors } from './src/renderer/ui/ProgramStructureEditors'
+    const sources = window.lists.map(list => ({ key:list.key, html:window.source, list,
+      change:async edit => { window.edits.push(edit); return true } }))
+    createRoot(document.querySelector('main')).render(<ProgramStructureEditors sources={sources} blocked={false} onIssue={console.error} />)
+  `, loader:'tsx', resolveDir:process.cwd() }, bundle:true, write:false, outdir:'in-memory', platform:'browser',
+    jsx:'automatic', define:{ 'process.env.NODE_ENV':'"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline:true })
+    page.setDefaultTimeout(4000)
+    await page.setContent('<main></main>')
+    await page.evaluate(props => Object.assign(window, props) && true, { source, lists:inspectProgramStructure(source).lists, edits:[] })
+    for (const file of bundle.outputFiles) {
+      if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
+      else await page.addScriptTag({ content:file.text })
+    }
+    const pins = page.locator('section.program-route').filter({ hasText:'pins' })
+    await pins.getByRole('button', { name:'编辑数据「西门」' }).click()
+    await pins.getByLabel('x', { exact:true }).fill('390')
+    await pins.getByRole('checkbox', { name:/同移点击范围/ }).check()
+    await pins.getByRole('button', { name:'应用' }).click()
+    const edits = await page.evaluate(() => Reflect.get(window,'edits'))
+    expect(edits).toHaveLength(1)
+    const next = editProgramStructure(source, edits[0])!
+    expect(next).toContain('name:"西门",x:390,y:120')
+    expect(next).toContain('name:"西门",x:380,y:110')
+    await page.setContent(next)
+    const canvas = page.locator('canvas'), rect = (await canvas.boundingBox())!
+    for (const [x,y,result] of [[.21,.50,'不是入口'],[.46,.50,'西门'],[.84,.63,'东门']] as const) {
+      await canvas.click({ position:{ x:x*rect.width, y:y*rect.height } })
+      expect(await page.locator('output').textContent()).toBe(result)
+    }
+  } finally { await browser.close() }
+}, 15000)
 
 it('内联同名记录按实际绘制对象定位，未勾选时保留独立点击范围，遮挡处不提供移动', async () => {
   const inline = html.replace('<script type="module" src="./map.js"></script>', '<script>' +

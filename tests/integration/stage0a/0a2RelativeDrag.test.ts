@@ -21,6 +21,48 @@ const source = `<!doctype html><style>
   </button>
 </div>`
 
+it('moves a spaced heading and its live inline readout as one box, leaving independent links alone', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline:true })
+    for (const display of ['flex','grid']) {
+      const html = `<!doctype html><style>
+        h3{display:${display};justify-content:space-between;grid-template-columns:auto auto;margin:90px 0 12px}
+      </style><main>
+        <h3>Available seats <output id="total">12</output></h3>
+        <button onclick="document.querySelector('#total').value='11'">Book</button>
+        <h3>Details <a href="#total">Read</a></h3>
+      </main>`
+      await page.setContent(html)
+      const {key,record,geometry,other} = await page.evaluate(factory => {
+        const create = new Function('return ' + factory)() as typeof createDomAuthoring
+        const author = create(document.documentElement,{records:()=>({})})
+        try {
+          const rect = document.querySelector('h3')!.getBoundingClientRect()
+          const hit = author.hit(rect.x+rect.width*.6,rect.y+rect.height/2)!
+          const other = author.geometry(document.querySelector('h3:last-child')!.firstChild!)?.textBlock
+          return {key:hit.authorKey,record:hit.record,geometry:author.geometry(hit.node)!,other}
+        } finally { author.dispose() }
+      }, domAuthoringFactorySource())
+      expect(geometry.textBlock).toBeDefined()
+      expect(other).toBeUndefined()
+      const gesture = new LocalAuthorTransformGesture({ kind:record.kind, mode:'drag', geometry,
+        rootToSurface:[1,0,0,1,0,0],surfaceToPointer:[1,0,0,1,0,0],pointer:{x:0,y:0} })
+      const moved = gesture.update({x:7,y:-36}).geometry
+      const saved = patchHtmlAuthoringRecords(html,{[key]:{...record,overrides:{geometry:moved}}})
+      const positions = () => page.locator('h3,output,button').evaluateAll(nodes => nodes.map(node => {
+        const { x,y } = node.getBoundingClientRect()
+        return [x,y]
+      }))
+      const before = await positions()
+      await page.setContent(saved)
+      expect(await positions()).toEqual(before.map(([x,y],i) => i < 2 ? [x+7,y-36] : [x,y]))
+      await page.getByRole('button',{name:'Book'}).click()
+      expect(await page.locator('output').textContent()).toBe('11')
+    }
+  } finally { await browser.close() }
+})
+
 it('preserves responsive anchors but adds the same local displacement in HTML and GLX at every width', async () => {
   const browser = await launchTestChromium()
   try {

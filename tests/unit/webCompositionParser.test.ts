@@ -8,6 +8,14 @@ import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResou
 const nodes = (html: string) => flattenHtmlSourceNodes(inspectHtmlSource(html).roots)
 
 describe('HTML source composition', () => {
+  it('edits one nested JSON value without rounding sibling IDs, or closing the data script', () => {
+    const html = '<script type="application/json">{"id":9007199254740993, "cards":[{"name":"Same"}, {"name": "Same"}]}</script>'
+    const target = inspectHtmlSource(html).data[0]!.address
+    const edit = applyHtmlSourceEdit(html, { type: 'data', target, path: ['cards', 1, 'name'], value: 'New </script>' })
+    expect(edit).toMatchObject({ ok: true, source: html.replace('"Same"}]', '"New \\u003c/script>"}]') })
+    expect(applyHtmlSourceEdit(html, { type: 'data', target, path: ['cards', 3, 'name'], value: 'X' })).toMatchObject({ ok: false })
+  })
+
   it('locates CSS, HTML/SVG, template contents and JSON without assigning editor identities', () => {
     const css = '.cards{display:grid;grid-template-columns:2fr 3fr;gap:24px}@media(max-width:600px){.cards{display:block}}'
     const html = `<!--before--><!DOCTYPE html><html lang="zh"><head><style>${css}</style></head><body>

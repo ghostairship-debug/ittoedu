@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { deliveryScopeSchema } from '../../core/v2/glxDeliveryScope'
 
+export const slideMediaExtensions: Record<string, string> = {
+  'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav',
+  'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'video/mp4': 'mp4',
+}
+
 // The native picker chooses the destination. Only the project branch accepts
 // a passphrase, and null explicitly selects an ordinary, app-wrapped copy.
 export const glxDeliveryRequestSchema = z.discriminatedUnion('type', [

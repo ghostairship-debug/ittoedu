@@ -64,6 +64,19 @@ it('maps one rendered Vue site, preserves template escaping and follows the actu
     const external = await lookup(3, '取票', 'b')
     expect(external?.name).toBe('data.ts')
     expect(external?.from).toBe(data.lastIndexOf("'取票'"))
+    const nestedData = "export const layout = [{items:[{id:'b', label:'取票'}]},{items:[{id:'a', label:'取票'}, {id:'b', label:'取票'}]}]"
+    const nested = { ...module, sourcesContent: [nestedData] }
+    const nestedSource = sorted.replace(/const rows=.+/, "import { layout } from './data'; const period = 1; const {items:rows} = layout[period]")
+    maps.set('courseware-preview://test/data.ts', { name: 'data.ts', encoded: Buffer.from(JSON.stringify(nested)).toString('base64') })
+    remember(nestedSource)
+    const nestedHit = await lookup(3, '取票', 'b')
+    expect(nestedHit?.name).toBe('data.ts')
+    expect(nestedHit?.from).toBe(nestedData.lastIndexOf("'取票'"))
+    remember(nestedSource.replace('period = 1', 'period = choose()'))
+    expect(await lookup(3, '取票', 'b')).toBeNull()
+    remember(nestedSource.replace('period = 1', 'period = 1; layout.reverse()'))
+    expect(await lookup(3, '取票', 'b')).toBeNull()
+    maps.set('courseware-preview://test/data.ts', { name: 'data.ts', encoded: Buffer.from(JSON.stringify(module)).toString('base64') })
     const swap = '; [rows[0].id, rows[1].id] = [rows[1].id, rows[0].id]'
     remember(source.replace(' as const', swap))
     expect(await lookup(3, '取票', 'b')).toBeNull()

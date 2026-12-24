@@ -74,7 +74,7 @@ async function originFor(project: ProjectData, docs: Map<string, EmbeddedOfficeS
 }
 
 
-/** Change only the markers, never the adopted text or layout. */
+/** Convert the chosen fields with the exact values offered in the preview. */
 async function convert(copy: ProjectData, path: string, fields: Conversion[], sourceId: string) {
   const values: Record<string, string> = Object.create(null)
   const edits: EmbeddedOfficeFieldEdit[] = []
@@ -161,32 +161,38 @@ export async function transferOfficeLinks(project: ProjectData, read: Read, sele
       for (const item of items) skip(item.name, label, message(error))
       continue
     }
-    const consumers = new Map<string, PortableOfficeGroup['consumers'][number]>()
-    const fields = new Map<string, Conversion[]>()
+    const bucket = () => ({ consumers: new Map<string, PortableOfficeGroup['consumers'][number]>(),
+      fields: new Map<string, Conversion[]>() })
+    const matching = bucket(), updates = bucket()
     for (const { name, field, location } of items) {
       try {
         const reading = origin.resolve(field.source)
-        if (reading.value !== field.value) {
-          skip(name, label, location + ' · ' + reading.label + ' 与当前文字不同。')
-          continue
-        }
+        const changed = reading.value !== field.value
+        if (changed) summary.skipped.push({ document: name, source: label, count: 1, refresh: true,
+          reason: location + ' · ' + reading.label + ' 与当前文字不同。' })
+        const { consumers, fields } = changed ? updates : matching
         const row = consumers.get(name) ?? { document: name, count: 0, locations: [] as string[] }
-        row.locations.push(location + ' ← ' + reading.label)
+        row.locations.push(location + ' ← ' + reading.label + (changed ? ' 「' + field.value + '」 → 「' + reading.value + '」' : ''))
         row.count++
         consumers.set(name, row)
         const list = fields.get(name) ?? []
-        list.push({ id: field.id, value: field.value, ref: reading.ref })
+        list.push({ id: field.id, value: reading.value, ref: reading.ref })
         fields.set(name, list)
       } catch (error) { skip(name, label, location + ' · ' + message(error)) }
     }
-    if (!fields.size) continue
-    // A selected disk workbook is taken in full. A change to an unreferenced
-    // sheet must invalidate that consent even if all visible values match.
-    const identity = [...fields].map(([id, list]) => [id, versions.get(id), list.map(f => [f.id, f.ref])])
-    const id = createHash('sha256').update(JSON.stringify([key, origin.id, origin.version, identity])).digest('hex')
-    summary.groups.push({ id, source: source.path, ...(embedded && { embedded: { ...embedded, name: origin.include?.name ?? embedded.name } }),
-      kind: origin.include ? 'include' : 'embedded', consumers: [...consumers.values()] })
-    plans.set(id, { origin, fields })
+    for (const group of [matching, updates]) {
+      const { fields, consumers } = group
+      if (!fields.size) continue
+      // A disk workbook is taken in full. Keep consent scoped to the shown
+      // version and values, including when the same source is chosen twice.
+      const identity = [...fields].map(([id, list]) => [id, versions.get(id), list])
+      const id = createHash('sha256').update(JSON.stringify([key, origin.id, origin.version, identity])).digest('hex')
+      const refresh = group === updates
+      const target = refresh ? (summary.updates ??= []) : summary.groups
+      target.push({ id, source: source.path, ...(embedded && { embedded: { ...embedded, name: origin.include?.name ?? embedded.name } }),
+        ...(refresh && { refresh }), kind: origin.include ? 'include' : 'embedded', consumers: [...consumers.values()] })
+      plans.set(id, { origin, fields })
+    }
   }
   if (!selected?.length) return { summary, converted: 0 }
   if (selected.some(id => !plans.has(id))) throw new Error('来源文件或可转换的关联已变化，请重新预览并核对所选引用。')
@@ -194,7 +200,7 @@ export async function transferOfficeLinks(project: ProjectData, read: Read, sele
   let converted = 0
   for (const id of new Set(selected)) {
     const { origin, fields } = plans.get(id)!
-    const sourceId = origin.id ?? addSource(project, origin.include!)
+    const sourceId = origin.id ??= addSource(project, origin.include!)
     for (const [consumer, list] of fields) {
       await convert(project, consumer, list, sourceId)
       converted += list.length

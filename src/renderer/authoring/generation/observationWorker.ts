@@ -25,15 +25,22 @@ function mount(input: ObservationWorkerInput) {
   // only visited pages alive, each with its own form values and script realm.
   const visits = new Map<string, { wrapper: HTMLDivElement; root: ReturnType<typeof createRoot>; loaded: Set<string> }>()
   const diagnostics: string[] = []
-  const history = createGlxHistory()
+  const history = createGlxHistory(deck.variables)
   let stopGestures: (() => void) | undefined
   const showing = new WeakMap<HTMLIFrameElement, boolean>()
+  const entered = new WeakMap<HTMLIFrameElement, string>()
   function visibility(frame: HTMLIFrameElement) {
     const visible = !frame.closest('[hidden]')
-    if (showing.get(frame) === visible) return
-    showing.set(frame, visible)
-    frame.contentWindow?.postMessage({ type: visible ? 'glx.pageshow' : 'glx.pagehide' }, '*')
-    frame.contentWindow?.postMessage({ type: 'glx.media.control', playing: visible }, '*')
+    if (showing.get(frame) !== visible) {
+      showing.set(frame, visible)
+      frame.contentWindow?.postMessage({ type: visible ? 'glx.pageshow' : 'glx.pagehide' }, '*')
+      frame.contentWindow?.postMessage({ type: 'glx.media.control', playing: visible }, '*')
+    }
+    if (!visible || !state) entered.delete(frame)
+    else if (entered.get(frame) !== state.id) {
+      entered.set(frame,state.id)
+      frame.contentWindow?.postMessage({ type:'glx.statechange', id:state.id, sourceIds:state.sourceIds }, '*')
+    }
   }
   let active: ProjectData['deck']['pages'][number] | undefined
   let state: ProjectData['canvas']['states'][number] | undefined
@@ -105,9 +112,10 @@ function mount(input: ObservationWorkerInput) {
   }
 
   function navigate(event: MessageEvent) {
-    if (event.data?.type !== 'glx.navigate' || !active) return
+    if (!['glx.navigate','glx.variable'].includes(event.data?.type) || !active) return
     const source = Array.from(container.querySelectorAll('iframe')).find(f => f.contentWindow === event.source)
     if (!source || source.closest('[hidden]')) return
+    if (event.data.type === 'glx.variable') return history.variable(event)
     const holder = source.closest<HTMLElement>('[data-block-id]')
     const blockId = holder?.dataset.blockId
     const deliver = (command: Parameters<typeof history.resolve>[4]) => {

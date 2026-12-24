@@ -63,6 +63,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const [handles, setHandles] = useState<{ x: number; y: number; anchors?: DOMPoint[] }[]>([])
   const [corner, choose] = useState(-1)
   const [sharedPath, setSharedPath] = useState<number>()
+  const [pathIndex, setPathIndex] = useState(0)
   const [reset, resetPreview] = useState(0)
   const [busy, wait] = useState(false)
   const [error, report] = useState('')
@@ -77,7 +78,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const model = useMemo(() => parse(draft), [draft])
   const ratio = model?.size ? model.size.width / model.size.height : 1
   const layer = model?.layers[index]
-  const vertices = useMemo(() => layer ? pathVertices(layer,sharedPath === index) : [], [layer,sharedPath,index])
+  const parts = useMemo(() => layer && usePath(layer)?.paths, [layer])
+  const part = parts?.[pathIndex] ? pathIndex : 0
+  const vertices = useMemo(() => layer ? pathVertices(layer,sharedPath === index,part) : [], [layer,sharedPath,index,part])
   const controlStart = handles.findIndex(h => h.anchors)
   const text = layer && ['text', 'tspan'].includes(layer.localName) && !layer.childElementCount
   const linked = layer?.id && bindings?.get(layer.id)
@@ -86,6 +89,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const symbol = layer?.localName === 'use' && reference(layer)?.startsWith('#') ? reference(layer) : undefined
   const instances = symbol && model?.layers.filter(el => el.localName === 'use' && reference(el) === symbol)
   useLayoutEffect(() => setSharedPath(undefined),[index,symbol])
+  useLayoutEffect(() => setPathIndex(0), [index])
   const dirty = useRef(onDirty)
   dirty.current = onDirty
   const composing = useRef(false)
@@ -103,9 +107,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     const node = rendered.current[index]
     setBox(node?.getBoundingClientRect())
     const moving = move.current
-    const matrix = node && (moving?.node === node && moving.point ? moving.inverse.inverse() : vertexMatrix(node))
+    const matrix = node && vertices.length ? moving?.node === node && moving.point ? moving.inverse.inverse() : vertexMatrix(node,part) : null
     const project = (p: { x: number; y: number }) => new DOMPoint(p.x, p.y).matrixTransform(matrix!)
-    setHandles(matrix ? svgVertices(usePath(node)?.path ?? node).map(p => {
+    setHandles(matrix ? svgVertices(usePath(node,part)?.path ?? node).map(p => {
       const { x, y } = project(p)
       return { x, y, anchors: p.anchors?.map(project) }
     }) : [])
@@ -130,7 +134,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     const observer = new ResizeObserver(refresh)
     if (preview.current) observer.observe(preview.current)
     return () => observer.disconnect()
-  }, [index, model, frame, reset])
+  }, [index, model, frame, reset, part])
 
   // Raster image consumers cannot inspect SVG nodes. Measure the chosen
   // layer in the original viewport and refresh it after every graphic edit.
@@ -189,7 +193,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     const point = vertices[Number((e.target as HTMLElement).dataset.vertex)]
     if (point && nodes[index]) {
       const node = nodes[index]
-      const inverse = vertexMatrix(node)?.inverse()
+      const inverse = vertexMatrix(node,part)?.inverse()
       if (!inverse || !Number.isFinite(inverse.a)) return
       choose(vertices.indexOf(point))
       move.current = { index, node, inverse, x:e.clientX, y:e.clientY, point, original:'' }
@@ -220,7 +224,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     const { point } = m
     if (point && e.shiftKey) {
       m.snap ??= rendered.current.flatMap<{ x: number; y: number }>(node => {
-        const matrix = node.getScreenCTM()
+        const matrix = node === m.node ? m.inverse.inverse() : node.getScreenCTM()
         if (!matrix) return []
         const points = node === m.node ? vertices : svgVertices(node)
         if (points.length) return points.filter(v => !v.anchors && v !== point)
@@ -379,6 +383,13 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
                   node.setAttribute('data-brace-curve',e.target.value)
                   node.setAttribute('d',brace(size[2],size[3],+e.target.value))
                 })} /></label>}
+            {parts && parts.length > 1 && <label>实例内路径<select aria-label="实例内路径" style={{minWidth:0}} value={part}
+              onChange={e => { setPathIndex(Number(e.target.value)); choose(-1) }}>
+              {parts.map((path, i) => <option key={i} value={i}>
+                {i + 1} · {path.getAttribute('aria-label') || path.querySelector('title')?.textContent || path.id ||
+                  path.getAttribute('fill') || path.getAttribute('stroke') || '路径'}
+              </option>)}
+            </select></label>}
             {instances && !!vertices.length && <label>路径范围<select aria-label="路径修改范围" value={sharedPath===index?'all':'one'}
               onChange={e => setSharedPath(e.target.value==='all'?index:undefined)}>
               <option value="one">仅此实例</option>

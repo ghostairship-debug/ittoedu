@@ -57,7 +57,7 @@ const exerciseProgress = `
 
 // A save and its revision check share a single IndexedDB transaction across
 // tabs. A cleared record keeps only the revision so a stale tab can't undo it.
-export function readerProgress(project: ProjectData, states: boolean, cameras: boolean) {
+export function readerProgress(project: ProjectData, states: boolean, cameras: boolean, variables = false) {
   const exercises = hasReaderExercise(project)
   const gated = project.deck.pages.some(p => p.requires)
   return `
@@ -72,6 +72,7 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
     ${states ? `const initialBlocks = new Map([...document.querySelectorAll('[data-block]')].map(b => [b,b.hidden]))` : ''}
     const snapshot = () => ({...current()
       ${gated ? ',visited:[...journey.visited]' : ''}
+      ${variables ? ',variables:[...variables.values]' : ''}
       ${states ? ',steps:pages.map(p => [p.dataset.page,p.dataset.state])' : ''}
       ${exercises ? ',answers:captureQuestions()' : ''}})
     function resume(data) {
@@ -88,8 +89,9 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
       }` : ''}
       ${exercises ? 'restoreQuestions(data.answers ?? [])' : ''}
       journey.clear()
+      ${variables ? 'if (data.variables) { variables.values.clear(); for (const [name,value] of data.variables) variables.api.setVariable(name,value) }' : ''}
       ${gated ? 'for (const id of data.visited ?? []) journey.visited.add(id)' : ''}
-      go(data.pageId,${cameras ? 'cameras.find(c => c.id === data.cameraId && c.pageId === data.pageId && !c.block?.hidden)' : 'undefined'},true)
+      go(data.pageId,${cameras ? 'cameras.find(c => c.id === data.cameraId && c.pageId === data.pageId && !c.block?.hidden)' : 'undefined'},true${variables ? ',true' : ''})
       tell('已恢复本机进度。')
     }
     function busy(value) { save.disabled = restore.disabled = clear.disabled = value }

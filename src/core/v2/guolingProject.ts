@@ -42,14 +42,23 @@ const placementClick = destination.extend({
 }).refine(click => (click.trigger === 'drop') === !!click.dropBlockId, '只有拖入动作需要指定落点')
   .refine(click => hasDestination(click) || !!click.emphasis && !click.pageId && !click.cameraId && !click.stateId,
     '请选择固定页面、返回来处或强调效果，镜头须指定所属页面')
+const variable = object({ name: z.string().trim().min(1), value: z.union([z.string(), z.boolean(), z.number(), z.null()]) })
+const variableTest = variable.extend({ op: z.enum(['==','!=','>','>=','<','<=','exists']) })
+  .refine(v => v.op !== 'exists' || typeof v.value === 'boolean', '请选择变量是否存在')
+const requirement = object({ states: z.array(id), variables: z.array(variableTest).optional(),
+  from: z.array(id).min(1).optional(), deny: z.boolean().optional(),
+  match: z.enum(['all','any']), message: z.string().trim().min(1) })
+  .refine(r => !!r.states.length || !!r.variables?.length, '请选择至少一项进入条件')
+export type PageRequirement = z.output<typeof requirement>
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
   path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets, background: pageBackground.optional(),
   transition: object({ seconds: z.number().nonnegative(), effect: z.enum(['fade', 'slide']),
     from: z.enum(['left', 'right', 'top', 'bottom']).optional(),
     easing: z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']).optional() }).optional(),
-  requires: object({ states: z.array(id).min(1), match: z.enum(['all','any']), message: z.string().trim().min(1) }).optional(),
+  requires: requirement.safeExtend({additional:z.array(requirement).optional()}).optional(),
   flowPosition: object({ x: z.number(), y: z.number() }).optional(), thumbnail: thumbnail.optional(),
+  demo: object({ mode: z.enum(['states', 'program']), seconds: z.number().min(0.5).max(3600) }).optional(),
 })
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
   .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
@@ -121,6 +130,7 @@ export const route = object({
 })
 export const state = object({
   id, pageId: id, name: id, initial: z.boolean().optional(), visibleBlockIds: z.array(id).optional(),
+  skipDemo: z.boolean().optional(),
   background: pageBackground.optional(),
 })
 const endpoint = object({ path: sourcePath, field: id })
@@ -147,6 +157,7 @@ export const deckSchema = object({
     pages:z.array(id).optional(), corner:z.enum(['left','right','top']), theme:z.enum(['light','dark','blue']),
     collapsed:z.boolean() }).optional(),
   mix: object({ volume: z.number().min(0).max(1), muted: z.boolean(), duck: z.number().min(0).max(1) }).partial().optional(),
+  variables: z.array(variable).refine(items => new Set(items.map(v => v.name)).size === items.length, '共享变量名重复').optional(),
   pages: z.array(page).min(1), toc: z.array(chapter), navigation: z.enum(['linear', 'authored']).optional(),
   showToc: z.boolean().optional(), showControls: z.boolean().optional(), entryPageId: id.optional(),
   background: pageBackground.optional(),
@@ -351,14 +362,34 @@ function unique<T extends { id: string }>(values: T[]) {
   }
 }
 
-// A state excluded from a partial export or deleted by the author cannot
-// be visited. Retain only the conditions that exist in the current scope.
+export function pageRequirements(value?: Page['requires'] | null): PageRequirement[] {
+  if (!value) return []
+  const { additional, ...first } = value
+  return [first, ...additional ?? []]
+}
+
+export function combinePageRequirements([first,...additional]: PageRequirement[]): Page['requires'] {
+  return first && { ...first, ...(additional.length && {additional}) }
+}
+
+// Never widen a source-specific rule to all pages if its last source disappears.
+export function projectPageRequirements(page: Page, sourceId: (id:string) => string | undefined, stateId: (id:string) => string | undefined) {
+  if (!page.requires) return
+  const groups = pageRequirements(page.requires).flatMap(group => {
+    const from = group.from?.flatMap(id => sourceId(id) ?? [])
+    const states = group.states.flatMap(id => stateId(id) ?? [])
+    if (from?.length === 0 || !states.length && !group.variables?.length) return []
+    return [{ ...group, states, ...(from && {from}) }]
+  })
+  if (groups.length) page.requires = combinePageRequirements(groups)
+  else delete page.requires
+}
+
 export function retainPageRequirements(pages: Page[], states: ProjectData['canvas']['states']) {
   const available = new Set(states.map(s => s.id))
-  for (const page of pages) if (page.requires) {
-    page.requires.states = page.requires.states.filter(id => available.has(id))
-    if (!page.requires.states.length) delete page.requires
-  }
+  const retained = new Set(pages.map(p => p.id))
+  for (const page of pages) if (page.requires) projectPageRequirements(page,
+    id => retained.has(id) ? id : undefined, id => available.has(id) ? id : undefined)
 }
 
 /** Validate cross-file invariants on a detached metadata graph. Binary values are read-only here. */
@@ -392,8 +423,12 @@ export function parseProject(input: unknown): ProjectData {
   for (const p of deck.pages) {
     p.path = file(p.path)
     if (p.nextPageId) getPage(p.nextPageId)
-    for (const key of p.requires?.states ?? [])
-      if (getState(key).pageId === p.id) throw new Error('进入本页的条件需来自其他页面。')
+    for (const group of pageRequirements(p.requires)) {
+      for (const source of group.from ?? [])
+        if (getPage(source).id === p.id) throw new Error('来源页请选择其他页面。')
+      for (const key of group.states)
+        if (getState(key).pageId === p.id) throw new Error('进入本页的条件需来自其他页面。')
+    }
     if (p.background?.image) p.background.image = file(p.background.image)
     checkOutlets(p.outlets)
     owners.set(p.path, true)

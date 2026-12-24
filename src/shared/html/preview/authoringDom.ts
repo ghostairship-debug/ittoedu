@@ -86,11 +86,15 @@ export function webReadoutTail(binding: ComponentAuthorBinding, value: string) {
     return value.slice(binding.baseline.length)
 }
 
+// Text and non-interactive readouts can share their paragraph's frame.
+// Keep the same set when walking live descendants and locating the source.
+const textRunTags = /^(?:abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|output|q|s|samp|small|span|strong|sub|sup|time|u|var|wbr)$/
+
 /** DOM scope depths are measured from each field. Compare keys from the
  * shared paragraph instead. A key on an inline child is local to that child. */
-export function textBlockAddress(binding: ComponentAuthorBinding, scope: ComponentAuthorScope = {}) {
+export function textBlockAddress(binding: ComponentAuthorBinding, scope: ComponentAuthorScope = {}, inlineType = textRunTags) {
   let end = binding.path.length
-  while (end && /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code|time)$/.test(binding.path[end - 1]!.tag)) end--
+  while (end && inlineType.test(binding.path[end - 1]!.tag)) end--
   const path = binding.path.slice(0, end), normalized: ComponentAuthorScope = {}
   // Compare lines of the same button by its structural position. Its spoken
   // summary may already reflect the next selection when a second drag starts.
@@ -137,8 +141,8 @@ interface DomAuthorOptions {
  * dependencies explicit because the standalone document embeds this function. */
 function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-  readoutTail = webReadoutTail, unitFormat = captionFormat, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
-  shapeKeys = svgShapeKeys, observedRecord = atTextRevision, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
+  readoutTail = webReadoutTail, unitFormat = captionFormat, address = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
+  shapeKeys = svgShapeKeys, observedRecord = atTextRevision, imageLayout: typeof htmlImageLayout | null = htmlImageLayout, inlineType = textRunTags) {
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
@@ -285,7 +289,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   // A control's unique label remains the content address. Its ring, ornament
   // and click area share the actual control's frame, never a copied DOM tree.
   const controlSelector = 'button,a[href],[role="button"],[role="link"]'
-  const inlineType = /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code|time)$/
+  const blockAddress = (binding: ComponentAuthorBinding, scope?: ComponentAuthorScope) => address(binding, scope, inlineType)
   // A positioned block of typography can itself be a button. Keep each run
   // addressable, but never promote a paragraph to its panel or swallow a child control.
   const textBlockOf = (field: Element) => {
@@ -300,9 +304,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     // heading can use flex to align an emphasized word and its decoration.
     const prose = /^(?:p|blockquote|h[1-6])$/.test(box.localName)
       || box.localName === 'div' && box.querySelector('br') !== null
-    const flex = (prose || button) && css.display === 'flex'
+    const layout = (prose || button) && /^(?:inline-)?(?:flex|grid)$/.test(css.display)
     if (!/^(absolute|fixed)$/.test(css.position) && !((prose || button) && /^(static|relative)$/.test(css.position))
-      || css.display !== 'block' && css.display !== 'flow-root' && !flex && !(button && css.display === 'grid')
+      || css.display !== 'block' && css.display !== 'flow-root' && !layout
       || !box.offsetParent && css.position !== 'fixed' || shadowOf(box)) return
     for (const child of box.querySelectorAll('*')) {
       if (displayOnly(child)) continue
@@ -318,7 +322,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       if (!(child instanceof win.HTMLElement) || !(child.localName === 'br' || inlineType.test(child.localName))
         || child.matches('[role],[contenteditable],[tabindex],[onclick]') || child.onclick || shadowOf(child)) return
       const style = win.getComputedStyle(child)
-      const run = style.display === 'inline' || (button || flex && child.parentElement === box) && style.display === 'block'
+      const run = style.display === 'inline' || (button || layout && child.parentElement === box) && style.display === 'block'
         || button && /^(?:inline-)?(?:flex|grid)$/.test(style.display)
       if (style.position !== 'static' && !(prose && style.position === 'relative')
         || style.float !== 'none' || !run
@@ -2027,7 +2031,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
 export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit' | 'playback' = 'edit'): string {
   // Ordinary HTML supplies this once in the consumer, only if needed.
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
-  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),(${atTextRevision.toString()}),${layout})`
+  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),(${atTextRevision.toString()}),${layout},${textRunTags})`
   if (mode === 'playback') return `((root,options)=>${session}.playback)`
   return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session},(${observeDragBasis.toString()})))`
 }

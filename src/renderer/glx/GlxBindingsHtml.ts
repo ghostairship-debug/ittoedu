@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import { publicReadings } from '../../core/delivery/workbook'
 import { chartSettings } from './glxDataFigure'
+import { workbookTarget } from './glxWorkbookTarget'
 import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { externalTextField, listFieldsAt, observedField, programSourceAt, type EditorHit, type Field } from './glxSourceEditing'
@@ -35,11 +36,14 @@ export function bindingAtPoint(project: ProjectData, path: string, hit: EditorHi
   const target = direct ?? (related.length === 1 ? related[0] : undefined)
   if (target) return { targetPath: path, targetField: target.to.field }
   const html = project.files[path]
-  if (typeof html === 'string' && hit.readingIds?.length) {
-    const figure = chartSettings(html)?.value
-    const reading = hit.readingIds.find(id => /^reading-[A-Z]+[0-9]+$/.test(id))?.slice(8)
-    if (figure?.sheet && reading) {
-      const book = publicReadings(project, path).find(row => row.name === figure.sheet && row.occurrence === figure.occurrence)
+  if (typeof html === 'string' && project.bindings.publicCells?.length) {
+    const figure = hit.readingIds?.length && chartSettings(html)?.value
+    const ids = hit.readingIds?.filter(id => /^reading-[A-Z]+[0-9]+$/.test(id))
+    const source = figure && figure.sheet && ids?.length === 1
+      ? { sheet: figure.sheet, occurrence: figure.occurrence ?? 0, cell: ids[0].slice(8) } : workbookTarget(html, hit)
+    if (source) {
+      const reading = source.cell
+      const book = publicReadings(project, path).find(row => row.name === source.sheet && row.occurrence === source.occurrence)
       const item = book?.publicCells.find(row => row.cells.some(cell => (row.aliases?.[cell] ?? cell) === reading))
       const cell = item?.cells.find(key => (item.aliases?.[key] ?? key) === reading)
       if (item && cell) return { mode: 'publicCells', sourcePath: item.path, sheet: item.sheet, range: cell,

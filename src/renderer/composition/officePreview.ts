@@ -38,6 +38,7 @@ export async function buildEmbeddedOfficeHtml(snapshot: OfficeDocumentSnapshot, 
     // Standalone projections have no deck navigator. Multi-slide readers can
     // switch tabs in their immediate parent, even inside a sandboxed page.
     let jumps = ''
+    const localLinks = !view.linkedDeck && svg.includes('data-slide=')
     if (view.linkedDeck && svg.includes('data-slide=')) {
       jumps = `<script>
         function jump(e){
@@ -49,7 +50,7 @@ export async function buildEmbeddedOfficeHtml(snapshot: OfficeDocumentSnapshot, 
         addEventListener('click',jump,true);
         addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')jump(e)},true)
       </script>`
-    } else if (svg.includes('data-slide=')) {
+    } else if (localLinks) {
       const page = document.createElement('template')
       page.innerHTML = svg
       for (const link of page.content.querySelectorAll('a[data-slide]')) link.replaceWith(...link.childNodes)
@@ -65,6 +66,7 @@ export async function buildEmbeddedOfficeHtml(snapshot: OfficeDocumentSnapshot, 
       originals?.unsupported && '部分对象请在原件中核对',
       slide.animations?.length && !steps && '仅显示动画终态',
       slide.transition && '单页不播放换页效果',
+      localLinks && '单页不执行跨幻灯片跳转',
     ].filter(Boolean)
     if (limitations.length) report?.((steps || media ? '幻灯片保留可用交互，' : '幻灯片静态展示，') + limitations.join('、') + '。已保留完整原件。')
     return head + '<style>html,body{width:100%;height:100%;margin:0;overflow:hidden}body>svg{display:block;width:100%;height:100%}</style>' +

@@ -19,6 +19,45 @@ const change = (field:HTMLElement, value:string) => fireEvent.change(field,{targ
 
 afterEach(cleanup)
 
+it('共享变量按名称搜索，调序后试走，复制到另一触发并独立停用', async () => {
+  const save = vi.fn(), tried = vi.fn()
+  const button = hit('button',0)
+  button.box[2].id = 'check'
+  function Host() {
+    const [source,setSource] = useState('<body><button id="check">提交</button></body>')
+    return <GlxGestureEditor pageId="a" pages={pages} hit={button} source={source} variables={[{name:'分数',value:0}]}
+      onTry={tried} onSource={next => { save(next); setSource(next) }}/>
+  }
+  const ui = render(<Host/>)
+  const press = (name:string) => fireEvent.click(ui.getByRole('button',{name}))
+  const set = (name:string,arg:string,index=0) => change(ui.getAllByLabelText(name)[index],arg)
+  press('手势与条件')
+  set('添加触发','click')
+  set('目标页','b')
+  press('追加动作')
+  set('执行动作','addVariable',1)
+  set('共享变量名','分数')
+  set('变量值','-2')
+  expect(ui.getByText(/切页后变量可能不会写入/)).toBeTruthy()
+  press('上移动作2')
+  press('添加条件')
+  set('条件来源','variable')
+  set('共享变量名','奖励')
+  set('变量比较方式','exists')
+  await act(async () => { press('试走') })
+  expect(tried).toHaveBeenCalledTimes(1)
+  const first = readGlxGestures(save.mock.calls[0][0])[0]
+  expect(first.branches[0]).toEqual({when:[{source:'variable',target:'奖励',op:'exists',value:true}],
+    actions:[{kind:'addVariable',target:'分数',value:-2},{kind:'page',target:'b'}]})
+  set('搜索原件互动','奖励')
+  expect(ui.getByText('匹配互动 · 1')).toBeTruthy()
+  press('复制手势')
+  set('触发方式','dblclick')
+  fireEvent.click(ui.getByLabelText('启用'))
+  await act(async () => { press('应用手势') })
+  expect(readGlxGestures(save.mock.calls[1][0])).toEqual([first,{...first,enabled:false,trigger:{kind:'dblclick'}}])
+})
+
 it('binds real source and destination IDs once, captures a page without navigating and tries only after save', async () => {
   const html = '<body><button>卡片</button><aside>放这里</aside><input id="answer"><div hidden id="feedback">再试</div><script>window.keep=true</script><span id="other">卡片二</span></body>'
   const navigate = vi.fn(), tried = vi.fn(), save = vi.fn()

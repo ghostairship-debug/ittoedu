@@ -101,7 +101,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     return markGlxStaticText(observed ? observed.inline(inline) : inline)
   } : undefined
   const files = observed?.files ?? painted
-  const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark)
+  const sources = new ReaderSources(files ? { ...project, files } : project, options.mediaUrl, mark, true)
   const { block, clickable, pageId } = placement(project, path, options)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
@@ -120,7 +120,9 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     }, path), path) : ''
     const nested = clickable && content.includes('srcdoc=')
     const setup = await minify((options.editing && html ? observedTextSetup : '') + (observed ? textWriterSetup : '') +
-      workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted) : '') +
+      workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted, src => {
+        try { return sources.text(sources.path(path,src)) } catch { return undefined }
+      }, preview => { content = preview }) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
       (clickable && !html ? previewPlacement(false, nested) : ''))
     return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,

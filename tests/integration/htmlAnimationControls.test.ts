@@ -49,6 +49,48 @@ it('picks up DOMContentLoaded and onload openings once without taking over later
   } finally { await browser.close() }
 }, 20000)
 
+it('只有循环动画时可拖看一个往返周期，暂停、倒放和复位不清掉已提交内容', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    page.setDefaultTimeout(3000)
+    const html = `<style>@keyframes slide { to { transform:translateX(180px) } }
+      main { animation: slide 3s linear .5s infinite alternate }</style>
+      <body><main>滑块</main><aside style="animation:slide 4s linear infinite">参照</aside>
+      <button onclick="this.textContent='完成'">提交</button></body>`
+    await page.setContent(setAnimationControls(html, true))
+    const bar = page.getByRole('group', { name: '过场播放' })
+    const slider = bar.getByRole('slider')
+    const x = () => page.locator('main').evaluate(el => {
+      const transform = getComputedStyle(el).transform
+      return transform === 'none' ? 0 : new DOMMatrix(transform).m41
+    })
+    await page.getByText('提交').click()
+    await slider.fill('1.5')
+    expect(await x()).toBeCloseTo(90, 0)
+    expect(await slider.getAttribute('max')).toBe('6')
+    await slider.fill('4')
+    expect(await x()).toBeCloseTo(120, 0)
+    await bar.getByLabel('倒放').click()
+    await expect.poll(x).toBeGreaterThan(124)
+    await bar.getByLabel('暂停').click()
+    await bar.getByLabel('回到起点').click()
+    expect(await x()).toBeCloseTo(0, 0)
+    expect(await page.getByText('完成').count()).toBe(1)
+    await bar.getByLabel('继续').click()
+    await bar.getByLabel('收起播放条').click()
+    const hidden = bar.locator('input')
+    const stopped = await hidden.inputValue()
+    await expect.poll(x).toBeGreaterThan(1)
+    expect(await hidden.inputValue()).toBe(stopped)
+    await page.locator('main').evaluate(el => el.remove())
+    await bar.getByLabel('展开播放条').click()
+    await expect.poll(() => slider.getAttribute('max')).toBe('4')
+    await slider.fill('2')
+    expect(await page.locator('aside').evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m41)).toBeCloseTo(90, 0)
+  } finally { await browser.close() }
+})
+
 it('scrubs finite CSS effects offline on one clock, preserving game inputs and independent animation clocks', async () => {
   const browser = await launchTestChromium()
   try {

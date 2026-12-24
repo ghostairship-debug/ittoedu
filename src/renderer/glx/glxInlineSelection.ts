@@ -1,8 +1,19 @@
-import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
-import { elementAt, type EditorHit } from './glxSourceEditing'
+import type { EditorHit } from './glxSourceEditing'
 import { requestInlineBox, requestInlineHit, type InlinePlacement } from './glxInlineTarget'
 
-export type InlineMember = { placement: InlinePlacement; hit: EditorHit }
+type Field = { rect: EditorHit['rect']; text: string }
+export type InlineMember = { placement: InlinePlacement; hit: EditorHit; fields?: Field[] }
+
+export function selectedFields(items: InlineMember[]): Field[] {
+  return items.flatMap(({ fields, hit }) => fields ?? [{ rect: hit.rect,
+    text: hit.text?.trim() || hit.latex || hit.box.at(-1)?.id || hit.box.at(-1)?.name || '对象' }])
+}
+
+export function selectionHint(fields: Field[]) {
+  const caption = fields.map(({ rect, text }) =>
+    `(${Math.round(rect.x)},${Math.round(rect.y)}) ${text.trim().slice(0, 50)}`).join('、')
+  return `已选 ${fields.length} 项（网页内坐标） ${caption}`.slice(0, 512)
+}
 
 function containsBox(a: EditorHit, b: EditorHit) {
   return a.box.every(({ name, id, index }, i) => {
@@ -25,9 +36,16 @@ export function distinctMembers(items: InlineMember[]) {
 export async function enclosedMembers(p: InlinePlacement, rect: EditorHit['rect'], signal: AbortSignal) {
   const result = await requestInlineBox(p, rect, signal)
   if (!result?.hits.length) return []
-  const tree = inspectHtmlSource(p.source)
-  return distinctMembers(result.hits.flatMap(({ hit, x, y }) =>
-    hit.liveBox?.movable || elementAt(tree, hit.box, hit.imageIndex) ? [{ placement: { ...p, x, y, candidate: hit.candidate }, hit }] : []))
+  // Referencing a visible field doesn't require a writable source position.
+  // Geometry commands resolve and check all owners just before the edit.
+  const items: InlineMember[] = []
+  for (const { hit, x, y, field } of result.hits) {
+    const part = field && hit.inline && hit.text ? { rect: hit.inline, text: hit.text } : undefined
+    const same = part && items.find(item => item.fields && sameBox(item.hit, hit))
+    if (same && part) same.fields!.push(part)
+    else items.push({ placement: { ...p, x, y, candidate: hit.candidate }, hit, fields: part ? [part] : undefined })
+  }
+  return distinctMembers(items)
 }
 
 export async function checkMembers(items: InlineMember[], signal: AbortSignal) {

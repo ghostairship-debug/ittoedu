@@ -37,10 +37,30 @@ async function setup(reply: (command: Command, revision: number) => Result) {
 it('offers a scoped checkout with an entry and reviews it as a ZIP with the matching baseline', async () => {
   const { calls } = await setup(command => ({ sessions: command.action === 'checkout' ? [{ ...base, bundleEntry: 'index.html' }] : [] }))
   await click('原件与依赖 ZIP')
+  change('一并取出', 'A.xlsx')
   await click('取出原件与依赖')
-  expect(calls.at(-1)).toEqual({ action: 'checkout', version: 'current', sourcePath: 'index.html', dependencies: true })
+  expect(calls.at(-1)).toEqual({ action: 'checkout', version: 'current', sourcePath: 'index.html', dependencies: true, additionalFiles: ['A.xlsx'] })
   await click('对照返回 ZIP')
   expect(calls.at(-1)).toEqual({ action: 'review', sessionId: 'pack' })
+})
+
+it('keeps the selected historical version when refreshing a stale preview and leaves the link live on cancellation', async () => {
+  const item: Session = { ...base, sourcePath: 'A.xlsx', origin: '预约.xlsx', linked: true, hasBaseline: true,
+    versions: [{ id: 'old', at: 1730000000000 }] }
+  const { calls, advance } = await setup((command, revision) => ({
+    sessions: [item],
+    review: command.action === 'pin' ? { sessionId: item.sessionId, pin: true, reviewId: 'pin-' + revision,
+      versionId: command.versionId, revision, items: [{ id: '0', kind: 'changed', path: 'A.xlsx', choices: ['returned'], suggested: 'returned' }],
+      dependencies: [] } : undefined,
+  }))
+  await click(/预约.xlsx/)
+  change('固定到哪一版', 'old')
+  await click('固定到所选版本')
+  advance(3)
+  await click('重新核对')
+  await click('取消固定')
+  expect(calls.slice(1)).toEqual(Array(2).fill({ action: 'pin', sessionId: 'pack', versionId: 'old' }))
+  expect(button('暂停跟随')).toBeDefined()
 })
 
 it('keeps a checkout baseline, recovers deferred work against the latest revision and undoes only that apply', async () => {

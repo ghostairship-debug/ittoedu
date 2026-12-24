@@ -138,7 +138,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           if (pages.length > 1 && !original) return pages.map(pageId => ({ ...reference, glxSelection: { pageId, blockIds: [] } }))
           if (!original) reference.glxSelection = glxSelection
           if (!original && point && point.surfaceId === glxSelection?.pageId && point.revision === snapshot.revision)
-            reference.canvasPoint = { ...point, stateId: null, epoch: snapshot.epoch }
+            reference.canvasPoint = { ...point, stateId: point.stateId ?? null, epoch: snapshot.epoch }
           if (!original && !glxSelection) reference.displayLabel = '全作'
           return [reference]
         }

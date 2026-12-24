@@ -10,6 +10,7 @@ import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
 import { hasHtmlChanges, htmlSavedChanges } from '../documentFiles/html/htmlOriginalChanges'
 import { textDestinations } from '../../shared/html/v2/glxTextWriter'
 import { resolveGlxNavigation } from './glxNavigation'
+import { sceneDifferences } from './glxSceneEdits'
 import { encodeValue, searchSource, type SearchField, type SearchKind } from './glxSearchSource'
 
 type FixedBinding = { mode: 'publicCells' | 'trials'; index: number }
@@ -20,6 +21,7 @@ type Entry = SearchField & { path: string; uses: Place[]; background?: Backgroun
 export type SearchHistory = { path: string; revision: number; value: string; from: number; to: number; changed?: string; manual?: boolean }
 export type SearchMatch = Entry & {
   key: string; places: Place[]; extra: number; shared: boolean; reason?: string; at: number; length: number
+  occurrence?: { index: number; total: number }
 }
 
 /** Keep a bounded in-memory record of changed excerpts, never full old projects.
@@ -145,7 +147,26 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
       const use = { ...place, blockId: block.id, locked: block.locked, hidden: block.hidden || !blockVisibleForReader(block, initial),
         global: !!block.global, title: title + ' · ' + (block.name || block.id) }
       record(block.path, use)
+      // Restorable placement values belong to this use, not to all instances
+      // sharing the same source. They survive saving and clearing undo history.
+      const axes = { x: '横坐标', y: '纵坐标', w: '宽度', h: '高度' }
+      if (block.adjusted) for (const axis of Object.keys(axes) as (keyof typeof axes)[]) {
+        const before = block.adjusted[axis]
+        if (before === undefined || before === block.frame[axis]) continue
+        const label = '已存调整 · ' + (block.name || block.id) + ' · ' + axes[axis]
+        const value = [before, block.frame[axis]].map(n => Number(n.toFixed(2))).join(' → ')
+        entries.push({ kind: 'manual', label, value: block.path + ' · ' + value, path: block.path, uses: [use] })
+        entries.push({ kind: 'change', label, value: String(before), path: block.path, uses: [use] })
+      }
       if (block.name) entries.push({ kind: 'page', value: block.name, label: '图层', path: block.path, uses: [use] })
+    }
+  }
+  if (project.canvas.blocks.some(b => b.stepSourceId)) for (const scene of project.canvas.states) {
+    for (const { block, base, label } of sceneDifferences(project, scene)) {
+      if (!base) continue
+      entries.push({ kind: 'manual', label: '独立步骤 · ' + scene.name + ' · ' + label, path: block.path,
+        value: base.path + ' → ' + block.path, uses: placements.get(block.path)?.filter(use =>
+          use.pageId === scene.pageId && use.blockId === block.id) ?? [] })
     }
   }
   for (const s of project.canvas.states) if (s.background) {
@@ -305,7 +326,7 @@ export function searchMatches(entries: Entry[], filter: SearchFilter) {
     const reason = entry.placeholder ? '程序会更新这处初值，请在画面双击当前文字，确认对应字段'
       : !entry.edit ? undefined : uses.some(p => p.locked) ? '包含锁定放置'
       : shared && !filter.shared ? '启用共用原件后可改'
-      : kind === 'text' && !filter.query ? '输入要替换的文字' : undefined
+      : kind === 'text' && !filter.query && filter.kind !== 'text' ? '展开正文清单或输入要替换的文字' : undefined
     const push = (at: number, length: number, labelOnly = false, preview?: Partial<SearchMatch>) => {
       const row = { ...entry, key: index + ':' + at, places, extra: uses.length - places.length, shared, at, length,
         hidden: entry.hidden || uses.some(p => p.hidden), reason: labelOnly ? '只匹配说明' : reason, ...preview }
@@ -336,11 +357,24 @@ export function searchMatches(entries: Entry[], filter: SearchFilter) {
       }
     }
     else if (filter.exact && pattern) { if (value === filter.query) push(0, value.length) }
+    else if (!pattern && filter.kind === 'text') push(value.length - value.trimStart().length, value.trim().length)
     else if (!pattern) push(0, value.length)
     else if (kind === 'text') {
       for (const match of value.matchAll(pattern)) push(match.index!, match[0].length)
     } else if (value.search(pattern) !== -1) push(0, value.length)
     else if (entry.label.search(pattern) !== -1) push(0, value.length, true)
+  }
+  if (filter.kind === 'text') {
+    // Give identical rows a visible address even when every tag and line is the same.
+    const byText = new Map<string, SearchMatch[]>()
+    for (const row of rows) {
+      const key = row.value.trim()
+      const same = byText.get(key)
+      if (same) same.push(row)
+      else byText.set(key, [row])
+    }
+    for (const same of byText.values()) if (same.length > 1)
+      same.forEach((row, i) => { row.occurrence = { index: i + 1, total: same.length } })
   }
   return rows
 }

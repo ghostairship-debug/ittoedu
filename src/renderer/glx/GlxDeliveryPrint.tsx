@@ -40,8 +40,10 @@ export function GlxDeliveryPrint({ project, options, change, format = 'pdf' }: {
       </select>
     </label>}
     {format === 'docx' ? <p>按页面顺序提取可见的正文、标题、表格和普通图片，包含滚动区域的下文。Word 会按纸型重新分页，画布布局、背景和交互不随讲义导出。</p>
-      : <p>按{options.cameraId ? '所选镜头' : '交付顺序每页一张'}生成{format === 'pptx' ? '可编辑演示文稿。普通文字和图片单独放置，复杂样式和裁切内容保留在底图中。' : '静态文稿。'}
-        动画、视频只保留静态画面，跳转和试算无法操作。
+      : <p>按{options.cameraId ? '所选镜头' : '交付顺序每页一张'}生成{format === 'pptx' ?
+        '可编辑演示文稿。文字和图片尽量单独放置，复杂效果保留在底图。完整可见的本地 MP3、M4A、WAV 和 MP4 可嵌入，剪辑、静音或旋转的媒体只保留画面。' :
+        '静态文稿。视频只保留静态画面。'}
+        动画、跳转和试算无法操作。
         {options.fit !== 'contain' && <strong> 超出纸面的部分会被裁切{format === 'pdf' ? '，请核对分页预览' : ''}。</strong>}</p>}
   </>
 }

@@ -72,8 +72,8 @@ export async function editInlineViteText(lease: HtmlPreviewLease, report: HtmlTa
   if (owner.binding.kind !== 'file' || owner.binding.path !== location.path || owner.model.kind !== 'text'
       || mapJsxTextEdit(owner.model.source, location).status !== 'mapped') return
   const source = location.callEdit ? updateJsxCall(location, value).source : replaceJsxText(location, value)
-  await commitHtmlSource(owner, source)
-  return { path: location.path, name: location.name }
+  const revision = await commitHtmlSource(owner, source)
+  return { path: location.path, name: location.name, documentId: owner.documentId, epoch: owner.epoch, revision }
 }
 
 export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry }: {

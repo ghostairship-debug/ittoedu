@@ -85,7 +85,7 @@ export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; pro
     ? project.canvas.states.find(s => s.pageId === page.id && s.id === page.thumbnail?.id)
     : project.canvas.states.find(s => s.pageId === page.id && s.initial)
   const { color, image: background } = backgroundForPage(project, page, state)
-  const layers = visible && !snapshot ? blocksForPage(project, page.id).filter(b => state ? blockVisibleForReader(b, state) : !b.hidden) : []
+  const layers = visible && !snapshot ? blocksForPage(project, page.id).filter(b => state || b.stepSourceId ? blockVisibleForReader(b, state) : !b.hidden) : []
   return <span className="glx-rail-preview" ref={ref} aria-hidden>
     <span className="glx-rail-thumbnail" style={{ aspectRatio: page.width / page.height, backgroundColor: color }}>
       {visible && (snapshot ? <img src={snapshot} draggable={false} alt="" /> : <>

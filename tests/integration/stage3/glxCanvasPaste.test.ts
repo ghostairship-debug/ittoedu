@@ -47,10 +47,19 @@ it('画布粘贴纯文字或截图只放一次，能分别撤销、重做和重�
   await paste(document.querySelector('input')!, data)
   await paste(document.querySelector('textarea')!, image)
   expect(glx).not.toHaveBeenCalled()
+  const page = h.snapshot().deck.pages[0]
+  const area = viewport.querySelector<HTMLElement>('.glx-surface-page')!
+  area.getBoundingClientRect = () => new window.DOMRect(20, 10, page.width / 2, page.height / 2)
+  const point = (type: string, x: number, y: number) => fireEvent(area,
+    new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0 }))
+  point('pointerdown', 220, 160)
+  point('pointermove', 300, 245)
   await paste(viewport, data)
   const first = h.snapshot()
   expect(first.canvas.blocks).toHaveLength(1)
   const block = first.canvas.blocks[0]
+  expect(block.frame.x + block.frame.w / 2).toBeCloseTo(400)
+  expect(block.frame.y + block.frame.h / 2).toBeCloseTo(300)
   const paragraph = JSDOM.fragment(String(first.files[block.path])).querySelector('p')!
   expect(paragraph.textContent).toBe(text)
   expect(paragraph.children).toHaveLength(0)
@@ -62,7 +71,7 @@ it('画布粘贴纯文字或截图只放一次，能分别撤销、重做和重�
   const saved = await h.save()
   expect(saved.canvas.blocks).toHaveLength(2)
   expect(saved.files[block.path]).toBe(first.files[block.path])
-  expect(saved.canvas.blocks[1]).toMatchObject({ name: '截图.png', frame: { w: 50, h: 20 } })
+  expect(saved.canvas.blocks[1]).toMatchObject({ name: '截图.png', frame: { x: 375, y: 290, w: 50, h: 20 } })
   expect(saved.files[saved.canvas.blocks[1].path]).toBeInstanceOf(Uint8Array)
   expect((await h.history('undo')).canvas).toEqual(first.canvas)
   const initial = await h.history('undo')

@@ -10,7 +10,7 @@ import { readerMathFields } from '../../shared/document/readerMath'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
-import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
+import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import { decodeHtmlEntities, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
@@ -31,6 +31,7 @@ import { pickListItem } from '../../shared/html/v2/listItemBinding'
 
 const path = z.array(z.object({
   name: z.string(), index: z.number().int().nonnegative(), id: z.string(), className: z.string(),
+  copy: z.literal(true).optional(),
 })).min(1)
 const n = z.number().finite()
 export const editorHit = z.object({
@@ -223,6 +224,7 @@ export function listFieldsAt(source: string, hit: EditorHit) {
 }
 
 export function elementAt(tree: Structure, path: EditorHit['path'], imageIndex?: number) {
+  if (path.some(step => step.copy)) return
   if (path.at(-1)?.name === 'img') {
     if (imageIndex === undefined) return
     return flattenHtmlSourceNodes(tree.roots).filter(node => node.name === 'img' && node.address)
@@ -269,7 +271,11 @@ export function replaceHitImage(source: string, tree: Structure, hit: EditorHit,
       if (all || ordinal++ === choice?.candidate) { found = true; return src }
     })
     if (!found) throw new Error(mismatch)
-    commands.push({ type: 'attributes', target: item.address, patch: { srcset } })
+    // A full replacement may change the format. Do not let an old type
+    // hint disqualify the new image on browsers lacking the original codec.
+    const mime = all && item.name === 'source' && item.attributes.type && imageMimeFromUrl(src)
+    const clearType = mime && mime !== item.attributes.type.toLowerCase()
+    commands.push({ type: 'attributes', target: item.address, patch: clearType ? { srcset, type: null } : { srcset } })
   }
   if (!commands.length) throw new Error(mismatch)
   const result = applyHtmlSourceEdit(source, { type: 'batch', commands })

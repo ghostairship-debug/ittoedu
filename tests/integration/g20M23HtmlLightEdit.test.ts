@@ -424,10 +424,11 @@ it('reports a nested section under its actual page section after a text double c
   dispose()
 })
 
-it('marks script replacements as dynamic even when the replacement has identical text', () => {
-  document.body.innerHTML = '<p>same</p>'
+it.each(['replace icon', 'prepend badge', 'replace caption', 'rewrite text'])(
+  'tracks newly inserted content without losing adjacent parser text on %s', operation => {
+  document.body.innerHTML = '<p><i></i>same</p>'
   Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true,
-    value: () => ({ offsetNode: document.querySelector('p')!.firstChild, offset: 0 }) })
+    value: () => ({ offsetNode: document.querySelector('p')!.lastChild, offset: 0 }) })
   Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
     value: () => ({ x: 5, y: 5, left: 5, top: 5, width: 80, height: 20, right: 85, bottom: 25, toJSON: () => ({}) }) })
   const posted: unknown[] = []
@@ -437,10 +438,18 @@ it('marks script replacements as dynamic even when the replacement has identical
   const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
   command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
   command({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'test-edit-mode', enabled: true })
-  document.querySelector('p')!.textContent = 'same'
-  fireEvent.doubleClick(document.querySelector('p')!, { clientX: 10, clientY: 10 })
+  const paragraph = document.querySelector('p')!
+  if (operation === 'replace icon') {
+    paragraph.lastElementChild!.outerHTML = '<svg></svg>'
+  } else if (operation === 'prepend badge') {
+    paragraph.insertAdjacentHTML('afterbegin', '<b></b>')
+  } else if (operation === 'replace caption') {
+    paragraph.lastChild!.remove()
+    paragraph.lastElementChild!.outerHTML = 'same'
+  } else paragraph.textContent = 'same'
+  fireEvent.doubleClick(paragraph, { clientX: 10, clientY: 10 })
   expect(posted.find(value => (value as { event?: string }).event === 'targets'))
-    .toMatchObject({ targets: [{ rawText: 'same', scriptCreated: true }] })
+    .toMatchObject({ targets: [{ rawText: 'same', scriptCreated: operation === 'replace caption' || operation === 'rewrite text' }] })
   dispose()
 })
 

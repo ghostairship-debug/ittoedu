@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { posix } from 'node:path'
 import { z } from 'zod'
 import {
-  binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id, pageChapters,
+  binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id, pageChapters, pageRequirements,
   isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, retainPageRequirements, route, sourcePath, state, visualFrame, type ProjectData,
 } from './guolingProject'
 import { followAnchors, redirectPlacement } from './placementCopies'
@@ -48,6 +48,7 @@ const chapterPath = z.array(id).describe('Full chapter path, [] to ungroup.')
 const pagePatch = page.omit({ id: true, path: true, outlets: true }).extend({
   chapterPath, nextPageId: id.nullable(), background: pageBackground.nullable(),
   requires: page.shape.requires.nullable(),
+  demo: page.shape.demo.nullable(),
   transition: page.shape.transition.nullable(), flowPosition: page.shape.flowPosition.nullable(), thumbnail: page.shape.thumbnail.nullable(),
 }).partial()
   .refine(p => !p.chapter || !p.chapterPath, 'ambiguous-chapter')
@@ -62,6 +63,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('page.remove'), pageId: id }),
   object({ op: z.literal('page.update'), pageId: id, patch: pagePatch, showToc: z.boolean().optional(),
     mix: deckSchema.shape.mix.nullable(),
+    variables: deckSchema.shape.variables.nullable(),
     palette: deckSchema.shape.palette.nullable(),
     sectionBackground: object({ depth: z.int().positive(), background: pageBackground.nullable() }).optional(),
     teacher: deckSchema.shape.teacher.nullable(),
@@ -335,7 +337,9 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'page.update': {
       const target = find(pages, op.pageId)
       const { width, height } = target
-      const { chapterPath, nextPageId, background, requires, transition, flowPosition, thumbnail, ...fields } = op.patch
+      const { chapterPath, nextPageId, background, requires, transition, flowPosition, thumbnail, demo, ...fields } = op.patch
+      if (demo === null) delete target.demo
+      else if (demo) target.demo = demo
       if (fields.chapter) delete target.chapterPath
       if (chapterPath) setChapter(target, chapterPath)
       if (nextPageId === null) delete target.nextPageId
@@ -344,6 +348,8 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       if (op.showControls !== undefined) data.deck.showControls = op.showControls
       if (op.mix === null) delete data.deck.mix
       else if (op.mix) data.deck.mix = op.mix
+      if (op.variables === null) delete data.deck.variables
+      else if (op.variables) data.deck.variables = op.variables
       if (op.teacher === null) delete data.deck.teacher
       else if (op.teacher) data.deck.teacher = op.teacher
       if (op.navigation) data.deck.navigation = op.navigation
@@ -767,13 +773,15 @@ function targets(data: ProjectData, request: Request) {
         const p = byId(pages, op.pageId)
         return [p, chapters(op.patch, p), op.showToc !== undefined && data.deck.showToc,
           op.mix !== undefined && data.deck.mix,
+          op.variables !== undefined && data.deck.variables,
           op.palette !== undefined && data.deck.palette, op.sectionBackground && data.deck.sections,
           op.sectionBackground?.background?.image && file(op.sectionBackground.background.image),
           op.teacher !== undefined && data.deck.teacher,
           op.projectTitle !== undefined && data.manifest.title, op.navigation && data.deck.navigation, op.projectBackground !== undefined && data.deck.background,
           op.projectBackground?.image && file(op.projectBackground.image),
           op.patch.background?.image && file(op.patch.background.image),
-          op.patch.requires?.states.map(key => byId(states,key)),
+          pageRequirements(op.patch.requires).map(group =>
+            [group.states.map(key => byId(states,key)),group.from?.map(key => byId(pages,key)?.path)]),
           op.scaleContent && [fittedBlocks(blocks, op.pageId, op.scaleGlobal), cameras.filter(c => c.pageId === op.pageId)],
           op.showControls !== undefined && data.deck.showControls, op.entry && [data.manifest.entry, data.deck.entryPageId]]
       }
@@ -794,6 +802,7 @@ function targets(data: ProjectData, request: Request) {
         // even when the original remains in the project's file collection.
         return [order, p, source(p), children, global, cameras.filter(local), states.filter(local),
           op.op === 'page.remove' ? [children.map(placedContent), pages.filter(other => other.nextPageId === op.pageId),
+            pages.filter(other => pageRequirements(other.requires).some(group => group.from?.includes(op.pageId))),
             data.manifest.entry, data.deck.entryPageId, affectedLinks(op)]
             : [file(op.path), children.filter(b => !b.shared).map(copied)]]
       }
@@ -848,7 +857,7 @@ function targets(data: ProjectData, request: Request) {
       case 'state.remove': {
         const state = byId(states, op.stateId)
         return [state?.initial ? states.filter(s => s.pageId === state.pageId) : state, affectedLinks(op),
-          pages.filter(p => p.requires?.states.includes(op.stateId))]
+          pages.filter(p => pageRequirements(p.requires).some(group => group.states.includes(op.stateId)))]
       }
       case 'workbook.publish': return [source(op), op.pages?.map(file), data.bindings.publicCells?.filter(view =>
         pathKey(view.path) === pathKey(op.path) && view.sheet === op.sheet)]

@@ -14,12 +14,18 @@ function sectionId(source: string, step: string) {
 /** Offset-based route handles only identify this revision. For an authored
  * section, keep its unique actual ID. Never persist the offset or its title. */
 export function stepThumbnail(source: string, program: ProgramRoutes, index: number) {
-  const step = program.pages[index]
-  if (!step) return
-  if (!step.id.startsWith('@')) return thumbnail.safeParse({ kind: 'step', id: step.id }).data
-  const id = sectionId(source, step.id)
-  if (!id || program.orderIssue || program.pages.filter(s => sectionId(source, s.id) === id).length !== 1) return
-  return thumbnail.safeParse({ kind: 'element', id }).data
+  return stepThumbnails(source, program)[index]
+}
+
+export function stepThumbnails(source: string, program: ProgramRoutes) {
+  const counts = new Map<string, number>()
+  const ids = program.pages.map(s => program.orderIssue ? undefined : sectionId(source, s.id))
+  for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+  return program.pages.map((step, i) => {
+    if (!step.id.startsWith('@')) return thumbnail.safeParse({ kind: 'step', id: step.id }).data
+    const id = ids[i]
+    if (id && counts.get(id) === 1) return thumbnail.safeParse({ kind: 'element', id }).data
+  })
 }
 
 /** Static projection for the page rail and the flow map. A data-only route

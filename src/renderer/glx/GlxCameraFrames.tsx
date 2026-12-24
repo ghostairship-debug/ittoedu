@@ -5,6 +5,7 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import { alignmentGuides, fromScreen, resize, screenRect, toScreen, turn, visualFrame, type Guide, type Projection } from './glxSurfaceGeometry'
 import type { GlxSurfaceProps, GlxViewport } from './GlxSurface'
 import { webLens } from '../../shared/workbench/glxLens'
+import { insertStop } from './glxRouteEdit'
 import { blankHit, inlinePlacement, requestInlineHit } from './glxInlineTarget'
 import './GlxCameraFrames.css'
 
@@ -215,7 +216,7 @@ export function GlxCameraFrames({ tools, page, selected, chosen, visible, blocks
     const edge = node.closest('[data-camera-rotate]') ? 'rotate' : node.dataset.cameraResize
     if (!drawing && frame) {
       select(frame.item.id)
-      if (frame.item.blockId && edge !== 'rotate') return
+      if ((frame.item.blockId || frame.item.follow) && edge !== 'rotate') return
     }
     const bounds = host.getBoundingClientRect()
     const start = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
@@ -331,6 +332,18 @@ export function GlxCameraFrames({ tools, page, selected, chosen, visible, blocks
       </select>
       {camera && onEnter && <button type="button" disabled={pending} aria-label="展开此镜头" title="在此镜头内编辑"
         onClick={() => onEnter(camera.id)}><Expand /><span>展开</span></button>}
+      {camera && <button type="button" disabled={pending} aria-pressed={!!camera.initial}
+        title={camera.initial ? '取消本页首镜头' : '设为本页首镜头'}
+        onClick={()=>void save([{op:'camera.update',cameraId:camera.id,patch:{initial:!camera.initial}}])}>
+        {camera.initial ? '已设首镜' : '设为首镜'}
+      </button>}
+      {camera && route && <select aria-label="插入当前镜头" title={'加入路线 · '+route.name} value="" disabled={pending}
+        onChange={e=>void save(insertStop(route,Number(e.currentTarget.value),{cameraId:camera.id}))}>
+        <option value="" disabled>插入路线</option>
+        <option value="0">设为第一站</option>
+        {route.stops.map((stop,i)=><option key={i} value={i+1}>第 {i+1} 站后 · {stop.label ||
+          cameras.find(c=>c.id===stop.cameraId)?.name || '其他页面'}</option>)}
+      </select>}
       <button type="button" disabled={pending} aria-label="当前视口存为镜头" title="当前视口存为镜头"
         onClick={() => void create(capture())}><Camera /><span>存为镜头</span></button>
       <button type="button" disabled={pending} aria-label="框选取景" aria-pressed={drawing} title="在画布上框选新镜头"

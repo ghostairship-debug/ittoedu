@@ -4,6 +4,7 @@ import type { HtmlPanel } from '../../shared/html/v2/htmlPanelNavigation'
 
 type OutlineTarget = { index: number; heading: { id: string; name: string; title: string; area?: boolean }; reveal?: boolean }
 export type InnerPageTarget = { index: number } | OutlineTarget | { index: number; panel: HtmlPanel }
+  | { index: number; disclosure: { name: 'details' | 'dialog'; id: string; text: string } }
 
 // Use an inert fragment. No scripts or external resources from the original
 // should run a second time just to build the outline.
@@ -125,9 +126,10 @@ export function observeInnerOutline(root: HTMLElement, source: string, show: (it
 }
 
 export function locateInnerPage(root: HTMLElement | null, source: string, target: InnerPageTarget, report: (text: string) => void,
-  located?: () => void) {
+  located?: () => void, done?: (ok: boolean) => void) {
   const frame = currentPageFrame(root)
   if (!frame?.contentWindow || liveFrameSource(frame)?.source !== source) {
+    done?.(false)
     return report('画面尚未同步到当前原稿，暂时无法定位。')
   }
   // A direct request only. Never retry or replay it on render, reload, undo
@@ -135,15 +137,18 @@ export function locateInnerPage(root: HTMLElement | null, source: string, target
   const { port1, port2 } = new MessageChannel()
   const timer = window.setTimeout(() => {
     port1.close()
+    done?.(false)
     if (liveFrameSource(frame)?.source === source) report('未收到原程序的定位结果，请核对当前画面。')
   }, 2000)
   port1.onmessage = event => {
     window.clearTimeout(timer)
     port1.close()
+    done?.(event.data === true && liveFrameSource(frame)?.source === source)
     if ('panel' in target && target.panel.kind === 'tab') frame.dispatchEvent(new Event('glx-outline-change'))
     if (event.data === true && liveFrameSource(frame)?.source === source) located?.()
     if (event.data === false && liveFrameSource(frame)?.source === source)
-      report('panel' in target && target.panel.kind !== 'tab' ? '当前画面没有显示这段内容。' :
+      report('disclosure' in target ? '弹窗或折叠内容已变化，请重新检索。' :
+        'panel' in target && target.panel.kind !== 'tab' ? '当前画面没有显示这段内容。' :
         'heading' in target && !target.reveal ? '当前画面没有显示这个标题。' : '原程序没有切换到这页，请检查翻页条件。')
   }
   frame.contentWindow.postMessage({ type: 'glx.edit.page', ...target }, { targetOrigin: '*', transfer: [port2] })

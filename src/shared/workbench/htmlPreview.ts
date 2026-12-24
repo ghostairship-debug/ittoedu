@@ -124,6 +124,7 @@ export interface HtmlPreviewSourceLocator {
   expectedRaw: string
   /** Whether a program-rendered text run has a writer, independent of its box. */
   liveText?: 'source' | 'display' | 'none' | 'program'
+  liveRange?: boolean
   liveImage?: boolean
   authoring?: { authorKey: string; record: ComponentAuthorRecord }
 }
@@ -167,7 +168,8 @@ export interface HtmlPreviewLease {
 export type HtmlPreviewEditOutcome =
   | { status: 'applied'; revision: number; savedRevision: number | null; dirty: true; patch: { handle: string; kind: 'text' | 'image'; value: string; rewroteResponsive?: boolean; authoringRecords?: z.infer<typeof componentAuthorRecordsSchema>; authoringAnchor?: string
       lineBreaks?: { forward: HtmlPreviewStylePatch; reverse: HtmlPreviewStylePatch }
-      live?: { selector: string; index?: number; frame?: string; restore?: boolean } } }
+      format?: import('../html/generatedTextFormat').GeneratedFormat
+      live?: { selector: string; index?: number; frame?: string; restore?: boolean; guard?: import('../html/liveTarget').LiveTarget['guard'] } } }
   | { status: 'unchanged'; revision: number }
   | { status: 'rejected'; reason: 'stale-epoch' | 'stale-revision' | 'stale-binding' | 'lease-released' | 'source-changed' | 'not-editable' | 'conflict' }
 

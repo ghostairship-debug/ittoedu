@@ -17,6 +17,10 @@ export function parseHtmlSourceDocument(source: string) {
  * allocation per character. Shorten only long raw lines for tokenization.
  * Return the real text and original UTF-16 locations to both DOM adapters. */
 export function parseHtmlSourceWithAdapter<T extends TreeAdapterTypeMap>(source: string, treeAdapter: TreeAdapter<T>): T['document'] {
+  // TextDriver retains the UTF-8 BOM for lossless save. A browser consumes
+  // it before parsing. A space at the same offset keeps parse5 in the
+  // initial insertion mode and preserves every address in the source.
+  if (source.charCodeAt(0) === 0xfeff) source = ' ' + source.slice(1)
   const original = () => parse(source, { sourceCodeLocationInfo: true, treeAdapter })
   const minimum = 128 * 1024
   if (source.length < minimum) return original()

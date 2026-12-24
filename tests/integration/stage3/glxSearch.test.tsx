@@ -32,6 +32,28 @@ function fixture() {
   })
 }
 
+it('lists page text without a query and distinguishes a single repeated label from a same-text batch', async () => {
+  const project = fixture(), edit = vi.fn()
+  project.files['A.html'] = '<div><p> 春天 </p><p>春天</p><strong>春天</strong><p>夏天</p></div>'
+  project.files['B.html'] = '<p>春天</p>'
+  render(<GlxSearch open project={project} revision={1} pageId="A" onClose={() => {}} onEdit={edit} onLocate={() => {}} />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('正文')
+  fireEvent.change(screen.getByLabelText('查找范围'), { target: { value: 'page' } })
+  expect(screen.getByText(/同文 2\/3/)).toBeVisible()
+  fireEvent.click(screen.getAllByLabelText(/选择 A.html/)[1])
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '秋天' } })
+  click('替换所选')
+  expect(edit.mock.calls[0][0]).toMatchObject([{ path: 'A.html',
+    after: '<div><p> 春天 </p><p>秋天</p><strong>春天</strong><p>夏天</p></div>' }])
+  await screen.findByText(/已修改 1 份原件/)
+  fireEvent.click(screen.getAllByLabelText(/选择 A.html/)[0])
+  click('全选同文 3')
+  click('替换所选')
+  expect(edit.mock.calls[1][0]).toMatchObject([{ path: 'A.html',
+    after: '<div><p> 秋天 </p><p>秋天</p><strong>秋天</strong><p>夏天</p></div>' }])
+})
+
 it('selects an individual occurrence and another page in one batch and finds the previous text without writing the script', async () => {
   const edit = vi.fn(), locate = vi.fn()
   function Harness() {
@@ -271,6 +293,19 @@ it('distinguishes human changes from agent edits and keeps a verified location a
   expect(screen.queryByText(/其他改写/)).toBeNull()
   fireEvent.click(screen.getAllByRole('button', { name: /本次打开期间.*A.html/ })[0])
   expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: expect.any(Number) }))
+})
+
+it('finds a saved placement adjustment without crediting other placements of its original', () => {
+  const project = fixture()
+  const block = project.canvas.blocks.find(item => item.id === 'locked')!
+  block.adjusted = { x: 130 }
+  block.frame.x = 100 / 3
+  project.canvas.blocks.push({ ...block, id: 'elsewhere', pageId: 'A', adjusted: undefined })
+  const { entries } = searchIndex(project, false, [], 0)
+  const [hit] = searchMatches(entries, { query: '横坐标', kind: 'manual', shared: false })
+  expect(hit?.places.map(p => p.pageId)).toEqual(['B'])
+  expect(hit?.value).toBe('locked.html · 130 → 33.33')
+  expect(block.frame.x).toBe(100 / 3)
 })
 
 it('finds retained local edits after reopening and follows them to the right original', () => {
