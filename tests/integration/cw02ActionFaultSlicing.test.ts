@@ -207,6 +207,31 @@ it('keeps generated and opaque code unmapped without guessing writable offsets',
   for (const item of slice.unmapped) expect(item).not.toHaveProperty('startOffset')
 })
 
+it('locates a confirmed free identifier across function scopes in the first bounded repair preview', () => {
+  const source = ['<p>🖌</p><script>', 'function label(ctx){', 'const 色值 = "#abc";',
+    'ctx.fillStyle = 色值;'.repeat(300), '}', 'function marker(ctx){',
+    'ctx.色值; const options = {色值: 1}; typeof 色值; eval("色值");', 'draw(ctx, 色值);', '}', '</script>'].join('\r\n')
+  const issue = { kind: 'runtime-error', message: 'Uncaught ReferenceError: 色值 is not defined' }
+  const draft = pageDraftPreview({ ...inspect(undefined, frame({ quickFacts: { issues: [issue] } })), source }, 4000)
+  expect(draft?.faultSlice?.actual).toEqual(issue)
+  expect(draft?.faultSlice?.scripts).toEqual([
+    span(source, 'draw(ctx, 色值);'), span(source, 'const 色值 = "#abc";'),
+    span(source, 'function marker(ctx){'), span(source, 'function label(ctx){'),
+  ])
+})
+
+it('does not infer reference locations from unverified versions, replay text or runtime-generated code', () => {
+  const issue = { kind: 'runtime-error', message: 'ReferenceError: badge is not defined' }
+  const source = '<script>show(badge);</script>'
+  for (const id of [{ ...identity, revision: 1 }, { documentId: 'doc' }]) {
+    const observed = frame({ identity: id, observationIssues: [issue] })
+    expect(slicePageFault({ ...inspect(undefined, observed), source }).scripts).toEqual([])
+  }
+  expect(slicePageFault({ ...inspect(), source }, { fault: 'confirmed_defect', actual: issue }).scripts).toEqual([])
+  const generated = '<script>eval(make(badge)); new Function("show(badge)")();</script><script>badge(</script>'
+  expect(slicePageFault({ ...inspect(undefined, frame({ observationIssues: [issue] })), source: generated }).scripts).toEqual([])
+})
+
 // Acceptance copies live outside the repository. The portable tests above
 // use the same coordinate contract without requiring a local corpus.
 const fixtures = process.env.CW02_FIXTURES

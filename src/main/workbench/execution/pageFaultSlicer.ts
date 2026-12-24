@@ -2,10 +2,11 @@ import type { AnyNode } from 'acorn'
 import { posix } from 'node:path'
 import type { PageFault, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import { parseHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
-import { scripts, syntax, property } from '../../../shared/html/programRouteSyntax'
+import { isFunction, scripts, syntax, property, type Syntax } from '../../../shared/html/programRouteSyntax'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { HtmlActionObservation } from '../observation/HtmlActionService'
 import { pageVerdict, type PageInspection } from './pageDelivery'
+import { pageIdentity } from './effectivePageDraft'
 import { indexStyleTargets, relatedStyleBlocks } from './relatedCssRules'
 
 interface Source { file: string; source: string }
@@ -95,6 +96,45 @@ function dynamicCall(node: AnyNode) {
   return name === 'eval' || name === 'Function'
 }
 
+// A runtime diagnostic may have no DOM target or stack. Prefer a free use and
+// the declaration in a different scope over every valid use of the same name.
+function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, generated: Set<AnyNode>,
+  add: (start: number, end: number, basis: string, score: number) => void) {
+  const uses = new Set<AnyNode>(), heads = new Set<AnyNode>()
+  for (const n of ast.nodes) {
+    if (n.type !== 'Identifier' || n.name !== name || dynamic.has(n)) continue
+    const { offset, attribute } = ast.script(n)
+    if (attribute) continue // The source offsets of decoded attributes are not AST offsets.
+    const parent = ast.parent(n), scope = ast.enclosing(n)
+    if (!scope || !parent || parent.type === 'MemberExpression' && parent.property === n && !parent.computed
+      || (parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition')
+        && parent.key === n && !parent.computed && !(parent.type === 'Property' && parent.shorthand)
+      || parent.type === 'UnaryExpression' && parent.operator === 'typeof'
+      || ['LabeledStatement', 'BreakStatement', 'ContinueStatement', 'MetaProperty'].includes(parent.type)) continue
+    const binding = ast.bindingAt(n, name)
+    if (binding !== undefined && binding !== n) continue
+    if (!binding && uses.has(scope)) continue
+    if (!binding) uses.add(scope)
+    // Prefer a complete patchable statement. On a long minified line use
+    // the largest short expression around the identifier, never a prefix.
+    let part: AnyNode = n
+    for (let p: AnyNode | undefined = parent; p && p !== scope && p.end - p.start <= 550 && !generated.has(p); p = ast.parent(p)) {
+      if (p.type === 'BlockStatement') break
+      part = p
+      if (p.type === 'VariableDeclaration' || p.type.endsWith('Statement')) break
+    }
+    if (!binding || part !== n)
+      add(offset + part.start, offset + part.end, (binding ? 'declaration · ' : 'unbound reference · ') + name, binding ? 14 : 15)
+    if (!isFunction(scope) || heads.has(scope) || scope.params.some(p => generated.has(p))) continue
+    heads.add(scope)
+    const owner = ast.parent(scope)
+    const start = owner?.type === 'VariableDeclarator' && owner.id.type === 'Identifier'
+      || (owner?.type === 'MethodDefinition' || owner?.type === 'Property') && !owner.computed ? owner.start : scope.start
+    const end = scope.body.start + Number(scope.body.type === 'BlockStatement')
+    add(offset + start, offset + end, 'function scope · ' + name, binding ? 12 : 13)
+  }
+}
+
 /** All sources are supplied by the caller. A DOM hit or an external reference
  * never authorizes opening another file. These are reading hints, not edits. */
 export function slicePageFault(inspection: PageInspection, hints: Hints = {}, limit = 6000): PageFaultSlice {
@@ -134,6 +174,14 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
     slice.missing.push(verdict.detail)
     return slice
   }
+  // pageVerdict rejects stale frames. A partial identity cannot locate a
+  // source revision even if the preview was able to report the exception.
+  const reference = issue?.kind === 'runtime-error' && verdict.fault === 'confirmed_defect' && pageIdentity(page.identity)
+    && (!inspection.effectiveDraft || inspection.effectiveDraft.status === 'verified')
+    && captures.every(result => {
+      const id = observed(result)?.identity
+      return !id || pageIdentity(id)
+    }) && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError:\s*([$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*) is not defined\b/u.exec(issue.message)?.[1]
   const entry = { file: page.path, source }, span = locate(entry)
   const supplied = hints.external ?? []
   const base = posix.dirname(sourcePath(page.path))
@@ -243,6 +291,8 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
         && n.init.arguments.some(arg => arg.type === 'Literal' && typeof arg.value === 'string' && terms.has(arg.value.replace(/^[.#]/, ''))))
         aliases.add(n.id)
     }
+    if (reference && file === entry) referenceSpans(ast, reference, insideDynamic, generated,
+      (start, end, basis, score) => offer(slice.scripts, position(start, end, basis), score))
     for (const input of js.inputs) {
       const raw = input.attribute?.valueSpan
       const score = input.elementOffset !== undefined && handlerScores.get(input.elementOffset)
