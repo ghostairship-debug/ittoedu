@@ -20,6 +20,10 @@ import { createNestedDomAuthoring } from './nestedAuthoringDom'
 import { createHtmlProjection, installHtmlFrameAuthoring, type HtmlProjectionAddress } from '../htmlFrameAuthoring'
 import { installAuthoringInputArbitration, authoringCaretOffset } from './ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from './authoringFrame'
+import { htmlPanelNavigation, panelTurns } from '../v2/htmlPanelNavigation'
+import type { previewPageRoutes } from '../v2/previewPageRoutes'
+import { revealSlides } from '../v2/glxRevealSlides'
+import { innerPageControls, programPageControl, type InnerAction } from './htmlInnerPages'
 
 /** React 19 dev builds retain the JSX call stack on host fibers. Only report
  * the caller within this frame; no local file or write instruction comes from the page. */
@@ -92,7 +96,7 @@ type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: Pla
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
 type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
-type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles | InnerAction
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -399,6 +403,26 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const frameWindow = win as Window & { __cwHtmlFrameAuthoring?: ReturnType<typeof installHtmlFrameAuthoring> }
   const ownsFrameBridge = !frameWindow.__cwHtmlFrameAuthoring
   const frameBridge = installHtmlFrameAuthoring(createDomAuthoring, doc)
+  const plan = Reflect.get(win, Symbol.for('guoling.preview.pages')) as
+    (Omit<ReturnType<typeof previewPageRoutes>, 'cursor'> & { native?: boolean; readCursor?: () => number }) | undefined
+  let turning: HTMLElement | undefined
+  const panels = htmlPanelNavigation(doc, panelTurns(doc), plan?.menu, node => {
+    // Let this one requested click reach the authored handler. All pointer
+    // gestures on the canvas still belong to the editor.
+    turning = node
+    try { node.click() } finally { turning = undefined }
+  })
+  const pages = innerPageControls(plan?.program, panels, programPageControl(plan?.program, panels, plan?.readCursor), revealSlides)
+  function nativePage() {
+    if (!plan?.native) return
+    const shown = Array.from(doc.querySelectorAll('iframe')).filter(frame => frame.getBoundingClientRect().width &&
+      frame.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false)
+    if (shown.length === 1) return shown[0].contentWindow
+  }
+  function restorePage() {
+    pages.restore()
+    nativePage()?.postMessage({ type: 'html-preview.native-pages', restore: true }, '*')
+  }
   const authorWindow = win as Window & { __cwHtmlAuthoringRecords?: Record<string, ComponentAuthorRecord>;
     __cwHtmlAuthoringConsumer?: ReturnType<typeof createNestedDomAuthoring> | ReturnType<typeof createDomAuthoring>;
     __cwPageTextOverrides?: PageTextOverrides }
@@ -904,6 +928,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       }, paragraphTarget, layers))
   }
   const onClick = (event: MouseEvent) => {
+    if (turning && event.target === turning && !event.isTrusted) return
     if (!visible || !loadId || event.button !== 0) return
     if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
     tracking.previewRead(() => authoring.refresh())
@@ -938,7 +963,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const target = targetReportAt(event)
     if (target?.kind === 'text') send({ event: 'targets', targets: [target], intent: 'edit' })
   }
-  inputOptions.editing = () => inputWindow.__cwHtmlPreviewInputOwner === inputOptions && !disposed && visible && Boolean(loadId) && editMode
+  inputOptions.editing = event => !(turning && (!event || event.target === turning && !event.isTrusted)) &&
+    inputWindow.__cwHtmlPreviewInputOwner === inputOptions && !disposed && visible && Boolean(loadId) && editMode
   inputOptions.select = (_point, event) => onClick(event as MouseEvent)
   inputOptions.edit = (_point, event) => onDoubleClick(event as MouseEvent)
   const contentEditing: NonNullable<PreviewInputOwner['options']['contentEditing']> = (point, event) => {
@@ -1059,7 +1085,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   type ChildDocument = { root: Element; observer: MutationObserver; view: Window | null; inputOwner: PreviewInputOwner['options'] }
   const childDocuments = new Map<Document, ChildDocument>()
   const childLoaded = (event: Event) => {
-    if (isNode(event.target) && (event.target as Element).localName === 'iframe') { syncDocuments(); scheduleDiscovery() }
+    if (isNode(event.target) && (event.target as Element).localName === 'iframe') {
+      syncDocuments(); scheduleDiscovery()
+      if (editMode && plan?.native) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
+    }
   }
   const detachChild = (document: Document, entry: ChildDocument) => {
     entry.observer.disconnect()
@@ -1195,6 +1224,23 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.inner') {
+      const port = event.ports[0]
+      if (!port) return
+      if (!visible || !editMode) return port.postMessage(false)
+      try {
+        if (plan?.native) {
+          const child = nativePage()
+          if (!child) return port.postMessage(false)
+          child.postMessage({ type: 'html-preview.native-pages', target: message.target }, '*', [port])
+        } else if (!message.target) port.postMessage(pages.read())
+        else Promise.resolve(pages.locate(message.target)).then(ok => {
+          if (ok) scheduleDiscovery()
+          port.postMessage(ok)
+        }, () => port.postMessage(false))
+      } catch { port.postMessage(false) }
+      return
+    }
     if (message.type === 'html-preview.writer') {
       if ('patch' in message) {
         const { writer, record, field, before, after } = message.patch
@@ -1390,7 +1436,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         editMode = message.enabled
         locateOnly = message.locateOnly === true
         measuredRevision = message.revision
-        if (!editMode) resetCursors()
+        if (!editMode) { resetCursors(); restorePage() }
         suppressInputText()
         selected = null; editingHandle = null; hovered = null; confirmed.clear()
         if (editMode) discoverTargets()
@@ -1595,6 +1641,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     win.removeEventListener('pointerdown', dragImage)
     win.removeEventListener('pointerup', endImageDrag)
     win.removeEventListener('pointercancel', endImageDrag)
+    restorePage()
     if (frameWindow.__cwHtmlFrameAuthoring === frameBridge) {
       if (ownsFrameBridge) frameBridge.dispose(); else frameBridge.setEditMode(false)
     }

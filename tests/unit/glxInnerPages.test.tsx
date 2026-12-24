@@ -40,7 +40,10 @@ function open(source: string) {
   const setup = glxEditorBridgeScript(source, false, undefined, value => { content = value })
   const { window } = new JSDOM(content, { runScripts: 'dangerously' })
   window.eval(setup)
-  const sent = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((data, options) => {
+  const sent = vi.fn()
+  vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((data, options) => {
+    // Reading the cursor to refresh the page highlight is not a navigation.
+    if (data?.type !== 'glx.edit.page.current') sent(data)
     window.dispatchEvent(new window.MessageEvent('message', { data, source: window.parent, ports: options?.transfer as MessagePort[] }))
   })
   return { window, sent, onEdit, onError, onPage, container, pageId, frame, project }
@@ -79,9 +82,12 @@ it('uses the private menu and rendered list without advancing an answer or expos
     for (const title of ['复制内页', '删除内页']) {
       const buttons = screen.getAllByTitle(title)
       expect(buttons).toHaveLength(2)
-      for (const button of buttons) expect(button).toBeDisabled()
+      for (const button of buttons) expect(button).toBeEnabled()
     }
     expect(onEdit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByTitle('复制内页')[1])
+    const after = onEdit.mock.calls[0][1]![0].after
+    expect(inspectProgramRoutes(after)?.pages.map(page => page.title)).toEqual(['首幕','末幕','末幕 副本'])
     expect(onError).not.toHaveBeenCalled()
   } finally { window.close() }
 })

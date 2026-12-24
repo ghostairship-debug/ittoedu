@@ -474,9 +474,10 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   // Accessible child documents keep the top preview's author target owner;
   // opaque children report through their existing local adapter and bridge.
   const releaseInput = inputFactory(doc, {
-    editing: () => {
+    editing: event => {
+      if (event?.type === 'click' && !event.isTrusted && event.target === Reflect.get(win, Symbol.for('guoling.preview.turn'))) return false
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
-      return !disposed && (owner ? owner.editing() : editMode && visible)
+      return !disposed && (owner ? owner.editing(event) : editMode && visible)
     },
     select: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner

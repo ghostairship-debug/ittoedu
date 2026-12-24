@@ -41,6 +41,10 @@ function Instance({ url, committed, path, pageId, stateId, active, playing, live
   const { source, project, revision } = committed ?? compiled
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
+  // Commit the iframe viewport before a local document runs its first
+  // script. On a fast remount Chromium can otherwise report 0 × 0 until
+  // load and skip the initial resize notification altogether.
+  useLayoutEffect(() => { frame.current?.getBoundingClientRect() }, [])
   const [storageNotice, showStorageNotice] = useState(() => temporaryGlxStorage(src))
   const [ready, setReady] = useState(false)
   const [applied, setApplied] = useState<Snapshot>({ url, ...compiled })

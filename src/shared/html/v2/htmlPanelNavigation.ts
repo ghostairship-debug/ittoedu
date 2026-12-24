@@ -6,11 +6,13 @@ export interface HtmlPanel {
   active?: boolean
   disabled?: boolean
   context?: string
+  owner?: string
 }
 
 /** Serialized into the editor frame. Read the actual mounted view on demand,
  * including compiled or deferred markup. Nothing here changes the author DOM. */
-export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu: MenuRoute[] = []) {
+export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu: MenuRoute[] = [],
+  activate: (node: HTMLElement) => void = node => node.click()) {
   const { visible, confirmed, turn } = turns
   const label = (node: Element) => (node.getAttribute('aria-label')?.trim()
     || Array.from(node.childNodes, child => child.textContent).join(' ')).trim().replace(/\s+/g, ' ').slice(0, 100)
@@ -30,7 +32,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
       || Array.from(tab.classList).some(name => /(?:^|[-_])tab$/i.test(name))
   }
   const heading = 'h1,h2,h3,h4,h5,h6,[role=heading]'
-  type Entry = { node: HTMLElement; panel: HtmlPanel; views?:string[]; marker?:string }
+  type Entry = { node: HTMLElement; panel: HtmlPanel; original?: HTMLElement; views?:string[]; marker?:string }
 
   // The original program keeps its cursor and guards. For a deck that has
   // already mounted all its slides, isolate just the editor's view in CSS.
@@ -44,20 +46,30 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
   }
   function slides(scope:Document|Element): Entry[] {
     if (!doc.adoptedStyleSheets) return []
-    const pages = Array.from(scope.querySelectorAll<HTMLElement>(deckSelector))
-    if (pages.length<2 || pages.some(p=>p.parentElement!==pages[0].parentElement || p.matches('[hidden],[inert],[aria-hidden=true]'))) return []
-    const active = pages.filter(selected)
+    let pages = Array.from(scope.querySelectorAll<HTMLElement>(deckSelector))
+    // Some web apps keep a set of mutually exclusive screens as siblings
+    // with hidden attributes. Only expose existing DOM in the editing view.
+    // In particular, do not click Continue, resolve a form or change hidden.
+    if (!pages.length && scope === doc) {
+      const direct = Array.from(doc.querySelectorAll<HTMLElement>('body > section,body > main > section'))
+      if (direct.length > 1 && direct.every(p => p.parentElement === direct[0].parentElement &&
+          (p.id || p.querySelector(heading))) && direct.some(p => p.hidden)) pages = direct
+    }
+    if (!pages.length || pages.some(p=>p.parentElement!==pages[0].parentElement || p.matches('[inert],[aria-hidden=true]'))) return []
+    // A single article's data-title by itself says nothing about pagination.
+    // A remaining active slide or the last member of a deck still owns its place.
+    if (pages.length === 1 && !pages[0].matches('.slide,[aria-roledescription=slide]') &&
+      !pages[0].parentElement?.matches('.slides,.deck,[aria-roledescription=carousel]')) return []
+    const active = pages.some(p => p.hidden) ? pages.filter(p => !p.hidden) : pages.filter(selected)
     if (active.length!==1) return []
     if (projection && (projection.active!==active[0] || !pages.includes(projection.target))) restore()
     const current = projection?.target ?? active[0]
     if (pages.some(p=>(getComputedStyle(p).display!=='none')!==(p===current))) return []
-    return pages.map((node,i)=>({node,panel:{kind:'slide',active:node===current,
+    return pages.map((node,i)=>({node, original:active[0], panel:{kind:'slide',active:node===current,
       title:node.dataset.title || label(node.querySelector(heading) ?? node) || '第 '+(i+1)+' 页'}}))
   }
-  function project(node:HTMLElement) {
+  function project(node:HTMLElement, active?:HTMLElement) {
     restore()
-    const active=Array.from(node.parentElement!.children).find((el): el is HTMLElement =>
-      selected(el) && el instanceof HTMLElement && el.matches(deckSelector))
     if (!active || active===node) return active===node
     function selector(target:HTMLElement) {
       const parts:string[]=[]
@@ -71,7 +83,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
       '!important;flex-direction:'+style.flexDirection+'!important;animation:none!important}')
     projection={sheet,active,target:node}
     doc.adoptedStyleSheets=[...doc.adoptedStyleSheets,sheet]
-    if (visible(node) && !visible(active)) return true
+    if (node.getClientRects().length && node.checkVisibility?.({ checkOpacity:true, checkVisibilityCSS:true }) !== false && !visible(active)) return true
     restore()
     return false
   }
@@ -86,9 +98,27 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
     const names = ['route','page','screen','view']
     const markers = names.map(name=>'[data-'+name+']').join(',')
     const rows:Entry[] = []
+    const owners = new Map<HTMLElement, string | undefined>()
+    function menuOwner(host: HTMLElement) {
+      if (!owners.has(host)) {
+        let title: string | undefined
+        for (const selector of ['h1', 'h2', '[role=heading]', '.title,.heading']) {
+          const headings = Array.from(host.querySelectorAll(selector)).filter(node => node.closest(markers) === host &&
+            !node.closest('button,a,[role=button],[role=tab],form') && visible(node))
+          if (headings.length === 1) title = label(headings[0])
+          if (headings.length) break
+        }
+        owners.set(host, title || undefined)
+      }
+      return owners.get(host)
+    }
     for (const command of menu) {
       const nodes = controls.filter(node=>node.dataset[command.key]===command.value)
-      if (!nodes.length || !command.home && nodes.length<2) continue
+      // A collection can be reduced to a single destination. Require the
+      // remaining choice to carry its own item identity, unlike a one-off
+      // action such as "finish" or "pause" in the same dispatch table.
+      if (!nodes.length || !command.home && nodes.length === 1 && !Object.keys(nodes[0].dataset)
+        .some(key => key !== command.key && !/^glx|^guoling/.test(key) && !!nodes[0].dataset[key])) continue
       const host = nodes[0].closest<HTMLElement>(markers)
       const marker = host && names.find(name=>!!host.dataset[name])
       if (!host || !marker || !nodes.every(n=>n.closest(markers)===host)) continue
@@ -100,6 +130,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
         .filter(([key])=>!/^glx|^guoling/.test(key))))
       if (new Set(identity).size!==nodes.length) continue
       const labels = nodes.map(name)
+      const owner = menuOwner(host)
       const unique = new Set(labels).size===labels.length
       for (const [i,node] of nodes.entries()) {
         let title = labels[i]
@@ -111,7 +142,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
           else title+=' · '+(i+1)
         }
         const context=JSON.stringify([before,identity[i]])
-        rows.push({node,marker,views:command.views,panel:{kind:'menu',title,context,
+        rows.push({node,marker,views:command.views,panel:{kind:'menu',title,context,...(owner && {owner}),
           disabled:node.matches(':disabled,[aria-disabled=true]')}})
       }
     }
@@ -127,7 +158,9 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
       if (!visible(group)) continue
       const tabs = Array.from(group.querySelectorAll<HTMLElement>('[role=tab],button'))
         .filter(node => node.closest('[role=tablist],nav,[role=navigation]') === group && visible(node))
-      if (tabs.length < 2 || tabs.filter(selected).length !== 1 || !tabs.every(tab => tabControl(group, tab))) continue
+      if (tabs.filter(selected).length !== 1 || !tabs.every(tab => tabControl(group, tab))) continue
+      if (tabs.length === 1 && !group.matches('[role=tablist]') && !tabs[0].matches('[role=tab]') &&
+        !Array.from(tabs[0].classList).some(name => /(?:^|[-_])tab$/i.test(name))) continue
       for (const node of tabs) rows.push({ node, panel: {
         kind: 'tab', title: label(node), active: selected(node), disabled: node.matches(':disabled,[aria-disabled=true]'),
       } })
@@ -173,11 +206,11 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
     const match = () => {
       const row = entries(panel.kind === 'tab')[index]
       return row && row.panel.kind === panel.kind && row.panel.title === panel.title &&
-        row.panel.context === panel.context ? row : undefined
+        row.panel.context === panel.context && row.panel.owner === panel.owner ? row : undefined
     }
     const row = match()
     if (!row) return false
-    if (row.panel.kind === 'slide') return project(row.node)
+    if (row.panel.kind === 'slide') return project(row.node, row.original)
     if (row.panel.kind === 'menu') {
       if (!shown?.has(row.node) || row.panel.disabled || !row.marker || !row.views) return false
       const {marker,views} = row
@@ -188,7 +221,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
       // Never replay or probe a menu command. A user chose this exact
       // rendered control. A changed active view is the receipt.
       shown = undefined
-      row.node.click()
+      activate(row.node)
       return confirmed(()=>Array.from(parent.children).some(node=>
         views.includes(node.getAttribute('data-'+marker) ?? '') && visible(node)))
     }
@@ -200,7 +233,7 @@ export function htmlPanelNavigation(doc: Document, turns = panelTurns(doc), menu
     if (row.panel.disabled) return false
     // Only an explicit user request to open this particular tab gets here.
     // Let the original program own the turn and check its rendered selection.
-    row.node.click()
+    activate(row.node)
     return confirmed(() => {
       const after = match()
       if (!after?.panel.active) return false

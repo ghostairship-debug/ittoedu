@@ -1,6 +1,8 @@
 import type { AnyNode } from 'acorn'
 import { isFunction, number, property, string, type Syntax } from './programRouteSyntax'
 import type { RoutePlan } from './programRoutes'
+import { editableViewTable } from './programViewEdit'
+import { pageBounds } from './programEdgeComparison'
 
 type Call = Extract<AnyNode, { type:'CallExpression' }>
 type Member = Extract<AnyNode, { type:'MemberExpression' }>
@@ -59,7 +61,6 @@ export function indexedRenderers(ast: Syntax) {
   }
 }
 
-// A list populated by views[i] = () => ... has no record array to reorder.
 // Follow the rendered invocation, the setter and the active menu item. Small
 // answer lists read from a second cursor must not become the page sequence.
 export function programViewTable(ast: Syntax): RoutePlan | undefined {
@@ -79,7 +80,7 @@ export function programViewTable(ast: Syntax): RoutePlan | undefined {
   const plans: RoutePlan[] = []
   for (const sink of sinks) {
     const cursor = ref(sink.property), views = renderers(sink)
-    if (!cursor || !views || views.length < 2) continue
+    if (!cursor || !views?.length) continue
     const menus = calls.flatMap(({ callee, arguments:args }) => {
       const cb = args[0]
       if (callee.type !== 'MemberExpression' || property(callee.property, callee.computed) !== 'map'
@@ -90,7 +91,7 @@ export function programViewTable(ast: Syntax): RoutePlan | undefined {
       if (!ordinal || !text || !nodes.some(n => n !== cb.params[0] && ref(n) === text && enclosing(n) === cb)) return []
       return nodes.some(n => n.type === 'BinaryExpression' && n.operator === '===' && enclosing(n) === cb
         && (ref(n.left) === ordinal && ref(n.right) === cursor || ref(n.right) === ordinal && ref(n.left) === cursor))
-        ? [labels] : []
+        ? [{ labels, ordinal }] : []
     })
     if (menus.length !== 1) continue
     for (const write of writes) {
@@ -101,21 +102,23 @@ export function programViewTable(ast: Syntax): RoutePlan | undefined {
       if (fn?.type !== 'FunctionDeclaration' || !fn.id || fn.params.length !== 1 || fn.async || fn.generator ||
         ast.script(fn).attribute || ast.bindingAt(fn, 'globalThis') || ast.bindingAt(fn, 'Symbol')) continue
       const parameter = ref(fn.params[0]), setter = ref(fn.id)
-      if (!parameter || !setter || !setsPage(write.right, parameter, views.length, ast)) continue
+      if (!parameter || !setter || !pageBounds(write.right, parameter, views.length, ast)) continue
       const owner = parent(fn)
       if (owner?.type !== 'Program' && (owner?.type !== 'BlockStatement' || !isFunction(parent(owner)))) continue
       const argument = calls.filter(call => ref(call.callee) === setter).map(call => call.arguments[0])
       if (!argument.some(arg => arg?.type === 'BinaryExpression' && ['+','-'].includes(arg.operator)
         && ref(arg.left) === cursor && number(arg.right) === 1)) continue
-      const pages = menus[0].elements.map((label, index) => {
+      const { labels, ordinal } = menus[0]
+      const pages = labels.elements.map((label, index) => {
         const title = string(label)!
         return { id:'@' + ast.key(views[index]), title, node:views[index],
           fields:[{ key:'label', value:title, node:label! }] }
       })
       const name = fn.id.name
-      plans.push({ cursor, name:source(sink.object), pages, fixed:[], pinned:new Map(), conditions:[],
-        previewBinding:{ offset:ast.script(fn).offset + fn.end, name, cursor:read },
-        orderIssue:'原程序按固定序号绘制页面，可定位内页和修改目录名称。' })
+      const plan: RoutePlan = { cursor, name:source(sink.object), pages, fixed:[], pinned:new Map(), conditions:[],
+        previewBinding:{ offset:ast.script(fn).offset + fn.end, name, cursor:read } }
+      editableViewTable(ast, plan, sink, setter, parameter, labels, ordinal)
+      plans.push(plan)
     }
   }
   return plans.length === 1 ? plans[0] : undefined
@@ -127,20 +130,4 @@ function cursorName(node: AnyNode): string | undefined {
     const object = cursorName(node.object)
     if (object) return object + '.' + node.property.name
   }
-}
-
-function setsPage(value: AnyNode, parameter: string, count: number, ast: Syntax) {
-  if (ast.ref(value) === parameter) return true
-  function clamp(node: AnyNode, low: boolean) {
-    if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression' || node.arguments.length !== 2) return
-    const { object, property:key, computed } = node.callee
-    if (object.type !== 'Identifier' || object.name !== 'Math' || ast.bindingAt(object,'Math') ||
-      property(key,computed) !== (low ? 'max' : 'min')) return
-    const bound = node.arguments.findIndex(arg => number(arg) === (low ? 0 : count - 1))
-    if (bound !== -1) return node.arguments[1-bound]
-  }
-  return [true,false].some(low => {
-    const nested = clamp(value,low), input = nested && clamp(nested,!low)
-    return input && ast.ref(input) === parameter
-  })
 }

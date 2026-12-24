@@ -16,7 +16,7 @@ export function readingHeadings(source: string): OutlineTarget[] {
   const fragment = document.createElement('template')
   fragment.innerHTML = source
   const slides = presentation ? revealSlides(fragment.content) : []
-  if (slides.length > 1) return slides.map(({ page, title }, index) => ({
+  if (slides.length) return slides.map(({ page, title }, index) => ({
     index, heading: { id: page.id, name: page.localName, title }, reveal: true,
   })).filter(item => item.heading.title)
   const areas = 'section[aria-label],article[aria-label],[role=region][aria-label]'
@@ -81,7 +81,8 @@ export function locateRequestedPage(root: HTMLElement | null, pageId: string, pa
 
 /** Ask only when this exact frame is editable. A patch, reload or return from
  * trial can replace the visible tabs without changing the document path. */
-export function observeInnerOutline(root: HTMLElement, source: string, show: (items: HtmlPanel[]) => void) {
+export function observeInnerOutline(root: HTMLElement, source: string, show: (items: HtmlPanel[]) => void,
+  showCursor?: (index: number | undefined) => void) {
   const viewport = root.querySelector('.glx-page-session:not([hidden])')
   if (!viewport) return
   let frame: HTMLIFrameElement | null | undefined, port: MessagePort | undefined, tick = 0
@@ -96,11 +97,14 @@ export function observeInnerOutline(root: HTMLElement, source: string, show: (it
       port = port1
       port1.onmessage = ({ data }) => {
         port1.close()
-        if (port === port1 && liveFrameSource(target)?.source === source && Array.isArray(data)
+        if (port !== port1 || liveFrameSource(target)?.source !== source) return
+        if (showCursor) return showCursor(Number.isSafeInteger(data) ? data : undefined)
+        if (Array.isArray(data)
           && data.every(item => item && typeof item.title === 'string' && ['tab', 'menu', 'slide', 'heading', 'segment'].includes(item.kind)))
           show(data)
       }
-      target.contentWindow.postMessage({ type: 'glx.edit.outline' }, { targetOrigin: '*', transfer: [port2] })
+      target.contentWindow.postMessage({ type: showCursor ? 'glx.edit.page.current' : 'glx.edit.outline' },
+        { targetOrigin: '*', transfer: [port2] })
     })
   }
   function check() {
@@ -144,7 +148,7 @@ export function locateInnerPage(root: HTMLElement | null, source: string, target
     window.clearTimeout(timer)
     port1.close()
     done?.(event.data === true && liveFrameSource(frame)?.source === source)
-    if ('panel' in target && ['tab','menu','slide'].includes(target.panel.kind)) frame.dispatchEvent(new Event('glx-outline-change'))
+    if (!('panel' in target) || ['tab','menu','slide'].includes(target.panel.kind)) frame.dispatchEvent(new Event('glx-outline-change'))
     if (event.data === true && liveFrameSource(frame)?.source === source) located?.()
     if (event.data === false && liveFrameSource(frame)?.source === source)
       report('disclosure' in target ? '弹窗或折叠内容已变化，请重新检索。' :

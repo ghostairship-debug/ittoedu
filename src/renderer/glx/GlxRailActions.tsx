@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, GripVertical, Pencil, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, GripVertical, Pencil, Trash2, X } from 'lucide-react'
 import { blocksForPage, id, type ProjectData } from '../../core/v2/guolingProject'
 import { independentPages } from '../../core/v2/independentPages'
 import { sourceUsages } from '../../core/v2/glxSourceUsage'
-import { applyProgramRouteEdit, applyProgramRouteEdits, type ProgramRoutes, type ProgramRouteEdit } from '../../shared/html/programRoutes'
+import { HtmlPageStrip } from '../editing/HtmlPageStrip'
+import { changeProgramPages } from '../editing/htmlPageStructure'
+import type { ProgramRoutes, ProgramRouteEdit } from '../../shared/html/programRoutes'
 import { removalImpact, removePages, type Page, type RailEdit, type Redirect } from './glxPageOperations'
 import { GlxPageTemplate } from './GlxPageTemplate'
 import { stepThumbnails, type Thumbnail } from './glxRepresentative'
@@ -65,13 +67,6 @@ export function DeletePages({ project, impact, onEdit, close, run }: Actions & {
   </div>
 }
 
-function InnerStrip({ label, children }: { label: string; children: ReactNode }) {
-  return <nav className="glx-inner-strip" aria-label={label}>
-    <strong>{label}</strong>
-    <div onWheel={e => { if (!e.deltaX && !e.ctrlKey) e.currentTarget.scrollLeft += e.deltaY }}>{children}</div>
-  </nav>
-}
-
 export function ProgramPages({ source, program, path, readOnly, onEdit, run, copies, onInnerPage, strip, rail, onThumbnail }:
   Pick<Actions, 'readOnly' | 'onEdit' | 'run' | 'onInnerPage'> &
   { source: string; program: ProgramRoutes | undefined; path: string; copies: number; strip?: boolean; rail?: RefObject<HTMLElement | null>
@@ -85,54 +80,53 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
   const live = !!rail && !!onInnerPage && !program?.previewFunction && !headings[0]?.reveal
   const version = useMemo(() => live && /<script\b/i.test(source) ? {} : undefined, [live, source, readOnly])
   const [outline, setOutline] = useState<{ path: string; version: object; items: HtmlPanel[] }>()
+  const [cursor, setCursor] = useState<number>()
   const panels = version && outline?.path === path ? outline.items : []
   const pending = readOnly || version !== outline?.version
   useEffect(() => {
     const root = rail?.current?.closest<HTMLElement>('.glx-workspace')
     if (version && root && !readOnly)
       return observeInnerOutline(root, source, items => setOutline({ path, version, items }))
-  }, [version, path, rail, source, readOnly])
+    if (root && strip && !readOnly && program?.previewFunction)
+      return observeInnerOutline(root, source, () => {}, setCursor)
+  }, [version, path, rail, source, readOnly, strip, program?.previewFunction])
   const [toRemove, setRemove] = useState('')
   const [redirect, setRedirect] = useState<Record<string, string>>({})
   const from = useRef<string | undefined>(undefined)
   const menu = panels[0]?.kind === 'menu'
   const slides = panels[0]?.kind === 'slide'
-  if (live && (menu || panels.length > 1) && (!program || strip && (menu || slides || panels[0].kind === 'tab'))) {
-    if (!strip) return <details className="glx-rail-program">
+  const runtime = live && (menu || slides || panels.length > 1 || panels[0]?.kind === 'tab') &&
+    (!program || strip && (menu || slides || panels[0]?.kind === 'tab'))
+  if (strip) {
+    const useProgram = !runtime && program && program.pages.length > 0
+    const items = runtime ? panels : useProgram ? program.pages.map((p, index) => ({
+      kind: 'program' as const, title: p.title, active: cursor === index, disabled: !program.previewFunction || !onInnerPage,
+    })) : headings.map(h => ({
+      kind: h.reveal ? 'reveal' as const : 'heading' as const, title: h.heading.title,
+    }))
+    return <HtmlPageStrip glx source={source} items={items} program={program} copies={copies}
+      disabled={readOnly || !!runtime && pending}
+      onLocate={index => onInnerPage?.(runtime ? { index, panel: panels[index] } : useProgram ? { index } : headings[index])}
+      onChange={async after => run(() => onEdit([], [{ path, before: source, after }]))} />
+  }
+  if (runtime) {
+    return <details className="glx-rail-program">
       <summary>网页内页与区域 · {panels.length}</summary>
       {panels.map((panel, index) => <button key={index} className="glx-rail-anchor" type="button" disabled={pending || panel.disabled}
         onClick={() => onInnerPage?.({ index, panel })}>定位 · {panel.title}</button>)}
     </details>
-    return <InnerStrip label={menu ? '网页入口' : slides ? '编辑内页' : panels[0].kind === 'tab' ? '网页页签' : '网页标题'}>
-      {panels.map((panel, index) => <button key={index} type="button" disabled={pending || panel.disabled} aria-current={panel.active ? 'page' : undefined}
-        title={(panel.disabled ? '请先在试用中满足原网页条件，暂停后再定位 · ' :
-          panel.kind === 'slide' ? '仅切换编辑视图，试用时恢复原页 · ' :
-          panel.kind === 'menu' ? '点击原网页入口 · ' : panel.kind === 'tab' ? '打开原页签 · ' : '滚动至 · ') + panel.title}
-        onClick={() => onInnerPage?.({ index, panel })}>
-        <span className="glx-rail-text">{panel.kind === 'segment' && '段落 · '}{panel.title}</span>
-      </button>)}
-    </InnerStrip>
   }
-  if (!program && !strip && headings.length) return <details className="glx-rail-program">
+  if (!program && headings.length) return <details className="glx-rail-program">
     <summary>{headings[0].reveal ? '演示内页' : '标题与区域'} · {headings.length}</summary>
     {headings.map((target, i) => <button key={i} className="glx-rail-anchor" type="button" disabled={readOnly}
       onClick={() => onInnerPage?.(target)}>定位 · {target.heading.title}</button>)}
   </details>
-  if (!program || program.pages.length < 2) return headings.length < 2 ? null :
-    <InnerStrip label={headings[0].reveal ? '演示内页' : '网页标题'}>{headings.map((target, i) =>
-      <button key={i} type="button" disabled={readOnly} title={(target.reveal ? '按原程序翻页 · ' : '滚动至 · ') + target.heading.title}
-        onClick={() => onInnerPage?.(target)}><span className="glx-rail-text">
-          {target.reveal && (target.index + 1) + ' · '}{target.heading.title}
-        </span></button>)}</InnerStrip>
+  if (!program || program.pages.length < 2) return null
   const ids = program.pages.map(p => p.id)
   const incoming = program.fixed.filter(f => f.target === toRemove && f.pageId !== toRemove)
   function submit(edit: ProgramRouteEdit) {
     run(async () => {
-      // Reconnect known call sites before removing the record, then persist
-      // the final source once. Numeric targets move with the remaining pages.
-      const fixed = edit.kind === 'delete' && incoming.length
-        ? applyProgramRouteEdits(source, incoming.map(f => ({ kind: 'fixed', key: f.key, target: redirect[f.key] }))) : source
-      const after = fixed && applyProgramRouteEdit(fixed, edit, 'html')
+      const after = changeProgramPages(source, program!, edit, redirect)
       if (!after) throw new Error('内页来源已改变，请核对当前稿的页序。')
       await onEdit([], [{ path, before: source, after }])
       setRemove('')
@@ -155,7 +149,7 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
         if (!from.current) return
         e.preventDefault()
         const rect = e.currentTarget.getBoundingClientRect()
-        const after = strip ? e.clientX > rect.left + rect.width / 2 : e.clientY > rect.top + rect.height / 2
+        const after = e.clientY > rect.top + rect.height / 2
         e.currentTarget.dataset.drop = after ? 'after' : 'before'
       }}
       onDragLeave={e => { delete e.currentTarget.dataset.drop }}
@@ -164,19 +158,9 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
         e.preventDefault(); e.stopPropagation()
         delete e.currentTarget.dataset.drop
         const rect = e.currentTarget.getBoundingClientRect()
-        const after = strip ? e.clientX > rect.left + rect.width / 2 : e.clientY > rect.top + rect.height / 2
+        const after = e.clientY > rect.top + rect.height / 2
         move(from.current, i + Number(after) - Number(ids.indexOf(from.current) < i))
       }}>
-      {strip ? <>
-        <button type="button" title={canLocate ? '按原程序翻页 · ' + p.title : '原程序未提供可直接定位的翻页函数'}
-          disabled={readOnly || !canLocate} onClick={() => onInnerPage?.({ index: i })}>
-          <span className="glx-rail-text">{i + 1} · {p.title}</span>
-        </button>
-        <button type="button" title={program.orderIssue || '前移内页 · ' + p.title} aria-label={'将第 ' + (i + 1) + ' 页前移'}
-          disabled={readOnly || !i || !!program.orderIssue} onClick={() => move(p.id, i - 1)}><ArrowLeft size={13} /></button>
-        <button type="button" title={program.orderIssue || '后移内页 · ' + p.title} aria-label={'将第 ' + (i + 1) + ' 页后移'}
-          disabled={readOnly || i === ids.length - 1 || !!program.orderIssue} onClick={() => move(p.id, i + 1)}><ArrowRight size={13} /></button>
-      </> : <>
       <GripVertical size={13} /><span>{canLocate ? <button className="glx-rail-anchor" type="button"
         aria-label={'定位内页 · ' + p.title} disabled={readOnly} onClick={() => onInnerPage?.({ index: i })}>
         {i + 1} · {p.title}</button> : <>{i + 1} · {p.title}</>}</span>
@@ -197,10 +181,8 @@ export function ProgramPages({ source, program, path, readOnly, onEdit, run, cop
         </label>)}
         <button disabled={readOnly || incoming.some(f => !redirect[f.key])} onClick={() => submit({ kind: 'delete', id: p.id })}>确认删除内页</button>
       </>}
-      </>}
     </div>)
   const usage = copies > 1 ? ' · 原件共用 ' + copies + ' 处' : ''
-  if (strip) return <InnerStrip label={'内页 ' + ids.length + usage}>{rows}</InnerStrip>
   return <details className="glx-rail-program">
     <summary>程序内页 · {ids.length} 页{usage}</summary>
     {(program.orderIssue || program.structureIssue) && <p>{program.orderIssue || program.structureIssue}</p>}

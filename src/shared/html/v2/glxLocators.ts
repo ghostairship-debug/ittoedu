@@ -54,7 +54,12 @@ export function watchGlxLocators(port: MessagePort, control: string, paint: type
     if (cached) return cached
     let [x, y, right, bottom] = clip(node.parentElement, cache)
     const style = getComputedStyle(node)
-    if (style.display !== 'contents' && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
+    // When HTML leaves overflow visible, the viewport consumes BODY's
+    // overflow. The body box can have height zero over a full-page absolute
+    // canvas. Its ordinary child scrollers still clip their own contents.
+    const root = node === document.body && getComputedStyle(document.documentElement)
+    const viewportOverflow = root && root.overflowX === 'visible' && root.overflowY === 'visible'
+    if (!viewportOverflow && style.display !== 'contents' && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
       const r = node.getBoundingClientRect()
       if (style.overflowX !== 'visible') { x = Math.max(x, r.left); right = Math.min(right, r.right) }
       if (style.overflowY !== 'visible') { y = Math.max(y, r.top); bottom = Math.min(bottom, r.bottom) }

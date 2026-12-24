@@ -4,7 +4,7 @@ import { liveReactRecord as readRecord } from './liveTextReader'
 // This observation is local to one frame. It is never an address in another
 // document, or evidence that a string matching the visible text can be edited.
 export const liveTargetSchema = z.object({
-  selector: z.string().min(1).max(2048).regex(/^(?:[\p{L}\p{N}_\-.#:()> ]|\[(?:data-[a-z-]+|aria-label)="[\p{L}\p{N}_.:/@+% ，、·（）-]{0,192}"\])+$/u),
+  selector: z.string().min(1).max(2048).regex(/^(?:[\p{L}\p{N}_\-.#:()> ]|\[(?:data-[a-z-]+|aria-label)="[\p{L}\p{N}_.:/@+% ，、·（）-]{0,192}"\])+(?::where\(\[data-page-entry="\d+"\] \*\))?$/u),
   tag: z.string(), text: z.string().optional(), index: z.int().nonnegative().optional(), isolated: z.boolean().optional(),
   localText: z.boolean().optional(),
   selectValues: z.array(z.object({ id: z.string(), value: z.string() })).optional(),
@@ -207,6 +207,10 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
       break
     }
   }
+  // A generated menu can reuse a single detail subtree for every record.
+  // Its persistent item key remains stable when the menu is reordered.
+  const pageEntry = el.parentElement?.closest('[data-page-entry]')?.getAttribute('data-page-entry')
+  if (pageEntry && /^\d+$/.test(pageEntry)) selector += ':where([data-page-entry="' + pageEntry + '"] *)'
   const style = view.getComputedStyle(el)
   const movable = !/^(none|contents|table-column(?:-group)?)$/.test(style.display) &&
     !(el as HTMLElement).style?.getPropertyPriority('translate') && el.getClientRects().length === 1

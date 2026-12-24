@@ -201,7 +201,7 @@ it('edits a confirmed program list and reconnects individual incoming actions in
   render(<GlxPageRail project={project} pageId="0" onPage={vi.fn()} onEdit={onEdit} onAdd={vi.fn()} onError={error} />)
   const user = userEvent.setup()
   await user.click(screen.getByLabelText('页面选项 · 开场'))
-  await user.click(screen.getByText('程序内页', { exact: false }))
+  await user.click(screen.getByText(/程序内页 · 3 页/, { selector: 'summary' }))
   await user.click(screen.getAllByTitle('删除内页')[1])
   await user.selectOptions(screen.getByLabelText('内页来链 1'), 'a')
   await user.selectOptions(screen.getByLabelText('内页来链 2'), 'c')

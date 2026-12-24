@@ -4,12 +4,23 @@
 export function liveReactRecord(element: Element) {
   const name = Object.keys(element).find(k => k.startsWith('__reactFiber$'))
   if (!name) return
-  let item = Reflect.get(element, name)
-  let root = item
-  while (root?.return) root = root.return
-  if (root?.stateNode?.current !== root) item = item?.alternate
+  const path = []
+  for (let item = Reflect.get(element, name); item; item = item.return) path.push(item)
+  // An unchanged host may share its return chain with both alternates.
+  // Follow the committed parent's children at each level, even when the
+  // original host still leads to the current root.
+  let parent = path.at(-1)?.stateNode?.current
+  if (!parent) return
+  for (let i=path.length-2;i>=0;i--) {
+    const target = path[i]
+    let child = parent.child
+    if (!child && !target.alternate && target.return===parent) child = target
+    while (child && child!==target && child!==target.alternate) child = child.sibling
+    if (!child) return
+    path[i] = parent = child
+  }
   const ids: [string, string][] = []
-  for (; item; item = item.return) {
+  for (const item of path) {
     if (typeof item.type === 'string' || !item.memoizedProps) continue
     for (const [key, value] of Object.entries(item.memoizedProps)) {
       if (/^(children|ref|active|selected|hover|focus|current|progress)/i.test(key)) continue

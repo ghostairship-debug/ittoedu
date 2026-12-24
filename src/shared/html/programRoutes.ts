@@ -1,9 +1,10 @@
-import type { AnyNode, Node, VariableDeclarator } from 'acorn'
-import { string, number, property, isFunction, scripts, syntax, previewSetter, type Script, type Syntax } from './programRouteSyntax'
+import type { AnyNode, VariableDeclarator } from 'acorn'
+import { string, number, property, isFunction, scripts, syntax, previewSetter, writesPagePosition, type Syntax } from './programRouteSyntax'
 import { dispatchRoutes } from './programRouteDispatch'
 import { programViewTable } from './programViewTable'
+import { edgeComparison } from './programEdgeComparison'
 import { sectionRoutes } from './programSectionRoutes'
-import { escapeHtmlAttribute } from './htmlSourceEscaping'
+import { literal, routeSource, splice, type Patch } from './programRouteSource'
 import { scalar, type Scalar } from './programDataRows'
 
 /** A projection of the current source revision. Keys of actions and conditions
@@ -11,6 +12,7 @@ import { scalar, type Scalar } from './programDataRows'
 export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
   previewFunction?: string
+  previewCursor?: string
   previewBinding?: { offset:number; name:string; cursor:string }
   previewSelector?: string
   name: string
@@ -30,8 +32,6 @@ export type ProgramRouteEdit =
   | { kind: 'field'; id: string; key: string; value: Scalar }
   | { kind: 'condition'; key: string; value: number; feedback?: { key: string; value: string | number }[] }
 
-type Span = Pick<Node, 'start' | 'end'>
-type Patch = Span & { text: string }
 export interface Page {
   id: string
   title: string
@@ -50,6 +50,7 @@ function insidePage(page: Page, node: AnyNode, ast: Syntax) {
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?: (GuardField & { node: AnyNode })[] }
 type IndexUse = { node: AnyNode; index: AnyNode; owner?: string }
 export interface RoutePlan {
+  editTable?: (source: string, edits: readonly ProgramRouteEdit[]) => string | undefined
   cursor?: string
   previewBinding?: ProgramRoutes['previewBinding']
   pageReads?: AnyNode[]
@@ -230,64 +231,6 @@ function guardFields(fn: AnyNode, ast: Syntax) {
   }
   return fields
 }
-
-/** A comparison that stops a forward/backward step at an endpoint is about
- * position. A test on a named destination, e.g. which page needs an answer,
- * is about identity. Don't migrate a possible endpoint check blindly. */
-function controlIdentity(node: AnyNode, ast: Syntax) {
-  if (node.type !== 'CallExpression' || node.arguments.length !== 1) return ast.ref(node)
-  const id = string(node.arguments[0])
-  if (!id) return
-  const callee = node.callee
-  let lookup: AnyNode = callee
-  if (callee.type === 'Identifier') {
-    const binding = ast.bindingAt(callee, callee.name), declaration = binding && ast.parent(binding)
-    const fn = declaration?.type === 'VariableDeclarator' ? declaration.init : undefined
-    if (fn?.type !== 'ArrowFunctionExpression' || fn.params.length !== 1 || fn.body.type !== 'CallExpression' ||
-      !fn.body.arguments[0] || ast.ref(fn.body.arguments[0]) !== ast.ref(fn.params[0])) return
-    lookup = fn.body.callee
-  }
-  if (lookup.type !== 'MemberExpression' || lookup.object.type !== 'Identifier' ||
-    lookup.object.name !== 'document' || ast.ref(lookup.object)) return
-  const method = property(lookup.property, lookup.computed)
-  if (method === 'getElementById' || method === 'querySelector') return method + ':' + id
-}
-
-function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, index: number, count: number,
-  moves: Map<AnyNode, number>, ast: Syntax) {
-  if (index !== 0 && index !== count - 1) return false
-  const { parent, enclosing } = ast
-  const direction = index === 0 ? -1 : 1
-  const equal = test.operator === '===' || test.operator === '=='
-  const owner = parent(test)
-  if (owner?.type === 'IfStatement' && owner.test === test) {
-    const branch = owner.consequent
-    const first = branch.type === 'BlockStatement' ? branch.body[0] : branch
-    const stops = first?.type === 'ReturnStatement' && !first.argument
-    for (const [move, delta] of moves) {
-      if (delta !== direction || enclosing(move) !== enclosing(test)) continue
-      if (equal && stops && move.start >= branch.end) return true
-      if (!equal && move.start >= branch.start && move.end <= branch.end) return true
-    }
-    if (stops) return 'ambiguous'
-  }
-  if (owner?.type === 'AssignmentExpression' && owner.left.type === 'MemberExpression'
-    && property(owner.left.property, owner.left.computed) === 'disabled') {
-    const button = controlIdentity(owner.left.object, ast)
-    if (equal && button) for (const [move, delta] of moves) {
-      const handler = enclosing(move)
-      if (!handler || delta !== direction) continue
-      const registration = parent(handler)
-      const event = registration?.type === 'AssignmentExpression' ? registration.left
-        : registration?.type === 'CallExpression' && string(registration.arguments[0]) === 'click' ? registration.callee : undefined
-      if (event?.type === 'MemberExpression' && controlIdentity(event.object, ast) === button
-        && ['onclick', 'addEventListener'].includes(property(event.property, event.computed) ?? '')) return true
-    }
-    return 'ambiguous'
-  }
-  return false
-}
-
 /** Keep the row order of a table distinct from its binding. An alias and
  * a projection of the same rows already follow a permutation of the table.
  * A captured index, in contrast, still denotes the same position. */
@@ -648,15 +591,17 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
         if (shared) structureIssue = '页面还与 ' + source(shared) + ' 共用位置，请在源码中调整页数。'
         else if (initial?.type !== 'VariableDeclarator' || !initial.init || indexOf(initial.init) === undefined)
           structureIssue = '初始页由程序计算，请在源码中调整页数。'
-        else if (pages.some(p => !p.identityNode || !p.titleNode || p.titleNode === p.identityNode))
+        else if (pages.some(p => !p.identityNode || !p.titleNode))
           structureIssue = '页面缺少独立的标识或标题，请在源码中增删。'
         else {
           if (indexOf(initial.init)) pin(initial.init)
           const actions = new Set(fixed.map(f => f.node))
           const used = new Set(pages.map(p => p.id))
           for (const page of pages) {
-            let id = page.id + '-copy', number = 2
-            while (used.has(id)) id = page.id + '-copy-' + number++
+            const same = page.identityNode === page.titleNode
+            const base = page.id + (same ? ' 副本' : '-copy')
+            let id = base, number = 2
+            while (used.has(id)) id = base + (same ? ' ' : '-') + number++
             page.copyId = id
             const dependency = [...pinned].find(([node, id]) => id === page.id && !actions.has(node) && !insidePage(page, node, ast))
             if (pages.length === 1) page.deleteIssue = '这是最后一页。'
@@ -668,6 +613,19 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
         const read = indices.get(node)
         return read && ref(node.object) === identity && position(read.index) === cursor ? [read.node] : []
       })
+      // Cycling a setting (e.g. a theme or a brush) also uses modulo
+      // arithmetic. For anonymous rows require more than a one-way cycle
+      // whose consumers only extract values from individual properties.
+      if (identityField === undefined && !records.tuples && !fixed.length && drives && movements.size === 1 &&
+          writes.length === 1 && writes[0].type === 'AssignmentExpression' &&
+          writes[0].right.type === 'BinaryExpression' && writes[0].right.operator === '%' &&
+          pageReads.every(read => {
+            const use = parent(read)
+            if (use?.type === 'MemberExpression') return true
+            if (use?.type !== 'VariableDeclarator') return false
+            const alias = ref(use.id)
+            return !!alias && nodes.every(n => n === use.id || ref(n) !== alias || parent(n)?.type === 'MemberExpression')
+          })) continue
       candidates.push({ cursor, drives, plan: { cursor, name: source(list.id), pageReads,
         ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex } })
     }
@@ -681,14 +639,41 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   return plans.length === 1 ? { ...plans[0], ast } : undefined
 }
 
+// A guard may reject a move with a bare return. The caller can observe the
+// actual value only for a plain top-level variable, never an object getter.
+function previewCursor(ast: Syntax, setter: string) {
+  const { parent, ref, enclosing, bindingAt, script } = ast
+  const candidates = new Set<string>()
+  for (const n of ast.nodes) {
+    if (n.type !== 'AssignmentExpression' || n.operator !== '=' || n.left.type !== 'Identifier') continue
+    const fn = enclosing(n)
+    if (fn?.type !== 'FunctionDeclaration' || fn.id?.name !== setter || fn.params.length !== 1 ||
+        parent(fn)?.type !== 'Program' || script(fn).module || script(fn).attribute ||
+        !writesPagePosition(ast,n,fn.params[0])) continue
+    const id = bindingAt(n.left,n.left.name), decl = id && parent(id)
+    if (!id || decl?.type !== 'VariableDeclarator' || decl.id !== id || script(id).module || script(id).attribute) continue
+    const statement = parent(decl)
+    if (statement?.type === 'VariableDeclaration' && parent(statement)?.type === 'Program') candidates.add(n.left.name)
+  }
+  if (candidates.size === 1) return [...candidates][0]
+}
+
 export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string,
   inspectMenu?:(ast:Syntax)=>void): ProgramRoutes | undefined {
   const source = sourcePlan(html, kind, entryHtml)
   const plan = source?.plan
   if (source && !plan && !source.sections?.routes.previewFunction && html.includes('dataset')) inspectMenu?.(source.ast)
-  if (!plan) return source?.sections?.routes
+  const previewFunction = plan
+    ? plan.previewBinding?.name ?? (plan.cursor && previewSetter(plan.ast, plan.cursor))
+    : source?.sections?.routes.previewFunction
+  const cursor = source && previewFunction && !plan?.previewBinding && previewCursor(source.ast,previewFunction)
+  if (!plan) {
+    const sections = source?.sections?.routes
+    return cursor && sections ? { ...sections, previewCursor:cursor } : sections
+  }
   return {
-    previewFunction: plan.previewBinding?.name ?? (plan.cursor && previewSetter(plan.ast, plan.cursor)),
+    previewFunction,
+    ...(cursor && { previewCursor:cursor }),
     ...(plan.previewBinding && { previewBinding:plan.previewBinding }),
     name: plan.name,
     pages: plan.pages.map(({ id, title, fields, copyId, deleteIssue }) => ({
@@ -701,20 +686,6 @@ export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
   }
 }
 
-function splice(source: string, patches: Patch[]) {
-  let boundary = source.length
-  for (const patch of patches.sort((a, b) => b.start - a.start)) {
-    if (patch.end > boundary) return
-    source = source.slice(0, patch.start) + patch.text + source.slice(patch.end)
-    boundary = patch.start
-  }
-  return source
-}
-
-function literal(value: Scalar) {
-  return JSON.stringify(value).replace(/</g, '\\u003c')
-}
-
 /** The caller owns the revision check and the single history transaction. */
 export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
   return applyProgramRouteEdits(html, [edit], kind, entryHtml)
@@ -724,31 +695,33 @@ export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind
  * own fields and internal links move with the record, including fixed links. */
 export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
   const source = sourcePlan(html, kind, entryHtml)
-  if (source?.sections && edits.length === 1 && edits[0].kind === 'order') return source.sections.order(edits[0].ids)
+  if (source?.sections && edits.length === 1) return source.sections.edit(edits[0])
   const plan = source?.plan
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan
-  const patches: Patch[] = []
-  const attributes = new Map<Script, Patch[]>()
   const orders = edits.filter(edit => edit.kind === 'order')
   const resize = edits.find(edit => edit.kind === 'duplicate' || edit.kind === 'delete')
   const ids = orders[0]?.ids ?? pages.map(page => page.id)
   if (orders.length && (orders.length !== 1 || orderIssue || ids.length !== pages.length
     || new Set(ids).size !== pages.length || pages.some(page => !ids.includes(page.id)))) return
+  if (plan.editTable && (resize || orders.length)) {
+    if (orderIssue || resize && (plan.structureIssue || edits.length !== 1)) return
+    const result = plan.editTable(html, edits)
+    const next = result && analyzeProgramRoutes(result, kind, entryHtml)
+    const count = pages.length + (resize?.kind === 'duplicate' ? 1 : resize ? -1 : 0)
+    if (next && next.editTable && next.pages.length === count) return result
+    return
+  }
+  const { patches, replace: replaceInSource, apply } = routeSource(html, ast)
   const children = new Map<Page, Patch[]>()
   let duplicate: { page: Page; at: number; indent: string; changes: Patch[] } | undefined
   const replace = (node: AnyNode, text: string) => {
-    const script = ast.script(node)
     const owner = (orders.length || resize) && pages.find(page => insidePage(page, node, ast))
     if (owner) {
       const inside = children.get(owner) ?? []
       inside.push({ start: node.start - owner.node.start, end: node.end - owner.node.start, text })
       children.set(owner, inside)
-    } else if (script.attribute) {
-      const inside = attributes.get(script) ?? []
-      inside.push({ start: node.start, end: node.end, text })
-      attributes.set(script, inside)
-    } else patches.push({ start: script.offset + node.start, end: script.offset + node.end, text })
+    } else replaceInSource(node,text)
   }
   if (resize) {
     // One size change per source snapshot. Keep sibling comments, whitespace
@@ -759,12 +732,19 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
     if (script.attribute) return
     const { start, end } = page.node
     if (resize.kind === 'duplicate') {
-      const title = resize.title?.trim() ?? page.title + ' 副本'
+      // A findIndex key can be the displayed title and an answer-map key.
+      // The duplicate needs exactly one fresh name, not overlapping edits.
+      const same = page.identityNode === page.titleNode
+      const title = resize.title?.trim() ?? (same ? page.copyId : page.title + ' 副本')
       if (!title || /[<>]/.test(title)) return
+      const copyId = same ? title : page.copyId
+      if (ids.includes(copyId)) return
       const local = (node: AnyNode, value: string) => ({ start: node.start - start, end: node.end - start, text: literal(value) })
       const indent = /\r?\n[\t ]*$/.exec(script.code.slice(0, start))?.[0] ?? ' '
-      duplicate = { page, at: script.offset + end, indent, changes: [local(page.identityNode, page.copyId), local(page.titleNode, title)] }
-      ids.splice(index + 1, 0, page.copyId)
+      const changes = [local(page.identityNode, copyId)]
+      if (!same) changes.push(local(page.titleNode,title))
+      duplicate = { page, at: script.offset + end, indent, changes }
+      ids.splice(index + 1, 0, copyId)
     } else {
       if (page.deleteIssue) return
       ids.splice(index, 1)
@@ -859,13 +839,7 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
       replace(pages[index].node, text)
     }
   }
-  for (const [script, edits] of attributes) {
-    const value = splice(script.code, edits)
-    if (value === undefined) return
-    const attribute = script.attribute!
-    patches.push({ ...attribute.valueSpan!, text: escapeHtmlAttribute(value, attribute.quote) })
-  }
-  const result = splice(html, patches)
+  const result = apply()
   if (resize && result) {
     // Parenthesized expressions can use a comma as an operator instead of
     // separating array rows. Confirm the resulting identities before writing.

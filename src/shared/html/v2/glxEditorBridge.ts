@@ -1,4 +1,5 @@
-import { inspectProgramRoutes } from '../programRoutes'
+import { previewPageRoutes } from './previewPageRoutes'
+import { programPageControl } from '../preview/htmlInnerPages'
 import { liveTarget, liveReactRecord } from '../liveTarget'
 import { scopeLiveStyles } from '../liveStyleScope'
 import { componentPaintStack } from '../preview/paintHit'
@@ -13,7 +14,6 @@ import { observeGlxPassage } from './glxPassageObservation'
 import { canvasRowObserver } from './glxCanvasRows'
 import { revealSlides } from './glxRevealSlides'
 import { htmlPanelNavigation, panelTurns } from './htmlPanelNavigation'
-import { htmlMenuRoutes, type MenuRoute } from './htmlMenuRoutes'
 import { watchGlxLocators } from './glxLocators'
 import { glxGeometryPreview } from './glxGeometryPreview'
 
@@ -21,34 +21,10 @@ import { glxGeometryPreview } from './glxGeometryPreview'
  * the parsed author program, never from a message or a saved annotation. */
 export function glxEditorBridgeScript(html = '', canvasRows = false, localScript?:(src:string)=>string|undefined,
   inline?:(content:string)=>void) {
-  let menu: MenuRoute[] = []
-  const routes = html && inspectProgramRoutes(html,'html',undefined,ast=>{menu=htmlMenuRoutes(ast)})
-  const binding = routes && routes.previewBinding
-  // This temporary link lives beside the original setter in the same scope.
-  // Only the sandbox can access it. Never expose a private setter on the
-  // reader or inject it into the saved HTML, even when exporting a demo.
-  const slot = 'globalThis[Symbol.for("guoling.glx.innerPage")]'
-  if (binding && inline) {
-    const { offset, name, cursor } = binding
-    inline(html.slice(0, offset) + ';' + slot + '=[' + name + ',()=>' + cursor + '];' + html.slice(offset))
-  }
-  const navigate = routes && binding ? `
-      if (m.index < ${routes.pages.length}) {
-        const link = ${slot};
-        if (!link) return false;
-        const [show,current] = link;
-        return show(m.index) !== false && current() === m.index;
-      }` : routes && routes.previewFunction ? `
-      if (m.index < ${routes.pages.length}) {
-        const show = window[${JSON.stringify(routes.previewFunction)}];
-        if (typeof show !== 'function') return false;
-        return ${routes.previewSelector
-          ? `panelNavigation.turn(${JSON.stringify(routes.previewSelector)}, m.index, ${routes.pages.length}, show)`
-          : 'show(m.index) !== false'};
-      }` : ''
+  const { menu, program, cursor } = previewPageRoutes(html, inline)
   // The source launcher may leave esbuild's keepNames helper in serialized functions.
   // The sandbox has no access to the bundler's outer closure.
-  return String.raw`(() => {
+  return String.raw`((readCursor) => {
     const __name = fn => fn;
     const faults = new Set();
     function noteFault(message) {
@@ -70,6 +46,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
     const readRecord = ${liveReactRecord.toString()};
     const liveTarget = (el, node) => (${liveTarget.toString()})(el, node, readRecord);
     const panelNavigation = (${htmlPanelNavigation.toString()})(document, (${panelTurns.toString()})(document), ${JSON.stringify(menu).replaceAll('<','\\u003c')});
+    const pageControl = (${programPageControl.toString()})(${JSON.stringify(program)?.replaceAll('<','\\u003c')}, panelNavigation, readCursor);
     const watchLocators = ${watchGlxLocators.toString()};
     let locators;
     const mapSrcsetUrls = ${mapSrcsetUrls.toString()};
@@ -221,8 +198,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         node.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'nearest' });
         return true;
       }
-      ${navigate}
-      return false;
+      return pageControl.navigate(m.index);
     }
     addEventListener('message', event => {
       const m = event.data;
@@ -245,6 +221,13 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       }
       if (m?.type === 'glx.edit.outline') {
         if (editable()) event.ports[0]?.postMessage(panelNavigation.read());
+        return;
+      }
+      if (m?.type === 'glx.edit.page.current') {
+        const receipt = event.ports[0];
+        if (!receipt) return;
+        try { receipt.postMessage(editable() ? pageControl.current() : undefined) }
+        catch { receipt.postMessage(undefined) }
         return;
       }
       if (m?.type === 'glx.edit.page') {
@@ -610,5 +593,5 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
           : { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
       }, box, run);
     }
-  })();`
+  })(${cursor});`
 }

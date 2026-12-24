@@ -75,10 +75,10 @@ async function inlineHost(html:string, links: object[] = []) {
     await page.addStyleTag({content:'.glx-frame{width:100%;height:100%;border:0}'})
     await page.evaluate(props => Object.assign(window, props, { saved:[] }) && true,
       { initial: html, bridge: '<script>' + glxEditorBridgeScript() + '</script>', links })
-    for (const file of bundle.outputFiles) {
-      if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
-      else await page.addScriptTag({ content:file.text })
-    }
+    // Load the surface styles before mounting the editor, as on desktop.
+    // Otherwise the author script can read the default 300 × 150 iframe.
+    for (const file of bundle.outputFiles) if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
+    for (const file of bundle.outputFiles) if (file.path.endsWith('.js')) await page.addScriptTag({ content:file.text })
     const click = async (selector: string, twice = false, hoverOnly = false, fraction = 0.5) => {
       const item = page.frameLocator('iframe').locator(selector)
       await item.waitFor()
@@ -321,6 +321,32 @@ it('计算结果允许直接选中但不会冒充可写文字，原作者仍能�
     await counter.evaluate(el => (el.ownerDocument.defaultView as unknown as {refresh(n:number):void}).refresh(6))
     expect(await counter.innerText()).toBe('07')
     expect(await saved()).toHaveLength(0)
+  } finally { await browser.close() }
+}, 20_000)
+
+it('绝对定位的换页画布以视口裁切定位框，正文零高度仍能选中新页文字', async () => {
+  const html = `<!doctype html><body style="margin:0;overflow:hidden">
+    <main style="position:absolute;inset:0;width:900px;height:580px;transform-origin:0 0;font-size:22px">首屏</main>
+    <script>const view=document.querySelector('main')
+      view.dataset.initial=String(innerWidth>0 && innerHeight>0)
+      function fit(){view.style.transform='scale('+Math.min(innerWidth/900,innerHeight/580)+')'}
+      addEventListener('resize', fit)
+      fit()
+    </script>`
+  const { page, browser, click, errors } = await inlineHost(html)
+  try {
+    const frame = page.locator('iframe')
+    const main = frame.contentFrame().locator('main')
+    expect(await main.getAttribute('data-initial')).toBe('true')
+    await expect.poll(() => main.evaluate(el => el.getBoundingClientRect().width)).toBe(900)
+    const marks = page.locator('.glx-locators path')
+    const width = () => marks.evaluate(el => (el as SVGPathElement).getBBox().width)
+    await expect.poll(width).toBeGreaterThan(10)
+    await main.evaluate(el => { el.innerHTML = '<p style="margin:100px">第二幕的文字</p>' })
+    await expect.poll(() => marks.evaluate(el => (el as SVGPathElement).getBBox().x)).toBeCloseTo(100, 1)
+    await click('main p', false, false, .05)
+    await expect.poll(() => page.locator('.glx-inline-outline[data-selected=true]').count()).toBe(1)
+    expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 20_000)
 

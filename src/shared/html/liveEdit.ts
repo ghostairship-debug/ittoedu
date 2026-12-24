@@ -284,6 +284,51 @@ export function writeLiveStyle(source: string, target: StyleAddress & Partial<Pi
   }
   if (Object.keys(properties).length) rules.set(selector, properties)
   else rules.delete(selector)
+  return writeStyleRules(source, rules)
+}
+
+// A page counter is a condition on an existing edit, never a reason to
+// change unrelated occurrences of the same number in text or CSS.
+export function remapPageOverrides(source: string, selector: string, before: number, sequence: readonly number[], width: number) {
+  return remapLiveAddresses(source, ({ selector: target, guard }) => {
+    if (!guard || !('view' in guard) || guard.view.selector !== selector) return
+    const value = /^(\s*)(\d+)(\s*\/\s*)(\d+)(\s*)$/.exec(guard.view.text)
+    if (!value || Number(value[4]) !== before || Number(value[2]) < 1 || Number(value[2]) > before) return
+    return sequence.flatMap((old, i) => old + 1 === Number(value[2]) ? [{
+      selector:target,
+      guard:{ view: { selector, text: value[1] + String(i + 1).padStart(width, '0') + value[3] + sequence.length + value[5] } },
+    }] : [])
+  })
+}
+
+// A single page edit maps both visual and text overrides. An undefined
+// result keeps the original address, [] removes just this address.
+export function remapLiveAddresses(source: string, mapped: (address: StyleAddress) => StyleAddress[] | undefined) {
+  if (source.includes(textStart)) {
+    let changed = false
+    const rows = readHtmlTextOverrides(source).flatMap(row => {
+      const targets = !row.detached && mapped({ selector:row.selector, guard:row.guard })
+      if (!targets) return [row]
+      changed = true
+      return targets.map(target => ({ ...row, ...target }))
+    })
+    if (changed) source = writeHtmlTextOverrides(source, rows)
+  }
+  if (!hasLiveStyles(source)) return source
+  const rules = new Map<string, Record<string, string>>()
+  let changed = false
+  for (const [key, properties] of liveStyles(source)) {
+    const targets = mapped(liveStyleAddress(key))
+    if (!targets) rules.set(key, properties)
+    else {
+      changed = true
+      for (const target of targets) rules.set(styleKey(target), properties)
+    }
+  }
+  return changed ? writeStyleRules(source, rules) : source
+}
+
+function writeStyleRules(source: string, rules: ReturnType<typeof liveStyles>) {
   let react = false
   const css = Array.from(rules, ([sel, props]) => {
     const rule = sel + '{' + Object.entries(props).map(([k, v]) => k + ':' + v + ' !important').join(';') + '}'

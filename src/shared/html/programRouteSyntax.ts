@@ -185,6 +185,23 @@ export function syntax(inputs: Script[]) {
   return { nodes, ref, script, source, key, parent, enclosing, bindingAt }
 }
 
+/** A circular deck wraps relative moves. An explicit in-range page number
+ * still maps to itself when the divisor is the same table the cursor reads. */
+export function writesPagePosition(ast: Syntax, write: Extract<AnyNode, { type: 'AssignmentExpression' }>, arg: AnyNode) {
+  const { ref, nodes } = ast
+  const parameter = ref(arg), position = ref(write.left), value = write.right
+  if (!parameter) return false
+  if (ref(value) === parameter) return true
+  if (!position || value.type !== 'BinaryExpression' || value.operator !== '%' ||
+    value.right.type !== 'MemberExpression' || property(value.right.property, value.right.computed) !== 'length') return false
+  const table = ref(value.right.object), modulus = ref(value.right)
+  if (!table || !modulus || !nodes.some(node => node.type === 'MemberExpression' && node.computed &&
+    ref(node.object) === table && ref(node.property) === position)) return false
+  const input = value.left
+  return ref(input) === parameter || input.type === 'BinaryExpression' && input.operator === '+' &&
+    (ref(input.left) === parameter && ref(input.right) === modulus || ref(input.right) === parameter && ref(input.left) === modulus)
+}
+
 /** Preview may call only a plain script's own numeric page setter. Require the
  * same global declaration, cursor assignment and relative step at a call site. */
 export function previewSetter(ast: Syntax, cursor: string) {
@@ -195,7 +212,7 @@ export function previewSetter(ast: Syntax, cursor: string) {
     const fn = enclosing(n)
     if (fn?.type !== 'FunctionDeclaration' || !fn.id || fn.params.length !== 1
       || parent(fn)?.type !== 'Program' || script(fn).module || script(fn).attribute
-      || !ref(fn.params[0]) || ref(n.right) !== ref(fn.params[0])) continue
+      || !writesPagePosition(ast, n, fn.params[0])) continue
     const key = ref(fn.id)
     if (key && nodes.some(call => {
       if (call.type !== 'CallExpression' || ref(call.callee) !== key) return false

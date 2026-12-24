@@ -1,6 +1,5 @@
 import type { AnyNode } from 'acorn'
-import { decodeHtmlEntities, indexHtmlElements, parseHtmlStartTag, scanHtmlSource } from './htmlSourceScanner'
-import { escapeHtmlAttribute } from './htmlSourceEscaping'
+import { domPagePlan } from './htmlDOMPages'
 import { isFunction, number, previewSetter, property, string, type Syntax } from './programRouteSyntax'
 import type { ProgramRoutes } from './programRoutes'
 
@@ -38,22 +37,28 @@ function visibilitySetter(loop: AnyNode, syntax: Syntax) {
   const same = (node?: AnyNode) => node && ref(node) === element
   for (const write of nodes) {
     let test: AnyNode | undefined, positive = false
+    let inactive: 'hidden' | 'aria-hidden' | 'display' | undefined, active: string | undefined
     if (write.type === 'AssignmentExpression' && write.operator === '=') {
       const style = member(write.left, 'display')
-      if (same(member(write.left, 'hidden'))) test = write.right
+      if (same(member(write.left, 'hidden'))) { test = write.right; inactive = 'hidden' }
       else if (style && same(member(style, 'style')) && write.right.type === 'ConditionalExpression') {
         const yes = string(write.right.consequent), no = string(write.right.alternate)
         if (yes === undefined || no === undefined || (yes === 'none') === (no === 'none')) continue
         positive = no === 'none'
+        inactive = 'display'
         test = write.right.test
       }
     } else if (write.type === 'CallExpression') {
       const classes = member(write.callee, 'toggle'), key = string(write.arguments[0])
       if (classes && same(member(classes, 'classList')) && key) {
         positive = true
+        active = key
         test = write.arguments[1]
       } else if ((key === 'aria-hidden' && same(member(write.callee, 'setAttribute')))
-        || (key === 'hidden' && same(member(write.callee, 'toggleAttribute')))) test = write.arguments[1]
+        || (key === 'hidden' && same(member(write.callee, 'toggleAttribute')))) {
+        test = write.arguments[1]
+        inactive = key
+      }
     }
     if (!test || enclosing(write) !== callback) continue
     if (test.type === 'CallExpression' && test.callee.type === 'Identifier' && test.callee.name === 'String')
@@ -66,11 +71,11 @@ function visibilitySetter(loop: AnyNode, syntax: Syntax) {
       for (const n of nodes) {
         if (n.type !== 'AssignmentExpression' || ref(n.right) !== cursor || enclosing(n) !== owner) continue
         const position = ref(n.left)
-        if (position && owner.id && previewSetter(syntax, position) === owner.id.name) return owner.id.name
+        if (position && owner.id && previewSetter(syntax, position) === owner.id.name) return { name:owner.id.name, active, inactive }
       }
     } else {
       const setter = previewSetter(syntax, cursor)
-      if (setter) return setter
+      if (setter) return { name:setter, active, inactive }
     }
   }
 }
@@ -84,7 +89,6 @@ export function sectionRoutes(html: string, syntax: Syntax) {
     const selector = collection(query), key = variable && ref(variable.id)
     if (!selector || (variable && !key)) continue
     const name = variable?.id.type === 'Identifier' ? variable.id.name : selector
-    const [tag, className] = selector.split('.')
     let setter = variable ? undefined : visibilitySetter(list, syntax)
     if (variable) for (const call of nodes) {
       if (call.type !== 'CallExpression') continue
@@ -108,65 +112,15 @@ export function sectionRoutes(html: string, syntax: Syntax) {
     const fixed = !setter && nodes.some(n =>
       n.type === 'MemberExpression' && n.computed && ref(n.object) === key && ref(n.property) !== first?.index
       || fn && n.type === 'CallExpression' && ref(n.callee) === fn && (number(n.arguments[0]) ?? 0) !== 0)
-    const { tokens } = scanHtmlSource(html)
-    const sections = indexHtmlElements(html, tokens).elements.filter(el => (!tag || el.name === tag.toLowerCase())
-      && (!className || parseHtmlStartTag(html, el.startTag.start)?.attributes.find(a => a.name === 'class')
-        ?.decodedValue?.split(/\s+/).includes(className)))
-    if (sections.length < 2 || sections.some(el => !el.endTag || el.parent !== sections[0].parent)) continue
-    const rows = sections.map(({ startTag, full, content }, i) => {
-      const attr = parseHtmlStartTag(html, startTag.start)?.attributes.find(a => a.name === 'class')
-      const classes = attr?.decodedValue?.split(/\s+/).filter(Boolean) ?? []
-      const body = html.slice(content.start, content.end)
-      const heading = /<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/i.exec(body)?.[1] ?? body
-      const title = decodeHtmlEntities(heading.replace(/<[^>]*>/g, '')).trim().replace(/\s+/g, ' ').slice(0, 50)
-      return { id: '@' + full.start, title: title || '第 ' + (i + 1) + ' 页', attr, classes, startTag, full }
-    })
-    if (setter) {
-      if (!sections.every(el => /^(?:section|article)$/.test(el.name)
-        || /<h[1-6]\b/i.test(html.slice(el.content.start, el.content.end))
-        || parseHtmlStartTag(html, el.startTag.start)?.attributes.some(a =>
-          a.name === 'aria-roledescription' && a.decodedValue === 'slide' || a.name === 'role' && a.decodedValue === 'tabpanel'))) continue
-      const issue = '页面由原程序按位置切换，请在原件中调整页序。'
-      const routes: ProgramRoutes = {
-        previewFunction: setter, previewSelector: selector,
-        name, pages: rows.map(({ id, title }) => ({ id, title, fields: [] })), fixed: [], conditions: [],
-        relative: true, orderIssue: issue, structureIssue: issue,
-      }
-      return { routes, order: () => undefined }
-    }
-    if (!first?.index) continue
-    const { active } = first
-    if (rows.some((row, i) => row.classes.includes(active) !== (i === 0))) continue
+    const plan = domPagePlan(html, undefined, { selector, ast:syntax, setter:!!setter, active:first?.active ?? setter?.active,
+      inactive:setter?.inactive, fixed })
+    if (!plan) continue
+    const { pages, orderIssue } = plan.overview
     const routes: ProgramRoutes = {
-      previewFunction: previewSetter(syntax, first.index),
-      name, pages: rows.map(({ id, title }) => ({ id, title, fields: [] })), fixed: [], conditions: [], relative: !fixed,
-      ...(fixed && { orderIssue: '含指定页码的访问，请在源码中同步修改。' }),
-      structureIssue: '页面由原件中的元素组成，请在源码中增删。',
+      name, pages: pages.map(page => ({ ...page, fields: [] })), fixed: [], conditions: [], relative: !orderIssue,
+      previewFunction: setter?.name || (first?.index ? previewSetter(syntax, first.index) : undefined),
+      ...(setter && { previewSelector: selector }), orderIssue,
     }
-    function order(ids: string[]) {
-      if (fixed || ids.length !== rows.length || new Set(ids).size !== rows.length) return
-      let result = '', at = 0
-      for (const [i, slot] of rows.entries()) {
-        const row = rows.find(r => r.id === ids[i])
-        if (!row) return
-        result += html.slice(at, slot.full.start)
-        at = slot.full.end
-        const { attr, full, startTag, classes } = row
-        if (classes.includes(active) === (i === 0)) result += html.slice(full.start, full.end)
-        else {
-          // The opening page owns the active token. Everything else, including
-          // class names, IDs, inline handlers and nested content, moves as is.
-          const value = (i === 0 ? [...classes, active] : classes.filter(c => c !== active)).join(' ')
-          const quote = attr?.quote || '"'
-          const insert = startTag.end - 1
-          const before = html.slice(full.start, attr?.span.start ?? insert)
-          const after = attr?.valueSpan ? attr.valueSpan.end + attr.quote.length : attr?.span.end ?? insert
-          result += (value ? before + (attr ? '' : ' ') + 'class=' + quote + escapeHtmlAttribute(value, quote) + quote : before.trimEnd())
-            + html.slice(after, full.end)
-        }
-      }
-      return result + html.slice(at)
-    }
-    return { routes, order }
+    return { routes, edit: plan.edit }
   }
 }

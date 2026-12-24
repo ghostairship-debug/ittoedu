@@ -27,6 +27,7 @@ import { htmlPreviewResponse } from './htmlPreviewResponse'
 import { sourceDocumentFormat } from '../documentSourceResources'
 import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { projectCompiledHtmlPreviewAssets, type CompiledHtmlPreviewAsset } from './compiledHtmlPreviewAssets'
+import { previewPageProjection } from './previewPageProjection'
 import {
   createDraftHtmlPreviewResources, createHtmlPreviewResourceCollector, htmlPreviewContentType, normalizeCssPreviewMediaReferences,
   normalizeHtmlPreviewMediaReferences, resolveHtmlPreviewResource,
@@ -156,9 +157,12 @@ export function injectEarlyPreviewAgent(source: string, script: string, observe:
   // Author scripts must retain the same ordinals as in the document. Install
   // the preview-only frame bridge and writer lookup after instrumenting them.
   const author = markTextOrigins(refreshHtmlAuthoringConsumer(source, undefined, { editing: true }))
-  const observed = observe ? observeInlineText(author) : author
+  // The writer instrumentation wraps assignments such as title.textContent,
+  // obscuring the program's original page table and guard.
+  const pages = previewPageProjection(author)
+  const observed = observe ? observeInlineText(pages.html) : pages.html
   const page = decorateHtmlFrameAuthoring(observed)
-  const setup = observed === author ? '' : `<script>${observedTextSetup}</script>`
+  const setup = observed === pages.html ? '' : `<script>${observedTextSetup}</script>`
   // Run before authored scripts so the agent can distinguish static DOM nodes
   // from nodes later created or replaced by page code. Doctype must stay first.
   let offset = page.charCodeAt(0) === 0xfeff ? 1 : 0
@@ -173,7 +177,7 @@ export function injectEarlyPreviewAgent(source: string, script: string, observe:
     if (token.kind === 'doctype') offset = token.span.end
     break
   }
-  return `${page.slice(0, offset)}${script}${setup}${page.slice(offset)}`
+  return `${page.slice(0, offset)}${script}${setup}${pages.setup}${page.slice(offset)}`
 }
 
 export class HtmlPreviewService implements HtmlPreviewHost {

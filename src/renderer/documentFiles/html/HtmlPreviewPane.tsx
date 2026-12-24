@@ -1,4 +1,7 @@
 import { DismissibleError } from '../../ui/DismissibleError'
+import { HtmlPageStrip } from '../../editing/HtmlPageStrip'
+import { useHtmlInnerPages } from './useHtmlInnerPages'
+import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
@@ -908,6 +911,31 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     return pending.result
   }
   finishInlineRef.current = async (value, retain) => (await finishInline(value, retain)) !== null
+  const pagesReady = active && editMode && frameReady && !stale && !modePending && !modeIssue
+  const inner = useHtmlInnerPages(frame, lease.loadId, pagesReady, committed.revision, setIssue)
+  const usesSections = pagesReady && pageCount > 0 && (!inner.items.length || inner.items[0].kind === 'heading')
+  const sections = useMemo(() => {
+    if (!usesSections) return
+    const result = inspectDOMPages(source, undefined, 'sections')
+    return result?.kind === 'sections' && result.pages.length === pageCount ? result.pages : undefined
+  }, [usesSections, source, pageCount])
+  const entries = sections ? sections.map((p, i) => ({ kind: 'sections' as const, title: p.title, active: i === page }))
+    : inner.items
+  const leavePageSelection = () => {
+    controller.current?.clearSelection()
+    setHand(false)
+    setInspecting(false)
+  }
+  const locatePage = async (index: number) => {
+    const instance = controller.current
+    const current = selectedTarget.current
+    if (contentEditingRef.current && current?.report.kind === 'text' &&
+        !await finishInlineRef.current(textDrafts.find(current, source)?.value ?? current.report.rawText, false)) return
+    if (instance !== controller.current) return
+    leavePageSelection()
+    if (sections) instance?.navigate(index)
+    else await inner.locate(index)
+  }
   const setEditing = async (next: boolean) => {
     if (inlineComposing) return
     // The mode button is disabled during the switch. Return history shortcuts
@@ -1105,7 +1133,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             setStructureOpen(false)
             setInspecting(value => !value)
           }}>拾取元素</button>
-        {pageCount > 1 && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
+        {pageCount > 1 && !entries.length && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
           <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
           <span>{page + 1} / {pageCount}</span>
           <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
@@ -1127,6 +1155,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         <span role="status" className="html-preview-pane__edit-hint" title={editHint}>{editHint}</span>
       </FitRow>
     </div>
+    <HtmlPageStrip source={source} items={entries} disabled={!pagesReady || inlineComposing || pendingSourceDraft || !!committed.humanEditingBlocked}
+      onLocate={i => void locatePage(i)} onChange={async next => {
+        await commitHtmlSource(committed, next, documents)
+        leavePageSelection()
+      }} />
     {showChanges && historyApi && <HtmlChangesDialog api={historyApi} snapshot={committed} source={source}
       liveTarget={selected && (liveText === 'source' || liveText === 'display') && !selected.report.authoring?.record.scope?.['html:frame']
         && selected.report.live?.text === selected.report.rawText
