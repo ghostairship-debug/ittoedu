@@ -13,6 +13,7 @@ import { ProgramStructureEditors, type ProgramSection } from '../../ui/ProgramSt
 import { inspectProgramStructure, type ProgramStructureEdit } from '../../../shared/html/programStructure'
 import { currentScript, type OpenScript } from './commitHtmlSource'
 import { commitProgramEdit, programModules } from './htmlProgramSources'
+import { HtmlJsonDataEditor } from './HtmlJsonDataEditor'
 
 export interface HtmlStructureEditorProps {
   committed: DocumentSnapshot
@@ -90,7 +91,6 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
     if (tab === 'structure') setValue(selected?.value ?? '')
     setAttributeValue(selected?.attributes[attribute] ?? ''); setParentKey(parent?.key ?? '')
   }, [tab, selectedKey, source, attribute])
-  useEffect(() => { if (tab === 'data') setValue(data ? JSON.stringify(data.value, null, 2) : '') }, [tab, dataIndex, source])
 
   const apply = async (command: HtmlSourceEditCommand) => {
     if (!editable) return
@@ -173,11 +173,6 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
     const caption = path && ' · ' + path
     if (routes) programs.push({ key: path + ':pages', html, routes, change, caption })
     for (const list of lists) programs.push({ key: path + ':data:' + list.key, html, list, change, caption })
-  }
-  const applyJson = () => {
-    if (!data) return
-    try { void apply({ type: 'data', target: data.address, path: [], value: JSON.parse(value) }) }
-    catch { setIssue('JSON 格式不完整，请先修正。') }
   }
   const tree = (children: readonly HtmlSourceNode[]) => <ul role="group">{children.map(node => <li key={node.key}>
     {node.children.length > 0 && <button type="button" aria-label={`${expanded.has(node.key) ? '折叠' : '展开'} ${nodeLabel(node)}`}
@@ -289,8 +284,8 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
         {structure.data.map((data, index) => <option key={data.address.from} value={index}>{data.name}</option>)}
       </select></label>}
       {data ? <><p>修改原始 JSON 后重新运行预览。程序代码和互动仍由原源码负责。</p>
-        <textarea aria-label="HTML 程序 JSON 数据" value={value} onChange={event => setValue(event.target.value)} disabled={!editable} />
-        <button type="button" disabled={!editable} onClick={applyJson}>应用数据</button></>
+        <HtmlJsonDataEditor key={committed.revision + '/' + dataIndex} data={data}
+          editable={editable} apply={apply} onIssue={setIssue} /></>
         : !programs.length && <p>此页未找到可直接编辑的程序页序、列表或 JSON 数据。</p>}
     </>}
     <DismissibleError message={issue} onDismiss={() => setIssue(null)} />

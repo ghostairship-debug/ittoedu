@@ -179,6 +179,22 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   throw error
 }
 
+// Tabs share one IPC subscription while retaining independent unsubscriptions.
+function subscribeToChanges<T>(channel: string) {
+  const listeners = new Set<(event: T) => void>()
+  const receive = (_event: Electron.IpcRendererEvent, event: T) => {
+    for (const listener of [...listeners]) listener(event)
+  }
+  return (listener: (event: T) => void) => {
+    const notify = (event: T) => listener(event)
+    if (!listeners.size) ipcRenderer.on(channel, receive)
+    listeners.add(notify)
+    return () => {
+      if (listeners.delete(notify) && !listeners.size) ipcRenderer.removeListener(channel, receive)
+    }
+  }
+}
+
 const desktopAPI = Object.freeze<DesktopAPI>({
   externalMcp: {
     status: () => invoke(IPC_CHANNELS.externalMcp, { type: 'status' }),
@@ -325,6 +341,8 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     open: path => invoke(IPC_CHANNELS.documents, { type: 'open', path }),
     read: documentId => invoke(IPC_CHANNELS.documents, { type: 'read', documentId }),
     readHead: documentId => invoke(IPC_CHANNELS.documents, { type: 'read-head', documentId }),
+    readOriginalHtml: (documentId, epoch, revision, path) => invoke(IPC_CHANNELS.documents,
+      { type: 'read-original-html', documentId, epoch, revision, path }),
     readAuthoringDrafts: documentId => invoke(IPC_CHANNELS.documents, { type: 'read-authoring-drafts', documentId }),
     writeAuthoringDrafts: (documentId, drafts, epoch) => invoke(IPC_CHANNELS.documents, { type: 'write-authoring-drafts', documentId, drafts, ...(epoch ? { epoch } : {}) }),
     claimAuthoringDrafts: (documentId, epoch, records) => invoke(IPC_CHANNELS.documents, { type: 'claim-authoring-drafts', documentId, epoch, records }),
@@ -333,6 +351,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
       ...(options?.sourceChangeHints ? { sourceChangeHints: options.sourceChangeHints } : {}) }),
     lookup: (documentId, operationId) => invoke(IPC_CHANNELS.documents, { type: 'lookup', documentId, operationId }),
     save: (documentId, path) => invoke(IPC_CHANNELS.documents, { type: 'save', documentId, ...(path ? { path } : {}) }),
+    saveKnownRevision: (documentId, epoch, revision) => invoke(IPC_CHANNELS.documents, { type: 'save', documentId, known: { epoch, revision } }),
     inspectCourseSources: (documentId, epoch) => invoke(IPC_CHANNELS.documents, { type: 'inspect-course-sources', documentId, epoch }),
     previewOfficeCopy: (documentId, epoch, directory) => invoke(IPC_CHANNELS.documents, { type: 'preview-office-copy', documentId, epoch, directory }),
     saveIndependentCopy: (documentId, epoch, office) => invoke(IPC_CHANNELS.documents, { type: 'independent-course-copy', documentId, epoch, office }),
@@ -348,11 +367,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     recoverySummaries: () => invoke(IPC_CHANNELS.documents, { type: 'recovery-summaries' }),
     restore: (documentId, mode) => invoke(IPC_CHANNELS.documents, { type: 'restore', documentId, ...(mode ? { mode } : {}) }),
     discardRecovery: documentId => invoke(IPC_CHANNELS.documents, { type: 'discard-recovery', documentId }),
-    subscribe: listener => {
-      const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/workbench/document').DocumentHostEvent) => listener(event)
-      ipcRenderer.on(IPC_CHANNELS.documentEvent, receive)
-      return () => { ipcRenderer.removeListener(IPC_CHANNELS.documentEvent, receive) }
-    },
+    subscribe: subscribeToChanges<import('../shared/workbench/document').DocumentHostEvent>(IPC_CHANNELS.documentEvent),
   },
   lessonMaterials: {
     selectSource: input => invoke(IPC_CHANNELS.lessonMaterial, { operation: 'select', ...input }),
@@ -378,7 +393,10 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   workspaceFiles: input => invoke(IPC_CHANNELS.workspaceFiles, input),
   studioFiles: input => invoke(IPC_CHANNELS.studioFiles, input),
   pickWorkspaceFile: () => invoke(IPC_CHANNELS.pickWorkspaceFile),
-  glx: input => invoke(IPC_CHANNELS.glx, input),
+  // Browser File grants cannot be serialized over IPC. Only the isolated
+  // preload can supply these paths. Workspace entries are checked by the host.
+  glx: input => invoke(IPC_CHANNELS.glx, input.type === 'materials'
+    ? { ...input, files: input.files && Array.from(input.files, file => webUtils.getPathForFile(file)) } : input),
   skillCatalog: input => invoke(IPC_CHANNELS.skillCatalog, input),
   officeDocument: input => invoke(IPC_CHANNELS.officeDocument, input),
   xlsxTrialSeries: input => invoke(IPC_CHANNELS.xlsxTrialSeries, input),
@@ -398,11 +416,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   mediaFiles: input => invoke(IPC_CHANNELS.mediaFiles, input),
   saveFileArtifactAs: input => invoke(IPC_CHANNELS.saveFileArtifactAs, input),
   releaseMediaFileDraft: binding => invoke(IPC_CHANNELS.mediaFileRelease, binding),
-  onWorkspaceFilesChanged: listener => {
-    const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/workbench/workspaceFiles').WorkspaceFilesChange) => listener(event)
-    ipcRenderer.on(IPC_CHANNELS.workspaceFilesChanged, receive)
-    return () => { ipcRenderer.removeListener(IPC_CHANNELS.workspaceFilesChanged, receive) }
-  },
+  onWorkspaceFilesChanged: subscribeToChanges<import('../shared/workbench/workspaceFiles').WorkspaceFilesChange>(IPC_CHANNELS.workspaceFilesChanged),
   lesson: (input) => invoke(IPC_CHANNELS.lesson, input),
   legacyPpt: (input) => invoke(IPC_CHANNELS.legacyPpt, input),
   captureAuthoringObservation: (input) => invoke(IPC_CHANNELS.captureAuthoringObservation, input),

@@ -1,14 +1,14 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowRight, ArrowUp, Boxes, FileStack, GripVertical, RefreshCw, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Boxes, FileStack, FolderOpen, GripVertical, RefreshCw, Search, X } from 'lucide-react'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { glxMaterialLocations, glxMaterialUses } from '../../core/v2/glxMaterialIndex'
 import { transferSummary, type GlxTransferRequest, type GlxTransferSource } from '../../core/v2/glxTransfer'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { placementTree, type PlacementNode } from '../../core/v2/placementGroups'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
-import type { DocumentSnapshot } from '../../shared/workbench/document'
-import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
+import type { GlxDocumentScope, GlxTransferSnapshot } from '../../shared/workbench/glxDesktop'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
 import './GlxPageRail.css'
 import './GlxTransferDialog.css'
@@ -27,13 +27,13 @@ interface Props {
 type Block = ProjectData['canvas']['blocks'][number]
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
 const nameOf = (b: Block) => b.name || b.path.split('/').at(-1) || b.id
-function title(s: DocumentSnapshot) {
+function title(s: GlxTransferSnapshot) {
   return s.binding.kind === 'file' ? s.binding.path.split(/[\\/]/).at(-1) : s.binding.suggestedName
 }
 
 export function GlxTransferDialog(props: Props) {
   const { api, initial, scope, onClose } = props
-  const [list, setList] = useState<DocumentSnapshot[]>([])
+  const [list, setList] = useState<GlxTransferSnapshot[]>([])
   const [id, setId] = useState(initial?.documentId ?? '')
   const [revision, reload] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -59,6 +59,21 @@ export function GlxTransferDialog(props: Props) {
     return () => { live = false }
   }, [api, scope.documentId, revision])
   const snapshot = list.find(s => s.documentId === id)
+  async function readFile(filename?: string) {
+    const desktop = window.desktopAPI
+    if (busy || loading || !desktop?.glx) return
+    setBusy(true)
+    try {
+      const path = filename ?? await desktop.pickWorkspaceFile?.()
+      if (!path) return
+      const source = await desktop.glx({ type: 'transfer-source', ...scope, path })
+      if (source.documentId === scope.documentId) throw new Error('请另选一份来源工程。')
+      setList(current => [...current.filter(item => !item.sourceFile && item.documentId !== source.documentId), source])
+      setId(source.documentId)
+      setNotice(''); setError('')
+    } catch (e) { setError(explain(e)) }
+    finally { setBusy(false) }
+  }
   const data = useMemo(() => {
     if (!snapshot) return
     try { return { source: modelToProjectData(snapshot.model) } }
@@ -81,10 +96,13 @@ export function GlxTransferDialog(props: Props) {
           onChange={e => { setId(e.target.value); setNotice(''); setError('') }}>
           <option disabled value="">{loading ? '正在读取…' : list.length ? '选择已打开的工程' : '没有其他已打开的 GLX'}</option>
           {list.map((s, i) => <option key={s.documentId} value={s.documentId}>
-            {i + 1} · {title(s)}{s.dirty ? '（未保存）' : ''}
+            {i + 1} · {title(s)}{s.dirty ? '（未保存）' : s.sourceFile ? '（文件）' : ''}
           </option>)}
         </select></label>
-        <button type="button" title="刷新来源" aria-label="刷新来源" disabled={busy || loading} onClick={() => reload(n => n + 1)}>
+        {window.desktopAPI?.pickWorkspaceFile && window.desktopAPI.glx && <button type="button" title="从文件选取 GLX 来源"
+          disabled={busy || loading} onClick={() => void readFile()}><FolderOpen size={14}/>选择 GLX</button>}
+        <button type="button" title="刷新来源" aria-label="刷新来源" disabled={busy || loading}
+          onClick={() => snapshot?.sourceFile ? void readFile(snapshot.sourceFile) : reload(n => n + 1)}>
           <RefreshCw size={14}/></button>
         <button ref={close} type="button" title="关闭" aria-label="关闭跨工程复用" disabled={busy} onClick={onClose}><X size={16}/></button>
       </header>
@@ -92,22 +110,24 @@ export function GlxTransferDialog(props: Props) {
         <DismissibleError key={revision} message={error || data?.error} />
         请切换或刷新来源工程。
       </div>
-        : snapshot && data?.source ? <Transfer key={JSON.stringify([snapshot.documentId, snapshot.epoch])}
+        : snapshot && data?.source ? <Transfer key={JSON.stringify(snapshot.sourceFile
+          ? [snapshot.sourceFile, data.source.manifest.projectId] : [snapshot.documentId, snapshot.epoch])}
           {...props} source={data.source} snapshot={snapshot} busy={busy || loading} setBusy={setBusy} />
         : <p className="glx-transfer-empty" role="status">{loading ? '正在读取已打开的工程…'
-          : notice || '在同一窗口打开另一个 GLX 工程，再刷新来源。'}</p>}
+          : notice || (window.desktopAPI?.pickWorkspaceFile ? '选择 GLX 文件，或在此窗口打开另一份工程后刷新来源。'
+            : '在同一窗口打开另一个 GLX 工程，再刷新来源。')}</p>}
     </section>
   </div>, document.body)
 }
 
 function Transfer({ project, snapshot, source, initial, pageId, point, stateId, onApply, onClose, busy, setBusy }: Props & {
-  snapshot: DocumentSnapshot; source: ProjectData; busy: boolean; setBusy(value: boolean): void
+  snapshot: GlxTransferSnapshot; source: ProjectData; busy: boolean; setBusy(value: boolean): void
 }) {
   const { documentId, epoch, revision: baseRevision } = snapshot
   const { pages } = source.deck
   const seed = initial?.documentId === documentId && initial.epoch === epoch ? initial : undefined
   const [page, setPage] = useState(seed?.pageId || source.canvas.blocks[0]?.pageId || pages[0].id)
-  const [byPage, setByPage] = useState(!seed && !source.canvas.blocks.length)
+  const [byPage, setByPage] = useState(!seed && (!!snapshot.sourceFile || !source.canvas.blocks.length))
   const [selection, select] = useState<string[]>(seed?.blockIds ?? [])
   const [order, setOrder] = useState<string[]>([])
   const [query, setQuery] = useState('')
@@ -131,6 +151,7 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
   const cut = !!seed?.cut && identical
   const uses = useMemo(() => showFiles ? glxMaterialUses(source) : undefined, [showFiles, source])
   const request = useMemo<GlxTransferRequest>(() => ({
+    ...(snapshot.sourceFile && { sourceFile: snapshot.sourceFile }),
     source: { documentId, epoch, baseRevision, pageId: byPage ? visible[0] : current.id,
       blockIds: byPage ? [] : visible, ...(cut && { cut: true }) },
     pageId, ...(byPage ? { pages: visible } : { point, stateId }), includeBooks: withBooks,
@@ -178,7 +199,18 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
     <input type="checkbox" checked={visible.includes(b.id)} onChange={e => change([b.id], e.target.checked)}/>
     <span><b>{nameOf(b)}</b><small>{b.global ? '跨页 · ' : ''}{b.hidden ? '编辑隐藏 · ' : ''}{b.path}</small></span>
   </label>
-  const groups = new Set<string>()
+  function tree(node: PlacementNode): ReactNode {
+    if ('id' in node) return row(node)
+    const group = node.members
+    return <section key={node.key} style={node.path.length > 1 ? { marginLeft: 12 } : undefined}>
+      <label className="glx-transfer-group">
+        <input type="checkbox" checked={group.every(item => visible.includes(item.id))}
+          ref={el => { if (el) el.indeterminate = group.some(item => visible.includes(item.id)) && !el.checked }}
+          onChange={e => change(group.map(item => item.id), e.target.checked)}/>
+        组合 {node.index} · {group.length} 个对象
+      </label>{node.children.map(tree)}
+    </section>
+  }
   return <>
     <fieldset disabled={busy} onChange={() => setError('')}>
       <div className="glx-transfer-pick">
@@ -203,21 +235,7 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
             <input type="checkbox" checked={visible.includes(p.id)} onChange={e => change([p.id], e.target.checked)}/>
             <GlxPageThumbnail project={source} page={p}/>
             <span><b>{i + 1} · {p.title}</b><small>{p.chapterPath?.join(' / ') || p.chapter || p.path}</small></span>
-          </label>) : blocks.map(b => {
-            if (!results.includes(b.id)) return null
-            if (!b.groupId || term) return row(b)
-            if (groups.has(b.groupId)) return null
-            groups.add(b.groupId)
-            const group = blocks.filter(item => item.groupId === b.groupId)
-            return <section key={b.groupId}>
-              <label className="glx-transfer-group">
-                <input type="checkbox" checked={group.every(item => visible.includes(item.id))}
-                  ref={el => { if (el) el.indeterminate = group.some(item => visible.includes(item.id)) && !el.checked }}
-                  onChange={e => change(group.map(item => item.id), e.target.checked)}/>
-                组合 {groups.size} · {group.length} 个对象
-              </label>{group.map(row)}
-            </section>
-          })}
+          </label>) : term ? blocks.filter(b => results.includes(b.id)).map(row) : placementTree(blocks).map(tree)}
           {!results.length && <p>{term ? '没有匹配项。' : '本页没有独立放置的对象，可切换到整页。'}</p>}
         </div>
       </div>
@@ -263,7 +281,8 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
             </div>)}
           </details>
           <p>副本不会自动跟随。{summary.files.some(path => !source.manifest.media?.includes(path))
-            ? '来源工程仍打开时，可在“来源与外改”中选择“跨稿副本”，点击“审阅更新”。'
+            ? (snapshot.sourceFile ? '本次编辑期间可从所选文件审阅更新。' : '请保持来源工程打开。') +
+              '在“来源与外改”中选择“跨稿副本”，点击“审阅更新”。'
             : '仅取用流式媒体时，如需更新，请重新取材。'}</p>
         </>}
       </div>

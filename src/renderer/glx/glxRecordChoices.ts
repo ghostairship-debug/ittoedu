@@ -1,6 +1,7 @@
 import type { AnyNode } from 'acorn'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { referencedSources } from '../../shared/html/pageSources'
+import { observedTextLocation } from '../../shared/html/observedText'
 import { programDataDeclarations, type ProgramDataRows } from '../../shared/html/programDataRows'
 import { analyzeRouteSyntax } from '../../shared/html/programRoutes'
 import { property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
@@ -91,6 +92,15 @@ export function recordChoices(path: string, files: ProjectData['files'], hit: Ed
         if (span) return { path: file.path, from: span.start, to: span.end }
       }, model.key, ambiguous))
     }
+  }
+  // A user may explicitly edit the shared record instead of a single
+  // instance. Do not offer other records that merely spell the same words.
+  if (hit.observedText) {
+    const location = observedTextLocation(html, hit.observedText, hit.text!)
+    if (!location) return { choices: [] }
+    const { from, to } = location
+    return { choices: choices.filter(c => c.path === path && c.from === from && c.to === to),
+      location: { path, from, to } }
   }
   const visible = allKeysKnown && keys.size ? choices.filter(choice => keys.has(choice.key)) : choices
   const role = hit.list?.key ?? hit.jsxSite?.key

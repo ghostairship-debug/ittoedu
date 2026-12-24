@@ -6,6 +6,7 @@ import { gestureScripts } from '../../shared/html/v2/glxGestureSource'
 import { htmlOwner, localReference } from './glxDeliveryFiles'
 import { pathKey } from './projectPaths'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { exceedsScriptBudget } from '../../shared/html/programRouteSyntax'
 
 export type GestureSite = { gesture: GlxGesture; branch: number; index: number }
 export type OriginalSite = {
@@ -59,7 +60,8 @@ function fixed(node: HtmlSourceNode): Route | undefined {
   const to = original?.target ?? a['data-jump']
   if (!to && !cameraId && !stateId) return
   const route: Route = { trigger: 'click', to, cameraId, stateId }
-  if (stateId || a.onclick && !original && !pulse) return { ...route, issue: '含原程序或页内状态，请在原件中编辑。' }
+  if (stateId && (!a['data-jump'] || a.onclick || cameraId) || a.onclick && !original && !pulse)
+    return { ...route, issue: '含原程序或页内状态，请在原件中编辑。' }
   route.original = {
     node, constrained: !!pulse || 'data-jump-when' in a,
     patch: original?.patch ?? (id => ({ 'data-jump': id || null, 'data-camera': null })),
@@ -168,6 +170,7 @@ export function inspectFlowHtml(source: string, nodes = flowElements(source), fi
           site: { gesture, branch, index } }
         if (action.kind === 'page') route.to = action.target
         else if (action.kind === 'camera') route.cameraId = action.target
+        else if (action.kind === 'state') route.stateId = action.target
         else if (action.kind === 'back') route.back = true
         else if (action.kind === 'outlet') route.outlet = action.target
         else continue
@@ -188,6 +191,16 @@ export function inspectFlowHtml(source: string, nodes = flowElements(source), fi
 // can reorder the document. Never infer a source from live DOM order or text.
 export function markPreviewTriggers(source: string, files: FileLinks) {
   if (!/data-(?:jump|camera|state)|reader\b|href\s*=/i.test(source)) return source
+  // FileReader, generated markup in JS and embedded page data are not
+  // triggers on the original document. Avoid building a DOM just for them.
+  if (!scanHtmlSource(source).tokens.some(t => {
+    if (t.rawKind === 'script') {
+      const body = source.slice(t.span.start, t.span.end)
+      return /\breader\b/.test(body) && !exceedsScriptBudget(body)
+    }
+    return t.kind === 'start-tag' && t.attributes?.some(a => /^data-(?:jump|camera|state)$/.test(a.name) ||
+      a.name === 'href' && files.pages.length > 1 || a.name.startsWith('on') && a.decodedValue?.includes('reader'))
+  })) return source
   const items = inspectFlowHtml(source, undefined, files)
     .filter(item => item.tag && item.start !== undefined && item.routes.length)
     .sort((a, b) => b.start! - a.start!)

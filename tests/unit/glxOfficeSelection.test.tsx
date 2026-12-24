@@ -33,6 +33,40 @@ it('requires a shared write choice even for an unlocked Office card and honors a
   expect(choose).toHaveBeenCalledTimes(2)
 })
 
+it('opens the exact slide part and inserts the requested order into the page rail, leaving the original placement alone', async () => {
+  const browserArray = globalThis.Uint8Array
+  globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor
+  onTestFinished(() => { cleanup(); globalThis.Uint8Array = browserArray })
+  const path = '活动.pptx'
+  const { bytes } = await applyOfficeContentOffThread(undefined, { operation: 'create', format: 'pptx',
+    slides: [{ title: '首页' }, { title: '时间' }, { title: '地点' }] })
+  const h = await glxOfficeSession({ [path]: bytes })
+  const data = await h.read(path)
+  if (data.inspection?.format !== 'pptx') throw new Error('需要演示文稿')
+  const slides = data.inspection.slides
+  const project = h.snapshot(), pageId = project.deck.pages[0].id
+  const block = { id: 'detail', pageId, path, shared: true, frame: { x: 20, y: 30, w: 480, h: 270, z: 2 },
+    officeView: { format: 'pptx' as const, slidePart: slides[1].part } }
+  project.canvas.blocks.push(block)
+  const onPlace = vi.fn(async () => {})
+  render(<GlxOfficeEditor path={path} project={project} pageId={pageId} placement={block} point={{ x: 0, y: 0, page: 0 }}
+    onClose={() => {}} onPlace={onPlace} revision={h.session.revision}
+    inspect={async () => ({ ...data, bytes: undefined })} edit={async () => { throw new Error('没有原件改动') }} />)
+  expect(await screen.findByLabelText('幻灯片文字')).toHaveValue('时间')
+  fireEvent.click(screen.getByText('分页说明与各页编辑范围'))
+  expect(await screen.findByText(/第 2 张 · 可改文字 1 处/)).toHaveTextContent('可调位置')
+  expect(screen.getByText(/跨幻灯片跳转和换页效果/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('要放置的幻灯片页码'), { target: { value: '3、1' } })
+  fireEvent.click(screen.getByRole('button', { name: '逐张插入为新页' }))
+  await waitFor(() => expect(onPlace).toHaveBeenCalledWith([
+    expect.objectContaining({ op: 'page.add', index: 1 }),
+    expect.objectContaining({ op: 'block.place', block: expect.objectContaining({ path, officeView: { format: 'pptx', slidePart: slides[2].part } }) }),
+    expect.objectContaining({ op: 'page.add', index: 2 }),
+    expect.objectContaining({ op: 'block.place', block: expect.objectContaining({ path, officeView: { format: 'pptx', slidePart: slides[0].part } }) }),
+    expect.objectContaining({ op: 'page.update', navigation: 'linear' }),
+  ], [expect.any(String)], h.session.revision, expect.any(String), [expect.any(Object), expect.any(Object)]))
+}, 15000)
+
 it('opens the original cell, seeds bindings and places the current selection only after applying the pending value', async () => {
   const browserArray = globalThis.Uint8Array
   globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor

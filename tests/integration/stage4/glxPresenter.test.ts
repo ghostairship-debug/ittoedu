@@ -22,8 +22,10 @@ function App() {
   const run = useGlxPresenter({project, root, preview, pageId, cameraId, onPage, camera, scene(){}, onRoute(){},
     report, begin(start) { play(true); start() }})
   return <div ref={root}>
+    {run.remote}
     {run.controls ?? <><button onClick={() => run.start('course')}>讲解</button>
       {!preview && <button onClick={() => run.start('hidden')}>隐藏目标</button>}</>}
+    <div className="glx-sheet" style={{position:'relative'}}>
     {project.deck.pages.filter(p => p.id===pageId || run.pages.includes(p.id)).map(p => {
       const visible = p.id===pageId
       return <div hidden={!visible} key={p.id} style={{width:800,height:492}}>
@@ -34,7 +36,7 @@ function App() {
             url={urls[path]} path={path} revision={0} active={visible} playing={visible && preview && shown}
             livePage={visible && preview && shown || run.isLive(p.id,id)} onError={report}/>}/>
       </div>
-    })}
+    })}</div>
   </div>
 }
 createRoot(document.getElementById('root')).render(<App/>)
@@ -43,11 +45,14 @@ createRoot(document.getElementById('root')).render(<App/>)
 it('讲解逐项展开和退回，跨页回访、跳过和重播保留原程序与输入焦点，未触发重复入场', async () => {
   const { project } = glxObservationFixture('讲解', ['a', 'b'], ({ deck, canvas, files }) => {
     deck.pages[0].width = 640; deck.pages[0].height = 360
+    deck.teacher = {corner:'top',theme:'dark',collapsed:false,buttons:['previous','next']}
+    files['b.html'] = '<div id="heading" style="position:absolute;left:30px;top:80px;width:150px;height:60px">第二站</div>'
     files['a.html'] = files['card.html'] = `<input><output>0</output><script>
       addEventListener('glx.pageshow', () => document.querySelector('output').value++)</script>`
     canvas.blocks = ['red', 'blue'].map((id, i) => ({ id, pageId: 'a', path: 'card.html', shared: true,
       initiallyHidden: i > 0, frame: { x: 150 + i * 170, y: 130, w: 150, h: 70, z: 1 } }))
-    canvas.cameras = [shot, { ...shot, id: 'other', pageId: 'b' },
+    canvas.cameras = [shot, { ...shot, id: 'other', pageId: 'b', rotation:0,
+      follow:{selector:'#heading',rect:{x:30,y:80,w:150,h:60},factor:2} },
       { id: 'hidden', blockId: 'blue', pageId: 'a', name: '隐藏' }]
     canvas.routes = [{ id: 'course', name: '课程', stops: [{ cameraId: 'turn', revealBlockIds: ['red', 'blue'] },
       { cameraId: 'other' }, { cameraId: 'turn', label: '回看' }] },
@@ -91,7 +96,7 @@ it('讲解逐项展开和退回，跨页回访、跳过和重播保留原程序�
     const original = await frame.elementHandle()
     const card = page.frameLocator('[data-block-id="red"] iframe')
     await card.getByText('1').waitFor()
-    await click('下一步')
+    await page.getByRole('group',{name:'教师控制台'}).getByText('前进').click()
     expect(await count()).toBe(2)
     await click('上一步')
     expect(await count()).toBe(1)
@@ -99,6 +104,15 @@ it('讲解逐项展开和退回，跨页回访、跳过和重播保留原程序�
     expect(await count()).toBe(0)
     await click('跳过本页')
     await page.locator('[title="b.html"]').waitFor()
+    const heading = page.frameLocator('[title="b.html"]').locator('#heading')
+    const projectedX = async () => {
+      const frame = (await page.locator('[title="b.html"]').boundingBox())!
+      const left = await heading.evaluate(e=>e.getBoundingClientRect().left/innerWidth)
+      return frame.x + frame.width*left
+    }
+    const initial = await projectedX()
+    await heading.evaluate(node=>{node.style.left='350px'})
+    await expect.poll(projectedX).toBeCloseTo(initial,1)
     await click('上一步')
     expect(await count()).toBe(2)
     expect(await input.inputValue()).toBe('原输入')

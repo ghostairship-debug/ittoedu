@@ -3,7 +3,7 @@ import { XMLSerializer } from '@xmldom/xmldom'
 import { strToU8 } from 'fflate'
 import { descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
-import { inspectPptx } from './pptxContent'
+import { inspectPptx, objects, orderedSlides, shapeElements } from './pptxContent'
 import { applyDocxRunStyle } from './docxDirectFormatting'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
@@ -31,7 +31,20 @@ const sameOrder = (left: string[], right: string[]) => left.length === right.len
 const conflict = (location: string, reason: string): never => { throw new OfficeDraftMergeConflict(location, reason) }
 /** Only matched leaf values can be selected individually. Ambiguous owners
  * and shared indices still take the original structural conflict path. */
-export type OfficeValueResolver = (field: { location: string; base: string; proposed: string; latest: string }) => 'proposed' | 'latest'
+export type OfficeValueResolver = (field: { location: string; label?: string; base: string; proposed: string; latest: string }) => 'proposed' | 'latest'
+
+const objectPath = /\/(?:[\w.-]+:)?(?:sp|pic|graphicFrame|grpSp|cxnSp)\[([^\]]+)\]/g
+const objectFields: Record<string, string> = {
+  x: '横坐标', y: '纵坐标', cx: '宽度', cy: '高度', rot: '旋转', flipH: '水平翻转', flipV: '垂直翻转',
+  sz: '字号', b: '粗体', i: '斜体', u: '下划线', typeface: '字体', name: '名称', descr: '描述',
+  l: '左裁剪', t: '上裁剪', r: '右裁剪', w: '线宽', val: '颜色或样式',
+}
+function selectableObjectAttribute(node: Element, attr: Attr) {
+  if (attr.namespaceURI || !Object.hasOwn(objectFields, attr.name)) return false
+  if (node.namespaceURI === NS.slide) return node.localName === 'cNvPr' || node.localName === 'xfrm'
+  return node.namespaceURI === NS.drawing && ['off', 'ext', 'xfrm', 'srcRect', 'rPr', 'defRPr', 'endParaRPr',
+    'latin', 'ea', 'cs', 'srgbClr', 'schemeClr', 'alpha', 'ln', 'prstDash'].includes(node.localName)
+}
 
 function relationshipUses(xml: Document) {
   const counts = new Map<string, number>()
@@ -75,7 +88,7 @@ const word2010 = 'http://schemas.microsoft.com/office/word/2010/wordml'
 function nodeKey(node: Node): { key: string; explicit: boolean; label: string } {
   if (!element(node)) return { key: `#${node.nodeType}`, explicit: false, label: node.nodeName }
   let id: string | null | undefined
-  if (node.namespaceURI === NS.slide && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(node.localName)) {
+  if (node.namespaceURI === NS.slide && shapeElements.has(node.localName)) {
     const nonvisual = Array.from(node.childNodes).filter(element).find(value => value.localName.startsWith('nv'))
     id = nonvisual && Array.from(nonvisual.childNodes).filter(element).find(value => value.localName === 'cNvPr')?.getAttribute('id')
   }
@@ -360,6 +373,14 @@ class XmlMerge {
     const before = this.signature(base), requested = this.signature(proposed), current = this.signature(latest)
     if (requested === before || requested === current) return latest && target.importNode(latest, true)
     if (current === before) return proposed && target.importNode(proposed, true)
+    if (this.resolve && base && element(base) && base.namespaceURI === NS.slide && shapeElements.has(base.localName)
+      && nodeKey(base).explicit && (!latest || !proposed)) {
+      const describe = (node?: Node) => !node ? '已删除' : element(node)
+        ? textOf(node, NS.drawing) || descendants(node, NS.slide, 'cNvPr')[0]?.getAttribute('name') || node.nodeName : node.nodeName
+      const side = this.resolve({ location, base: describe(base), proposed: describe(proposed), latest: describe(latest) })
+      const selected = side === 'proposed' ? proposed : latest
+      return selected && target.importNode(selected, true)
+    }
     const parent = base?.parentNode
     if (base?.nodeType === 3 && proposed?.nodeType === 3 && latest?.nodeType === 3
       && parent && element(parent)) {
@@ -390,7 +411,12 @@ class XmlMerge {
     for (const key of new Set([...oldAttrs.keys(), ...aiAttrs.keys(), ...humanAttrs.keys()])) {
       const before = oldAttrs.get(key), edited = aiAttrs.get(key), current = humanAttrs.get(key)
       const attribute = edited ?? current ?? before!
-      const value = reconcile(before?.value, edited?.value, current?.value, `${location}/@${attribute.name}`)
+      const field = location + '/@' + attribute.name
+      const competing = before?.value !== edited?.value && before?.value !== current?.value && edited?.value !== current?.value
+      const value = competing && this.resolve && selectableObjectAttribute(base, attribute) && location.match(objectPath)
+        ? (this.resolve({ location: field, base: before?.value ?? '未设置', proposed: edited?.value ?? '未设置',
+          latest: current?.value ?? '未设置' }) === 'proposed' ? edited?.value : current?.value)
+        : reconcile(before?.value, edited?.value, current?.value, field)
       if (value === current?.value) continue
       if (value === undefined) next.removeAttributeNS(attribute.namespaceURI, attribute.localName)
       else if (attribute.namespaceURI) next.setAttributeNS(attribute.namespaceURI, attribute.name, value)
@@ -415,6 +441,13 @@ class XmlMerge {
         : right && right.peer === edited ? target.importNode(right.paragraph, true)
         : this.node(before, edited, current, target, `${location}/${label}${occurrence}`)
       if (value) nodes.set(id, value)
+      // When a user retains a disputed deletion, keep it in the order too.
+      if (value && before && (!edited || !current) && element(before) && before.namespaceURI === NS.slide) {
+        const side = !edited ? ai : human
+        const index = oldOrder.indexOf(id)
+        const next = side.order.findIndex(other => oldOrder.indexOf(other) > index)
+        side.order.splice(next < 0 ? side.order.length : next, 0, id)
+      }
     }
     const ordered = this.order(oldOrder, ai.order, human.order, location).flatMap(id => nodes.get(id) ?? [])
     if (base.namespaceURI === NS.sheet && base.localName === 'sheetData' && ordered.every(node => element(node) && node.localName === 'row'))
@@ -481,6 +514,58 @@ function uniquePages(slides: Slides) {
   return pages
 }
 
+// Even if the local file is unchanged, offer individual choices when the
+// entire return can be explained by edits to uniquely identified objects.
+export function returnedPptxObjects(sent: Uint8Array, incoming: Uint8Array) {
+  const base = new OfficePackage(sent), next = new OfficePackage(incoming)
+  const slides = orderedSlides(base), serializer = new XMLSerializer()
+  const xml = (node: Node) => serializer.serializeToString(node)
+  const changes: { field: string; base: string; returned: string }[] = []
+  const apply: ((pkg: OfficePackage) => string)[] = []
+  const findChanged = new Set([...Object.keys(base.parts), ...Object.keys(next.parts)]
+    .filter(path => !path.startsWith('docProps/') && !equalBytes(base.parts[path], next.parts[path])))
+  for (const { part, sourceIndex } of slides) {
+    if (!findChanged.delete(part)) continue
+    if (!next.parts[part]) return
+    const oldObjects = objects(base, part), received = objects(next, part)
+    const keys = (items: typeof received) => items.map(s => JSON.stringify([s.groupPath, s.shapeId, s.kind]))
+    if (!sameOrder(keys(oldObjects), keys(received)) || new Set(keys(received)).size !== received.length) return
+    for (const [i, object] of received.entries()) {
+      const prior = oldObjects[i]!
+      if (object.kind === 'group' || xml(prior.node) === xml(object.node)) continue
+      if (!object.shapeId || object.kind === 'unsupported') return
+      const describe = (node: Element) => {
+        const frame = descendants(node, NS.drawing, 'xfrm')[0]
+        const position = frame && descendants(frame, NS.drawing, 'off')[0]
+        const extent = frame && descendants(frame, NS.drawing, 'ext')[0]
+        const point = (element: Element, axis: string) => Math.round(Number(element.getAttribute(axis)) / 12700)
+        const color = descendants(node, NS.drawing, 'srgbClr')[0]?.getAttribute('val')
+        return [textOf(node, NS.drawing), position && extent && '位置 ' + point(position, 'x') + ', ' + point(position, 'y') +
+          ' 磅 · 尺寸 ' + point(extent, 'cx') + ' × ' + point(extent, 'cy') + ' 磅',
+        frame && '旋转 ' + Number(frame.getAttribute('rot') || 0) / 60000 + '°', color && '颜色 #' + color].filter(Boolean).join('\n')
+      }
+      const before = describe(prior.node), after = describe(object.node)
+      if (before === after) return
+      changes.push({ field: '第 ' + (sourceIndex + 1) + ' 页 · ' + object.name + ' #' + object.shapeId, base: before, returned: after })
+      const replace = (node: Element) => node.parentNode!.replaceChild(node.ownerDocument!.importNode(prior.node, true), node)
+      replace(object.node)
+      apply.push(pkg => { replace(objects(pkg, part)[i]!.node); return part })
+    }
+    if (xml(base.xml(part).documentElement) !== xml(next.xml(part).documentElement)) return
+  }
+  if (findChanged.size || !changes.length) return
+  return { changes, choose(local: boolean[]) {
+    if (local.every(Boolean)) return sent
+    if (!local.some(Boolean)) return incoming
+    const pkg = new OfficePackage(incoming)
+    const parts = new Set(apply.flatMap((replace, index) => local[index] ? [replace(pkg)] : []))
+    for (const part of parts) pkg.write(part)
+    const bytes = pkg.save()
+    validateOfficePackageChanges(incoming, bytes, [...parts])
+    return bytes
+  } }
+}
+
 export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming: Uint8Array, resolve?: OfficeValueResolver) {
   const base = new OfficePackage(sent), proposed = new OfficePackage(local), latest = new OfficePackage(incoming)
   const before = uniqueSlides(base), after = uniqueSlides(latest)
@@ -499,7 +584,20 @@ export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming:
     if (matches.length !== 1 || matches[0][1].length !== 1)
       return conflict(part, '无法确定回件中对应的幻灯片或对象')
     return matches[0][0]
-  }, resolve)
+  }, resolve && (value => {
+    const at = after.findIndex(slide => value.location.startsWith(slide.part + '/'))
+    const ids = [...value.location.matchAll(objectPath)].map(match => match[1])
+    const id = ids.pop()
+    if (at < 0 || !id) return resolve(value)
+    const slide = after[at]!
+    const object = [...slide.shapes, ...before.find(s => s.slideId === slide.slideId)?.shapes ?? []]
+      .find(shape => shape.shapeId === id && sameOrder(ids, shape.groupPath))
+    const name = object?.name || object?.text.slice(0, 40) || '对象'
+    const attr = value.location.match(/\/@(\w+)$/)?.[1]
+    const property = attr ? value.location.includes('srcRect') && attr === 'b' ? '下裁剪' : objectFields[attr]
+      : value.location.endsWith(']') ? '保留或删除' : '文字'
+    return resolve({ ...value, label: '第 ' + (at + 1) + ' 页 · ' + name + ' #' + id + ' · ' + property })
+  }))
   validateOfficePackageChanges(incoming, merged.bytes, merged.changedParts)
   return merged.bytes
 }

@@ -117,9 +117,10 @@ type ReadCurrent = (relative: string, filename: string) => Promise<Uint8Array | 
 const isSource = (filename: string) => /\.(?:css|m?js|html?|svg|json|csv|txt)$/i.test(filename)
 
 /** Follow local source references only. The same HTML parser resolves nested CSS, scripts and frames for export. */
-async function collectResourceSources(source: string, root: string, current?: ReadCurrent): Promise<ResourceCollection> {
+async function collectResourceSources(source: string, root: string, current?: ReadCurrent,
+  extractResources = analyzeHtmlResources): Promise<ResourceCollection> {
   const dependencies = new Map<string, string>()
-  const result = await captureHtmlClosure({ html: source, portableData: true, extractResources: analyzeHtmlResources,
+  const result = await captureHtmlClosure({ html: source, portableData: true, extractResources,
     readRelative: async relative => {
       if (current ? !isSource(relative) : !/\.css$/i.test(relative)) return
       dependencies.set(relative, 'missing')
@@ -140,6 +141,7 @@ export async function collectHtmlPreviewResourceSources(source: string, rootReal
 export function createHtmlPreviewResourceCollector(
   captured?: (source: string, rootRealPath: string) => Promise<ResourceCollection | undefined>,
   opened?: OpenedDependencies,
+  extractResources = analyzeHtmlResources,
 ) {
   let retained: { source: string; root: string; collection: ResourceCollection } | undefined
   let running: { source: string; root: string; promise: Promise<HtmlResourceSource[]> } | undefined
@@ -169,7 +171,7 @@ export function createHtmlPreviewResourceCollector(
         try { if (target) actual = resourceDigest(bytes ?? await fs.readFile(target)) } catch { /* Removed dependency. */ }
         if (actual !== expected) { collection = undefined; break }
       }
-      collection ??= await collectResourceSources(source, root, current)
+      collection ??= await collectResourceSources(source, root, current, extractResources)
       if (running?.promise === promise) {
         retained = { source, root, collection }
         opened?.files.clear()

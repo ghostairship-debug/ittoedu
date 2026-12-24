@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import { documentSourceReplacement, mergedDocumentSource } from '../../shared/document/sourceMerge'
+import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
+import { nativeFrameSource, readCompiledCourse } from '../../shared/html/nativeFrameSource'
+import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 import { htmlAuthorRead, rawPageRange } from './htmlAuthorRead'
 import { mapMarkdownRange } from './ToolTargets'
 
@@ -67,9 +71,43 @@ export function matchHtmlTextPatch(source: string, oldText: string, newText: str
   return matchTextPatch(source, oldText, newText, range)
 }
 
+/** A standalone compiled course can expose one editable native document.
+ * Resolve all its literals on the decoded draft and return only the changed
+ * span of its JSON string. Explicit raw ranges still address the container. */
+export function nativeFrameEdit(source: string, base: string, input: FilePatch | { content?: string; mode: string }) {
+  if (!source.includes('course-data') && !base.includes('course-data')) return
+  if ('mode' in input) {
+    if (input.mode !== 'replace' || input.content === undefined || readCompiledCourse(input.content)) return
+  } else if (('edits' in input ? input.edits : [input]).some(edit => edit.range || edit.oldText === base)) return
+  const current = nativeFrameSource(source)
+  const prior = source === base ? current : nativeFrameSource(base)
+  if (!current && !prior) return
+  if (!current || !prior || current.key !== prior.key) throw new Error('网页内的原件已变化，请重新读取当前稿。')
+  let next: string
+  if ('mode' in input) {
+    next = input.content!
+    if (prior.html !== current.html) {
+      const plan = planProgramScriptMerge(htmlAuthorRead(prior.html).source, htmlAuthorRead(current.html).source,
+        htmlAuthorRead(next).source, 'html')
+      if (plan.conflicts.length) throw new Error('当前原件同处已修改，请先读当前内容再调整。')
+      next = mergedDocumentSource(plan)
+    }
+  } else {
+    const matches = matchTextPatches(current.html, input, true, prior.html)
+    next = applyTextPatches(current.html, matches)
+  }
+  const merged = reconcileHtmlRewrite(current.html, next, 'mode' in input ? 'replace-file' : undefined).source
+  const { start, end } = current
+  const change = documentSourceReplacement(source.slice(start, end), current.encode(merged))
+  return change ? { from: start + change.from, to: start + change.to, text: change.text, equivalent: false }
+    : { from: start, to: start, text: '', equivalent: false }
+}
+
 /** Resolve every literal against the same source, before any replacements can
  * introduce another match. The planner and its diagnostics keep input order. */
-export function matchTextPatches(source: string, patch: FilePatch, html: boolean, base = source) {
+export function matchTextPatches(source: string, patch: FilePatch, html: boolean, base = source): (LocatedEdit & { equivalent: boolean })[] {
+  const frame = html && nativeFrameEdit(source, base, patch)
+  if (frame) return [frame]
   const edits = 'edits' in patch ? patch.edits : [patch]
   let view: ReturnType<typeof htmlAuthorRead> | undefined
   const matches = edits.map(({ oldText, newText, range }, index) => {

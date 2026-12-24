@@ -56,7 +56,7 @@ it.each(['whole', 'sections'] as const)('imports %s HTML with source, CSS and lo
   const { sections } = splitHtmlSections(html, mode)
   expect(sections).toHaveLength(mode === 'whole' ? 1 : 2)
   await fs.writeFile(file, sections[0].html)
-  const opened = await importGlxOriginal(host, { path: file }, async requested => requested)
+  const opened = await importGlxOriginal(host, { path: file }, async requested => requested, mode === 'whole')
   const session = host.registry.get(opened.documentId)
   for (const section of sections.slice(1)) {
     await fs.writeFile(file, section.html)

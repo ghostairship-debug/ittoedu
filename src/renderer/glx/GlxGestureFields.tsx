@@ -3,12 +3,13 @@ import { ArrowDown, ArrowUp, Crosshair, Minus, Plus } from 'lucide-react'
 import type { GlxAction, GlxBranch, GlxCondition, GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { actionLabels, directions, media, nodeActions, triggerLabels, type AnimationDraft, type GestureView } from './glxGestureDraft'
 import type { GlxGestureOptions } from './GlxGestureEditor'
+import { GlxVariableFields } from './GlxVariableFields'
 import type { PickRole, PptStep } from './glxGesturePick'
 import { motionSequence } from './glxBehaviorMotion'
 import type { EventEdit, EventSite } from '../../core/v2/glxEventSource'
 
 type Choice = { key: string; label: string }
-type Environment = Pick<GlxGestureOptions, 'cameras' | 'cells'> & {
+type Environment = Pick<GlxGestureOptions, 'cameras' | 'states' | 'cells' | 'variables'> & {
   view: GestureView; pages: readonly {id:string; title:string}[]; pageId:string
   selector?:string; canStep:boolean
   pick?(id:string, change:(key:string) => void, role?:PickRole): void
@@ -108,6 +109,16 @@ function MotionName({ action, value, change }: {
   </select>
 }
 
+function StateField({ value, local, change }: { value?:string; local?:boolean; change(key:string):void }) {
+  const {states, pages, pageId} = useContext(GestureContext)!
+  const choices = (states ?? []).filter(s => !local || s.pageId === pageId).map(s => ({
+    key: s.id, label: local ? s.name : (pages.find(p => p.id === s.pageId)?.title ?? s.pageId) + ' · ' + s.name,
+  }))
+  const localCopy = states?.find(s => s.pageId === pageId && value && s.sourceIds?.includes(value))
+  return choices.length ? <Select label={local ? '触发状态' : '目标状态'} value={localCopy?.id ?? value} choices={choices} change={change} />
+    : <small>{local ? '请先为本页添加状态。' : '请先为目标页添加状态。'}</small>
+}
+
 export function TriggerFields({ trigger: t, change, conflict }: {
   trigger: GlxTrigger; change(next:GlxTrigger):void; conflict:boolean
 }) {
@@ -131,6 +142,7 @@ export function TriggerFields({ trigger: t, change, conflict }: {
     </>}
     {t.kind === 'animationend' && <MotionName value={t.name} change={name => change({ ...t, name:name || undefined })} />}
     {t.kind === 'event' && <Name label="接收的事件名" value={t.name} change={name => change({ ...t, name })} />}
+    {t.kind === 'state' && <StateField local value={t.name} change={name => change({ ...t, name })}/>}
     {t.kind === 'drag' && <small>拖动期间持续触发。可按横向进度或位移设置条件。</small>}
   </>
 }
@@ -155,22 +167,26 @@ export function reorder<T>(values:T[], index:number, to:number) {
 }
 
 function ActionField({ item:a, change }: { item:AnimationDraft; change(next:AnimationDraft):void }) {
-  const { cameras, pageId, selector, view, pickPpt, picking } = useContext(GestureContext)!
+  const { cameras, pageId, selector, view, pickPpt, picking, variables } = useContext(GestureContext)!
   const id = useId()
   const target = (value:string) => change({ ...a, target:value })
+  if (a.kind === 'setVariable' || a.kind === 'addVariable' || a.kind === 'clearVariable') return <GlxVariableFields
+    variables={variables} mode={a.kind} item={{name:a.target ?? '',value:a.value === undefined ? '' : a.value}}
+    change={({name,value}) => change({...a,target:name,...(a.kind !== 'clearVariable' && {value})})}/>
   if (a.kind==='pptStep') return <div className="glx-g-row">
     <strong title={a.target}>{a.target ? a.target+' · 第 '+a.step+' 步' : '点选单页 PPT 步骤'}</strong>
     {pickPpt && <button type="button" className="glx-g-icon" aria-label="点选 PPT 放映步骤" aria-pressed={picking===id}
       onClick={()=>pickPpt(id,item=>change({...a,target:item.blockId,step:item.step}))}><Crosshair/></button>}
   </div>
   if (a.kind === 'page') return <GestureTarget label="目标页" page value={a.target} change={target} />
+  if (a.kind === 'state') return <StateField value={a.target} change={target}/>
   if (a.kind === 'camera') {
     const choices = (cameras || []).filter(c => c.pageId === pageId).map(c => ({key:c.id,label:c.name || c.title || c.id}))
     return choices.length ? <Select label="目标镜头" value={a.target} choices={choices} change={target} />
       : <small>请先在本页创建镜头。</small>
   }
   if (nodeActions.has(a.kind)) return <GestureTarget label="动作对象" value={a.target} change={target}
-    filter={a.kind === 'play' || a.kind === 'pause' ? media : undefined} />
+    filter={a.kind === 'play' || a.kind === 'pause' || a.kind === 'togglePlayback' ? media : undefined} />
   if (a.kind === 'back') return <small>没有访问记录时留在本页。</small>
   if (a.kind === 'animate') return <>
     <GestureTarget label="动画对象" value={a.element} empty="触发对象" change={element => change({ ...a, element:element || undefined,
@@ -193,7 +209,9 @@ export function ActionFields({ branch, update }: { branch: GlxBranch; update(nex
       return <div key={i} className="glx-g-action">
         <div className="glx-g-row">
           <span>{i+1}</span>
-          <Select<GlxAction['kind']> label="执行动作" choices={options(actionLabels)} value={a.kind} change={kind => change({kind})} />
+          <Select<GlxAction['kind']> label="执行动作" choices={options(actionLabels)} value={a.kind} change={kind => change({
+            kind, ...(kind === 'addVariable' ? {value:1} : kind === 'setVariable' ? {value:''} : {})
+          })} />
           <SequenceButtons index={i} label="动作" length={branch.actions.length}
             move={to => apply(reorder(branch.actions,i,to))}
             remove={() => apply(branch.actions.filter((_,j) => j !== i))} />
@@ -223,7 +241,7 @@ export function ActionFields({ branch, update }: { branch: GlxBranch; update(nex
   </>
 }
 
-const sources = { value:'表单值', checked:'勾选结果', text:'对象文字', event:'事件参数', cell:'公开读数' }
+const sources = { value:'表单值', checked:'勾选结果', text:'对象文字', event:'事件参数', cell:'公开读数',variable:'共享变量' }
 const comparisons = { '==':'等于', '!=':'不等于', '>':'大于', '>=':'大于等于', '<':'小于', '<=':'小于等于' }
 export function nextCondition(trigger:GlxTrigger): GlxCondition {
   return trigger.kind === 'drag' ? { source:'event', target:'progress', op:'>=', value:.5 }
@@ -247,6 +265,8 @@ export function ConditionFields({ branch, update, trigger }: {branch:GlxBranch;u
               op:'==', value:source==='checked' ? true : source==='cell' ? 0 : '' })}/>
           <SequenceButtons index={i} label="条件" length={when.length} remove={() => apply(when.filter((_,j) => j!==i))} />
         </div>
+        {c.source === 'variable' ? <GlxVariableFields variables={env.variables} op={c.op} item={{name:c.target,value:c.value}}
+          change={({name,value,op}) => change({...c,target:name,value,op:op!})}/> : <>
         {c.source === 'event' ? trigger.kind === 'drag'
           ? <Select label="拖动参数" value={c.target} choices={options({ progress:'横向进度（0–1）',x:'横坐标',y:'纵坐标',dx:'横向位移',dy:'纵向位移' })}
             change={target => change({ ...c,target })}/> : <Name label="事件参数名" value={c.target} change={target => change({ ...c,target })}/>
@@ -262,6 +282,7 @@ export function ConditionFields({ branch, update, trigger }: {branch:GlxBranch;u
             <input type={numeric ? 'number' : 'text'} aria-label="比较值" placeholder="比较值" value={String(c.value)}
               onChange={e => change({ ...c,value:numeric ? e.currentTarget.valueAsNumber : e.currentTarget.value })}/>}
         </div>
+        </>}
       </div>
     })}
     <button type="button" onClick={() => apply([...when, nextCondition(trigger)])}><Plus />{when.length?'追加条件':'添加条件'}</button>

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { Browser, Page } from 'playwright'
 import { launchTestChromium } from '../helpers/launchTestChromium'
-import { updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
+import { HTML_IMAGE_LAYOUT_ID, refreshHtmlAuthoringConsumer, updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
 import { build } from 'esbuild'
 import path from 'node:path'
 
@@ -53,6 +53,30 @@ async function metrics(page: Page) {
         && (window as any).strong === root.querySelector('strong') && (window as any).em === root.querySelector('em') }
   })
 }
+
+it('keeps gaps outside inline buttons, input controls and formulae while wrapping a captioned figure', async () => {
+  const page = await browser.newPage()
+  try {
+    const rows = ['<button>按钮</button>', '<input value="保留">', '<span role="math">x + y</span>'].map(control =>
+      '<p style="margin:0;line-height:36px"><span style="display:inline-block;width:100px">前文</span>' + control + '后文</p>')
+    await page.setContent(updateHtmlParagraphLayout(
+      '<style>button,input,[role=math]{display:inline-block;box-sizing:border-box;width:96px}</style>' +
+      '<div class="reading-anchor" style="width:520px">' +
+      '<figure style="--flow-bilateral:1;margin:auto;height:150px;width:180px"><figcaption>图例</figcaption></figure>' +
+      rows.join('') + '</div>'))
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    const outside = await page.evaluate(() => {
+      const figure = document.querySelector('figure')!.getBoundingClientRect()
+      return [...document.querySelectorAll('button,input,[role=math]')].map(el => {
+        const r = el.getBoundingClientRect()
+        return !el.querySelector('[data-flow-bilateral-gap]') && r.left >= figure.right && r.top < figure.bottom
+      })
+    })
+    expect(outside).toEqual([true, true, true])
+    await page.locator('input').fill('可继续编辑')
+    expect(await page.locator('input').inputValue()).toBe('可继续编辑')
+  } finally { await page.close() }
+})
 
 it('solves an embedded preview at its paper width before the initial 1px page fit is released', async () => {
   const page = await browser.newPage()
@@ -148,6 +172,26 @@ it('observes an initially zero-height central object and replans after only its 
     expect(evidence.first.mutations).toBe(0); expect(evidence.first.notices).toContain('object'); expect(evidence.errors).toEqual([])
   } finally { release(); await page.evaluate(() => (window as any).probe?.observer.destroy()).catch(() => {}); await page.close() }
 }, 20000)
+
+it('keeps two-sided wrapping when the editor replaces a bundled layout script', async () => {
+  const page = await browser.newPage()
+  try {
+    const text = '放在中间的图片，两边都有可以编辑的文字。'.repeat(24)
+    const original = styles + '<main id="root" class="text-root"><p><img id="object" alt="" ' +
+      'style="display:block;max-width:32%;height:165px;margin:auto;--flow-bilateral:1">' + text + '</p></main>' +
+      '<script id="cw-html-authoring-consumer">oldLayout()</script>'
+    const preview = refreshHtmlAuthoringConsumer(original, undefined, { editing: true })
+    expect(preview).not.toContain('oldLayout')
+    await page.setContent(refreshHtmlAuthoringConsumer(preview, undefined, { editing: true }))
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    expect(await page.locator('#' + HTML_IMAGE_LAYOUT_ID).count()).toBe(1)
+    const result = await metrics(page)
+    expect(result.text).toEqual([text])
+    expect(result.overlap).toBe(0)
+    expect(result.left).toBeGreaterThan(0)
+    expect(result.right).toBeGreaterThan(0)
+  } finally { await page.close() }
+})
 
 it('wraps a saved native image on both sides after cold open without saved edit data', async () => {
   const page = await browser.newPage()

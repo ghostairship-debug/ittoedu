@@ -4,6 +4,8 @@ import {
   buildToc, cameraRoute, canAnchorPlacement, initialCamera, parseProject, parseProjectDocuments, serializeProjectDocuments,
 } from '../../src/core/v2/guolingProject'
 import { duplicatePlacements, followAnchors } from '../../src/core/v2/placementCopies'
+import { groupPath, groupSelection, placementTree } from '../../src/core/v2/placementGroups'
+import { prepareGlxTransfer } from '../../src/core/v2/glxTransfer'
 import { ProjectEditSession, type ProjectEditInput } from '../../src/core/v2/projectEdit'
 
 function fixture() {
@@ -97,6 +99,44 @@ it('组复制从原顺序生成新组，内外锚框与拖入落点各自保持�
   expect(detached.canvas.blocks[4].onClick).toBeUndefined()
   const page = edit(session, { op: 'page.duplicate', pageId: 'a', newPageId: 'copy', path: 'copy.html' })
   expect(page.canvas.blocks.find(b => b.id === 'copy:label')?.anchorId).toBe('copy:box')
+})
+
+it('原组与第三件再组合，解外层保留原组，撤销、重开及复制都保留分层', async () => {
+  const session = fixture()
+  const original = session.snapshot().canvas.blocks
+  const nested = edit(session, { op: 'block.group', blockIds: ['label', 'box', 'note'], groupId: 'all' })
+  const reopened = parseProjectDocuments(serializeProjectDocuments(nested), nested.files)
+  const selected = reopened.canvas.blocks.slice(0, 3)
+  expect(placementTree(selected)).toMatchObject([{ children: [
+    { children: [{ id: 'label' }, { id: 'box' }] }, { id: 'note' },
+  ] }])
+  const one = groupSelection(selected.slice(0, 1), selected)
+  expect(one.expand.map(b => b.id)).toEqual(['label', 'box'])
+  expect(groupSelection(one.expand, selected).expand).toEqual(selected)
+  const dissolve = { op: 'block.ungroup' as const, pageId: 'a', groupId: 'all' }
+  expect(edit(session, dissolve).canvas.blocks).toEqual(original)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().canvas.blocks).toEqual(reopened.canvas.blocks)
+  const copy = edit(session, ...duplicatePlacements(selected))
+  const [a, b, c] = copy.canvas.blocks.slice(-3)
+  expect(groupPath(a)).toEqual(groupPath(b))
+  expect(groupPath(a)).toEqual([...groupPath(c), 'chart 副本'])
+  expect(groupPath(c)).toEqual(['all 副本'])
+  const independent = edit(session, { ...dissolve, groupId: c.groupId! })
+  expect(independent.canvas.blocks.slice(0, 3)).toEqual(selected)
+  expect(independent.canvas.blocks.slice(-3).map(groupPath)).toEqual([['chart 副本'], ['chart 副本'], []])
+  const inner = edit(session, ...duplicatePlacements(selected.slice(0, 2)))
+  expect(inner.canvas.blocks.slice(-2).map(groupPath)).toEqual([['chart 副本 2'], ['chart 副本 2']])
+
+  const transfer = await prepareGlxTransfer(reopened, fixture().snapshot(), {
+    source: { documentId: 'source', epoch: 'epoch', baseRevision: 1, pageId: 'a', blockIds: selected.map(b => b.id) },
+    pageId: 'b', redirects: { b: null },
+  }, 'copy')
+  // Transfer sorts placements by z. Check the two original members by identity.
+  const paths = Object.fromEntries(transfer.next.canvas.blocks.slice(-3).map(b => [b.id, groupPath(b)]))
+  expect(paths).toEqual({
+    'copy-label': ['copy-all', 'copy-chart'], 'copy-box': ['copy-all', 'copy-chart'], 'copy-note': ['copy-all'],
+  })
 })
 
 it('锚框移动和缩放与拖动现场一致，整组选中的附属项不重复跟随，解除后保位', () => {

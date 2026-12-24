@@ -10,6 +10,7 @@ export function duplicatePlacements(blocks: readonly Block[], dx = 24, dy = 24) 
 }
 
 export function redirectPlacement(copy: Block, copiedId: (id: string) => string) {
+  if (copy.stepSourceId) copy.stepSourceId = copiedId(copy.stepSourceId)
   if (copy.anchorId) copy.anchorId = copiedId(copy.anchorId)
   if (copy.onClick?.dropBlockId) copy.onClick.dropBlockId = copiedId(copy.onClick.dropBlockId)
 }

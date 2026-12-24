@@ -1,6 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbookSheetHtml, workbookViewHtml } from '../../core/office/linkage/workbook'
+import { independentTablePlacement } from './glxTablePlacement'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
@@ -15,8 +16,10 @@ import type { OfficeEditorHandle } from '../documentFiles/office/officeEditorHan
 import type { OfficeLeafEditorProps } from '../documentFiles/office/officeLeafEditorProps'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { pagePoint, shapeAt, type OfficePoint as Hit } from './glxOfficeReading'
-import { officePlacement, selectedSlides, type OfficeAction, type OfficePlacement, type OfficeRange } from './glxOfficePlacement'
+import { canExpandPresentation, officePlacement, officeSlidePages, selectedSlides, type OfficeAction, type OfficePlacement, type OfficeRange } from './glxOfficePlacement'
 import { GlxAiDocument, useGlxAiFocus } from './useGlxAiFocus'
+import { GlxDataFigureDialog } from './GlxDataFigureDialog'
+import { figureDefaults, figurePlacement, workbookGrid } from './glxDataFigure'
 import { GlxWorkbookUsage, useGlxSharedEdit } from './GlxSharedEdit'
 import { OfficeSelectionHost } from '../documentFiles/office/OfficeSelectionTools'
 import { workbenchSelection } from '../workbench/SelectionContextController'
@@ -48,7 +51,8 @@ interface Props {
   originPageId?: string
   stateId?: string
   onBindings?(seed: GlxBindingSeed): void
-  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number, targetPageId: string): Promise<void>
+  onPlace?(operations: ProjectEditInput['operations'], ids: string[], expectedRevision: number, targetPageId: string,
+    sources?: { path: string; after: string }[]): Promise<void>
   canUndo?: boolean
   canRedo?: boolean
   onUndo?(): Promise<void>
@@ -143,6 +147,7 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
   const [drafts, setDrafts] = useState(new Map<string, SlideDraft>())
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [preview, setPreview] = useState(''), [previewError, setPreviewError] = useState('')
+  const [notice, setNotice] = useState('')
   const selection = useRef(onSelectionChange); selection.current = onSelectionChange
   useEffect(() => {
     if (!slide) return
@@ -153,9 +158,10 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
   }, [slide?.part, shape?.shapeId, target, ambiguous, position])
   useEffect(() => {
     let current = true
-    setPreview(''); setPreviewError('')
+    setPreview(''); setPreviewError(''); setNotice('')
     if (!slide || !snapshot.bytes.length) return
-    void buildEmbeddedOfficeHtml(snapshot, { format: 'pptx', assetId: snapshot.binding.path, slidePart: slide.part })
+    void buildEmbeddedOfficeHtml(snapshot, { format: 'pptx', assetId: snapshot.binding.path, slidePart: slide.part },
+      detail => { if (current) setNotice(detail) })
       .then(html => { if (current) setPreview(html) }, reason => { if (current) setPreviewError(message(reason)) })
     return () => { current = false }
   }, [snapshot.bytes, slide?.part])
@@ -225,6 +231,7 @@ const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText(
       </> : <p>此页没有可直接改写的文本框。</p>}
       <DismissibleError message={error} onDismiss={() => setError('')} />
       <DismissibleError message={previewError}>原页预览失败，当前仅显示文字位置。</DismissibleError>
+      {notice && <small role="status">按单页展示时，{notice}</small>}
     </div>
   </div>
 })
@@ -280,6 +287,8 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const [selected, setSelected] = useState<Focus>()
   const [placing, setPlacing] = useState(false), [placeError, setPlaceError] = useState('')
   const [pages, setPages] = useState('')
+  const [showSlides, setShowSlides] = useState(false)
+  const [chart, setChart] = useState<(ReturnType<typeof workbookGrid> & { sheet: string; revision: number })>()
   const acknowledged = useRef<Opened | undefined>(undefined)
   const panel = useRef<HTMLElement>(null)
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
@@ -290,7 +299,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const deck = current?.inspection.format === 'pptx' ? current.inspection : undefined
   const view = props.placement?.officeView
   const shownSlide = view?.format === 'pptx' ? deck?.slides.find(item => item.part === view.slidePart) : undefined
-  const hit = picked ?? (point && { ...point, singlePage: !!view, page: point.page ?? shownSlide?.index,
+  const hit = picked ?? (point && { ...point, singlePage: !!view, page: shownSlide?.index ?? point.page,
     sheet: point.sheet ?? (view?.format === 'xlsx' ? view.sheet : undefined) })
   const slide = deck?.slides[hit?.page ?? shownSlide?.index ?? 0] ?? deck?.slides[0]
   const target = deck && slide && shapeAt(deck, slide.shapes, hit)
@@ -298,6 +307,8 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const ranges = rangeFor(selected, deck)
   const address = selectionLabel(selected, deck)
   const privateFile = props.project?.canvas.blocks.some(block => block.path === path && !block.shared)
+  const expand = deck && !pages.trim() && props.project && canExpandPresentation(props.project,
+    props.originPageId ?? props.pageId ?? '', props.placement)
   const busy = writing || placing || !!changed
   const documentId = useContext(GlxAiDocument)
   const usage = props.project?.canvas.blocks.filter(block => block.path === path).length ?? 1
@@ -355,7 +366,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     setSelected(previous => JSON.stringify(previous) === JSON.stringify(value) ? previous : value)
     latest.current.onSelectionChange?.(value)
   }
-  async function place(mode: OfficeAction, views = ranges) {
+  async function place(mode: OfficeAction | 'table' | 'slides' | 'figure', views = ranges) {
     if (busy || !current) return
     setPlacing(true); setPlaceError('')
     try {
@@ -364,6 +375,29 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       if (!project || !pageId || !onPlace) return
       const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
       const { inspection } = source
+      if (mode === 'figure') {
+        const view = views[0]
+        if (views.length !== 1 || view.format !== 'xlsx' || inspection.format !== 'xlsx')
+          throw new Error('请选择一个连续的图表区域。')
+        const sheet = inspection.sheets.find(sheet => sheet.name === view.sheet && !sheet.state)
+        if (!sheet) throw new Error('未找到选中的工作表。')
+        setChart({ ...workbookGrid(sheet, view.range), sheet: view.sheet, revision: source.revision })
+        return
+      }
+      if (mode === 'slides') {
+        if (inspection.format !== 'pptx') throw new Error('请先选择演示文稿。')
+        const result = officeSlidePages(project, source.binding.path, originPageId ?? pageId, inspection, views,
+          expand ? placement : undefined)
+        await onPlace(result.operations, result.ids, source.revision, result.pageId, result.sources)
+        return
+      }
+      if (mode === 'table') {
+        if (views.length !== 1 || views[0].format !== 'xlsx' || inspection.format !== 'xlsx')
+          throw new Error('请在工作表中选择一个连续区域。')
+        const result = independentTablePlacement(project, originPageId ?? pageId, stateId, inspection, views[0])
+        await onPlace(result.operations, result.ids, source.revision, result.pageId, result.sources)
+        return
+      }
       if (mode !== 'whole') for (const item of views) {
         if (item.format === 'xlsx' && inspection.format === 'xlsx') workbookViewHtml({ inspection }, item)
         if (item.format === 'docx' && inspection.format === 'docx' && item.lastParagraph >= inspection.paragraphs.length)
@@ -489,6 +523,11 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       </>}
       <button type="button" disabled={busy || !ranges.length} title={privateFile ? '每处独立修改' : '更改原件会同步更新所有引用'}
         onClick={() => void place('add')}>{privateFile ? '另放副本' : '另放引用'}{ranges.length > 1 ? ' × ' + ranges.length : ''}</button>
+      {current.inspection.format === 'xlsx' && <button type="button" disabled={busy || !area}
+        title="把选区的可见值复制到页面，之后独立编辑，不跟随原表更新"
+        onClick={() => void place('table')}>插入独立表格</button>}
+      {current.inspection.format === 'xlsx' && <button type="button" disabled={busy || !area}
+        onClick={() => void place('figure')}>生成图表、读数或试算</button>}
       {deck && props.onBindings && props.project.bindings.links.some(link => link.to.path === path) &&
         <button type="button" disabled={busy} onClick={() => props.onBindings?.({
           pageId: props.pageId, blockId: props.placement?.id, targetPath: path,
@@ -503,15 +542,52 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
           onClick={() => area && fromSheet('trials', area.sheet, [area.range])}>试算</button>
         <button type="button" disabled={busy || !area} onClick={() => area && fromSheet('publicCells', area.sheet, [area.range])}>开放读数</button>
       </>}
-      {deck && deck.slides.length > 1 && <form onSubmit={event => {
+      {deck && deck.slides.length > 0 && <form onSubmit={event => {
         event.preventDefault()
         try { void place('add', selectedSlides(pages, deck.slides)) } catch (reason) { setPlaceError(message(reason)) }
       }}>
-        <input aria-label="要放置的幻灯片页码" value={pages} onChange={event => setPages(event.target.value)} placeholder="如 1、3-5" />
+        <input aria-label="要放置的幻灯片页码" value={pages} onChange={event => setPages(event.target.value)} placeholder="留空全部，1、3-5" />
         <button type="submit" disabled={busy || !pages.trim()}>批量放到画布</button>
+        <button type="button" disabled={busy || privateFile}
+          title={privateFile ? '独立副本不能跨页共享，请从共享原件插入' : '保留 PPT 原件，每张幻灯片占一个工程页面'}
+          onClick={() => {
+            try {
+              void place('slides', pages.trim() ? selectedSlides(pages, deck.slides)
+                : deck.slides.map(slide => ({ format: 'pptx', slidePart: slide.part })))
+            } catch (reason) { setPlaceError(message(reason)) }
+          }}>{expand ? '展开到页栏' : '逐张插入为新页'}</button>
       </form>}
     </div>}
+    {deck && props.project && props.onPlace && <details className="glx-slide-conversion"
+      onToggle={event => setShowSlides(event.currentTarget.open)}>
+      <summary>分页说明与各页编辑范围</summary>
+      {privateFile ? <p>此处是独立副本。可从共享演示文稿分页插入。</p> :
+      <p>{expand ? '首张留在本页，其余依次加入页栏。' : '所选幻灯片插在当前页之后，留空选取全部。'}
+        每页共用同一份 PPT，可叠放网页、文字和媒体。双击进入原件，选「完整编辑」可调整对象。
+        母版、组合、备注留在原件内。分页后按工程页序播放，跨幻灯片跳转和换页效果仅在原件中保留。
+        {props.project.deck.navigation === 'authored' && (props.project.deck.pages.length === 1
+          ? '新增页面会启用读者前后翻页。' : '保留自定义跳转，新增页面可从读者目录进入。')}</p>}
+      {!!deck.missingSlides?.length && <p>原件缺少第 {deck.missingSlides.join('、')} 张，分页时仅加入可读取的幻灯片。</p>}
+      {showSlides && deck.slides.map(slide => {
+        const readOnly = slide.shapes.filter(shape => !shape.editable.length)
+        const count = (kind: PptxObjectInspection['editable'][number]) => slide.shapes.filter(shape => shape.editable.includes(kind)).length
+        return <div key={slide.part}>第 {(slide.sourceIndex ?? slide.index) + 1} 张 · 可改文字 {count('text')} 处，
+          可调位置 {count('transform')} 个，可改单元格的表 {count('tableCell')} 个，可换图 {count('replaceImage')} 处
+          {readOnly.length > 0 && '。只读对象有 ' + readOnly.map(shape => shape.name || shape.shapeId).join('、')}
+          {!!slide.animations?.length && '。含 ' + slide.animations.length + ' 项动画，请在试运行中核对播放效果。'}</div>
+      })}
+    </details>}
     <DismissibleError message={placeError} onDismiss={() => setPlaceError('')} />
+    {chart && props.project && <GlxDataFigureDialog initial={figureDefaults(chart.grid, chart.header)}
+      values={chart.values} book={{ path, sheet: chart.sheet,
+        trial: props.project.bindings.trials?.find(t => t.path === path && t.sheet === chart.sheet) }}
+      onClose={() => setChart(undefined)} onApply={async (value, trial) => {
+        const { project, pageId, originPageId, stateId, onPlace, revision } = latest.current
+        const target = originPageId ?? pageId
+        if (!project || !target || !onPlace || revision !== chart.revision) throw new Error('工作簿已变化，请重新选择制图区域。')
+        const result = figurePlacement(project, target, stateId, path, chart.sheet, value, trial)
+        await onPlace(result.operations, result.ids, chart.revision, target, result.sources)
+      }} />}
     {changed && dirty && !writing && <DismissibleError message="工程已有更新，当前输入仍在编辑器中。请先复制需要保留的内容，再放弃输入并重新打开。" />}
     <DismissibleError message={error}><button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></DismissibleError>
     {current?.notices?.map((notice, i) => <p role="status" key={i}>{notice}</p>)}

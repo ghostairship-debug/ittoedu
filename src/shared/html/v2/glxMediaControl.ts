@@ -1,13 +1,17 @@
 import { mediaClock } from './glxMediaClock'
+import { audible, installTrackGain } from './glxMediaMix'
 
 /** The sandbox is mounted during editing too. Autoplay is armed only on
  * the first visible preview grant, never on initial navigation or edits. */
 export function glxMediaControlScript() {
   return `;(() => {
+    const __name = value => value
     const player = document.querySelector('audio,video')
     if (!player) return
     let held = player.hasAttribute('data-auto-start'), editing = false, pendingSeek
-    const report = () => parent.postMessage({type:'glx.media.metadata', duration:player.duration,
+    const audible = (${audible.toString()})
+    let mix
+    const report = () => parent.postMessage({type:'glx.media.metadata', duration:player.duration, audible:audible(player),
       currentTime:player.currentTime, playing:!player.paused && !player.ended, failed:!!player.error}, '*')
     const seek = time => {
       if (!Number.isFinite(time)) return
@@ -18,10 +22,10 @@ export function glxMediaControlScript() {
       }
     }
     player.addEventListener('loadedmetadata', () => seek(pendingSeek))
-    for (const name of ['loadedmetadata','durationchange','play','pause','ended','seeked','error']) player.addEventListener(name, report)
+    for (const name of ['loadedmetadata','durationchange','play','pause','ended','seeked','error','playing','waiting','seeking','volumechange']) player.addEventListener(name, report)
     const play = () => player.play().catch(error => {
       if (error.name === 'AbortError') return
-      player.controls = true
+      if (!player.hasAttribute('data-toggle-play')) player.controls = true
       parent.postMessage({type:'glx.edit.mediaBlocked'}, '*')
     })
     addEventListener('message', event => {
@@ -40,6 +44,8 @@ export function glxMediaControlScript() {
           player.dispatchEvent(new Event('glx.clip'))
         }
         player.controls = !editing
+        const toggle = document.querySelector('[data-audio-toggle]')
+        if (toggle) toggle.hidden = true
         const settings = event.data.settings
         if (settings) {
           player.muted = !!settings.muted
@@ -54,6 +60,12 @@ export function glxMediaControlScript() {
         if (Number.isFinite(event.data.volume)) player.volume = Math.max(0, Math.min(1, event.data.volume))
         report()
         return
+      }
+      if (event.data?.type === 'glx.media.mix' || event.data?.type === 'glx.media.control') {
+        if (Number.isFinite(event.data.gain)) {
+          mix ??= (${installTrackGain.toString()})(player)
+          mix(Math.min(1, Math.max(0, event.data.gain)), !!event.data.muted)
+        }
       }
       if (event.data?.type !== 'glx.media.control' || !player.isConnected) return
       seek(event.data.seek)

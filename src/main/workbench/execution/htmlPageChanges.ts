@@ -1,4 +1,4 @@
-import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
+import { htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import { sourceExcerpt } from '../../../core/tools/literalTextSearch'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { documentSourceEdits } from '../../../shared/document/sourceMerge'
@@ -6,10 +6,15 @@ import { documentSourceEdits } from '../../../shared/document/sourceMerge'
 /** Two snapshots of the entry file only. Never a grant, a read receipt or a statement about dependencies. */
 export function htmlPageChanges(before: string, after: string): string | undefined {
   if (before === after) return '入口网页源码与上轮结束稿相同，未核对外部依赖。'
-  const previous = htmlAuthorRead(before), current = htmlAuthorRead(after)
+  const previous = htmlAuthorReadForEditing(before), current = htmlAuthorReadForEditing(after)
+  if (previous.embedded?.key !== current.embedded?.key) return '网页原件结构已变化，请按当前稿重新定位。'
   const handEdits = JSON.stringify(previous.authoring?.edits) !== JSON.stringify(current.authoring?.edits)
+    || previous.localRows?.length !== current.localRows?.length || current.localRows?.some((row, index) => {
+      const old = previous.localRows?.[index]
+      return old?.id !== row.id || old.before !== row.before || old.after !== row.after || old.detached !== row.detached
+    })
     ? '手改记录有变化。' : ''
-  if (previous.source === current.source) return handEdits + '入口网页作者源码与上轮结束稿相同。'
+  if (previous.source === current.source) return handEdits + (current.embedded ? '内页创作源码与上轮结束稿相同，外壳未比对。' : '入口网页作者源码与上轮结束稿相同。')
   const excerpts: ReturnType<typeof sourceExcerpt>[] = []
   let delta = 0, budget = MODEL_DELIVERY_BYTES
   for (const edit of documentSourceEdits(previous.source, current.source)) {

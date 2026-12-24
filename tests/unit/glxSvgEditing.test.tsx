@@ -9,6 +9,7 @@ import { artwork } from '../../src/renderer/glx/GlxInsertMenu'
 import { svgEdit } from '../../src/renderer/glx/GlxSvgEditor'
 import { SvgSourceEditor } from '../../src/renderer/ui/SvgSourceEditor'
 import { bend, svgVertices } from '../../src/renderer/ui/svgVertices'
+import { drawShape } from '../../src/renderer/ui/svgShapes'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
@@ -30,9 +31,61 @@ it('edits a standard arrow, its bend and a relative path without rewriting the r
   const leaf = arrow.querySelector('path')!
   leaf.setAttribute('d', 'M0 0 l40 0 c10 0 20 10 20 40Z')
   const points = svgVertices(leaf)
-  expect(points).toHaveLength(3)
+  expect(points).toHaveLength(5)
+  expect(points[3].anchors).toEqual([{ x: 40, y: 0 }])
+  points[4].apply(leaf, 55, 21)
+  expect(leaf.getAttribute('d')).toBe('M0 0 l40 0 c10 0 15 21 20 40Z')
   points[1].apply(leaf, 50, 8)
   expect(leaf.getAttribute('d')).toBe('M0 0 l50 8 c0 -8 10 2 10 32Z')
+})
+
+it('keeps existing shared paint servers and isolates new color stops, line caps and arrows', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const applied = vi.fn(async (_source: string) => {})
+  const source = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="both">' +
+    '<stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>' +
+    '<path d="M1 1L20 1L20 20Z" fill="url(#both)" stroke="#003322"/><rect fill="url(#both)" width="8" height="8"/></svg>'
+  render(<SvgSourceEditor source={source} onApply={applied} onClose={() => {}} />)
+  const change = (key: string, value: string) => fireEvent.change(screen.getByLabelText(key), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: '添加填充色标' }))
+  change('填充色标 2', '#ac4621')
+  change('填充色标 2位置', '38')
+  change('起点箭头', 'open')
+  change('终点箭头', 'triangle')
+  change('线型', '12 8')
+  change('描边', '#f04516')
+  fireEvent.click(screen.getByRole('button', { name: '应用到当前图片' }))
+  await waitFor(() => expect(applied).toHaveBeenCalledTimes(1))
+  const svg = shape(applied.mock.calls[0][0])
+  const path = svg.querySelector('svg > path')!
+  expect(svg.querySelector('rect')?.getAttribute('fill')).toBe('url(#both)')
+  expect(svg.getElementById('both')!.childElementCount).toBe(2)
+  const gradient = svg.getElementById(path.getAttribute('fill')!.slice(5,-1))!
+  expect(gradient.childElementCount).toBe(3)
+  expect(gradient.children[1].getAttribute('stop-color')).toBe('#ac4621')
+  expect(gradient.children[1].getAttribute('offset')).toBe('38%')
+  expect(path.getAttribute('stroke-dasharray')).toBe('12 8')
+  for (const side of ['start','end']) {
+    const marker = svg.getElementById(path.getAttribute('marker-'+side)!.slice(5,-1))!
+    expect(marker.getAttribute('orient')).toBe('auto-start-reverse')
+    expect(marker.firstElementChild?.getAttribute(side==='start'?'stroke':'fill')).toBe('#f04516')
+  }
+})
+
+it('keeps reversed stroke endpoints and adjusts brace curvature inside its viewport', async () => {
+  const { frame, source } = drawShape('箭头',{ x:420,y:222 },{ x:16,y:222 })
+  const points = svgVertices(shape(source).querySelector('line')!)
+  expect(points.map(p => [frame.x+p.x, frame.y+p.y])).toEqual([[420,222],[16,222]])
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const applied = vi.fn(async (_source: string) => {})
+  const brace = artwork('括号')
+  render(<SvgSourceEditor source={brace} onApply={applied} onClose={() => {}} />)
+  fireEvent.change(screen.getByLabelText('括号曲率'), { target: { value: '90' } })
+  fireEvent.click(screen.getByRole('button', { name: '应用到当前图片' }))
+  await waitFor(() => expect(applied).toHaveBeenCalledTimes(1))
+  const path = shape(applied.mock.calls[0][0]).querySelector('path')!
+  expect(path.getAttribute('d')).not.toBe(shape(brace).querySelector('path')!.getAttribute('d'))
+  expect(svgVertices(path).filter(p => p.anchors)).toHaveLength(4)
 })
 
 it('keeps SVG styles and a new label together and forwards the exact text layer to binding', async () => {

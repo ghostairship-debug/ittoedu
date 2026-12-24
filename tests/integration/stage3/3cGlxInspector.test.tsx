@@ -101,6 +101,64 @@ it('places a stored source in the visible state and makes linked and private cop
   expect(screen.getByRole('button', { name: '共享引用' })).toBeDisabled()
 })
 
+it('复制步骤沿用原对象，选择本步独立副本后原位替换并继续用检查器编辑', async () => {
+  const { apply, current, open, edits } = fixture()
+  await apply('复制状态 原始')
+  expect(screen.getByRole('button', { name: '原始 副本' })).toHaveAttribute('aria-pressed', 'true')
+  expect(current().canvas.blocks).toHaveLength(1)
+  expect(current().canvas.states[1].visibleBlockIds).toEqual(['a'])
+  await apply('仅本步使用独立副本')
+  const [original, copy] = current().canvas.blocks
+  expect(copy).toMatchObject({ path: 'a-copy.html', shared: false, frame: original.frame })
+  expect(current().canvas.states).toMatchObject([
+    { initial: true, visibleBlockIds: ['a'] }, { visibleBlockIds: [copy.id] },
+  ])
+  expect(screen.getByText(/仅“原始 副本”使用此独立副本/)).toBeInTheDocument()
+  click('打开原件')
+  expect(open).toHaveBeenCalledWith(copy.path)
+  enter('对象X', '207')
+  await apply('应用位置和尺寸')
+  expect(current().canvas.blocks.map(b => b.frame.x)).toEqual([40, 207])
+  expect(edits).toHaveLength(3)
+  expect(screen.getByText(/独立原件、位置/)).toBeInTheDocument()
+  await apply('复制状态 原始 副本')
+  const variant = current().canvas.blocks[2]
+  expect(variant.path).not.toBe(copy.path)
+  expect(variant.frame.x).toBe(207)
+  expect(current().canvas.states[2].visibleBlockIds).toEqual([variant.id])
+  await apply('恢复全部差异')
+  expect(current().canvas.states.map(s => s.visibleBlockIds)).toEqual([['a'], [copy.id], ['a']])
+  expect(screen.queryByText(/本步差异/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /原始.*初始/ }))
+  expect(screen.getByRole('button', { name: /a-copy.html/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /a\.html/ })).toBeEnabled()
+})
+
+it('可从没有步骤的页面新建初始步骤，并按对象恢复显隐', async () => {
+  const { apply, current } = fixture()
+  await apply('删除状态 原始')
+  click('新增状态')
+  enter('状态名称', '活动开始')
+  expect(screen.getByLabelText('设为初始状态')).toBeChecked()
+  fireEvent.click(screen.getByRole('group', { name: '显示对象' }).querySelector('input')!)
+  await apply('保存状态')
+  expect(current().canvas.states[0]).toMatchObject({ name: '活动开始', initial: true, visibleBlockIds: [] })
+  await apply(screen.getByRole('button', { name: /^恢复差异/ }).getAttribute('aria-label')!)
+  expect(current().canvas.states[0].visibleBlockIds).toEqual(['a'])
+})
+
+it('删除最后一个步骤不让副本遮住原件，显示全部仍能取回副本', async () => {
+  const { apply } = fixture()
+  await apply('仅本步使用独立副本')
+  await apply('删除状态 原始')
+  const local = () => screen.getByRole('button', { name: /a-copy\.html/ })
+  expect(local()).toBeDisabled()
+  click('显示全部')
+  expect(local()).toBeEnabled()
+  click('返回当前场景')
+  expect(local()).toBeDisabled()
+})
+
 it('switches, retargets, orders and removes cameras and changes the initial state atomically', async () => {
   const { apply, current, edits } = fixture()
   expect(screen.getByRole('button', { name: /原始.*初始/ })).toHaveAttribute('aria-pressed', 'true')
@@ -127,7 +185,7 @@ it('switches, retargets, orders and removes cameras and changes the initial stat
   await apply('保存状态')
   expect(edits.at(-1)?.map(op => op.op)).toEqual(['state.update', 'state.add'])
   expect(current().canvas.states[1]).toMatchObject({ name: '仅背景', initial: true, visibleBlockIds: [] })
-  expect(screen.getByRole('button', { name: /a.html/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /^1 · a\.html$/ })).toBeDisabled()
   click('编辑状态 仅背景')
   enter('状态名称', '开场')
   await apply('保存状态')
@@ -135,7 +193,7 @@ it('switches, retargets, orders and removes cameras and changes the initial stat
   expect(screen.getByRole('button', { name: /a.html/ })).toBeEnabled()
   const count = edits.length
   click('返回当前场景')
-  expect(screen.getByRole('button', { name: /a.html/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /^1 · a\.html$/ })).toBeDisabled()
   expect(screen.getByRole('button', { name: /开场.*初始/ })).toHaveAttribute('aria-pressed', 'true')
   expect(edits).toHaveLength(count)
   await apply('删除状态 开场')

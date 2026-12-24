@@ -50,6 +50,25 @@ it('reaches photos and gradient lettering through the clear parts of decorations
   expect(result).toEqual([false, true, false, 'Evening'])
 })
 
+it('uses the displayed PNG pixel for pointer picks and keeps linked images clickable inside a hole', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAPElEQVR4AayPwQkAMAgDW2fqCB2qI3QoR3AnfUXEh34UghAuhND9opVoNecAv7OjkHMARv6DQF6CqrbCAAAA//840CY7AAAABklEQVQDAAp2JMma8wRaAAAAAElFTkSuQmCC'
+  await html(`<button class="box">港湾</button><img id="photo" class="box" style="object-fit:contain;object-position:0% 50%;transform:rotate(180deg)" src="${png}">
+    <a href="#more"><img id="link" class="box" style="left:300px" src="${png}"></a><output></output>`)
+  await page.evaluate(async () => {
+    await Promise.all([...document.images].map(image => image.decode()))
+    const lab = Reflect.get(window, 'HitLab')
+    const author = new Function('return ' + lab.domAuthoringFactorySource())()(document.documentElement, { records: () => ({}) })
+    document.addEventListener('pointerdown', e => {
+      const picked = author.hit(e.clientX, e.clientY)
+      document.querySelector('output')!.textContent = picked?.node?.id || picked?.initialValue || ''
+    })
+  })
+  for (const [x, owner] of [[60, '港湾'], [156, 'photo'], [200, '港湾'], [420, 'link']] as const) {
+    await page.mouse.click(x, 80)
+    expect(await page.locator('output').textContent()).toBe(owner)
+  }
+})
+
 it('keeps visible decoration selectable but exposes the page through clear pixels of a passive canvas', async () => {
   await html(`<canvas class="box" aria-hidden="true" width="480" height="240" style="pointer-events:none"></canvas>`)
   const result = await page.evaluate(() => {
@@ -79,7 +98,8 @@ it('keeps visible decoration selectable but exposes the page through clear pixel
 
 it('moves a live canvas under layered print grain and leaves SVG text independently addressable', async () => {
   await html(`<style>body::after,.sheet::after{content:'';position:absolute;inset:0;pointer-events:none;background:gray;opacity:.07;mix-blend-mode:multiply}
-    body::after{position:fixed;z-index:8}.sheet{transform:rotate(-2deg);background:white}canvas{display:block;background:navy}</style>
+    body::after{position:fixed;z-index:8}.sheet{transform:rotate(-2deg);background:white}canvas{display:block;background:navy}
+    .sheet::before{content:'';position:absolute;top:0;left:25%;width:40%;height:8%;transform:rotate(6deg);background:tan}</style>
     <div class="sheet box"><canvas id="picture" width="210" height="110" aria-label="三色"></canvas></div>
     <svg id="seat" style="margin-left:350px" width="170" height="115"><rect width="170" height="115"/>
       <text x="85" y="90" text-anchor="middle" fill="white">靠窗</text></svg>`)

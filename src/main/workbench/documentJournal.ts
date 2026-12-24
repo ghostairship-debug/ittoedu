@@ -1,6 +1,7 @@
 import { publishNewFile, publicationIdentity } from './publishNewFile'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { deserialize, serialize } from 'node:v8'
 import { isDeepStrictEqual } from 'node:util'
@@ -275,8 +276,13 @@ async function writeFlushed(filename: string, bytes: Uint8Array): Promise<void> 
   try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
 }
 
+export function documentFileStamp(stat: import('node:fs').BigIntStats) {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
 async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
-  recordIntent: (target: FileBinding, expectedVersion: string, fileIdentity: string | null, key?: GlxKey) => Promise<void>): ReturnType<DocumentPersistence['save']> {
+  recordIntent: (target: FileBinding, expectedVersion: string, fileIdentity: string | null, key?: GlxKey) => Promise<void>,
+  verified: (stamp: string) => void): ReturnType<DocumentPersistence['save']> {
   if (input.binding.kind !== 'file') throw new Error('保存需要已选择的文件路径')
   if (Boolean(input.model.resources.glx) !== Boolean(input.writeContainer)) throw new Error('GLX 必须使用受保护的容器写入接口')
   const binding = input.binding
@@ -284,7 +290,11 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
   const filename = path.join(root, path.basename(binding.path))
   // Reject symlinks: replacing a link must not silently change its meaning or writer identity.
   const assertDirectTarget = async () => {
-    try { if ((await fs.lstat(filename)).isSymbolicLink()) throw new Error('保存目标不能是符号链接') } catch (error) { if (!missing(error)) throw error }
+    try {
+      const stat = await fs.lstat(filename, { bigint: true })
+      if (stat.isSymbolicLink()) throw new Error('保存目标不能是符号链接')
+      return documentFileStamp(stat)
+    } catch (error) { if (!missing(error)) throw error }
   }
   await assertDirectTarget()
   // The old target and the captured new source have different reference sets.
@@ -299,18 +309,26 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
     // so an external save during either attachment scan is still observed.
     const attachments = targetReferences && await markdownAttachmentVersions(root, targetReferences)
     if (publication) await assertPublishedResources(root, publication)
+    // Another writer may change a prefix we have already read while the
+    // remaining chunks are still being checked.
+    const before = await assertDirectTarget()
     const raw = await glxFileVersion(filename)
     const version = raw && attachments ? markdownVersion(raw, attachments) : raw
-    if (version !== binding.version) throw new DocumentJournalError('file-conflict', '磁盘文件或附件已改变，当前稿已保留')
+    if (version !== binding.version || before !== await assertDirectTarget())
+      throw new DocumentJournalError('file-conflict', '磁盘文件或附件已改变，当前稿已保留')
   }
-  await assertCurrent()
+  // Publishing sidecars can have effects of its own. A single document
+  // without sidecars only needs the final conflict check at replacement.
+  const sidecars = input.sourcePublication && (input.sourcePublication.files.length || input.sourcePublication.componentDirectories.length)
+  if (sidecars || input.model.kind !== 'text') await assertCurrent()
   const staged: { temporary: string; target: string }[] = []
   const packages: { relative: string; temporary: string; target: string }[] = []
   const temporary = path.join(root, `.${path.basename(filename)}.${randomUUID()}.tmp`)
+  let candidate: FileHandle | undefined
   let publishing = false, published = false, retainCandidate = false
   try {
     if (input.sourcePublication && (input.model.kind === 'markdown' || input.model.kind === 'text')) {
-      if (!Buffer.from(input.bytes).equals(Buffer.from(input.model.source, 'utf8'))) throw new Error('保存正文与固定文档版本不一致')
+      if (!Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength).equals(Buffer.from(input.model.source, 'utf8'))) throw new Error('保存正文与固定文档版本不一致')
       const files = sourceResourceFiles(input.model.resources)
       const directories = Object.keys(input.model.resources.components)
       if (directories.some(directory => directories.some(other => directory !== other && directory.startsWith(`${other}/`)))) throw new Error('组件包目录不能相互嵌套')
@@ -379,15 +397,22 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
     if (input.writeContainer) container = await input.writeContainer(temporary)
     else {
       if (input.model.kind === 'text' && !input.sourcePublication && !Buffer.from(input.bytes).equals(Buffer.from(input.model.source, 'utf8'))) throw new Error('保存正文与固定文档版本不一致')
-      await writeFlushed(temporary, input.bytes)
+      if (input.model.kind === 'text' && binding.version !== null) {
+        // Keep the candidate open through replacement. Reopening a newly
+        // closed multi-MB file on Windows can stall the save for seconds.
+        candidate = await fs.open(temporary, 'wx+')
+        await candidate.writeFile(input.bytes)
+        await candidate.sync()
+      } else await writeFlushed(temporary, input.bytes)
     }
-    await assertCurrent()
     // The complete candidate version includes Markdown's referenced attachments.
     // Persist it before publishing the document, so restart can distinguish a
     // completed replacement from a prepared temporary file or an external edit.
-    const expectedVersion = container?.version ?? await readDocumentFileVersion(temporary, input.model.kind, input.sourcePublication?.references)
+    const expectedVersion = container?.version ?? (candidate ? digest(input.bytes)
+      : await readDocumentFileVersion(temporary, input.model.kind, input.sourcePublication?.references))
     if (!expectedVersion) throw new Error('保存候选文件不可读取')
-    await recordIntent({ kind: 'file', path: filename, version: binding.version, bindingVersion: binding.bindingVersion }, expectedVersion, await publicationIdentity(temporary), container?.key)
+    const identity = await publicationIdentity(temporary)
+    await recordIntent({ kind: 'file', path: filename, version: binding.version, bindingVersion: binding.bindingVersion }, expectedVersion, identity, container?.key)
     await assertCurrent(input.sourcePublication)
     publishing = true
     if (binding.version === null) {
@@ -402,7 +427,6 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
         if (process.platform !== 'win32' || failure.code !== 'EPERM' || failure.syscall !== 'rename') throw error
         publishing = false
         await new Promise(resolve => setTimeout(resolve, 50))
-        await assertDirectTarget()
         await assertCurrent(input.sourcePublication)
         publishing = true
         await fs.rename(temporary, filename)
@@ -410,8 +434,19 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
     }
     published = true
     await syncDirectory(root)
-    const version = await readDocumentFileVersion(filename, input.model.kind, input.sourcePublication?.references)
+    // Reuse the verified publication only while the path and the open
+    // candidate describe the very same file across the complete read.
+    const before = candidate && identity ? await candidate.stat({ bigint: true }) : undefined
+    const stamp = before && `${before.dev}:${before.ino}` === identity ? documentFileStamp(before) : undefined
+    const version = stamp ? await glxFileVersion(filename, candidate)
+      : await readDocumentFileVersion(filename, input.model.kind, input.sourcePublication?.references)
     if (version !== expectedVersion) throw new DocumentJournalError('file-conflict', '保存发布后磁盘制品已改变，当前稿与原保存记录已保留，请比较磁盘版本')
+    if (stamp) {
+      const publishedFile = await fs.lstat(filename, { bigint: true })
+      if (!publishedFile.isFile() || stamp !== documentFileStamp(publishedFile))
+        throw new DocumentJournalError('file-conflict', '保存发布后文件已改变，请比较磁盘版本')
+      verified(stamp)
+    }
     await assertPublishedResources(root, input.sourcePublication)
     return { kind: 'file', path: filename, version, bindingVersion: binding.bindingVersion }
   } catch (error) {
@@ -422,6 +457,7 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
     retainCandidate = published || publishing && !knownRejection
     throw new DocumentSaveFailure(retainCandidate ? 'unknown' : 'not-published', error)
   } finally {
+    await candidate?.close().catch(() => {})
     await Promise.all([...(retainCandidate ? [] : [temporary]), ...staged.map(item => item.temporary)].map(filename => fs.rm(filename, { force: true }).catch(() => {})))
     // These are exact, generated temporary directories beneath the verified document root.
     for (const bundle of packages) {
@@ -448,6 +484,7 @@ export interface DocumentJournal extends DocumentPersistence {
 
 /** Transient facts of this exact prepared source publication, never recovery or IPC data. */
 export interface PublishedSourceObservation {
+  stamp?: string
   documentId: string
   revision: number
   binding: FileBinding
@@ -842,11 +879,13 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
           frozen.model = prepared.model; frozen.sourcePublication = prepared.sourcePublication
         }
         if (frozen.sourcePublication) validateSourcePublication(frozen.sourcePublication)
-        const saved = await saveFile(frozen, (target, expectedVersion, fileIdentity, key) => recordSaveIntent(frozen, target, expectedVersion, fileIdentity, key))
+        let stamp: string | undefined
+        const saved = await saveFile(frozen, (target, expectedVersion, fileIdentity, key) => recordSaveIntent(frozen, target, expectedVersion, fileIdentity, key),
+          value => { stamp = value })
         const observation = preparedSources.get(frozen.model)
         preparedSources.delete(frozen.model)
         if (observation) {
-          try { observeSourcePublication?.({ ...observation, documentId: frozen.documentId, revision: frozen.revision, binding: saved, model: frozen.model }) }
+          try { observeSourcePublication?.({ ...observation, stamp, documentId: frozen.documentId, revision: frozen.revision, binding: saved, model: frozen.model }) }
           catch { /* Passive preparation reuse cannot change an already-published save. */ }
         }
         return saved

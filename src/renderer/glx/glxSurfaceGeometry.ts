@@ -85,9 +85,11 @@ export function bounds(items: Block[]): Rect {
 export function changes(items: Block[], next: Block[]): Operations {
   const original = new Map(items.map(item => [item.id, item]))
   const result: Operations = []
-  for (const { id: blockId, frame: { x, y, w, h, z }, rotation } of next) {
+  for (const { id: blockId, frame: { x, y, w, h, z }, rotation, fit, sourceWidth, sourceHeight } of next) {
     const before = original.get(blockId)!
     const frame = before.frame
+    if (fit === 'scale' && before.fit !== fit)
+      result.push({ op: 'block.update', blockId, patch: { fit, sourceWidth, sourceHeight } })
     if (x !== frame.x || y !== frame.y || z !== frame.z)
       result.push({ op: 'block.move', blockId, x, y, ...(z !== frame.z && { z }) })
     if (w !== frame.w || h !== frame.h) result.push({ op: 'block.resize', blockId, w, h })
@@ -214,10 +216,14 @@ function nearby(box: Rect, axis: Axis, edge: string | undefined, targets: Rect[]
   return result
 }
 
-export function snapRect(rect: Rect, targets: Rect[], tolerance: number) {
-  const x = nearby(rect, 'x', undefined, targets, tolerance)
-  const y = nearby(rect, 'y', undefined, targets, tolerance)
-  return { x: x?.offset ?? 0, y: y?.offset ?? 0, guides: [x, y].flatMap(hit => hit ? [hit.guide] : []) }
+export function alignmentGuides(rect: Rect, targets: Rect[], tolerance: number, edge?: string, fixed?: Axis) {
+  const guides: Guide[] = []
+  for (const axis of ['x', 'y'] as const) {
+    if (fixed === axis || (edge && !(axis === 'x' ? /[ew]/ : /[ns]/).test(edge))) continue
+    const hit = nearby(rect, axis, edge, targets, tolerance)
+    if (hit) guides.push(hit.guide)
+  }
+  return guides
 }
 
 export function resize(rect: Rect, offset: Point, edge: string, rotation: number, ratio: boolean): Rect {
@@ -239,19 +245,24 @@ export function dragBlocks(items: Block[], delta: Point, edge: string | undefine
   targets: Rect[], tolerance: number, shift: boolean) {
   const rect = bounds(items)
   const rotation = items.length === 1 ? items[0].rotation ?? 0 : 0
-  const guides: Guide[] = []
   const offset = { ...delta }
   const fixed = shift && !edge ? Math.abs(delta.x) > Math.abs(delta.y) ? 'y' : 'x' : undefined
   if (fixed) offset[fixed] = 0
-  if (tolerance && !(edge && (rotation || shift))) {
-    const shape = edge ? resize(rect, offset, edge, rotation, shift) : visualBounds(translate(items, offset))
-    for (const axis of ['x', 'y'] as const) {
-      if (fixed === axis || (edge && !(axis === 'x' ? /[ew]/ : /[ns]/).test(edge))) continue
-      const snap = nearby(shape, axis, edge, targets, tolerance)
-      if (!snap) continue
-      offset[axis] += snap.offset
-      guides.push(snap.guide)
-    }
+  const resized = edge ? resize(rect, offset, edge, rotation, shift) : undefined
+  const blocks = resized ? scaled(items, resized, rect) : translate(items, offset)
+  // Nearby edges are visual references only. The preview and commit must
+  // use the same exact pointer delta even when a guide appears or disappears.
+  const guides = tolerance && !(edge && (rotation || shift))
+    ? alignmentGuides(resized ?? visualBounds(blocks), targets, tolerance, edge, fixed) : []
+  // Shift keeps one embedded page's layout viewport as well as its aspect
+  // ratio. Preview and commit both use the size from before the drag.
+  const original = items[0]
+  if (edge && shift && items.length === 1 && /\.html?$/i.test(original.path) &&
+      (blocks[0].frame.w !== rect.w || blocks[0].frame.h !== rect.h)) {
+    const block: Block = blocks[0]
+    block.fit = 'scale'
+    block.sourceWidth = original.fit === 'scale' ? original.sourceWidth ?? rect.w : rect.w
+    block.sourceHeight = original.fit === 'scale' ? original.sourceHeight ?? rect.h : rect.h
   }
-  return { guides, blocks: edge ? scaled(items, resize(rect, offset, edge, rotation, shift), rect) : translate(items, offset) }
+  return { guides, blocks }
 }

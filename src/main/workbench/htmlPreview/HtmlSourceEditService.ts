@@ -1,4 +1,5 @@
-import type { DocumentOperation, DocumentOperationResult, DocumentResources, DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentCommand, DocumentOperation, DocumentOperationResult, DocumentResources, DocumentSnapshot } from '../../../shared/workbench/document'
+import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { scanHtmlSource, indexHtmlElements } from '../../../shared/html/htmlSourceScanner'
 import type { HtmlPreviewEditOutcome, HtmlPreviewRequest, HtmlPreviewResolvedTarget } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
@@ -10,16 +11,27 @@ import { escapeHtmlAttribute, escapeHtmlText, createHtmlSourceLocator, locateHtm
 import { prepareHtmlImage } from './htmlImagePreparation'
 import { replaceSrcsetUrls } from '../../../shared/html/responsiveImage'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
+import type { DragBasis } from '../../../shared/html/preview/contracts'
 import { applyHtmlSourceEdit, exitGeometryStyleProperty, prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
-import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, patchHtmlChildSource, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
+import { isTextRunStyle, prepareHtmlRunStyle } from '../../../shared/html/htmlTextRunStyle'
+import { authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
+import { analyzeHtmlAuthoringRecords, atTextRevision, cssGestureTranslation, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
+import { getLiveCss, inlineTextBreakStyle, liveField, preserveTextBreaks, readHtmlTextOverrides, readLiveStyle, writeLiveStyle } from '../../../shared/html/liveEdit'
+import { liveImage } from '../../../shared/html/liveLiteral'
+import { readerWorkbookField } from '../../../shared/html/readerWorkbook'
+import { generatedFormatField, type GeneratedFormat } from '../../../shared/html/generatedTextFormat'
+import { localTranslationCss } from '../../../shared/html/v2/dragHitSync'
+import { editHtmlFrameSource } from './htmlFrameSourceEdit'
 import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
 import { sourceDocumentFormat } from '../documentSourceResources'
 import { locateJsxText } from './viteJsxText'
+import { embeddedHtmlEdit } from '../../../shared/html/embeddedHtmlEdit'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { locateScheduleRecord, planTableFields, scheduleValue, type HtmlTablePlan } from '../../../core/v2/tableDrivenUpdate'
 import type { HtmlTableRequest } from '../../../shared/workbench/htmlPreview'
 import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
+export { nativeFrameSource } from '../../../shared/html/nativeFrameSource'
 
 /** One authorized input and one observed draft. Neither the workbook nor its mapping is saved on the page. */
 export async function prepareHtmlTableUpdate(snapshot: DocumentSnapshot, request: HtmlTableRequest): Promise<HtmlTablePlan> {
@@ -53,29 +65,43 @@ type SourceEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit-
 type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget }
 type Splice = { from: number; to: number; text: string }
 
+// The command is bound to a checked revision. Send the actual replacement
+// once, leaving the editor's precise textChanges intact for range mapping.
+function sourceCommand(source: string, updated: string, resources?: DocumentResources): DocumentCommand {
+  const edit = documentSourceReplacement(source, updated)
+  return edit ? { type: 'markdown.splice', ...edit, ...(resources && { resources }) }
+    : { type: 'markdown.replace', source: updated, ...(resources && { resources }) }
+}
+
+/** Use the measured parent matrix even for a generated object. Only its
+ * address differs from a static element. Repeated gestures compose with a
+ * previously saved declaration even if the next measurement is still pending. */
+function moveLiveBox(source: string, report: HtmlPreviewTargetReport, change: Extract<EditRequest['change'], { kind: 'geometry' }>) {
+  const box = report.liveBox, observed = report.geometry
+  if (!box?.movable || !observed) return
+  const { width, height, rotation, scaleX, scaleY } = change.geometry
+  if (rotation !== undefined && !box.rotatable) return
+  const { linear } = observed
+  const { dx, dy } = cssGestureTranslation(change.geometry, { ...observed.basis, linear })
+  const current = readLiveStyle(source, box)
+  const patch: Record<string, string> = {}
+  const px = (v: number) => +v.toFixed(4)
+  if (box.display === 'inline' && box.tag !== 'img') patch.display = 'inline-block'
+  if (dx || dy) patch.translate = localTranslationCss(current.translate ?? observed.computedTranslate ?? box.translate, px(dx), px(dy))
+  if (width !== undefined) patch.width = px(width) + 'px'
+  if (height !== undefined) patch.height = px(height) + 'px'
+  if (rotation !== undefined) patch.rotate = px((current.rotate ? parseFloat(current.rotate) : linear?.rotation ?? 0) + rotation) + 'deg'
+  if (scaleX !== undefined || scaleY !== undefined) {
+    const x = (linear?.scaleX ?? 1) * (scaleX ?? 1), y = (linear?.scaleY ?? 1) * (scaleY ?? scaleX ?? 1)
+    patch.scale = px(x) + ' ' + px(y)
+  }
+  return writeLiveStyle(source, box, patch)
+}
+
 export interface HtmlSourceEditDependencies {
   readDocument(documentId: string): Promise<DocumentSnapshot>
   execute(operation: DocumentOperation): Promise<DocumentOperationResult>
   withFileAccess<T>(work: () => Promise<T>): Promise<T>
-}
-
-// A child loaded from this untitled document has a source in its own resource
-// map. Replace it in the same history entry, without editing a sibling file.
-function draftFrameSource(resources: DocumentResources, base: string, observed: string) {
-  const packages = Object.entries(resources.components).filter(([dir, files]) =>
-    base.startsWith(dir + '/') && Object.hasOwn(files, base.slice(dir.length + 1)))
-  const asset = Object.hasOwn(resources.assets, base)
-  if (packages.length + Number(asset) !== 1) return
-  const [dir, files] = packages[0] ?? ['', resources.assets]
-  const path = dir ? base.slice(dir.length + 1) : base
-  const bytes = files[path]!
-  const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  const bom = original.startsWith('\uFEFF') ? '\uFEFF' : ''
-  if (original.slice(bom.length) !== observed) return
-  return (source: string) => {
-    const edited = { ...files, [path]: new TextEncoder().encode(bom + source) }
-    return dir ? { ...resources, components: { ...resources.components, [dir]: edited } } : { ...resources, assets: edited }
-  }
 }
 
 function recordKey(leaseId: string, loadId: string, handle: string): string { return `${leaseId}\0${loadId}\0${handle}` }
@@ -142,7 +168,8 @@ function applySplices(source: string, edits: Splice[], changes?: Array<{ from: n
 
 export class HtmlSourceEditService implements HtmlPreviewEditPort {
   private readonly records = new Map<string, EditRecord>()
-  private readonly sources = new Map<string, { source: string; revision: number; locator: ReturnType<typeof createHtmlSourceLocator> }>()
+  private readonly sources = new Map<string, { source: string; revision: number; locator: ReturnType<typeof createHtmlSourceLocator>
+    frames?: Map<string, ReturnType<typeof embeddedHtmlEdit>> }>()
   constructor(private readonly dependencies: HtmlSourceEditDependencies) {}
 
   private withEditAccess<T>(context: HtmlPreviewEditContext, work: () => Promise<T>): Promise<T> {
@@ -170,7 +197,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
         operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
         textChanges: { source: edit.changes, flow: [] },
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: updated } } })
+        mutation: { type: 'command', command: sourceCommand(source, updated) } })
       if (result.status === 'unchanged') return { status: 'unchanged', revision: result.revision }
       if (result.status !== 'applied') return { status: 'rejected', reason: 'conflict' }
       return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true, reload: true }
@@ -190,17 +217,56 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       this.sources.set(leaseKey, retained)
     }
     const source = retained.locator
-    const targets = request.targets.map(report => {
-      let resolved = source.locateTarget(report, identity)
+    const targets: HtmlPreviewResolvedTarget[] = []
+    for (const report of request.targets) {
+      // A child-local path can be identical to a parent's path, even for
+      // older reports that supply the source chain without a frame route.
+      const chain = report.authoring?.record.scope?.['html:sources']
+      let resolved: HtmlPreviewResolvedTarget = chain && chain !== '[]'
+        ? { handle: report.handle, status: 'not-editable', reason: 'not-unique' } : source.locateTarget(report, identity)
+      // Equal sibling labels can be ambiguous in the DOM while originating
+      // in distinct JSX invocations. Only the mapped call can disambiguate.
+      const ambiguous = report.bindingStatus === 'unresolved' || report.bindingStatus === 'source-required'
+      const invocation = resolved.status !== 'editable' && ambiguous && report.kind === 'text' && report.jsxCall && context.jsxMaps
+        ? await locateJsxText(context.rootRealPath, context.jsxMaps, { call: report.jsxCall,
+          value: report.rawText, tag: report.domPath.at(-1)?.name ?? '' }) : undefined
+      const framePath = report.authoring?.record.scope?.['html:frame']
+      if (framePath && report.live && (!chain || chain === '[]') && !framePath.includes('@')) {
+        const frames = retained.frames ??= new Map()
+        if (!frames.has(framePath)) frames.set(framePath, embeddedHtmlEdit(model.source, framePath))
+      }
+      const child = framePath && (!chain || chain === '[]') ? retained.frames?.get(framePath) : undefined
+      const html = child?.html ?? model.source
+      // An output.value assignment can replace the text in a static element
+      // without marking it as script-created. Require a native writer before
+      // preferring that assignment to the placeholder.
+      const output = report.live?.tag === 'output' && !report.scriptCreated && !framePath && report.kind === 'text'
+        ? liveField(html, report.live, { nativeOnly: true }) : undefined
+      if (report.kind === 'text' && report.authoring?.record.kind === 'text' && (!chain || chain === '[]') &&
+          report.live && report.live.text === report.rawText && !report.observedText && !framePath &&
+          !context.lease.development?.running && (report.live.workbookCell && readerWorkbookField(html, report.live) ||
+            output && !output.override && 'linkedNumber' in output && output.linkedNumber)) {
+        resolved = { handle: report.handle, status: 'editable', locator: { ...identity, targetKind: 'text',
+          elementSpan: { start: 0, end: 0 }, valueSpan: null, expectedRaw: report.rawText, attributeName: null,
+          authoring: report.authoring, liveText: 'source' } }
+      }
+      const local = resolved.status !== 'editable' && report.scriptCreated && report.live
+        && !(chain && chain !== '[]') && (!framePath || child) && !context.lease.development?.running
+      const live = local && report.kind === 'text' && !report.observedText && report.live?.text === report.rawText
+        ? child && report.authoring ? child.text(report.live, report.authoring) : liveField(html, report.live) : undefined
       if (resolved.status !== 'editable' && report.authoring?.record.kind === report.kind
-        && report.bindingStatus !== 'unresolved' && report.bindingStatus !== 'source-required') {
+        && (!ambiguous || invocation?.directCall || invocation?.callEdit || local)) {
         resolved = { handle: report.handle, status: 'editable', locator: { ...identity, targetKind: report.kind,
           elementSpan: { start: 0, end: 0 }, valueSpan: null, attributeName: report.attributeName,
+          ...(local && report.kind === 'text' && !report.observedText && { liveText: live ? live.override ? 'display' : 'source' : 'none' }),
+          ...(live && !live.override && generatedFormatField(html, report.live) && { liveRange: true }),
+          ...(local && report.kind === 'image' && report.live && { liveImage: report.attributeName === 'src'
+            && !!liveImage(html, { ...report.live, src: report.rawText }) }),
           expectedRaw: report.rawText, authoring: report.authoring } }
       }
       this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved })
-      return resolved
-    })
+      targets.push(resolved)
+    }
     return { revision: context.snapshot.revision, targets }
   }
 
@@ -212,17 +278,85 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     if (request.change.kind === 'inline-image' && (record.report.kind !== 'text' || record.report.bindingStatus !== 'bound'
       || record.report.authoring?.record.kind !== 'text')) return { status: 'rejected', reason: 'not-editable' }
     const resolvedRecord = record.resolved
+    const range = request.change.kind === 'style' ? request.change.range : undefined
+    if (range && (record.report.kind !== 'text' || !resolvedRecord.locator.valueSpan && !resolvedRecord.locator.liveRange))
+      return { status: 'rejected', reason: 'not-editable' }
     return this.withEditAccess<HtmlPreviewEditOutcome>(context, async () => {
       const snapshot = await this.dependencies.readDocument(request.documentId)
       if (!matchingSnapshot(snapshot, request, context)) return { status: 'rejected', reason: 'stale-revision' }
       if (snapshot.model.kind !== 'text') return { status: 'rejected', reason: 'not-editable' }
       const source = snapshot.model.source
+      const { report } = record
+      const { change } = request
+      const { locator: address } = resolvedRecord
+      const wrap = change.kind === 'text' && !address.hasTextSiblings && preserveTextBreaks(report.live, report.rawText, change.value)
+      let lineBreaks: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']['lineBreaks']
+      const nested = address.authoring?.record.scope?.['html:frame']
+      const child = nested && (address.liveText || address.liveImage !== undefined)
+        ? this.sources.get(request.leaseId + '\0' + request.loadId)?.frames?.get(nested) : undefined
       let imageUrl: string | undefined
-      if (request.change.kind === 'image') {
+      if (change.kind === 'image') {
+        if (address.liveImage === false) return { status: 'rejected', reason: 'not-editable' }
         try {
           imageUrl = await prepareHtmlImage({ file: snapshot.binding.kind === 'file' ? context : undefined,
-            operationId: request.operationId, ...request.change })
+            operationId: request.operationId, ...change })
         } catch { return { status: 'rejected', reason: 'not-editable' } }
+      }
+      if ((!range || address.liveRange) && address.authoring && report.live &&
+        (report.scriptCreated || change.kind === 'text' && address.liveText === 'source')
+        && (!nested || child) && !context.lease.development?.running
+        && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText
+          || change.kind === 'image' && address.liveImage)) {
+        let updated: string | undefined
+        let recompute = false
+        let format: GeneratedFormat | undefined
+        const html = child?.html ?? source
+        // Older files may still have a reader without a per-record handoff.
+        const restore = change.kind === 'text' && address.liveText === 'display' &&
+          readHtmlTextOverrides(html).some(row => row.selector === report.live?.selector &&
+            row.index === report.live?.index && row.before === change.value &&
+            JSON.stringify(row.guard) === JSON.stringify(report.live?.guard))
+        if (change.kind === 'text') {
+          if (address.liveText === 'none' || report.live.text !== report.rawText) return { status: 'rejected', reason: 'not-editable' }
+          const field = child ? child.text(report.live, address.authoring) : liveField(html, report.live)
+          recompute = !!field && 'linkedNumber' in field && field.linkedNumber === true
+          try { updated = field?.replace(change.value) }
+          catch (error) {
+            if (recompute && error instanceof Error)
+              return { status: 'rejected', reason: 'not-editable', detail: error.message }
+            throw error
+          }
+        } else if (change.kind === 'image') updated = liveImage(html, { ...report.live, src: report.rawText })?.replace(imageUrl!)
+        else if (change.kind === 'geometry') updated = moveLiveBox(html, report, change)
+        else if (range) {
+          const split = generatedFormatField(html, report.live)?.range(range.from, range.to, change.patch)
+          updated = split?.source
+          if (split) format = { ...split.format, ...(child && { frame: nested }) }
+        } else updated = writeLiveStyle(html, report.live, change.patch)
+        if (updated === undefined) return { status: 'rejected', reason: 'not-editable' }
+        if (updated === html) return { status: 'unchanged', revision: snapshot.revision }
+        let liveStyle
+        if (wrap) updated = writeLiveStyle(updated, report.live, {}, wrap)
+        if (wrap || child && (change.kind === 'geometry' || change.kind === 'style' && !range)) {
+          const before = getLiveCss(html), after = getLiveCss(updated)
+          if (child && nested && before !== after) liveStyle = { frame: nested, expected: before, css: after }
+          else if (before !== after) lineBreaks = { forward: { live: true, expected: before, css: after },
+            reverse: { live: true, expected: after, css: before } }
+        }
+        if (child) updated = child.replace(updated)
+        const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+          operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
+          mutation: { type: 'command', command: sourceCommand(source, updated) } })
+        if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
+          : { status: 'rejected', reason: 'conflict' }
+        return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
+          patch: { handle: request.target, kind: report.kind, value: change.kind === 'text' ? change.value : imageUrl ?? report.rawText,
+            ...(format && { format }),
+            ...(recompute && { recompute }),
+            ...(liveStyle && { liveStyle }),
+            ...(lineBreaks && { lineBreaks }),
+            ...((change.kind === 'text' || change.kind === 'image') && { live: { selector: report.live.selector,
+              index: report.live.index, guard: report.live.guard, ...(child && { frame: nested }), ...(restore && { restore }) } }) } }
       }
       let sourceScan: ReturnType<typeof scanHtmlSource> | undefined
       const sourceTokens = () => (sourceScan ??= scanHtmlSource(source)).tokens
@@ -240,7 +374,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         && Boolean(record.report.geometry) && record.report.bindingStatus === 'bound'
       const useRecord = request.change.kind === 'geometry' || request.change.kind === 'inline-image' || ownsValue || independentTextStyle
       let authoring = resolvedRecord.locator.authoring ?? (useRecord ? described : undefined)
-      if (authoring) {
+      if (authoring && !range) {
         // One bound run owns a block's transform and wrapping image, even
         // when a sibling run was hit. Keep the actual hit for text and the ACK.
         const block = request.change.kind === 'inline-image' || (request.change.kind === 'geometry' && request.change.geometry.textBlock)
@@ -293,6 +427,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
             current = { ...current, binding: { ...current.binding, jsxLiteral: true } }
         }
         const overrides = { ...current.overrides }
+        let dragBasis: DragBasis | undefined
         let patchValue = record.report.rawText
         if (request.change.kind === 'text') { overrides.text = request.change.value; patchValue = request.change.value }
         else if (request.change.kind === 'inline-image') {
@@ -301,19 +436,13 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         } else if (request.change.kind === 'image') {
           overrides.src = patchValue = imageUrl!
         } else if (request.change.kind === 'geometry') {
-          // The gesture expresses percentages in its measured parent or
-          // flex gap. CSS translate percentages would use the child's box.
+          // Only the source writer can distinguish a positioned inset from
+          // a flex gap. Keep the frozen gesture basis until it sees the box.
           const geometry = { ...overrides.geometry, ...request.change.geometry }
-          const basis = geometry.control ? record.report.geometry?.control : record.report.geometry?.textBlock
-          if (geometry.fractionX !== undefined) {
-            if (!basis?.width) return { status: 'rejected', reason: 'not-editable' }
-            geometry.translateX = (geometry.translateX ?? 0) + geometry.fractionX * basis.width
-            delete geometry.fractionX
-          }
-          if (geometry.fractionY !== undefined) {
-            if (!basis?.height) return { status: 'rejected', reason: 'not-editable' }
-            geometry.translateY = (geometry.translateY ?? 0) + geometry.fractionY * basis.height
-            delete geometry.fractionY
+          const observed = record.report.geometry
+          if (observed) dragBasis = {
+            ...(geometry.control ? observed.control : geometry.textBlock ? observed.textBlock : observed.basis),
+            computedTranslate: observed.computedTranslate, linear: observed.linear,
           }
           overrides.geometry = geometry
         }
@@ -330,23 +459,18 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         try {
           const chain = current.scope?.['html:sources']
           const framePath = current.scope?.['html:frame']
-          if ((chain && chain !== '[]' || framePath?.includes('@')) && snapshot.binding.kind === 'untitled') {
-            const available = neededHtmlFrameSources(current.scope, context.frameSources ?? {})
-            let reference: string | undefined
-            try {
-              const refs = JSON.parse(chain ?? '[]')
-              if (Array.isArray(refs) && typeof refs.at(-1) === 'string') reference = refs.at(-1)
-              else if (framePath) reference = Object.keys(available).find(key => framePath.endsWith('@' + key))
-            } catch { return { status: 'rejected', reason: 'not-editable' } }
-            const frame = reference && available[reference]
-            if (!frame || previous) return { status: 'rejected', reason: 'not-editable' }
-            const replace = draftFrameSource(snapshot.model.resources, frame.base, frame.html)
-            if (!replace) return { status: 'rejected', reason: 'source-changed' }
-            const child = patchHtmlChildSource(frame, authoring.authorKey, { ...current, overrides })
-            if (child !== frame.html) resources = replace(child)
+          if (chain && chain !== '[]' || framePath?.includes('@')) {
+            if (previous) return { status: 'rejected', reason: 'not-editable' }
+            const edited = await editHtmlFrameSource(authorSource, authoring.authorKey, { ...current, overrides },
+              context, snapshot.binding.kind === 'untitled' ? snapshot.model.resources : undefined, dragBasis)
+            if (!edited) return { status: 'rejected', reason: 'source-changed' }
+            updated = edited.source
+            resources = edited.resources
+            if (edited.change) changes.push(edited.change)
           } else {
             records[authoring.authorKey] = { ...current, overrides }
             updated = patchHtmlAuthoringRecords(authorSource, records, {
+              drag: dragBasis && { key: authoring.authorKey, basis: dragBasis },
               ...(authorSource === source ? { tokens: sourceTokens } : {}),
               sources: await prepareHtmlFramePassiveResources(
                 neededHtmlFrameSources(authoring.record.scope, { ...sourceAnalysis.frameSources, ...context.frameSources }),
@@ -361,7 +485,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
           textChanges: { source: changes, flow: [] },
-          mutation: { type: 'command', command: { type: 'markdown.replace', source: updated, ...(resources && { resources }) } } })
+          mutation: { type: 'command', command: sourceCommand(source, updated, resources) } })
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
           : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
@@ -374,12 +498,15 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       if (located.status !== 'editable') return { status: 'rejected', reason: 'source-changed' }
       const locator = located.locator
       if (request.change.kind === 'style') {
-        const edit = prepareHtmlSourceEdit(source, { type: 'style', target: { kind: 'element', from: locator.elementSpan.start, to: locator.elementSpan.end }, patch: request.change.patch })
+        const { patch } = request.change
+        const run = range || (locator.hasTextSiblings && isTextRunStyle(patch))
+        const edit = run ? prepareHtmlRunStyle(source, locator.valueSpan, patch, authorSpotIsSvgText({ binding: described?.record.binding }), range)
+          : prepareHtmlSourceEdit(source, { type: 'style', target: { kind: 'element', from: locator.elementSpan.start, to: locator.elementSpan.end }, patch })
         if (!edit.ok) return { status: 'rejected', reason: edit.reason }
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
           textChanges: { source: edit.changes, flow: [] },
-          mutation: { type: 'command', command: { type: 'markdown.replace', source: edit.source } } })
+          mutation: { type: 'command', command: sourceCommand(source, edit.source) } })
         if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision } : { status: 'rejected', reason: 'conflict' }
         return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true, patch: { handle: request.target, kind: record.report.kind, value: record.report.rawText } }
       }
@@ -423,6 +550,21 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const changes: Array<{ from: number; to: number; inserted: number }> = []
       let updated = applySplices(source, edits, changes)
       if (updated === null) return { status: 'rejected', reason: 'not-editable' }
+      if (wrap && !locator.hasTextSiblings) {
+        const { start, end } = locator.elementSpan
+        const tag = sourceTokens().find(t => t.kind === 'start-tag' && t.span.start === start)
+        const before = tag?.attributes?.find(a => a.name === 'style')?.decodedValue
+        const after = inlineTextBreakStyle(before, wrap)
+        const edit = after !== undefined && after !== before && applyHtmlSourceEdit(updated, { type: 'attributes',
+          target: { kind: 'element', from: start, to: end + updated.length - source.length }, patch: { style: after } })
+        if (edit && edit.ok && edit.changed) {
+          const domPath = report.domPath
+          lineBreaks = { forward: { domPath, attributes: before === undefined ? {} : { style: before }, style: after ?? null },
+            reverse: { domPath, attributes: after == null ? {} : { style: after }, style: before ?? null } }
+          updated = edit.source
+          changes.push(...edit.changes)
+        }
+      }
       // An exact source edit retains this object's unrelated geometry/style owner.
       if (described && existing) {
         sourceRecords[described.authorKey] = { ...existing, binding: { ...existing.binding, baseline: patchValue } }
@@ -432,13 +574,14 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
         operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
         textChanges: { source: changes, flow: [] },
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: updated } } })
+        mutation: { type: 'command', command: sourceCommand(source, updated) } })
       if (result.status !== 'applied') {
         return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
           : { status: 'rejected', reason: 'conflict' }
       }
       return { status: 'applied', revision: result.revision, savedRevision: null,
         dirty: true, patch: { handle: request.target, kind: request.change.kind, value: patchValue,
+          ...(lineBreaks && { lineBreaks }),
           ...(described && existing ? { authoringRecords: sourceRecords } : {}),
           ...(request.change.kind === 'image' && edits.length > 1 ? { rewroteResponsive: true } : {}) } }
     })

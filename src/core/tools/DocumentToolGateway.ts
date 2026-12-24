@@ -15,7 +15,7 @@ import { textReplaceInputSchema } from './TextReplaceInput'
 import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
 import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
-import { applyTextPatches, matchTextPatches, type LocatedEdit } from './textPatchMatch'
+import { applyTextPatches, matchTextPatches, nativeFrameEdit, type LocatedEdit } from './textPatchMatch'
 import type { ToolTargetResolver } from './ToolRegistration'
 import type { HostImageInput, HostImageRunOptions, PrepareImageResourcePort } from './imageResource'
 import type { PrepareMediaResourcePort } from './mediaResource'
@@ -41,7 +41,7 @@ import { equalComponentValue } from '../../shared/componentValue'
 import { skillReadInputSchema } from './SkillTools'
 import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
-import { htmlAuthorRead, htmlAuthorReadHint } from './htmlAuthorRead'
+import { htmlAuthorReadForEditing, htmlAuthorReadHint } from './htmlAuthorRead'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { replacePageSource } from '../../shared/html/pageSources'
 import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
@@ -124,7 +124,7 @@ const DEFAULT_READ_CHARS = 12_000
 // Explicit object reads and source ranges still address the full source.
 function documentAuthorSource(snapshot: DocumentSnapshot, target: ToolTarget) {
   if (target.kind === 'document' && snapshot.model.kind === 'text' && isHtmlDocument(snapshot))
-    return htmlAuthorRead(snapshot.model.source, true)
+    return htmlAuthorReadForEditing(snapshot.model.source, true)
 }
 interface ImageApplicationCapture { runId: string; sourceOperationId: string; operationId: string; requestDigest: string; snapshot: DocumentSnapshot;
   target: Extract<ToolTarget, { kind: 'course-surface' | 'course-instance' }>; mode: 'insert' | 'replace'; handle: Handle; result?: ToolResult }
@@ -2447,7 +2447,8 @@ export class DocumentToolGateway implements ToolGateway {
         basis = prior.model.source
       }
       const edits = patch ? matchTextPatches(source, input, isHtmlDocument(snapshot), basis)
-        : [{ from: 0, to: source.length, text: input.content }]
+        : [isHtmlDocument(snapshot) && nativeFrameEdit(source, basis, { mode: 'replace', content: input.content })
+          || { from: 0, to: source.length, text: input.content }]
       if (isHtmlDocument(snapshot)) await this.inlinePageEdits(runId, source, edits)
       const handles = edits.map(({ from, to }) => {
         const range = { kind: 'markdown-range' as const, from, to }

@@ -114,6 +114,8 @@
 .glx-load-failure { position: absolute; left: 6px; top: 6px; background: var(--panel-bg); color: var(--text-primary); padding: 6px; }
 .glx-behavior-host { position: absolute; z-index: 2; top: 12px; right: 12px; max-height: calc(100% - 72px); overflow: auto; }
 .glx-behavior-host:empty { display: none; }
+.glx-behavior-host[data-dock="bottom"] { top: auto; bottom: 12px; }
+.glx-behavior-host[data-dock="left"] { left: 12px; right: auto; }
 .glx-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .glx-actions > * { flex-shrink: 0; }
 .glx-actions > .glx-spacer { flex: 1 1 auto; }
@@ -220,6 +222,7 @@
   font-size: 12px;
 }
 .glx-breadcrumb strong { font-weight: 550; color: var(--text-primary); }
+.glx-selection-context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 48px; max-width: 35%; }
 .glx-breadcrumb button, .glx-breadcrumb strong {
   overflow: hidden;
   text-overflow: ellipsis;

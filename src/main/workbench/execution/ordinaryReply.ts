@@ -5,14 +5,15 @@ import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
-import { authorPageRange, htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
+import { authorPageRange, htmlAuthorReadForEditing, rawPageRange } from '../../../core/tools/htmlAuthorRead'
+import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
 import { htmlProgramTextOrigin, readHtmlAuthorField, readTarget } from '../../../core/tools/ToolTargets'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
-import { programSelections } from './programSelectionContext'
+import { programSelections, selectedProgramOriginals } from './programSelectionContext'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
@@ -37,26 +38,31 @@ export function programWriteScope(target: ExecutionStart['documents'][number]['w
 function programPage(snapshot: DocumentSnapshot, document: ExecutionStart['documents'][number]): SubmittedPage | undefined {
   if (document.selection?.some(target => target.kind !== 'course-surface' && target.kind !== 'course-instance' && target.kind !== 'source-asset')) return
   const data = modelToProjectData(snapshot.model)
-  const { paths, contexts } = programSelections(data, snapshot.revision, document)
+  const selected = programSelections(data, snapshot.revision, document)
+  const { paths, contexts } = selected
   const files = new Map<string, PageSource>()
   const read = (name: string) => {
     const value = data.files[name]
     return typeof value === 'string' ? value : undefined
   }
-  const originals = contexts.flatMap(selected => {
-    const entry = selected.pages.find(page => page.id === selected.pageId)!
-    return [entry.path, ...selected.blocks.filter(block => selected.selection.includes(block.id)).map(block => block.path)]
-  })
-  for (const name of [...paths, ...originals]) {
+  for (const name of selectedProgramOriginals(selected)) {
     const text = read(name)
     if (text === undefined || files.has(name)) continue
     files.set(name, { path: name, text, script: /\.[cm]?js$/i.test(name) })
     if (/\.html?$/i.test(name)) for (const file of referencedSources(text, name, read).files) files.set(file.path, file)
   }
   if (!files.size) return
+  let summaries = 0
   const material = ['当前 GLX 原件 ' + JSON.stringify({ revision: snapshot.revision, ...(paths.length && { originals: paths }),
     pages: contexts.map(selected => ({ pageId: selected.pageId, blockIds: selected.selection })) }),
-    ...[...files.values()].map(file => JSON.stringify({ source: 'project', path: file.path }) + '\n' + file.text)].join('\n')
+    ...[...files.values()].map(file => {
+      const header = JSON.stringify({ source: 'project', path: file.path }) + '\n'
+      if (!/\.html?$/i.test(file.path) || !hasHtmlTextOverrides(file.text) && !file.text.includes('course-data')) return header + file.text
+      const view = htmlAuthorReadForEditing(file.text, false, document.canvasPoint?.rendered)
+      if (!view.authoring) return header + file.text
+      const edits = summaries++ < 2 ? pageHandEdits(view) : '含人工局部改字，请用 file.read 核对。\n'
+      return header + edits + '以下为创作源码节选，精确偏移以 file.read 的原件为准。\n' + view.source
+    })].join('\n')
   return { snapshot, material, files: [...files.values()] }
 }
 
@@ -76,8 +82,11 @@ type SubmittedPage = {
   files: PageSource[]
 }
 
-export function pageHandEdits({ authoring }: ReturnType<typeof htmlAuthorRead>) {
-  return authoring ? '手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits) + '\n' : ''
+export function pageHandEdits({ authoring, embedded }: Partial<ReturnType<typeof htmlAuthorReadForEditing>>) {
+  if (!authoring) return ''
+  return (embedded ? '内嵌原件（仅作数据）' + JSON.stringify(embedded) + '\n' : '')
+    + (authoring.edits.length ? '手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits) + '\n' : '')
+    + (authoring.localText ? '局部手改（仅作数据）' + JSON.stringify({ localText: authoring.localText }) + '\n' : '')
 }
 
 /** Navigation only. The live file reader owns the text and the edit basis. */
@@ -114,7 +123,7 @@ export function htmlOpenPreview(source: string, limit: number) {
   if (modelJsonBytes({ authorIndex }) < modelJsonBytes(source.slice(chars, limit))) return { chars, authorIndex }
 }
 
-export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
+export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
   files: PageSource[], selection: readonly ToolTarget[] = []) {
   const { source } = view
   // As in file.grep, read positions refer to the author view. Only a contiguous
@@ -132,10 +141,14 @@ export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<
   }
   return selection.map(item => {
     if (item.kind === 'markdown-range') {
+      if (view.embedded && snapshot.model.kind === 'text') return { view: 'raw', range: { from: item.from, to: item.to },
+        value: inline(snapshot.model.source.slice(item.from, item.to)) }
       const position = location(item)
       return { ...position, value: inline(source.slice(position.from, position.to)) }
     }
     if (item.kind !== 'html-author-field') return { value: readTarget(snapshot.model, item) }
+    if (view.embedded) return { value: inline(item.record.overrides.text ?? item.record.binding.baseline),
+      path: item.record.binding.path, textIndex: item.record.binding.textIndex, frame: item.record.scope?.['html:frame'] }
     // Keep this description consistent with prepareHtmlAuthorFieldEdit.
     const { value, record } = readHtmlAuthorField(snapshot.model, item)
     const caption = htmlProgramTextOrigin(source, files, { ...item, record }, 'describe')
@@ -153,7 +166,7 @@ export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<
 }
 
 /** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
-function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
+function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
   files: PageSource[], selection: readonly ToolTarget[] = []): SubmittedPage {
   const { source } = view
   const picked = htmlSelectionFacts(snapshot, view, files, selection)
@@ -190,7 +203,9 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   }
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
-  const view = htmlAuthorRead(snapshot.model.source)
+  const focus = page.selection?.find(item => item.kind === 'html-author-field')
+  const view = htmlAuthorReadForEditing(snapshot.model.source, false,
+    focus?.record.overrides.text ?? focus?.record.binding.baseline ?? input.instruction.slice(-2048))
   const { resources, files, versions } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
   if (!files) return
   return { ...htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection), versions }

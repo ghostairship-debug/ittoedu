@@ -68,7 +68,7 @@ it('plain completion waits for IME and applies the final composed text once', as
   expect(commit).toHaveBeenCalledWith('输入完成')
 })
 
-it('an editable HTML text leaf without formatting geometry offers one plain-text toolbar and respects composition when finishing', () => {
+it('a source-backed HTML leaf without geometry offers one format toolbar and respects composition when finishing', () => {
   const text = 'literal field', source = `<p>${text}</p>`
   const committed: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
     model: { kind: 'text', source, resources: { assets: {}, components: {} } },
@@ -88,12 +88,12 @@ it('an editable HTML text leaf without formatting geometry offers one plain-text
   const ui = render(tools(true))
   const toolbar = screen.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
   expect(screen.getAllByRole('toolbar')).toHaveLength(1)
-  expect(within(toolbar).getByText('纯文本')).toBeInTheDocument()
-  expect(within(toolbar).queryByRole('button', { name: '加粗' })).toBeNull()
+  expect(within(toolbar).getByRole('button', { name: '加粗' })).toBeDisabled()
   const finish = within(toolbar).getByRole('button', { name: '完成编辑' })
   expect(finish).toBeDisabled()
   ui.rerender(tools(false))
   expect(finish).toBeEnabled()
+  expect(within(toolbar).getByRole('button', { name: '加粗' })).toBeEnabled()
   fireEvent.click(finish)
   expect(complete).toHaveBeenCalledOnce()
   expect(style).not.toHaveBeenCalled()

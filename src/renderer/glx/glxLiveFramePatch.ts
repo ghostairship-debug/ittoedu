@@ -1,11 +1,16 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { readerMathFields } from '../../shared/document/readerMath'
+import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { renderDocumentMath } from '../../shared/document/render'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { usesToc } from '../../core/v2/chapterOperations'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { pathKey } from '../../core/v2/projectPaths'
-import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { readHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { observedTextPatch } from '../../shared/html/observedText'
+import { entryStyleChanges } from '../../shared/html/developmentEntryStyles'
+import { hasHtmlTextOverrides, hasLiveStyles, readHtmlTextOverrides, writeHtmlTextOverrides } from '../../shared/html/liveEdit'
+import type { LiveTarget } from '../../shared/html/liveTarget'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { FramePatch, FrameProse, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
@@ -29,9 +34,18 @@ function canEmbedPage(source: string | Uint8Array) {
 export function sameFrameInputs(a: ProjectData, b: ProjectData, path: string, pageId: string) {
   const targets = (items: { id: string; pageId: string; sourceIds?: string[] }[]) =>
     items.map(({ id, pageId, sourceIds }) => [id, pageId, sourceIds])
+  function navigation(deck: ProjectData['deck']) {
+    const owner = deck.pages.find(page => page.id === pageId)
+    const group = owner?.view?.group
+    if (!group) return [deck.pages.map(page => [page.id, page.path]), owner?.nextPageId]
+    // The frame only looks up membership and fixed targets. Relative
+    // turns are resolved against the live deck in the workspace.
+    return [...deck.pages].sort((x,y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0)
+      .map(p => p.view?.group === group ? [p.id, p.path, p.nextPageId, p.view] : [p.id, p.path])
+  }
   const inputs = ({ deck, canvas, bindings, manifest }: ProjectData) => JSON.stringify([
-    deck.pages.map(p => [p.id, p.path]), deck.pages.find(p => p.id === pageId)?.nextPageId, usesToc(deck),
-    targets(canvas.cameras), targets(canvas.states), bindings.publicCells, bindings.trials, manifest.media,
+    navigation(deck), usesToc(deck),
+    targets(canvas.cameras), canvas.cameras.some(c => c.follow), targets(canvas.states), bindings.publicCells, bindings.trials, manifest.media,
   ])
   if (inputs(a) !== inputs(b) || Object.keys(a.files).length !== Object.keys(b.files).length) return false
   let embeds: boolean | undefined
@@ -42,8 +56,9 @@ export function sameFrameInputs(a: ProjectData, b: ProjectData, path: string, pa
     // depends on its destination ID/path, not the destination HTML body.
     if (/\.html?$/i.test(key) && typeof old === 'string' && typeof next === 'string' &&
         a.deck.pages.some(p => p.path === key)) return !(embeds ??= canEmbedPage(a.files[path]) || canEmbedPage(b.files[path]))
-    return old instanceof Uint8Array && next instanceof Uint8Array && old.length === next.length &&
-      old.every((value, i) => value === next[i])
+    if (!(old instanceof Uint8Array && next instanceof Uint8Array && old.length === next.length)) return false
+    for (let i = 0; i < old.length; ++i) if (old[i] !== next[i]) return false
+    return true
   })
 }
 
@@ -74,11 +89,11 @@ function imageValue(value: string | undefined, name: string, project: ProjectDat
   return valid ? result : undefined
 }
 
-function textParts(nodes: Tree.ChildNode[]) {
+function textParts(nodes: Tree.ChildNode[], span: 'span' | 'tspan') {
   const parts: FrameText[] = []
   for (const node of nodes) {
     if ('value' in node) parts.push({ text: node.value })
-    else if ('tagName' in node && node.tagName === 'span' && node.attrs.length === 1 &&
+    else if ('tagName' in node && node.tagName === span && node.attrs.length === 1 &&
         node.attrs[0].name === 'style' && node.childNodes.length === 1 && 'value' in node.childNodes[0] &&
         !/url\s*\(/i.test(node.attrs[0].value)) {
       parts.push({ text: node.childNodes[0].value, style: node.attrs[0].value })
@@ -128,10 +143,113 @@ function prose(nodes: Tree.ChildNode[], inline: boolean): FrameProse[] | undefin
   return parts
 }
 
+// Use the exact local edit already resolved and checked by prepareInlineEdit.
+// Never infer a visual update from a difference in arbitrary program code.
+type Caption = Extract<FramePatch, { kind: 'caption' }>
+type LocalSheet = Extract<FramePatch, { kind: 'local-sheet' }>
+// Keep the current source and small changed ranges, not a copy of every
+// multi-megabyte program. A history edge is used only if it reproduces the
+// requested source exactly, in either direction.
+type LiveChange = { offset: number; removed: string; added: string; patches: FramePatch[]; reverse: FramePatch[] }
+type LiveHistory = { source: string; cursor: number; changes: LiveChange[] }
+const liveHistory = new WeakMap<HTMLIFrameElement, LiveHistory>()
+
+export function rememberLivePatches(frame: HTMLIFrameElement, from: string, to: string, patches: FramePatch[], reverse: FramePatch[]) {
+  const existing = liveHistory.get(frame)
+  const history: LiveHistory = existing?.source === from ? existing : { source: from, cursor: 0, changes: [] }
+  const change = documentSourceReplacement(from, to)
+  if (!change) return
+  history.changes.length = history.cursor
+  history.changes.push({ offset: change.from, removed: from.slice(change.from, change.to), added: change.text, patches, reverse })
+  liveHistory.set(frame, history)
+}
+function knownPatches(frame: HTMLIFrameElement, before: string, after: string) {
+  const history = liveHistory.get(frame)
+  if (!history || history.source !== before && history.source !== after) return
+  // A frame may ask for the same transition twice before its receipt.
+  const repeat = history.source === after
+  for (const undo of [false, true]) {
+    const step = history.changes[history.cursor - Number(repeat ? !undo : undo)]
+    if (!step) continue
+    const { offset, removed, added } = step
+    const from = undo ? added : removed, to = undo ? removed : added
+    // Compare both untouched spans without constructing and flattening a
+    // second copy of an entire standalone page (often mostly embedded media).
+    if (before.length - from.length !== after.length - to.length ||
+        !before.startsWith(from, offset) || !after.startsWith(to, offset) ||
+        before.slice(0, offset) !== after.slice(0, offset) ||
+        before.slice(offset + from.length) !== after.slice(offset + to.length)) continue
+    history.source = after
+    if (!repeat) history.cursor += undo ? -1 : 1
+    return undo ? step.reverse : step.patches
+  }
+}
+
+function localSheet(before: string, after: string): LocalSheet | undefined {
+  const sheet = entryStyleChanges(before, after)?.[0]
+  if (sheet?.live && !/url\s*\(|@import/i.test(sheet.css))
+    return { kind: 'local-sheet', before: sheet.expected, after: sheet.css }
+}
+
+// Restoring a display edit from the source panel has no current canvas hit.
+// Match the editor-owned records in both directions so unrelated script
+// changes never get mistaken for a caption, including on undo and redo.
+function overridePatches(before: string, after: string): Caption[] | undefined {
+  if (!hasHtmlTextOverrides(before) && !hasHtmlTextOverrides(after)) return
+  try {
+    const old = readHtmlTextOverrides(before), next = readHtmlTextOverrides(after)
+    const visible = (records: typeof old) => records.filter(row => !row.detached)
+    const previousRows = visible(old), nextRows = visible(next)
+    const from = new Map(previousRows.map(row => [row.id, row])), to = new Map(nextRows.map(row => [row.id, row]))
+    if (from.size !== previousRows.length || to.size !== nextRows.length) return
+    const patches: Caption[] = []
+    for (const id of new Set([...from.keys(), ...to.keys()])) {
+      const left = from.get(id), right = to.get(id)
+      if (left && right && left.before !== right.before) return
+      const row = (left ?? right)!
+      const previous = left?.after ?? row.before, current = right?.after ?? row.before
+      if (previous !== current) patches.push({ kind: 'caption', selector: row.selector, index: row.index,
+        guard: row.guard, before: previous, after: current })
+    }
+    if (!patches.length && JSON.stringify(old) === JSON.stringify(next)) return
+    if (writeHtmlTextOverrides(before, next) === after && writeHtmlTextOverrides(after, old) === before)
+      return patches
+  } catch { /* A hand-edited reader requires a normal source refresh. */ }
+}
+
+export function rememberLiveCaption(frame: HTMLIFrameElement, from: string, to: string, target: LiveTarget, after: string, textOnly: string) {
+  if (target.index === undefined || !target.text || target.text === after) return
+  const patches: (Caption | LocalSheet)[] = [{ kind: 'caption', selector: target.selector, index: target.index, guard: target.guard, before: target.text, after }]
+  if (to !== textOnly) {
+    const sheet = localSheet(textOnly, to)
+    if (!sheet) return
+    patches.push(sheet)
+  }
+  rememberLivePatches(frame, from, to, patches, patches.map(patch => ({ ...patch, before: patch.after, after: patch.before })))
+}
+
 /** Authored leaves, inline formatting and ordinary paragraph layout.
  * No program source or event handlers are sent into the sandbox. */
-export function framePatches(before: string, after: string, project: ProjectData, owner: string): FramePatch[] | undefined {
+export function framePatches(before: string, after: string, project: ProjectData, owner: string, frame?: HTMLIFrameElement): FramePatch[] | undefined {
   if (before === after) return []
+  const known = frame && knownPatches(frame, before, after)
+  if (known) return known
+  const captions = overridePatches(before, after)
+  if (captions) {
+    if (!frame) return captions
+    rememberLivePatches(frame, before, after, captions, captions.map(patch => ({ ...patch, before: patch.after, after: patch.before })))
+    return knownPatches(frame, before, after)
+  }
+  if (hasLiveStyles(before) || hasLiveStyles(after)) {
+    const sheet = localSheet(before, after)
+    if (sheet) {
+      if (frame && liveHistory.has(frame)) {
+        rememberLivePatches(frame, before, after, [sheet], [{ ...sheet, before: sheet.after, after: sheet.before }])
+        return knownPatches(frame, before, after)
+      }
+      return [sheet]
+    }
+  }
   const changes: FramePatch[] = []
   const attrs = (node: Tree.Element) => new Map(node.attrs.map(a => [a.name, a.value]))
   const children = (node: Tree.ParentNode) => node.childNodes.filter(n => n.nodeName !== '#comment')
@@ -152,7 +270,8 @@ export function framePatches(before: string, after: string, project: ProjectData
       while (child < Math.min(end, right) && raw(old[end - 1], before) === raw(next[right - 1], after)) { end--; right-- }
       const removed = old.slice(child, end), added = next.slice(child, right)
       if (structural) {
-        const from = textParts(removed), to = textParts(added)
+        const span = 'namespaceURI' in a && a.namespaceURI === 'http://www.w3.org/2000/svg' ? 'tspan' : 'span'
+        const from = textParts(removed, span), to = textParts(added, span)
         if (from && to && [from, to].some(parts => parts.length === 1 && parts[0].style === undefined) &&
             [...from, ...to].filter(n => n.style !== undefined).length === 1) {
           changes.push({ kind: 'format', path, child, from, to })
@@ -211,5 +330,9 @@ export function framePatches(before: string, after: string, project: ProjectData
     }
     return true
   }
-  return walk(parseHtmlSourceDocument(before), parseHtmlSourceDocument(after), []) ? changes : undefined
+  if (walk(readHtmlSourceDocument(before), readHtmlSourceDocument(after), [])) return changes
+  // Only a single proven literal change can be synchronized into a running
+  // record. The frame receives ordinals and text, never the program itself.
+  const patch = observedTextPatch(before, after)
+  if (patch) return [{ kind: 'record', ...patch }]
 }

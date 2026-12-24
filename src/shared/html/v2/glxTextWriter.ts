@@ -1,34 +1,34 @@
 import type { AnyNode } from 'acorn'
 import type { ProjectData } from '../../../core/v2/guolingProject'
-import { referencedSources } from '../pageSources'
+import { linkedEditorScripts } from '../pageSources'
 import { textRecordDeclarations } from '../programDataRows'
+import { splice } from '../programRouteSource'
 import { property, scripts, string, syntax } from '../programRouteSyntax'
 import { documentWrites, inlineTextWrites, textReplacement } from './documentWrites'
 
 type Files = ProjectData['files']
 
-function linkedScripts(path: string, html: string, files: Files) {
-  if (!/<script\b/i.test(html)) return []
-  const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
-  return linked.files.filter(file => file.script && /\.[cm]?js$/i.test(file.path))
-}
-
 // Observe the actual receiver, including a destructuring destination or a
 // dynamic key. Keep the assignment itself and its evaluation order intact.
 // A write to another object (or a branch never taken) cannot veto this row.
-function observeMutations(source: string, kind: 'html' | 'module', keys: Set<string>) {
-  const ast = syntax(scripts(source, kind).inputs)
+export function observeMutations(source: string, kind: 'html' | 'module', keys: Set<string>, bridge = '__glxTextWriter') {
+  const ast = syntax(scripts(source, kind, undefined, 'writers').inputs)
   const boundaries = new Set(ast.nodes.filter(n => n.type === 'ExpressionStatement' &&
     ['Program', 'BlockStatement', 'SwitchCase', 'StaticBlock'].includes(ast.parent(n)?.type ?? ''))
     .map(n => ast.script(n).offset + n.start))
   const insertions: { at: number; text: string }[] = []
+  const trackArrays = bridge === '__guolingText' && [...keys].some(key => /^\d+$/.test(key))
   function observe(object: AnyNode | undefined, key?: string | null) {
     if (!object || object.type === 'Super' || object.type === 'SpreadElement' || object.type === 'ObjectExpression' ||
         (key && !keys.has(key)) || ast.script(object).attribute || ast.bindingAt(object, 'globalThis') !== undefined) return
+    // Wrapping a prefix of a?.items.push(...) would terminate the chain
+    // before .push. An explicit ChainExpression already ends that chain.
+    for (let n: AnyNode = object; n.type === 'MemberExpression' || n.type === 'CallExpression';
+      n = n.type === 'MemberExpression' ? n.object : n.callee) if (n.optional) return
     const offset = ast.script(object).offset
     // A nested non-editor reader may load the same script without the bridge.
     const prefix = boundaries.has(offset + object.start) ? ';' : ''
-    insertions.push({ at: offset + object.start, text: prefix + '(globalThis.__glxTextWriter?.touch??(o=>o))((' },
+    insertions.push({ at: offset + object.start, text: prefix + '(globalThis.' + bridge + '?.touch??(o=>o))((' },
       { at: offset + object.end, text: '),' + JSON.stringify(key ?? null) + ')' })
   }
   function target(node: AnyNode | null) {
@@ -44,6 +44,9 @@ function observeMutations(source: string, kind: 'html' | 'module', keys: Set<str
       target(node.left)
     if (node.type === 'UpdateExpression' || (node.type === 'UnaryExpression' && node.operator === 'delete'))
       target(node.argument)
+    if (trackArrays && node.type === 'CallExpression' && node.callee.type === 'MemberExpression' &&
+        ['sort', 'reverse', 'shift', 'unshift', 'splice', 'copyWithin', 'fill', 'pop', 'push']
+          .includes(property(node.callee.property, node.callee.computed) ?? '')) observe(node.callee.object)
     if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression' ||
         node.callee.object.type !== 'Identifier' || !['Object', 'Reflect'].includes(node.callee.object.name)) continue
     const method = property(node.callee.property, node.callee.computed)
@@ -51,16 +54,15 @@ function observeMutations(source: string, kind: 'html' | 'module', keys: Set<str
     if (method === 'defineProperty' || method === 'deleteProperty' || method === 'set')
       observe((method === 'set' && node.arguments[3]) || node.arguments[0], string(node.arguments[1]))
   }
-  for (const { at, text } of insertions.sort((a,b) => b.at - a.at)) source = source.slice(0, at) + text + source.slice(at)
-  return source
+  return splice(source, insertions.map(({ at, text }) => ({ start: at, end: at, text })))!
 }
 
 // The frame reports script, assignment and record ordinals. It cannot supply a path
 // or range to write. Rebuild both against the exact current document revision.
 export function textWriters(path: string, html: string, files: Files) {
-  return linkedScripts(path, html, files).flatMap(({ path, text }) => {
+  return linkedEditorScripts(path, html, files).flatMap(({ path, text }) => {
     if (!/textContent|innerText|innerHTML|outerHTML|outerText|replaceChildren|replaceWith/.test(text)) return []
-    const ast = syntax(scripts(text, 'module').inputs)
+    const ast = syntax(scripts(text, 'module', undefined, 'writers').inputs)
     const assignments = documentWrites(html, ast, true)?.assignments ?? []
     if (!assignments.length) return []
     const writes = assignments.flatMap(({ node, prop, target, possible }) => {
@@ -118,7 +120,7 @@ export function observeTextWriters(entry: string, html: string, files: Files) {
     for (const write of writes) keys.add(write.key)
   }
   if (!adopted) return
-  for (const file of linkedScripts(entry, html, files))
+  for (const file of linkedEditorScripts(entry, html, files))
     adopted[file.path] = observeMutations(adopted[file.path] as string, 'module', keys)
   return { files: adopted, inline: (marked: string) => observeMutations(marked, 'html', keys) }
 }

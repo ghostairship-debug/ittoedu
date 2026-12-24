@@ -202,6 +202,13 @@
   box-shadow: var(--shadow-md);
 }
 .lesson-workspace-switcher .lesson-workspace-switcher-recent { gap: 2px; }
+.workspace-switcher-choices { display: flex; gap: 4px; }
+.workspace-switcher-choices button {
+  border: 0; border-radius: 6px; padding: 6px; flex: 1; cursor: pointer;
+  color: var(--text-secondary); font: inherit; background: transparent;
+}
+.workspace-switcher-choices button[aria-pressed=true] { color: var(--green-deep); background: var(--accent-soft); }
+.lesson-workspace-switcher-select small.recent-project-path { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .lesson-workspace-switcher .lesson-workspace-switcher-select { border: 1px solid transparent; background: transparent; }
 .lesson-workspace-switcher .lesson-workspace-switcher-select[aria-pressed=true] { color: var(--green-deep); background: var(--accent-soft); }
 .lesson-workspace-switcher .lesson-workspace-switcher-remove { padding: 6px; color: var(--text-secondary); border: 0; }

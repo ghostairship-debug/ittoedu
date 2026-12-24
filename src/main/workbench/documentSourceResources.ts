@@ -10,6 +10,7 @@ import { captureHtmlClosure, readHtmlMediaDirectory } from './htmlImport/readHtm
 import { analyzeHtmlResources } from './htmlImport/htmlResourceAnalysis'
 import { htmlResourceSources } from '../../core/htmlImport/extractHtmlResources'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
+import { htmlSaveAnalysis } from './htmlImport/htmlSaveAnalysis'
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -151,15 +152,20 @@ function retainPackage(resources: DocumentResources, held: DocumentResources, re
 }
 
 /** Saving and offline export resolve the same current source and retained dependencies. */
-export async function captureDocumentHtml(model: Extract<DocumentModel, { kind: 'text' | 'markdown' }>,
+export function captureDocumentHtml(model: Extract<DocumentModel, { kind: 'text' | 'markdown' }>,
   binding: DocumentBinding, options: CaptureDocumentSourceOptions = {}) {
+  return captureHtml(model, binding, options, analyzeHtmlResources)
+}
+
+async function captureHtml(model: Extract<DocumentModel, { kind: 'text' | 'markdown' }>,
+  binding: DocumentBinding, options: CaptureDocumentSourceOptions, extractResources: typeof analyzeHtmlResources) {
   const held = sourceResourceFiles(model.resources)
   if (binding.kind === 'file' && options.currentSource) for (const [relative, bytes] of held) {
     const current = await options.currentSource(path.resolve(path.dirname(binding.path), relative), digest(bytes))
     if (current !== undefined) held.set(relative, current)
   }
   const read = missingResourceReader(binding, options)
-  return captureHtmlClosure({ html: model.source, portableData: true, siblingFiles: held, extractResources: analyzeHtmlResources,
+  return captureHtmlClosure({ html: model.source, portableData: true, siblingFiles: held, extractResources,
     readRelativeDirectory: async relative => {
       options.onDependencyDirectory?.(relative)
       // Untitled documents already provided every member in held. The analyzer
@@ -186,7 +192,7 @@ export async function prepareDocumentSave(model: DocumentModel, binding: Documen
   const diagnostics: Diagnostic[] = []
   let references: string[]
   if (format === 'html') {
-    const closure = await captureDocumentHtml(model, binding, options)
+    const closure = await captureHtml(model, binding, options, htmlSaveAnalysis(binding.kind === 'file' ? binding.path : binding.suggestedName))
     options.onHtmlResourceSources?.(htmlResourceSources(closure.remoteReferences))
     diagnostics.push(...closure.diagnostics)
     references = closure.localReferences

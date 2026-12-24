@@ -22,6 +22,50 @@ it('only accepts changes inside unambiguous style text, never script strings, at
   expect(entryStyleChanges(before + before, after + before)).toBeNull()
 })
 
+it('installs, changes and removes generated geometry in place without resetting a running program', () => {
+  const page = '<head></head><body><input></body>'
+  const moved = page.replace('</head>', '<style id="gl-live-style">input{translate:14px}</style></head>')
+  const again = moved.replace('14px', '19px')
+  document.body.innerHTML = '<input>'
+  const input = document.querySelector('input')!
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const send = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
+  send({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  input.value = '继续'
+  for (const [a, b] of [[page, moved], [moved, again], [again, page]] as const) {
+    send({ type: 'html-preview.styles', loadId: 'load', styles: [], inline: entryStyleChanges(a, b) })
+    expect(document.getElementById('gl-live-style')?.textContent).toBe(b.match(/<style.*?>(.+)<\/style>/)?.[1])
+    expect(document.querySelector('input')?.value).toBe('继续')
+  }
+  expect(entryStyleChanges(page, moved.replace('input>', 'p>'))).toBeNull()
+})
+
+it('keeps only the submitted program run on remount and removes its projection on undo', async () => {
+  document.body.innerHTML = '<section><p class="caption">First</p><p>First</p></section>'
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const send = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
+  send({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  const patch = { type: 'html-preview.patch', loadId: 'load', kind: 'text', handle: 'original',
+    live: { selector: '.caption', index: 0 }, expected: 'First', value: 'Revised' }
+  send(patch)
+  const root = document.querySelector('section')!
+  expect(root.textContent).toBe('RevisedFirst')
+  root.innerHTML = '<p class="caption">Second</p>'
+  await Promise.resolve()
+  expect(root.textContent).toBe('Second')
+  root.innerHTML = '<p class="caption">First</p><p>First</p>'
+  await Promise.resolve()
+  expect(root.textContent).toBe('RevisedFirst')
+  send({ ...patch, expected: 'Revised', value: 'First' })
+  root.innerHTML = '<p class="caption">First</p>'
+  await Promise.resolve()
+  expect(root.textContent).toBe('First')
+})
+
 it('updates the running page and undo in place, refusing changed runtime rules before any partial write', () => {
   document.body.innerHTML = before + '<style data-vite-dev-id="app.css">input{height:30px}</style>'
   const [sheet, external] = document.querySelectorAll('style')

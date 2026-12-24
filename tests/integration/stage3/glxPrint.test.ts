@@ -15,7 +15,8 @@ it('paginates the actual isolated reader in selection order and prints a single 
     canvas: { blocks: [], states: [], cameras: [{ id: 'close', pageId: 'two', name: '近景', initial: true, viewport: { x: 0, y: 0, w: 400, h: 300 } }] },
     bindings: { links: [] }, files: Object.fromEntries(ids.map(id => [id + '.html',
       '<h1></h1><script>let visits=0;addEventListener("glx.pageshow",()=>document.querySelector("h1").textContent=++visits+" Sheet ' +
-      id + '")</script>' + (id === 'four' ? '<div style="height:1300px"></div>' : '')])),
+      id + '");addEventListener("glx.pageshow",()=>reader.next?.())</script>' +
+      (id === 'four' ? '<div style="height:1300px"></div>' : '<iframe loading="lazy" srcdoc="<b>Nested sheet</b>"></iframe>')])),
   })
   const browser = await launchTestChromium()
   try {
@@ -32,7 +33,10 @@ it('paginates the actual isolated reader in selection order and prints a single 
       expect(plan.sheets.some(sheet => sheet.cropped)).toBe(false)
       expect(glxPrintPlan(project, { ...request, fit: 'cover' }).sheets[0].cropped).toBe(true)
       await tab.setContent(html)
+      expect(await tab.locator('iframe').count()).toBe(0)
       expect(await tab.evaluate(glxPrintScript(plan))).toEqual({ scrolled: cameraId ? '' : '1', missingImages: '' })
+      expect(await tab.locator('article section[data-page]:not([hidden])').count()).toBe(0)
+      expect(await tab.frameLocator('[data-page=two] > iframe').frameLocator('iframe').locator('b').textContent()).toBe('Nested sheet')
       const bytes = await tab.pdf({ printBackground: true, preferCSSPageSize: true })
       const pdf = await PDFDocument.load(bytes)
       expect(pdf.getPageCount()).toBe(pageIds.length)

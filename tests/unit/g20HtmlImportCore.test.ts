@@ -22,13 +22,16 @@ const scriptBody = (html: string) => {
 
 describe('extractHtmlResources', () => {
   it.each([
-    'class Lesson{constructor(){this.x=1}}',
-    'const opts=document.querySelectorAll("button");for(let i=0;i<opts.length;i++){opts[i].onclick=()=>{opts[i].textContent="answered"}}',
-  ])('preserves unproven statements while localizing an independent static media sink: %s', body => {
+    ['class Lesson{constructor(){this.x=1}}', false],
+    ['class Lesson{constructor(){this.x=1}};const make=value.constructor', true],
+    ['const opts=document.querySelectorAll("button");for(let i=0;i<opts.length;i++){opts[i].onclick=()=>{opts[i].textContent="answered"}}', true],
+  ] as const)('preserves unrelated code and distinguishes method names from dynamic access: %s', (body, warn) => {
     const code = `${body};document.querySelector('img').src=${JSON.stringify(dataUri(png, 'image/png'))};`
     const result = extractHtmlResources({ html: `<img src="pic.png"><script>${code}</script>`, siblingFiles: files([['pic.png', png]]) })
     expect(validateHtmlImport(result).filter(item => item.level === 'error')).toEqual([])
-    expect(result.diagnostics).toContainEqual(expect.objectContaining({ level: 'warning', code: 'unsupported-dynamic-url-sink' }))
+    const dynamic = result.diagnostics.filter(item => item.code === 'unsupported-dynamic-url-sink')
+    if (warn) expect(dynamic).toContainEqual(expect.objectContaining({ level: 'warning' }))
+    else expect(dynamic).toEqual([])
     expect(result.resources).toHaveLength(1)
     expect(scriptBody(result.html)).toBe(code.replace(JSON.stringify(dataUri(png, 'image/png')), JSON.stringify(`cw-resource:${result.resources[0]!.key}`)))
     expect(result.html).toContain('<img src="cw-resource:')
@@ -96,6 +99,24 @@ describe('extractHtmlResources', () => {
     expect(result.html).toContain(`url("cw-resource:${sha256(png)}")`)
     expect(result.html).toContain(`url('cw-resource:${sha256(png)}')`)
     expect(result.html).not.toContain('base64,')
+  })
+
+  it('keeps canonical padding rules, escaped CSS and trailing text when extracting embedded media', () => {
+    for (const payload of ['YQ==', 'YQ', 'Y Q=\n=', 'YWI=', 'YWI']) {
+      const result = extractHtmlResources({ html: `<img src="data:image/png;base64,${payload}">` })
+      expect([...result.resources[0].bytes]).toEqual(payload.startsWith('YW') ? [97, 98] : [97])
+    }
+    for (const payload of ['YR==', 'YR', 'YWJ=', 'YWJ', 'YQ=', 'YQ=A', 'A', '==', 'YQ===']) {
+      const html = `<img src="data:image/png;base64,${payload}">`
+      const result = extractHtmlResources({ html })
+      expect(result.resources).toEqual([])
+      expect(result.html).toBe(html)
+    }
+    const css = String.raw`/*url(ignore.png)*/a{content:"x\"y";background:URL('data:image/png;base64,YQ==') url(./also\).jpg)}`
+    const result = extractHtmlResources({ html: `<style>${css}</style>` })
+    expect(result.resources).toHaveLength(1)
+    expect(result.html).toContain(String.raw`content:"x\"y";background:url('cw-resource:`)
+    expect(result.localReferences).toEqual(['also).jpg'])
   })
 
   it('extracts a link icon data URI', () => {

@@ -4,7 +4,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { deliveryFiles } from '../../src/core/v2/glxDeliveryFiles'
 import { buildToc } from '../../src/core/v2/guolingProject'
-import { sourceUsages } from '../../src/core/v2/glxSourceUsage'
+import { directPlacementCount, sourceUsages } from '../../src/core/v2/glxSourceUsage'
+import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { GlxWorkbookUsage } from '../../src/renderer/glx/GlxSharedEdit'
 import type { GlxSourceEdit } from '../../src/shared/workbench/glxDesktop'
@@ -33,6 +34,43 @@ async function setup(entry = html, extra: Record<string, string | Uint8Array> = 
   })
   return { ...h, change }
 }
+
+it('counts all mixed cards once and forks their program together from a separate block', async () => {
+  const source = '<main><section class="slide" id="sea"><h2>海</h2></section>' +
+    '<section class="slide" id="sky"><h2>天</h2></section></main>'
+  const h = await setup(source)
+  const data = h.snapshot()
+  const [a, b] = sharedPageImport(data.deck.pages[0], source)!
+  data.deck.pages = [a, data.deck.pages[1], b]
+  data.deck.toc = buildToc(data.deck.pages)
+  await h.session.commit(data, h.session.revision)
+  expect(directPlacementCount(data, here.path)).toBe(2)
+  expect(sourceUsages(data, here.path, b.id).map(use => use.pageId)).toEqual([b.id, 'second'])
+  const changed = source.replace('天', '云')
+  await h.change({ pageId: b.id, path: here.path, scope: 'one' }, changed)
+  const saved = await h.save()
+  const entry = saved.manifest.entry
+  expect(entry).not.toBe(here.path)
+  expect(saved.deck.pages.map(p => p.path)).toEqual([entry, 'second.html', entry])
+  expect(directPlacementCount(saved, entry)).toBe(1)
+  expect(saved.files[entry]).toBe(changed)
+  expect(saved.files[here.path]).toBe(source)
+  expect(saved.canvas.blocks[0].path).toBe(here.path)
+})
+
+it('applies source ranges to the chosen placement only on the exact original revision', async () => {
+  const h = await setup()
+  const from = html.indexOf('天文')
+  const request = { type: 'source', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    path: here.path, edit: here, source: '星空', range: { from, to: from + 2 }, headOnly: true }
+  await expect(operateGlx(h.host, undefined!, { ...request, range: { from, to: html.length + 1 } })).rejects.toThrow()
+  const receipt = await operateGlx(h.host, undefined!, request)
+  expect(receipt).not.toHaveProperty('model')
+  const data = h.snapshot(), copy = data.canvas.blocks[0].path
+  expect(data.files).toMatchObject({ [here.path]: html, [copy]: replacement })
+  await expect(operateGlx(h.host, undefined!, request)).rejects.toThrow('工程已更新')
+  expect((await h.history('undo')).files[copy]).toBeUndefined()
+})
 
 it('detaches a view in place, preserves its workbook and stores the complete edit in one undo step', async () => {
   const h = await setup(html, { '原表.xlsx': await roster() })

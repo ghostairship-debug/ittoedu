@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
-import { listRecentProjects } from '../../src/main/projectPersistence'
+import { listRecentProjects, rememberSavedProject } from '../../src/main/projectPersistence'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { saveIndependentCourseCopy } from '../../src/main/workbench/independentCourseCopy'
 import { glxProjectGateway } from '../helpers/glxProjectGateway'
@@ -12,6 +12,24 @@ const selected = vi.hoisted(() => ({ path: '', profile: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => selected.profile },
   dialog: { showSaveDialog: async () => ({ canceled: false, filePath: selected.path }) } }))
 const window = {} as Electron.BrowserWindow
+
+it('打开和另存同名工程时按实际文件路径记录，移除记录不影响磁盘文件', async () => {
+  const h = await glxProjectGateway()
+  selected.profile = join(h.root, 'profile')
+  const a = join(h.root, '甲', '课堂.glx'), b = join(h.root, '乙', '课堂.glx')
+  await Promise.all(['甲', '乙'].map(name => mkdir(join(h.root, name))))
+  const stop = h.host.subscribeSaves(rememberSavedProject)
+  try {
+    await h.host.saveGlx(h.documentId, a)
+    await h.host.saveGlx(h.documentId, b)
+    const recent = (forget?: string) => operateGlx(h.host, window, { type: 'recent-projects', forget })
+    expect(await recent()).toMatchObject([{ path: b }, { path: a }])
+    await operateGlx(h.host, window, { type: 'open', path: a })
+    expect(await recent()).toMatchObject([{ path: a }, { path: b }])
+    expect(await recent(b)).toMatchObject([{ path: a }])
+    expect(await h.host.open(b)).toMatchObject({ documentId: h.documentId })
+  } finally { stop() }
+})
 
 it('rejects an invalid archive before opening and reselects the same recent document with its unsaved history', async () => {
   const h = await glxProjectGateway()

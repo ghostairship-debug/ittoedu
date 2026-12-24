@@ -68,6 +68,7 @@ it.each(['explain', 'read then edit', 'edit then read', 'repair'] as const)(
     const controller = new SelectionContextController(host.internalAPI.read)
     let started: ReturnType<ExecutionEngine['start']> | undefined
     controller.onRequest(request => {
+      if ('htmlLocation' in request) throw new Error('Expected an exact source selection, received a visual quote')
       expect(request.contentOutput?.target).toEqual(target)
       started = engine.start({ conversationId: 'card', taskId: 'rewrite', instruction: request.instruction, selection,
         documents: [selectionReference(request.selection, true, true)], contentOutput: request.contentOutput,

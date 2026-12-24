@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
 import type { VisualRegion } from '../../src/shared/workbench/visualRegion'
 import { createRef } from 'react'
@@ -2113,6 +2114,25 @@ it('sends a text-only adjustment on the existing task without capturing temporar
   fireEvent.click(screen.getByRole('menuitemradio', { name: /只读/ }))
   expect(screen.getByRole('button', { name: '调整当前任务' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '加入队列' })).toBeEnabled()
+})
+
+it('adds a visual HTML quote alongside the current draft without inventing a writable field or sending it', async () => {
+  const { api } = executionFixture([{ ...conversation('sample', '示范'), inputDraft: '保留原要求' }])
+  const identity = { documentId: 'web', epoch: 'current', revision: 2 }
+  const snapshot = { ...identity, model: { kind: 'text', source: '<canvas></canvas>', resources: { assets: {}, components: {} } } } as DocumentSnapshot
+  const unregister = workbenchSelection.register('web', async () => snapshot)
+  try {
+    render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)}
+      captureDocuments={async () => [{ ...identity, writable: [] }]} prepareSend={async () => true} />)
+    const input = await screen.findByDisplayValue('保留原要求')
+    await act(async () => workbenchSelection.addHtmlLocationToDraft(snapshot, '网页对象 canvas'))
+    await waitFor(() => expect(input).toHaveFocus())
+    expect(input).toHaveValue('保留原要求\n\n网页对象 canvas')
+    expect(api.draft).toHaveBeenLastCalledWith(expect.objectContaining({
+      documents: [expect.objectContaining({ ...identity, pinned: true, writable: [] })],
+    }))
+    expect(api.send).not.toHaveBeenCalled()
+  } finally { unregister() }
 })
 
 it('appends a hand-edit example to the main draft without submitting or losing the original input', async () => {

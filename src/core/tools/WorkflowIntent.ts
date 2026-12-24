@@ -4,7 +4,6 @@ import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../sh
 import { workflowSaveNode, type WorkflowArtifactReference, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
 import { acpExternalAgentIds, type AcpWorkerExecutor } from '../../shared/workbench/acp'
 import { fileSaveInputSchema } from './DocumentDeliveryTools'
-import { independentHtmlSlides } from '../../shared/html/independentHtmlSlides'
 
 const text = z.string().trim().min(1)
 export const workflowWorkerExecutorSchema = z.object({
@@ -127,7 +126,10 @@ function glxWorkNodes(id: string, label: string, destination: string,
 }
 
 export function compileInlineProgram({ create, html, from, workbook, offline }: z.infer<typeof inlineProgramSchema>): WorkflowDefinition {
-  const content = typeof html === 'string' && !workbook ? independentHtmlSlides(html) ?? html : html
+  // Preserve the distinction between a single document and explicit slides.
+  // The source resolver can inspect local styles and give a split document
+  // reader navigation. At this stage neither is available.
+  const content = html
   const id = workflowTaskIdentity(create)
   const nodes = glxWorkNodes(id, create, create, Array.isArray(content) ? { slides: content }
     : { ...(content === undefined ? { from: from! } : { content }), ...(workbook && { workbook }) })

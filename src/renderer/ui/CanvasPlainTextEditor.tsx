@@ -268,6 +268,8 @@ export function CanvasPlainTextEditor({
   if (presentation === 'inline') {
     const inlineStyle = Object.fromEntries(Object.entries(textStyle ?? {}).filter(([key, value]) => value !== undefined && key !== 'background-color').map(([key, value]) => [key.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase()), value])) as CSSProperties
     if (!inlineStyle.color && textStyle?.fill) inlineStyle.color = textStyle.fill
+    if (multiline && (!inlineStyle.whiteSpace || ['normal', 'nowrap', 'pre-line'].includes(inlineStyle.whiteSpace)))
+      inlineStyle.whiteSpace = inlineStyle.whiteSpace === 'nowrap' ? 'pre' : 'pre-wrap'
     const change = () => { finishedRef.current = false; const text = readInline(); if (onDraftChange) onDraftChange(text, composingRef.current); else setDraft(text) }
     return <div className="canvas-plain-text-editor canvas-plain-text-editor--inline" data-testid="canvas-plain-text-editor" data-author-field-identity={selectionIdentity}
       style={{ left: bounds.x, top: bounds.y, width: Math.max(1, bounds.width), minHeight: Math.max(1, bounds.height), transform: `rotate(${rotation}deg)` }}>
@@ -299,7 +301,13 @@ export function CanvasPlainTextEditor({
       // Use the browser's plain-text edit command so paste/newline belong to
       // the same native undo chain as typing and cut. No second input History.
       const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\r\n?/g, '\n')
-      if (element.ownerDocument.execCommand?.('insertHTML', false, `<span>${escaped}</span>`)) return
+      // At the very end Chromium puts the caret *before* a trailing newline
+      // unless it has an empty line to land on. The placeholder contributes
+      // no textContent, so the source and undo chain keep a single newline.
+      const tail = range.cloneRange()
+      tail.collapse(false); tail.setEnd(element, element.childNodes.length)
+      const emptyLine = escaped.endsWith('\n') && !tail.toString() && element.lastChild?.nodeName !== 'BR'
+      if (element.ownerDocument.execCommand?.('insertHTML', false, `<span>${escaped}</span>${emptyLine ? '<br>' : ''}`)) return
       // Non-browser projections can lack native edit commands.
       range.deleteContents(); const node = element.ownerDocument.createTextNode(text); range.insertNode(node)
       range.setStartAfter(node); range.collapse(true); selection.removeAllRanges(); selection.addRange(range)

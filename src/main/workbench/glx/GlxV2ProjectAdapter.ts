@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { documentDigest } from '../../../core/documents/documentDigest'
+import { documentDigest, documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { parseProject, type ProjectData, type ProjectSessionPort } from '../../../core/v2/guolingProject'
@@ -44,9 +44,12 @@ export function createGlxProjectSession(session: DocumentSession, access: Sessio
     async commit(data, expectedRevision, projectSource) {
       check()
       const proposed = structuredClone(parseProject(data))
+      // Old caller-owned IDs may be retried against a persisted receipt.
+      // New local commits use the Session's compact representation for files.
+      const digest = access.operationId === undefined ? documentOperationDigest : documentDigest
       const result = await session.executeGlx({ documentId, epoch,
         actor: access.actor ?? 'agent', runId: access.runId, runLeaseId: access.runLeaseId, historyGroup: access.historyGroup,
-        operationId: access.operationId ?? randomUUID(), requestDigest: access.requestDigest ?? documentDigest({ expectedRevision, next: proposed }),
+        operationId: access.operationId ?? randomUUID(), requestDigest: access.requestDigest ?? digest({ expectedRevision, next: proposed }),
       }, current => {
         check()
         const stale = () => Object.assign(new Error('工程已改变，未覆盖当前稿'), { code: 'stale-revision' })

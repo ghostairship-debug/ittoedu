@@ -20,7 +20,7 @@ function App() {
   const [point, anchor] = useState()
   const [item, select] = useState()
   const page = { id:'A', path:'A.html', width:1000, height:600 }
-  const project = { files: {}, deck: { pages:[page] }, bindings:{ links:[] }, canvas:{ blocks:[] }, manifest:{} }
+  const project = { files: {}, deck: { pages:[page] }, bindings:{ links:[] }, canvas:{ blocks:[], states:[] }, manifest:{} }
   if (item) {
     project.files[item.block.path] = item.source
     project.canvas.blocks.push(item.block)
@@ -95,6 +95,87 @@ it('inserts an SVG at the requested point, drags its endpoint and bend and keeps
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 20000)
+
+it('draws a connector on a zoomed canvas, reopens it, and edits just one symbol or all instances', async () => {
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120">' +
+    '<defs><symbol id="wave" viewBox="0 0 100 100"><path d="M10 50 Q50 10 90 50" stroke="teal" fill="none"/></symbol></defs>' +
+    [10,150,290].map(x => '<use x="'+x+'" y="10" width="100" height="100" href="#wave"/>').join('')+'</svg>'
+  const contents = `
+    import { createRoot } from 'react-dom/client'
+    import { GlxInsertMenu } from './src/renderer/glx/GlxInsertMenu'
+    import { SvgSourceEditor } from './src/renderer/ui/SvgSourceEditor'
+    const root = createRoot(document.body)
+    const page = { id:'start', width:1000, height:600 }
+    const project = { files:{}, deck:{pages:[page]}, canvas:{blocks:[]}, manifest:{} }
+    root.render(<div className="glx-workspace">
+      <GlxInsertMenu page={page} project={project} disabled={false}
+        onInsert={(path,source,block) => window.placement={path,source,block}}/>
+      <div className="glx-page-session"><div className="glx-surface-viewport" style={{position:'relative',width:500,height:300}}>
+        <div className="glx-surface-world" data-zoom="0.5" style={{transform:'scale(.5)',transformOrigin:'0 0'}}>
+          <div className="glx-surface-page" style={{position:'relative',width:1000,height:600}}>
+            {[80,400,720].map(left => <div key={left} className="glx-surface-block"
+              style={{position:'absolute',left,top:200,width:160,height:100}}/>)}
+          </div>
+        </div>
+      </div></div>
+    </div>)
+    window.openCurve = source => root.render(<div style={{height:600}}>
+      <SvgSourceEditor source={source} onApply={async next => {window.saved=next}} onClose={()=>{}}/>
+    </div>)
+  `
+  const bundle = await build({ stdin: { contents, loader:'tsx', resolveDir:process.cwd() }, bundle:true,
+    platform:'browser', write:false, outdir:'in-memory', jsx:'automatic', define:{ 'process.env.NODE_ENV':'"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline:true, viewport:{ width:1100,height:700 } })
+    page.setDefaultTimeout(4000)
+    await page.route('https://svg.test/', route => route.fulfill({ contentType:'text/html',body:'<!doctype html><body></body>' }))
+    await page.goto('https://svg.test/')
+    for (const file of bundle.outputFiles) {
+      if (file.path.endsWith('.css')) await page.addStyleTag({ content:file.text })
+      if (file.path.endsWith('.js')) await page.addScriptTag({ content:file.text })
+    }
+    const button = (name:string) => page.getByRole('button',{name,exact:true})
+    await button('插入').click()
+    await button('在画布上拖绘').click()
+    await button('箭头').click()
+    const overlay = (await page.getByRole('region',{name:'拖绘箭头'}).boundingBox())!
+    await page.mouse.move(overlay.x+119, overlay.y+124)
+    await page.keyboard.down('Shift')
+    await page.mouse.down()
+    await page.mouse.move(overlay.x+202,overlay.y+126,{steps:4})
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    const placement = await page.evaluate(() => Reflect.get(window,'placement'))
+    expect(placement.block.frame).toMatchObject({ x:224,y:234,w:192,h:32 })
+    const cards = [80,400,720].map((x,i) => ({ id:'card'+i, path:'card.svg', pageId:'start',shared:true,
+      frame:{x,y:200,w:160,h:100,z:0} }))
+    const draft = await glxOfficeSession({ [placement.path]:placement.source, 'card.svg':source,
+      '.guoling/canvas.json':JSON.stringify({ blocks:[...cards,placement.block], cameras:[], states:[] }) })
+    const cold = await draft.save()
+    expect(cold.canvas.blocks[3].frame).toMatchObject({ x:224,y:234,w:192,h:32 })
+    expect(cold.files[placement.path]).toContain('marker-end="url(#arrow)"')
+    await page.evaluate(svg => Reflect.get(window,'openCurve')(svg),source)
+    const handle = button('曲线控制点 1')
+    const box = (await handle.boundingBox())!
+    const area = (await page.locator('.svg-source-stage').boundingBox())!
+    expect((box.x+box.width/2-area.x)/area.width*400).toBeCloseTo(60,0)
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2+area.height/4,{steps:4})
+    await page.mouse.up()
+    await button('实例 #wave').first().click()
+    await page.getByLabel('路径修改范围').selectOption('all')
+    await handle.press('ArrowRight')
+    await button('应用到当前图片').click()
+    const result = await page.evaluate(() => {
+      const doc = new DOMParser().parseFromString(Reflect.get(window,'saved'),'image/svg+xml')
+      return Array.from(doc.querySelectorAll('use'),use => doc.querySelector(use.getAttribute('href')!+' path')!.getAttribute('d'))
+    })
+    expect(Number(result[0]!.split(' ')[3])).toBeCloseTo(40,0)
+    expect(result.slice(1)).toEqual(['M10 50 Q51 10 90 50','M10 50 Q51 10 90 50'])
+  } finally { await browser.close() }
+},20000)
 
 it('opens the picked inline SVG, moves the transformed click group, reopens and clicks both positions in the reader', async () => {
   const html = '<!doctype html><style>body{margin:0}</style><body><output>0</output>' +

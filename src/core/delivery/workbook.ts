@@ -111,7 +111,9 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
     declared.set(key, cell)
     if (row.frozen) {
       if (!Object.hasOwn(row.frozen, cell)) throw new Error(name + '!' + cell + ' 缺少固定读数，请重新选择来源。')
-      cells[key] = row.frozen[cell]
+      // A global cell that was already shown on the canvas must still be
+      // present there after detaching. Page-scoped rows stay page-scoped.
+      cells[key] = placement.cells[cell] = row.frozen[cell]
     } else cells[key] = placement.cells[cell] = result!.cells[cell]
   }
   if (!trial) return { name, cells, placement }

@@ -8,7 +8,7 @@ import { elementAttributeLabels, elementAttributeNames, elementTextNode, htmlEle
 import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
-import { htmlFieldAddress, htmlFieldCard } from './HtmlTargetAiButton'
+import { htmlFieldAddress, htmlFieldCard, HtmlLocationAiButton } from './HtmlTargetAiButton'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector, resolveHtmlProbe } from './htmlRegionTargets'
 import { htmlPickedOrigin, lineAt } from './htmlSourceClues'
@@ -169,7 +169,7 @@ function ElementProperties({ frame, hit, analysis, committed, lease, reveal, clo
       <CssAnimationFields frame={frame} loadId={lease.loadId} analysis={analysis} observation={probe.animation} committed={committed}
         disabled={busy || hasEdits} onPending={setMotionPending} close={close} />
     </Suspense>}
-    {!node && !title && !probe.animation && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
+    {!node && !title && !probe.animation && <p>可以将画面位置引用到 AI 草稿，或选择下方的相关源码。</p>}
     {!!clues.length && <label className="html-inspector__clues">修改范围
       <select value={clue ?? ''} disabled={busy} onChange={event => {
         const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
@@ -181,10 +181,12 @@ function ElementProperties({ frame, hit, analysis, committed, lease, reveal, clo
       </select>
     </label>}
     {selectedClue && <p>仅选中{selectedClue.label}片段，修改可能影响其他元素。<code>{selectedClue.preview}</code></p>}
-    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy || motionPending}
+    {address ? <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy || motionPending}
       textTarget={!selectedClue && !hasEdits ? textTarget : undefined}
       applyFirst={hasEdits && !selectedClue && continueWithAi ? () => void apply(true) : undefined}
-      label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />}
+      label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />
+      : <HtmlLocationAiButton committed={committed} disabled={busy || motionPending} probe={probe}
+        candidates={clues.slice(0, 4).map(item => item.label + ' · 第 ' + lineAt(analysis.source, item.address.from) + ' 行')} />}
     {node && !selectedClue && <fieldset disabled={busy || motionPending}>
       {text && <label>文字<textarea aria-label="文字" rows={2} value={edits.text ?? text.value} onChange={event => change('text', event.target.value)} /></label>}
       {groups.map(([name, fields]) => name === '矢量' && !svg ? null : <details key={name} open={name === '外观' || name === '矢量'}>

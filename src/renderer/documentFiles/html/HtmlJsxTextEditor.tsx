@@ -5,6 +5,7 @@ import { mapJsxTextEdit } from '../../../shared/html/v2/directEditFacade'
 import type { HtmlJsxText, HtmlPreviewLease, HtmlPreviewRequest } from '../../../shared/workbench/htmlPreview'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { commitHtmlSource } from './commitHtmlSource'
+import type { HtmlTargetReport } from './htmlPreviewController'
 
 type Call = Extract<HtmlPreviewRequest, { type: 'html-preview.jsx-text' }>['call']
 
@@ -57,6 +58,22 @@ export function updateJsxCall(location: HtmlJsxText, value?: string) {
     if (edit.from < call.from) from += edit.text.length - (edit.to - edit.from)
   }
   return { source, from, to: from + text.length }
+}
+
+/** A double click can edit only an individual invocation. Shared declarations
+ * still need the separate source editor's explicit scope choice. */
+export async function editInlineViteText(lease: HtmlPreviewLease, report: HtmlTargetReport, value: string) {
+  const call = report.jsxCall, tag = report.domPath.at(-1)?.name
+  if (!call || !tag) return
+  const location = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.jsx-text',
+    leaseId: lease.leaseId, loadId: lease.loadId, call, tag, value: report.rawText })
+  if (!location?.callEdit && !location?.directCall) return
+  const owner = await window.desktopAPI.documents!.open(location.path)
+  if (owner.binding.kind !== 'file' || owner.binding.path !== location.path || owner.model.kind !== 'text'
+      || mapJsxTextEdit(owner.model.source, location).status !== 'mapped') return
+  const source = location.callEdit ? updateJsxCall(location, value).source : replaceJsxText(location, value)
+  const revision = await commitHtmlSource(owner, source)
+  return { path: location.path, name: location.name, documentId: owner.documentId, epoch: owner.epoch, revision }
 }
 
 export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry }: {

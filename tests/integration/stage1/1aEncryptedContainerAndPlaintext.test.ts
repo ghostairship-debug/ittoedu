@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
-import { createGlxKey, GlxError, glxChunkAAD, openGlx, unsealGlx, writeGlx } from '../../../src/core/glx/container'
+import { createGlxKey, GlxError, glxChunkAAD, glxFileVersion, openGlx, unsealGlx, writeGlx } from '../../../src/core/glx/container'
 import { GlxWorkspace } from '../../../src/core/glx/workspace'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
 import { createDocumentJournal } from '../../../src/main/workbench/documentJournal'
@@ -255,6 +255,40 @@ it('does not acknowledge a published password change with a stale app reader', a
   expect(await diskTitle(filename, pass)).toBe('protected')
   await host.registry.close(documentId)
 }, 15000)
+
+it('reads a staged version from offset zero without moving or closing the publishing handle', async () => {
+  const { filename } = await setup()
+  const writer = await fs.open(filename, 'wx+')
+  try {
+    const data = randomBytes(65536 * 17 + 3)
+    await writer.writeFile(data)
+    expect(await glxFileVersion(filename, writer)).toBe(createHash('sha256').update(data).digest('hex'))
+    await writer.writeFile('suffix')
+    expect(await glxFileVersion(filename, writer)).toBe(createHash('sha256').update(data).update('suffix').digest('hex'))
+  } finally { await writer.close() }
+})
+
+it('reuses multiple batches of untouched assets at new offsets and keeps the final partial block', async () => {
+  const { root, filename } = await setup()
+  const key = await createGlxKey(), large = randomBytes(65536 * 34 + 11)
+  const next = path.join(root, 'revised.glx')
+  const inputs = (title: string) => [
+    { id: 'note.html', data: Buffer.from(title) }, { id: 'image.png', data: large },
+    { id: 'end.txt', data: Buffer.from('tail') },
+  ]
+  await writeGlx(filename, key, inputs('start'))
+  const original = await openGlx(filename)
+  try {
+    const written = await writeGlx(next, key, inputs('longer heading'), original)
+    expect(written.reusedByEntry['image.png']).toBe(35)
+    const opened = await openGlx(next)
+    try {
+      expect(opened.version).toBe(written.version)
+      expect((await opened.readEntry('image.png')).equals(large)).toBe(true)
+      expect((await opened.readEntry('end.txt')).toString()).toBe('tail')
+    } finally { await opened.close() }
+  } finally { await original.close() }
+})
 
 it('authenticates the header, index and each chunk including its file, entry, position and count', async () => {
   const { root, filename } = await setup()

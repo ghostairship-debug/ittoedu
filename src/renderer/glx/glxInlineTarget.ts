@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
-import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt,
+import { readerWorkbookField } from '../../shared/html/readerWorkbook'
+import { editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, observedField, liveTextField,
   type EditorHit, type EffectiveText } from './glxSourceEditing'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
@@ -56,7 +57,7 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
 }
 
 const inlineBox = z.object({ type: z.literal('glx.edit.box.result'),
-  hits: z.array(z.object({ x: z.number(), y: z.number(), hit: editorHit })) })
+  hits: z.array(z.object({ x: z.number(), y: z.number(), hit: editorHit, field: z.boolean().optional() })) })
 
 export function requestInlineBox(p: InlinePlacement, rect: EditorHit['rect'], signal: AbortSignal) {
   return observeFrame(p.frame, signal, { type: 'glx.edit.box', left: rect.x, top: rect.y,
@@ -97,27 +98,39 @@ function observeFrame<T>(frame: HTMLIFrameElement, signal: AbortSignal, message:
 
 // Reacquire a moved object from the live frame after its source patch has been
 // acknowledged. Never use the old rectangle to author the next operation.
-export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void) {
+export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void,
+  textChanged = false) {
   const observer = new MutationObserver(check)
   function check() {
     if (signal.aborted || !p.host.isConnected) return observer.disconnect()
     // Changed dependencies replace an unstarted frame. Only follow a frame in
     // this same original, then recheck the record and value with the caller.
-    if ((before.programWrite || before.jsxSite) && !p.frame.isConnected) {
+    if ((before.observedText || before.programWrite || before.jsxSite || textChanged && before.live) && !p.frame.isConnected) {
       const frame = p.host.querySelector<HTMLIFrameElement>('iframe.glx-frame')
       if (!frame) return
       p.frame = frame
     }
     if (!p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
-    if (!canWriteFrame(p.frame)) return
+    if (!canWriteFrame(p.frame) || p.frame.dataset.editRevision !== String(p.revision)) return
+    // Restoring the toolbar can re-index an entire program. Let the new
+    // text paint and the save settle first. An explicit new pick still
+    // runs immediately and cancels this optional restoration.
+    if (textChanged && p.host.dataset.savingInline === 'true') return
     observer.disconnect()
-    void requestInlineHit(p, signal).then(hit => {
-      if (!signal.aborted && hit && JSON.stringify(hit.box) === JSON.stringify(before.box) &&
-          hit.list?.key === before.list?.key) select(hit)
+    // A shorter label can move entirely away from the original pointer.
+    // Read its current box by path, without scrolling, clicking or navigating.
+    const address = textChanged && before.live?.isolated ? before.path : undefined
+    void requestInlineHit(address ? { ...p, candidate: undefined } : p, signal, undefined, false, address).then(hit => {
+      if (signal.aborted || !hit || JSON.stringify(hit.box) !== JSON.stringify(before.box) || hit.list?.key !== before.list?.key) return
+      if (address && hit.inline) {
+        p.x = (hit.inline.x + hit.inline.width / 2) / p.frame.clientWidth
+        p.y = (hit.inline.y + hit.inline.height / 2) / p.frame.clientHeight
+      }
+      select(hit)
     }).catch(() => { /* Selection is optional. A successful edit must never be retried here. */ })
   }
   observer.observe(p.host, { subtree: true, childList: true, attributes: true,
-    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
+    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale', 'data-edit-revision', 'data-saving-inline'] })
   signal.addEventListener('abort', () => observer.disconnect(), { once: true })
   check()
 }
@@ -129,25 +142,45 @@ export function blankHit(frame: HTMLIFrameElement, hit: EditorHit) {
     hit.rect.width >= frame.clientWidth - 1 && hit.rect.height >= frame.clientHeight - 1)
 }
 
+export function canPickRecord(hit: EditorHit) {
+  return hit.staticRun === undefined && !hit.observedText?.invalid && (!hit.observedText || hit.observedText.shared)
+}
+
 export function effectiveTextField(path: string, source: string, files: Record<string, string | Uint8Array>,
   hit: EditorHit): EffectiveText {
   const external = externalTextField(path, source, files, hit)
+  // A matching authored placeholder can be hidden by a runtime write,
+  // including a write of exactly the same text. Never edit that placeholder.
   if (external) return external
-  const field = inlineField(source, hit)
+  const field = inlineField(source, hit, files)
   return { path, field, ...field?.program }
 }
 
-export function inlineField(source: string, hit: EditorHit) {
+// Selection, confirmation and commit inspect the same source. Retain only
+// immutable syntax for that project snapshot, never a previous hit or value.
+const inspected = new WeakMap<object, { source: string; tree: ReturnType<typeof inspectHtmlSource>; formulas: ReturnType<typeof formulaFields> }>()
+export function inlineField(source: string, hit: EditorHit, files?: Record<string, string | Uint8Array>) {
   if (!hit.text || hit.latex !== undefined) return
+  if (hit.live?.workbookCell && hit.text === hit.live.text) {
+    const cell = readerWorkbookField(source, hit.live)
+    if (cell) return cell
+  }
   const row = listFieldsAt(source, hit)
-  if (row) return row.text
-  const tree = inspectHtmlSource(source)
+  if (row?.text) return row.text
+  if (hit.observedText) return observedField(source, hit) ?? liveTextField(source, hit)
+  if (hit.staticRun === false || row) return liveTextField(source, hit)
+  let analysis = files && inspected.get(files)
+  if (!analysis || analysis.source !== source) {
+    analysis = { source, tree: inspectHtmlSource(source), formulas: formulaFields(source) }
+    if (files) inspected.set(files, analysis)
+  }
+  const { tree, formulas } = analysis
   // A rendered data row can change places without changing its text or DOM shape.
   // For static markup, also check the key instead of matching by sibling index.
   if (hit.list && !hit.origin) {
     const host = hit.path.findIndex(s => s.id === hit.list!.host)
     const item = host >= 0 ? elementAt(tree, hit.path.slice(0, host + 2)) : undefined
-    if (item?.attributes['data-' + hit.list.attribute] !== hit.list.key) return
+    if (item?.attributes['data-' + hit.list.attribute] !== hit.list.key) return liveTextField(source, hit)
   }
-  return fieldAt(source, tree, hit, formulaFields(source))
+  return fieldAt(source, tree, hit, formulas)
 }

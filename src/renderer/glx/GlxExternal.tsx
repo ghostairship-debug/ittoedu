@@ -23,7 +23,7 @@ function SessionList({ sessions, selected, choose }: {
 }) {
   const [filter, setFilter] = useState('')
   const query = filter.trim().toLocaleLowerCase()
-  const filtered = sessions.filter(s => !query || [s.sourcePath, s.origin, s.message, s.material ? '跨稿副本' : undefined]
+  const filtered = sessions.filter(s => !query || [s.sourcePath, s.bundleEntry, s.origin, s.message, s.material ? '跨稿副本' : undefined]
     .some(v => v?.toLocaleLowerCase().includes(query)))
   const pending = sessions.reduce((count, item) => count + item.pending, 0)
   return <>
@@ -33,7 +33,7 @@ function SessionList({ sessions, selected, choose }: {
         value={filter} onChange={e => setFilter(e.target.value)} />
       {!filtered.length && <p>没有匹配的来源。</p>}
       {filtered.map(s => <button key={s.sessionId} aria-pressed={s.sessionId === selected} onClick={() => choose(s.sessionId)}>
-        <span>{s.material ? '跨稿副本' : s.sourcePath || '完整工程'}</span>
+        <span>{s.material ? '跨稿副本' : s.bundleEntry ? s.bundleEntry + ' 与依赖' : s.sourcePath || '完整工程'}</span>
         <small>{s.material ? '手动审阅' : s.linked ? s.paused ? '已暂停' : '跟随保存' : '副本'}{s.revision !== undefined && ' · 修订 ' + s.revision}
           {s.pending > 0 && ' · ' + s.pending + ' 项待处理'}</small>
         <small title={s.origin}>{s.origin}</small>
@@ -108,7 +108,7 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
     <section className="modal glx-external" role="dialog" aria-modal="true" aria-label="来源与外改" aria-busy={busy}
       ref={panel} tabIndex={-1} onKeyDown={keyboard}>
       <header>
-        <h2 className="modal__title">{review ? session?.material ? '审阅跨稿更新' : '核对外改' : '来源与外改'}</h2>
+        <h2 className="modal__title">{review?.pin ? '固定到所选版本' : review ? session?.material ? '审阅跨稿更新' : '核对外改' : '来源与外改'}</h2>
         <small className="glx-external-grow">{hasDraft ? '草稿仍在编辑器中。这里只核对已应用的内容。' : project.manifest.title}</small>
         {!review && <button disabled={busy} onClick={() => send({ action: 'inspect' })}><RefreshCw size={14} />刷新记录</button>}
         <button autoFocus disabled={busy} onClick={onClose} aria-label="关闭来源与外改"><X size={16} /></button>
@@ -116,7 +116,8 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
       {review ? <GlxExternalReview key={review.reviewId} review={review} busy={busy} error={error} message={message}
         material={session?.material}
         stale={review.revision !== scope.baseRevision} onReference={reference} onBack={back}
-        onRecover={() => send({ action: 'recover', sessionId: review.sessionId })}
+        onRecover={() => send(review.pin ? { action: 'pin', sessionId: review.sessionId, versionId: review.versionId }
+          : { action: 'recover', sessionId: review.sessionId })}
         onApply={decisions => send({ action: 'apply', reviewId: review.reviewId, decisions })} /> : <>
         <div className="glx-external-body" inert={busy}>
           <aside aria-label="来源记录">
@@ -126,12 +127,12 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
           </aside>
           {session ? <ExternalSession key={session.sessionId} session={session} send={send} onReference={reference} />
             : <NewExternal key={String(link)} link={link} send={send} files={files} path={path}
-              streaming={project.manifest.media?.includes(path)} destinations={upstreams ?? []} />}
+              streaming={project.manifest.media?.includes(path)} media={project.manifest.media} destinations={upstreams ?? []} />}
         </div>
         <footer>
           {error ? <DismissibleError className="glx-external-grow" message={error} onDismiss={() => setError('')} />
             : <div className="glx-external-grow" role="status">{busy ? '正在处理…' : message ||
-              '基稿、待处理差异与跟随关系保留到关闭当前文档。'}</div>}
+              '工程保存后，取出基稿、待处理回件和跟随关系保存在本机，重开原工程可继续核对。'}</div>}
           {undoRevision === scope.baseRevision && <button disabled={busy} onClick={() => void run(async () => {
             await onUndo(); allowUndo(undefined); setMessage('已撤销本次工程修改。')
           })}><Undo2 size={15}/>撤销本次合回</button>}

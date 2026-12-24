@@ -12,6 +12,9 @@ export * from './crypto'
 const MAGIC = Buffer.from('GLX2GCM\n')
 const MAX_HEADER = 4096, MAX_INDEX = 64 * 1024 * 1024
 export const GLX_CHUNK_SIZE = 65536
+// A single disk transfer may carry several intact container chunks.
+const CHUNKS_PER_READ = 16
+const MAX_BATCH_BYTES = (GLX_CHUNK_SIZE + GLX_SEAL_OVERHEAD) * CHUNKS_PER_READ
 const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 const validDigest = (value: string) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
@@ -85,20 +88,25 @@ export async function isGlxV2(path: string): Promise<boolean> {
   try { return (await file.stat()).size >= MAGIC.length && (await readAt(file, 0, MAGIC.length)).equals(MAGIC) }
   finally { await file.close() }
 }
-/** Same version as the existing binary-document binding, with bounded reads. */
-export async function glxFileVersion(path: string): Promise<string | null> {
-  const file = await open(path, 'r').catch(error => {
+/** Borrow the candidate's open handle when available. Positional reads do
+ * not advance the writer's cursor. Its owner remains responsible for close. */
+export async function glxFileVersion(path: string, held?: FileHandle): Promise<string | null> {
+  const file = held ?? await open(path, 'r').catch(error => {
     if (error.code !== 'ENOENT') throw error
   })
   if (!file) return null
   try {
-    const hash = createHash('sha256'), block = Buffer.allocUnsafe(GLX_CHUNK_SIZE)
+    const hash = createHash('sha256')
+    let position = 0, block = Buffer.allocUnsafe(GLX_CHUNK_SIZE)
     for (;;) {
-      const { bytesRead } = await file.read(block, 0, block.length)
+      const { bytesRead } = await file.read(block, 0, block.length, position)
       if (!bytesRead) return hash.digest('hex')
       hash.update(block.subarray(0, bytesRead))
+      position += bytesRead
+      if (block.length === GLX_CHUNK_SIZE && bytesRead === block.length)
+        block = Buffer.allocUnsafe(GLX_CHUNK_SIZE * CHUNKS_PER_READ)
     }
-  } finally { await file.close() }
+  } finally { if (!held) await file.close() }
 }
 
 interface Source {
@@ -108,10 +116,17 @@ interface Source {
   reopen?(): Promise<void>
 }
 
-async function ciphertext(source: Source, chunk: GlxChunk, into?: Buffer): Promise<Buffer> {
-  const bytes = await source.read(chunk.offset, chunk.length, into)
-  // Also check when reading or reusing after open: the file may since have changed.
-  if (digest(bytes) !== chunk.cipherDigest) throw new GlxError('authentication-failed', 'GLX 加密分块完整性验证失败')
+/** Read adjacent blocks together for sequential access. Each block keeps its
+ * on-disk identity and is verified again on reuse, even after a valid open. */
+async function ciphertext(source: Source, chunks: readonly GlxChunk[], start: number, count: number, into?: Buffer): Promise<Buffer> {
+  const first = chunks[start], last = chunks[start + count - 1]
+  const length = last.offset + last.length - first.offset
+  const bytes = await source.read(first.offset, length, into)
+  for (let i = start; i < start + count; i++) {
+    const chunk = chunks[i], from = chunk.offset - first.offset
+    if (digest(bytes.subarray(from, from + chunk.length)) !== chunk.cipherDigest)
+      throw new GlxError('authentication-failed', 'GLX 加密分块完整性验证失败')
+  }
   return bytes
 }
 
@@ -158,11 +173,12 @@ export class GlxContainer {
     if (!entry) throw new GlxError('missing-entry', 'GLX 条目不存在')
     return entry
   }
-  async readCipherChunk(id: string, index: number, into?: Buffer): Promise<Buffer> {
-    const chunk = this.entry(id).chunks[index]
-    if (!Number.isSafeInteger(index) || !chunk) throw new GlxError('invalid-entry', 'GLX 分块编号越界')
+  async readCipherChunk(id: string, index: number, into?: Buffer, count = 1): Promise<Buffer> {
+    const chunks = this.entry(id).chunks
+    if (!Number.isSafeInteger(index) || index < 0 || !Number.isInteger(count) || count < 1 ||
+      count > CHUNKS_PER_READ || index + count > chunks.length) throw new GlxError('invalid-entry', 'GLX 分块编号越界')
     if (this.paused) throw new GlxError('closed', 'GLX 文件正在发布')
-    const read = ciphertext(this.source, chunk, into)
+    const read = ciphertext(this.source, chunks, index, count, into)
     this.reading.add(read)
     try { return await read } finally { this.reading.delete(read) }
   }
@@ -194,7 +210,8 @@ export class GlxContainer {
   }
 }
 
-async function decode(path: string, source: Source, credential?: string | GlxKey): Promise<GlxContainer> {
+async function decode(path: string, source: Source, credential?: string | GlxKey,
+  projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   const fixed = await source.read(0, 12)
   const headerSize = fixed.readUInt32BE(8)
   check(fixed.subarray(0, 8).equals(MAGIC) && headerSize <= MAX_HEADER && source.size >= 16 + headerSize)
@@ -210,9 +227,13 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
   const index = parse<GlxIndex>(unsealGlx(key.dek, indexAAD(prefix, length), sealed))
   check(Array.isArray(index?.entries))
   checkMeta(index.meta)
+  // A document open needs every project file immediately. Decrypt those from
+  // the same verified batches used for the file version, without retaining
+  // streamed media or making validation-only opens (e.g. save) pay this cost.
+  const media = projectFiles && new Set(Object.values(index.meta?.media ?? {}).map(ref => ref?.storageRef))
   const entries = new Map<string, GlxEntry>(), ids = new Set<string>()
   const hash = createHash('sha256').update(prefix)
-  const scratch = Buffer.allocUnsafe(GLX_CHUNK_SIZE + GLX_SEAL_OVERHEAD)
+  const scratch = Buffer.allocUnsafe(Math.min(end - prefix.length, MAX_BATCH_BYTES))
   let cursor = prefix.length
   for (const entry of index.entries) {
     check(entry && Number.isSafeInteger(entry.size) && entry.size >= 0 && validDigest(entry.digest)
@@ -221,9 +242,24 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
     for (const [i, chunk] of entry.chunks.entries()) {
       const expected = Math.min(GLX_CHUNK_SIZE, entry.size - i * GLX_CHUNK_SIZE) + GLX_SEAL_OVERHEAD
       check(chunk && chunk.offset === cursor && chunk.length === expected && cursor + expected <= end && validDigest(chunk.digest))
-      hash.update(await ciphertext(source, chunk, scratch))
       cursor += expected
       Object.freeze(chunk)
+    }
+    const file = media && !media.has(entry.id) ? Buffer.allocUnsafe(entry.size) : undefined
+    let written = 0
+    for (let i = 0; i < entry.chunks.length; i += CHUNKS_PER_READ) {
+      const count = Math.min(CHUNKS_PER_READ, entry.chunks.length - i)
+      const bytes = await ciphertext(source, entry.chunks, i, count, scratch)
+      hash.update(bytes)
+      if (file) for (let j = i; j < i + count; j++) {
+        const chunk = entry.chunks[j], start = chunk.offset - entry.chunks[i].offset
+        const aad = glxChunkAAD(header.fileId, entry.id, j, entry.chunks.length)
+        written += unsealGlx(key.dek, aad, bytes.subarray(start, start + chunk.length)).copy(file, written)
+      }
+    }
+    if (file) {
+      check(written === entry.size)
+      projectFiles!.set(entry.id, file)
     }
     Object.freeze(entry.chunks)
     entries.set(entry.id, Object.freeze(entry))
@@ -232,17 +268,17 @@ async function decode(path: string, source: Source, credential?: string | GlxKey
   return new GlxContainer(path, source, key, hash.update(sealed).update(trailer).digest('hex'), entries, index.meta)
 }
 
-export async function openGlx(path: string, credential?: string | GlxKey): Promise<GlxContainer> {
+export async function openGlx(path: string, credential?: string | GlxKey, projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   let file = await open(path, 'r')
   try {
     return await decode(path, {
       size: (await file.stat()).size, read: (offset, length, into) => readAt(file, offset, length, into),
       close: () => file.close(), async reopen() { file = await open(path, 'r') },
-    }, credential)
+    }, credential, projectFiles)
   } catch (error) { await file.close(); throw error }
 }
 /** Small-document DocumentDriver compatibility. The host uses openGlx on disk. */
-export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxKey): Promise<GlxContainer> {
+export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxKey, projectFiles?: Map<string, Buffer>): Promise<GlxContainer> {
   const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return decode('', {
     size: bytes.byteLength, async close() {},
@@ -250,7 +286,7 @@ export async function openGlxBytes(bytes: Uint8Array, credential?: string | GlxK
       check(offset >= 0 && offset + length <= view.length)
       return view.subarray(offset, offset + length)
     },
-  }, credential)
+  }, credential, projectFiles)
 }
 
 /** Accept arbitrary source read sizes without joining the input. At most one
@@ -299,7 +335,7 @@ async function encode(key: GlxKey, inputs: readonly GlxInput[], previous: GlxCon
   const prefix = Buffer.concat([fixed, rawHeader])
   await emit(prefix)
   const entries: GlxEntry[] = [], ids = new Set<string>()
-  const scratch = Buffer.allocUnsafe(GLX_CHUNK_SIZE + GLX_SEAL_OVERHEAD)
+  let scratch: Buffer | undefined
   for (const input of inputs) {
     const { id } = input
     claim(ids, id)
@@ -313,18 +349,23 @@ async function encode(key: GlxKey, inputs: readonly GlxInput[], previous: GlxCon
       && prior.header.fileId === key.header.fileId && prior.key.dek.equals(key.dek)
     const chunks: GlxChunk[] = []
     stats.reusedByEntry[id] = 0
-    const copy = async (index: number) => {
-      const bytes = await prior!.readCipherChunk(id, index, scratch)
-      chunks.push({ ...original!.chunks[index], offset: stats.bytesWritten })
+    const copy = async (index: number, length = 1) => {
+      const first = original!.chunks[index]
+      scratch ??= Buffer.allocUnsafe(MAX_BATCH_BYTES)
+      const bytes = await prior!.readCipherChunk(id, index, scratch, length)
+      for (let i = index; i < index + length; i++) {
+        const chunk = original!.chunks[i]
+        chunks.push({ ...chunk, offset: stats.bytesWritten + (chunk.offset - first.offset) })
+      }
       await emit(bytes)
-      stats.reusedByEntry[id]++
-      stats.reusedChunks++
+      stats.reusedByEntry[id] += length
+      stats.reusedChunks += length
     }
     let actual: string
     if (same && reusable) {
       // No plaintext reads or GCM operations. The atomic replacement still
       // writes these ciphertext bytes, included in bytesWritten above.
-      for (let i = 0; i < count; i++) await copy(i)
+      for (let i = 0; i < count; i += CHUNKS_PER_READ) await copy(i, Math.min(CHUNKS_PER_READ, count - i))
       actual = original.digest
     } else {
       const source = 'data' in input ? (async function* () { yield input.data })()

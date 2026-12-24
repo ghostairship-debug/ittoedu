@@ -1,6 +1,6 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { HtmlSourceAddress } from './sourceEditCommands'
-import { parseHtmlSourceDocument } from './htmlSourceParser'
+import { readHtmlSourceDocument } from './htmlSourceParser'
 import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, isHtmlJsonType } from './htmlAuthoringRecords'
 
 export interface HtmlSourceNode {
@@ -67,7 +67,7 @@ export function styleRules(css: string, offset = 0, context: string[] = []): (Ht
 
 /** Parse browser source locations; implicit parser wrappers remain visible but are never guessed write targets. */
 export function inspectHtmlSource(source: string): HtmlSourceStructure {
-  const document = parseHtmlSourceDocument(source)
+  const document = readHtmlSourceDocument(source)
   const rules: HtmlSourceStyleRule[] = [], data: HtmlSourceData[] = []
   let managed: ReturnType<typeof analyzeHtmlAuthoringRecords> | undefined
   let implicit = 0

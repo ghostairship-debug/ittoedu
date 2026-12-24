@@ -1,7 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { glxImageUsage } from '../../core/v2/glxImage'
+import { bitmapEditSource, glxImageUsage } from '../../core/v2/glxImage'
 import type { GlxImageChange } from '../../shared/workbench/glxImageDisplay'
 import type { FileArtifactBinding, MediaFileEditorPort, MediaFileSnapshot } from '../../shared/workbench/mediaFiles'
 import { MediaFileEditor, type MediaFileEditorHandle } from '../documentFiles/media/MediaFileEditor'
@@ -35,6 +35,7 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
   const { count, locked, indirect } = useMemo(() => glxImageUsage(project, block.path), [project, block.path])
   const scope = useGlxSharedEdit(block.path, count, block.id, locked)
   const label = block.path.split('/').pop()!
+  const savedOriginal = !!project.canvas.bitmapOriginals?.[block.path]
   const stale = original && (original.binding.path !== block.path || original.binding.fileVersion !== String(revision))
   const saving = useRef(false)
   const changeDirty = useCallback((next: boolean) => { setDirty(next); onDirtyChange(next) }, [onDirtyChange])
@@ -67,10 +68,13 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
   const port: MediaFileEditorPort = {
     async preview(binding, operations) {
       check(binding)
-      return window.desktopAPI.mediaFiles!({ type: 'media-file.preview-image', binding, bytes, operations: [...operations] })
+      return window.desktopAPI.mediaFiles!({ type: 'media-file.preview-image', binding,
+        bytes: bitmapEditSource(project, block.path, operations), operations: [...operations] })
     },
     async save(binding, operations) {
       check(binding)
+      // Returning to the unmodified draft should not split a shared file.
+      if (!savedOriginal && operations.at(-1)?.type === 'image.restore') return original!
       await props.onChange({ kind: 'pixels', operations: [...operations] }, block.id, choice.current === 'all')
       if (choice.current) scope.confirm(choice.current)
       return original!
@@ -86,7 +90,7 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
       <button type="button" onClick={() => void leave(props.onClose)}>返回画布</button>
       <strong title={block.path}>{label}</strong>
       {count > 1 && <span>{dirty && choice.current === 'one' ? '仅此处' : indirect ? '其他内容也可能引用原件' : '共享图片 · ' + count + ' 处'}</span>}
-      {original && <button type="button" aria-pressed={full} onClick={() => setFull(!full)}>{full ? '查看放置效果' : '查看完整原图'}</button>}
+      {original && <button type="button" aria-pressed={full} onClick={() => setFull(!full)}>{full ? '查看放置效果' : '查看完整图片'}</button>}
       <button type="button" onClick={() => void leave(props.onPlacement)}>图片外观</button>
       {dirty && stale && !saving.current && <>
         <DismissibleError message="工程已更新，图片草稿尚未写入。" />
@@ -100,7 +104,7 @@ export const GlxBitmapEditor = forwardRef<{ flush(): Promise<boolean> }, Props>(
     {message ? <DismissibleError message={message} /> : original && (!stale || dirty)
       ? <MediaFileEditor key={original.binding.fileVersion} ref={view} snapshot={original} port={port}
         onDirtyChange={changeDirty} embedded={{
-          block: full ? undefined : block, canUndo: props.canUndo, canRedo: props.canRedo,
+          block: full ? undefined : block, savedOriginal, canUndo: props.canUndo, canRedo: props.canRedo,
           onUndo: props.onUndo, onRedo: props.onRedo, onSave: props.onSave,
           beforeEdit: async () => {
             const answer = await scope.choose()

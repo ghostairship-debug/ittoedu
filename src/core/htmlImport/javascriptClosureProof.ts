@@ -1,12 +1,24 @@
+import { changesMetaUrl } from '../../shared/html/modules/moduleMetadata'
 import { children, propertyName, recognizeReact1927, type JsNode } from './frameworks/react1927'
 import type { RemoteReference } from './types'
 
 type Usage = RemoteReference['usage']
 type Scope = { parent?: Scope; functionScope: boolean; bindings: Map<string, Binding> }
-type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate: boolean }
+type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate: boolean; references?: JsNode[] }
 type Value = { kind: 'string'; node: JsNode } | { kind: 'object'; fields: Map<string, Value> } | { kind: 'union'; values: Value[] } | { kind: 'non-resource' } | { kind: 'unknown' }
 export type ClosureProof = { kind: 'proven-state' } | { kind: 'proven-resource'; literals: JsNode[] } | { kind: 'unknown' }
+export const LOCAL_MEDIA_RESOLVER_PREFIX = '__cwLocalMedia'
 export interface JavaScriptClosureProof {
+  /** One preorder for all phases; indexing does not copy or rewrite source. */
+  nodes: readonly JsNode[]
+  /** Whole-script names used by resource rewriting, alongside lexical scope facts. */
+  names: { declarations: Map<string, number>; ambiguous: Set<string>; resolverNames: Set<string>;
+    mutableMetaUrl: boolean; mediaDeclarators: JsNode[] }
+  parentOf(node: JsNode): JsNode | undefined
+  inInert(node: JsNode): boolean
+  /** Literal record fields and host-element children not consulted by any
+   * resource consumer. Call only after visiting all consumers. */
+  unusedDisplayText(): JsNode[]
   internalSink(node: JsNode): ClosureProof
   /** Reuse the same finite CSS value proof for ordinary DOM setters and React props. */
   cssInput(node: JsNode): ClosureProof
@@ -15,6 +27,7 @@ export interface JavaScriptClosureProof {
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
+  forwardsFetch(node: JsNode): boolean
   memberName(node: JsNode): string | undefined
   capabilityErrors: JsNode[]
   /** fetch/Worker/... 等"做网络副作用而不是闭包破坏"的调用点;以 warning 报告而非否决导入。 */
@@ -38,13 +51,31 @@ const keyOf = (node: JsNode): string | undefined => node.type === 'Identifier' ?
   : node.type === 'Literal' && (typeof node.value === 'string' || typeof node.value === 'number') ? String(node.value) : undefined
 const unwrap = (node: JsNode): JsNode => node.type === 'SequenceExpression' ? (node.expressions as JsNode[]).at(-1)! : node
 
-/** Lexical identities and all uses, shared by closure analysis and result-image consumers. */
-export function indexJavaScriptReferences(root: JsNode) {
+// The private parser tree belongs to this analysis. Symbols keep lexical
+// links out of ESTree field enumeration, JSON and framework fingerprints.
+const owner = Symbol('parent'), resolved = Symbol('binding'), reference = Symbol('reference')
+type IndexedNode = JsNode & { [owner]?: JsNode; [resolved]?: Binding; [reference]?: boolean }
+const parentOf = (node: IndexedNode) => node[owner]
+const bindingOf = (node: IndexedNode) => node[resolved]
+const isReference = (node: IndexedNode) => node[reference] === true
+
+/** One lexical index for both image-result sources and resource closure. */
+export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> = new Set(), acornSource?: string) {
   const program: Scope = { functionScope: true, bindings: new Map() }
-  const scopes = new Map<JsNode, Scope>(), parents = new Map<JsNode, JsNode>()
   const importSpecifiers = new Set(['ImportSpecifier', 'ImportDefaultSpecifier', 'ImportNamespaceSpecifier'])
   const blockScopes = new Set(['BlockStatement', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement'])
-  const bind = (id: JsNode, declaration: JsNode, scope: Scope, initial?: JsNode) => {
+  const allNodes: JsNode[] = [], calls: JsNode[] = [], writes: JsNode[] = [], properties: JsNode[] = []
+  const identifiers: IndexedNode[] = [], scopes: Scope[] = []
+  const inertNodes = new Set<JsNode>()
+  const inInert = (node: JsNode) => inertNodes.size !== 0 && inertNodes.has(node)
+  const declarations = new Map<string, number>(), ambiguous = new Set<string>(), resolverNames = new Set<string>()
+  const mediaDeclarators: JsNode[] = []
+  let mutableMetaUrl = false
+  // The URL rewriter needs conservative script-wide name counts as well as
+  // lexical bindings. Share this one destructuring walk. A write, parameter
+  // or catch binding makes a name ambiguous even in a nested scope.
+  const bind = (id: JsNode | undefined, declaration: JsNode, scope?: Scope, initial?: JsNode) => {
+    if (!id) return
     if (id.type !== 'Identifier') {
       if (id.type === 'ArrayPattern') for (const child of id.elements as Array<JsNode | null>) { if (child) bind(child, declaration, scope) }
       if (id.type === 'ObjectPattern') for (const prop of id.properties as JsNode[]) bind((prop.type === 'RestElement' ? prop.argument : prop.value) as JsNode, declaration, scope)
@@ -52,12 +83,28 @@ export function indexJavaScriptReferences(root: JsNode) {
       if (id.type === 'RestElement') bind(id.argument as JsNode, declaration, scope)
       return
     }
-    const name = String(id.name), previous = scope.bindings.get(name)
+    const name = String(id.name)
+    if (declaration.type === 'VariableDeclarator' || declaration.type === 'FunctionDeclaration' ||
+        declaration.type === 'FunctionExpression' || declaration.type === 'ClassDeclaration' ||
+        declaration.type === 'ClassExpression' || importSpecifiers.has(declaration.type))
+      declarations.set(name, (declarations.get(name) ?? 0) + 1)
+    else ambiguous.add(name)
+    if (!scope) return
+    const previous = scope.bindings.get(name)
     if (previous) previous.duplicate = true
     else scope.bindings.set(name, { declaration, initial, scope, duplicate: false })
   }
-  const index = (node: JsNode, scope: Scope, parent?: JsNode) => {
-    if (parent) parents.set(node, parent)
+  const index = (node: IndexedNode, scope: Scope, parent?: JsNode, inert = false) => {
+    node[owner] = parent
+    allNodes.push(node)
+    if (root.sourceType !== 'script') mutableMetaUrl ||= changesMetaUrl(node)
+    if (node.type === 'AssignmentExpression') bind(node.left as JsNode, node)
+    else if (node.type === 'UpdateExpression') bind(node.argument as JsNode, node)
+    if (inertCalls.size && inertCalls.has(node)) inert = true
+    if (inert) inertNodes.add(node)
+    if (node.type === 'CallExpression') calls.push(node)
+    if (node.type === 'VariableDeclarator' || node.type === 'AssignmentExpression') writes.push(node)
+    if (node.type === 'Property') properties.push(node)
     if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) bind(node.id as JsNode, node, scope)
     if (importSpecifiers.has(node.type)) bind(node.local as JsNode, node, scope)
     if (FUNCTIONS.has(node.type)) {
@@ -67,9 +114,8 @@ export function indexJavaScriptReferences(root: JsNode) {
       if (node.type === 'FunctionExpression' && node.id) bind(node.id as JsNode, node, paramScope)
       const hasDefault = (entry: JsNode): boolean => entry.type === 'AssignmentPattern' || children(entry).some(hasDefault)
       const bodyScope: Scope = params.some(hasDefault) ? { parent: paramScope, functionScope: true, bindings: new Map() } : paramScope
-      scopes.set(node, bodyScope)
       for (const child of children(node)) {
-        index(child, params.includes(child) || child === node.id ? paramScope : bodyScope, node)
+        index(child, params.includes(child) || child === node.id ? paramScope : bodyScope, node, inert)
       }
       return
     } else if (node.type === 'ClassExpression' && node.id) {
@@ -83,46 +129,65 @@ export function indexJavaScriptReferences(root: JsNode) {
       scope = { parent: scope, functionScope: false, bindings: new Map() }
       if (node.type === 'CatchClause' && node.param) bind(node.param as JsNode, node, scope)
     }
-    scopes.set(node, scope)
+    if (node.type === 'Identifier') {
+      identifiers.push(node)
+      scopes.push(scope)
+      const name = String(node.name)
+      if (name.startsWith(LOCAL_MEDIA_RESOLVER_PREFIX)) resolverNames.add(name)
+    }
+    // Acorn's hot expression and leaf nodes have fixed child fields.
+    // Other syntax (including typed identifiers) uses the full field walk.
+    if (acornSource !== undefined) switch (node.type) {
+      case 'Identifier': case 'Literal': case 'PrivateIdentifier': case 'ThisExpression': case 'TemplateElement':
+        return
+      case 'MemberExpression':
+        index(node.object as JsNode, scope, node, inert)
+        index(node.property as JsNode, scope, node, inert)
+        return
+      case 'AssignmentExpression': case 'BinaryExpression': case 'LogicalExpression':
+        index(node.left as JsNode, scope, node, inert)
+        index(node.right as JsNode, scope, node, inert)
+        return
+      case 'CallExpression': case 'NewExpression':
+        index(node.callee as JsNode, scope, node, inert)
+        for (const argument of node.arguments as JsNode[]) index(argument, scope, node, inert)
+        return
+    }
     if (node.type === 'VariableDeclarator') {
+      mediaDeclarators.push(node)
       let owner = scope
       if (parent?.kind === 'var') while (!owner.functionScope && owner.parent) owner = owner.parent
       bind(node.id as JsNode, node, owner, node.init as JsNode | undefined)
     }
-    // The discriminant is evaluated before entering the scope shared by all cases.
-    for (const child of children(node)) index(child, node.type === 'SwitchStatement' && child === node.discriminant ? scope.parent! : scope, node)
+    // Walk only own ESTree fields. No child array per node and no second
+    // recursive walk to reconstruct the same order.
+    for (const key in node) {
+      const value = node[key]
+      if (!value || typeof value !== 'object' || !Object.hasOwn(node, key)) continue
+      if (Array.isArray(value)) {
+        for (const child of value) if (child && typeof child.type === 'string') index(child, scope, node, inert)
+      } else if (typeof (value as JsNode).type === 'string') {
+        // The discriminant runs before entering the scope shared by the cases.
+        index(value as JsNode, node.type === 'SwitchStatement' && key === 'discriminant' ? scope.parent! : scope, node, inert)
+      }
+    }
   }
   index(root, program)
-  const resolvedBindings = new Map<JsNode, Binding | null>()
-  const bindingOf = (node: JsNode): Binding | undefined => {
-    if (node.type !== 'Identifier') return undefined
-    const retained = resolvedBindings.get(node)
-    if (retained !== undefined) return retained ?? undefined
-    let scope = scopes.get(node)
-    while (scope) {
-      const binding = scope.bindings.get(String(node.name))
-      if (binding) { resolvedBindings.set(node, binding); return binding }
-      scope = scope.parent
-    }
-    resolvedBindings.set(node, null)
-    return undefined
-  }
   const topStatement = (node: JsNode): JsNode => {
     let current = node
-    while (parents.get(current) && parents.get(current) !== root) current = parents.get(current)!
+    while (parentOf(current) && parentOf(current) !== root) current = parentOf(current)!
     return current
   }
-  const referenceKinds = new Map<JsNode, boolean>()
   const referenceKind = (node: JsNode): boolean => {
     if (node.type !== 'Identifier') return false
-    const parent = parents.get(node)
+    const parent = parentOf(node)
     if (!parent) return false
     let pattern = node, owner = parent
     while (['ArrayPattern', 'ObjectPattern', 'RestElement', 'AssignmentPattern', 'Property'].includes(owner.type)) {
-      if (owner.type === 'Property' && parents.get(owner)?.type !== 'ObjectPattern') break
+      if (owner.type === 'Property' && parentOf(owner)?.type !== 'ObjectPattern') break
       if (owner.type === 'AssignmentPattern' && owner.right === pattern) break
       pattern = owner
-      const next = parents.get(pattern)
+      const next = parentOf(pattern)
       if (!next) break
       owner = next
     }
@@ -136,35 +201,31 @@ export function indexJavaScriptReferences(root: JsNode) {
       || (FUNCTIONS.has(parent.type) && (parent.id === node || (parent.params as JsNode[]).includes(node)))) return false
     return true
   }
-  const isReference = (node: JsNode): boolean => {
-    if (node.type !== 'Identifier') return false
-    const retained = referenceKinds.get(node)
-    if (retained !== undefined) return retained
-    const value = referenceKind(node)
-    referenceKinds.set(node, value)
-    return value
-  }
-  const allNodes: JsNode[] = []
-  const collect = (node: JsNode) => { allNodes.push(node); for (const child of children(node)) collect(child) }
-  collect(root)
-  // Scope and parent facts are fixed by index(). Reusing their lexical-reference
-  // index keeps every proof below identical without rescanning the whole program
-  // for each DOM/data/state binding in a bundled runtime.
-  const referencesByBinding = new Map<Binding, JsNode[]>()
-  for (const node of allNodes) {
-    if (!isReference(node)) continue
-    const binding = bindingOf(node)
+  // Resolve only after all declarations, including hoisted and shadowing
+  // bindings, have been seen. Subsequent passes use direct indexed facts.
+  for (let i = 0; i < identifiers.length; i++) {
+    const node = identifiers[i], name = String(node.name)
+    let binding: Binding | undefined
+    for (let scope: Scope | undefined = scopes[i]; scope; scope = scope.parent) {
+      binding = scope.bindings.get(name)
+      if (binding) break
+    }
+    node[resolved] = binding
+    node[reference] = referenceKind(node)
+    if (!node[reference]) continue
     if (!binding) continue
-    const references = referencesByBinding.get(binding)
-    if (references) references.push(node); else referencesByBinding.set(binding, [node])
+    if (binding.references) binding.references.push(node)
+    else binding.references = [node]
   }
-  const referencesOf = (binding: Binding): readonly JsNode[] => referencesByBinding.get(binding) ?? []
-  return { program, parents, bindingOf, topStatement, isReference, allNodes, referencesOf }
+  const referencesOf = (binding: Binding): readonly JsNode[] => binding.references ?? []
+  return { program, parents: { get: parentOf }, bindingOf, topStatement, isReference, allNodes, referencesOf,
+    calls, writes, properties, inInert, names: { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators } }
 }
 
-export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set()): JavaScriptClosureProof {
-  const { program, parents, bindingOf, topStatement, isReference, allNodes, referencesOf } = indexJavaScriptReferences(root)
-  const audited = recognizeReact1927(root)
+export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set(), acornSource?: string): JavaScriptClosureProof {
+  const { program, topStatement, allNodes, referencesOf, calls, writes, properties, inInert, names } =
+    indexJavaScriptReferences(root, inertCalls, acornSource)
+  const audited = recognizeReact1927(root, acornSource)
   const libraryBindings = new Set<Binding>()
   if (audited) for (const declaration of audited.declarations.values()) {
     const binding = bindingOf(declaration.id as JsNode)
@@ -172,8 +233,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   const inLibrary = (node: JsNode) => !!audited?.contains(node)
   const callForMember = (node: JsNode): JsNode | undefined => {
-    let parent = parents.get(node)
-    if (parent?.type === 'SequenceExpression' && (parent.expressions as JsNode[]).at(-1) === node) parent = parents.get(parent)
+    let parent = parentOf(node)
+    if (parent?.type === 'SequenceExpression' && (parent.expressions as JsNode[]).at(-1) === node) parent = parentOf(parent)
     return parent?.type === 'CallExpression' && unwrap(parent.callee as JsNode) === node ? parent : undefined
   }
   const isReactEntry = (call: JsNode): boolean => {
@@ -200,11 +261,11 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
         continue
       }
       if (!libraryBindings.has(resolved!)) continue
-      const parent = parents.get(node)!
+      const parent = parentOf(node)!
       if (parent.type === 'MemberExpression' && parent.object === node) {
         const name = propertyName(parent), call = callForMember(parent)
         if (call && name && (['jsx', 'jsxs', 'createElement', 'cloneElement', 'createRoot'].includes(name) || /^use[A-Z]/.test(name))) continue
-        const use = parents.get(parent)
+        const use = parentOf(parent)
         if (name === 'StrictMode' && use?.type === 'CallExpression' && isReactEntry(use) && (use.arguments as JsNode[])[0] === parent) continue
       }
       if (parent.type === 'CallExpression' && isReactEntry(parent) && (parent.arguments as JsNode[])[0] === node) continue
@@ -243,11 +304,11 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       }
     }
     if (isReference(node)) {
-      const binding = bindingOf(node), parent = parents.get(node)!
+      const binding = bindingOf(node), parent = parentOf(node)!
       const readProperty = parent.type === 'MemberExpression' && parent.object === node
       const directWrite = parent.type === 'AssignmentExpression' && parent.left === node
       const controlledAssign = isObjectAssign(parent) && (parent.arguments as JsNode[])[0] === node
-      const container = parents.get(parent), call = container ? parents.get(container) : undefined
+      const container = parentOf(parent), call = container ? parentOf(container) : undefined
       const readOnlyProp = parent.type === 'Property' && parent.value === node && ['style', 'dangerouslySetInnerHTML'].includes(keyOf(parent.key as JsNode) ?? '')
         && container?.type === 'ObjectExpression' && !!call && isReactEntry(call) && (call.arguments as JsNode[])[1] === container
       if (binding && !readProperty && !directWrite && !controlledAssign && !readOnlyProp) escaped.add(binding)
@@ -287,8 +348,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       || (node.operator === '+' && numeric(node.left as JsNode) && numeric(node.right as JsNode))
     return false
   }
+  const evaluated = new WeakSet<JsNode>()
   const evaluate = (node: JsNode, seen = new Set<Binding>(), budget = 64): Value => {
     if (budget <= 0) return UNKNOWN
+    if (node.type === 'Literal' || node.type === 'TemplateLiteral') evaluated.add(node)
     if (numeric(node) || (node.type === 'Literal' && (node.value === null || typeof node.value === 'boolean'))) return { kind: 'non-resource' }
     if (node.type === 'TemplateLiteral' && (node.expressions as JsNode[]).length > 0
       && (node.expressions as JsNode[]).every(numeric)
@@ -383,7 +446,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (inLibrary(node)) continue
     if (node.type === 'Property') {
       const name = !node.computed ? keyOf(node.key as JsNode) : undefined
-      const props = parents.get(node), call = props ? parents.get(props) : undefined
+      const props = parentOf(node), call = props ? parentOf(props) : undefined
       const jsxProp = props?.type === 'ObjectExpression' && !!call && isReactEntry(call) && (call.arguments as JsNode[])[1] === props
       const tag = jsxProp ? (call.arguments as JsNode[])[0] : undefined
       const hostTag = tag?.type === 'Literal' && typeof tag.value === 'string' || tag?.type === 'TemplateLiteral' && (tag.expressions as JsNode[]).length === 0
@@ -436,10 +499,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (uses.some(input => input.proof.kind === 'proven-resource' && input.proof.literals.some(literal => !ownedLiterals.has(literal)))) continue
     const references = referencesOf(binding)
     const allowed = references.every(reference => {
-      const parent = parents.get(reference)!
+      const parent = parentOf(reference)!
       if (writes.includes(parent) && ((parent.type === 'AssignmentExpression' && parent.left === reference) || (isObjectAssign(parent) && (parent.arguments as JsNode[])[0] === reference))) return true
       let value = reference
-      while (parents.get(value)?.type === 'MemberExpression' && parents.get(value)!.object === value) value = parents.get(value)!
+      while (parentOf(value)?.type === 'MemberExpression' && parentOf(value)!.object === value) value = parentOf(value)!
       return uses.some(input => input.value === value)
     })
     if (!allowed) continue
@@ -471,7 +534,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   let changed = true
   while (changed) {
     changed = false
-    for (const node of allNodes) {
+    for (const node of writes) {
       if (inLibrary(node)) continue
       const source = node.type === 'VariableDeclarator' ? node.init : node.type === 'AssignmentExpression' && node.operator === '=' ? node.right : undefined
       const target = node.type === 'VariableDeclarator' ? node.id : node.left
@@ -501,14 +564,14 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     return binding.declaration.type === 'FunctionDeclaration' ? binding.declaration : binding.initial && FUNCTIONS.has(binding.initial.type) ? binding.initial : undefined
   }
   const passiveStateSetters = new Set<Binding>()
-  for (const declaration of allNodes) {
+  if (audited) for (const declaration of writes) {
     if (inLibrary(declaration) || declaration.type !== 'VariableDeclarator' || (declaration.id as JsNode).type !== 'ArrayPattern') continue
     const init = declaration.init as JsNode | undefined, callee = init?.type === 'CallExpression' ? unwrap(init.callee as JsNode) : undefined
     if (!callee || memberName(callee) !== 'useState' || !libraryBindings.has(bindingOf(callee.object as JsNode)!)) continue
     const setter = ((declaration.id as JsNode).elements as Array<JsNode | null>)[1], binding = setter && bindingOf(setter)
     if (!binding) continue
     const passive = referencesOf(binding).every(ref => {
-      const call = parents.get(ref)
+      const call = parentOf(ref)
       if (call?.type !== 'CallExpression' || call.callee !== ref) return false
       return (call.arguments as JsNode[]).every(arg => !FUNCTIONS.has(arg.type) || !allNodes.some(child => arg.start <= child.start && child.end <= arg.end && ['CallExpression', 'NewExpression', 'AssignmentExpression', 'UpdateExpression'].includes(child.type)))
     })
@@ -537,40 +600,47 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (node.type === 'ArrayExpression') return (node.elements as Array<JsNode | null>).flatMap(value => value ? argumentBindings(value) : [])
     return []
   }
-  let taintChanged = true
-  while (taintChanged) {
-    taintChanged = false
-    const taint = (binding: Binding) => { if (!taintedDataBindings.has(binding)) { taintedDataBindings.add(binding); taintChanged = true } }
-    for (const binding of [...taintedDataBindings]) {
-      if (binding.initial) for (const source of argumentBindings(binding.initial)) taint(source)
-      if (binding.initial?.type === 'CallExpression') for (const argument of binding.initial.arguments as JsNode[]) for (const source of argumentBindings(argument)) taint(source)
+  // A tainted parameter exposes the argument at every call site. Record
+  // each edge once, then follow only newly exposed values to a fixed point.
+  const pendingArguments = new Map<Binding, JsNode[]>()
+  const expose = (value: JsNode, parameter?: Binding) => {
+    if (parameter && !taintedDataBindings.has(parameter)) {
+      const pending = pendingArguments.get(parameter)
+      if (pending) pending.push(value)
+      else pendingArguments.set(parameter, [value])
+    } else for (const binding of argumentBindings(value)) taintedDataBindings.add(binding)
+  }
+  for (const call of calls) {
+    if (inLibrary(call)) continue
+    const callee = unwrap(call.callee as JsNode), target = functionValue(callee), args = call.arguments as JsNode[]
+    if (isReactEntry(call)) {
+      const component = args[0] && functionValue(args[0]), pattern = component && (component.params as JsNode[])[0]
+      if (pattern?.type === 'ObjectPattern' && args[1]?.type === 'ObjectExpression') {
+        for (const prop of args[1].properties as JsNode[]) {
+          const key = prop.type === 'Property' && !prop.computed ? keyOf(prop.key as JsNode) : undefined
+          const slot = (pattern.properties as JsNode[]).find(item => item.type === 'Property' && !item.computed && keyOf(item.key as JsNode) === key)
+          expose(prop.value as JsNode, slot && bindingOf(slot.value as JsNode))
+        }
+      } else if (!libraryBindings.has(bindingOf(args[0])!) && args[1]) expose(args[1])
+      continue
     }
-    for (const call of allNodes) {
-      if (inLibrary(call) || call.type !== 'CallExpression') continue
-      const callee = unwrap(call.callee as JsNode), target = functionValue(callee), args = call.arguments as JsNode[]
-      if (isReactEntry(call)) {
-        const component = args[0] && functionValue(args[0]), pattern = component && (component.params as JsNode[])[0]
-        if (pattern?.type === 'ObjectPattern' && args[1]?.type === 'ObjectExpression') {
-          for (const prop of args[1].properties as JsNode[]) {
-            const key = prop.type === 'Property' && !prop.computed ? keyOf(prop.key as JsNode) : undefined
-            const slot = (pattern.properties as JsNode[]).find(item => item.type === 'Property' && !item.computed && keyOf(item.key as JsNode) === key)
-            const parameter = slot && bindingOf(slot.value as JsNode)
-            if (!parameter || taintedDataBindings.has(parameter)) for (const binding of argumentBindings(prop.value as JsNode)) taint(binding)
-          }
-        } else if (!libraryBindings.has(bindingOf(args[0])!) && args[1]) for (const binding of argumentBindings(args[1])) taint(binding)
-        continue
-      }
-      for (let index = 0; index < args.length; index++) {
-        if (passiveStateSetters.has(bindingOf(callee)!)) continue
-        const param = target ? (target.params as JsNode[])[index] : undefined
-        if (param?.type === 'Identifier' && !taintedDataBindings.has(bindingOf(param)!)) continue
-        for (const binding of argumentBindings(args[index])) taint(binding)
-      }
-      if (callee.type === 'MemberExpression' && !dataMethods.has(memberName(callee) ?? '')) {
-        const receiver = rootBinding(callee.object as JsNode)
-        if (receiver) taint(receiver)
-      }
+    if (!passiveStateSetters.has(bindingOf(callee)!)) for (let index = 0; index < args.length; index++) {
+      const param = target ? (target.params as JsNode[])[index] : undefined
+      if (param?.type === 'Identifier') {
+        const parameter = bindingOf(param)
+        if (parameter) expose(args[index], parameter)
+      } else expose(args[index])
     }
+    if (callee.type === 'MemberExpression' && !dataMethods.has(memberName(callee) ?? '')) {
+      const receiver = rootBinding(callee.object as JsNode)
+      if (receiver) taintedDataBindings.add(receiver)
+    }
+  }
+  // Set iteration also visits new insertions. A cyclic alias runs only once.
+  for (const binding of taintedDataBindings) {
+    if (binding.initial) expose(binding.initial)
+    if (binding.initial?.type === 'CallExpression') for (const argument of binding.initial.arguments as JsNode[]) expose(argument)
+    for (const argument of pendingArguments.get(binding) ?? []) expose(argument)
   }
   const expressionBody = (fn: JsNode): JsNode | undefined => {
     const body = fn.body as JsNode
@@ -624,9 +694,9 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       // provenance for another receiver unless consumed structurally.
       const own = dataSources(node, locals)
       if (own.length && own.every(value => value !== node && data(value))) return true
-      let use = parents.get(node)
-      if (use?.type === 'ChainExpression') use = parents.get(use)
-      while (use?.type === 'MemberExpression') { use = parents.get(use); if (use?.type === 'ChainExpression') use = parents.get(use) }
+      let use = parentOf(node)
+      if (use?.type === 'ChainExpression') use = parentOf(use)
+      while (use?.type === 'MemberExpression') { use = parentOf(use); if (use?.type === 'ChainExpression') use = parentOf(use) }
       return use?.type === 'UnaryExpression' || use?.type === 'BinaryExpression' || use?.type === 'SpreadElement'
     }
     if (node.type !== 'CallExpression') return false
@@ -648,7 +718,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     }
     return false
   }
-  for (const node of allNodes) {
+  if (audited) for (const node of writes) {
     if (inLibrary(node) || node.type !== 'VariableDeclarator' || (node.id as JsNode).type !== 'ArrayPattern') continue
     const init = node.init as JsNode | undefined, callee = init?.type === 'CallExpression' ? unwrap(init.callee as JsNode) : undefined
     if (!callee || callee.type !== 'MemberExpression' || memberName(callee) !== 'useState' || !libraryBindings.has(bindingOf(callee.object as JsNode)!)) continue
@@ -658,7 +728,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (!stateBinding || !setterBinding || stateBinding.duplicate || setterBinding.duplicate || mutations.has(stateBinding) || assignments.has(stateBinding) || mutations.has(setterBinding) || assignments.has(setterBinding)) continue
     const updaterParams = new Set<Binding>()
     const valid = referencesOf(setterBinding).every(ref => {
-      const call = parents.get(ref)
+      const call = parentOf(ref)
       if (call?.type !== 'CallExpression' || call.callee !== ref || (call.arguments as JsNode[]).length !== 1) return false
       const value = (call.arguments as JsNode[])[0]
       if (!FUNCTIONS.has(value.type)) return dataValue(value)
@@ -677,7 +747,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     'focus', 'blur', 'scrollIntoView', 'getAttribute', 'setAttribute', 'addEventListener', 'removeEventListener',
     'src', 'href', 'poster', 'srcset', 'value', 'checked', 'disabled', 'hidden'])
   const indexedDomUse = (node: JsNode): boolean => {
-    const use = parents.get(node)
+    const use = parentOf(node)
     return use?.type === 'MemberExpression' && use.object === node && domMembers.has(memberName(use) ?? '')
   }
   const stableDomBindings = new Map<Binding, boolean>()
@@ -689,9 +759,9 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       let stable = stableDomBindings.get(binding)
       if (stable === undefined) {
         stable = referencesOf(binding).every(ref => {
-          const use = parents.get(ref)
+          const use = parentOf(ref)
           if (use?.type !== 'MemberExpression' || use.object !== ref) return false
-          if (memberName(use) === 'length') return parents.get(use)?.type !== 'AssignmentExpression'
+          if (memberName(use) === 'length') return parentOf(use)?.type !== 'AssignmentExpression'
           return use.computed === true && indexedDomUse(use)
         })
         stableDomBindings.set(binding, stable)
@@ -721,37 +791,68 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (['ArrayExpression', 'ObjectExpression'].includes(binding.initial.type)) return binding
     return localContainer(binding.initial, new Set(seen).add(binding))
   }
-  const dataReceiver = (node: JsNode): boolean => !!localContainer(node)
+  // A tokenizer, for example, can keep its current record in a class field.
+  // Only treat .data as a record write if all assignments in that class use
+  // plain records/null. A DOM <object> stored in the field is still a URL sink.
+  const recordFields = new Map<JsNode, Map<string, boolean>>()
+  const classOf = (node: JsNode): JsNode | undefined => {
+    for (let parent = parentOf(node); parent; parent = parentOf(parent)) {
+      if (parent.type === 'ClassBody') return parent
+      if (['FunctionExpression', 'FunctionDeclaration'].includes(parent.type) && parentOf(parent)?.type !== 'MethodDefinition') break
+    }
+    return undefined
+  }
+  const fieldName = (node: JsNode) => node.type === 'MemberExpression' && (node.object as JsNode).type === 'ThisExpression'
+    ? memberName(node) : undefined
+  const dataReceiver = (node: JsNode): boolean => {
+    if (localContainer(node)) return true
+    const field = fieldName(node), parent = parentOf(node)
+    if (!field || !parent || parent.object !== node || memberName(parent) !== 'data') return false
+    const owner = classOf(node)
+    return !!owner && recordFields.get(owner)?.get(field) === true
+  }
+  // Browser facades expose fetch as a pass-through with a scoped AbortSignal.
+  // No request exists at the definition. Analyze each facade.fetch use as usual.
+  const forwardsFetch = (callee: JsNode): boolean => {
+    const call = parentOf(callee), fn = call && parentOf(call), prop = fn && parentOf(fn)
+    if (callee.type !== 'MemberExpression' || call?.type !== 'CallExpression' || fn?.type !== 'ArrowFunctionExpression'
+      || fn.body !== call || prop?.type !== 'Property' || prop.computed || keyOf(prop.key as JsNode) !== 'fetch') return false
+    const [url, options] = call.arguments as JsNode[], [first, second] = fn.params as JsNode[]
+    if (first?.type !== 'Identifier' || url?.type !== 'Identifier' || url.name !== first.name
+      || second?.type !== 'Identifier' || options?.type !== 'ObjectExpression') return false
+    const fields = options.properties as JsNode[]
+    return fields.some(item => item.type === 'SpreadElement' && (item.argument as JsNode).name === second.name)
+      && fields.some(item => item.type === 'Property' && !item.computed && keyOf(item.key as JsNode) === 'signal')
+  }
   const conversions = new Set(['String', 'Number', 'Boolean', 'BigInt'])
   // These consumers use the value immediately. They cannot pass a method or a DOM receiver
   // through the indexed read. A surrounding URL, style or network sink still checks its input.
   const scalarRead = (node: JsNode, parent: JsNode): boolean => {
     if (parent.type === 'BinaryExpression') return parent.operator !== 'in' && parent.operator !== 'instanceof'
-    if (parent.type === 'TemplateLiteral') return parents.get(parent)?.type !== 'TaggedTemplateExpression'
+    if (parent.type === 'TemplateLiteral') return parentOf(parent)?.type !== 'TaggedTemplateExpression'
     if (parent.type !== 'CallExpression' || (parent.arguments as JsNode[])[0] !== node) return false
     const callee = parent.callee as JsNode
     return callee.type === 'Identifier' && !bindingOf(callee) && conversions.has(String(callee.name))
   }
   const provenResourceNodes = new Set(resourceInputs.filter(input => input.proof.kind === 'proven-resource').map(input => input.value))
-  const inertNodes = new Map<JsNode, boolean>()
-  const inInert = (node: JsNode): boolean => {
-    if (!inertCalls.size) return false
-    const path: JsNode[] = []
-    let current: JsNode | undefined = node, value = false
-    while (current) {
-      const retained = inertNodes.get(current)
-      if (retained !== undefined) { value = retained; break }
-      if (inertCalls.has(current)) { value = true; break }
-      path.push(current)
-      current = parents.get(current)
-    }
-    for (const entry of path) inertNodes.set(entry, value)
-    return value
-  }
   for (const node of allNodes) {
+    if (node.type !== 'MemberExpression' && node.type !== 'AssignmentExpression' && node.type !== 'PropertyDefinition' &&
+        node.type !== 'ObjectPattern' && !isReference(node)) continue
     if (inLibrary(node) || inInert(node)) continue
-    const parent = parents.get(node)
+    const parent = parentOf(node)
     if (!parent) continue
+    if (node.type === 'AssignmentExpression' || node.type === 'PropertyDefinition') {
+      const field = node.type === 'PropertyDefinition' ? keyOf(node.key as JsNode) : fieldName(node.left as JsNode)
+      const owner = field && classOf(node)
+      if (field && owner) {
+        const fields = recordFields.get(owner) ?? new Map<string, boolean>()
+        const value = (node.type === 'PropertyDefinition' ? node.value : node.right) as JsNode | undefined
+        if (node.operator && node.operator !== '=' || value && value.type !== 'ObjectExpression' && !(value.type === 'Literal' && value.value === null))
+          fields.set(field, false)
+        else if (value?.type === 'ObjectExpression' && !fields.has(field)) fields.set(field, true)
+        recordFields.set(owner, fields)
+      }
+    }
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && isReference(node) && !bindingOf(node) ? String(node.name) : undefined
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
@@ -771,6 +872,37 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (!alias && !member) capabilityErrors.push(node)
   }
   return {
+    nodes: allNodes, parentOf, inInert,
+    names,
+    unusedDisplayText() {
+      const slots: JsNode[] = []
+      const add = (value: JsNode) => {
+        if (!evaluated.has(value) && (value.type === 'Literal' && typeof value.value === 'string' ||
+          value.type === 'TemplateLiteral' && !(value.expressions as JsNode[]).length)) slots.push(value)
+      }
+      for (const node of properties) {
+        if (node.computed || node.kind !== 'init' || inLibrary(node)) continue
+        const record = parentOf(node)
+        if (!record || record.type !== 'ObjectExpression') continue
+        const container = parentOf(record)
+        const value = node.value as JsNode
+        if (container?.type === 'ArrayExpression') { add(value); continue }
+        if (container?.type !== 'CallExpression' || keyOf(node.key as JsNode) !== 'children') continue
+        // Compiled JSX text can be a single child or mixed with nested JSX.
+        // Retain component inputs, attributes, style and executable children.
+        const [tag, props] = container.arguments as JsNode[]
+        const callee = unwrap(container.callee as JsNode)
+        const name = callee.type === 'Identifier' ? String(callee.name) : propertyName(callee)
+        if (props !== record || !['jsx', 'jsxs', 'jsxDEV', 'createElement'].includes(name ?? '')) continue
+        const host = tag.type === 'Literal' ? tag.value : tag.type === 'TemplateLiteral' && !(tag.expressions as JsNode[]).length
+          ? (tag.quasis as Array<{ value: { cooked: string } }>)[0].value.cooked : null
+        if (typeof host !== 'string' || !/^[a-z][a-z0-9]*$/.test(host) || host === 'style' || host === 'script') continue
+        if (value.type === 'ArrayExpression') {
+          for (const child of value.elements as Array<JsNode | null>) if (child) add(child)
+        } else add(value)
+      }
+      return slots
+    },
     frameworkError,
     resourceInputs,
     exclusiveDefinitions,
@@ -781,6 +913,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     networkCalls,
     styleReceiver,
     dataReceiver,
+    forwardsFetch,
     memberName,
     cssInput: node => cssProof(evaluate(node)),
     urlInput: node => resourceProof(evaluate(node)),

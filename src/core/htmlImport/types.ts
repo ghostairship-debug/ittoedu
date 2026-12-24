@@ -35,6 +35,9 @@ export interface ImportDiagnostic {
 }
 
 export interface ExtractHtmlResourcesInput {
+  /** Save preparation can reuse dependency facts across changes to proven
+   * display text. Offsets are for this exact input only. */
+  collectTextRanges?: boolean
   /** Standalone webpages can carry literal reads of local data alongside scripts. */
   portableData?: boolean
   /** Pure syntax/proof only, scoped by the caller to one authorized capture. */
@@ -50,6 +53,7 @@ export interface ExtractHtmlResourcesInput {
 }
 
 export interface ExtractHtmlResourcesResult {
+  textRanges?: Array<{ start: number; end: number }>
   html: string
   /** Actual normalized local dependencies, including unresolved references. */
   localReferences: string[]

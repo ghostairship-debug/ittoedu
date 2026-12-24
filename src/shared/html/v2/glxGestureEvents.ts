@@ -35,6 +35,9 @@ export function nativeListeners(rules: GlxGesture[], legacyTiming = false) {
       active = true${names('enter').map(name => '\n      ' + call(name)).join('')}
     })`)
   for (const name of names('event')) add(`    element.addEventListener(${name}Target, event => ${call(name)})`)
+  for (const name of names('state')) add(`    window.addEventListener("glx.statechange", event => {
+      if (event.detail.id === ${name}Target || event.detail.sourceIds?.includes(${name}Target)) ${call(name)}
+    })`)
   for (const name of names('ended')) add(`    element.addEventListener("ended", event => ${call(name)})`)
   for (const name of names('animationend')) add(`    element.addEventListener("animationend", event => {
       if (event.target === element && (!${name}Target || event.animationName === ${name}Target)) ${call(name)}

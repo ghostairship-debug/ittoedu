@@ -7,11 +7,16 @@ export type FramePatch = {
   kind: 'text' | 'sheet' | 'style' | 'data-jump'
   path: FrameStep[]; child?: number; before: string; after: string
 } | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
+  | { kind: 'local-sheet'; before: string; after: string }
+  | { kind: 'caption'; selector: string; index: number; before: string; after: string; guard?: import('../liveTarget').LiveTarget['guard'] }
+  | { kind: 'caption-format'; format: import('../generatedTextFormat').GeneratedFormat }
+  | { kind: 'record'; writer: number; record: number; field: number; before: string; after: string }
   | { kind: 'prose'; path: FrameStep[]; child: number; size: number; from: FrameProse[]; to: FrameProse[] }
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
 /** Serialized into the author sandbox. This function must be self-contained. */
-export function installGlxFrameControl(previewReveals = false) {
+export function installGlxFrameControl(previewReveals: boolean, createProjection: typeof import('../htmlFrameAuthoring').createHtmlProjection,
+  scopeStyles: (sheet: HTMLStyleElement) => void) {
   let editable = true, running = true
   // The first author view must allow selecting even the last paragraph.
   // Once trial begins, freezing must preserve the actual progression instead.
@@ -50,7 +55,36 @@ export function installGlxFrameControl(previewReveals = false) {
   window.addEventListener('glx.pagehide', leave)
   window.addEventListener('pagehide', leave)
   const animations = new Set<Animation>(), media = new Set<HTMLMediaElement>()
-  function playback(play: boolean) {
+  let trialStarted = false
+  const entrances = new Map<KeyframeEffect, Pick<EffectTiming, 'easing' | 'fill'>>()
+  // Show the destination of one-shot reveals in the initial author view.
+  // A constant easing changes the sampled picture without seeking through
+  // delays, resolving finished, or dispatching the work's end handlers.
+  function exposeEntrance(item: Animation) {
+    const effect = item.effect
+    if (!(effect instanceof KeyframeEffect) || entrances.has(effect) || item.playbackRate <= 0 ||
+        item instanceof CSSTransition || item.timeline !== document.timeline) return
+    const timing = effect.getComputedTiming()
+    if (timing.iterations !== 1 || timing.iterationStart || !Number.isFinite(timing.activeDuration) || !timing.activeDuration) return
+    const frames = effect.getKeyframes()
+    const reversed = timing.direction === 'reverse' || timing.direction === 'alternate-reverse'
+    if (reversed) frames.reverse()
+    const a = frames[0], b = frames.at(-1)
+    if (!a || !b || Number(a.opacity) > Number(b.opacity) || b.visibility === 'hidden') return
+    const reveal = Number(a.opacity) < Number(b.opacity) || a.visibility === 'hidden' && b.visibility === 'visible'
+    const slide = (value: unknown) => typeof value === 'string' && /translate(?:3d|[XY])?\([^)]*[1-9]/i.test(value)
+    const settle = slide(a.transform) && (b.transform === 'none' ||
+      typeof b.transform === 'string' && /^translate[XY]?\(0(?:px|%)?(?:, 0(?:px|%)?)?\)$/.test(b.transform))
+    if (!reveal && !settle) return
+    entrances.set(effect, { easing: timing.easing, fill: timing.fill })
+    effect.updateTiming({ fill: 'both', easing: reversed ? 'linear(0,0)' : 'linear(1,1)' })
+  }
+  function playback(play: boolean, beforeWrite?: Set<Animation>) {
+    if (play && !trialStarted) {
+      trialStarted = true
+      for (const [effect, timing] of entrances) effect.updateTiming(timing)
+      entrances.clear()
+    }
     if (!play) {
       if (running) {
         const now = performance.now()
@@ -60,7 +94,15 @@ export function installGlxFrameControl(previewReveals = false) {
         }
       }
       for (const item of document.getAnimations?.() ?? []) {
-        if (item.playState === 'running' && item.playbackRate) { item.pause(); animations.add(item) }
+        if ((item.playState !== 'running' && !animations.has(item)) || !item.playbackRate) continue
+        // Freezing a transition started by the edit itself would show the old
+        // position indefinitely. Expose its new CSS value without advancing
+        // pre-existing transitions or firing the author's transitionend action.
+        if (beforeWrite && item instanceof CSSTransition && !beforeWrite.has(item)) item.cancel()
+        else {
+          if (item.playState === 'running') { item.pause(); animations.add(item) }
+          if (!trialStarted && editable) exposeEntrance(item)
+        }
       }
       for (const item of document.querySelectorAll<HTMLMediaElement>('audio,video')) {
         if (!item.paused && !item.ended) { item.pause(); media.add(item) }
@@ -76,11 +118,19 @@ export function installGlxFrameControl(previewReveals = false) {
     }
     running = play
   }
+  function paragraphLayout(node: Element) {
+    const root = node.closest('p'), anchor = node.closest('.reading-anchor')
+    const key = Symbol.for('flow-bilateral-layout')
+    return ((root && Reflect.get(root, key)) ?? (anchor && Reflect.get(anchor, key))) as
+      ReturnType<typeof import('../htmlInlineImageStyle').htmlImageLayout.mount>
+  }
   function locate(path: FrameStep[]) {
     let root: Element | Document = document
     for (const step of path) {
       // The compiler inserts its own script in head, never a style element.
       let hit: Element | undefined = root.children[step.index]
+      const layout: ReturnType<typeof paragraphLayout> = root instanceof Element ? paragraphLayout(root) : undefined
+      if (layout) hit = Array.from(root.children).filter(n => !layout.gap(n))[step.index]
       if (step.sheet !== undefined) hit = Array.from(root.children).filter(el => el.localName === 'style')[step.sheet]
       if (step.record) {
         const [attribute, key] = step.record
@@ -95,6 +145,16 @@ export function installGlxFrameControl(previewReveals = false) {
     return root instanceof Element ? root : undefined
   }
 
+  // Keep the active tab, focus and playback position when editing a fixed
+  // caption in a mounted program. Its script will run from the revised source
+  // on the next load. Until then, only reconnect the same original text.
+  const projection = createProjection(document)
+  const redraw = new MutationObserver(projection.remount)
+  function observeProjection() {
+    if (projection.active()) redraw.observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: projection.attributes() })
+    else redraw.disconnect()
+  }
   function sync(patches: FramePatch[]) {
     const writes: (() => void)[] = [], checks: (() => boolean)[] = []
     const responsive = new Set<HTMLImageElement>()
@@ -137,6 +197,46 @@ export function installGlxFrameControl(previewReveals = false) {
       }
     }
     for (const patch of patches) {
+      if (patch.kind === 'local-sheet') {
+        const id = 'gl-live-style'
+        const previous = document.getElementById(id)
+        if (previous && !(previous instanceof HTMLStyleElement)) throw Error()
+        change(() => document.getElementById(id)?.textContent ?? '', patch.before, patch.after, () => {
+          if (!patch.after) return previous?.remove()
+          const sheet = previous ?? document.createElement('style')
+          sheet.id = id
+          sheet.textContent = patch.after
+          if (!previous) document.head.prepend(sheet)
+          scopeStyles(sheet)
+        })
+        continue
+      }
+      if (patch.kind === 'caption') {
+        const node = projection.find(patch)
+        const absent = !node && (!!patch.guard || !document.querySelector(patch.selector))
+        if (projection.legacyReader() || !absent && (!node || node.nodeValue !== patch.before)) throw Error()
+        writes.push(() => {
+          projection.remember(patch, patch.before, patch.after)
+          if (node) node.nodeValue = patch.after
+          observeProjection()
+        })
+        checks.push(() => absent || projection.find(patch)?.nodeValue === patch.after)
+        continue
+      }
+      if (patch.kind === 'caption-format') {
+        writes.push(() => {
+          if (projection.applyFormat(patch.format) === undefined) throw Error()
+          observeProjection()
+        })
+        continue
+      }
+      if (patch.kind === 'record') {
+        if (patches.length !== 1) throw Error()
+        const observer = (window as Window & { __guolingText?: {
+          patch(writer: number, record: number, field: number, before: string, after: string): (() => boolean) | undefined
+        } }).__guolingText
+        return observer?.patch(patch.writer, patch.record, patch.field, patch.before, patch.after)
+      }
       const el = locate(patch.path)
       if (!el) throw Error()
       checks.push(() => el.isConnected && locate(patch.path) === el)
@@ -176,12 +276,16 @@ export function installGlxFrameControl(previewReveals = false) {
         }
         checks.push(() => matches(to))
       } else if (patch.kind === 'format') {
+        const createSpan = () => el instanceof SVGElement
+          ? document.createElementNS('http://www.w3.org/2000/svg', 'tspan')
+          : document.createElement('span')
         const matches = (parts: FrameText[]) => parts.every(({ text, style }, index) => {
           const node = children()[patch.child + index]
           if (style === undefined) return node instanceof Text && node.data === text
-          const expected = document.createElement('span').style
-          expected.cssText = style
-          return node instanceof HTMLSpanElement && node.attributes.length === 1 && node.style.cssText === expected.cssText &&
+          const expected = createSpan()
+          expected.style.cssText = style
+          return (node instanceof HTMLSpanElement || node instanceof SVGElement) && node.namespaceURI === expected.namespaceURI &&
+            node.localName === expected.localName && node.attributes.length === 1 && node.style.cssText === expected.style.cssText &&
             node.childNodes.length === 1 && node.firstChild instanceof Text && node.firstChild.data === text
         })
         if (!matches(patch.to)) {
@@ -191,7 +295,7 @@ export function installGlxFrameControl(previewReveals = false) {
           for (const { text, style } of patch.to) {
             if (style === undefined) fragment.append(text)
             else {
-              const span = document.createElement('span')
+              const span = createSpan()
               span.setAttribute('style', style)
               span.textContent = text
               fragment.append(span)
@@ -215,9 +319,28 @@ export function installGlxFrameControl(previewReveals = false) {
         })
       } else if (patch.kind === 'text') {
         // Match the parsed source child index, excluding both authored comments and origin markers.
-        const node = children()[patch.child!]
+        const layout = paragraphLayout(el)
+        const runs = layout ? children().filter(n => !layout.gap(n) &&
+          (!(n instanceof Text) || (layout.textRun(n)?.fragments[0] ?? n) === n)) : children()
+        const node = runs[patch.child!]
         if (!(node instanceof Text)) throw Error()
-        change(() => node.data, patch.before, patch.after, () => { node.data = patch.after })
+        // The trial may have advanced to a program-generated copy of the
+        // original words. A static patch must not overwrite that live value.
+        const runtime = window as Window & {
+          __glxStaticText?: { (node: Text): boolean | undefined; edit(node: Text, value: string): void }
+          __guolingText?: { lookup(node: Text): unknown }
+          __glxTextWriter?: { lookup(node: Text): unknown }
+        }
+        const capture = runtime.__glxStaticText
+        if (capture?.(node) === false || runtime.__guolingText?.lookup(node) || runtime.__glxTextWriter?.lookup(node))
+          return
+        change(() => layout?.textRun(node)?.text ?? node.data, patch.before, patch.after, () => {
+          const resume = layout?.pauseForInput()
+          try {
+            if (capture) capture.edit(node, patch.after)
+            else node.data = patch.after
+          } finally { resume?.() }
+        })
         checks.push(() => node.parentNode === el)
       } else if (patch.kind === 'data-jump') {
         change(() => el.getAttribute('data-jump') ?? '', patch.before, patch.after, () => {
@@ -234,6 +357,9 @@ export function installGlxFrameControl(previewReveals = false) {
         const a = document.createElement('span').style, b = document.createElement('span').style
         a.cssText = patch.before
         b.cssText = patch.after
+        // Entering or leaving a two-sided wrap adds or removes its measured
+        // layout consumer. Let the normal structural refresh mount the new one.
+        if (a.getPropertyValue('--flow-bilateral') !== b.getPropertyValue('--flow-bilateral')) throw Error()
         declarations(a, b, el.style)
       } else if (patch.kind === 'sheet' && el instanceof HTMLStyleElement && el.sheet) {
         const a = new CSSStyleSheet(), b = new CSSStyleSheet(), sheet = el.sheet
@@ -244,6 +370,7 @@ export function installGlxFrameControl(previewReveals = false) {
       } else throw Error()
     }
     // Inspect the complete set before writing. Never replay a click or input.
+    const beforeWrite = !running && writes.length ? new Set(document.getAnimations?.()) : undefined
     for (const write of writes) write()
     for (const image of responsive) {
       if (!image.hasAttribute('src') || image.hasAttribute('srcset') || image.closest('picture')?.querySelector('source[srcset]')) continue
@@ -252,12 +379,49 @@ export function installGlxFrameControl(previewReveals = false) {
       image.srcset = image.src + ' 1x'
       image.removeAttribute('srcset')
     }
-    if (!running) playback(false)
+    if (!running) playback(false, beforeWrite)
     return () => checks.every(check => check())
   }
-  addEventListener('message', event => {
+  // A structural edit can require a new program. Carry across only dirty
+  // native settings whose unique identity and defaults still match. Do not
+  // replay DOM events, touch free-form input, or write anything to storage.
+  function settings() {
+    const fields = new Map<string, HTMLInputElement | HTMLSelectElement | null>()
+    const controls = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      'input[type=number],input[type=range],input[type=checkbox],input[type=radio],select:not([multiple])')
+    for (const field of controls) {
+      const labels = Array.from(field.labels ?? [], label => label.textContent?.trim())
+      if (!field.name && !field.id && !labels.some(Boolean)) continue
+      const defaults = field instanceof HTMLSelectElement
+        ? Array.from(field.options, o => [o.value, o.defaultSelected])
+        : [field.defaultValue,field.defaultChecked,field.min,field.max,field.step]
+      const key = JSON.stringify([field.type,field.id,field.name,labels,defaults])
+      fields.set(key, fields.has(key) ? null : field)
+    }
+    return fields
+  }
+  addEventListener('message', async event => {
     if (event.source !== parent) return
     const m = event.data
+    if (m?.type === 'glx.edit.settings') {
+      const values = new Map<string,string | boolean>()
+      for (const [key, field] of settings()) {
+        if (!field || field.disabled) continue
+        const checked = field instanceof HTMLInputElement && (field.type === 'radio' || field.type === 'checkbox')
+        const before = field instanceof HTMLSelectElement
+          ? (Array.from(field.options).find(o => o.defaultSelected) ?? field.options[0])?.value
+          : checked ? field.defaultChecked : field.defaultValue
+        const value = checked ? field.checked : field.value
+        if (value !== before) values.set(key,value)
+        else if (m.restore instanceof Map && m.restore.has(key)) {
+          const next = m.restore.get(key)
+          if (checked && typeof next === 'boolean') field.checked = next
+          else if (!checked && typeof next === 'string') field.value = next
+        }
+      }
+      event.ports[0]?.postMessage(values)
+      return
+    }
     if (m?.type === 'glx.edit.control') {
       editable = m.editable
       if (preparation && m.playing) {
@@ -267,9 +431,26 @@ export function installGlxFrameControl(previewReveals = false) {
       playback(m.playing)
     }
     if (m?.type !== 'glx.edit.patch') return
-    const done = (ok: boolean) => parent.postMessage({ type: 'glx.edit.result', request: m.request, revision: m.revision, ok }, '*')
+    const done = (ok: boolean, unchanged = false) =>
+      parent.postMessage({ type: 'glx.edit.result', request: m.request, revision: m.revision, ok, unchanged }, '*')
     try {
+      // Only the picture being replaced carries a data URL in the patch.
+      // Match it to its leased original locally, then let sync recheck the
+      // actual DOM value alongside every other edit before writing anything.
+      for (const patch of m.patches as FramePatch[]) {
+        if (patch.kind !== 'image' || patch.name !== 'src' || !patch.previous?.startsWith('data:image/')) continue
+        const src = locate(patch.path)?.getAttribute('src')
+        const match = src && /^courseware-preview:\/\/[^/]+\/[a-f0-9]{64}\/file\/images\/([a-z]+)-([a-f0-9]{64})(#.*)?$/.exec(src)
+        if (!match) continue
+        const prefix = 'data:image/' + match[1] + ';base64,', fragment = match[3] ?? ''
+        if (!patch.previous.startsWith(prefix) || !patch.previous.endsWith(fragment)) continue
+        const encoded = patch.previous.slice(prefix.length, patch.previous.length - fragment.length)
+        const bytes = (Uint8Array as Uint8ArrayConstructor & { fromBase64(text: string): Uint8Array<ArrayBuffer> }).fromBase64(encoded)
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === match[2]) patch.previous = src
+      }
       const verify = sync(m.patches)
+      if (!verify) return done(false, true)
       // Allow mutation observers and the page's own reconciliation to run.
       setTimeout(() => done(verify()), 0)
     } catch { done(false) }

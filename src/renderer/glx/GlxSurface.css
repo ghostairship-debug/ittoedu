@@ -207,8 +207,8 @@
 }
 .glx-surface-removal footer { display: flex; justify-content: flex-end; gap: 6px }
 .glx-surface-removal button[type=submit] { background: var(--danger-soft); color: var(--danger) }
-.glx-surface-overlap { width: 190px; max-height: 160px; flex-direction: column }
-.glx-surface-overlap > strong { padding: 5px 8px }
+.glx-surface-overlap { width: 202px; max-height: min(322px, calc(100% - 52px)); flex-direction: column }
+.glx-surface-overlap > strong { padding: 5px 8px; overflow-wrap: anywhere }
 .glx-surface-overlap > button {
   flex-shrink: 0;
   background: transparent;

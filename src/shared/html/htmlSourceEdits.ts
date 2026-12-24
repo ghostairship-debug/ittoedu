@@ -1,3 +1,4 @@
+import { parseExpressionAt, type AnyNode } from 'acorn'
 import { inspectHtmlSource, flattenHtmlSourceNodes, sameHtmlSourceAddress, type HtmlSourceNode } from './htmlSourceStructure'
 import { scanHtmlSource } from './htmlSourceScanner'
 import type { HtmlSourceEditCommand } from './sourceEditCommands'
@@ -55,17 +56,22 @@ function attributeSplices(source: string, target: HtmlSourceNode, patch: Record<
   return edits
 }
 
-function changeJson(value: unknown, path: readonly (string | number)[], replacement: unknown): unknown {
-  if (path.length === 0) return replacement
-  const [key, ...rest] = path
-  if (Array.isArray(value)) {
-    if (typeof key !== 'number' || key >= value.length) throw new Error('JSON 数组位置已不存在')
-    const changed = [...value]; changed[key] = changeJson(value[key], rest, replacement); return changed
+// The source inspector already verified JSON. Locate just the requested value
+// so a caption edit cannot reformat embedded assets or round unrelated IDs.
+function jsonRange(raw: string, path: readonly (string | number)[]) {
+  if (!path.length) return { start: 0, end: raw.length }
+  let node: AnyNode = parseExpressionAt(raw, 0, { ecmaVersion: 'latest' })
+  for (const key of path) {
+    if (typeof key === 'number' && node.type === 'ArrayExpression' && node.elements[key]) {
+      node = node.elements[key]!
+    } else if (typeof key === 'string' && node.type === 'ObjectExpression') {
+      const entry: AnyNode | undefined = node.properties.findLast(p =>
+        p.type === 'Property' && p.key.type === 'Literal' && p.key.value === key)
+      if (entry?.type !== 'Property') throw new Error('JSON 数据属性已不存在')
+      node = entry.value
+    } else throw new Error('JSON 数据位置已不存在')
   }
-  if (!value || typeof value !== 'object' || typeof key !== 'string' || !Object.hasOwn(value, key))
-    throw new Error('JSON 数据属性已不存在')
-  return Object.fromEntries(Object.entries(value).map(([name, child]) => [name,
-    name === key ? changeJson(child, rest, replacement) : child]))
+  return node
 }
 
 /** Produce a precise source patch; the caller retains the document's existing transaction and save owner. */
@@ -110,11 +116,12 @@ export function applyHtmlSourceEdit(source: string, command: HtmlSourceEditComma
       const raw = source.slice(data.address.from, data.address.to)
       const newline = raw.includes('\r\n') ? '\r\n' : '\n'
       const indent = raw.match(/\n([\t ]+)\S/)?.[1]
-      let updated = JSON.stringify(changeJson(data.value, command.path, command.value), null, indent)
+      const { start, end } = jsonRange(raw, command.path)
+      let updated = JSON.stringify(command.value, null, indent)
       // Do not turn JSON strings into an executable closing script tag.
       updated = updated.replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
       if (newline === '\r\n') updated = updated.replace(/\n/g, newline)
-      edits = [{ from: data.address.from, to: data.address.to, text: updated }]
+      edits = [{ from: data.address.from + start, to: data.address.from + end, text: updated }]
     } else {
       if (!target?.address) return fail('源码目标已变化，请重新选择', 'source-changed')
       if (command.type === 'text') {

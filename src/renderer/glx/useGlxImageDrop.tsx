@@ -12,7 +12,7 @@ import { isEditorTextInputEvent } from '../editing/inputFocus'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { readImageDimensions } from '../project/assetManager'
 import { surfaceLocalPoint } from './glxSurfaceGeometry'
-import { acceptsImages, dragImageChoice, imageFile, ORIGINAL, readImageChoice, readImageTransfer, type ImageInput } from './glxImageTransfer'
+import { acceptsImages, acceptsMaterials, droppedMaterials, MATERIALS, dragImageChoice, imageFile, ORIGINAL, readImageChoice, readImageTransfer, type ImageInput } from './glxImageTransfer'
 import './glxImageDrop.css'
 
 type Props = {
@@ -99,7 +99,7 @@ export function useGlxImageDrop(props: Props) {
   }
   function check() {
     if (!current() || live.current.snapshot?.revision !== snapshot?.revision)
-      throw new Error('页面或原稿已改变，请重新选择图片。')
+      throw new Error('页面或原稿已改变，请重新选择素材。')
   }
   function fail(error: unknown) {
     if (current()) onError(error instanceof Error ? error.message : String(error))
@@ -159,24 +159,63 @@ export function useGlxImageDrop(props: Props) {
     if (file) await apply({ kind: 'replace', filename: file.name, bytes: Uint8Array.from(file.bytes), mimeType: file.mimeType })
   }
 
+  async function placeMaterials(transfer: DataTransfer, point: Point, libraryOnly: boolean) {
+    if (!page || !project || !snapshot) return
+    const { documentId, epoch, revision: baseRevision } = snapshot
+    const scope = { documentId, epoch, baseRevision }
+    const glx = window.desktopAPI.glx!
+    const material = transfer.getData(MATERIALS)
+    if (material) {
+      const selection = JSON.parse(material)
+      if (selection.documentId !== documentId || selection.epoch !== epoch || selection.revision !== baseRevision)
+        throw new Error('素材来源已改变，请重新拖动。')
+      const { materialPlacements, projectMaterials } = await import('./glxMaterials')
+      const available = new Set(projectMaterials(project).items.filter(row => !row.unavailable).map(row => row.path))
+      const paths = selection.paths
+      if (!Array.isArray(paths) || !paths.length || paths.some(path => !available.has(path))) throw new Error('请重新选择可放置的素材。')
+      const { operations, ids } = materialPlacements(project, page.id, paths, point, stateId)
+      check()
+      receive(await glx({ type: 'project', ...scope, operations }))
+      if (current()) { onError(''); onSelect(ids) }
+      return
+    }
+    const { skipped, ...inputs } = await droppedMaterials(transfer, media)
+    check()
+    const result = await glx({ type: 'materials', ...scope, ...inputs, pageId: page.id, stateId, point, libraryOnly })
+    if (!result) return
+    receive(result)
+    if (!current()) return
+    if (!libraryOnly) {
+      const before = new Set(project.canvas.blocks.map(b => b.id))
+      onSelect(modelToProjectData(result.model).canvas.blocks.filter(b => !before.has(b.id)).map(b => b.id))
+    }
+    skipped.push(...result.skipped ?? [])
+    onError(skipped.length ? '已加入可用素材，未加入 ' + skipped.join('；') : '')
+  }
+
   useLayoutEffect(() => {
     const node = root.current
     if (!active || !node || !page || !project) return
     const viewport = viewportPage(node, page.id)?.closest<HTMLElement>('.glx-surface-viewport')
     if (!viewport) return
     function locate(event: Screen) { return placement(node!, page!, event) }
-    function remember(event: PointerEvent) { anchor.current = locate(event) }
+    // Text and screenshots use the last canvas click. Moving the mouse to
+    // the toolbar must not relocate a paste or measure the page on each move.
+    function remember(event: PointerEvent) { if (event.button === 0) anchor.current = locate(event) }
     function target(event: DragEvent) {
       const id = (event.target as Element)?.closest?.<HTMLElement>('.glx-surface-block')?.dataset.blockId
       const item = id && project!.canvas.blocks.find(item => item.id === id)
       return item && !item.locked && !item.hidden && isGlxImage(item.path) ? item.id : undefined
     }
     function over(event: DragEvent) {
-      if (!event.dataTransfer || !acceptsImages(event.dataTransfer)) return
+      if (!event.dataTransfer || !acceptsImages(event.dataTransfer) && !acceptsMaterials(event.dataTransfer)) return
       event.preventDefault()
       event.stopPropagation()
       event.dataTransfer.dropEffect = 'copy'
-      viewport!.dataset.pictureDrop = target(event) ? '松开后选择替换或另放' : '放到此处'
+      const library = acceptsMaterials(event.dataTransfer) && !event.dataTransfer.types.includes(MATERIALS)
+      const replace = target(event) && acceptsImages(event.dataTransfer) && event.dataTransfer.items?.length === 1
+      viewport!.dataset.pictureDrop = event.altKey && library ? '仅加入素材库' : replace
+        ? '松开后选择替换或另放' : library ? '放到此处 · 按住 Alt 仅入库' : '放到此处'
     }
     function leave(event?: DragEvent) {
       if (event?.relatedTarget instanceof Node && viewport!.contains(event.relatedTarget)) return
@@ -185,13 +224,18 @@ export function useGlxImageDrop(props: Props) {
     function drop(event: DragEvent) {
       leave()
       const transfer = event.dataTransfer
-      if (!transfer || !acceptsImages(transfer)) return
+      if (!transfer || !acceptsImages(transfer) && !acceptsMaterials(transfer)) return
       event.preventDefault()
       event.stopPropagation()
       const point = locate(event), blockId = target(event)
       const screen = { clientX: event.clientX, clientY: event.clientY }
       anchor.current = point
       open(false)
+      if (acceptsMaterials(transfer) && (event.altKey || !acceptsImages(transfer) || transfer.files.length > 1 ||
+          transfer.files.length === 1 && !imageFile(transfer))) {
+        void track(placeMaterials(transfer, point, event.altKey)).catch(fail)
+        return
+      }
       void track(readImageTransfer(transfer, media).then(input => {
         check()
         if (blockId) ask({ input, point, screen, blockId })
@@ -208,7 +252,6 @@ export function useGlxImageDrop(props: Props) {
       void track(readImageTransfer(event.clipboardData, media).then(input => apply(input, at))).catch(fail)
     }
     viewport.addEventListener('pointerdown', remember)
-    viewport.addEventListener('pointermove', remember)
     viewport.addEventListener('dragover', over)
     viewport.addEventListener('dragleave', leave)
     viewport.addEventListener('drop', drop)
@@ -216,7 +259,6 @@ export function useGlxImageDrop(props: Props) {
     return () => {
       leave()
       viewport.removeEventListener('pointerdown', remember)
-      viewport.removeEventListener('pointermove', remember)
       viewport.removeEventListener('dragover', over)
       viewport.removeEventListener('dragleave', leave)
       viewport.removeEventListener('drop', drop)

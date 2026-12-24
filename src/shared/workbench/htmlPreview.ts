@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
 import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
-  componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText,
+  componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText, type HtmlPreviewStylePatch,
 } from '../html/preview/contracts'
 export { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
   type HtmlAnimationCommand, type HtmlElementProbe, type HtmlEntryStylePatch, type HtmlJsxText, type HtmlPointProbeRequest,
@@ -46,6 +46,10 @@ const span = z.object({
 }).strict()
 
 const rect = z.object({ x: coordinate, y: coordinate, width: extent, height: extent }).strict()
+
+/** UTF-16 offsets within one resolved DOM text node. */
+const textStyleRange = z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive() }).strict()
+export type HtmlTextStyleRange = z.infer<typeof textStyleRange>
 
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('html-preview.table-plan'), documentId: id, epoch: id, baseRevision: revision,
@@ -96,7 +100,8 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     target: targetHandle,
     change: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('text'), value: text }).strict(),
-      z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()) }).strict(),
+      z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()),
+        range: textStyleRange.optional() }).strict(),
       z.object({ kind: z.literal('geometry'), geometry: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap() }).strict(),
       componentAuthorRecordSchema.shape.overrides.shape.inlineImage.unwrap().extend({ kind: z.literal('inline-image') }),
       z.object({
@@ -122,8 +127,13 @@ export interface HtmlPreviewSourceLocator {
   targetKind: z.infer<typeof htmlPreviewTargetKindSchema>
   elementSpan: { start: number; end: number }
   valueSpan: { start: number; end: number } | null
+  hasTextSiblings?: boolean
   attributeName: string | null
   expectedRaw: string
+  /** Whether a program-rendered text run has a writer, independent of its box. */
+  liveText?: 'source' | 'display' | 'none' | 'program'
+  liveRange?: boolean
+  liveImage?: boolean
   authoring?: { authorKey: string; record: ComponentAuthorRecord }
 }
 
@@ -164,9 +174,14 @@ export interface HtmlPreviewLease {
 }
 
 export type HtmlPreviewEditOutcome =
-  | { status: 'applied'; revision: number; savedRevision: number | null; dirty: true; patch: { handle: string; kind: 'text' | 'image'; value: string; rewroteResponsive?: boolean; authoringRecords?: z.infer<typeof componentAuthorRecordsSchema>; authoringAnchor?: string } }
+  | { status: 'applied'; revision: number; savedRevision: number | null; dirty: true; patch: { handle: string; kind: 'text' | 'image'; value: string; rewroteResponsive?: boolean; authoringRecords?: z.infer<typeof componentAuthorRecordsSchema>; authoringAnchor?: string
+      lineBreaks?: { forward: HtmlPreviewStylePatch; reverse: HtmlPreviewStylePatch }
+      liveStyle?: import('../html/liveStyleScope').FrameStyleChange
+      recompute?: boolean
+      format?: import('../html/generatedTextFormat').GeneratedFormat
+      live?: { selector: string; index?: number; frame?: string; restore?: boolean; guard?: import('../html/liveTarget').LiveTarget['guard'] } } }
   | { status: 'unchanged'; revision: number }
-  | { status: 'rejected'; reason: 'stale-epoch' | 'stale-revision' | 'stale-binding' | 'lease-released' | 'source-changed' | 'not-editable' | 'conflict' }
+  | { status: 'rejected'; reason: 'stale-epoch' | 'stale-revision' | 'stale-binding' | 'lease-released' | 'source-changed' | 'not-editable' | 'conflict'; detail?: string }
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease

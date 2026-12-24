@@ -1,5 +1,6 @@
 import type { DocumentModel } from '../../shared/workbench/document'
 import { parseProject, type ProjectData } from './guolingProject'
+import { rebindSharedPages } from './sharedPageRebind'
 
 const DECK_PATH = '.guoling/deck.json'
 const CANVAS_PATH = '.guoling/canvas.json'
@@ -8,6 +9,11 @@ const BINDINGS_PATH = '.guoling/bindings.json'
 const textDecoder = new TextDecoder('utf-8', { fatal: true })
 const fileDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const textEncoder = new TextEncoder()
+
+// modelToProjectData and projectDataToGlxModel bracket one native edit.
+// Reuse its decoded HTML while the session's original byte view is alive,
+// without pinning another copy of embedded media in the undo history.
+const decodedHtml = new WeakMap<Uint8Array, WeakRef<{ text: string }>>()
 
 function decodeJson(bytes: Uint8Array | undefined, label: string): unknown {
   if (!bytes) throw new Error(`缺少 GLX v2 工程文件: ${label}`)
@@ -38,7 +44,11 @@ export function modelToProjectData(model: DocumentModel): ProjectData {
     if (name === DECK_PATH || name === CANVAS_PATH || name === BINDINGS_PATH) continue
     if (isBinaryAsset(name, bytes)) files[name] = bytes
     else {
-      try { files[name] = fileDecoder.decode(bytes) }
+      try {
+        const text = fileDecoder.decode(bytes)
+        files[name] = text
+        if (/\.html?$/i.test(name)) decodedHtml.set(bytes, new WeakRef({ text }))
+      }
       catch { files[name] = bytes }
     }
   }
@@ -47,13 +57,30 @@ export function modelToProjectData(model: DocumentModel): ProjectData {
 
 export function projectDataToGlxModel(data: ProjectData, current: DocumentModel): Extract<DocumentModel, { kind: 'text' }> {
   if (current.kind !== 'text' || !current.resources.glx) throw new Error('当前文档不是 GLX v2 工程')
+  // Direct source edits, agent commits and undo all pass this boundary.
+  // Derive placements before publishing the new revision, without touching
+  // the caller's project or decoding unrelated files in the old model.
+  if ((data.deck.pages.length === 1 || data.deck.pages.some(page => page.view)) && current.resources.assets[DECK_PATH]) {
+    const assets = current.resources.assets
+    const deck = decodeJson(assets[DECK_PATH], DECK_PATH) as ProjectData['deck']
+    const files: ProjectData['files'] = Object.create(null)
+    for (const { path } of deck.pages) {
+      const bytes = assets[path]
+      if (bytes) files[path] = decodedHtml.get(bytes)?.deref()?.text ?? bytes
+    }
+    const draft = { ...data, deck: { ...data.deck } }
+    if (rebindSharedPages({ deck, files }, draft)) data = parseProject(draft)
+  }
   const assets: Record<string, Uint8Array> = {
     [DECK_PATH]: encodeJson(data.deck),
     [CANVAS_PATH]: encodeJson(data.canvas),
     [BINDINGS_PATH]: encodeJson(data.bindings),
   }
   for (const [name, value] of Object.entries(data.files)) {
-    assets[name] = typeof value === 'string' ? textEncoder.encode(value) : value
+    const previous = current.resources.assets[name]
+    assets[name] = typeof value !== 'string' ? value
+      : previous && decodedHtml.get(previous)?.deref()?.text === value
+        ? new Uint8Array(previous) : textEncoder.encode(value)
   }
   const resources = { assets, components: {}, glx: current.resources.glx }
   return {

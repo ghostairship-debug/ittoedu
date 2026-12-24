@@ -9,8 +9,29 @@ import { compileHtmlModules } from '../../src/main/workbench/htmlImport/compileH
 import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
+import { legacyHtml } from '../helpers/legacyHtml'
 
 describe('offline browser compatibility', () => {
+  it('keeps independent content available in the GLX preview and both readers beside an orphaned hand edit', async () => {
+    const original = legacyHtml('<body><h1>Available</h1></body>', {
+      orphan: { kind: 'text', binding: { kind: 'dom', baseline: 'Missing',
+        path: [{ tag: 'body', index: 1 }, { tag: 'aside', index: 3 }] }, overrides: { text: 'Saved draft' } },
+    })
+    const project = modelToProjectData(createGlxModel({ title: 'Legacy', files: { 'index.html': Buffer.from(original) } }))
+    for (const editing of [true, false]) {
+      const preview = await renderGlxSource(project, 'index.html', { editing, renderOffice: async () => '', mediaUrl: path => path })
+      expect(preview).toContain('Available')
+      expect(preview).not.toContain('Saved draft')
+    }
+    for (const input of [original, project]) {
+      const reader = await compileDelivery(input)
+      expect(reader.html).toContain('<h1>Available</h1>')
+      expect(reader.html).not.toMatch(/cw-html-authoring-records|Saved draft|window.oldSoftware/)
+      expect(reader.diagnostics.join(' ')).toContain('1 处旧手改')
+    }
+    expect(project.files['index.html']).toBe(original)
+  })
+
   it('executes classic siblings, TS, nested documents and event bodies without changing the original', async () => {
     const native = 'this.textContent = event.type; return false'
     const handler = "'use strict';class Answer { accessor value = 9 };this.textContent=event.type+new Answer().value;return false"

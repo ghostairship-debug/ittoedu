@@ -1,6 +1,6 @@
 import type { ProjectData } from '../../../core/v2/guolingProject'
 import { blockScale } from '../../../shared/workbench/glxBlockDisplay'
-import { imageAppearance, imageStyles } from '../../../shared/workbench/glxImageDisplay'
+import { imageAppearance, imageRaster } from '../../../shared/workbench/glxImageDisplay'
 import { intersection, mediaMaskRectangles, regionMask, selectionBounds, type Box, type Mark, type Point, type Size } from '../../workbench/regions/regionGeometry'
 
 type Placement = ProjectData['canvas']['blocks'][number]
@@ -20,13 +20,7 @@ function corners({ x, y, width, height }: Box) {
 export function bitmapPlacement(block: Placement, source: Size) {
   const spec = imageAppearance(block.image), scale = blockScale(block)
   const w = scale?.width ?? block.frame.w, h = scale?.height ?? block.frame.h
-  const { image } = imageStyles({ w, h }, spec)
-  const boxWidth = parseFloat(image.width) * w / 100, boxHeight = parseFloat(image.height) * h / 100
-  const fit = (spec.fit === 'cover' ? Math.max : Math.min)(boxWidth / source.width, boxHeight / source.height)
-  const dw = spec.fit === 'stretch' ? boxWidth : source.width * fit
-  const dh = spec.fit === 'stretch' ? boxHeight : source.height * fit
-  const left = -boxWidth / 2 + (boxWidth - dw) * (spec.focusX ?? .5)
-  const top = -boxHeight / 2 + (boxHeight - dh) * (spec.focusY ?? .5)
+  const { clip, image, left, top, dw, dh, ellipse } = imageRaster({ w, h }, spec, source)
   const angle = (block.rotation ?? 0) * Math.PI / 180, rotation = spec.rotation * Math.PI / 180
   const fw = block.frame.w, fh = block.frame.h
   const width = Math.abs(Math.cos(angle)) * fw + Math.abs(Math.sin(angle)) * fh
@@ -49,7 +43,8 @@ export function bitmapPlacement(block: Placement, source: Size) {
     ctx.transform((right.x - origin.x) / w, (right.y - origin.y) / w,
       (bottom.x - origin.x) / h, (bottom.y - origin.y) / h, origin.x, origin.y)
     ctx.beginPath()
-    ctx.roundRect(0, 0, w, h, Math.min(spec.cornerRadius, w / 2, h / 2))
+    if (ellipse) ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2)
+    else ctx.roundRect(0, 0, w, h, Math.min(spec.cornerRadius, w / 2, h / 2))
     ctx.restore()
   }
   const toImage = (point: Point) => {
@@ -59,6 +54,7 @@ export function bitmapPlacement(block: Placement, source: Size) {
   }
   const appearance = { opacity: spec.opacity, filter: image.filter }
   const frame = { position: 'absolute', overflow: 'hidden', width: fw / width * 100 + '%', height: fh / height * 100 + '%',
+    maskImage: clip.maskImage, maskComposite: clip.maskComposite,
     borderRadius: spec.cornerRadius / w * 100 + '% / ' + spec.cornerRadius / h * 100 + '%',
     left: '50%', top: '50%', transform: 'translate(-50%, -50%) rotate(' + (block.rotation ?? 0) + 'deg)' } as const
   const xScale = fw / w, yScale = fh / h
@@ -72,7 +68,7 @@ export function bitmapPlacement(block: Placement, source: Size) {
   function unproject(rectangles: Box[]) {
     if (!visible || !rectangles.length) return []
     const quads = rectangles.map(box => corners(box).map(toImage))
-    if (!spec.cornerRadius && (block.rotation ?? 0) % 90 === 0)
+    if (!ellipse && !spec.cornerRadius && (block.rotation ?? 0) % 90 === 0)
       return quads.flatMap(q => intersection(bounds(q), visible) ?? [])
     // A rotated strip is a polygon, not its bounding box. Paint in original
     // coordinates so gaps and excluded corners cannot become selected.
@@ -91,7 +87,7 @@ export function bitmapPlacement(block: Placement, source: Size) {
     return mediaMaskRectangles({ crop, rgba: ctx.getImageData(0, 0, source.width, source.height).data }, toPixels(visible, source), crop)
   }
   return { width, height, frame, raster, appearance, visible, toImage, unproject,
-    roundedFrame: spec.cornerRadius ? traceFrame : undefined }
+    roundedFrame: ellipse || spec.cornerRadius ? traceFrame : undefined }
 }
 
 function toPixels(rect: Box, { width, height }: Size) {

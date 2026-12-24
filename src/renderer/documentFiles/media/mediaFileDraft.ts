@@ -33,7 +33,8 @@ export class MediaFileDraft {
     return { binding: { ...this.state.base.binding }, operations: structuredClone(this.state.operations) }
   }
   private update(patch: Partial<MediaFileDraftState>) { if (this.disposed) return; this.state = { ...this.state, ...patch }; this.listeners.forEach(listener => listener()) }
-  private async render(operations: readonly MediaFileOperation[], redo: readonly MediaFileOperation[]) {
+  private async render(operations: readonly MediaFileOperation[], redo: readonly MediaFileOperation[],
+    previous?: Pick<MediaFileDraftState, 'operations' | 'redo'>) {
     const generation = ++this.generation
     this.update({ operations, redo, busy: operations.length ? 'preview' : null, error: null, previewReady: false })
     if (!operations.length) { this.update({ preview: this.state.base, previewReady: true }); return }
@@ -47,12 +48,16 @@ export class MediaFileDraft {
           busy: null, previewReady: true })
       }
     } catch (error) {
-      if (generation === this.generation) this.update({ busy: null, error: error instanceof Error ? error.message : String(error), previewReady: false })
+      if (generation === this.generation) this.update({ busy: null, error: error instanceof Error ? error.message : String(error),
+        previewReady: !!previous, ...previous })
     }
   }
   async apply(operation: MediaFileOperation) {
     if (this.state.busy || !this.state.previewReady) return
-    await this.render([...this.state.operations, operation], [])
+    // A failed pixel operation (such as no matching colour) leaves the
+    // previous preview intact. Keep it editable without a spurious undo.
+    const { operations, redo } = this.state
+    await this.render([...operations, operation], [], operation.type.startsWith('image.') ? { operations, redo } : undefined)
   }
   async undo() {
     if (!this.state.operations.length || this.state.busy === 'save' || this.state.busy === 'reload') return

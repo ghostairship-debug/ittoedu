@@ -1,12 +1,14 @@
 // @vitest-environment node
-import type { BrowserWindow } from 'electron'
+import { dialog, type BrowserWindow } from 'electron'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import type { GlxAction } from '../../src/shared/workbench/glxDesktop'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { block } from '../helpers/glxProgramSession'
 
-vi.mock('electron', () => ({ app: {}, dialog: {} }))
+vi.mock('electron', () => ({ app: {}, dialog: { showOpenDialog: vi.fn() } }))
 
 const files = { 'A.html': '<p>原来</p>', 'B.html': '<p>原来</p>', 'style.css': '' }
 const edit = { path: 'A.html', before: files['A.html'], after: '<p>现在</p>' }
@@ -20,6 +22,22 @@ async function openProject() {
     })
   return { ...h, change }
 }
+
+it('honors the desktop choice to insert independent sections as one page', async () => {
+  const h = await openProject()
+  const input = join(h.root, '笔记.html')
+  const html = '<section><h1>山</h1></section><section><h1>河</h1></section>'
+  await writeFile(input, html)
+  vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: [input] })
+  const pageId = h.snapshot().deck.pages[0].id
+  await operateGlx(h.host, {} as BrowserWindow, {
+    type: 'add-page', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    pageId, importFile: true, keepTogether: true,
+  })
+  const { deck, files } = h.snapshot()
+  expect(deck.pages).toHaveLength(2)
+  expect(files[deck.pages[1].path]).toContain(html)
+})
 
 it('edits several originals and places a new HTML file in one undoable desktop change', async () => {
   const h = await openProject()

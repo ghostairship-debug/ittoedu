@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { blockOnPage, blocksForPage, canAnchorPlacement, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { bounds, changes, rotate, scaled } from './glxSurfaceGeometry'
 import { NumberInput, RectFields } from './GlxInspectorFields'
-import { readNumber, readRect, type InspectorForms } from './useGlxInspectorDrafts'
+import { decimal, readNumber, readRect, type InspectorForms } from './useGlxInspectorDrafts'
 
 type Block = ProjectData['canvas']['blocks'][number]
 type Operations = ProjectEditInput['operations']
@@ -21,12 +21,82 @@ function common<T>(items: T[]): T | undefined {
   return items.every(item => item === items[0]) ? items[0] : undefined
 }
 
+function WebViewControl({ block, commit }: { block: Block; commit: InspectorForms['commit'] }) {
+  const current = block.webView ?? { zoom: 1, x: .5, y: .5 }
+  const [drag, setDrag] = useState<typeof current>()
+  const grab = useRef({ x: 0, y: 0 })
+  const view = drag ?? current
+  function save(value: typeof view) {
+    setDrag(undefined)
+    if (value.x === current.x && value.y === current.y && value.zoom === current.zoom) return
+    void commit([{ op: 'block.update', blockId: block.id, patch: { webView: value.zoom === 1 ? null : value } }])
+  }
+  const clamp = (n: number) => Math.max(0, Math.min(1, n))
+  const fraction = 1 / view.zoom
+  function at(event: React.PointerEvent<HTMLDivElement>, start = false) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height
+    if (start) grab.current = event.currentTarget === event.target
+      ? { x: fraction / 2, y: fraction / 2 }
+      : { x: x - view.x * (1 - fraction), y: y - view.y * (1 - fraction) }
+    return { zoom: view.zoom, x: clamp((x - grab.current.x) / (1 - fraction)), y: clamp((y - grab.current.y) / (1 - fraction)) }
+  }
+  return <>
+    <label className="glx-setting">局部取景
+      <select aria-label="网页局部取景" value={view.zoom} onChange={e => save({ ...current, zoom: Number(e.target.value) })}>
+        <option value="1">显示完整网页</option>
+        {[1.25, 1.5, 2, 3, 4, 6, 8].map(n => <option value={n} key={n}>{n} 倍</option>)}
+      </select>
+    </label>
+    {view.zoom > 1 && <>
+      <div role="group" aria-label="取景位置" tabIndex={0} style={{ position:'relative', cursor:'move', touchAction:'none',
+        background:'var(--surface-muted)', aspectRatio: Math.max(1.5, Math.min(4, block.frame.w / block.frame.h)) }}
+        onPointerDown={event => {
+          if (event.button !== 0) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setDrag(at(event, true))
+        }}
+        onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setDrag(at(event)) }}
+        onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) save(at(event)) }}
+        onPointerCancel={() => setDrag(undefined)}
+        onLostPointerCapture={() => setDrag(undefined)}
+        onKeyDown={event => {
+          const dx = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+          const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+          if (!dx && !dy) return
+          event.preventDefault()
+          event.stopPropagation()
+          save({ zoom: view.zoom, x: clamp(view.x + .05 * dx), y: clamp(view.y + .05 * dy) })
+        }}>
+        <div style={{ position:'absolute', border:'2px solid var(--glx-focus, currentColor)', boxSizing:'border-box',
+          width:fraction * 100 + '%', height:fraction * 100 + '%',
+          left:view.x * (1 - fraction) * 100 + '%', top:view.y * (1 - fraction) * 100 + '%' }} />
+      </div>
+      <small>拖动取景框或按方向键平移。只改变这一处的视野。</small>
+    </>}
+  </>
+}
+
+function SelectionEdges({ rect, draft }: { rect: ReturnType<typeof bounds>; draft?: FormData }) {
+  const value = (key: keyof typeof rect) => {
+    const text = String(draft?.get(key) ?? rect[key]).trim()
+    return decimal.test(text) ? Number(text) : NaN
+  }
+  const x = value('x'), y = value('y')
+  return <div className="glx-inspector__edges" role="group" aria-label="选区边界">
+    {[x, y, x + value('w'), y + value('h')].map((n, i) =>
+      <small key={i}>{'左上右下'[i]} {Number.isFinite(n) ? Number(n.toFixed(6)) : '—'}</small>)}
+  </div>
+}
+
 export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPages, readOnly, onDemonstrate }: Props) {
   const [reset, clear] = useState(0)
   const { drafts, bindForm, put, commit } = forms
   const items = chosen.filter(b => !b.locked && !b.hidden)
   const single = chosen.length === 1 ? chosen[0] : undefined
+  const zoom = common(items.map(b => b.zoomBand ? b.zoomBand.side + ':' + b.zoomBand.at : 'all'))
   const hasMany = chosen.length > 1
+  const rect = hasMany && items.length ? bounds(items) : undefined
   const selection = chosen.map(b => b.id).sort()
   const groupKey = JSON.stringify([pageId, selection])
   const style = 'appearance:' + groupKey
@@ -84,7 +154,7 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
       : [{ op: 'block.resize', blockId: b.id, w, h, [axis]: value }])
   }
 
-  const stamp = JSON.stringify([selection, reset, items.map(b => [b.frame, b.rotation, b.opacity])])
+  const stamp = JSON.stringify([selection, reset, drafts.get(style)?.input?.restored, items.map(b => [b.frame, b.rotation, b.opacity])])
   return <>
     {hasMany && <p>选中 {chosen.length} 项　可改 {items.length} 项　跳过 {chosen.length - items.length} 项</p>}
     {!items.length ? <p>在图层中解锁或显示对象后可修改属性。</p> : <div className="glx-object-controls" inert={readOnly}>
@@ -99,9 +169,10 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
       {single?.adjusted && onDemonstrate && <button type="button" className="glx-demonstrate" onClick={() => onDemonstrate(single.id)}>
         用这次调整作示范</button>}
       <form key={style + stamp} {...edit()}>
-        {hasMany && <>
+        {rect && <>
           {actions(style, '选区位置与尺寸')}
-          <RectFields label="选区" rect={bounds(items)} draft={styleData} />
+          <RectFields label="选区" rect={rect} draft={styleData} />
+          <SelectionEdges rect={rect} draft={styleData} />
         </>}
         {actions(style, '旋转与不透明度', !hasMany)}
         <div className="glx-inspector__actions">
@@ -119,16 +190,32 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
         }}>
         {initial === undefined && <option value="" disabled>混合</option>}<option value="show">显示</option><option value="hide">隐藏</option>
       </select></label>
+      <label className="glx-setting">镜头层级
+        <select aria-label="按缩放显示" value={zoom ?? ''} onChange={event => {
+          const [side, at] = event.currentTarget.value.split(':')
+          const zoomBand = side === 'near' || side === 'far' ? {side,at:Number(at)} as const : null
+          void commit(items.map(b => ({op:'block.update',blockId:b.id,patch:{zoomBand}})))
+        }}>
+          {zoom === undefined && <option value="" disabled>混合</option>}
+          <option value="all">全部倍率</option>
+          {[1.5,2,3,4].map(n => <option key={n} value={'near:'+n}>{n} 倍起显示细节</option>)}
+          {[1.5,2,3,4].map(n => <option key={n} value={'far:'+n}>{n} 倍前显示概览</option>)}
+        </select>
+      </label>
       {items.every(b => /\.html?$/i.test(b.path)) && <label className="glx-setting">网页缩放
         <select aria-label="网页缩放" value={fit ?? ''} onChange={event => {
           const mode = event.currentTarget.value === 'scale' ? 'scale' : 'reflow'
-          void commit(items.map(b => ({ op: 'block.update', blockId: b.id,
+          void commit(items.filter(b => (b.fit ?? 'reflow') !== mode).map(b => ({ op: 'block.update', blockId: b.id,
             patch: mode === 'scale' ? { fit: mode, sourceWidth: b.frame.w, sourceHeight: b.frame.h }
               : { fit: mode, sourceWidth: null, sourceHeight: null } })))
         }}>
           {fit === undefined && <option value="" disabled>混合</option>}
           <option value="reflow">适应宽度重排</option><option value="scale">整体缩放</option>
         </select></label>}
+      {single && /\.html?$/i.test(single.path) && <small>{fit === 'scale'
+        ? `布局视口 ${single.sourceWidth ?? single.frame.w} × ${single.sourceHeight ?? single.frame.h}。选择重排可按外框宽度重新排版。`
+        : '拖动缩放手柄可改变排版，按住 Shift 缩放可保留当前排版。'}</small>}
+      {single && /\.html?$/i.test(single.path) && <WebViewControl key={single.id} block={single} commit={commit} />}
       {(anchors.length > 0 || items.some(b => b.anchorId)) && <label className="glx-setting">跟随框
         <select aria-label="跟随框" value={anchor === undefined ? '' : 'id:' + anchor} onChange={event => {
           const id = event.currentTarget.value.slice(3)

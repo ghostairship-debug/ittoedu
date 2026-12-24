@@ -12,9 +12,10 @@ type Props = {
   target?: LessonMaterialTarget
   measure?: boolean
   measured(path: string, seconds: number | null): void
+  imageSize?(path: string, width: number, height: number): void
 }
 
-function MaterialImage({ item, target, asset }: Props) {
+function MaterialImage({ item, target, asset, imageSize, measure }: Props) {
   const [url, load] = useState(''), [error, warn] = useState('')
   useEffect(() => {
     let cancelled = false, src = ''
@@ -36,7 +37,10 @@ function MaterialImage({ item, target, asset }: Props) {
     void prepare().catch(e => { if (!cancelled) warn(e.message) })
     return () => { cancelled = true; if (src) URL.revokeObjectURL(src) }
   }, [asset, item.path, target])
-  return url ? <img src={url} alt={item.title} /> : <small>{error || '正在读取图片…'}</small>
+  return url ? <img hidden={measure} src={url} alt={item.title} onLoad={e => {
+    const { naturalWidth, naturalHeight } = e.currentTarget
+    imageSize?.(item.path, naturalWidth, naturalHeight)
+  }} onError={() => imageSize?.(item.path, 0, 0)} /> : measure ? null : <small>{error || '正在读取图片…'}</small>
 }
 
 function OriginalPreview({ item, scope, measure, measured }: Props) {

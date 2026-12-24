@@ -8,6 +8,7 @@ import { createGlxKey, GlxError, openGlx, openGlxBytes, serializeGlx, stageGlxMe
 import type { GlxWorkspace } from '../glx/workspace'
 import { TextDriver } from './TextDriver'
 import { validateDocumentResources } from './resources'
+import { expandSingleHtmlDeck } from '../v2/sharedPageImport'
 
 const manifest = '.guoling/manifest.json'
 const text = new TextDriver()
@@ -90,6 +91,10 @@ function assertModel(model: DocumentModel): asserts model is GlxModel {
 
 /** Decode an already-open container. The caller retains ownership of its handle. */
 export async function decodeGlxModel(container: GlxContainer): Promise<GlxModel> {
+  return loadGlxModel(container)
+}
+
+async function loadGlxModel(container: GlxContainer, files?: ReadonlyMap<string, Buffer>): Promise<GlxModel> {
   const media = container.meta?.media ?? {}
   const assets: Record<string, Uint8Array> = Object.create(null)
   const resources = { glx: { media }, assets, components: {} }
@@ -102,18 +107,20 @@ export async function decodeGlxModel(container: GlxContainer): Promise<GlxModel>
     blobs.add(ref.storageRef)
   }
   for (const id of container.entries.keys())
-    if (id !== manifest && !blobs.has(id)) assets[id] = await container.readEntry(id)
-  const source = new TextDecoder('utf-8', { fatal: true }).decode(await container.readEntry(manifest))
+    if (id !== manifest && !blobs.has(id)) assets[id] = files?.get(id) ?? await container.readEntry(id)
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(files?.get(manifest) ?? await container.readEntry(manifest))
   const model: GlxModel = { kind: 'text', source, resources }
   assertModel(model)
+  expandSingleHtmlDeck(assets)
   return model
 }
 
 /** A pinned revision is a self-contained container. Never borrow a live key
  * for a historical workspace read or open a second editing session. */
 export async function readGlxModel(source: string | Uint8Array, key?: GlxKey): Promise<DocumentModel> {
-  const container = typeof source === 'string' ? await openGlx(source, key) : await openGlxBytes(source, key)
-  try { return await decodeGlxModel(container) } finally { await container.close() }
+  const files = new Map<string, Buffer>()
+  const container = typeof source === 'string' ? await openGlx(source, key, files) : await openGlxBytes(source, key, files)
+  try { return await loadGlxModel(container, files) } finally { await container.close() }
 }
 
 type MediaStream = () => AsyncIterable<Uint8Array>
@@ -136,8 +143,9 @@ export class GlxV2Driver implements DocumentDriver {
   get initialRevision() { return this.container?.meta?.revision ?? 0 }
 
   static async open(filename: string, directories: GlxWorkspace, passphrase?: string) {
-    const container = await openGlx(filename, passphrase)
-    try { return { model: await decodeGlxModel(container), glx: new GlxV2Driver(container.key, directories, container) } }
+    const files = new Map<string, Buffer>()
+    const container = await openGlx(filename, passphrase, files)
+    try { return { model: await loadGlxModel(container, files), glx: new GlxV2Driver(container.key, directories, container) } }
     catch (error) { await container.close(); throw error }
   }
 
@@ -253,6 +261,11 @@ export class GlxV2Driver implements DocumentDriver {
     assertModel(result)
     return result
   }
+  // The text driver already detaches incoming resources. Session does not
+  // need to clone both the outgoing and incoming project around this call.
+  applyValidated(model: DocumentModel, command: DocumentCommand): DocumentModel {
+    return this.apply(model, command)
+  }
   withRevision(model: DocumentModel, revision: number): DocumentModel {
     assertModel(model)
     return text.withRevision(model, revision)
@@ -260,8 +273,7 @@ export class GlxV2Driver implements DocumentDriver {
 
   /** Small-document compatibility. Session uses saveContainer for every GLX. */
   async load(bytes: Uint8Array) {
-    const container = await openGlxBytes(bytes, this.key)
-    try { return await decodeGlxModel(container) } finally { await container.close() }
+    return readGlxModel(bytes, this.key)
   }
   async serialize(model: DocumentModel) {
     assertModel(model)

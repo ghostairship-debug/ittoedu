@@ -10,6 +10,8 @@ import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/Html
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
+import { escapeHtmlAttribute } from '../../src/shared/html/htmlSourceEscaping'
 import { sourceElementStyleChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
 
 const identity = { documentId: 'draft', epoch: 'epoch', leaseId: 'lease', loadId: 'load', bindingVersion: 0 }
@@ -42,6 +44,74 @@ async function draft(source: string, resources: DocumentResources = { assets: {}
   }
   return { session, context, service, current, edit }
 }
+
+it('edits a computed output label through its value setter even when the host is static', async () => {
+  const source = '<html><body><output id="net">Due 4</output><script>' +
+    'window.reprice=n=>document.getElementById("net").value="Due "+(n*2);reprice(2)</script></body></html>'
+  const authoring = { authorKey: 'net', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'output', index: 0 }], textIndex: 0, baseline: 'Due 4' } } }
+  const target = { ...paragraph, authoring, rawText: 'Due 4',
+    domPath: [...paragraph.domPath.slice(0, 2), { name: 'output', index: 0 }], live: {
+      selector: '#net', tag: 'output', index: 0, isolated: true, text: 'Due 4', display: 'inline',
+      movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { edit, current } = await draft(source)
+  expect(await edit(target, { kind: 'text', value: 'Total 4' })).toMatchObject({ status: 'applied', patch: { recompute: true } })
+  expect(current()).toContain('<output id="net">Due 4</output>')
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    window.reprice(5)
+    expect(window.document.querySelector('output')!.value).toBe('Total 10')
+  } finally { window.close() }
+})
+
+it('saves a single keyed copy of a shared caption, follows a reorder, and retires the reader on restore', async () => {
+  const source = '<html><body><main></main><script>const rows=[{id:"a"},{id:"b"}];' +
+    'function draw(){ document.querySelector("main").innerHTML = rows.map(row => `<article data-key="${row.id}"><b>Click</b></article>`).join("") }draw()</script></body></html>'
+  const authoring = { authorKey: 'card', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'article', index: 1 }, { tag: 'b', index: 0 }], textIndex: 0, baseline: 'Click' } } }
+  const target = (text: string) => ({ ...paragraph, scriptCreated: true, authoring, rawText: text, live: {
+    selector: 'article[data-key="b"] > b', tag: 'b', text, index: 0, display: 'inline',
+    movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } })
+  const { edit, current } = await draft(source)
+  expect(await edit(target('Click'), { kind: 'text', value: 'Edited' })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('<b>Click</b>')
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    const main = window.document.querySelector('main')!
+    expect(main.textContent).toBe('ClickEdited')
+    window.eval('rows.reverse();draw()')
+    await Promise.resolve()
+    expect(main.textContent).toBe('EditedClick')
+  } finally { window.close() }
+  const reopened = await draft(current())
+  expect(await reopened.edit(target('Edited'), { kind: 'text', value: 'Click' }))
+    .toMatchObject({ status: 'applied', patch: { live: { restore: true } } })
+  expect(reopened.current()).toBe(source)
+})
+
+it('edits a rendered literal, moves and rotates the same box without adding author records or freezing computed text', async () => {
+  const source = '<html><head></head><body><main></main><script>const root=document.querySelector("main");' +
+    'root.innerHTML=`<p class="tip">原文</p><p class="value">${Date.now()}</p>`</script></body></html>'
+  const { session, current, edit } = await draft(source)
+  const live = { tag: 'p', selector: '.tip', text: '原文', index: 0, movable: true, rotatable: true, display: 'block',
+    translate: 'none', rotate: 'none', scale: 'none' }
+  const authoring = { authorKey: 'tip', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'main', index: 0 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' } } }
+  const matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
+  const target = { ...paragraph, scriptCreated: true, live, liveBox: live, authoring, geometry: {
+    frame: { width: 80, height: 30, transform: matrix }, parentToInstance: matrix, author: {}, boxInsets: { width: 0, height: 0 } } }
+  expect(await edit(target, { kind: 'geometry', geometry: { translateX: 19, translateY: -7 } })).toMatchObject({ status: 'applied' })
+  expect(await edit(target, { kind: 'geometry', geometry: { translateX: 1 } })).toMatchObject({ status: 'applied' })
+  expect(await edit(target, { kind: 'geometry', geometry: { rotation: 35 } })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('.tip{translate:20px -7px !important;rotate:35deg !important}')
+  expect(await edit(target, { kind: 'text', value: '局部' })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('<p class="tip">局部</p>')
+  const changing = { ...target, rawText: '102', live: { ...live, selector: '.value', text: '102' } }
+  expect(await edit(changing, { kind: 'text', value: '103' })).toMatchObject({ status: 'rejected' })
+  expect(current()).toContain('${Date.now()}')
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
+  expect(session.read().undoDepth).toBe(4)
+})
 
 it('edits text, styles, geometry and images in one untitled HTML session and undoes each change', async () => {
   const source = '<html><body><p>原文</p><img src="old.svg"></body></html>'
@@ -162,6 +232,22 @@ it('keeps one block transform across drags on different lines and still edits th
   expect(current()).toContain('起点<br>终点站</p>')
 })
 
+it('keeps the pins of a fixed percentage box and composes repeated local translations without nesting', async () => {
+  const { current, edit } = await draft('<p style="position:fixed;inset:10px 25% auto 20%;translate:-50% 0px">原文</p>')
+  const binding = { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' }
+  const target: Parameters<typeof edit>[0] = { ...paragraph, authoring: { authorKey: 'title', record: { kind: 'text', binding, overrides: {} } },
+    geometry: { frame: { width: 550, height: 30, transform: [1, 0, 0, 1, 0, 0] }, parentToInstance: [1, 0, 0, 1, 0, 0],
+      boxInsets: { width: 0, height: 0 }, author: {}, basis: { width: 1000 } } }
+  for (const distance of [20, 40]) {
+    expect(await edit(target, { kind: 'geometry', geometry: { translateX: 20 } })).toMatchObject({ status: 'applied' })
+    const css = new JSDOM(current()).window.document.querySelector('p')!.style
+    expect(css.position).toBe('fixed')
+    expect(css.inset).toBe('10px 25% auto 20%')
+    expect(css.translate).toBe(`calc(-50% + ${distance}px) 0px`)
+    expect(readHtmlAuthoringRecords(current())).toEqual({})
+  }
+})
+
 it('applies source commands only to the current draft version and epoch', async () => {
   const source = '<p>原文</p>'
   const { service, context, current } = await draft(source)
@@ -265,6 +351,62 @@ it('writes a nested image against its own <base> while undo restores both source
     baseRevision: session.read().revision, operationId: 'undo', actor: 'human', mutation: { type: 'undo' } })
   expect(child()).toBe(html)
   expect(current()).toBe(entry)
+})
+
+it('keeps the generated count live when a user edits its caption and asks the preview to recompute', async () => {
+  const source = '<main></main><script>function render(points){document.querySelector("main").innerHTML=' +
+    '`<p class="points">Points: ${points}/20</p>`}render(8)</script>'
+  const text = 'Points: 8/20'
+  const report = { ...paragraph, rawText: text, scriptCreated: true, authoring: {
+    authorKey: 'counter', record: { kind: 'text' as const, overrides: {}, binding: { kind: 'dom' as const,
+      path: [{ tag: 'main', index: 0 }, { tag: 'p', index: 0 }], baseline: text, textIndex: 0 } } },
+    live: { tag: 'p', selector: '.points', text, index: 0, display: 'block',
+      movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { edit, current } = await draft(source)
+  expect(await edit(report, { kind: 'text', value: 'Score: 9/20' }))
+    .toMatchObject({ status: 'rejected', detail: expect.stringContaining('数字') })
+  expect(current()).toBe(source)
+  expect(await edit(report, { kind: 'text', value: 'Score: 8/20' }))
+    .toMatchObject({ status: 'applied', patch: { recompute: true } })
+  const { window } = new JSDOM(current(), { runScripts: 'dangerously' })
+  try {
+    window.eval('render(10)')
+    expect(window.document.querySelector('.points')?.textContent).toBe('Score: 10/20')
+  } finally { window.close() }
+})
+
+it('keeps a generated caption and its recovered draft in the selected nested srcdoc only', async () => {
+  const page = '<main></main><script>document.querySelector("main").innerHTML = "<b class=label>Echo</b>"</script>'
+  const wrap = (id: string, body: string) => '<iframe id="' + id + '" srcdoc="' + escapeHtmlAttribute(body, '"') + '"></iframe>'
+  const source = page + wrap('peer', page) + wrap('one', wrap('two', page))
+  const scope = { 'html:frame': '/id:one/id:two', 'html:sources': '[]' }
+  const authoring = { authorKey: 'card', record: { kind: 'text' as const, overrides: {}, scope,
+    binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'b', index: 0 }],
+      textIndex: 0, baseline: 'Echo' } } }
+  const report = { ...paragraph, scriptCreated: true, authoring, rawText: 'Echo', live: {
+    selector: '.label', tag: 'b', text: 'Echo', index: 0, display: 'inline',
+    movable: true, rotatable: true, translate: 'none', rotate: 'none', scale: 'none' } }
+  const { context, service, edit, current } = await draft(source)
+  const [resolved] = (await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease',
+    loadId: 'load', revision: 0, targets: [report] }, context())).targets
+  expect(resolved).toMatchObject({ status: 'editable', locator: { liveText: 'source' } })
+  const drafts = new HtmlTextDrafts()
+  drafts.change({ report, resolved }, source, 'new')
+  const expected = page + wrap('peer', page) + wrap('one', wrap('two', page.replace('Echo', 'new')))
+  expect(drafts.prepare(source)).toMatchObject({ ready: true, source: expected })
+  drafts.change({ report, resolved }, source, 'continued')
+  expect(await edit(report, { kind: 'text', value: 'new' })).toMatchObject({ status: 'applied',
+    patch: { live: { frame: scope['html:frame'] } } })
+  expect(current()).toBe(expected)
+  drafts.reconcile(current())
+  const next = drafts.prepare(current())
+  expect(next).toMatchObject({ ready: true,
+    source: page + wrap('peer', page) + wrap('one', wrap('two', page.replace('Echo', 'continued'))) })
+  drafts.reconcile(next.source)
+  expect(drafts.read()).toEqual([])
+  const stale = { ...report, authoring: { ...authoring, record: { ...authoring.record, scope: { 'html:frame': '/id:gone' } } } }
+  expect(await edit(stale, { kind: 'text', value: 'wrong' })).toMatchObject({ status: 'rejected' })
+  expect(current()).toBe(expected)
 })
 
 it('cuts and pastes an exact inline frame leaf and sends only its style to the live frame', async () => {

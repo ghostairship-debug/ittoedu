@@ -1,8 +1,9 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useId, useMemo, useState } from 'react'
-import { MessageSquarePlus, Sigma, TextCursorInput, AtSign } from 'lucide-react'
-import { passageBlank, passageFormula, passageNotes, selectedPassage, writePassageBlank, writePassageFormula,
-  writePassageNote, type Passage, type PassageBlank, type PassageMath } from '../../shared/html/v2/glxPassage'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { BookOpen, MessageSquarePlus, Sigma, TextCursorInput, AtSign } from 'lucide-react'
+import { blankFeedbackTargets, passageBlank, passageFormula, passageNotes, selectedPassage, writePassageBlank, writePassageFormula,
+  readerNotes, writeReaderNote, writePassageNote, type Passage, type PassageBlank, type PassageMath } from '../../shared/html/v2/glxPassage'
 import { QuickBarButton, QuickBarPopoverButton } from '../editing/quickbar/SelectionQuickBar'
 import { LatexFormulaAuthoringEditor } from '../ui/LatexFormulaAuthoringEditor'
 import './GlxPassageTools.css'
@@ -75,6 +76,19 @@ function FormulaPanel(props: Panel & { draft?: FormulaDraft; onDraft(draft?: For
   </fieldset>
 }
 
+export function GlxFormulaDialog(props: Panel) {
+  const modal = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState<FormulaDraft>()
+  useLayoutEffect(() => {
+    const dialog = modal.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return createPortal(<dialog ref={modal} aria-label="公式排版与结构" className="glx-formula-dialog" onCancel={props.close}>
+    <FormulaPanel {...props} draft={draft} onDraft={setDraft} />
+  </dialog>, document.body)
+}
+
 function NotePanel(props: Panel) {
   const { base, apply, busy, error } = usePassageEdit(props)
   const notes = useMemo(() => passageNotes(base.source), [base])
@@ -107,25 +121,72 @@ function NotePanel(props: Panel) {
   </fieldset>
 }
 
+function ReaderNotePanel(props: Panel) {
+  const { base, apply, busy, error } = usePassageEdit(props)
+  const notes = useMemo(() => readerNotes(base.source), [base])
+  const [index, setIndex] = useState(() => notes.findIndex(n => n.from <= base.from && n.to >= base.to && n.to > base.from))
+  const note = notes[index]
+  const [drafts, setDrafts] = useState<Record<number, { quote: string; text: string }>>({})
+  const { quote, text } = drafts[index] ?? note ?? { quote: selectedPassage(base), text: '' }
+  return <fieldset className="glx-passage-panel" aria-label="选词注释" disabled={busy}>
+    {!!notes.length && <select aria-label="本页读者注释" value={index} onChange={e => setIndex(Number(e.target.value))}>
+      <option value={-1}>为当前选词新增注释</option>
+      {notes.map((n, i) => <option key={n.from} value={i}>{i + 1}　{n.quote.slice(0, 24)}</option>)}
+    </select>}
+    {note ? <label>注释词语<input value={quote} onChange={e => setDrafts({ ...drafts, [index]: { quote: e.target.value, text } })}/></label>
+      : <q>{quote.slice(0, 100) || '请先选择词语'}</q>}
+    <textarea aria-label="读者注释内容" autoFocus placeholder="读者点击词语时显示" rows={3} value={text}
+      onChange={e => setDrafts({ ...drafts, [index]: { quote, text: e.target.value } })} />
+    <div className="glx-passage-row">
+      {note && <button type="button" onClick={() => apply(() => writeReaderNote(base, null, note))}>移除注释</button>}
+      <button type="button" className="primary-button" disabled={!text.trim() || !quote.trim()}
+        onClick={() => apply(() => writeReaderNote(base, text, note, quote))}>保存读者注释</button>
+    </div>
+    {error}
+  </fieldset>
+}
+
 function BlankPanel(props: Panel) {
   const { base, apply, busy, error } = usePassageEdit(props)
   const blank = useMemo(() => passageBlank(base), [base])
   const [value, setValue] = useState<PassageBlank>(blank?.value ?? {
-    answers: [selectedPassage(base)], correct: '答对了。', incorrect: '再试一次。'
+    answers: [blank ? '' : selectedPassage(base)], correct: '答对了。', incorrect: '再试一次。'
   })
-  if (blank && !blank.value) return <div className="glx-passage-panel">此处使用自定义判断，请在源码中调整。</div>
+  const [rebuild, setRebuild] = useState(false)
+  const [bounded, setBounded] = useState(value.minimum !== undefined || value.maximum !== undefined)
+  const targets = useMemo(() => blankFeedbackTargets(base), [base])
+  if (blank && !blank.value && !rebuild) return <div className="glx-passage-panel">
+    已保留手改判题，可在源码中继续调整。
+    {blank.custom && <button type="button" onClick={() => setRebuild(true)}>重新设置判题</button>}
+  </div>
   return <fieldset className="glx-passage-panel" aria-label="设置填空" disabled={busy}>
-    <label>答案 · 每行一个<textarea autoFocus rows={2} value={value.answers.join('\n')}
+    {rebuild && <span role="status">确认重建将替换此填空的手改判题脚本。取消可保留原代码。</span>}
+    <label>判定方式<select value={bounded ? 'range' : 'list'} onChange={e => setBounded(e.target.value === 'range')}>
+      <option value="list">多答案或数值容差</option><option value="range">数值范围（含边界）</option>
+    </select></label>
+    {bounded ? <>
+      <label>下限<input type="number" step="any" placeholder="不限" value={value.minimum ?? ''}
+        onChange={e => setValue({ ...value, minimum: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
+      <label>上限<input type="number" step="any" placeholder="不限" value={value.maximum ?? ''}
+        onChange={e => setValue({ ...value, maximum: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
+    </> : <><label>答案 · 每行一个<textarea autoFocus rows={2} value={value.answers.join('\n')}
       onChange={e => setValue({ ...value, answers: e.target.value.split('\n') })} /></label>
     <label>数值容差<input type="number" min="0" step="any" placeholder="留空按文字匹配"
-      value={value.tolerance ?? ''} onChange={e => setValue({ ...value, tolerance: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
+      value={value.tolerance ?? ''} onChange={e => setValue({ ...value, tolerance: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label></>}
+    <label>反馈位置<select value={value.feedbackId ?? ''} onChange={e => setValue({ ...value, feedbackId: e.target.value || undefined })}>
+      <option value="">仅在填空旁</option>
+      {targets.map(target => <option key={target.id} value={target.id}>同时显示到 #{target.id} {target.label}</option>)}
+    </select></label>
     <label>答对时<input value={value.correct} onChange={e => setValue({ ...value, correct: e.target.value })} /></label>
     <label>答错时<input value={value.incorrect} onChange={e => setValue({ ...value, incorrect: e.target.value })} /></label>
     <span>读者可重试。答案随离线网页保存。</span>
     <details><summary>联动其他动作</summary>在互动中选择此填空的事件 <code>answer</code>，可按对错 <code>correct</code> 或作答内容 <code>value</code> 设置条件。</details>
     <div className="glx-passage-row"><button type="button" onClick={props.close}>取消</button>
-      <button type="button" className="primary-button" onClick={() => apply(() => writePassageBlank(base, value))}>
-        {blank ? '更新填空' : '插入填空'}</button></div>
+      <button type="button" className="primary-button" disabled={bounded && value.minimum === undefined && value.maximum === undefined}
+        onClick={() => apply(() => writePassageBlank(base, bounded
+          ? { ...value, answers: [], tolerance: undefined }
+          : { ...value, minimum: undefined, maximum: undefined }, rebuild))}>
+        {rebuild ? '确认重建判题' : blank ? '更新填空' : '插入填空'}</button></div>
     {error}
   </fieldset>
 }
@@ -148,6 +209,9 @@ export function GlxPassageTools(props: Props) {
     </QuickBarPopoverButton>
     <QuickBarPopoverButton icon={<MessageSquarePlus size={15} />} label="批注" disabled={disabled}>
       {close => <NotePanel {...props} close={close} />}
+    </QuickBarPopoverButton>
+    <QuickBarPopoverButton icon={<BookOpen size={15} />} label="读者注释" disabled={disabled}>
+      {close => <ReaderNotePanel {...props} close={close} />}
     </QuickBarPopoverButton>
     <QuickBarPopoverButton icon={<TextCursorInput size={15} />} label="填空" disabled={disabled}>
       {close => <BlankPanel {...props} close={close} />}

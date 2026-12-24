@@ -539,6 +539,21 @@ export function inspectProgramDataRows(html: string, pageName?: string, kind: 'h
   return inspect(html, pageName, kind).map(group => group.model)
 }
 
+/** A search address is in the current source, never the displayed order of
+ * the list. Ambiguous shared literals keep their ordinary source selection. */
+export function programListsAt(source: string, pageName: string | undefined, kind: 'html' | 'module',
+  range?: { from: number; to: number }) {
+  const groups = inspect(source, pageName, kind)
+  const hits: { group: string; row: string; field: string }[] = []
+  if (range && range.from < range.to) for (const { model, values } of groups) {
+    values.forEach((fields, index) => {
+      for (const [field, span] of fields) if (span.start <= range.from && span.end >= range.to)
+        hits.push({ group: model.key, row: model.rows[index].id, field })
+    })
+  }
+  return { lists: groups.map(group => group.model), target: hits.length === 1 ? hits[0] : undefined }
+}
+
 /** The caller checks the exact current HTML before applying the returned
  * source through its normal document transaction. */
 export function writeProgramValue(source: string, { start, end, subtract }: Span, value: Scalar) {

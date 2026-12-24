@@ -18,6 +18,8 @@ import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
 import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
+import { HtmlSelectionToolbar } from '../../src/renderer/documentFiles/html/HtmlSelectionToolbar'
+import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -422,10 +424,11 @@ it('reports a nested section under its actual page section after a text double c
   dispose()
 })
 
-it('marks script replacements as dynamic even when the replacement has identical text', () => {
-  document.body.innerHTML = '<p>same</p>'
+it.each(['replace icon', 'prepend badge', 'replace caption', 'rewrite text'])(
+  'tracks newly inserted content without losing adjacent parser text on %s', operation => {
+  document.body.innerHTML = '<p><i></i>same</p>'
   Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true,
-    value: () => ({ offsetNode: document.querySelector('p')!.firstChild, offset: 0 }) })
+    value: () => ({ offsetNode: document.querySelector('p')!.lastChild, offset: 0 }) })
   Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
     value: () => ({ x: 5, y: 5, left: 5, top: 5, width: 80, height: 20, right: 85, bottom: 25, toJSON: () => ({}) }) })
   const posted: unknown[] = []
@@ -435,14 +438,53 @@ it('marks script replacements as dynamic even when the replacement has identical
   const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
   command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
   command({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'test-edit-mode', enabled: true })
-  document.querySelector('p')!.textContent = 'same'
-  fireEvent.doubleClick(document.querySelector('p')!, { clientX: 10, clientY: 10 })
+  const paragraph = document.querySelector('p')!
+  if (operation === 'replace icon') {
+    paragraph.lastElementChild!.outerHTML = '<svg></svg>'
+  } else if (operation === 'prepend badge') {
+    paragraph.insertAdjacentHTML('afterbegin', '<b></b>')
+  } else if (operation === 'replace caption') {
+    paragraph.lastChild!.remove()
+    paragraph.lastElementChild!.outerHTML = 'same'
+  } else paragraph.textContent = 'same'
+  fireEvent.doubleClick(paragraph, { clientX: 10, clientY: 10 })
   expect(posted.find(value => (value as { event?: string }).event === 'targets'))
-    .toMatchObject({ targets: [{ rawText: 'same', scriptCreated: true }] })
+    .toMatchObject({ targets: [{ rawText: 'same', scriptCreated: operation === 'replace caption' || operation === 'rewrite text' }] })
   dispose()
 })
 
-it('shows the source AI card for a no-src placeholder and disables an unbound dynamic text target', () => {
+it('keeps an AI action for a drawing, a partial selection and a layout-only object, without a false content action', async () => {
+  const committed = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source: '<canvas id="plot"></canvas>',
+    resources: { assets: {}, components: {} } } } as DocumentSnapshot
+  const request = vi.fn()
+  onTestFinished(workbenchSelection.register(committed.documentId, async () => committed))
+  onTestFinished(workbenchSelection.onRequest(request))
+  const props = { committed, lease: { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1, url: 'about:blank' },
+    anchor: { left: 10, top: 10, width: 60, height: 40 }, bounds: { left: 0, top: 0, right: 500, bottom: 400 },
+    editing: false, composing: false, displayOnly: false, style: {}, onEdit: vi.fn(), onStyle: vi.fn(), prepareTarget: vi.fn() }
+  const report = { kind: 'image' as const, handle: 'plot', domPath: [{ name: 'canvas', index: 0 }], sectionOrder: null,
+    attributeName: null, rawText: '', scriptCreated: false, rect: { x: 10, y: 10, width: 60, height: 40 }, bindingStatus: 'bound' as const,
+    authoring: { authorKey: 'plot', record: { kind: 'image' as const, binding: { kind: 'dom' as const,
+      path: [{ tag: 'canvas', index: 0, attributes: { id: 'plot' } }], baseline: '' }, overrides: {} } } }
+  const resolved = { handle: 'plot', status: 'editable' as const, locator: { documentId: 'doc', epoch: 'epoch', revision: 1,
+    bindingVersion: 1, targetKind: 'image' as const, elementSpan: { start: 0, end: 27 }, valueSpan: null, attributeName: null, expectedRaw: '' } }
+  const view = render(createElement(HtmlSelectionToolbar, { ...props, target: { report, resolved } }))
+  expect(screen.queryByRole('button', { name: '编辑图片' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+  await waitFor(() => expect(request).toHaveBeenCalledOnce())
+  expect(request.mock.calls[0][0].instruction).toContain('plot')
+  view.rerender(createElement(HtmlSelectionToolbar, { ...props, partialSource: true, target: {
+    report: { ...report, kind: 'text', rawText: '倒计时', authoring: undefined },
+    resolved: { ...resolved, locator: { ...resolved.locator, targetKind: 'text', liveText: 'none' } },
+  } }))
+  expect(screen.queryByRole('button', { name: '编辑文字' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(request.mock.calls[1][0].instruction).toContain('倒计时')
+  expect(props.prepareTarget).not.toHaveBeenCalled()
+})
+
+it('quotes a dynamic HTML hit in the draft without granting a field or submitting a request', async () => {
   const committed = { documentId: 'doc', epoch: 'epoch', revision: 1,
     model: { kind: 'text', source: '<html><body><img alt="图"><p>计数 1</p></body></html>', resources: { assets: {}, components: {} } },
     binding: { kind: 'file', path: '/lesson.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
@@ -452,15 +494,28 @@ it('shows the source AI card for a no-src placeholder and disables an unbound dy
     bindingVersion: 1, targetKind: 'image' as const, elementSpan: { start: 12, end: 25 }, valueSpan: null,
     attributeName: 'src', expectedRaw: '' } } }
   const props = { committed, position: { left: 4, top: 4 }, value: '', onValue: vi.fn(), onText: vi.fn(), onImage: vi.fn(), onClose: vi.fn() }
+  const request = vi.fn()
+  let snapshot = committed
+  onTestFinished(workbenchSelection.register(committed.documentId, async () => snapshot))
+  onTestFinished(workbenchSelection.onRequest(request))
   const mounted = render(createElement(HtmlLightEditOverlay, { ...props, target: image }))
   expect(screen.getByRole('button', { name: '替换图片' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'AI 修改' })).toBeTruthy()
   mounted.rerender(createElement(HtmlLightEditOverlay, { ...props, target: { report: { ...image.report,
-    handle: 'dynamic', kind: 'text', rawText: '计数 1', attributeName: null, scriptCreated: true },
+    handle: 'dynamic', kind: 'text', rawText: '计数 1', attributeName: null, scriptCreated: true,
+    sectionOrder: 2, domPath: [{ name: 'p', index: 4 }] },
     resolved: { handle: 'dynamic', status: 'not-editable', reason: 'script-created' } } }))
-  expect(screen.getByText('这个位置暂时无法定位，请重新选择要修改的文字或图片。')).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'AI 修改' }).hasAttribute('disabled')).toBe(true)
-  expect(screen.getByRole('button', { name: 'AI 修改' })).toBeTruthy()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+  await waitFor(() => expect(request).toHaveBeenCalledOnce())
+  const [draft] = request.mock.calls[0]
+  expect(draft).toEqual({ draftOnly: true, htmlLocation: { documentId: 'doc', epoch: 'epoch', revision: 1 },
+    instruction: expect.any(String) })
+  expect(JSON.parse(draft.instruction.split('\n')[1])).toMatchObject({ text: '计数 1', section: 3, path: 'p[4]', rect: [1, 1, 40, 30] })
+  snapshot = { ...committed, revision: 2 }
+  fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+  expect(await screen.findByText('网页已变化，请重新选择对象。')).toBeTruthy()
+  expect(request).toHaveBeenCalledOnce()
   mounted.unmount()
 })
 

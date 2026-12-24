@@ -38,6 +38,9 @@
 .glx-find header input, .glx-find footer input { flex: 1; min-width: 65px; }
 .glx-find header input { font-size: 15px; border: none; padding-left: 0; }
 .glx-find nav, .glx-find-palette { flex-wrap: nowrap; overflow-x: auto; padding-block: 5px; }
+.glx-find-swatch { display: inline-flex; align-items: center; border-radius: 6px; border: 1px solid var(--border); }
+.glx-find-swatch button { white-space: nowrap; }
+.glx-find-swatch button[aria-pressed=true] { color: var(--accent); font-weight: 600; }
 .glx-find nav button[aria-pressed=true] { font-weight: 600; }
 .glx-find-scope, .glx-find footer { flex-wrap: wrap; gap: 12px; }
 .glx-find-scope span { margin-left: auto; color: var(--text-secondary); }

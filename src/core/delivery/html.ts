@@ -18,9 +18,10 @@ import { renderDocumentMath } from '../../shared/document/render'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { ProjectData } from '../v2/guolingProject'
-import { assertSourcePath, sourceIndex } from '../v2/projectPaths'
+import { assertSourcePath, sourceIndex, SourcePathError } from '../v2/projectPaths'
 import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
+import { publicReadings } from './workbook'
 
 export const safeTransformOptions = Object.freeze({
   target: browserCompatibilityTarget,
@@ -119,10 +120,12 @@ const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
 type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
 type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css' }
+export type PreviewImageUrl = (path: string, mime: string, value: Uint8Array) => string | undefined
 
 export class ReaderSources {
   private readonly resolve
   readonly externalHosts = new Set<string>()
+  readonly diagnostics: string[] = []
 
   noteExternal(ref: string) {
     if (!/^(?:https?:)?\/\//i.test(ref)) return
@@ -130,7 +133,7 @@ export class ReaderSources {
     catch { this.externalHosts.add('未知地址') }
   }
   constructor(private project: ProjectData, private mediaUrl?: (path: string) => string,
-    readonly markTextOrigins?: (source: string) => string) {
+    readonly markTextOrigins?: (source: string) => string, readonly preview?: { imageUrl?: PreviewImageUrl }) {
     this.resolve = sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? []])
   }
 
@@ -143,6 +146,10 @@ export class ReaderSources {
       if (file) return this.resolve(file)
     }
     return this.resolve(name)
+  }
+
+  providesWorkbook(owner: string) {
+    return publicReadings(this.project, owner).length > 0
   }
 
   pageLink(owner: string, ref: string, current?: string) {
@@ -165,7 +172,7 @@ export class ReaderSources {
     return new TextDecoder('utf-8', { fatal: true }).decode(value)
   }
 
-  asset(path: string) {
+  asset(path: string, imageUrl?: PreviewImageUrl) {
     const value = this.project.files[path]
     if (inlineAsset.test(path) && value?.length) {
       if (typeof value !== 'string' && value[0] === 0x50 && value[1] === 0x4b && value[2] === 3 && value[3] === 4)
@@ -173,7 +180,8 @@ export class ReaderSources {
       const ext = posix.extname(path).toLowerCase().slice(1)
       const mime = ext === 'vtt' ? 'text/vtt' : ext === 'svg' ? 'image/svg+xml' :
         /^(woff2?|otf|ttf)$/.test(ext) ? 'font/' + ext : 'image/' + (ext === 'jpg' ? 'jpeg' : ext)
-      return 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
+      const url = typeof value !== 'string' && imageUrl?.(path, mime, value)
+      return url || 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
     }
     const binary = inlineMedia(this.project, path)
     if (binary) return binary.url
@@ -181,9 +189,16 @@ export class ReaderSources {
     return this.mediaUrl(path)
   }
 
-  assetUrl(owner: string, ref: string) {
+  assetUrl(owner: string, ref: string, imageUrl?: PreviewImageUrl) {
     const fragment = ref.indexOf('#')
-    return this.asset(this.path(owner, ref)) + (fragment < 0 ? '' : ref.slice(fragment))
+    try {
+      return this.asset(this.path(owner, ref), imageUrl) + (fragment < 0 ? '' : ref.slice(fragment))
+    } catch (error) {
+      // Keep the rest of a partially copied page editable. Preserve the broken
+      // media element (alt text, error handlers), not a synthetic replacement.
+      if (this.preview && error instanceof SourcePathError && error.reason === 'missing-source') return 'data:,'
+      throw error
+    }
   }
 
   // The bundled script runs from a data URL. Resolve static asset URLs against
@@ -254,6 +269,10 @@ export class ReaderSources {
   }
 
   async stylesheet(code: string, path: string) {
+    // Native preview needs no CSS lowering. Keep the bundler for imports and
+    // paths that still need a project lookup (including escaped CSS names).
+    if (this.preview && !/@import|\\/i.test(code) && !editor.test(code) &&
+        !/url\s*\(\s*(?:["']\s*)?(?!data:|blob:|#|[\s"'])/i.test(code)) return code
     if (!/@import|url\s*\(/i.test(code)) return minify(code, 'css')
     const files = await this.build(new Map([[0, { path, inline: code, loader: 'css' }]]))
     const text = files.get('entry-0.css')
@@ -304,11 +323,22 @@ export const srcdocFragmentClick = `event => {
 /** Preserve authored markup, script order, classic script globals and inert
  * script types. Rebuilding the document through a DOM would add an HTML shell. */
 export async function compileHtml(html: string, owner = '', sources?: ReaderSources, setup = '',
-  srcdocChain?: string[], childSetup = ''): Promise<string> {
+  srcdocChain?: string[], childSetup = '', diagnostics = sources?.diagnostics): Promise<string> {
   const ancestors = srcdocChain ?? [owner]
   if (/cw-html-(?:authoring-|frame-bootstrap)|--flow-bilateral|cw-paragraph-image-layout|__cwPageTextOverrides/.test(html)) {
-    const { refreshHtmlAuthoringConsumer } = await import('../../shared/html/htmlAuthoringRecords.js')
+    const { refreshHtmlAuthoringConsumer, analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID } =
+      await import('../../shared/html/htmlAuthoringRecords.js')
     html = refreshHtmlAuthoringConsumer(html)
+    // Only the reader copy omits unresolved editor data. Keep the original
+    // intact and tell the author which material didn't reach the reader.
+    if (html.includes(HTML_AUTHORING_DATA_ID)) {
+      const analysis = analyzeHtmlAuthoringRecords(html), block = analysis.legacyData()
+      if (block) {
+        const count = Object.keys(analysis.authoringRecords).length
+        diagnostics?.push((owner ? owner + ' ' : '网页') + '有 ' + count + ' 处旧手改仅保留在原稿中，读者页面未显示。')
+        html = html.slice(0, block.start) + html.slice(block.end)
+      }
+    }
   }
   if (sources?.markTextOrigins && /\.html?$/i.test(owner)) html = sources.markTextOrigins(html)
   html = renderReaderMath(html)
@@ -318,8 +348,6 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const listen = `addEventListener('DOMContentLoaded', () => addEventListener('click', ${srcdocFragmentClick}), {once:true})`
     setup += '<script>' + await minify(listen) + '</script>'
   }
-  const bindings = sources && /importmap/i.test(html) ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
-  const importMap = bindings && { document: owner, bindings }
   const location = sources && htmlSourceLocation(owner, tokens)
   if (location) owner = location.owner
   const slice = (n: number) => html.slice(tokens[n].span.start, tokens[n].span.end)
@@ -335,9 +363,19 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       if (!/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
       entries.set(index, { path, loader: 'js' })
     } else if (tokens[index + 1]?.kind === 'raw-text' && !legacyRuleScript.test(slice(index + 1))) {
-      entries.set(index, { path: owner, loader: 'js', inline: slice(index + 1) })
+      const inline = slice(index + 1)
+      // A self-contained module can run as authored in the editing browser.
+      // Keep its script position, scope and deferred execution intact.
+      if ((!sources.preview && !sources.markTextOrigins) || /\b(?:import|export)\b/.test(inline))
+        entries.set(index, { path: owner, loader: 'js', inline })
     }
   })
+  // Bundles often contain the word "importmap" in strings or comments.
+  // Only a real map can contribute bindings to this document's entries.
+  const hasMap = entries.size && tokens.some(t => t.kind === 'start-tag' && t.name === 'script' &&
+    t.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
+  const bindings = hasMap ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
+  const importMap = bindings && { document: owner, bindings }
   const scripts = sources && entries.size ? await sources.scripts(entries, importMap) : undefined
   let output = '', imageIndex = 0
   for (let i = 0; i < tokens.length; i++) {
@@ -357,7 +395,10 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const script = name === 'script'
     const js = script && (!type || type === 'module' || /^(?:text|application)\/(?:java|ecma)script$/.test(type))
     const css = name === 'style' && (!type || type === 'text/css')
-    const metadata = attributes.some(a => editorAttribute.test(a.name))
+    // A standalone HTML can carry the only executable copy of its table.
+    // Drop it only when a linked workbook supplies this page's reader.
+    const metadata = attributes.some(a => editorAttribute.test(a.name) &&
+      !(js && a.name === 'data-guoling-workbook-snapshot' && !sources?.providesWorkbook(owner)))
     const legacyConsumer = script && (legacyConsumerId.test(attr('id')) || tokens[i + 1]?.kind === 'raw-text' && legacyRuleScript.test(slice(i + 1)))
     if (name === 'meta' && (metadata || editor.test(slice(i)))) continue
     if (script && (metadata || legacyConsumer || type === 'application/json' && tokens[i + 1]?.kind === 'raw-text' && editor.test(slice(i + 1)))) {
@@ -381,7 +422,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         const lowered = await lowerClassicSource(body, true, !sources?.markTextOrigins)
         if (lowered !== body) replacement = a.name + '="' + escapeHtml(lowered).replaceAll('\r', '&#13;') + '"'
       } else if (a.name === 'srcdoc' && a.decodedValue) {
-        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors)) + '"'
+        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors, '', diagnostics)) + '"'
       } else if (name === 'iframe' && a.name === 'src' && attributes.some(item => item.name === 'srcdoc')) {
         replacement = ''
       } else if (sources && ref && a.name === 'srcset' && (name === 'source' || name === 'img')) {
@@ -419,11 +460,17 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {
           const path = sources.path(owner, ref)
           if (ancestors.includes(path)) throw new Error('嵌套网页循环引用 ' + path)
-          const nested = await compileHtml(sources.text(path), path, sources, '', [...ancestors, path])
+          const nested = await compileHtml(sources.text(path), path, sources, '', [...ancestors, path], '', diagnostics)
           replacement = 'srcdoc="' + escapeHtml(nested) + '"'
         } else if (a.name === 'poster' || a.name === 'src' && ['img', 'source', 'audio', 'video', 'track'].includes(name!) ||
           name === 'image' && (a.name === 'href' || a.name === 'xlink:href')) {
-          replacement = a.name + '="' + escapeHtml(sources.assetUrl(owner, ref)) + '"'
+          // A desktop preview can serve large rasters directly. Keep canvas
+          // readback working even in the editor's opaque sandbox.
+          const imageUrl = name === 'img' && !attr('srcset') && attr('crossorigin').toLowerCase() !== 'use-credentials'
+            ? sources.preview?.imageUrl : undefined
+          const url = sources.assetUrl(owner, ref, imageUrl)
+          const cors = imageUrl && !url.startsWith('data:') && !attributes.some(a => a.name === 'crossorigin')
+          replacement = (cors ? 'crossorigin="anonymous" ' : '') + a.name + '="' + escapeHtml(url) + '"'
         }
       }
       if (replacement !== undefined) {
@@ -440,10 +487,18 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
       const code = slice(++i)
+      // The local sheet carries per-view conditions next to each rule.
+      // A CSS minifier discards those comments and changes the source that
+      // a subsequent hot edit must match. Its writer never emits asset URLs.
+      if (css && attr('id') === 'gl-live-style' && code.startsWith('@layer gl-live{')) {
+        output += code
+        continue
+      }
       // Leave unfinished inline drafts editable even if they cannot yet run.
       output += sources && css ? await sources.stylesheet(code, owner) :
         scripts?.code.has(i - 1) ? scripts.code.get(i - 1)! :
-        sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
+        (sources?.preview || sources?.markTextOrigins) && type === 'module' ? code :
+        sources?.preview || sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
         await minify(code, css ? 'css' : 'js')
     }
   }

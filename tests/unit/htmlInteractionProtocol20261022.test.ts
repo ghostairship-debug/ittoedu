@@ -117,6 +117,34 @@ it.each([[0, 'p'], [2, 'p'], [0, 'other']] as const)('restores only the formatte
   } finally { controller.dispose(); window.desktopAPI = original }
 })
 
+it('offers a live program writer before display fallback and refreshes a linked result without a stale label patch', async () => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const onTarget = vi.fn(), onPatchMismatch = vi.fn(), onApplied = vi.fn()
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) =>
+    type === 'html-preview.edit' ? { status: 'applied', revision: 2, patch: { recompute: true } }
+      : { revision: 1, targets: [{ handle: 'price', status: 'editable', locator: { revision: 1, liveText: 'display' } }] } })
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget, onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(),
+    onApplied, onEditSettled: vi.fn(), onPatchMismatch, hasProgramWriter: () => true,
+  })
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  try {
+    controller.setEditMode(true)
+    window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+      protocol: 1, leaseId: 'lease', loadId: 'load', seq: 1, event: 'targets', intent: 'select',
+      targets: [{ handle: 'price', kind: 'text', domPath: [], sectionOrder: null, rawText: '10', attributeName: null,
+        rect: { x: 0, y: 0, width: 100, height: 40 }, scriptCreated: true }],
+    } }))
+    await Promise.resolve()
+    expect(onTarget.mock.lastCall?.[0]?.resolved.locator.liveText).toBe('program')
+    await controller.editText('12')
+    expect(onPatchMismatch).toHaveBeenCalledOnce()
+    expect(onApplied).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.patch' }), '*')
+  } finally { controller.dispose() }
+})
+
 it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit across a passive measurement only at the same address (%s)', async action => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const onTarget = vi.fn()
@@ -250,18 +278,21 @@ it('retains the current pointer range and word intent while its source target is
   let seq = 0
   const message = (body: object) => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow,
     data: { protocol: 1, leaseId: 'lease', loadId: 'load', seq: ++seq, ...body } }))
-  const target = (handle: string) => message({ event: 'targets', targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null,
+  const target = (handle: string, intent: 'select' | 'edit' = 'select') => message({ event: 'targets', intent, targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null,
     rawText: 'Editable heading', attributeName: null, rect: { x: 0, y: 0, width: 100, height: 40 }, scriptCreated: false,
-    selection: { anchor: 5, focus: 5 } }] })
+    selection: { anchor: 5, focus: 5, word: intent === 'edit' } }] })
   try {
     controller.setEditMode(true)
     target('old'); message({ event: 'selection', handle: 'old', anchor: 1, focus: 6 })
-    target('current'); message({ event: 'selection', handle: 'current', anchor: 5, focus: 5, word: true })
+    target('current'); target('current', 'edit')
+    expect(pending).toHaveLength(2)
+    message({ event: 'selection', handle: 'current', anchor: 5, focus: 5, word: true })
     message({ event: 'selection', handle: 'old', anchor: 0, focus: 2 })
     pending[1]!({ revision: 1, targets: [{ handle: 'current', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve()
-    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ report: expect.objectContaining({ handle: 'current',
-      selection: { anchor: 5, focus: 5, word: true } }) }), expect.any(String), undefined)
+    // Selection is a successful action even when only an AI quote is available.
+    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ intent: 'edit', resolved: expect.objectContaining({ status: 'not-editable' }),
+      report: expect.objectContaining({ handle: 'current', selection: { anchor: 5, focus: 5, word: true } }) }), undefined, undefined)
     const count = onTarget.mock.calls.length
     pending[0]!({ revision: 1, targets: [{ handle: 'old', status: 'not-editable', reason: 'source-mismatch' }] })
     await Promise.resolve(); expect(onTarget).toHaveBeenCalledTimes(count)
@@ -391,6 +422,12 @@ it('measures only current intersections after scrolling and leaves formerly conf
     measured.length = 0
     intersect([{ target: first, isIntersecting: false }, { target: second, isIntersecting: true }]); drain()
     expect(measured).not.toContain('first'); expect(measured).toContain('second')
+    sent.mockClear()
+    command({ type: 'html-preview.edit-mode', loadId: 'load', enabled: true, requestId: 'local', locateOnly: true })
+    expect(sent.mock.calls.some(([message]) => message.event === 'edit-targets')).toBe(false)
+    const marks = document.querySelector('[data-html-preview-edit-markers]')?.shadowRoot?.querySelectorAll('div')
+    expect(marks).toHaveLength(1)
+    expect(marks?.[0]?.style.borderStyle).toBe('dashed')
   } finally {
     release()
     ;(window as Window & { __cwHtmlFrameAuthoring?: { dispose(): void } }).__cwHtmlFrameAuthoring?.dispose()

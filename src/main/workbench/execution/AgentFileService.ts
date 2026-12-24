@@ -1135,7 +1135,7 @@ export class AgentFileService implements AgentFilePort {
       // preserving the embedded workbook instead of replaying file creation.
       try {
         context.assertActive?.()
-        const sessionId = linkAuthorizedGlxSource(this.host.registry.get(snapshot.documentId), link.path, link.filename)
+        const sessionId = await linkAuthorizedGlxSource(this.host.registry.get(snapshot.documentId), link.path, link.filename)
         data = { ...data, linkedWorkbook: { sessionId, path: link.path, version: 'saved' } }
       } catch (error) {
         const message = error instanceof Error ? error.message : '暂时无法关联原表'

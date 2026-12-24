@@ -82,7 +82,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         || previous && previous.epoch !== head.epoch) return
       observed.set(head.documentId, { epoch: head.epoch, sequence: head.sequence })
       if (head.kind !== 'text') { if (previous) { available.delete(head.documentId); publish() }; return }
-      if (!previous || event.type === 'updated' && previous.model.resources.glx) { refresh(head.documentId); return }
+      if (!previous) { refresh(head.documentId); return }
       const { kind: _kind, projectId: _projectId, ...facts } = head
       if (event.type === 'state') {
         if (previous.revision !== head.revision || previous.sequence === undefined || head.sequence > previous.sequence + 1) { refresh(head.documentId); return }

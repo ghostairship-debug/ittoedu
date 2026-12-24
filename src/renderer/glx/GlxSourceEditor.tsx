@@ -5,8 +5,10 @@ import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { GlxAction } from '../../shared/workbench/glxDesktop'
 import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
+import { glxPreviewSandbox, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxSourceTabs } from './GlxSourceTabs'
+import { useSharedPage } from './glxPageSessions'
 import { bindingAtPoint, chartTableField, stageReading } from './GlxBindingsHtml'
 import { GlxInlineSvgEditor, inlineGraphic } from './GlxSvgEditor'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
@@ -15,11 +17,17 @@ import { renderDocumentMath } from '../../shared/document/render'
 import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
 import { bytesToDataUrl } from '../export/base64'
-import { cssField, cssTargets, editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, moveHit, programSourceAt, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { cssField, cssTargets, editorHit, elementAt, externalTextField, fieldAt, formulaFields, listFieldsAt, liveImageField, moveHit, programSourceAt, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
 import { programInterior } from './glxProgramPoint'
 import './GlxSourceEditor.css'
 import { GlxResizeHandle } from './GlxResizeHandle'
+import { GlxLocatorLayer, useGlxLocatorSelection } from './GlxLocatorLayer'
+import { previewGlxGeometry } from './glxGeometryPreview'
 import { GlxRecordActions } from './GlxRecordActions'
+import { GlxProgramFields, type GlxProgramInput } from './GlxProgramFields'
+import { GlxExerciseSettings } from './GlxExerciseDialog'
+import { GlxDataFigureSettings } from './GlxDataFigureDialog'
+import { GlxFormulaDialog } from './GlxPassageTools'
 import type { Thumbnail } from './glxRepresentative'
 
 type Point = { x: number; y: number; width?: number; height?: number }
@@ -27,6 +35,7 @@ type SourceRange = { from: number; to: number }
 type Submission = Extract<GlxAction, { type: 'sources' | 'project' }>
 interface Props {
   path: string
+  ownerPageId?: string
   source: string
   sourceRange?: SourceRange
   revision: number
@@ -54,7 +63,7 @@ export interface GlxSourceEditorHandle {
   openSource(path: string, range?: SourceRange): boolean
 }
 type Sheet = {
-  read(): { before?: string; after: string; dirty: boolean; blocked: boolean; composing: boolean }
+  read(): { before?: string; after: string; dirty: boolean; blocked: boolean; composing: boolean; program?: GlxProgramInput | null }
   accept(next: string): void
 }
 type SheetProps = Props & {
@@ -174,13 +183,17 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     const values: [string, string][] = []
     for (const [path, sheet] of sheets.current) {
       const value = sheet.read()
-      if (value.dirty) values.push([path, value.after])
+      if (value.program !== undefined) {
+        try { values.push([path, value.program?.prepare() ?? value.after]) }
+        catch { values.push([path, value.after]) }
+      } else if (value.dirty) values.push([path, value.after])
     }
     return Object.fromEntries(values)
   }
   const flush = (override?: { path: string; source: string }): Promise<boolean> => {
     if (pending.current) return pending.current
     const changes: Extract<Submission, { type: 'sources' }>['changes'] = []
+    const inputs: GlxProgramInput[] = []
     for (const { path } of tabs) {
       const item = sheets.current.get(path)?.read()
       if (!item || item.blocked || item.composing) {
@@ -188,7 +201,19 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         report(!item ? '正在打开文件，请稍后重试。' : item.composing ? '请先完成输入法选字。' : '')
         return Promise.resolve(false)
       }
-      const after = override?.path === path ? override.source : item.after
+      let after = override?.path === path ? override.source : item.after
+      if (item.program !== undefined) {
+        try {
+          const next = item.program?.prepare()
+          if (!item.program || next === undefined) throw new Error('请检查「程序字段与条件」中的输入。')
+          inputs.push(item.program)
+          after = next
+        } catch (error) {
+          activate(path)
+          report(message(error))
+          return Promise.resolve(false)
+        }
+      }
       if (item.before !== after) changes.push({ path, before: item.before, after })
     }
     const operations = entry && entry.next !== currentEntry
@@ -197,7 +222,11 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
       report('工程入口已改变，请在文件栏重新选择入口。')
       return Promise.resolve(false)
     }
-    if (!changes.length && !operations) { start(undefined); return Promise.resolve(true) }
+    if (!changes.length && !operations) {
+      for (const input of inputs) input.accepted()
+      start(undefined)
+      return Promise.resolve(true)
+    }
     save(true)
     report('')
     pending.current = Promise.resolve().then(async () => {
@@ -205,6 +234,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         if (changes.length) await onCommitSources({ type: 'sources', changes, operations }, revision)
         else if (operations) await onCommitSources({ type: 'project', operations }, revision)
       } else await props.onCommit(changes[0].after, revision)
+      for (const input of inputs) input.accepted()
       for (const change of changes) sheets.current.get(change.path)?.accept(change.after)
       setTabs(old => old.map(t => t.created ? { ...t, created: false } : t))
       start(undefined)
@@ -294,11 +324,12 @@ function SourceFailure({ frame, error, project, open, drafts }: {
 }
 
 const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
-  { project, source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
+  { project, source, sourceRange, revision, path, ownerPageId, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
     thumbnail, onThumbnail, active, created, absent, saving, total, navigation, submit, discard, locate, pinned, returnToPage }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
   const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
+  const [loadedUrl, setLoadedUrl] = useState<string>()
   const sharedSlot = useRef<HTMLDivElement>(null)
   const code = useRef<HTMLTextAreaElement>(null), input = useRef<HTMLTextAreaElement>(null)
   const gutter = useRef<HTMLPreElement>(null)
@@ -320,22 +351,32 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   const [issue, setIssue] = useState(''), [picking, setBusy] = useState(false)
   const busy = picking || saving
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const [pageIndex, setPageIndex] = useState(0)
+  const view = ownerPageId ? project?.deck.pages.find(p => p.id === ownerPageId && p.path === path)?.view : undefined
+  const managed = !!view || !!project?.deck.pages.some(p => p.view && p.path === path)
+  const [pageIndex, setPageIndex] = useState(view?.index ?? 0)
+  useLayoutEffect(() => { if (view) setPageIndex(view.index) }, [ownerPageId, view?.index])
   const previewIndex = useRef<number | null>(null)
   const composing = useRef(false)
   const request = useRef(0)
   const initialPick = useRef(!sourceRange && point && point.x >= 0 && point.y >= 0 ? point : undefined)
-  const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
+  type Drag = { x: number; y: number; request: number; pointer: number; hit?: EditorHit
+    drop?: { x: number; y: number; left: number; top: number } }
+  const drag = useRef<Drag | null>(null)
   const width = size?.width || point?.width || 1280, height = size?.height || point?.height || 720
   const tree = useMemo(() => html ? inspectHtmlSource(base.source) : undefined, [html, base.source])
   const inlineSvg = useMemo(() => tree && hit && inlineGraphic(tree, hit), [tree, hit])
   const [graphic, showGraphic] = useState<ReturnType<typeof inlineGraphic>>()
   const [graphicDirty, setGraphicDirty] = useState(false)
+  const [programDirty, setProgramDirty] = useState(false)
+  const applyingProgram = useRef(false)
+  const programInput = useRef<GlxProgramInput | undefined>(undefined)
   const applyingGraphic = useRef(false)
   const program = useMemo(() => html ? inspectProgramRoutes(base.source)
     : /\.[cm]?js$/i.test(path) ? inspectProgramRoutes(base.source, 'module') : undefined, [html, path, base.source])
   const page = program ? Math.min(pageIndex, program.pages.length - 1) : 0
   const formulas = useMemo(() => html ? formulaFields(base.source) : [], [html, base.source])
+  const [editingFormula, setEditingFormula] = useState(false)
+  const formula = selection?.field.display !== undefined ? selection.field : formulas.length === 1 ? formulas[0] : undefined
   const rules = useMemo(() => tree?.rules ?? (css ? styleRules(base.source) : []), [tree, css, base.source])
   const targets = useMemo(() => selection?.rule ? cssTargets(selection.rule) : [], [selection?.rule])
   const edit = useMemo(() => {
@@ -345,6 +386,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   }, [draft, selection])
   const dirty = base.created || edit.source !== base.source || !!edit.error
   const stale = base.created ? !absent : absent || source !== base.source
+  const blocked = dirty || busy || stale || programDirty
   const preview = useMemo(() => {
     if (selection?.field.display === undefined || edit.error) return
     try { return renderDocumentMath(selection.value, selection.field.display) } catch { return }
@@ -353,8 +395,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     undo.current.length = redo.current.length = 0
     highlight(undefined)
     request.current++
-    drag.current = null
-    setOffset({ x: 0, y: 0 })
+    stopDrag()
     setHit(undefined)
     setSelection(undefined)
     setDraft(next)
@@ -364,11 +405,12 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   useLayoutEffect(() => {
     if (!absent && stale && (!dirty || source === edit.source && !edit.error)) reset()
   }, [source, revision, absent])
-  useLayoutEffect(() => { onDirtyChange(dirty || graphicDirty) }, [dirty, graphicDirty, onDirtyChange])
+  useLayoutEffect(() => { onDirtyChange(dirty || graphicDirty || programDirty) }, [dirty, graphicDirty, programDirty, onDirtyChange])
   const commit = (next: string) => submit(next)
   const flush = () => submit()
   useImperativeHandle(ref, () => ({
     read: () => ({ before: base.created ? undefined : base.source, after: edit.source, dirty,
+      program: programDirty && !applyingProgram.current ? programInput.current ?? null : undefined,
       blocked: !!edit.error || stale && dirty || graphicDirty && !applyingGraphic.current, composing: composing.current }),
     accept(next) {
       reset(next)
@@ -471,7 +513,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     const resize = new ResizeObserver(fit)
     resize.observe(box)
     return () => resize.disconnect()
-  }, [width, height, previewUrl, html, liveHost])
+  }, [width, height, previewUrl, html, liveHost, codeOpen])
 
   // Chromium's state-preserving move keeps the exact same browsing context and
   // the original React owner. Returning to the canvas must not re-run the app.
@@ -501,10 +543,75 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     }
   }, [liveHost])
 
+  // A shared original already carries its own layer and playback controller.
+  // Only standalone previews need one here, after this URL has finished loading.
+  const standalone = !liveHost && !!previewUrl && loadedUrl === previewUrl
+  // A live canvas keeps its current browsing context and its own controller.
+  // A separately loaded original must visit the selected view once per load.
+  const visit = useMemo(() => ownerPageId ? { id: ownerPageId } : undefined, [ownerPageId, previewUrl])
+  const arrived = useSharedPage(frame, standalone, ownerPageId ?? '', view && !liveHost ? {
+    view, visit, changed: index => setPageIndex(index),
+    refused(index) {
+      initialPick.current = undefined
+      if (index !== undefined) setPageIndex(index)
+      setIssue('原网页未切换到所选页面，已保留当前画面。')
+    },
+  } : undefined)
+  useLayoutEffect(() => {
+    if (!standalone || !arrived || !view || !initialPick.current) return
+    const point = initialPick.current
+    initialPick.current = undefined
+    if (!dirty && !playing) pick(point.x, point.y)
+  }, [standalone, arrived, view])
+  useLayoutEffect(() => {
+    if (standalone) frame.current?.contentWindow?.postMessage({
+      type: 'glx.edit.control', playing, editable: !playing && !blocked,
+    }, '*')
+  }, [standalone, playing, blocked])
+  useGlxLocatorSelection(hit && frame.current ? { placement: { frame: frame.current }, hit } : undefined)
+
+  function stopDrag() {
+    const item = drag.current
+    drag.current = null
+    if (item?.hit && frame.current) previewGlxGeometry(frame.current, item.hit)
+    setOffset({ x: 0, y: 0 })
+  }
+  useLayoutEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !drag.current) return
+      event.preventDefault()
+      event.stopPropagation()
+      request.current++
+      stopDrag()
+    }
+    if (hasPreview && !playing) window.addEventListener('keydown', cancel, true)
+    return () => {
+      window.removeEventListener('keydown', cancel, true)
+      if (drag.current) stopDrag()
+    }
+  }, [hasPreview, playing, previewUrl, liveHost])
+  // A fast pointer release can arrive before the asynchronous hit. Keep that
+  // one delta with the matching request and finish once both are available.
+  function drop(item: Drag) {
+    const target = item.hit, delta = item.drop
+    if (!target || !delta || !tree || blocked || item.request !== request.current) return
+    stopDrag()
+    if (target.liveBox?.movable === false) return
+    try {
+      if (target.canvasRow && programInterior(target, (item.x - delta.left) / scale, (item.y - delta.top) / scale, scale)) {
+        setIssue('请返回画布拖动图形，预览移动和可同步调整的点击范围。')
+        return
+      }
+      const next = moveHit(base.source, tree, target, delta.x / scale, delta.y / scale)
+      setDraft(next); setSelection(undefined); void commit(next)
+    } catch (error) { setIssue(message(error)) }
+  }
+
   const pick = (x: number, y: number) => {
     if (frame.current?.matches('[data-stale=true],[data-syncing=true]') || liveHost?.dataset.awaiting) {
       setIssue('当前画面尚未同步，请更新后再点选。')
-      return ++request.current
+      request.current++
+      return
     }
     const id = ++request.current
     frame.current?.contentWindow?.postMessage({ type: 'glx.edit.activate', request: id, x, y }, '*')
@@ -512,16 +619,20 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   }
   useEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (!tree || !frame.current || event.source !== frame.current.contentWindow || event.data?.type !== 'glx.edit.hit'
-        || event.data.request !== request.current || dirty || busy || playing) return
+      if (!tree || !frame.current || event.source !== frame.current.contentWindow ||
+        event.data?.request !== request.current || blocked || playing) return
+      if (event.data.type === 'glx.edit.miss') return stopDrag()
+      if (event.data.type !== 'glx.edit.hit') return
       const parsed = editorHit.safeParse(event.data)
       if (!parsed.success) return
       const next = parsed.data
-      if (next.path.at(-1)?.name === 'img' && next.imageIndex === undefined) {
-        setHit(undefined)
-        setSelection(undefined)
-        setIssue('这张图片没有唯一的原图位置，请在右侧源码中修改生成图片的代码。')
-        return
+      const item = drag.current
+      if (item?.request === next.request) {
+        item.hit = next
+        if (item.drop) {
+          drop(item)
+          if (next.liveBox?.movable !== false) return
+        }
       }
       const row = listFieldsAt(base.source, next)
       setHit({ ...next, row })
@@ -544,12 +655,15 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             const content = next.latex ? '公式' : '文字'
             setIssue(`无法唯一定位这处${content}的源码。仍可编辑样式，请在右侧源码中修改${content}。`)
           }
-        } else { setSelection(undefined); setIssue('无法唯一定位这处内容，请在右侧源码中修改。') }
+        } else {
+          setSelection(undefined)
+          setIssue(next.liveBox?.movable ? '' : '无法唯一定位这处内容，请在右侧源码中修改。')
+        }
       } catch (error) { setSelection(undefined); setIssue(message(error)) }
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [tree, base.source, dirty, formulas, busy, playing, locate])
+  }, [tree, base.source, dirty, formulas, busy, playing, locate, scale, stale, programDirty])
   const row = hit?.row
   const style = !row && tree && hit && styleField(base.source, tree, hit)
   const swapRow = (swap: () => string) => {
@@ -576,7 +690,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
   const binding = useMemo(() => {
     if (!project || !hit) return
     const seed = bindingAtPoint(project, path, hit)
-    if (seed && (seed.targetPath !== path || seed.targetField?.startsWith('记录 · ') ||
+    if (seed && (seed.mode === 'publicCells' || seed.targetPath !== path || seed.targetField?.startsWith('记录 · ') ||
         project.bindings.links.some(({ to }) => to.path === seed.targetPath && to.field === seed.targetField))) return seed
   }, [project, hit, path])
   const origin = binding && project?.bindings.links.find(({ to }) => to.path === binding.targetPath && to.field === binding.targetField)?.from
@@ -594,7 +708,6 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     try { onBindings(stageReading(path, source, node.address, node.attributes.id)) }
     catch (error) { setIssue(message(error)) }
   }
-  const blocked = dirty || busy || stale
   const error = edit.error || issue
   function restoreInput() {
     if (!absent) return reset()
@@ -639,7 +752,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     redo.current.length = 0
   }
   function history(backwards: boolean) {
-    if (busy || composing.current || edit.error) return
+    if (busy || composing.current || edit.error || programDirty) return
     const previous = backwards ? undo.current : redo.current
     const step = previous.at(-1)
     if (!step) return
@@ -675,7 +788,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
       {table && <button type="button" disabled={blocked} onClick={() => select(table, '原表读数')}>编辑原表读数</button>}
       {html && onBindings && !(origin && hit?.list) && (binding || selection?.label === '选中文字' || selection?.label === '原表读数') && <button disabled={blocked} type="button"
         title={dirty ? '先应用当前修改' : '查看来源、建立或更换此处的单元格联动'} onClick={bindPickedText}>
-        <Link2 /><span>{origin ? '查看数据来源' : '数据联动'}</span></button>}
+        <Link2 /><span>{origin || binding?.mode === 'publicCells' ? '查看数据来源' : '数据联动'}</span></button>}
       {html && onOrganize && <button disabled={blocked} className="glx-source-organize"
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
@@ -719,17 +832,20 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
     <DismissibleError className="glx-source-issue" message={error} onDismiss={() => setIssue('')} />
     <div className="glx-source-body" data-source-open={codeOpen}>
       {hasPreview && <div className="glx-source-scene">
-        <div ref={stage} className="glx-source-stage">
+        <div ref={stage} className="glx-source-stage" data-locate={!playing && !blocked}>
           <div style={{ width: width * scale, height: height * scale, position: 'relative' }}>
             {liveHost ? <div ref={sharedSlot} className="glx-embedded-frame" style={{ width, height, transform: 'scale(' + scale + ')' }} />
-              : <iframe ref={frame} title="原件画面" sandbox="allow-scripts" src={previewUrl}
+              : <iframe ref={frame} title="原件画面" sandbox={glxPreviewSandbox(previewUrl)} src={previewUrl}
               style={{ width, height, transform: 'scale(' + scale + ')' }}
               onLoad={() => {
+                setLoadedUrl(previewUrl)
+                if (view) return
                 const point = initialPick.current
                 initialPick.current = undefined
                 if (point && !dirty && !playing) pick(point.x, point.y)
                 else if (previewIndex.current !== null) showPage(previewIndex.current)
               }} />}
+            {standalone && !playing && !blocked && <GlxLocatorLayer frame={frame} viewBox={`0 0 ${width} ${height}`} />}
             {!playing && <div className="glx-source-pick" data-testid="glx-source-pick"
               onPointerDown={event => {
                 if (pinned) returnToPage()
@@ -737,44 +853,44 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
                 const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
                 setSelection(undefined); setHit(undefined); setIssue('')
                 const id = pick((event.clientX - left) / width, (event.clientY - top) / height)
+                if (id === undefined) return
                 drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, request: id }
                 event.currentTarget.setPointerCapture(event.pointerId)
               }}
               onPointerMove={event => {
                 const start = drag.current
-                if (start?.pointer === event.pointerId) setOffset({ x: event.clientX - start.x, y: event.clientY - start.y })
+                if (start?.pointer !== event.pointerId || start.drop || !start.hit || start.hit.liveBox?.movable === false) return
+                const x = event.clientX - start.x, y = event.clientY - start.y
+                const moving = Math.hypot(x, y) >= 3
+                setOffset(moving ? { x, y } : { x: 0, y: 0 })
+                if (frame.current && !start.hit.canvasRow)
+                  previewGlxGeometry(frame.current, start.hit, moving ? { dx: x / scale, dy: y / scale } : undefined)
               }}
-              onPointerCancel={() => { drag.current = null; setOffset({ x: 0, y: 0 }) }}
+              onPointerCancel={stopDrag}
+              onLostPointerCapture={() => { if (drag.current && !drag.current.drop) stopDrag() }}
               onPointerUp={event => {
                 const start = drag.current
-                drag.current = null; setOffset({ x: 0, y: 0 })
-                if (start?.pointer !== event.pointerId || !tree || blocked) return
+                if (start?.pointer !== event.pointerId) return
                 const x = event.clientX - start.x, y = event.clientY - start.y
-                if (Math.hypot(x, y) < 3) return
-                if (!hit || hit.request !== start.request) { setIssue('尚未定位目标，请点选后重试。'); return }
-                try {
-                  const box = event.currentTarget.getBoundingClientRect()
-                  if (programInterior(hit, (start.x - box.left) / scale, (start.y - box.top) / scale, scale)) {
-                    setIssue('拖动边框可移动整个程序。请在画布里拖动内部图形，向 AI 指明目标位置。')
-                    return
-                  }
-                  const next = moveHit(base.source, tree, hit, x / scale, y / scale)
-                  setDraft(next); setSelection(undefined); void commit(next)
-                } catch (error) { setIssue(message(error)) }
+                if (!tree || blocked || Math.hypot(x, y) < 3) return stopDrag()
+                const { left, top } = event.currentTarget.getBoundingClientRect()
+                start.drop = { x, y, left, top }
+                drop(start)
               }}>
               {hit && <div className="glx-source-outline" style={{ left: hit.rect.x * scale + offset.x, top: hit.rect.y * scale + offset.y,
                 width: hit.rect.width * scale, height: hit.rect.height * scale }} />}
-              {hit && tree && !blocked && !offset.x && !offset.y && <GlxResizeHandle hit={hit} scale={scale} tree={tree}
+              {hit && tree && !blocked && hit.liveBox?.movable !== false && !offset.x && !offset.y && <GlxResizeHandle frame={frame.current ?? undefined} hit={hit} scale={scale} tree={tree}
                 source={base.source} onCommit={next => { setDraft(next); setSelection(undefined); void commit(next) }} onError={setIssue} />}
             </div>}
           </div>
         </div>
+        {standalone && playing && temporaryGlxStorage(previewUrl) && <small role="status">{temporaryStorageNotice}</small>}
         {pinned ? <button className="glx-source-owner" title={'返回 ' + path} onClick={returnToPage}>{path} · 返回原件</button>
           : codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
       </div>}
       <div className="glx-source-panel">
         {!codeOpen && !selection && <small>{playing ? '当前正在运行，点击「点选编辑」可继续修改。' : dirty ? '有待应用的修改，可展开源码继续编辑。' : '点选画面中的文字、图片或公式，在这里修改。'}</small>}
-        {program && program.pages.length > 1 && <div className="glx-source-order">
+        {!managed && program && program.pages.length > 1 && <div className="glx-source-order">
           <div>{program.previewFunction ? '程序内页' : '选择调序对象'} · 共 {program.pages.length} 页</div>
           <div className="glx-source-fields">
             <select aria-label="选择程序内页" disabled={blocked} value={page} onChange={event => {
@@ -800,7 +916,17 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
           </div>
           {program.orderIssue && <small>{program.orderIssue}</small>}
         </div>}
-        <GlxRecordActions source={base.source} program={program} page={page} html={html} hit={hit}
+        {html && <GlxExerciseSettings source={base.source} disabled={blocked || playing} onApply={next => void commit(next)} />}
+        {html && <GlxDataFigureSettings source={base.source} disabled={blocked || playing} onApply={next => void commit(next)} />}
+        {(programDirty || (html ? /<script\b/i.test(base.source) : /\.[cm]?js$/i.test(path))) &&
+          <GlxProgramFields source={base.source} html={html} program={program} issue={setIssue}
+            path={path} project={project} onBindings={onBindings} input={programInput} range={sourceRange}
+            blocked={dirty || busy || stale || playing} onPending={setProgramDirty} commit={async next => {
+              applyingProgram.current = true
+              try { return await commit(next) }
+              finally { applyingProgram.current = false }
+            }} />}
+        <GlxRecordActions source={base.source} program={program} page={page} managed={managed} html={html} hit={hit}
           reading={origin && onBindings ? { label: (origin.sheet ?? origin.path) + '!' + origin.field, open: bindPickedText } : undefined}
           blocked={blocked || playing} thumbnail={thumbnail} onThumbnail={onThumbnail} commit={commit}
           issue={setIssue} onStep={index => { previewIndex.current = index; setPageIndex(index) }}
@@ -817,7 +943,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             <button title="上移列表项" aria-label="上移列表项" disabled={blocked || !row.up} onClick={() => swapRow(row.up!)}><ArrowUp /></button>
             <button title="下移列表项" aria-label="下移列表项" disabled={blocked || !row.down} onClick={() => swapRow(row.down!)}><ArrowDown /></button>
           </>}
-          {hit?.path.at(-1)?.name === 'img' && <button disabled={blocked || hit.rendition === null}
+          {hit?.path.at(-1)?.name === 'img' && (hit.imageIndex !== undefined || liveImageField(base.source, hit)) && <button disabled={blocked || hit.rendition === null}
             title="保留其他尺寸版本、布局和替代文字" onClick={() => void replaceImage()}>
             {hit.rendition === null ? '当前图源不唯一' : hit.rendition ? '换当前图源' : '替换图片'}</button>}
           {hit?.rendition !== undefined && <button disabled={blocked}
@@ -847,7 +973,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
           </select>}
         </div>
         {selection && <label className="glx-source-field">{selection.label}
-          <textarea ref={input} value={selection.value} spellCheck={false} disabled={busy} rows={3}
+          <textarea ref={input} value={selection.value} spellCheck={false} disabled={busy || programDirty} rows={3}
             onChange={event => { setIssue(''); setSelection({ ...selection, value: event.target.value }) }}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.shiftKey &&
@@ -872,6 +998,11 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
             expand(true)
           }}>在整个网页原件中替换相同文案并预览源码</button>}
         {preview && <div className="glx-source-formula" dangerouslySetInnerHTML={{ __html: preview }} />}
+        {formula && <button type="button" disabled={blocked || playing} onClick={() => setEditingFormula(true)}>公式排版与结构</button>}
+        {formula && editingFormula && <GlxFormulaDialog source={base.source} from={formula.from} to={formula.to}
+          disabled={blocked || playing} close={() => setEditingFormula(false)} onSource={async next => {
+            if (!await commit(next)) throw new Error('公式未写入，请核对原件状态后重试。')
+          }} />}
         <div className="glx-source-code" hidden={!codeOpen}>
           <div className="glx-source-heading"><Code2 />源码{dirty && ' · 待应用'}
             {selection && <button type="button" onClick={locateSelection}>定位选中项</button>}
@@ -920,7 +1051,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
                 composingCode.current = undefined
               }}
               onSelect={event => selectCode(event.currentTarget)}
-              onScroll={syncGutter} readOnly={busy || !!edit.error} onChange={event => {
+              onScroll={syncGutter} readOnly={busy || programDirty || !!edit.error} onChange={event => {
                 const next = preserveEndings(edit.source, event.target.value)
                 if (composingCode.current === undefined)
                   editText(edit.source, next, (event.nativeEvent as InputEvent).inputType === 'insertText')

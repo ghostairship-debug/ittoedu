@@ -371,7 +371,7 @@ it('B1 keeps unsaved A/容量=30 when B moves into C2 with the same value', asyn
   expect(before.dirty).toBe(true)
   expect(h.snapshot().files[page]).toContain('>13</output>')
   await followSource(h.owner, state)
-  expect(state.pending?.plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
+  expect(state.pending?.plan?.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
     reason: expect.stringContaining('业务键') }])
   expect(h.owner.read()).toMatchObject({ revision: before.revision, dirty: true, undoDepth: before.undoDepth })
   expect((await locate(h.bytes(path))).fields).toMatchObject({ capacity: 30, remaining: 13 })
@@ -439,7 +439,7 @@ it('B3 checks raw E3 before merging a separate sheet and ignores an unconsumed c
   }
   await expect(apply(3)).rejects.toMatchObject({ adoptSource: false, conflicts: [
     expect.objectContaining({ field: 'remaining', issues: [expect.objectContaining({ code: 'cache-mismatch', cell: 'E3' })] })] })
-  expect(state.pending?.plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
+  expect(state.pending?.plan?.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
     reason: expect.stringMatching(/cache-mismatch.*E3/) }])
   expect(h.owner.read().revision).toBe(before.revision)
   expect(h.snapshot().files[page]).toBe(original)
@@ -605,7 +605,7 @@ it.each([['F3', 'remaining'], ['E2', 'legacy']] as const)(
     const returned = [{ id: review.items[0].id, choice: 'returned' as const }]
     await expect(applyExternal(h.owner, state, before, review.reviewId, returned)).rejects.toMatchObject(rejected)
     await expect(applyExternal(h.owner, state, before, review.reviewId, [], true)).rejects.toMatchObject(rejected)
-    expect(state.pending?.plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
+    expect(state.pending?.plan?.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
       reason: expect.stringMatching(new RegExp('cache-mismatch.*' + cell)) }])
     expect(h.owner.read()).toMatchObject({ revision: before.revision, dirty: true, undoDepth: before.undoDepth })
     expect(h.snapshot().files[page]).toBe(html)
@@ -664,7 +664,7 @@ async function checkCacheUpdate(base: Uint8Array, incoming: Uint8Array, stale: '
     const automatic = compareExternal(state, before, { [path]: incoming })
     expect(automatic.items[0].suggested).toBe('merged')
     await expect(applyExternal(h.owner, state, before, automatic.reviewId, [], true)).rejects.toMatchObject(rejected)
-    expect(state.pending?.plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
+    expect(state.pending?.plan?.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer',
       reason: expect.stringMatching(new RegExp('cache-mismatch.*' + stale)) }])
     expect(h.owner.read()).toMatchObject({ revision: before.revision, dirty: true, undoDepth: before.undoDepth })
   } else {

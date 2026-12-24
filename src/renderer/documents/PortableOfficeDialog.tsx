@@ -15,7 +15,7 @@ export function PortableOfficeDialog({ preview, save, close }: {
   close(): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [selected, select] = useState(() => new Set(preview.groups.filter(group => group.kind === 'embedded').map(group => group.id)))
+  const [selected, select] = useState(() => new Set(preview.groups.filter(group => group.kind === 'embedded' && !group.refresh).map(group => group.id)))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const count = preview.groups.flatMap(group => selected.has(group.id) ? group.consumers : [])
@@ -42,7 +42,7 @@ export function PortableOfficeDialog({ preview, save, close }: {
     <header><Link2 size={20} aria-hidden="true" /><h2>另存联动 GLX</h2>
       <button type="button" disabled={pending} aria-label="关闭联动副本" onClick={close}><X size={18} /></button></header>
     <div className="portable-office__body">
-      {preview.groups.length ? <p>在副本里让这些文字改用工程内的原件。只转换与现有读数一致的实时关联，原稿和外部文件保持不变。</p>
+      {preview.groups.length ? <p>在副本里让这些文字改用工程内的原件。来源读数有变化时，请单独勾选要更新的内容。原稿和外部文件保持不变。</p>
         : <p>没有可转入工程的 Office 引用。已经在工程内联动的内容可直接用「另存独立 GLX」带走。</p>}
       {preview.groups.map(group => {
         const Icon = group.embedded || /\.xlsx$/i.test(group.source) ? FileSpreadsheet : FileText
@@ -57,7 +57,7 @@ export function PortableOfficeDialog({ preview, save, close }: {
                 select(next)
               }} />
             <Icon size={17} aria-hidden="true" />
-            <strong>{name}{group.embedded && names.get(name)! > 1 && ' · ' + group.embedded.assetId}</strong>
+            <strong>{group.refresh && '按来源更新文字 · '}{name}{group.embedded && names.get(name)! > 1 && ' · ' + group.embedded.assetId}</strong>
             <span>{group.kind === 'include' ? '带入整本表' : '使用已有原件'}</span>
           </label>
           {group.consumers.map((item, i) => <div key={i}>

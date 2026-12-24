@@ -1,7 +1,7 @@
 import { build } from 'esbuild'
 import type { Browser } from 'playwright'
 import type { OfficeRenderer } from '../../src/core/office/linkage'
-import { renderOffice } from '../../src/main/workbench/glx/GlxOffice'
+import { renderOffice, type GlxOfficeView } from '../../src/main/workbench/glx/GlxOffice'
 
 /** Run the renderer's real Office projection in an offline page, as in the desktop export flow. */
 export async function glxOfficeReader(browser: Browser) {
@@ -14,5 +14,5 @@ export async function glxOfficeReader(browser: Browser) {
   const render: OfficeRenderer = (snapshot, view) => preview.evaluate(({ bytes, inspection, view }) =>
     Reflect.get(window, 'office').buildEmbeddedOfficeHtml({ bytes: Uint8Array.from(bytes), inspection }, view),
   { bytes: [...snapshot.bytes], inspection: snapshot.inspection, view })
-  return { render, renderOffice: (path: string, bytes: Uint8Array) => renderOffice(path, bytes, render) }
+  return { render, renderOffice: (path: string, bytes: Uint8Array, view?: GlxOfficeView) => renderOffice(path, bytes, render, view) }
 }

@@ -1,0 +1,32 @@
+.glx-table-editor {
+  width: min(900px, 92vw);
+  max-height: 90vh;
+  box-sizing: border-box;
+  border: 1px solid #d4deda;
+  border-radius: 14px;
+  box-shadow: 0 20px 60px #18332e33;
+  color: #203f39;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.glx-table-editor::backdrop { background: #10282255 }
+.glx-table-editor header, .glx-table-tools, .glx-table-editor footer, .glx-table-tools label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.glx-table-editor strong { font-size: 17px; margin-right: 12px }
+.glx-table-editor span { font-size: 13px; color: #56726d }
+.glx-table-editor fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0 }
+.glx-table-tools { margin-bottom: 8px }
+.glx-table-tools input { width: 28px; height: 24px; padding: 0; border: 0 }
+.glx-table-editor button { padding: 5px 9px; border-radius: 6px; border: 1px solid #d4deda; background: white; color: inherit; font: inherit; cursor: pointer }
+.glx-table-editor button:hover, .glx-table-editor button[aria-pressed=true] { background: #e2f3ec }
+.glx-table-editor footer { margin-top: 12px; justify-content: flex-end }
+.glx-table-editor footer button:last-child { border-color: #147761; background: #147761; color: white }
+.glx-table-scroll { max-height: 52vh; overflow: auto; border: 1px solid #cddbd8 }
+.glx-table-scroll table { min-width: 100%; border-collapse: collapse }
+.glx-table-scroll td { min-width: 116px; max-width: 280px; height: 36px; padding: 4px 8px; border: 1px solid #d4deda; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text }
+.glx-table-scroll td[aria-selected=true] { outline: 2px solid #168171; outline-offset: -2px }
+.glx-table-scroll textarea { width: 100%; min-width: 110px; field-sizing: content; display: block; box-sizing: border-box; background: transparent; border: 0; color: inherit; text-align: inherit; font: inherit; resize: vertical; outline: none }
+.glx-table-editor [role=alert] { color: #993222; margin-top: 8px }

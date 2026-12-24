@@ -34,7 +34,13 @@
 .glx-image-scope { margin-top: 8px; border-top: 1px solid var(--border); padding-block: 6px; }
 .glx-image-scope > label { display: flex; align-items: center; gap: 4px; color: var(--text-primary); }
 .glx-image-scope > label > input[type=checkbox] { width: 14px; height: 14px; }
-.image-crop__bar:has(.glx-image-edges) { --crop-bar-width: min(348px, calc(100% - 16px)); z-index: 2; }
+.glx-image-cropping > .glx-surface-original { visibility: hidden; }
+.image-crop__bar:has(.glx-image-edges) {
+  --crop-bar-width: min(366px, calc(100% - 16px)); z-index: 2;
+  grid-template-columns: 1fr 1.8fr 1fr 1.5fr 1fr;
+}
+.image-crop__bar:has(.glx-image-edges) > button { padding-inline: 3px; }
+.image-crop__bar > button[aria-pressed=true] { background: #b4f9e8; color: #1e3437; }
 .glx-image-edges { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 2px; }
 .glx-image-edges label { display: flex; align-items: center; gap: 3px; color: #d9efef; font-size: 12px; }
 .glx-image-edges input {

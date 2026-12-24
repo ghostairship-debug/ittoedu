@@ -92,7 +92,7 @@ async function project() {
   }
   async function apply(assembly: PosterAssembly) {
     const result = await operateGlx(host, null!, { type: 'assemble-poster', ...scope(), assembly })
-    if (!result || typeof result !== 'object' || !('receipt' in result)) throw new Error('缺少装配回执')
+    if (!result || typeof result !== 'object' || !('receipt' in result) || !result.receipt) throw new Error('缺少装配回执')
     return result.receipt
   }
   async function edit(path: string, source: string) {

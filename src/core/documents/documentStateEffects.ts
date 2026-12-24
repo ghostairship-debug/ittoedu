@@ -86,6 +86,9 @@ export function applyDocumentAcceptedChange(model: DocumentModel, change: Docume
 /** Transport the same accepted facts, omitting every unchanged resource byte. */
 export function createDocumentModelUpdate(change: DocumentAcceptedChange): DocumentModelUpdate | undefined {
   if (change.kind === 'replace') return
+  // Media handles belong to the container. A changed handle requires a full
+  // snapshot, while ordinary edits only replace the affected project files.
+  if (!documentEqual(change.beforeResources.glx, change.afterResources.glx)) return
   const diff = (before: Record<string, Uint8Array>, after: Record<string, Uint8Array>) => Object.fromEntries(
     [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(id => before[id] !== after[id])
       .map(id => [id, Object.hasOwn(after, id) ? after[id] : null]))
@@ -99,7 +102,7 @@ export function createDocumentModelUpdate(change: DocumentAcceptedChange): Docum
 
 /** A renderer applies committed state facts to the exact base; no author command runs. */
 export function applyDocumentModelUpdate(model: DocumentModel, update: DocumentModelUpdate): DocumentModel {
-  const resources: DocumentResources = { assets: { ...model.resources.assets }, components: { ...model.resources.components } }
+  const resources: DocumentResources = { ...model.resources, assets: { ...model.resources.assets }, components: { ...model.resources.components } }
   for (const [id, bytes] of Object.entries(update.resources.assets)) {
     if (bytes === null) delete resources.assets[id]
     else Object.defineProperty(resources.assets, id, { value: bytes, enumerable: true, configurable: true, writable: true })
@@ -200,7 +203,11 @@ export function createDocumentStateTransition(before: DurableDocumentState, afte
   return { documentId: after.documentId, baseSequence: before.sequence, sequence: after.sequence, epoch: after.epoch,
     revision: after.revision, savedRevision: after.savedRevision, disposition: after.disposition ?? 'active',
     ...(before.binding !== after.binding ? { binding: after.binding } : {}), ...(modelChange ? { modelChange } : {}),
-    ...(before.savedModel !== after.savedModel ? { savedModel: after.savedModel ? { model: after.savedModel } : { clear: true } } : {}),
+    // The accepted revision is already in the durable log. Only an in-flight
+    // older save (or a different model) needs another full document image.
+    ...(before.savedModel !== after.savedModel ? { savedModel: !after.savedModel ? { clear: true }
+      : after.savedRevision === after.revision && documentEqual(after.savedModel, after.model)
+        ? { current: true } : { model: after.savedModel } } : {}),
     ...(history ? { history } : {}), ...(operation ? { operation } : {}),
     ...(before.stoppedRuns.length !== after.stoppedRuns.length ? { stoppedRuns: after.stoppedRuns.slice(before.stoppedRuns.length) } : {}) }
 }
@@ -215,6 +222,7 @@ export function applyDocumentStateTransition(before: DurableDocumentState, trans
   if (transition.modelChange) next.model = applyDocumentAcceptedChange(next.model, transition.modelChange, 'forward')
   if (transition.savedModel) {
     if ('model' in transition.savedModel) next.savedModel = transition.savedModel.model
+    else if ('current' in transition.savedModel) next.savedModel = next.model
     else delete next.savedModel
   }
   const history = transition.history

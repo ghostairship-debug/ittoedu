@@ -28,7 +28,7 @@ function placement(owner: Owner, ids: Set<string>, redirect: Redirect, options: 
     owner.outlets = owner.outlets.filter(link => {
       if (!link.pageId || ids.has(link.pageId)) return true
       const to = link.disabled && !options.preserveDisabled ? null : redirect({ ...host, label: '出口 ' + link.id, to: link.pageId })
-      if (to && to !== link.pageId) { link.pageId = to; delete link.cameraId }
+      if (to && to !== link.pageId) { link.pageId = to; delete link.cameraId; delete link.stateId }
       return to !== null
     })
     if (!owner.outlets.length) delete owner.outlets
@@ -37,9 +37,9 @@ function placement(owner: Owner, ids: Set<string>, redirect: Redirect, options: 
     const link = owner.onClick
     const to = link.disabled && !options.preserveDisabled ? null : redirect({ ...host, label: owner.name || '放置互动', to: owner.onClick.pageId })
     if (to === null) {
-      if (link.emphasis) { delete link.pageId; delete link.cameraId }
+      if (link.emphasis) { delete link.pageId; delete link.cameraId; delete link.stateId }
       else delete owner.onClick
-    } else if (to && to !== link.pageId) { link.pageId = to; delete link.cameraId }
+    } else if (to && to !== link.pageId) { link.pageId = to; delete link.cameraId; delete link.stateId }
   }
 }
 

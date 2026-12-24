@@ -13,9 +13,12 @@ export interface ExternalState {
   material?: { key: string; request: GlxTransferRequest; projectId: string }
   initial?: Originals
   base?: Originals
+  adoptedAt?: number
+  previous?: Map<string, Originals>
   media?: Record<string, MediaBlobRef>
-  upstream?: { documentId: string; epoch: string; sourcePath: string; projectId: string }
-  pending?: { incoming: Originals; plan: ReturnType<typeof prepareExternalMerge> }
+  upstream?: { documentId: string; epoch: string; sourcePath: string; projectId: string; filename?: string }
+  pending?: { incoming: Originals; plan?: ReturnType<typeof prepareExternalMerge> }
+  pin?: ReturnType<typeof prepareExternalMerge> & { incoming: Originals; versionId?: string }
   stop?: () => void
   following?: Promise<void>
 }
@@ -39,8 +42,14 @@ export function externalSessions(owner: DocumentSession) {
 export function installExternalSession(owner: DocumentSession, info: Omit<GlxExternalSession, 'sessionId' | 'pending' | 'paused'>,
   initial?: Originals, media?: Record<string, MediaBlobRef>, upstream?: ExternalState['upstream']) {
   const state: ExternalState = { info: { ...info, sessionId: randomUUID(), pending: 0, paused: false }, initial, base: initial, media, upstream }
-  externalSessions(owner).set(state.info.sessionId, state)
-  if (info.linked && !upstream) {
+  registerExternalSession(owner, state)
+  return state
+}
+
+export function registerExternalSession(owner: DocumentSession, state: ExternalState) {
+  const { info } = state
+  externalSessions(owner).set(info.sessionId, state)
+  if (info.linked && !state.upstream) {
     const changed = () => {
       if (!state.info.paused) void import('./GlxExternal.js').then(({ followSource }) => followSource(owner, state))
         .catch(() => { state.info.message = '无法刷新关联，当前稿已保留。' })
@@ -48,15 +57,18 @@ export function installExternalSession(owner: DocumentSession, info: Omit<GlxExt
     watchFile(info.origin, { persistent: false, interval: 1000 }, changed)
     state.stop = () => unwatchFile(info.origin, changed)
   }
-  return state
 }
 
 /** Caller is the admitted workflow which just adopted this exact workbook. */
-export function linkAuthorizedGlxSource(session: DocumentSession, sourcePath: string, filename: string, version: 'current' | 'saved' = 'saved') {
+export async function linkAuthorizedGlxSource(session: DocumentSession, sourcePath: string, filename: string, version: 'current' | 'saved' = 'saved') {
   if (!isAbsolute(filename)) throw new Error('关联来源必须为已确认的文件绝对路径。')
+  const { externalReady, persistExternal } = await import('./glxExternalHistory.js')
+  await externalReady(session)
   for (const { info } of externalSessions(session).values())
     if (info.linked && info.sourcePath === sourcePath && info.origin === filename) return info.sessionId
   const snapshot = session.read(), initial = originals(modelToProjectData(snapshot.model), sourcePath)
   if (!Object.hasOwn(initial, sourcePath)) throw new Error('关联原件不在当前工程中。')
-  return installExternalSession(session, { sourcePath, origin: filename, linked: true, version, revision: snapshot.revision }, initial).info.sessionId
+  const state = installExternalSession(session, { sourcePath, origin: filename, linked: true, version, revision: snapshot.revision }, initial)
+  await persistExternal(session, state)
+  return state.info.sessionId
 }

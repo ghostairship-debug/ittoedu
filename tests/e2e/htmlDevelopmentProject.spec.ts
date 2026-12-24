@@ -113,7 +113,7 @@ async function checkProject(app: ElectronApplication, editor: Locator, expected:
   return preview
 }
 
-test('Vite project requires confirmation, stops with its tab and exports a saved edit over an existing build', async ({}, info) => {
+test('Vite saves an inline edit to its module, stops with its tab and distinguishes a previously built page', async ({}, info) => {
   test.setTimeout(150_000)
   const directory = info.outputDir, project = info.outputPath('project')
   writeViteDevFixture(project)
@@ -165,8 +165,11 @@ test('Vite project requires confirmation, stops with its tab and exports a saved
     await button('完成编辑').click()
     await button('停止开发服务').click()
     await expectStopped(first.service)
-    await button('保存').click()
+    await expect(editor.locator('.lesson-document-status:visible')).toHaveText(/1 份脚本未存/)
+    await button('保存网页和脚本').click()
     await expect(editor.locator('.lesson-document-status:visible')).toHaveText('已保存')
+    expect(readFileSync(join(project, 'src/main.ts'), 'utf8')).toContain(edited)
+    expect(readFileSync(join(project, entry), 'utf8')).not.toContain(edited)
     await closeTab.click()
     await expect(editor).toHaveCount(0)
 
@@ -211,6 +214,7 @@ test('Vite project requires confirmation, stops with its tab and exports a saved
     await button('导出离线网页').click()
     await expect(editor.getByRole('status').filter({ hasText: 'offline.html' })).toBeVisible()
     expect((await prompts())[3]).toMatch(/dist[\\/]index\.html/)
+    expect((await prompts())[3]).toContain('可能缺少后续源码修改')
     expect(readdirSync(delivery)).toEqual(['offline.html'])
     await info.attach('Vite launches', { body: JSON.stringify({ prompts: await prompts(), services: [first.service, second.service] }), contentType: 'application/json' })
   } catch (error) {
@@ -227,7 +231,9 @@ test('Vite project requires confirmation, stops with its tab and exports a saved
   try {
     const offline = await browser.newPage({ offline: true })
     await offline.goto(pathToFileURL(output).href)
-    await expect(offline.locator('#title')).toHaveText(edited)
+    // An explicit previous build has its original script. This edit went
+    // directly into main.ts, so no second entry overlay should shadow it.
+    await expect(offline.locator('#title')).toHaveText(initial)
     await offline.getByRole('button', { name: '查看地点' }).click()
     await expect(offline.locator('output')).toHaveText('二楼阅览室')
     await offline.screenshot({ path: info.outputPath('development-offline.png') })

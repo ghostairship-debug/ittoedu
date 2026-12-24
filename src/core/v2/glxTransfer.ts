@@ -1,14 +1,17 @@
 import { z } from 'zod'
-import { backgroundForPage, blockOnPage, buildToc, id, parseProject, type ProjectData } from './guolingProject'
+import { gestureVariableUses } from '../../shared/html/v2/glxGesture'
+import { backgroundForPage, blockOnPage, buildToc, id, pageRequirements, parseProject, projectPageRequirements, type ProjectData } from './guolingProject'
 import { deliveryFiles } from './glxDeliveryFiles'
 import { projectDeliveryRoutes } from './glxDeliveryRoutes'
 import { redirectPlacement } from './placementCopies'
+import { copiedGroups, groupPath, setGroupPath } from './placementGroups'
 import type { DeliveryScopeIssue } from './glxDeliveryScope'
 
 const transferSource = z.strictObject({ documentId: id, epoch: id, baseRevision: z.int().nonnegative(),
   pageId: id, blockIds: z.array(id), cut: z.boolean().optional() })
 export const glxTransferSchema = z.strictObject({
   source: transferSource, pageId: id, stateId: id.optional(),
+  sourceFile: z.string().min(1).optional(),
   point: z.strictObject({ x: z.number(), y: z.number() }).optional(),
   pages: z.array(id).min(1).optional(), includeBooks: z.boolean().optional(),
   redirects: z.record(id, id.nullable()).optional(),
@@ -17,7 +20,7 @@ export type GlxTransferRequest = z.infer<typeof glxTransferSchema>
 export type GlxTransferSource = z.infer<typeof transferSource>
 
 function extract(source: ProjectData, request: GlxTransferRequest, remap?: Map<string, string>) {
-  const { deck, canvas, bindings } = source
+  const { deck, canvas } = source
   const pageIds = new Set(request.pages)
   const pages = [...pageIds].map(id => {
     const page = deck.pages.find(p => p.id === id)
@@ -44,14 +47,21 @@ function extract(source: ProjectData, request: GlxTransferRequest, remap?: Map<s
   }, { remap, preserveDisabled: true })
   const roots = new Set<string>()
   for (const p of pages) { roots.add(p.path); if (p.background?.image) roots.add(p.background.image) }
+  for (const s of canvas.states) if (pageIds.has(s.pageId) && s.background?.image) roots.add(s.background.image)
   for (const b of blocks) { roots.add(b.path); if (b.captions) roots.add(b.captions) }
+  return { draft, issues, ...originalDependencies(draft, roots, !!request.includeBooks) }
+}
+
+/** Cross-project reuse and editable ZIPs share the same source dependency graph. */
+export function originalDependencies(draft: ProjectData, roots: Set<string>, includeBooks = true) {
+  const { bindings } = draft
   const files = deliveryFiles(draft, roots)
   const books = new Set<string>()
   for (const file of files) {
     for (const { from, to } of bindings.links) {
       if (to.path !== file) continue
       if (/\.xlsx$/i.test(from.path)) books.add(from.path)
-      if (request.includeBooks) files.add(from.path)
+      if (includeBooks) files.add(from.path)
     }
   }
   const html = [...files].filter(f => /\.html?$/i.test(f))
@@ -59,10 +69,10 @@ function extract(source: ProjectData, request: GlxTransferRequest, remap?: Map<s
     if (!html.some(f => !view.pages || view.pages.includes(f))) continue
     if (!('frozen' in view && view.frozen)) {
       books.add(view.path)
-      if (request.includeBooks) files.add(view.path)
+      if (includeBooks) files.add(view.path)
     }
   }
-  return { draft, issues, files, books, html }
+  return { files, books, html }
 }
 
 export function transferSummary(source: ProjectData, request: GlxTransferRequest) {
@@ -82,7 +92,7 @@ export function materialRevision(source: ProjectData, request: GlxTransferReques
   return { originals, unassigned }
 }
 
-function addReadings(from: ProjectData['bindings'], target: ProjectData['bindings'], files: Set<string>,
+export function addReadings(from: ProjectData['bindings'], target: ProjectData['bindings'], files: Set<string>,
   html: string[], rename: (path: string) => string, newId: (id: string) => string, detached?: ProjectData['bindings']) {
   for (const link of from.links) {
     if (files.has(link.from.path) && files.has(link.to.path)) target.links.push({
@@ -126,6 +136,13 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
   const { blocks } = draft.canvas, { pages } = draft.deck
   if (!blocks.length && !pages.length) throw new Error('请先选择要复制的对象或页面。')
   const next = structuredClone(destination)
+  if (source.deck.variables?.length) {
+    const used = new Set(pages.flatMap(p => pageRequirements(p.requires)).flatMap(group => group.variables?.map(v => v.name) ?? []))
+    for (const path of html) for (const {name} of gestureVariableUses(draft.files[path])) used.add(name)
+    for (const item of source.deck.variables)
+      if (used.has(item.name) && !next.deck.variables?.some(v => v.name === item.name))
+        (next.deck.variables ??= []).push(item)
+  }
   const media = new Map<string, string>()
   for (const path of files) {
     if (source.manifest.media?.includes(path)) media.set(path, rename(path))
@@ -137,11 +154,12 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
 
   // A redirect chosen from the destination can have the same id as an old
   // page. Resolve it against the original outlet, not the rewritten string.
-  function route(to: { pageId?: string; cameraId?: string }, before?: string) {
+  function route(to: { pageId?: string; cameraId?: string; stateId?: string }, before?: string) {
     if (before && remap.has(before)) {
       to.pageId = remap.get(before)
       if (to.cameraId) to.cameraId = newId(to.cameraId)
-    } else if (before) delete to.cameraId
+      if (to.stateId) to.stateId = newId(to.stateId)
+    } else if (before) { delete to.cameraId; delete to.stateId }
   }
   const outlets = (owner: { outlets?: typeof current.outlets }, original: { outlets?: typeof current.outlets }) => {
     for (const link of owner.outlets ?? []) route(link, original.outlets?.find(l => l.id === link.id)?.pageId)
@@ -154,12 +172,14 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
   const dy = request.point ? request.point.y - Math.min(...blocks.map(b => b.frame.y)) : 0
   const z = Math.max(0, ...destination.canvas.blocks.filter(b => blockOnPage(b, current.id)).map(b => b.frame.z))
   let level = z
+  const copiedPath = copiedGroups(blocks, newId)
   for (const block of [...blocks].sort((a,b) => a.frame.z - b.frame.z)) {
     const old = source.canvas.blocks.find(b => b.id === block.id)!
     outlets(block, old)
     if (block.onClick) route(block.onClick, old.onClick?.pageId)
+    if (block.stepSourceId && !copied.has(block.stepSourceId)) delete block.stepSourceId
     redirectPlacement(block, newId)
-    if (block.groupId) block.groupId = newId(block.groupId)
+    setGroupPath(block, pages.length ? groupPath(block).map(newId) : copiedPath(block))
     const hosts = pages.filter(p => blockOnPage(old, p.id)).map(p => newId(p.id))
     block.pageId = hosts[0] ?? current.id
     if (block.global && hosts.length) block.global = { layer: block.global.layer, mode: 'only', pageIds: hosts }
@@ -182,8 +202,13 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
       outlets(page, old)
       if (old.nextPageId && remap.has(old.nextPageId)) page.nextPageId = remap.get(old.nextPageId)
       if (page.thumbnail?.kind === 'state') page.thumbnail.id = newId(page.thumbnail.id)
+      if (page.requires) projectPageRequirements(page,id => remap.get(id),id =>
+        source.canvas.states.some(s => s.id === id && remap.has(s.pageId)) ? newId(id) : undefined)
       if (page.background?.image) page.background.image = rename(page.background.image)
       delete page.flowPosition
+      // The receiver may already have a program called "start". Keep only
+      // the selected placements, with their original indices into this copy.
+      if (page.view) page.view.group = newId(page.view.group)
       page.id = newId(page.id)
       page.path = rename(page.path)
     }
@@ -192,8 +217,11 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
     for (const c of source.canvas.cameras) if (remap.has(c.pageId)) {
       next.canvas.cameras.push({ ...controls(c), blockId: c.blockId && newId(c.blockId) })
     }
-    for (const s of source.canvas.states) if (remap.has(s.pageId))
-      next.canvas.states.push({ ...controls(s), visibleBlockIds: s.visibleBlockIds?.filter(id => copied.has(id)).map(newId) })
+    for (const s of source.canvas.states) if (remap.has(s.pageId)) {
+      const state = { ...controls(s), visibleBlockIds: s.visibleBlockIds?.filter(id => copied.has(id)).map(newId) }
+      if (s.background?.image) state.background = { ...s.background, image: rename(s.background.image) }
+      next.canvas.states.push(state)
+    }
     const selected = new Set(source.canvas.cameras.filter(c => remap.has(c.pageId)).map(c => c.id))
     for (const r of source.canvas.routes ?? []) {
       const stops = r.stops.filter(s => selected.has(s.cameraId))

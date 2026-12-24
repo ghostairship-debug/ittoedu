@@ -63,6 +63,37 @@ async function openPhoto() {
   return { ...scope, view, block, selectImage, apply, button, root, onChange, refresh, replacement }
 }
 
+it('keeps named guides in the project and previews a locked crop without writing or replacing the source', async () => {
+  const { view, block, root, apply, button, owner, save, history } = await openPhoto()
+  fireEvent.click(view.getByText('图片安全区（0）'))
+  await apply(() => fireEvent.click(button('添加安全区')))
+  expect(root.current.querySelector('.glx-image-safe-guide')?.textContent).toBe('安全区 1')
+  const before = owner.read()
+  fireEvent.click(button('裁剪'))
+  expect(root.current.querySelector('.glx-image-cropping')).not.toBeNull()
+  fireEvent.click(button('锁定比例'))
+  const left = view.getByRole('slider', { name: '裁剪左边' })
+  left.setPointerCapture = vi.fn()
+  const pointer = (type: string, clientX: number) => fireEvent(left,
+    Object.assign(new window.MouseEvent(type, { bubbles: true, clientX, clientY: 220 }), { pointerId: 1 }))
+  pointer('pointerdown', 120); pointer('pointerup', 184)
+  const box = view.getByTestId('image-crop-box')
+  expect(parseFloat(box.style.width)).toBeCloseTo(256)
+  expect(parseFloat(box.style.height)).toBeCloseTo(144)
+  fireEvent.click(button('预览'))
+  expect(box.querySelector('.glx-image-safe-guide')).toBeNull()
+  expect(view.getByRole('dialog').querySelector('img')?.style.width).toBe('125%')
+  expect(owner.read().revision).toBe(before.revision)
+  await apply(() => fireEvent.click(button('完成')))
+  expect(root.current.querySelector('.glx-image-cropping')).toBeNull()
+  const reopened = await save()
+  expect(reopened.canvas.blocks[0].image?.safeAreas?.[0]).toMatchObject({ label: '安全区 1', width: .8 })
+  expect(reopened.canvas.blocks[0].frame).toMatchObject({ w: 512, h: 288 })
+  expect(reopened.files[photo.path]).toBe(svg)
+  await history('undo')
+  expect(block().frame).toEqual(photo.frame)
+})
+
 it('M21 changes image fit, cancels a crop, then crops in place as one undoable edit at half scale', async () => {
   const { view, block, apply, button, owner, history, onChange } = await openPhoto()
   const panel = within(view.getByRole('dialog', { name: '图片简易编辑' }))

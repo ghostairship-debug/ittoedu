@@ -12,6 +12,7 @@ import { inspectHtmlPreview, registerHtmlInspection, resolveHtmlProbe } from '..
 import { htmlSourceClues, lineAt } from '../../src/renderer/documentFiles/html/htmlSourceClues'
 import { htmlProgramOrigin } from '../../src/renderer/documentFiles/html/htmlProgramOrigin'
 import type { HtmlElementProbe } from '../../src/shared/workbench/htmlPreview'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { htmlPreviewPageMessageSchema } from '../../src/shared/workbench/htmlPreview'
 
@@ -111,6 +112,29 @@ describe('HTML point inspection', () => {
     elements[0].remove()
     const [shifted] = probeHtmlElements(doc, [{ x: 1, y: 0 }], false, () => false)
     expect(resolveHtmlProbe(analysis, shifted)).toBeUndefined()
+  })
+
+  it('quotes an unbound canvas position and source clues without copying the page into the AI draft', async () => {
+    const { doc, analysis } = setup()
+    const [canvas] = probeHtmlElements(doc, [{ x: 2, y: 1 }], false, () => true)
+    const committed = { documentId: 'canvas', epoch: 'a', revision: 2,
+      model: { kind: 'text', source, resources: { assets: {}, components: {} } } } as DocumentSnapshot
+    const lease = { leaseId: 'lease', loadId: 'load', documentId: 'canvas', epoch: 'a', revision: 2, bindingVersion: 1, url: 'about:blank' }
+    const request = vi.fn()
+    const unregister = workbenchSelection.register('canvas', async () => committed)
+    const unsubscribe = workbenchSelection.onRequest(request)
+    const view = render(createElement(HtmlElementInspector, { frame: { current: document.createElement('iframe') },
+      analysis, lease, committed, initial: [canvas], select() {}, close() {} }))
+    try {
+      expect(request).not.toHaveBeenCalled()
+      fireEvent.click(view.getByRole('button', { name: 'AI 修改' }))
+      await waitFor(() => expect(request).toHaveBeenCalledOnce())
+      const [draft] = request.mock.calls[0]
+      expect(draft.draftOnly).toBe(true)
+      expect(draft.instruction).toContain('art')
+      expect(draft.instruction).not.toContain('private')
+      expect(draft.instruction).not.toContain('getContext')
+    } finally { view.unmount(); unsubscribe(); unregister() }
   })
 
   it('opens AI only for the chosen source range and refuses a stale revision', async () => {

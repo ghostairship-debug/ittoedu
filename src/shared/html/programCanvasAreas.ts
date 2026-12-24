@@ -101,6 +101,20 @@ function rectangle(ast: Syntax, predicate?: AnyNode) {
   if (inspect(predicate.body) && bounds.size === 4) return bounds
 }
 
+/** The data editor and the visible-record observer must agree on which
+ * lexical row supplies the rectangle's two origins. */
+export function canvasDrawingRow(ast: Syntax, call: Extract<AnyNode, { type: 'CallExpression' }>) {
+  let loop = ast.parent(call)
+  while (loop && loop.type !== 'ForOfStatement' && !isFunction(loop)) loop = ast.parent(loop)
+  if (loop?.type !== 'ForOfStatement' || loop.left.type !== 'VariableDeclaration') return
+  const item = loop.left.declarations[0].id
+  const binding = ast.ref(loop.right), row = ast.ref(item)
+  if (binding && row && ['x', 'y'].every((axis, i) => {
+    const arg = call.arguments[i]
+    return arg?.type === 'MemberExpression' && ast.ref(arg.object) === row && property(arg.property, arg.computed) === axis
+  })) return { binding, source: loop.right, item }
+}
+
 /** Identify the two consumers before assigning row identities. Keep the
  * lexical row of the drawing loop and the result of the rectangle lookup. */
 export function canvasLists(ast: Syntax) {
@@ -116,16 +130,10 @@ export function canvasLists(ast: Syntax) {
     if (member.type !== 'MemberExpression') continue
     const method = property(member.property, member.computed)
     if (method === 'fillRect' && ast.ref(member.object) === context) {
-      let loop = ast.parent(call)
-      while (loop && loop.type !== 'ForOfStatement' && !isFunction(loop)) loop = ast.parent(loop)
-      if (loop?.type !== 'ForOfStatement' || loop.left.type !== 'VariableDeclaration') continue
-      const binding = ast.ref(loop.right), row = ast.ref(loop.left.declarations[0].id)
-      if (binding && row && ['x', 'y'].every((axis, i) => {
-        const arg = call.arguments[i]
-        return arg?.type === 'MemberExpression' && ast.ref(arg.object) === row && property(arg.property, arg.computed) === axis
-      })) {
-        drawn.add(binding)
-        readers.set(loop.right, loop.left.declarations[0].id)
+      const row = canvasDrawingRow(ast, call)
+      if (row) {
+        drawn.add(row.binding)
+        readers.set(row.source, row.item)
       }
     }
     if (method !== 'find') continue

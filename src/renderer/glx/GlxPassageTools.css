@@ -1,3 +1,6 @@
+.glx-formula-dialog { border: 0; padding: 0; background: var(--panel-bg); border-radius: 10px; max-height: 88vh }
+.glx-formula-dialog::backdrop { background: #11292542 }
+.glx-formula-dialog .glx-passage-panel { width: min(510px, 88vw); padding: 18px }
 .glx-passage-panel {
   box-sizing: border-box;
   display: grid;

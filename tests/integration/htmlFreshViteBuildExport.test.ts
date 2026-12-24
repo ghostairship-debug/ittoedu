@@ -8,6 +8,14 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import { runViteBuild, viteBuildCommand } from '../../src/main/workbench/htmlImport/localViteBuild'
+import { pathToFileURL } from 'node:url'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { developmentResource } from '../../src/main/workbench/htmlPreview/developmentPreview'
+import type { LocalDevelopment } from '../../src/main/workbench/htmlPreview/localDevelopment'
+import { locateJsxText, type ViteJsxMaps } from '../../src/shared/html/modules/viteJsxText'
+import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
+import { injectEarlyPreviewAgent } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 
 const dialog = vi.hoisted(() => ({ showMessageBox: vi.fn(), showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
@@ -18,14 +26,14 @@ const build = vi.mocked(runViteBuild)
 const source = '<!doctype html><main></main><script type="module" src="/src/main.ts"></script>'
 const oldPage = '<h1>上周版本</h1>'
 
-async function fixture(withDist = false) {
+async function fixture(withDist = false, initial = source) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'vite 新建导出-'))
   onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 }))
   const entry = path.join(root, 'index.html'), dist = path.join(root, 'dist', 'index.html')
   const output = path.join(root, 'offline.html')
   const manifest = (script: string) => fs.writeFile(path.join(root, 'package.json'),
     JSON.stringify({ scripts: { dev: 'vite', build: script } }))
-  await Promise.all([manifest('vite build'), fs.writeFile(entry, source), fs.mkdir(path.join(root, 'src'))])
+  await Promise.all([manifest('vite build'), fs.writeFile(entry, initial), fs.mkdir(path.join(root, 'src'))])
   await fs.writeFile(path.join(root, 'src/main.ts'), 'const current: string = "本周版本"')
   if (withDist) {
     await fs.mkdir(path.dirname(dist))
@@ -116,6 +124,113 @@ it('checks a project build only on request, reporting the chosen input and compi
   await fs.writeFile(file, '\nconst x = ;')
   await expect(publish()).rejects.toThrow(/Vite 构建失败.*main.ts:2:11/)
 }, 30_000)
+
+it.each(['main.ts', 'main.tsx'])('exports a text edit from a live Vite %s offline, leaving the source and previous release unchanged', async name => {
+  const jsx = name.endsWith('tsx')
+  const html = source.replace('main.ts', name)
+  const { host, choose, root, publish, dist, output, entry, documentId } = await fixture(true, html)
+  const real = await vi.importActual<typeof import('../../src/main/workbench/htmlImport/localViteBuild')>(
+    '../../src/main/workbench/htmlImport/localViteBuild')
+  build.mockImplementation(real.runViteBuild)
+  vi.stubEnv('PATH', [path.resolve('node_modules/.bin'), process.env.PATH].join(path.delimiter))
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const file = path.join(root, 'src', name)
+  if (jsx) {
+    await fs.mkdir(path.join(root, 'node_modules'))
+    await Promise.all(['react', 'react-dom', 'scheduler'].map(pkg =>
+      fs.symlink(path.resolve('node_modules', pkg), path.join(root, 'node_modules', pkg), 'junction')))
+    vi.stubEnv('NODE_ENV', 'development')
+  }
+  const original = (jsx ? [
+    "import React, { useState } from 'react'",
+    "import { createRoot } from 'react-dom/client'",
+    "function Note({children}) { return <h1>{children}</h1> }",
+    "function View() { const [room, show] = useState('')",
+    '  return <div><Note>本周活动</Note><Note>本周活动</Note>',
+    '    <button onClick={() => show("三楼阅览室")}>查看地点</button><output>{room}</output></div> }',
+    "createRoot(document.querySelector('main')!).render(<View/>)",
+  ] : [
+    "const meeting: { title: string, room: string } = { title: '本周活动', room: '三楼阅览室' }",
+    "const heading = document.createElement('h1'), button = document.createElement('button'), answer = document.createElement('output')",
+    "heading.id = 'heading'",
+    "heading.textContent = meeting.title",
+    "button.textContent = '查看地点'",
+    "button.onclick = () => { answer.textContent = meeting.room }",
+    "document.querySelector('main')!.replaceChildren(heading, button, answer)",
+  ]).join('\n')
+  await fs.writeFile(file, original)
+  const { createServer } = await import('vite')
+  const server = await createServer({ root, configFile: false, server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    optimizeDeps: jsx ? { include: ['react', 'react-dom/client', 'react/jsx-dev-runtime'] } : { noDiscovery: true }, logLevel: 'error' })
+  onTestFinished(() => server.close())
+  await server.listen()
+  const origin = server.resolvedUrls!.local[0]!, maps: ViteJsxMaps = new Map()
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const { build: bundle } = await import('esbuild')
+  const [agent, editor] = await Promise.all(['src/shared/html/preview/htmlPreviewAgent.ts', 'tests/helpers/htmlShortcutBrowserHarness.tsx']
+    .map(file => bundle({ entryPoints: [file], bundle: true, write: false, format: 'iife', platform: 'browser',
+      globalName: 'HtmlFixture', target: 'es2022', outfile: 'harness.js', loader: { '.css': 'css' } })))
+  const script = agent.outputFiles.find(file => file.path.endsWith('.js'))!.text.replace(/<\/script/gi, '<\\/script')
+  const initial = await host.internalAPI.read(documentId)
+  const lease = { loadId: 'load', leaseId: 'lease', documentId, epoch: initial.epoch, url: origin,
+    bindingVersion: initial.binding.kind === 'file' ? initial.binding.bindingVersion : 0,
+    revision: initial.revision, development: { running: true, origin } }
+  const service = new HtmlSourceEditService({ readDocument: id => host.internalAPI.read(id),
+    execute: op => host.internalAPI.dispatch(op), withFileAccess: work => host.fileCoordinator.withFileAccess(work) })
+  await page.exposeFunction('htmlShortcutCall', async (request: HtmlPreviewRequest) => {
+    const context = { lease, tabId: 'shortcut-tab', snapshot: initial, bindingPath: entry, rootRealPath: root, entryRealPath: entry, jsxMaps: maps }
+    const response = request.type === 'html-preview.resolve-target' ? await service.resolveTarget(request, context)
+      : request.type === 'html-preview.jsx-text' ? await locateJsxText(root, maps, request) : undefined
+    return { response, snapshot: initial }
+  })
+  await page.exposeFunction('readHtmlModule', (id: string) => host.internalAPI.read(id))
+  await page.exposeFunction('editHtmlModule', host.internalAPI.dispatch)
+  await page.exposeFunction('openHtmlModule', (name: string) => host.open(name))
+  await page.route('http://localhost/author', route => route.fulfill({ contentType: 'text/html',
+    body: '<style>html,body,#editor{margin:0;width:100%;height:100%}.html-preview-pane{height:100%}.html-preview-pane__body{height:550px}.html-preview-pane iframe{width:100%;height:100%}</style><div id="editor"></div>' }))
+  await page.route(origin + '**', async route => {
+    if (route.request().url() === origin) return route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: injectEarlyPreviewAgent(html, '<script>' + script + '</script>', false) })
+    const url = new URL(route.request().url())
+    const response = await developmentResource({ root, basePath: '/', status: { origin: new URL(origin).origin } } as LocalDevelopment,
+      url.pathname + url.search, new Request(url), [], undefined, maps)
+    await route.fulfill({ body: await response.text(), contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } })
+  })
+  await page.goto('http://localhost/author')
+  for (const css of editor.outputFiles.filter(file => file.path.endsWith('.css'))) await page.addStyleTag({ content: css.text })
+  await page.addScriptTag({ content: editor.outputFiles.find(file => file.path.endsWith('.js'))!.text })
+  await page.evaluate(({ initial, lease }) => {
+    ;(window as any).HtmlFixture.mountHtmlShortcutHarness(document.getElementById('editor'), initial, lease)
+  }, { initial, lease })
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.getByRole('button', { name: '完成编辑', exact: true }).waitFor()
+  const heading = page.frameLocator('iframe[title="HTML 预览"]').locator('h1').last()
+  await heading.dblclick({ position: { x: 20, y: 15 } })
+  const input = page.getByRole('textbox', { name: '编辑此处文字' })
+  await input.fill('周五读书会')
+  await input.press('Escape')
+  await expect.poll(() => heading.textContent()).toBe('周五读书会')
+  const draft = jsx ? original.replace('</Note><Note>本周活动', '</Note><Note>周五读书会') : original.replace("'本周活动'", '"周五读书会"')
+  expect(await host.open(file)).toMatchObject({ dirty: true, model: { source: draft } })
+  choose('构建当前稿')
+  expect(await publish()).toMatchObject({ path: output })
+  const offline = await browser.newPage({ offline: true })
+  await offline.goto(pathToFileURL(output).href)
+  expect(await offline.locator('h1').last().textContent()).toBe('周五读书会')
+  await offline.getByRole('button', { name: '查看地点' }).click()
+  expect(await offline.locator('output').textContent()).toBe('三楼阅览室')
+  if (jsx) {
+    expect(await offline.locator('h1').allTextContents()).toEqual(['本周活动', '周五读书会'])
+  }
+  expect(await fs.readFile(file, 'utf8')).toBe(original)
+  expect(await fs.readFile(dist, 'utf8')).toBe(oldPage)
+  choose('使用已有构建')
+  expect(await publish()).toMatchObject({ warning: expect.stringContaining('已有构建') })
+  expect(await fs.readFile(output, 'utf8')).toContain(oldPage)
+}, 45_000)
 
 it('builds a chosen draft or disk version without saving modules or consuming later edits', async () => {
   const { host, choose, root, publish, output } = await fixture(true)

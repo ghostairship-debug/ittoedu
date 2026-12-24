@@ -19,13 +19,15 @@ import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriv
 import { GlxV2Driver, isGlxV2Model, readGlxModel } from '../../core/drivers/GlxV2Driver'
 import { createGlxKey, isGlxV2, unlockGlxKey } from '../../core/glx/container'
 import { GlxWorkspace } from '../../core/glx/workspace'
+import { attachExternalHistory } from './glx/glxExternalHistory'
 import { applyProjectEditToSession, createGlxProjectSession } from './glx/GlxV2ProjectAdapter'
 import { GlxLockedError } from '../../core/glx/auxiliary'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
-import { createDocumentJournal, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
+import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
+import { prepareHtmlResourceAnalysis } from './htmlImport/htmlResourceAnalysis'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
@@ -46,6 +48,16 @@ import { matchesSavedDocument } from './execution/savedDocumentBinding'
 
 function canonicalKey(filename: string): string {
   return process.platform === 'win32' ? filename.toLowerCase() : filename
+}
+
+// Bind text files to the exact bytes the decoder receives. Markdown's version
+// also covers attachments, and container drivers own their own streaming IO.
+async function readDriverInput(filename: string, kind: DocumentKind) {
+  if (kind === 'text') {
+    const file = await readVersionedBinaryDocument(filename)
+    return { version: file?.version ?? null, bytes: file?.bytes }
+  }
+  return { version: await readDocumentFileVersion(filename, kind), bytes: undefined }
 }
 
 async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array): Promise<{ model: DocumentModel }> {
@@ -75,6 +87,7 @@ export class DocumentHostService {
   private readonly journal
   private readonly drivers
   readonly glxWorkspace: GlxWorkspace
+  private readonly externalHistoryDirectory: string
   private readonly subscribed = new Set<string>()
   private eventSink?: (event: DocumentEvent) => void
   private readonly eventListeners = new Set<(event: DocumentEvent) => void>()
@@ -96,6 +109,7 @@ export class DocumentHostService {
   constructor(directory: string, fileDependencies: Pick<WorkspaceFilesDependencies, 'trashItem' | 'showItemInFolder' | 'fileOperations'> = {},
     options: { artifactDeliveryDirectory?: string; legacyFlowRecoveryDirectory?: string; readOnlyFileRoots?: readonly string[] } = {}) {
     this.glxWorkspace = new GlxWorkspace(directory)
+    this.externalHistoryDirectory = path.join(directory, 'glx-external')
     this.inputs = new DocumentInputRecovery(path.join(directory, 'authoring-drafts'), options.legacyFlowRecoveryDirectory
       ?? (typeof app?.getPath === 'function' ? path.join(app.getPath('userData'), 'flow-document-recovery', 'v1') : undefined))
     this.drivers = [createMarkdownDriver(), createTextDriver()]
@@ -329,6 +343,7 @@ export class DocumentHostService {
   private attach(session: DocumentSession): DocumentSnapshot {
     if (!this.subscribed.has(session.documentId)) {
       this.subscribed.add(session.documentId)
+      if (session.glx) attachExternalHistory(session, this.externalHistoryDirectory)
       session.subscribe(event => {
         if (event.type === 'changed' || event.type === 'state') {
           const head = event.head
@@ -565,7 +580,7 @@ export class DocumentHostService {
     for (const filename of filenames) {
       try {
         const real = await fs.realpath(filename), stat = await fs.stat(filename, { bigint: true })
-        facts.set(filename, `${real}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`)
+        facts.set(filename, `${real}:${documentFileStamp(stat)}`)
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; facts.set(filename, 'missing') }
     }
     return facts
@@ -620,17 +635,24 @@ export class DocumentHostService {
       if (attachTab) this.attachTab(session.documentId)
       return this.attach(session)
     }
-    const version = await readDocumentFileVersion(canonical, kind)
+    const reading = readDriverInput(canonical, kind)
+    if (kind === 'text' && /\.html?$/i.test(canonical)) prepareHtmlResourceAnalysis()
+    const { version, bytes } = await reading
     if (version === null) throw new Error('文档已不存在')
     let observation: HtmlDiskObservation | undefined
     const session = await this.registry.open({ kind: 'file', path: canonical, version, bindingVersion: 1 }, async () => {
       const driver = this.drivers.find(value => value.kind === kind)!
-      const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(canonical)))
+      const loaded = await loadDocumentModel(driver, bytes ?? new Uint8Array(await fs.readFile(canonical)))
       const { model } = loaded
       const captured = await this.captureDiskModel(model, { kind: 'file', path: canonical, version, bindingVersion: 1 })
       model.resources = captured.model.resources
-      if (await readDocumentFileVersion(canonical, kind) !== version) throw new Error('读取期间文档已改变，请重新打开')
       observation = captured.observation
+      // Establish the first preview's file identity during the existing final
+      // version check. A document with sidecars also needs their observation.
+      const unchanged = observation && !observation.dependencies.size && !observation.directories?.size
+        ? await this.unchangedDiskObservation(observation, true)
+        : await readDocumentFileVersion(canonical, kind) === version
+      if (!unchanged) throw new Error('读取期间文档已改变，请重新打开')
       return loaded
     })
     if (attachTab) this.attachTab(session.documentId)
@@ -639,7 +661,7 @@ export class DocumentHostService {
   }
 
   private async readDisk(filename: string, kind: DocumentKind, observed?: (value: HtmlDiskObservation | undefined) => void): Promise<{ version: string | null; model: DocumentSnapshot['model'] | null }> {
-    const version = await readDocumentFileVersion(filename, kind)
+    const { version, bytes } = await readDriverInput(filename, kind)
     if (version === null) return { version, model: null }
     if (this.kind(filename) === 'glx-v2') {
       if (!await isGlxV2(filename)) throw new Error('磁盘文件不是可打开的 GLX v2 工程，当前稿已保留。')
@@ -649,7 +671,7 @@ export class DocumentHostService {
       return { version, model }
     }
     const driver = this.drivers.find(value => value.kind === kind)!
-    const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)))
+    const loaded = await loadDocumentModel(driver, bytes ?? new Uint8Array(await fs.readFile(filename)))
     const { model } = loaded
     const captured = await this.captureDiskModel(model, { kind: 'file', path: filename, version, bindingVersion: 1 })
     // Use the session's Uint8Array representation for freshly read HTML
@@ -689,11 +711,13 @@ export class DocumentHostService {
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
     if (previous && previous.path === snapshot.binding.path
-      && await this.unchangedDiskObservation(previous, knownVersion === undefined))
+      && await this.unchangedDiskObservation(previous, knownVersion === undefined)) {
+      if (!previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version)
+        return { bindingVersion: snapshot.binding.bindingVersion, version: previous.version, model: null }
       return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }),
         version: previous.version, ...(previous.dependenciesChanged && { dependenciesChanged: true }),
-        model: !previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version
-          ? null : structuredClone(previous.model) }
+        model: structuredClone(previous.model) }
+    }
     let captured: HtmlDiskObservation | undefined
     const { version, model } = await this.readDisk(snapshot.binding.path, snapshot.kind, observation => {
       captured = observation
@@ -802,6 +826,7 @@ export class DocumentHostService {
     const base = { saveId, documentId, epoch: initial.epoch }
     let observedRevision = initial.revision, terminal = false, enteredSession = false
     let savingProjectId: string | undefined
+    let verifiedStamp: string | undefined
     let documentName = initial.binding.kind === 'file' ? path.basename(initial.binding.path) : initial.binding.suggestedName
     const observer: DocumentSaveObserver = progress => {
       onProgress?.(progress)
@@ -819,6 +844,9 @@ export class DocumentHostService {
           && prepared.binding.bindingVersion === progress.binding.bindingVersion && prepared.binding.version === progress.binding.version
           && this.registry.has(documentId) && this.registry.get(documentId) === session) {
           const observation = this.sourceDiskObservation(prepared.model, prepared.binding, prepared.publication, prepared.sources, prepared.directoryDependency)
+          verifiedStamp = prepared.stamp
+          if (observation && verifiedStamp && !observation.dependencies.size)
+            observation.physical = new Map([[observation.path, `${observation.path}:${verifiedStamp}`]])
           if (observation) this.htmlDiskObservations.set(session, observation)
           else this.htmlDiskObservations.delete(session)
         }
@@ -846,7 +874,7 @@ export class DocumentHostService {
             binding: saved.binding, warnings: [...(receipt.warnings ?? [])] })
         } catch { throw error }
       }
-      if (saved.binding.kind === 'file') await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version)
+      if (saved.binding.kind === 'file') await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version, verifiedStamp)
       await this.refreshInputBinding(saved)
       return saved
     }).catch(error => {
@@ -921,6 +949,7 @@ export class DocumentHostService {
       case 'open': return this.open(input.path)
       case 'read': return this.registry.get(input.documentId).drain()
       case 'read-head': return this.registry.get(input.documentId).drainHead()
+      case 'read-original-html': return this.registry.get(input.documentId).readOriginalHtml(input.epoch, input.revision, input.path)
       case 'read-authoring-drafts': return this.readAuthoringDrafts(input.documentId)
       case 'write-authoring-drafts': return this.writeAuthoringDrafts(input.documentId, input.drafts, input.epoch)
       case 'claim-authoring-drafts': return this.claimAuthoringDrafts(input.documentId, input.epoch, input.records)

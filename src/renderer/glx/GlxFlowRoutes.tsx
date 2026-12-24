@@ -4,6 +4,7 @@ import {
 } from 'lucide-react'
 import { cameraRoute, visualFrame, type ProjectData } from '../../core/v2/guolingProject'
 import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
+import { webLens } from '../../shared/workbench/glxLens'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
 import { GlxRouteManager, type GlxRouteProps } from './GlxRouteManager'
 import { insertStop, moveStop, routeEdit, updateStop, type CameraStop } from './glxRouteEdit'
@@ -27,8 +28,9 @@ const size = { w: 160, h: 84 }
 
 function Preview({ project, camera }: { project: ProjectData; camera?: Lens }) {
   const page = project.deck.pages.find(p => p.id === camera?.pageId)
-  const target = camera?.blockId && project.canvas.blocks.find(b => b.id === camera.blockId)
-  const frame = camera?.viewport ?? (target ? visualFrame(target) : undefined)
+  const target = camera?.blockId ? project.canvas.blocks.find(b => b.id === camera.blockId) : undefined
+  const frame = camera?.follow ? webLens(camera.follow.rect,camera.follow.factor,target)
+    : camera?.viewport ?? (target ? visualFrame(target) : undefined)
   if (!page || !frame || !camera) return <span className="glx-tour-preview">镜头位置失效</span>
   const { transform, zoom } = glxViewProjection(frame, size, camera.rotation)
   return <span className="glx-tour-preview">

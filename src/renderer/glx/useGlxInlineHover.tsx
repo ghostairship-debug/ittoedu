@@ -25,7 +25,11 @@ export function useGlxInlineHover(active: boolean, project?: ProjectData, revisi
       void requestInlineHit(p, task.signal, undefined, true).then(hit => {
         if (task.signal.aborted) return
         if (!hit || blankHit(p.frame, hit)) return setHover(undefined)
-        const { rect } = hit
+        // The drag box may be a full-width paragraph or a button surrounding
+        // several labels. Highlight the exact text run only over its ink.
+        const { inline } = hit, x = p.x * p.frame.clientWidth, y = p.y * p.frame.clientHeight
+        const rect = inline && x >= inline.x && y >= inline.y &&
+          x < inline.x + inline.width && y < inline.y + inline.height ? inline : hit.rect
         setHover(createPortal(<div aria-hidden className="glx-inline-outline glx-inline-hover"
           data-overlap={!!hit.coverage} style={{ left: p.left + rect.x, top: p.top + rect.y,
             width: rect.width, height: rect.height }} />, p.host))

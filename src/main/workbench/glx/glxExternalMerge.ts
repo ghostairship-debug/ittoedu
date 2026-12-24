@@ -8,7 +8,7 @@ import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
 import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
 import type { GlxExternalDecision, GlxExternalItem, GlxExternalReview } from '../../../shared/workbench/glxExternal'
-import { mergeOfficeDraft, mergeReturnedPptx, type OfficeValueResolver } from '../office/officeDraftMerge'
+import { mergeOfficeDraft, mergeReturnedPptx, returnedPptxObjects, type OfficeValueResolver } from '../office/officeDraftMerge'
 import { OfficePackage } from '../office/officePackage'
 import { sheets } from '../office/xlsxContent'
 import { planKeyedMerge } from './keyedWorkbookMerge'
@@ -21,6 +21,7 @@ export type MergedBooks = Map<string, { local: Uint8Array; incoming: Uint8Array;
 export const originalBytes = (value: Content) => typeof value === 'string' ? Buffer.from(value) : value
 const same = (a?: Content, b?: Content) => a === b || a !== undefined && b !== undefined
   && Buffer.compare(originalBytes(a), originalBytes(b)) === 0
+export { same as sameOriginal }
 const preview = (value?: Content) => value === undefined ? undefined : typeof value === 'string'
   ? value : '二进制原件 · ' + value.length + ' 字节'
 export function originals(data: ProjectData, sourcePath?: string): Originals {
@@ -59,7 +60,7 @@ function officeMerge(path: string, base: Uint8Array, local: Uint8Array, incoming
   const conflicts = values.map(value => {
     const sheet = [...sheetNames].find(([part]) => value.location.startsWith(part + '/'))
     const cell = value.location.match(/(?:^|:)c\[([A-Z]+\d+)\]|\/c\[([A-Z]+\d+)\]/)
-    const field = sheet && cell ? sheet[1] + '!' + (cell[1] ?? cell[2]) : value.location
+    const field = sheet && cell ? sheet[1] + '!' + (cell[1] ?? cell[2]) : value.label ?? value.location
     return { field, base: value.base, local: value.proposed, returned: value.latest }
   })
   return { merged, conflicts, resolve: (choices: Choice[]) => {
@@ -130,7 +131,7 @@ function remap(data: ProjectData, before: string, after: string) {
 }
 
 export function prepareExternalMerge(input: {
-  sessionId: string; revision: number; project: ProjectData; sourcePath?: string; base?: Originals; incoming: Originals
+  sessionId: string; revision: number; project: ProjectData; sourcePath?: string; base?: Originals; incoming: Originals; automatic?: boolean
 }) {
   const { sessionId, sourcePath, project, incoming, revision } = input
   const base = input.base ?? {}, current = originals(project, sourcePath)
@@ -157,7 +158,17 @@ export function prepareExternalMerge(input: {
     let reason = !known ? '没有可靠基稿，请对照后选择。' : undefined
     let merged: Content | KeyedMerge | undefined, resolve: ((choices: Choice[]) => Content) | undefined
     if (previousPath && Object.hasOwn(current, path)) reason = '改名后的路径已被当前稿使用'
-    else if (known && !same(sent, local)) {
+    else if (!input.automatic && known && !previousPath && same(sent, local)
+      && sent instanceof Uint8Array && returned instanceof Uint8Array && /\.pptx$/i.test(path)) {
+      try {
+        const objects = returnedPptxObjects(sent, returned)
+        if (objects) {
+          for (const item of objects.changes)
+            add({ ...item, local: item.base, kind: 'changed', choices: ['local', 'returned', 'defer'], suggested: 'returned' })
+          resolve = choices => objects.choose(choices.map(choice => choice === 'local'))
+        }
+      } catch { /* Unrecognized presentation structures remain available as whole originals. */ }
+    } else if (known && !same(sent, local)) {
       try {
         const result = typeof sent === 'string' && typeof local === 'string' && typeof returned === 'string'
           ? textMerge(path, sent, local, returned)

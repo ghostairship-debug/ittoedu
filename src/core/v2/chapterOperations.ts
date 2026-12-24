@@ -1,4 +1,4 @@
-import type { ProjectData } from './guolingProject'
+import { pageChapters, type ProjectData } from './guolingProject'
 import type { ProjectEditInput } from './projectEdit'
 
 type Operation = ProjectEditInput['operations'][number]
@@ -11,6 +11,33 @@ export function usesToc(deck: Deck) {
 
 export function chapterMembers(node: Chapter): string[] {
   return node.children ? node.children.flatMap(chapterMembers) : node.pageIds
+}
+
+export function chapterRuns(toc: Deck['toc'], depth = 1): { depth: number; pageIds: string[] }[] {
+  return toc.flatMap(node => [
+    ...(node.chapter ? [{ depth, pageIds: chapterMembers(node) }] : []),
+    ...(node.children ? chapterRuns(node.children, depth + 1) : []),
+  ])
+}
+
+// A page inserted into a chapter inherits that chapter. Splitting a chapter
+// keeps its defaults on both surviving runs, and a rename keeps its members.
+export function regroupBackgrounds(before: Deck, deck: Deck) {
+  if (!deck.sections?.length) return
+  const previous = new Map(before.pages.map(p => [p.id, pageChapters(p)]))
+  const current = new Map(deck.pages.map(p => [p.id, pageChapters(p)]))
+  const sections = deck.sections
+  const next = chapterRuns(deck.toc).flatMap(run => {
+    const { depth, pageIds } = run
+    const path = current.get(pageIds[0])!.slice(0, depth)
+    const retained = pageIds.filter(id => path.every((name, i) => previous.get(id)?.[i] === name))
+    const match = sections.find(s => s.depth === depth && (retained.length
+      ? retained.some(id => s.pageIds.includes(id))
+      : s.pageIds.every(id => pageIds.includes(id))))
+    return match ? [{ ...run, background: match.background }] : []
+  })
+  if (next.length) deck.sections = next
+  else delete deck.sections
 }
 
 export type ChapterAction =
