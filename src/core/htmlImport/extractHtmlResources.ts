@@ -6,7 +6,7 @@ import { parse } from 'acorn'
 import { parse as parseBabel } from '@babel/parser'
 import { parseSourceSyntax, typeOnlyModuleReference } from '../../shared/html/modules/sourceSyntax'
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
-import { decodeCssReference } from '../../shared/composition/projectReferences'
+import { decodeCssReference, imageSetStringStarts } from '../../shared/composition/projectReferences'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
 import { analyzeJavaScriptClosure, CSS_RESOURCE_PROPERTIES, nonResourceStyle } from './javascriptClosureProof'
 import type { RemoteReference as Remote } from './types'
@@ -468,40 +468,6 @@ function rewriteEmbedded(text: string, context: Context, baseDir: string, sink: 
   if (!changed) return text
   parts.push(text.slice(cursor))
   return parts.join('')
-}
-
-function imageSetStringStarts(css: string): Set<number> {
-  const starts = new Set<number>()
-  const imageSets: number[] = []
-  let depth = 0
-  for (let i = 0; i < css.length;) {
-    if (css.startsWith('/*', i)) {
-      const end = css.indexOf('*/', i + 2)
-      i = end === -1 ? css.length : end + 2
-      continue
-    }
-    const quote = css[i]
-    if (quote === '"' || quote === "'") {
-      if (imageSets[imageSets.length - 1] === depth) starts.add(i)
-      i++
-      while (i < css.length && css[i] !== quote) i += css[i] === '\\' ? 2 : 1
-      if (i < css.length) i++
-      continue
-    }
-    if (css.slice(i, i + 10).toLowerCase() === 'image-set(' && !/[A-Za-z0-9_]/.test(css[i - 1] ?? '')) {
-      depth++
-      imageSets.push(depth)
-      i += 10
-      continue
-    }
-    if (css[i] === '(') depth++
-    else if (css[i] === ')') {
-      if (imageSets[imageSets.length - 1] === depth) imageSets.pop()
-      depth = Math.max(0, depth - 1)
-    }
-    i++
-  }
-  return starts
 }
 
 function cssUrlUsage(css: string, at: number, propertyHint?: string): Usage {
@@ -1282,7 +1248,7 @@ function relHas(attrs: ParsedAttr[], token: string): boolean {
   return Boolean(rel?.hasValue && decodeEntities(rel.rawValue).toLowerCase().split(/\s+/).includes(token))
 }
 
-function javascriptKind(typeValue: string | null): 'script' | 'module' | 'other' {
+export function javascriptKind(typeValue: string | null): 'script' | 'module' | 'other' {
   if (typeValue === null) return 'script'
   const type = decodeEntities(typeValue).trim().toLowerCase()
   if (!type || /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(type)) return 'script'

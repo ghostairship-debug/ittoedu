@@ -49,25 +49,79 @@ export function courseComponentNameKey(name: string): string {
   return name.normalize('NFC').toLowerCase()
 }
 
-/** Every `url(...)` in a style text, with its written reference. */
-export function cssUrlReferences(css: string): { start: number; end: number; reference: string }[] {
-  const result: { start: number; end: number; reference: string }[] = []
+type CssReference = { start: number; end: number; reference: string }
+
+/** Only direct strings in image-set() denote images. A nested type("...") is metadata. */
+export function imageSetStringStarts(css: string): Set<number> {
+  const starts = new Set<number>()
+  scanCssImages(css, undefined, start => starts.add(start))
+  return starts
+}
+
+/** A complete url() or (on request) quoted image-set candidate can be replaced by url(...). */
+export function cssUrlReferences(css: string, includeImageSetStrings = false): CssReference[] {
+  const result: CssReference[] = []
+  const add = (start: number, end: number, valueStart: number, valueEnd: number) => {
+    result.push({ start, end, reference: decodeCssReference(css.slice(valueStart, valueEnd).trim()) })
+  }
+  scanCssImages(css, add, includeImageSetStrings ? add : undefined)
+  return result
+}
+
+type CssConsumer = (start: number, end: number, valueStart: number, valueEnd: number) => void
+
+function scanCssImages(css: string, url?: CssConsumer, imageSet?: CssConsumer) {
+  const identifier = /(?:[\w\u0080-\uffff-]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/y
+  function skipSpaceAndComments(at: number) {
+    while (at < css.length) {
+      while (/[\t\n\f\r ]/.test(css[at] ?? '')) at++
+      if (!css.startsWith('/*', at)) break
+      const end = css.indexOf('*/', at + 2)
+      if (end < 0) return css.length
+      at = end + 2
+    }
+    return at
+  }
+  const imageSets: number[] = []
+  let depth = 0
   for (let at = 0; at < css.length;) {
-    if (css.startsWith('/*', at)) { const end = css.indexOf('*/', at + 2); at = end < 0 ? css.length : end + 2; continue }
-    if (css[at] === '"' || css[at] === "'") { const quote = css[at++]!; while (at < css.length && css[at] !== quote) at += css[at] === '\\' ? 2 : 1; at++; continue }
-    const opening = /^url\s*\(/i.exec(css.slice(at))
-    if (!opening || /[\w-]/.test(css[at - 1] ?? '')) { at++; continue }
-    const start = at; at += opening[0].length
-    while (/\s/.test(css[at] ?? '') && at < css.length) at++
+    if (css.startsWith('/*', at)) { at = skipSpaceAndComments(at); continue }
+    const start = at
+    if (css[at] === '"' || css[at] === "'") {
+      const quote = css[at++]!
+      while (at < css.length && css[at] !== quote) at += css[at] === '\\' ? 2 : 1
+      if (at < css.length && imageSets.at(-1) === depth) imageSet?.(start, at + 1, start + 1, at)
+      at++
+      continue
+    }
+    if (css[at] === ')') {
+      if (imageSets.at(-1) === depth) imageSets.pop()
+      depth = Math.max(0, depth - 1)
+      at++
+      continue
+    }
+    identifier.lastIndex = at
+    const name = identifier.exec(css)?.[0]
+    if (name) {
+      at = identifier.lastIndex
+      while (/\s/.test(css[at] ?? '')) at++
+      if (css[at] !== '(') continue
+    } else if (css[at] !== '(') { at++; continue }
+    at++
+    const fn = decodeCssReference(name ?? '').toLowerCase()
+    if (fn !== 'url') {
+      depth++
+      if (imageSet && (fn === 'image-set' || fn === '-webkit-image-set')) imageSets.push(depth)
+      continue
+    }
+    at = skipSpaceAndComments(at)
     const quote = css[at] === '"' || css[at] === "'" ? css[at++]! : undefined
     const valueStart = at
     while (at < css.length && (quote ? css[at] !== quote : css[at] !== ')')) at += css[at] === '\\' ? 2 : 1
-    const reference = decodeCssReference(css.slice(valueStart, at).trim())
-    if (quote) at++
-    while (/\s/.test(css[at] ?? '') && at < css.length) at++
-    if (css[at] === ')') { at++; result.push({ start, end: at, reference }) }
+    const valueEnd = at
+    if (quote) at = skipSpaceAndComments(at + 1)
+    if (css[at] === ')') { at++; url?.(start, at, valueStart, valueEnd) }
   }
-  return result
 }
 
 export function decodeCssReference(value: string): string {

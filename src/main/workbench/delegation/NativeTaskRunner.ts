@@ -10,6 +10,7 @@ import { DEFAULT_PERMISSION_MODE } from '../../../shared/workbench/executionPerm
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity, NativeWorkflowHandoffSelector, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
 import { delegationJobProducer, executionCompletionIssues, executionFinalReply, textDeliveryBody } from '../execution/executionOutcome'
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
+import { readFrozenNativeRequirements } from './DelegationJobService'
 import { committedFact } from '../../../core/tools/modelToolResult'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { continueNativeTaskRequirementsSource, createNativeTaskRequirementsSource, nativeTaskRequirementsContext } from './nativeTaskRequirements'
@@ -17,6 +18,8 @@ import { readonlyPreparedSourceViews, readonlySourceProjection } from './readonl
 import { frozenNativeTaskTargetContexts } from './frozenNativeTaskTargetContexts'
 import { creationManuscripts } from './freezeTaskInputs'
 import { imageThumbnail, PREVIEW_MAX_BYTES } from '../imageThumbnail'
+import { frozenMaterialHandoff, materialDeclaration, materialWorkerView, type MaterialAuthor } from '../execution/materialHandoff'
+import { hasMaterialPlaceholder } from '../execution/materialPageChecks'
 
 /** The existing Engine is the only autonomous loop, journal and stop authority. */
 export interface NativeExecutionEnginePort {
@@ -58,6 +61,8 @@ export interface NativeTaskRequest {
   sources: readonly PreparedTaskSource[]
   /** The job owner's accepted requirements, after source path relocation. Never model input. */
   requirements?: PreparedTaskSource
+  /** Rechecked against the host originals before the job wrote its public workspace. */
+  materialAuthor?: MaterialAuthor
   /** Accepted original Job facts, not model-authored brief metadata. */
   nativeTargets?: NativeTaskTargetReceipt
   /** Read from the existing job owner when execution starts; later changes use its same projection. */
@@ -82,6 +87,9 @@ export interface NativeTaskSettlement {
   /** Omitted for an explicit continuation, whose taskId belongs to its original child. */
   taskId?: string
   delivery?: NativeDelegationIntent['delivery']
+  materialHandoff?: boolean
+  /** Resolve the job owner's approved copy only if an older, truncated brief needs its original file. */
+  scopedCopy?(): Promise<string>
   stopped?: boolean
   frozenReview?: FrozenReviewIdentity
   nativeTargets?: NativeTaskTargetReceipt
@@ -98,12 +106,12 @@ const nativeBriefMarker = '共享约定、目标、来源版本和成果如下�
 
 /** One small preview set in the author's source order. Directory members and
  * project resources have their own source ids and do not inherit this choice. */
-async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, signal?: AbortSignal): Promise<ModelChatMessage | undefined> {
+async function sourcePreviews(request: NativeTaskRequest, webpage: boolean, signal?: AbortSignal, localImages = false): Promise<ModelChatMessage | undefined> {
   const sources = new Map(request.sources.map(source => [source.source, source]))
   const content: ModelJson[] = []
   let remaining = 6 // Limit initial decoding to one small set, including broken files.
   for (const reference of new Set(request.intent.sources)) {
-    if (webpage && !parseGeneratedImageReference(reference)) continue
+    if (webpage && !localImages && !parseGeneratedImageReference(reference)) continue
     const source = sources.get(reference)
     if (!source || source.bytes.byteLength > PREVIEW_MAX_BYTES
       || !(/^image\/(?:jpeg|png|webp|gif)$/i.test(source.mimeType)
@@ -286,8 +294,14 @@ export class NativeTaskRunner {
       || child.delegatedBy?.runId !== input.runId || child.delegatedBy.jobId !== input.jobId
       || !child.input.workspaceRoot || canonical(child.input.workspaceRoot) !== canonical(input.copyRoot))
       throw new Error('原子运行与需求来源的父作业或候选范围不一致，未继承上下文')
+    const brief = this.childRequirementsBrief(child, input.runId)
+    if (!brief) throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
+    return this.childRequirementsReference(brief, input.runId)
+  }
+
+  private childRequirementsBrief(child: ExecutionRunRecord, runId: string): Record<string, unknown> | undefined {
     const prefixes = [
-      '来自父智能体 ' + input.runId + ' 的续接要求（不是用户追加授权）：\n',
+      '来自父智能体 ' + runId + ' 的续接要求（不是用户追加授权）：\n',
       '用户在子任务视图续接已授权正式页面；仍仅使用本次宿主派生的页范围：\n',
       '用户在子任务视图续接当前独立候选；正式文档仍由父任务采用：\n',
     ]
@@ -299,15 +313,17 @@ export class NativeTaskRunner {
     if (continuations.length > 1 || child.continuedFrom && continuations.length !== 1)
       throw new Error('原子运行缺少唯一的宿主续接需求，未回退到较早上下文')
     const instruction = continuations[0] ?? child.input.instruction
+    if (!instruction?.startsWith(nativeInstructionPrefix)) return
     const marker = instruction.indexOf(nativeBriefMarker)
-    if (!instruction.startsWith(nativeInstructionPrefix) || marker < 0)
-      throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
+    if (marker < 0) throw new Error('原子运行缺少可核验的宿主需求包装，未使用父任务全文替代')
+    try { return JSON.parse(instruction.slice(marker + nativeBriefMarker.length)) }
+    catch { throw new Error('原子运行宿主需求包装损坏，未使用父任务全文替代') }
+  }
+
+  private childRequirementsReference(brief: Record<string, unknown>, runId: string): NativeTaskRequirementsReference {
     const object = (value: unknown): Record<string, unknown> | undefined =>
       value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-    let brief: Record<string, unknown> | undefined
-    try { brief = object(JSON.parse(instruction.slice(marker + nativeBriefMarker.length))) }
-    catch { throw new Error('原子运行宿主需求包装损坏，未使用父任务全文替代') }
-    const expected = 'task-requirements:' + input.runId
+    const expected = 'task-requirements:' + runId
     const references = Array.isArray(brief?.requirements) ? brief.requirements.map(object).filter(value => value?.source === expected) : []
     const sources = Array.isArray(brief?.sources) ? brief.sources.map(object).filter(value => value?.source === expected) : []
     const reference = references.length === 1 ? references[0] : undefined, source = sources.length === 1 ? sources[0] : undefined
@@ -321,6 +337,18 @@ export class NativeTaskRunner {
       throw new Error('原子运行缺少唯一、完整的冻结需求引用，未使用父任务全文替代')
     return { source: expected, path: reference.path, version: reference.version, byteLength: reference.byteLength,
       ...(reference.mode === 'isolated' ? { mode: 'isolated' as const } : {}) }
+  }
+
+  private async childMaterialHandoff(child: ExecutionRunRecord, input: NativeTaskSettlement) {
+    const brief = this.childRequirementsBrief(child, input.runId)
+    if (!brief || !Array.isArray(brief.requirements)) return false
+    const task = brief.requirements[0]
+    if (task?.mode !== 'isolated') return false
+    if (!task.advisory?.workflow?.modelDelivery) return !!frozenMaterialHandoff(task)
+    // A bounded model projection can omit the entire declaration after large upstream outputs.
+    const reference = this.childRequirementsReference(brief, input.runId)
+    const root = input.scopedCopy ? await input.scopedCopy() : input.copyRoot
+    return !!materialDeclaration(await readFrozenNativeRequirements(root, reference))
   }
 
   async context(runId: string): Promise<{ rootRunId: string; maxConcurrentNative?: number;
@@ -344,10 +372,19 @@ export class NativeTaskRunner {
     throw new Error('原生子任务关系存在循环')
   }
 
-  private input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord): { input: ExecutionStart; singlePass?: string } {
+  async prepareMaterials(request: Pick<NativeTaskRequest, 'runId' | 'sources' | 'intent' | 'resumeRunId'> & {
+    requirements: PreparedTaskSource
+  }, parent?: ExecutionRunRecord) {
+    parent ??= await this.options.engine()?.read(request.runId) ?? undefined
+    if (!parent) throw new Error('委派材料所属运行不存在')
+    return materialWorkerView(parent, request, nativeTaskRequirementsContext(request.requirements))
+  }
+
+  private input(parent: ExecutionRunRecord, request: NativeTaskRequest, previous?: ExecutionRunRecord) {
     const original = parent.input
     const accepted = request.requirements && nativeTaskRequirementsContext(request.requirements, request.documentGrant?.documentId)
     const isolated = accepted?.mode === 'isolated' ? accepted : undefined
+    if (request.materialAuthor && !isolated) throw new Error('材料任务缺少隔离需求，不能使用原始委派目标')
     const capabilities = request.frozenReview ? { capabilityProfile: 'general' as const, skills: [] }
       : isolated ? { capabilityProfile: isolated.capabilityProfile!, skills: isolated.skills! }
       : { ...(request.intent.capabilityProfile === undefined ? {} : { capabilityProfile: request.intent.capabilityProfile }),
@@ -367,7 +404,8 @@ export class NativeTaskRunner {
       && !(inlineRequirements && source.source === inlineRequirements.source && source.name === inlineRequirements.path
         && source.version === inlineRequirements.version))
       .map(({ source, name, mimeType, version, bytes, modelRepresentation }) =>
-      ({ source, mimeType, version, path: name, byteLength: bytes.byteLength,
+      ({ source: request.materialAuthor && source !== request.requirements?.source ? name : source,
+        mimeType, version, path: name, byteLength: bytes.byteLength,
         ...(targetBrief?.summaries.has(name)
           ? { summary: targetBrief.summaries.get(name), read: { tool: 'file.read', input: { path: name } } }
           : source.startsWith('task-target:') ? { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
@@ -441,7 +479,8 @@ export class NativeTaskRunner {
       // Only an explicit host-derived page crosses into formal authoring. File
       // bindings, external submit authority and unrelated parent documents do not.
     }
-    return { input, singlePass: isolated && singlePassInstruction(request, isolated) }
+    const material = request.materialAuthor
+    return { input, material, singlePass: material ? material.instruction : isolated && singlePassInstruction(request, isolated) }
   }
 
   private settled(result: DelegationExecutionResult, record: ExecutionRunRecord, stopped: boolean,
@@ -532,6 +571,17 @@ export class NativeTaskRunner {
       childRunId: child.runId, artifacts: [], externalChangesPossible: !frozen, reason: '',
       configuredModel: child.input.selection.model, connectionId: child.input.selection.connection.id,
       account: child.input.selection.connection.accountId }
+    // The child journal contains the author's unassembled HTML. Only a sealed job owns the assembled result.
+    if (!input.stopped && !frozen) {
+      try {
+        if (input.materialHandoff || parent.workflow?.definition.nodes.some(node =>
+          node.kind === 'worker' && node.materialHandoff && parent.workflow!.nodes[node.id]?.jobId === input.jobId)
+          || await this.childMaterialHandoff(child, input))
+          return { ...result, candidateComplete: false, reason: '图表装配回执未封存，保留原正文，未将占位稿作为成品交付。' }
+      } catch {
+        return { ...result, candidateComplete: false, reason: '原冻结需求无法核验，无法确认图表装配状态，保留原正文。' }
+      }
+    }
     return this.settled(result, child, !!input.stopped, input.delivery, input.nativeTargets?.document)
   }
 
@@ -576,7 +626,12 @@ export class NativeTaskRunner {
       options.signal?.throwIfAborted()
       if (request.resumeRunId && (!previous || !terminal(previous))) throw new Error('只能续接已结束的原生子运行')
       if (previous?.frozenReview) throw new Error('旧冻结检查的运行时权限不可续接；保留原回执，须显式启动新的检查子任务')
-      const { input, singlePass } = this.input(parent, request, previous ?? undefined)
+      if (!request.materialAuthor && request.requirements && materialDeclaration(request.requirements)) {
+        const view = await this.prepareMaterials({ ...request, requirements: request.requirements }, parent)
+        request = { ...request, sources: view.sources, requirements: view.requirements, materialAuthor: view.author }
+      }
+      const { input, singlePass, material } = this.input(parent, request, previous ?? undefined)
+      if (material && !material.receipt.allowed) result.materialReceipt = material.receipt
       const inherited = previous?.input.selection ?? parent.input.selection
       if (request.intent.model && !this.options.resolveSelection) throw new Error('指定子模型的配置解析尚未接入，未改用父模型')
       input.selection = this.options.resolveSelection
@@ -584,8 +639,8 @@ export class NativeTaskRunner {
       options.signal?.throwIfAborted()
       const presentation = request.intent.delivery === 'text' && coursewarePlanningStage(input) === 'presentation'
       const webpage = request.intent.outputs?.some(output => /\.html?$/i.test(output)) ?? false
-      if (!previous && (presentation || webpage) && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
-        const previews = await sourcePreviews(request, webpage, options.signal)
+      if (!previous && !material?.instruction && (presentation || webpage) && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
+        const previews = await sourcePreviews(request, webpage, options.signal, !!material)
         options.signal?.throwIfAborted()
         if (previews) input.context = [previews]
       }
@@ -619,6 +674,20 @@ export class NativeTaskRunner {
       let settled = await engine.wait(childRunId)
       if (stopWork) settled = await stopWork ?? settled
       const final = this.settled(result, settled, !!options.signal?.aborted, request.intent.delivery, request.documentGrant)
+      if (material?.assemble && final.textDelivery?.complete) {
+        try {
+          if (settled.steering?.length) throw new Error('作者收到新指令，未按原材料自动交付')
+          const page = await material.assemble(final.textDelivery.text)
+          final.textDelivery.text = page.content
+          final.materialReceipt = { ...material.receipt, cw04Handoff: page.cw04Handoff }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : '材料装配失败'
+          return { ...final, status: 'failed', candidateComplete: false, textDelivery: undefined, reason,
+            materialReceipt: { allowed: false, reasons: [reason], consumedMaterials: [] } }
+        }
+      }
+      if (material && final.textDelivery && hasMaterialPlaceholder(final.textDelivery.text))
+        return { ...final, status: 'failed', candidateComplete: false, textDelivery: undefined, reason: '图片占位符尚未装配，未封存正文' }
       emit({ kind: final.status === 'verified' ? 'finished' : 'error', detail: final.reason })
       return final
     } catch (error) {

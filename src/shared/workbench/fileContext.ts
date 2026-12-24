@@ -65,6 +65,11 @@ export type OfficeCardTarget = z.infer<typeof officeCardSchema>
 export type ExecutionFileReference = z.infer<typeof executionFileReferenceSchema>
 export type ExecutionFileContext = z.infer<typeof executionFileContextSchema>
 
+const fileContextHeader = '已打开文件与本次引用（定位元数据，不包含文件内容，也不授予写入权限）：'
+export function isExecutionFileContext(content: unknown) {
+  return typeof content === 'string' && content.startsWith(fileContextHeader + '\n')
+}
+
 /** Kept separate from user text and authority; inspect the selected target before writing. */
 export function formatExecutionFileContext(context: ExecutionFileContext | undefined): string {
   if (!context?.openFiles.length && !context?.references.length && !context?.officeCard) return ''
@@ -74,7 +79,7 @@ export function formatExecutionFileContext(context: ExecutionFileContext | undef
     return format === 'docx' || format === 'xlsx' || format === 'pptx'
   })
   return [
-    '已打开文件与本次引用（定位元数据，不包含文件内容，也不授予写入权限）：',
+    fileContextHeader,
     '用户在当前消息中明确指定的目标优先；否则优先采用 pinned=true 的固定引用，再采用自动焦点引用。打开文件清单仅用于发现，不代表都被引用。',
     ...(officeReference ? [
       '元数据的 page、paragraph、image 使用从 0 开始的索引；用户界面的序号从 1 开始。图片 image 是选择时版本的绘图索引，结构变化后需结合所属 paragraph、媒体 part 与 imageName 重新核实；part 与 shapeIds 是保存时的 OOXML 身份，修改前仍需核实。',

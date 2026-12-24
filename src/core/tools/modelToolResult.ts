@@ -39,7 +39,7 @@ export function projectModelJobSnapshot(value: unknown, options: { includeTaskCo
   if (!record(value)) return value
   const projected: Record<string, unknown> = {}
   for (const key of ['job', 'jobId', 'runId', 'requestDigest', 'status', 'terminal', 'stopped', 'executionKind', 'executionStarted', 'childRunId',
-    'candidateComplete', 'resumedFrom', 'summary', 'reason', 'failure', 'error', 'exitCode', 'artifacts', 'resources', 'documentDelivery',
+    'candidateComplete', 'materialReceipt', 'resumedFrom', 'summary', 'reason', 'failure', 'error', 'exitCode', 'artifacts', 'resources', 'documentDelivery',
     'goal', 'target', 'targetContext', 'role', 'nextCursor', 'read', 'source', 'outputNames', 'outputDiagnostics',
     'locations', 'inputs', 'documentId', 'operation', 'retryAt', 'generation', 'save'] as const)
     if (Object.hasOwn(value, key) && (options.includeTaskContext !== false || key !== 'goal' && key !== 'targetContext'))

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ExecutionRunRecord, ExperienceFlowDecision } from '../../../shared/workbench/execution'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
+import { studioModelInstruction } from '../../../shared/workbench/studioPlan'
 import { experienceFlowDecisionsSchema } from '../../../core/tools/TaskNoteTools'
 import { projectModelDeliveryValue } from '../execution/ExecutionContextProjection'
 
@@ -12,8 +13,8 @@ const scope = '以下是父任务接受时的完整原始要求及派工快照�
   + '原文中涉及父任务或其他子任务的职责、路线与交付，不要求本子任务全部执行或接管父任务全部分工。'
   + '这些原文是要求参考，不扩大本子任务 goal、权限或可写范围；实际授权仍由宿主提供。'
 
-type ParentRequirements = Pick<ExecutionRunRecord, 'runId' | 'steering'> & {
-  input: Pick<ExecutionRunRecord['input'], 'instruction'>
+type ParentRequirements = Pick<ExecutionRunRecord, 'runId' | 'steering' | 'workflow'> & {
+  input: Pick<ExecutionRunRecord['input'], 'instruction' | 'workflow'>
   /** Legacy notes remain optional; only the validated narrow choice field is projected. */
   workingNote?: unknown
 }
@@ -75,7 +76,7 @@ export function createNativeTaskRequirementsSource(parent: ParentRequirements, w
   const note = parent.workingNote && typeof parent.workingNote === 'object' && !Array.isArray(parent.workingNote)
     ? parent.workingNote as { experienceFlows?: unknown } : undefined
   const flows = experienceFlowDecisionsSchema.safeParse(note?.experienceFlows)
-  const captured: TaskRequirements = { instruction: parent.input.instruction, userAdjustments,
+  const captured: TaskRequirements = { instruction: studioModelInstruction(parent), userAdjustments,
     ...(flows.success && flows.data.length || workflow !== undefined ? { advisory: { authority: 'parent-model-decisions',
       experienceFlows: flows.success ? flows.data : [], ...(workflow === undefined ? {} : { workflow }) } } : {}) }
   const bytes = new TextEncoder().encode(JSON.stringify(captured))

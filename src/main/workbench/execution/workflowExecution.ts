@@ -15,6 +15,7 @@ import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGatewa
 import { prepareExistingGlxSlides, prepareGlxWorkflowCreation, resolveGlxWorkflowSources } from './creationWorkflow'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
+import { isolatedMaterials } from './materialHandoff'
 
 type WorkflowCall = ExecutionToolRecord['call']
 type WorkflowSources = ReadonlyMap<string, ExecutionRunRecord>
@@ -331,14 +332,15 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
   sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const state = record.workflow!
   const textProduct = workflowTextProduct(definition)
+  const materialHandoff = isolatedMaterials(record, definition)
   const dependencies = Object.fromEntries((definition.needs ?? []).map(id => [id, {
     status: state.nodes[id].status, sourceId: workflowOutputSource(state.nodes[id]),
     output: isolatedDependencyOutput(state, id, sources),
   }]))
   return { name: state.definition.name, revision: state.revision,
     current: { id: definition.id, kind: 'worker' as const, task: definition.task, ...(textProduct ? { textProduct } : {}),
-      ...(definition.singlePass ? { singlePass: true as const } : {}),
-      inputs: { dependencies, ...(definition.inputs === undefined ? {} : {
+      ...(definition.singlePass && materialHandoff?.allowed !== false ? { singlePass: true as const } : {}),
+      inputs: { dependencies, ...(materialHandoff ? { materialHandoff } : {}), ...(definition.inputs === undefined ? {} : {
         provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources, true)),
       }) } },
     context: { mode: 'isolated' as const, ...(definition.shared ? { shared: definition.shared } : {}),

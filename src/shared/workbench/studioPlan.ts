@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { materialHandoffSchema, materialSources } from './studioMaterials'
 import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './workflow'
 
 export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
@@ -17,10 +18,11 @@ export const studioBoardPlanSchema = z.object({
 }).strict()
 // Only a reviewed run carries this selection. Old submissions keep their original graph and text.
 export const studioPlanSchema = studioBoardPlanSchema.extend({
+  nodes: z.array(studioNodeSchema.extend({ materialHandoff: materialHandoffSchema.optional() })).min(1).max(100),
   delivery: z.object({ key: z.string().regex(/^[a-f0-9]{12}$/), nodes: z.array(nodeId).max(100) }).strict().optional(),
 })
 export type StudioPlan = z.infer<typeof studioPlanSchema>
-export type StudioNode = z.infer<typeof studioNodeSchema>
+export type StudioNode = StudioPlan['nodes'][number]
 export type StudioKind = StudioNode['kind']
 export const studioLabels: Record<StudioKind, string> = {
   worker: '分析与写作', search: '网页检索', webpage: '读取网址', files: '查找文件', image: '图片创作',
@@ -32,6 +34,7 @@ export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx
 
 /** File and image inputs need the worker's tools to read the actual upstream artifact. */
 export function studioSinglePass(node: StudioNode, nodes: StudioNode[]) {
+  if (node.materialHandoff) return node.kind === 'html' && node.materialHandoff.allowed && !node.needs.length
   return !!node.singlePass && (node.kind === 'worker' || node.kind === 'html')
     && !nodes.some(n => node.needs.includes(n.id) && (n.kind === 'files' || n.kind === 'image' || isStudioFile(n.kind)))
 }
@@ -91,11 +94,14 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
   if (delivery && plan.nodes.filter(node => isStudioFile(node.kind) && delivery.nodes.includes(node.id)).length !== delivery.nodes.length)
     throw new Error('交付选择包含重复或失效的文件节点，请重新核对。')
   const saves: WorkflowNode[] = []
+  // Only workers bound to the workbook can project the shared brief against its private cells.
+  const materialPlan = plan.nodes.some(node => node.materialHandoff)
   const images = new Set(plan.nodes.filter(node => node.kind === 'image').map(node => node.id))
   const nodes = plan.nodes.map((node, index): WorkflowNode => {
     const task = node.task.trim(), label = node.label.trim()
     if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
     const common = { id: node.id, label, needs: node.needs }
+    if (node.materialHandoff && node.kind !== 'html') throw new Error('已有图表交接仅用于网页节点')
     if (node.kind === 'webpage') {
       // The existing web.open service rechecks public destinations and redirects before each request.
       if (!/^https?:\/\//i.test(task) || /\s/.test(task) || !URL.canParse(task))
@@ -110,7 +116,7 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     // Only direct image edges select the first result. The canvas carries no resource handles.
     const references = node.needs.filter(id => images.has(id))
       .map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
-    const shared = [plan.brief.trim(), node.context?.trim()].filter(Boolean).join('\n')
+    const shared = [!materialPlan || node.materialHandoff ? plan.brief.trim() : '', node.context?.trim()].filter(Boolean).join('\n')
     if (node.kind === 'image') {
       const prompt = [shared, task].filter(Boolean).join('\n')
       return { ...common, kind: 'tool', call: references.length
@@ -120,15 +126,19 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     const published = delivery?.nodes.includes(node.id) ? studioDeliveryName(node, index, delivery.key) : undefined
     const output = published ?? (node.kind === 'worker' ? undefined : node.id + '.' + node.kind)
     const singlePass = studioSinglePass(node, plan.nodes)
+    const materials = node.materialHandoff
+    const sources = materials ? [...references, ...materialSources(materials)] : references
     const product = (delivery || singlePass) && output ? { file: output, ...(singlePass ? { format: 'text' as const } : {}),
       ...(published && node.kind === 'html' ? { portableHtml: true as const } : {}) } : undefined
     if (published && product) saves.push(workflowSaveNode(node.id, label, product))
     // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
     return { ...common, kind: 'worker', task: !delivery && !singlePass && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(shared ? { shared } : {}),
+      ...(materials ? { materialHandoff: materials } : {}),
       ...(singlePass ? { singlePass: true } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
-      delegation: output && !singlePass ? { outputs: [output], ...(references.length ? { sources: references } : {}) } : { delivery: 'text' },
+      delegation: { ...(output && !singlePass ? { outputs: [output] } : { delivery: 'text' }),
+        ...(sources.length ? { sources } : {}) },
       ...(product ? { product } : {}) }
   })
   return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves] }
@@ -136,6 +146,25 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
 
 const summaryEnd = '按此工作流执行，汇总实际结果，列出来源和可用成果。'
 export const isStudioInstruction = (value: string) => value.startsWith('/workflow ') && value.endsWith('\n\n' + summaryEnd)
+
+// Only the material worker can check free text against the frozen workbook.
+// The coordinator receives the stage receipts separately. Keep the submission intact for recovery.
+type StudioInput = { instruction: string; workflow?: WorkflowDefinition }
+type StudioSource = StudioInput | { input: StudioInput; workflow?: { definition: WorkflowDefinition } }
+
+export function hasStudioMaterials(source: StudioSource) {
+  // A same-task continuation can inherit its graph without resubmitting the plan.
+  const bound = (graph?: WorkflowDefinition) => !!graph?.nodes.some(node => node.kind === 'worker' && node.materialHandoff)
+  return 'input' in source ? bound(source.input.workflow) || bound(source.workflow?.definition) : bound(source.workflow)
+}
+
+export function studioModelInstruction(source: StudioSource, goal?: string) {
+  return hasStudioMaterials(source) ? summaryEnd : goal ?? ('input' in source ? source.input : source).instruction
+}
+
+export function studioModelNote<T extends { goal: string }>(source: StudioSource, note: T) {
+  return hasStudioMaterials(source) ? { ...note, goal: summaryEnd } : note
+}
 
 /** Visible history and the exact definition are submitted and recovered as one immutable pair. */
 export function studioInstruction(plan: StudioPlan): string {

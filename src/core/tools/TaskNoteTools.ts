@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { ExecutionRunRecord, ExecutionStart, WorkingNote } from '../../shared/workbench/execution'
+import { studioModelNote } from '../../shared/workbench/studioPlan'
 import type { ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
 
@@ -123,7 +124,7 @@ export function prepareTaskNote(record: ExecutionRunRecord, raw: unknown, expect
     ...(input.risks !== undefined ? { risks: input.risks } : {}),
   })
   const diagnostics = [...sources?.diagnostics ?? [], ...flowSources?.diagnostics ?? []]
-  return { note, result: { kind: 'read', data: { workingNote: note, authority: 'advisory-run-note',
+  return { note, result: { kind: 'read', data: { workingNote: studioModelNote(record, note), authority: 'advisory-run-note',
     instructionSource: 'run.input.instruction', persistedBy: 'next-run-checkpoint',
     ...(diagnostics.length ? { diagnostics } : {}) } } }
 }

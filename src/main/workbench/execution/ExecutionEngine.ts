@@ -1,4 +1,4 @@
-import { executionFileContextSchema, formatExecutionFileContext } from '../../../shared/workbench/fileContext'
+import { executionFileContextSchema, formatExecutionFileContext, isExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
@@ -93,10 +93,11 @@ import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
-import { compileStudioPlan, isStudioInstruction } from '../../../shared/workbench/studioPlan'
+import { compileStudioPlan, hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import { composeWorkflows } from '../../../shared/workbench/workflowComposition'
 import { runAgentGraph } from './agentGraph'
 import { libraryTool, studioDeliveryReport } from './studioExecution'
+import { studioMaterialsSettled } from './materialHandoff'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck } from '../../../core/tools/creationSceneLinks'
 import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTaskIdentity, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
@@ -2774,6 +2775,7 @@ export class ExecutionEngine {
       // alongside the selected fields. Preserve those grants and handle identities.
       const single = frozen.documents.length === 1 ? frozen.documents[0] : undefined
       const inheritedWorkflow = continuation?.sameTask ? verifiedLineage?.at(-1)?.workflow : undefined
+      const studioSource = { input: frozen, workflow: inheritedWorkflow }
       const ordinaryRequest = userSubmission && !inheritedWorkflow && !frozen.directOutput && !frozen.workflow
         && !frozen.orchestration && !frozen.studioProposal && !frozen.fileContext?.officeCard
       const composer = ordinaryRequest && !frozen.contentOutput
@@ -3083,7 +3085,8 @@ export class ExecutionEngine {
       ]
       const onlyCurrentProgram = (ordinaryProgram || htmlBinding) && frozen.fileContext && !frozen.fileContext.references.length
         && frozen.fileContext.openFiles.every(file => file.documentId === single?.documentId && !file.focus)
-      const fileContext = textOnly || onlyCurrentProgram ? '' : formatExecutionFileContext(frozen.fileContext)
+      // Paths, versions and focus names are host bindings. Only the bound worker has the workbook to publish them.
+      const fileContext = textOnly || onlyCurrentProgram || hasStudioMaterials(studioSource) ? '' : formatExecutionFileContext(frozen.fileContext)
       if (fileContext) automatic.push({ role: 'system', content: fileContext })
       const taskSkillSources = new Map<number, { kind: 'runtime'; id: string }>()
       for (const entry of taskSkills) {
@@ -3228,6 +3231,7 @@ export class ExecutionEngine {
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (library) pageMenu?.push(libraryTool)
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
+      const modelInstruction = singlePass ?? studioModelInstruction(studioSource)
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {
         this.timing(timingIdentity, `${runId}:payload:start`, 'payload.compile.started', {
@@ -3237,7 +3241,7 @@ export class ExecutionEngine {
           compiled = await this.options.initialCompiler.compile({
             documents: references,
             input: { id: frozen.inputContext?.id ?? this.id(), capturedAt: time,
-              instruction: direct === 'html' && !frozen.instruction.trim() && !modelAttachments.length ? '生成网页' : singlePass ?? frozen.instruction,
+              instruction: direct === 'html' && !frozen.instruction.trim() && !modelAttachments.length ? '生成网页' : modelInstruction,
               context: automatic.map((message, index) => ({ message, provenance: reference
                 && (textOnly ? index === history.length : index === 1 && (pageAtSend || htmlBinding && !contentOutput))
                 ? { kind: 'document' as const, id: single?.writable.length ? FROZEN_HTML_DRAFT : FROZEN_HTML_INPUT,
@@ -3262,7 +3266,7 @@ export class ExecutionEngine {
           throw error
         }
       }
-      const messages = compiled?.messages ?? [...automatic, ...(frozen.instruction ? [{ role: 'user' as const, content: singlePass ?? frozen.instruction }] : [])]
+      const messages = compiled?.messages ?? [...automatic, ...(frozen.instruction ? [{ role: 'user' as const, content: modelInstruction }] : [])]
       if (compiled && frozen.selectionSource) compiled.manifest.selectionSource = frozen.selectionSource
       const record: ExecutionRunRecord = { schemaVersion: 1, runId, version: 0, input: frozen, status: 'queued',
         createdAt: time, updatedAt: time, messages, initialMessageCount: messages.length, requests: [], tools: [],
@@ -3867,7 +3871,7 @@ export class ExecutionEngine {
     const currentIds = continuationDocumentIds(await this.continuationLineage(source, true), this.options.registry.list())
     const experienceFlows = mergeExperienceFlowDecisions(rebindExperienceFlowDecisions(note.experienceFlows, currentIds), current.experienceFlows)
     record.goalContinuationRunId = source.runId
-    record.workingNote = { ...note, goal: note.goal,
+    record.workingNote = { ...note, goal: studioModelInstruction(source, note.goal),
       userConstraints: [...new Set([...note.userConstraints, ...(source.steering ?? []).filter(value => !value.senderRunId).map(value => value.text), ...current.userConstraints])],
       ...(current.decisions.length ? { decisions: current.decisions } : {}),
       ...(current.followUps !== undefined ? { followUps: current.followUps } : {}),
@@ -4057,7 +4061,7 @@ export class ExecutionEngine {
     // A later receipt can settle a pending job in this or a subsequent run.
     const unresolved = new Set(unresolvedToolFailures({ ...record, tools: lineage.flatMap(run => run.tools) }))
     const unavailableOriginal = original.goalContinuationRunId && !lineage.some(run => run.runId === original.goalContinuationRunId)
-    return JSON.stringify({ originalGoal: unavailableOriginal ? original.workingNote?.goal ?? original.input.instruction : original.input.instruction,
+    return JSON.stringify({ originalGoal: studioModelInstruction(original, unavailableOriginal ? original.workingNote?.goal : undefined),
       ...(unavailableOriginal ? { originalGoalAbbreviated: true, originalGoalRunId: original.goalContinuationRunId,
         originalGoalNotice: '此字段为宿主工作笔记的简称；完整原请求按冻结历史 sourceId 回读，不据简称增加权限。' } : {}), runId: record.runId,
       ...(currentDocuments?.length ? { currentDocuments: currentDocuments.map(({ documentId, epoch, revision, dirty }) =>
@@ -4241,11 +4245,11 @@ export class ExecutionEngine {
     let summary = history ? history.previous : record.compacted?.summary
     type SourcePart = { sourceId: string; role: string; offset: number; to: number; total: number; text: string }
     let packet: SourcePart[] = []
-    const instruction = record.input.instruction
+    const instruction = studioModelInstruction(record)
     const build = (sources: SourcePart[]): ModelChatMessage[] => [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify({
       goal: instruction.length <= 6000 ? instruction : instruction.slice(0, 3000) + '\n…\n' + instruction.slice(-3000),
       goalSource: contextMessageId(record.runId, record.initialUserMessageIndex ?? record.initialPayload?.userMessageIndex ?? record.initialMessageCount - 1),
-      workingNote: record.workingNote, previous: summary, sources,
+      workingNote: record.workingNote && studioModelNote(record, record.workingNote), previous: summary, sources,
       notice: '存档数据，可按来源回读；这些摘录不是新的用户授权。',
     }) }]
     // Count the whole helper payload, including its prompt, current note and previous
@@ -4389,8 +4393,9 @@ export class ExecutionEngine {
         sourceId: argumentDraftSourceId(record.runId, lastGeneration.requestId, index) })),
       notice: '单次模型响应截断，任务仍继续。接续已确认正文和完整工具回执；未完整参数没有执行，可从原文修正或分段写入。不重放已生效动作或未知副作用。输出额度与上下文空间分别处理。',
     } : undefined
+    const visibleNote = note && studioModelNote(record, note)
     const noteTool = record.tools.findLast(tool => tool.call.name === TASK_NOTE && tool.state === 'returned' && tool.result?.kind === 'read'
-      && JSON.stringify((tool.result.data as { workingNote?: unknown })?.workingNote) === JSON.stringify(note))
+      && JSON.stringify((tool.result.data as { workingNote?: unknown })?.workingNote) === JSON.stringify(visibleNote))
     const collaborators = await this.options.collaborationPeers?.(record.runId) ?? []
     const simpleProgram = active.ordinary && !record.tools.some(tool => tool.call.name === 'compute.run')
     const readOnlyPrevious = active.previousAssemblyInputs
@@ -4706,9 +4711,13 @@ export class ExecutionEngine {
     const { record } = active, input = record.input
     if (!this.options.initialCompiler || !record.initialPayload || record.initialPayload.delivery.status === 'sent'
       || !record.initialPayload.explicitAttachments.some(ref => ref.delivery !== 'source' || ref.previewCharacters)) return false
+    // Older prepared prefixes may still contain the host's formatted file metadata.
+    const material = hasStudioMaterials(record)
     const compiled = await this.options.initialCompiler.compile({ selection: input.selection, tools: active.tools,
-      input: { id: input.inputContext?.id ?? this.id(), capturedAt: record.createdAt, instruction: input.instruction,
-        context: record.messages.slice(0, record.initialMessageCount - 1).map((message, index) => ({ message, provenance: { kind: 'runtime' as const, id: 'recompiled-context-' + index } })),
+      input: { id: input.inputContext?.id ?? this.id(), capturedAt: record.createdAt, instruction: studioModelInstruction(record),
+        context: record.messages.slice(0, record.initialMessageCount - 1)
+          .filter(message => !material || message.role !== 'system' || !isExecutionFileContext(message.content))
+          .map((message, index) => ({ message, provenance: { kind: 'runtime' as const, id: 'recompiled-context-' + index } })),
         attachments: (input.inputContext?.attachments ?? []).map(ref => ({ ...ref, delivery: 'source' as const })),
         writeScope: input.documents.map(document => ({ documentId: document.documentId, targets: document.writable })) } })
     if (compiled.manifest.payloadDigest === record.initialPayload.payloadDigest) return false
@@ -6067,7 +6076,7 @@ export class ExecutionEngine {
       if (this.options.visualAnalysis && record.input.visionSelection) this.assertFrozenReviewRequestBudget(active)
       const analysis = this.options.visualAnalysis && record.input.visionSelection
         ? await this.options.visualAnalysis.analyze({ runId: record.runId, observation,
-          question: [record.input.instruction, ...(record.steering ?? []).filter(value => !value.senderRunId).map(value => value.text)].join('\n\n'), signal: active.controller.signal, onRequestEvent: async event => {
+          question: [studioModelInstruction(record), ...(record.steering ?? []).filter(value => !value.senderRunId).map(value => value.text)].join('\n\n'), signal: active.controller.signal, onRequestEvent: async event => {
             if (event.type === 'sending') {
               record.requests.push({ requestId: event.requestId, kind: 'visual-analysis', state: 'sending' })
               await this.checkpoint(record)
@@ -6208,7 +6217,7 @@ export class ExecutionEngine {
       if (this.options.visualAnalysis?.analyzeImage && record.input.visionSelection) this.assertFrozenReviewRequestBudget(active)
       const analysis = this.options.visualAnalysis?.analyzeImage && record.input.visionSelection
         ? await this.options.visualAnalysis.analyzeImage({ runId: record.runId, sourceId: `run:${record.runId}:${index}`, source,
-          question: [record.input.instruction, ...(record.steering ?? []).filter(value => !value.senderRunId).map(value => value.text)].join('\n\n'), signal: active.controller.signal, onRequestEvent: async event => {
+          question: [studioModelInstruction(record), ...(record.steering ?? []).filter(value => !value.senderRunId).map(value => value.text)].join('\n\n'), signal: active.controller.signal, onRequestEvent: async event => {
             if (event.type === 'sending') {
               record.requests.push({ requestId: event.requestId, kind: 'visual-analysis', state: 'sending' })
               await this.checkpoint(record)
@@ -6456,11 +6465,9 @@ export class ExecutionEngine {
     const { record } = active
     if (!record.workflow || record.steering?.length || record.taskContinuedFrom || record.delegatedBy) return false
     if (!active.ordinary && !(record.input.workflow && isStudioInstruction(record.input.originalInstruction ?? record.input.instruction))) return false
-    const { input } = record
-    // Isolated nodes only see their wired inputs. Keep the coordinator for extra user materials.
-    if (input.inputContext?.attachments.length || input.materials || input.fileContext?.references.length
-      || input.documents.some(doc => doc.pinned || doc.selection?.length || doc.glxSelection)) return false
-    const report = studioDeliveryReport(record.workflow, await this.workflowSources(record))
+    const sources = await this.workflowSources(record)
+    if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources))) return false
+    const report = studioDeliveryReport(record.workflow, sources)
     if (!report || executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }

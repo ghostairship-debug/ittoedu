@@ -13,9 +13,10 @@ import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { checkGlxReader } from '../delivery/GlxReaderCheck'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import { relocateAuthorImages } from './authorImages'
+import { hasMaterialFilePlaceholder, hasMaterialPlaceholder, materialScriptGlobals } from '../images/imageResultSources'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
-type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult }
+type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult & { siblingFiles?: ReadonlyMap<string, Uint8Array> } }
 
 export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): string[] {
   return closure.diagnostics.some(issue => ['unsupported-dynamic-url-sink', 'unsupported-framework-resource-input',
@@ -32,6 +33,15 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     : new ToolError('workflow-product-contract', '未能把本地依赖打包为单文件 HTML，未写入交付文件，封存候选仍可读取。' + reason)
   if (group.text === undefined) throw unavailable('HTML 入口无法解码。')
   const closure = offline ? group.closure : extractHtmlResources({ html: group.text, siblingFiles: group.siblingFiles, portableData: true })
+  const siblings = offline ? group.closure.siblingFiles : group.siblingFiles
+  const globals = materialScriptGlobals(siblings ? group.text : closure.html, siblings, closure.localReferences)
+  if (hasMaterialPlaceholder(group.text, 'html', globals) || !siblings && hasMaterialPlaceholder(closure.html, 'html', globals)
+    || closure.localReferences.some(name => {
+      const bytes = siblings?.get(name)
+      return bytes && hasMaterialFilePlaceholder(name, bytes, globals)
+    }) || Object.entries(closure.modules ?? {}).some(([name, code]) =>
+      hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals)))
+    throw unavailable('图片占位符尚未装配。')
   const missing = closure.diagnostics.filter(issue => ['missing-relative-resource', 'missing-relative-directory',
     'unmanaged-relative-resource', 'unsupported-css-import', 'recursive-html-document', 'unresolved-project-resource',
     'css-import-cycle', 'conflicting-js-rewrite', 'script-rewrite'].includes(issue.code)
