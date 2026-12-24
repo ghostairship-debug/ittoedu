@@ -104,6 +104,7 @@ import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, libraryTool, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
 import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableReference, tableSourceChanged, tableTool, tableWorkflowHint } from './tableWorkflow'
 import { compilePdfWorkflow, pdfAssembly, pdfReferences, pdfRequest, pdfSaveCall, pdfTool } from './pdfWorkflow'
+import { presetEntry, presetMenu } from './presetEntry'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
@@ -287,7 +288,8 @@ interface ActiveRun {
   unsubscribeEdits?: () => void
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
-  pageMenu?: ModelToolDefinition[]
+  entryMenu?: ModelToolDefinition[]
+  presetVersions?: string[]
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
   pageWindow?: PageReviewWindow
@@ -640,7 +642,7 @@ function bindToolDefaults(active: ActiveRun, call: ModelToolCall) {
     return
   }
   const defaultTarget = active.contentOutput?.targetHandle ?? (active.htmlBinding === 'draft' ? active.htmlTarget : undefined)
-  if (active.pageMenu && active.pageReview && ['file.grep', 'file.patch', 'view.check'].includes(call.name)) {
+  if (active.entryMenu && active.pageReview && ['file.grep', 'file.patch', 'view.check'].includes(call.name)) {
     if (call.name === 'view.check' && 'steps' in call.input && Array.isArray(call.input.steps) && call.input.steps[0]?.target?.handle) return
     call.input = { ...call.input, path: active.pageReview.path }
     return
@@ -1127,8 +1129,11 @@ export class ExecutionEngine {
       if (node.call.name === 'workflow' || !creationHost && !known.has(node.call.name))
         throw new Error(`工作流节点 ${node.id} 引用未注册或不可嵌套的工具 ${node.call.name}`)
       if (!workflowReferencedNodes(node).length) {
-        if (isOrdinaryTool(node.call.name)) parseOrdinaryInput(node.call.name, glxWorkflowWriteInput(node.call) ?? node.call.input)
-        else active.professional!.registration(node.call.name)?.inputSchema.parse(node.call.input)
+        const call = node.call.name === 'file.save' ? pdfSaveCall(node, node.call)
+          : active.ordinary && node.call.name === 'office.create'
+            ? await composeTableCall(node, node.call, active, this.options.files) : node.call
+        if (isOrdinaryTool(call.name)) parseOrdinaryInput(call.name, glxWorkflowWriteInput(call) ?? call.input)
+        else active.professional!.registration(call.name)?.inputSchema.parse(call.input)
       }
     }
     for (const node of definition.nodes) if (node.kind === 'worker'
@@ -1605,8 +1610,9 @@ export class ExecutionEngine {
         permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
         assertActive: () => signal.throwIfAborted(),
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
-      const match = pdf ? await compilePdfWorkflow(pdf, active, this.options.files)
-        : table ? await compileTableWorkflow(request, active, this.options.files)
+      const versions = active.presetVersions
+      const match = pdf ? await compilePdfWorkflow(pdf, active, this.options.files, { callId: tool.callId, versions })
+        : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, versions })
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
         choices && pending ? { previous: pending.decision, choices } : undefined)
@@ -3351,6 +3357,11 @@ export class ExecutionEngine {
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (methodTool) pageMenu?.push(methodTool)
+      const entry = (table || pdf) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
+        ? await presetEntry(table ? 'table' : 'pdf', { record: { runId, input: frozen, documentPaths },
+          controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
+      if (entry) automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + entry.summary })
+      const entryMenu = entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       const modelInstruction = singlePass ?? studioModelInstruction(studioSource)
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
@@ -3371,7 +3382,7 @@ export class ExecutionEngine {
                 ?? (index >= historyStart && index < historyStart + (frozen.inputContext?.context.length ?? 0)
                   ? frozen.inputContext!.context[index - historyStart].provenance : { kind: 'runtime' as const, id: index === 0 ? 'engine-system' : index === 1 ? 'frozen-document-handles' : `runtime-${index}` }) })),
               attachments: modelAttachments, writeScope: frozen.documents.map(document => ({ documentId: document.documentId, targets: document.writable })),
-            }, selection: frozen.selection, imageDelivery: !direct && needsVisualAssistance(frozen) ? 'source' : 'inline', tools: pageMenu ?? tools,
+            }, selection: frozen.selection, imageDelivery: !direct && needsVisualAssistance(frozen) ? 'source' : 'inline', tools: entryMenu ?? tools,
             ordinaryMaterials: ordinaryRequest || textOnly,
             officePreview: newWorkspace || editingProgram || (reference?.kind === 'text' && /\.html?$/i.test(reference.name)
               && !direct && !options?.delegatedBy && !options?.frozenReview && !continuation),
@@ -3442,7 +3453,8 @@ export class ExecutionEngine {
         textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
-        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu, pageAssetReceipts,
+        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
+        entryMenu, presetVersions: entry?.versions, pageAssetReceipts,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -3605,7 +3617,7 @@ export class ExecutionEngine {
     }
     if (active.pageReview && pending.some(value => !value.senderRunId)) {
       // A changed brief ends automatic delivery of the old draft.
-      active.pageReview = active.pageMenu = active.pageWindow = undefined
+      active.pageReview = active.entryMenu = active.pageWindow = undefined
     }
     if (pending.length) {
       await this.checkpoint(active.record)
@@ -6478,12 +6490,12 @@ export class ExecutionEngine {
         { ...this.pageContext(active, requestId, save), saved: updated, source, patch: { beforeRevision: id.revision, changedText } })
     }
     active.pageReview = review?.saved
-    if (!review) active.pageMenu = undefined
+    if (!review) active.entryMenu = undefined
     ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
     record.messages.push({ role: 'user', content: JSON.stringify(review?.result ?? save.result) })
     active.pageWindow = review?.effectiveDraft && !record.steering?.length && reviewedPageOnly(calls, id.documentId)
       ? { callId: save.callId, path: updated.path, start: record.messages.length, result: review.result } : undefined
-    if (active.pageWindow && active.pageMenu && calls.every(t => t.call.name === 'file.patch' && committedFact(t.call.name, t.result))) {
+    if (active.pageWindow && active.entryMenu && calls.every(t => t.call.name === 'file.patch' && committedFact(t.call.name, t.result))) {
       const edit = calls[0]?.call.input as { oldText?: string; newText?: string }
       const small = calls.length === 1 && edit.oldText !== undefined && edit.newText !== undefined
         && edit.oldText.length + edit.newText.length <= SELECTION_PREVIEW_CHARS
@@ -6547,7 +6559,7 @@ export class ExecutionEngine {
       page.repairing = verdict.detail
       active.pageReview = page
       if (draft && active.pageWindow?.callId !== draft.callId) {
-        active.pageMenu = pageFollowupTools(active.workspaceTools!)
+        active.entryMenu = pageFollowupTools(active.workspaceTools!)
         active.pageWindow = { callId: draft.callId, path: draft.path, start: record.messages.length, result: { kind: 'read',
           data: { savedPage: draft.path, effectiveDraft: inspection.effectiveDraft, missing: inspection.missing,
             problem: verdict.detail, ...pageCheckFacts(inspection.checked) } } }
@@ -6740,7 +6752,7 @@ export class ExecutionEngine {
         // The library entry starts a graph. Only coordination or recovery needs its full controls.
         if (active.ordinary && record.workflow && active.professional) {
           active.ordinary = false
-          active.pageMenu = undefined
+          active.entryMenu = undefined
         }
         return true
       }
@@ -6749,7 +6761,7 @@ export class ExecutionEngine {
         const preparationStartedAt = this.now()
         const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
-        const tools = active.professional && !active.ordinary ? await active.professional.refresh(active) : active.pageMenu ?? active.tools
+        const tools = active.professional && !active.ordinary ? await active.professional.refresh(active) : active.entryMenu ?? active.tools
         const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
@@ -6910,7 +6922,7 @@ export class ExecutionEngine {
             request.state = 'failed'; request.failure = { outcome: 'unknown', kind: 'protocol', code: 'response-incomplete', message: '模型响应中断；该次结果和用量未知' }
           }
           this.preserveArgumentDrafts(active, request)
-          const draft = active.pageMenu && active.streams.size === 1 && !active.streams.values().next().value?.invalid
+          const draft = active.entryMenu && active.streams.size === 1 && !active.streams.values().next().value?.invalid
             ? request.argumentDrafts?.[0] : undefined
           this.abortPreviews(active, '本次模型响应中断；未提交的片段已撤销，已完成修改不回退')
           active.streams.clear()
@@ -7120,7 +7132,7 @@ export class ExecutionEngine {
                 const current = { name: call.name, input }
                 bindToolDefaults(active, current)
                 // Bind the version the author saw, never the latest version at dispatch.
-                const page = active.pageMenu && active.pageReview
+                const page = active.entryMenu && active.pageReview
                 if (page?.identity && call.name === 'file.patch' && completed.toolCalls.length === 1
                   && current.input && typeof current.input === 'object' && 'path' in current.input
                   && typeof current.input.path === 'string' && !('expectedVersion' in current.input || 'project' in current.input)
@@ -7206,12 +7218,12 @@ export class ExecutionEngine {
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
-            if (active.pageMenu && tool.call.name === LOAD_TOOLS) {
-              active.pageMenu = undefined
+            if (active.entryMenu && tool.call.name === LOAD_TOOLS) {
+              active.entryMenu = undefined
               await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
               return
             }
-            if (active.pageMenu && tool.call.name === pageCreation) {
+            if (active.entryMenu && tool.call.name === pageCreation) {
               const draft = pageSubmission.safeParse(input)
               if (!draft.success) {
                 await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '需要完整的网页 content 和可选的 HTML 路径 path。' })
@@ -7229,7 +7241,7 @@ export class ExecutionEngine {
                   isAuthorized: () => !active.stopped && userSteeringCount(record) === steeringAtDispatch } })
               active.pageReview = outcome.saved
               inspection = outcome.inspection
-              if (outcome.saved) active.pageMenu = pageFollowupTools(active.workspaceTools!)
+              if (outcome.saved) active.entryMenu = pageFollowupTools(active.workspaceTools!)
               await this.execute(active, tool, outcome.result)
               active.pageWindow = outcome.effectiveDraft && calls.length === 1 && !record.steering?.length
                 ? { callId: outcome.effectiveDraft.callId, path: outcome.effectiveDraft.path,

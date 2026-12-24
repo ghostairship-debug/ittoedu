@@ -61,10 +61,11 @@ async function pageIndex(bytes: Uint8Array, fields: Field[]) {
   } finally { await task.destroy() }
 }
 
-export async function inspectWorkflowPdf(name: string, bytes: Uint8Array, indexPages = true) {
+export async function inspectWorkflowPdf(name: string, bytes: Uint8Array, indexPages = true, maxIndexPages = Infinity) {
   const document = await PDFDocument.load(bytes, { updateMetadata: false })
-  const fields = inspectForm(document)
   const count = document.getPageCount()
+  if (indexPages && count > maxIndexPages) throw new Error('PDF 页数超出首轮摘要范围。')
+  const fields = inspectForm(document)
   const pages = indexPages ? await pageIndex(bytes, fields) : []
   const table = fields.map(({ key, label, value, readOnly }) => [key, label ?? '', value, ...(readOnly ? ['只读'] : [])])
   const schema = [name + '（' + count + '页）', ...(table.length

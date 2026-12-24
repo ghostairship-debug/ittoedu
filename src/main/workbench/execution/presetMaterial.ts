@@ -6,9 +6,13 @@ export type PresetRun = Pick<AgentFileContext, 'permission' | 'boundPaths' | 're
   record: ExecutionRunRecord
   controller: AbortController
 }
+export type PresetRead = Omit<PresetRun, 'record' | 'controller'> & {
+  record: Pick<ExecutionRunRecord, 'input' | 'documentPaths' | 'runId'>
+  controller: Pick<AbortController, 'signal'>
+}
 
 /** Reuse the parent run's authorization. A model-authored plan is never a source of paths. */
-export async function readPresetMaterial(run: PresetRun, files: AgentFileService | undefined, path: string,
+export async function readPresetMaterial(run: PresetRead, files: AgentFileService | undefined, path: string,
   reference?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>) {
   const { record: { runId, input }, controller: { signal } } = run
   if (!files?.readCurrentMaterial || !input.workspaceRoot || run.permission === 'read-only')

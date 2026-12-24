@@ -2,7 +2,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import { readPresetMaterial, type PresetRun as TableRun } from './presetMaterial'
+import { readPresetMaterial, type PresetRead, type PresetRun as TableRun } from './presetMaterial'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -29,8 +29,18 @@ export function tableTool(history: boolean): ModelToolDefinition {
   return { name: 'workflow', description: tableDescription,
     inputSchema: z.toJSONSchema(schema) as ModelToolDefinition['inputSchema'] }
 }
+const tableWithPlan = quickTable.extend({ plan: z.record(z.string(), z.unknown()).optional() })
+
+export async function prepareTableEntry(run: PresetRead, files?: AgentFileService) {
+  const { version, bytes } = await readTable(run, files)
+  const { schema: summary } = prepare(bytes, false, run.record.input.instruction)
+  const tool: ModelToolDefinition = { name: 'workflow',
+    description: tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
+    inputSchema: z.toJSONSchema(tableWithPlan.omit({ shared: true })) as ModelToolDefinition['inputSchema'] }
+  return { tool, summary: '当前完整表结构，原始行由宿主直接导入。\n' + summary, versions: [version] }
+}
 export function expandTableRequest(input: unknown, instruction: string) {
-  const quick = quickTable.safeParse(input)
+  const quick = tableWithPlan.safeParse(input)
   if (!quick.success) return input
   const { method: use, targetFile, companionFile, shared } = quick.data
   const goal = (key: string, file?: string) => ({
@@ -70,7 +80,7 @@ const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
-async function readTable(run: TableRun, files?: AgentFileService, pin?: Pin) {
+async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pin) {
   const ref = tableReference(run.record.input, run.record.documentPaths)
   if (!ref)
     throw new Error('请在可写工作区引用一份完整 JSON 表格。')
@@ -87,13 +97,17 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
 }
 
 /** The formula author needs field references. A writer summarizing records needs values too. */
-export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService) {
+export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
+  entry?: { input: unknown; versions?: string[] }) {
   const { goals } = request
   if (goals.some(g => !(g.kind === 'docx' && g.use === documentMethod || g.kind === 'xlsx' && g.use === method))
     || new Set(goals.map(g => g.kind)).size !== goals.length)
     throw new Error('请为 Word 或 Excel 新建目标选择对应方法，每种最多一件。')
   const { bytes, ...source } = await readTable(run, files)
   const paired = goals.length === 2
+  const plan = tableWithPlan.safeParse(entry?.input).data?.plan
+  if (plan && !goals.some(g => g.kind === 'xlsx')) throw new Error('公式方案需要工作簿目标。')
+  if (plan && entry?.versions?.[0] !== source.version) throw new Error('未核实公式对应的原稿版本，请重新读取。')
   const definition: WorkflowDefinition = {
     name: paired ? '制表与成文' : goals[0].kind === 'docx' ? '表格成文' : '数据制表', schemaVersion: 2, nodes: [],
   }
@@ -101,6 +115,11 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     const word = goal.kind === 'docx'
     const name = goal.targetFile ?? (word ? '文稿.docx' : '数据.xlsx')
     const author = index ? secondAuthor : authorId, save = index ? secondSave : createId
+    if (plan && !word) {
+      definition.nodes.push({ id: save, kind: 'tool', label: '生成工作簿', call: { name: 'office.create',
+        input: { table: { ...source, name, kind: goal.kind }, author: { text: JSON.stringify(plan) } } } })
+      continue
+    }
     const { schema, instruction } = prepare(bytes, word, run.record.input.instruction)
     const role = paired ? word ? '只负责 Word，按原表自行核算。仅原封不动的表用 source。增列或筛选时，直接交一张含所需列的 {"type":"table","rows":[["文字"]]}。'
       : '只负责 Excel，另有节点制作 Word。' : undefined
@@ -116,9 +135,10 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
 }
 
 function tablePin(node?: WorkflowNode) {
-  if (!node || (node.id !== createId && node.id !== secondSave) || node.kind !== 'tool' || node.call.name !== 'office.create'
-    || node.needs?.length !== 1 || node.needs[0] !== (node.id === createId ? authorId : secondAuthor)) return
-  return pinSchema.safeParse((node.call.input as { table?: unknown } | null)?.table).data
+  if (!node || (node.id !== createId && node.id !== secondSave) || node.kind !== 'tool' || node.call.name !== 'office.create') return
+  const pin = pinSchema.safeParse((node.call.input as { table?: unknown } | null)?.table).data
+  if (!node.needs?.length) return pin?.kind === 'xlsx' ? pin : undefined
+  if (node.needs.length === 1 && node.needs[0] === (node.id === createId ? authorId : secondAuthor)) return pin
 }
 
 export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, run: TableRun, files?: AgentFileService) {

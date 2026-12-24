@@ -46,6 +46,13 @@ it('accepts an array without hidden field loss and leaves the old create operati
   expect(reopen(legacy.bytes)[0].autoFilter).toBeUndefined()
 })
 
+it('accepts an unambiguous column address in format and preserves literal header names', () => {
+  const t = prepareWorkflowTable('[{"项目":"灯架","单价":10,"A":0.5}]')
+  const sheet = t.create({ 数据: { format: { B: '0.00', A: '0%' } } }).sheets[0]
+  expect(sheet.regions).toMatchObject([{ range: 'B2:B2', numberFormat: '0.00' }, { range: 'C2:C2', numberFormat: '0%' }])
+  expect(() => t.create({ 数据: { format: { B: '0.00', 单价: '0%' } } })).toThrow('不同的数字格式')
+})
+
 it('diagnoses unsupported records or conflicting intent before writing the file', () => {
   expect(() => prepareWorkflowTable('[{"数组":[0]}]')).toThrow(/嵌套/)
   expect(() => prepareWorkflowTable(JSON.stringify({ ['表'.repeat(32)]: [{ a: 1 }] }))).toThrow(/工作表名/)

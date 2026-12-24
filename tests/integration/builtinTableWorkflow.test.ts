@@ -51,9 +51,11 @@ function reply(request: ModelRequest, text: string, input?: object): ModelEvent 
 }
 
 type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
+  | 'plan' | 'stale-plan' | 'pair-plan'
 
 async function run(mode: Mode) {
-  const paired = mode === 'pair' || mode === 'invalid-word'
+  const paired = mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
+  const inline = mode === 'plan' || mode === 'stale-plan'
   const instruction = paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
     : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
@@ -97,8 +99,13 @@ async function run(mode: Mode) {
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
-      if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
-        yield reply(request, '', paired ? pairRequest
+      if (inline && requests.length === 1) {
+        // The request has already been built from the original column order.
+        if (mode === 'stale-plan') await writeFile(original, replacement)
+        yield reply(request, '', { method: 'builtin.table@1', targetFile: output, plan: { 清单: { add: { 合计: '=A2*B2' } } } })
+      } else if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
+        yield reply(request, '', mode === 'pair-plan' ? { ...pairRequest, plan: { 清单: { add: { 合计: '=B2*12' } } } }
+          : paired ? pairRequest
           : mode === 'document' ? { method: 'builtin.document@1', targetFile: documentFile }
           : library.length ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
           : { method: 'builtin.table@1', targetFile: output })
@@ -109,7 +116,7 @@ async function run(mode: Mode) {
           ? { blocks: [{ source: '不存在的表' }] } : documentPlan))
         else if (task.includes('只负责 Excel')) yield reply(request, JSON.stringify({ 清单: { add: { 合计: '=B2*12' } } }))
         else yield reply(request, '未指定分工。')
-      } else if (requests.length === 2 && !request.tools?.length) {
+      } else if (!inline && requests.length === 2 && !request.tools?.length) {
         if (mode === 'replace') await writeFile(original, replacement)
         yield reply(request, JSON.stringify(mode === 'document' ? documentPlan
           : { 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
@@ -199,6 +206,19 @@ async function checkWordFile(workspaceRoot: string) {
   expect(doc.paragraphs[0]).toMatchObject({ text: '交接', editable: true, style: { heading: 'Title' } })
   expect(doc.tables).toEqual([[['编号', '数量', '备注'], ['0007', '3', 'A&B <西仓> “暂存”'], ['0008', '0', '=B2 & "$1" 📦']]])
 }
+
+it('retains the companion file when the first call already contains the Excel plan', async () => {
+  const { ended, requests, reports, workspaceRoot } = await run('pair-plan')
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(ended.status).toBe('completed')
+  expect(reports).toHaveLength(1)
+  for (const file of [output, documentFile]) expect(reports[0]).toContain(file)
+  await checkWordFile(workspaceRoot)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  expect(book.getWorksheet('清单')!.getCell('D3').formula).toBe('B3*12')
+}, 25_000)
 
 it('uses separate Excel and Word authors for the same records and reports both saved files once', async () => {
   const { ended, requests, runs, reports, original, workspaceRoot } = await run('pair')
@@ -307,3 +327,40 @@ it.each(['read-only', 'unbound', 'selection'] as const)('offers no extra preset 
   expect(requests[0].tools?.some(tool => tool.name === 'workflow')).toBe(false)
   expect(JSON.stringify(requests[0])).not.toContain('builtin.table@1')
 })
+
+it('saves formulas from the first workflow call with column context and no worker', async () => {
+  const { ended, requests, reports, original, workspaceRoot } = await run('plan')
+  const first = requests[0]
+  expect(first.tools?.map(t => t.name).sort()).toEqual(['file.read', 'tools.load', 'workflow'])
+  const schema = first.tools?.find(t => t.name === 'workflow')?.inputSchema
+  expect(schema?.properties).toHaveProperty('plan')
+  expect(schema?.required ?? []).not.toContain('plan')
+  const context = JSON.stringify(first)
+  for (const field of ['清单', '数量', '单价', '备注']) expect(context).toContain(field)
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(requests).toHaveLength(1)
+  expect(ended.workflow?.definition.nodes.filter(n => n.kind === 'worker') ?? []).toHaveLength(0)
+  expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['workflow'])
+  const saves = ended.tools.filter(t => t.origin === 'host' && t.call.name === 'office.create')
+  expect(saves).toHaveLength(1)
+  expect(saves[0].result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
+  expect(reports).toEqual(['已保存 ' + output])
+  expect(await readFile(original, 'utf8')).toBe(source)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('清单')!
+  expect(sheet.autoFilter).toBe('A1:D3')
+  expect(sheet.getCell('C2').value).toBe('SAMPLE_VISIBLE_ONLY_IN_WORKBOOK')
+  expect(sheet.getCell('D1').value).toBe('合计')
+  expect(sheet.getCell('D2').formula).toBe('A2*B2')
+  expect(sheet.getCell('D3').formula).toBe('A3*B3')
+}, 25_000)
+
+it('rejects a first-call formula plan if the referenced JSON changed after dispatch', async () => {
+  const { ended, requests, reports, original, workspaceRoot } = await run('stale-plan')
+  expect(JSON.stringify(requests[0])).toContain('备注')
+  expect(await readFile(original, 'utf8')).toBe(replacement)
+  expect(ended.tools.some(t => t.call.name === 'office.create' && t.result?.kind === 'read')).toBe(false)
+  expect(reports.join('\n')).not.toContain('已保存 ' + output)
+  expect(await readdir(workspaceRoot)).not.toContain(output)
+}, 25_000)

@@ -2121,8 +2121,9 @@ export class DocumentToolGateway implements ToolGateway {
   /** The engine preflights and approves this same file.save. The assembler is never model input. */
   executeWorkflowAssemblySave(runId: string, callId: string, input: ModelToolCall,
     assemble: WorkflowArtifactAssembler): Promise<ToolResult> {
-    if (ordinaryToolEffect(input.name, input.input) !== 'artifact-save' || typeof assemble !== 'function')
-      throw new ToolError('invalid-operation', '委派装配只能用于成果保存')
+    if (ordinaryToolEffect(input.name, input.input) !== 'artifact-save'
+      || (typeof assemble !== 'function' && typeof assemble?.create !== 'function'))
+      throw new ToolError('invalid-operation', '工作流装配只能用于成果保存')
     return this.executeCall(runId, callId, input, async (operationId, requestDigest, call) => {
       if (this.run(runId).grant.frozenReview) throw new ToolError('not-authorized', '此任务只可观察冻结候选')
       return this.hostTools.saveArtifact(runId, operationId, requestDigest, hostArtifactSaveSchema.parse(call.input), undefined, assemble)

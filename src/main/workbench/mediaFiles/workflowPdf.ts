@@ -93,13 +93,15 @@ function reorder(doc: PDFDocument, pages: Plan['append']) {
 
 /** The host owns source authorization and delivery. No paths or executable edits come from the model. */
 export async function prepareWorkflowPdf(inputs: readonly { name: string; bytes: Uint8Array }[],
-  { indexPages = true }: { indexPages?: boolean } = {}) {
+  { indexPages = true, maxIndexPages = Infinity }: { indexPages?: boolean; maxIndexPages?: number } = {}) {
   if (!inputs.length) throw new Error('请提供 PDF 原稿。')
   const sources = new Map<string, Source>()
   const snapshots = inputs.map(({ name, bytes }) => ({ name, bytes: Uint8Array.from(bytes) }))
   for (const { name, bytes } of snapshots) {
     if (!name.trim() || sources.has(name)) throw new Error('PDF 原稿缺少名称或名称重复。')
-    sources.set(name, { bytes, ...await inspectWorkflowPdf(name, bytes, indexPages) })
+    const source = await inspectWorkflowPdf(name, bytes, indexPages, maxIndexPages)
+    sources.set(name, { bytes, ...source })
+    maxIndexPages -= source.count
   }
   const schema = [...sources.values()].map(source => source.schema).join('\n\n')
   async function create(text: string, onComposition?: (result: { used: string[]; pages: number }) => void): Promise<Uint8Array> {

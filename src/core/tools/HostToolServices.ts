@@ -21,7 +21,7 @@ import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObser
 import type { DocumentDeliveryServicePort, ObservationResult, ObservationServicePort } from '../../shared/workbench/toolPorts'
 import { type ToolSupportContext } from './ToolRegistration'
 import { officeContentSchemas, type OfficeContentToolName } from './OfficeContentTools'
-import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
+import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, workflowArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
 import { artifactGroupInput, type ArtifactGroupInput } from './artifactGroup'
 import type { MaterialToolName } from './MaterialTools'
 import type { HtmlActionToolName } from './HtmlActionTools'
@@ -39,7 +39,8 @@ import type { WorkflowProductContract } from '../../shared/workbench/workflow'
 import { validateWorkflowProduct, workflowProductFormat } from './WorkflowIntent'
 
 /** Trusted code only. Neither the sealed text nor the assembled bytes enter a tool call. */
-export type WorkflowArtifactAssembler = (text: string) => Promise<Uint8Array>
+export type WorkflowArtifactAssembler = ((text: string) => Promise<Uint8Array>)
+  | { callId: string; create(): Promise<Uint8Array> }
 
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
 export interface HostToolServices {
@@ -396,6 +397,21 @@ export class HostToolCoordinator {
     if (previous) return { kind: 'read', data: previous }
     if (assemble && (product || !input.destination))
       throw new ToolError('workflow-product-contract', '装配需要明确的交付路径')
+    const publish = async (source: HostArtifactResolvedSource, bytes: Uint8Array): Promise<ToolResult> => {
+      if (assemble) {
+        this.writableRun(runId)
+        if (!(bytes instanceof Uint8Array) || !bytes.byteLength)
+          throw new ToolError('workflow-product-contract', '装配未生成可交付的文件')
+      }
+      return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source, bytes, prepareParent: true,
+        approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.writableRun(runId) } }) }
+    }
+    if (assemble && typeof assemble !== 'function') {
+      if (!assemble.callId || input.source !== workflowArtifactSource(assemble.callId))
+        throw new ToolError('workflow-product-contract', '装配来源与工作流调用不一致')
+      this.writableRun(runId)
+      return publish({ kind: 'workflow', sourceId: input.source, destination: input.destination! }, await assemble.create())
+    }
     const resolved = resolveArtifactSource(await this.artifactSaveInput(runId, input, Boolean(product)))
     if (assemble && resolved.kind !== 'delegation')
       throw new ToolError('workflow-product-contract', '装配仅接受已封存的委派正文')
@@ -425,13 +441,9 @@ export class HostToolCoordinator {
       if (assemble) {
         this.writableRun(runId)
         bytes = await assemble(text)
-        this.writableRun(runId)
-        if (!(bytes instanceof Uint8Array) || !bytes.byteLength)
-          throw new ToolError('workflow-product-contract', '装配未生成可交付的文件')
       }
     }
-    return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes, prepareParent: true,
-      approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.writableRun(runId) } }) }
+    return publish(resolved, bytes)
   }
   async preflightArtifactSave(runId: string, input: HostArtifactSaveInput, normalizeRelative = false) {
     const run = this.writableRun(runId)
