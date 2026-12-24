@@ -385,8 +385,13 @@ export class NativeTaskRunner {
     const accepted = request.requirements && nativeTaskRequirementsContext(request.requirements, request.documentGrant?.documentId)
     const isolated = accepted?.mode === 'isolated' ? accepted : undefined
     if (request.materialAuthor && !isolated) throw new Error('材料任务缺少隔离需求，不能使用原始委派目标')
+    const products = request.intent.outputs
+    const workflowHtml = isolated?.capabilityProfile === 'general' && !isolated.singlePass && !request.materialAuthor?.instruction
+      && !previous && !request.documentGrant && !request.frozenReview && request.intent.delivery !== 'text'
+      && !!products?.length && products.every(output => /\.html?$/i.test(output))
     const capabilities = request.frozenReview ? { capabilityProfile: 'general' as const, skills: [] }
-      : isolated ? { capabilityProfile: isolated.capabilityProfile!, skills: isolated.skills! }
+      : isolated ? { capabilityProfile: isolated.capabilityProfile!, skills: isolated.skills!,
+        ...(workflowHtml && { initialToolProfile: 'workflow-html' as const }) }
       : { ...(request.intent.capabilityProfile === undefined ? {} : { capabilityProfile: request.intent.capabilityProfile }),
         ...(request.intent.skills === undefined ? {} : { skills: structuredClone(request.intent.skills) }) }
     // Formal page jobs also own their complete target manifests. A direct
@@ -416,7 +421,7 @@ export class NativeTaskRunner {
       sharedBrief: isolated ? isolated.sharedBrief : request.intent.sharedBrief,
       requirements: isolated ? [isolatedRequirementsBrief(isolated)] : request.sources.filter(source => source.source.startsWith('task-requirements:'))
         .map(source => nativeTaskRequirementsContext(source, request.documentGrant?.documentId)),
-      ...capabilities,
+      capabilityProfile: capabilities.capabilityProfile, skills: capabilities.skills,
       rolePreference: request.intent.role, replyToParentJob: request.jobId, sources, outputs: request.intent.outputs,
       ...(request.intent.delivery ? { delivery: request.intent.delivery } : {}),
       ...(request.documentGrant ? { formalPage: { documentId: request.documentGrant.documentId,

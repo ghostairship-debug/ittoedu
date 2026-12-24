@@ -120,7 +120,8 @@ export function describeToolFamily(family: ToolFamily, allowedNames: readonly st
   return `${toolFamilyDescriptions[family]}。可用工具：${names.join('、')}。具体参数见已加载的工具定义，正文与原件按授权路径读取。`
 }
 export function familyOfTool(name: string): ToolFamily | null { return toolRegistration(name)?.family ?? null }
-export type InitialToolProfile = TaskCapabilityProfile | 'text' | 'content-edit' | 'glx-page'
+export type InitialToolProfile = TaskCapabilityProfile | 'text' | 'content-edit' | 'glx-page' | 'workflow-html'
+const workflowHtmlTools = new Set(['file.read', 'file.write', 'file.patch', 'view.observe', 'view.check', 'file.list', 'tools.load'])
 /** Classification of registered capabilities, never of a user's words or of permission. */
 export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
   const registration = toolRegistration(name)
@@ -134,6 +135,7 @@ export function isFocusedToolProfile(profile: InitialToolProfile): boolean {
 }
 /** Engine and MCP supply their own connected host tools, outside the document catalog. */
 export function initialHostToolVisible(name: string, profile: InitialToolProfile): boolean {
+  if (profile === 'workflow-html') return workflowHtmlTools.has(name)
   if (name === 'file.versions' || name === 'file.archive') return false
   if (isFocusedToolProfile(profile) && (name === 'workflow' || isAgentFileTool(name))) return name === 'file.read'
   const capability = toolCapabilityProfile(name)
@@ -146,6 +148,7 @@ export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: 
     const exposure = registration && 'exposure' in registration ? registration.exposure : undefined
     if (!registration) return false
     if (loadedNames.has(name) || registration.family && loadedFamilies.has(registration.family)) return true
+    if (profile === 'workflow-html') return workflowHtmlTools.has(name)
     const capabilityProfile = toolCapabilityProfile(name)
     if (capabilityProfile === 'office') return profile === 'office'
     if (capabilityProfile === 'glx') return profile === 'glx' && exposure === 'direct'

@@ -37,6 +37,8 @@ export interface ExecutionContentOutput {
 
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart extends TaskCapabilitySelection {
+  /** Initial disclosure chosen by the native worker host, independent of grants. */
+  initialToolProfile?: 'workflow-html'
   directOutput?: ExecutionDirectOutput
   /** Local Studio drafts accept a proposal through the owning editor, without tools. */
   studioProposal?: true
