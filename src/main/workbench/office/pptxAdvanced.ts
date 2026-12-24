@@ -1,7 +1,8 @@
 import { UserFacingError } from '../../../shared/errors'
+import { columnName } from '../../../shared/workbench/xlsxCoordinates'
 import { children, descendants, NS, OfficePackage } from './officePackage'
 import { address, editXlsx, inspectXlsx, recalculateXlsx, sheets } from './xlsxContent'
-import type { PptxAdvancedEdit, PptxAnimationInspection, PptxChartInspection, PptxObjectEdit } from '../../../shared/workbench/officeFiles'
+import type { OfficeRequest, PptxAdvancedEdit, PptxAnimationInspection, PptxChartInspection, PptxObjectEdit } from '../../../shared/workbench/officeFiles'
 
 const CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
 const behaviorKinds = new Set(['anim', 'animClr', 'animEffect', 'animMotion', 'animRot', 'animScale', 'set'])
@@ -143,18 +144,38 @@ function rangeCell(formula: string, index: number): { sheet: string; cell: strin
   for (; column > 0; column = Math.floor((column - 1) / 26)) name = String.fromCharCode(65 + (column - 1) % 26) + name
   return { sheet: (match[1] ?? match[2]).replace(/''/g, "'"), cell: name + (firstRow + (firstRow === lastRow ? 0 : index)) }
 }
-// PptxGenJS emits empty numeric cells for zero in some chart workbooks.
-// Only run on newly generated charts, whose series are dense arrays of finite numbers.
-export function restoreGeneratedChartZeros(pkg: OfficePackage) {
-  for (const path of Object.keys(pkg.parts).filter(name => /^ppt\/embeddings\/.*\.xlsx$/i.test(name))) {
-    const book = new OfficePackage(pkg.parts[path])
-    for (const sheet of sheets(book)) for (const cell of descendants(sheet.xml, NS.sheet, 'c')) {
-      if (cell.getAttribute('t') && cell.getAttribute('t') !== 'n') continue
-      const value = children(cell, NS.sheet, 'v')[0]
-      if (value?.textContent === '') { value.textContent = '0'; book.write(sheet.part) }
+// One chart per generated slide. Resolve its own workbook, independent of ZIP order.
+export function finishGeneratedChartWorkbook(pkg: OfficePackage, slidePart: string,
+  source: NonNullable<OfficeRequest<'pptx', 'create'>['slides'][number]['chart']>) {
+  const chart = chartPart(pkg, slidePart, pkg.xml(slidePart).documentElement)
+  const path = chart && workbookPart(pkg, chart)
+  if (!path) throw new Error('生成的图表缺少内嵌工作簿。')
+  const book = new OfficePackage(pkg.parts[path])
+  const [sheet] = sheets(book)
+  // PptxGenJS leaves A1 blank and can rename series such as X-Axis in the sheet.
+  const headers = source.categoryHeader === undefined ? [] : [source.categoryHeader, ...source.series.map(s => s.name)]
+  const edits = headers.map((value, i) => ({ sheet: sheet.name, cell: columnName(i + 1) + '1', value }))
+  // Empty labels are skipped by the shared string table but still counted in
+  // worksheet indices. Restore the whole category column at its original rows.
+  if (source.categories.includes('')) source.categories.forEach((value, i) =>
+    edits.push({ sheet: sheet.name, cell: 'A' + (i + 2), value }))
+  if (edits.length) editXlsx(book, { format: 'xlsx', operation: 'edit', edits })
+  if (headers.length) {
+    const table = [...book.relationships(sheet.part).values()].find(name => name.startsWith('xl/tables/'))
+    if (table) {
+      const xml = book.xml(table)
+      descendants(xml, NS.sheet, 'tableColumn')[0].setAttribute('name', headers[0])
+      xml.documentElement.setAttribute('ref', descendants(sheet.xml, NS.sheet, 'dimension')[0].getAttribute('ref')!)
+      book.write(table)
     }
-    if (book.changed.size) pkg.setBinary(path, book.save())
   }
+  // PptxGenJS emits empty numeric cells for zero. Generated series are dense.
+  for (const cell of descendants(sheet.xml, NS.sheet, 'c')) {
+    if (cell.getAttribute('t') && cell.getAttribute('t') !== 'n') continue
+    const value = children(cell, NS.sheet, 'v')[0]
+    if (value?.textContent === '') { value.textContent = '0'; book.write(sheet.part) }
+  }
+  if (book.changed.size) pkg.setBinary(path, book.save())
 }
 
 // A different legend alone can be an author's own label. A permutation of

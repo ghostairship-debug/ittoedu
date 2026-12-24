@@ -2,9 +2,54 @@ import { expect, it } from 'vitest'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { inspectPptx } from '../../src/main/workbench/office/pptxContent'
+import { inspectXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { officeCreateContentSchema } from '../../src/shared/workbench/officeFiles'
 
 const chartNs = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
+
+it.each(['月', undefined])('keeps blank chart categories aligned with the original rows with categoryHeader=%s', async categoryHeader => {
+  const categories = ['', '二月']
+  const { bytes } = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides: [
+    { title: '报名', chart: { type: 'line', categoryHeader, categories, series: [{ name: '人数', values: [5, 7] }] } },
+  ] })
+  const file = new OfficePackage(bytes)
+  const chart = inspectPptx(file).slides[0].shapes.find(shape => shape.chart)!.chart!
+  expect(chart.series[0].categories).toEqual(categories)
+  const book = new OfficePackage(file.parts[chart.embeddedWorkbook!])
+  const cells = inspectXlsx(book).sheets[0].cells
+  expect(Object.fromEntries(cells.map(c => [c.cell, c.value]))).toEqual({
+    A1: categoryHeader ?? '', B1: '人数', A2: '', B2: 5, A3: '二月', B3: 7,
+  })
+})
+
+it('preserves original category and series headers in each embedded chart workbook without adding a category', async () => {
+  const categoryHeader = '站点 <名称> & "编号" 🌿'
+  const categories = ['桥西 & 东', '北苑 <南>']
+  const series = [{ name: 'X-Axis <接单>', values: [2, 3] }, { name: '到场 & 完成', values: [4, 7] }]
+  const content = officeCreateContentSchema.parse({ format: 'pptx', slides: [
+    { title: '沿用空表头', chart: { type: 'column', categories, series: [{ name: '人数', values: [0, 4] }] } },
+    { title: '对照' },
+    { title: '站点统计', chart: { type: 'line', categoryHeader, categories, series } },
+    { title: '另一张表', chart: { type: 'bar', categoryHeader: '分区', categories, series: [{ name: '回访', values: [0, 3] }] } },
+  ] })
+  const { bytes } = await applyOfficeContent(undefined, { ...content, operation: 'create' })
+  const file = new OfficePackage(bytes)
+  const pages = inspectPptx(file).slides
+  function reopen(page: number) {
+    const chart = pages[page].shapes.find(s => s.chart)!.chart!
+    const book = new OfficePackage(file.parts[chart.embeddedWorkbook!])
+    const cells = inspectXlsx(book).sheets[0].cells
+    return { chart, book, values: Object.fromEntries(cells.map(c => [c.cell, c.value])) }
+  }
+  expect(reopen(0).values).toMatchObject({ A1: '', B1: '人数', B2: 0 })
+  const { chart, book, values } = reopen(2)
+  expect(values).toMatchObject({ A1: categoryHeader, B1: series[0].name, C1: series[1].name, A2: categories[0], A3: categories[1] })
+  expect(descendants(book.xml('xl/tables/table1.xml'), NS.sheet, 'tableColumn').map(c => c.getAttribute('name')))
+    .toEqual([categoryHeader, ...series.map(s => s.name)])
+  expect(chart.series.map(s => ({ name: s.name, categories: s.categories, values: s.values.map(p => p.value) })))
+    .toEqual(series.map(s => ({ ...s, categories })))
+  expect(reopen(3).values).toMatchObject({ A1: '分区', B1: '回访', B2: 0 })
+})
 
 it('keeps a native full-bleed illustration visible and protects fixed text only where lines cross', async () => {
   const labels = [

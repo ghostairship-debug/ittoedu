@@ -7,10 +7,12 @@ import { compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEnt
 import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
 import { prepareTableEntry } from './tableWorkflow'
 import { generalEntry } from './htmlCreation'
+import { briefTool } from '../office/workflowBrief'
 
 // Questions about individual records should not pay for loading every editing tool.
 export function presetMenu(tool: ModelToolDefinition, read?: ModelToolDefinition) {
-  if (!read) return [tool, generalEntry]
+  // Brief input already includes every row and note, including unsaved changes.
+  if (!read || tool === briefTool) return [tool, generalEntry]
   const props = read.inputSchema.properties as ModelToolDefinition['inputSchema']
   const fields = ['path', 'target', 'view', 'limit', 'offset', 'cursor']
   return [tool, { ...read, description: '用于在聊天里查答原始数据。制作文件时 workflow 会自行读取。读打开文档传 target，其他传 path。续读传 cursor。',

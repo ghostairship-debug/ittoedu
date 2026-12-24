@@ -45,6 +45,7 @@ export const pptxCreate = z.object({
       type: z.enum(['column', 'bar', 'line']),
       box: box.optional().describe('仅在自由构图时指定图表外框，960×540 磅。给出后由作者留出该区，其余内容自动排版时不避让。'),
       dataLabels: z.boolean().optional().describe('在数据点旁显示数值。少量柱形或条形默认标数。'),
+      categoryHeader: z.string().optional().describe('内嵌工作簿首列的原始表头。'),
       categories: z.array(z.string()).min(1),
       series: z.array(z.object({ name: z.string(), values: z.array(z.number().finite()).min(1) })).min(1),
     }).refine(chart => chart.series.every(series => series.values.length === chart.categories.length),

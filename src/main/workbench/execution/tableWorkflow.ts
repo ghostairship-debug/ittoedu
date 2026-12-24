@@ -13,9 +13,11 @@ import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '..
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import { prepareWorkflowTable, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
+import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
+const briefMethod = 'builtin.brief@1'
 const pageMethod = 'builtin.data-page@1'
 const svgMethod = 'builtin.data-svg@1'
 const pageId = 'table:page'
@@ -48,7 +50,16 @@ function pageRows(bytes: Uint8Array, instruction?: string) {
 
 export async function prepareTableEntry(run: PresetRead, files?: AgentFileService) {
   const { version, bytes } = await readTable(run, files)
-  const { summary, rows } = pageRows(bytes, run.record.input.instruction)
+  let input: ReturnType<typeof pageRows>
+  try {
+    input = pageRows(bytes, run.record.input.instruction)
+  } catch {
+    // Mixed notes and matrix data do not fit the record-oriented spreadsheet
+    // entry. Keep that existing menu and its small schema unchanged for records.
+    const brief = prepareWorkflowBrief(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    return { tool: briefTool, summary: '完整资料（每张表首行为表头）\n' + brief.schema, versions: [version] }
+  }
+  const { summary, rows } = input
   const pageHint = rows ? '按 JSON 原顺序、同一版式逐条排成一张可编辑 SVG，用 builtin.data-svg@1，自动设计并填表。每项需单独绘图请用通用工具。用整份 JSON 新建单个离线网页、交互小工具或应用，选 builtin.data-page@1，自动编写交互并内嵌全部原始字段。两者按用户原话制作，只需方法和文件名，不需代码或 plan。若要先筛选、脱敏或另有交付，改用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
     description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
@@ -58,6 +69,8 @@ export async function prepareTableEntry(run: PresetRead, files?: AgentFileServic
   return { tool, summary: '当前完整表结构，原始行由宿主直接导入。\n' + summary, versions: [version] }
 }
 export function expandTableRequest(input: unknown, instruction: string) {
+  const brief = briefRequest.safeParse(input)
+  if (brief.success) return { goals: [{ goal: instruction, kind: 'pptx', use: briefMethod, targetFile: brief.data.targetFile }] }
   // The studio canvas has no SVG node. Keep its file name on the preset request.
   if (svgRequest.safeParse(input).success) return { goals: [{ goal: instruction, use: svgMethod }] }
   const page = pageRequest.safeParse(input)
@@ -96,10 +109,10 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
 }
 
 export function requestsTable(input: WorkflowComposition) {
-  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod || goal.use === svgMethod)
+  return input.goals.some(goal => goal.use === method || goal.use === documentMethod || goal.use === pageMethod || goal.use === svgMethod || goal.use === briefMethod)
 }
 const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1), name: z.string(),
-  documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx']).optional() })
+  documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx', 'pptx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
 async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>) {
@@ -122,6 +135,18 @@ function prepare(bytes: Uint8Array, word: boolean, instruction?: string) {
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
   entry?: { input: unknown; versions?: string[] }) {
   const { goals } = request
+  if (goals.length === 1 && goals[0].use === briefMethod && goals[0].kind === 'pptx') {
+    const { version, source, documentId } = await readTable(run, files)
+    if (version !== entry?.versions?.[0]) throw new Error('演示稿引用的资料已变更，请重新读取。')
+    const brief = briefRequest.parse(entry.input)
+    const name = brief.targetFile ?? '简报.pptx'
+    const definition: WorkflowDefinition = { name: '资料简报', schemaVersion: 2, nodes: [
+      { id: createId, kind: 'tool', label: '排版并保存演示文稿', call: { name: 'office.create',
+        input: { table: { source, version, name, kind: 'pptx', ...(documentId && { documentId }) },
+          author: { text: JSON.stringify(brief.slides) } } } },
+    ] }
+    return { status: 'ready' as const, definition, bindings: undefined }
+  }
   const svg = goals[0].use === svgMethod
   if (goals.length === 1 && (svg || goals[0].kind === 'html' && goals[0].use === pageMethod)) {
     const { bytes, version, source } = await readTable(run, files)
@@ -181,7 +206,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
 function tablePin(node?: WorkflowNode) {
   if (!node || (node.id !== createId && node.id !== secondSave) || node.kind !== 'tool' || node.call.name !== 'office.create') return
   const pin = pinSchema.safeParse((node.call.input as { table?: unknown } | null)?.table).data
-  if (!node.needs?.length) return pin?.kind === 'xlsx' ? pin : undefined
+  if (!node.needs?.length) return pin?.kind === 'xlsx' || pin?.kind === 'pptx' ? pin : undefined
   if (node.needs.length === 1 && node.needs[0] === (node.id === createId ? authorId : secondAuthor)) return pin
 }
 
@@ -192,7 +217,9 @@ export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, 
   if (!author?.text || author.nextOffset !== undefined || author.truncated || author.candidateComplete === false)
     throw new Error('未收到完整方案，未写入文件。')
   const { bytes } = await readTable(run, files, pin)
-  const { operation: _operation, ...content } = prepare(bytes, pin.kind === 'docx').create(author.text)
+  const material = pin.kind === 'pptx' ? prepareWorkflowBrief(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    : prepare(bytes, pin.kind === 'docx')
+  const { operation: _operation, ...content } = material.create(author.text)
   return { name: 'office.create', input: { name: pin.name, content } }
 }
 

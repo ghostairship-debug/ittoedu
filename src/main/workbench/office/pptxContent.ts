@@ -11,7 +11,7 @@ import { inspectChartLinks, syncChartLinks } from './pptxChartLinks'
 import { addPptxTable } from './pptxTable'
 import { paragraphText, replaceParagraphs, replacePptxPhrase } from './pptxParagraphs'
 import { editSpeakerNotes, inspectSpeakerNotes } from './pptxSpeakerNotes'
-import { editAnimationTiming, editChartValue, inspectAnimations, inspectChart, restoreGeneratedChartZeros, setGeneratedBarBaselines } from './pptxAdvanced'
+import { editAnimationTiming, editChartValue, finishGeneratedChartWorkbook, inspectAnimations, inspectChart, setGeneratedBarBaselines } from './pptxAdvanced'
 import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import type { OfficeContentInspection, OfficeDiagnostic, OfficeRequest, PptxObjectEdit, PptxObjectFrame, PptxObjectInspection, PptxTextStyle } from '../../../shared/workbench/officeFiles'
 
@@ -44,9 +44,13 @@ export async function createPptx(request: OfficeRequest<'pptx', 'create'>, diagn
   if (!isPptxConstructor(constructor)) throw new TypeError('PowerPoint 生成库未提供可构造入口')
   const pptx = new constructor()
   const vectorLines = new Map<number, (VectorLine | undefined)[]>()
+  const chartWorkbooks = new Map<number, NonNullable<typeof request.slides[number]['chart']>>()
   pptx.layout = 'LAYOUT_WIDE'; pptx.author = '果铃'; pptx.subject = request.title ?? ''; pptx.title = request.title ?? ''
   pptx.theme = { headFontFace: 'Microsoft YaHei', bodyFontFace: 'Microsoft YaHei' }
   for (const [index, page] of composeChartText(request, diagnostics).entries()) {
+    const { chart } = page
+    if (chart && (chart.categoryHeader !== undefined || chart.categories.includes('') || chart.series.some(s => s.values.includes(0))))
+      chartWorkbooks.set(index, chart)
     const design = { ...request.design, ...page.design }
     const palette = colors(design)
     const paint = (color?: string) => color === 'ink' || color === 'background' || color === 'accent'
@@ -79,15 +83,15 @@ export async function createPptx(request: OfficeRequest<'pptx', 'create'>, diagn
   }
   const result = await pptx.write({ outputType: 'uint8array' })
   if (!(result instanceof Uint8Array)) throw new Error('PPTX 生成器未返回字节')
-  const hasZeros = request.slides.some(slide => slide.chart?.series.some(series => series.values.includes(0)))
   const hasBars = request.slides.some(slide => slide.chart && slide.chart.type !== 'line')
   const hasTables = request.slides.some(slide => slide.table)
-  if (hasZeros || hasBars || hasTables || vectorLines.size || request.chartText === 'linked') {
+  if (chartWorkbooks.size || hasBars || hasTables || vectorLines.size || request.chartText === 'linked') {
     const pkg = new OfficePackage(result)
-    if (hasZeros) restoreGeneratedChartZeros(pkg)
     if (hasBars) setGeneratedBarBaselines(pkg)
-    if (vectorLines.size || hasTables) {
+    if (chartWorkbooks.size || vectorLines.size || hasTables) {
       for (const [index, part] of slideParts(pkg).entries()) {
+        const chart = chartWorkbooks.get(index)
+        if (chart) finishGeneratedChartWorkbook(pkg, part, chart)
         const lines = vectorLines.get(index)
         if (!lines && !request.slides[index].table) continue
         const doc = pkg.xml(part)
