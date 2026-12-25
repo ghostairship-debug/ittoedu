@@ -6,6 +6,7 @@ import type { ModelToolDefinition } from '../../../shared/workbench/modelProvide
 import { compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEntry } from './pdfWorkflow'
 import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
 import { prepareTableEntry, readSiteTable } from './tableWorkflow'
+import { prepareWorkbookEntry } from './workbookBrief'
 import { siteAssembly, siteSaveCall } from './dataSiteWorkflow'
 import { generalEntry } from './htmlCreation'
 import { briefTool } from '../office/workflowBrief'
@@ -22,13 +23,13 @@ export function presetMenu(tool: ModelToolDefinition, read?: ModelToolDefinition
 
 /** Only the material that fits in the first request is offered for direct composition.
  * Ineligible or unreadable material must not block a question or an ordinary edit. */
-export async function presetEntry(kind: 'table' | 'pdf' | 'image', run: PresetRead, files?: AgentFileService) {
+export async function presetEntry(kind: 'table' | 'pdf' | 'image' | 'workbook', run: PresetRead, files?: AgentFileService) {
   // Automatic focus is useful for choosing the full workflow, but it does
   // not request that the current contents be sent before the user asks.
   const { documents, fileContext } = run.record.input
-  if (documents.some(d => !d.pinned) || fileContext?.references.some(ref => !ref.pinned)) return
+  if (documents.some(d => !d.pinned) || kind !== 'workbook' && fileContext?.references.some(ref => !ref.pinned)) return
   try {
-    const entry = await ({ table: prepareTableEntry, pdf: preparePdfEntry, image: prepareImageEntry })[kind](run, files)
+    const entry = await ({ table: prepareTableEntry, pdf: preparePdfEntry, image: prepareImageEntry, workbook: prepareWorkbookEntry })[kind](run, files)
     if (entry.summary.length <= 2400) return entry
   } catch {
     run.controller.signal.throwIfAborted()

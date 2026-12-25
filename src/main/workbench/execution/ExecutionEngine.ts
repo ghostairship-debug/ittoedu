@@ -106,6 +106,7 @@ import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTabl
 import { pdfReferences, pdfTool } from './pdfWorkflow'
 import { imageReference } from './imageExportWorkflow'
 import { mediaPreset, presetAssembly, presetEntry, presetMenu, presetSaveCall } from './presetEntry'
+import { workbookReference } from './workbookBrief'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
@@ -293,7 +294,7 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
-  presetVersions?: string[]
+  preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
   pageWindow?: PageReviewWindow
@@ -1614,7 +1615,7 @@ export class ExecutionEngine {
         permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
         assertActive: () => signal.throwIfAborted(),
       }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
-      const versions = active.presetVersions
+      const versions = active.preset?.versions
       const match = media ? await media(active, this.options.files, { callId: tool.callId, versions })
         : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, callId: tool.callId, versions })
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
@@ -3366,14 +3367,17 @@ export class ExecutionEngine {
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (methodTool) pageMenu?.push(methodTool)
-      const entry = (table || pdf || image) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
-        ? await presetEntry(table ? 'table' : pdf ? 'pdf' : 'image', { record: { runId, input: frozen, documentPaths },
+      const workbook = canCompose && this.options.files?.readCurrentMaterial && workbookReference(frozen)
+      const entry = (table || pdf || image || workbook) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
+        ? await presetEntry(table ? 'table' : pdf ? 'pdf' : image ? 'image' : 'workbook', { record: { runId, input: frozen, documentPaths },
           controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
       if (entry && !methodTool) tools = [...tools, entry.tool]
-      // One fixed image needs a name, not the host's version tokens. Keep
-      // discovery details for other open files and explicit selections.
-      if (entry && image && fileMessage && frozen.fileContext?.openFiles.every(f => f.path === image.path && !f.focus && !f.documentId))
-        fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(image.path)
+      // A fixed file without a selection needs just its name. Keep discovery
+      // details for other open files and active selections.
+      const fixed = image || workbook
+      if (entry && fixed && fileMessage && frozen.fileContext?.references.length === 1
+        && frozen.fileContext.openFiles.every(f => f.path === fixed.path && !f.focus && !f.documentId))
+        fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(fixed.path)
       if (entry) automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + entry.summary })
       if (board) {
         const guide = { role: 'system' as const, content: storyboardGuide(textOnly) }
@@ -3479,7 +3483,7 @@ export class ExecutionEngine {
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
-        entryMenu, presetVersions: entry?.versions, pageAssetReceipts,
+        entryMenu, preset: entry, pageAssetReceipts,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -6713,7 +6717,7 @@ export class ExecutionEngine {
     }) : undefined
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    const stale = tableSourceChanged(record, id => this.options.registry.get(id).read())
+    const stale = await tableSourceChanged(active, id => this.options.registry.get(id).read(), this.options.files)
       ? ['已按制作时的原稿保存，当前稿已变化或关闭，未确认最新内容。'] : []
     const remaining = [...checks?.remaining ?? [], ...stale]
     record.status = remaining.length ? 'partial' : 'completed'

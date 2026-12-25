@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { pageTableSource, savedTable } from './tableWorkflow'
+import { workbookReference } from './workbookBrief'
 import { savedPdf } from './pdfWorkflow'
 import { imageReference, savedImageExport } from './imageExportWorkflow'
 import { siteSave } from './dataSiteWorkflow'
@@ -494,8 +495,14 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
   // working fileVersion identifies the read, including an unsaved Office edit.
   const context = record.input.fileContext
   if (context && verified.size) {
-    const references = context.references.filter(ref => ref.scope !== 'file' || ref.focus || !verified.has(ref.path)
-      || (ref.fileVersion ? ref.fileVersion !== verified.get(ref.path) : ref.bindingVersion !== undefined))
+    // The editor can also send the active cell of the same explicitly pinned
+    // workbook. Only that automatic cursor is covered by a whole-book read.
+    const book = workbookReference(record.input)
+    const references = context.references.filter(ref => {
+      if (!ref.pinned && book && verified.has(book.path)) return false
+      return ref.scope !== 'file' || ref.focus || !verified.has(ref.path)
+        || (ref.fileVersion ? ref.fileVersion !== verified.get(ref.path) : ref.bindingVersion !== undefined)
+    })
     record = { ...record, input: { ...record.input, fileContext: { ...context, references } } }
   }
   return !outstanding(record, covered).length

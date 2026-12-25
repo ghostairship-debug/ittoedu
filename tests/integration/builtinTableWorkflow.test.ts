@@ -16,8 +16,10 @@ import { expandTableRequest } from '../../src/main/workbench/execution/tableWork
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { advanceOfficeDraft, closeOfficeDraft, openOfficeDraft } from '../../src/main/workbench/office/OfficeDrafts'
 import { descendants, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import { captureFileContext } from '../../src/renderer/workbench/composerFileReferences'
 import type { ModelEvent, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
@@ -49,6 +51,33 @@ const briefSlides = [
   { title: '列表', body: ['正文'], notes: '讲解明细', table: '月度' },
 ]
 
+const notesTable = [['口径', '说明'], ['到馆', '人次'], ['基数', '1,200'], ['增长率', '12.5%']]
+async function briefWorkbook(visits: number) {
+  const book = new ExcelJS.Workbook()
+  const monthly = book.addWorksheet('月度')
+  monthly.addRows([
+    ['月', 'SECRET_COLUMN', '人次'],
+    ['一月', 'SECRET_PHONE', visits === 5 ? 5 : { formula: 'SUM(' + visits + ',0)', result: 99999 }],
+    ['SECRET_ROW', null, 81],
+    ['二月', null, 0],
+  ])
+  monthly.getRow(3).hidden = true
+  monthly.getColumn(2).hidden = true
+  monthly.getCell('C4').value = 1200
+  monthly.getCell('C4').numFmt = '#,##0'
+  monthly.getCell('D1').value = '比例'
+  monthly.getCell('D2').value = 0.125
+  monthly.getCell('D2').numFmt = '0.0%'
+  monthly.getCell('D4').value = 0
+  monthly.getCell('D4').numFmt = '0.0%'
+  const notes = book.addWorksheet('提示')
+  notes.addRows([['口径', '说明'], ['到馆', '人次'], ['基数', 1200], ['增长率', 0.125]])
+  notes.getCell('B3').numFmt = '#,##0'
+  notes.getCell('B4').numFmt = '0.0%'
+  book.addWorksheet('SECRET_SHEET', { state: 'veryHidden' }).addRows([['内部'], ['SECRET_VALUE']])
+  return new Uint8Array(await book.xlsx.writeBuffer())
+}
+
 function reply(request: ModelRequest, text: string, input?: object): ModelEvent {
   const calls = input ? [{ id: request.requestId + '-workflow', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
   return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId,
@@ -59,13 +88,14 @@ function reply(request: ModelRequest, text: string, input?: object): ModelEvent 
 
 type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
   | 'plan' | 'stale-plan' | 'pair-plan'
-  | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid'
+  | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range'
 
 async function run(mode: Mode) {
   const paired = mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
   const inline = mode === 'plan' || mode === 'stale-plan'
   const brief = mode.startsWith('brief')
-  const ask = mode === 'brief' || mode === 'brief-stale'
+  const workbook = mode.startsWith('brief-xlsx')
+  const ask = mode === 'brief' || mode === 'brief-stale' || workbook
   const instruction = brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
     : paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
@@ -74,9 +104,11 @@ async function run(mode: Mode) {
   const root = await mkdtemp(join(tmpdir(), 'builtin-table-'))
   const workspaceRoot = join(root, 'workspace')
   await mkdir(workspaceRoot)
-  const original = join(workspaceRoot, file)
-  await writeFile(original, brief ? briefSource(5) : mode === 'document' || paired ? documentSource : source)
+  const original = join(workspaceRoot, workbook ? '到馆.xlsx' : file)
+  await writeFile(original, workbook ? await briefWorkbook(5) : brief ? briefSource(5) : mode === 'document' || paired ? documentSource : source)
   const host = new DocumentHostService(join(root, 'documents'))
+  const officeDraft = workbook ? openOfficeDraft(host.artifacts, await host.artifacts.bind(original)) : undefined
+  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17), true)
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const reports: string[] = []
@@ -110,8 +142,9 @@ async function run(mode: Mode) {
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
-      if (brief) {
-        const slides = mode === 'brief-invalid' ? [briefSlides[0], { ...briefSlides[1], table: '提示' }] : briefSlides
+      if (mode === 'brief-xlsx-range') yield reply(request, '只处理所选区域。')
+      else if (brief) {
+        const slides = workbook || mode === 'brief-invalid' ? [briefSlides[0], { ...briefSlides[1], table: '提示' }] : briefSlides
         if (requests.length === 1) yield reply(request, '', { targetFile: briefFile, slides })
         else yield reply(request, '没有其他操作。')
       } else if (inline && requests.length === 1) {
@@ -140,6 +173,7 @@ async function run(mode: Mode) {
   })
   onTestFinished(async () => {
     await engine.shutdown()
+    if (officeDraft) closeOfficeDraft(host.artifacts, original)
     await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   })
@@ -149,6 +183,7 @@ async function run(mode: Mode) {
     if (event.data.toolName === 'office.create') {
       approvals.push(event.itemId)
       if (mode === 'brief-stale') await writeFile(original, briefSource(91))
+      if (mode === 'brief-xlsx-stale' && officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(91), true)
     }
     await engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
   })
@@ -160,18 +195,23 @@ async function run(mode: Mode) {
     expect(edit.status).toBe('applied')
   }
   const current = opened && await host.internalAPI.read(opened.documentId)
+  const workbookContext = officeDraft && captureFileContext(
+    [{ ...officeDraft.binding, format: 'xlsx', active: true, focus: { sheet: '月度', range: 'A2' } }],
+    [mode === 'brief-xlsx-range'
+      ? { ...officeDraft.binding, scope: 'range', focus: { sheet: '月度', range: 'A2' }, pinned: true }
+      : { ...officeDraft.binding, scope: 'file', pinned: true }], new Set())
   const started = await engine.start({
     conversationId: 'ordinary', taskId: 'table', instruction, workspaceRoot, workspaceId: 'local',
-    boundReadPaths: current ? [original] : [],
+    boundReadPaths: current || workbookContext ? [original] : [],
     documents: current ? [{ documentId: current.documentId, epoch: current.epoch, revision: current.revision, pinned: true,
       writable: [{ kind: 'document' }], selection: mode === 'selection' ? [{ kind: 'markdown-range', from: 0, to: 4 }] : [] }] : [],
     permission: mode === 'read-only' ? 'read-only' : ask ? 'ask' : 'workspace', selection,
     selectionSource: { role: 'conversation', reason: 'fixture' },
-    fileContext: { openFiles: [], references: current || mode === 'unbound' ? [] : [{ path: file, scope: 'file', pinned: true }] },
+    fileContext: workbookContext ?? { openFiles: [], references: current || mode === 'unbound' ? [] : [{ path: file, scope: 'file', pinned: true }] },
     inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] },
   })
   const ended = await engine.wait(started.runId)
-  return { ended, workspaceRoot, original, requests, runs, reports, approvals, draft: current && await host.internalAPI.read(current.documentId) }
+  return { ended, workspaceRoot, original, requests, runs, reports, approvals, officeDraft, draft: current && await host.internalAPI.read(current.documentId) }
 }
 
 it.each(['create', 'library'] as const)('uses one tool-free author and saves a workbook via %s chat', async mode => {
@@ -390,16 +430,20 @@ it('rejects a first-call formula plan if the referenced JSON changed after dispa
   expect(await readdir(workspaceRoot)).not.toContain(output)
 }, 25_000)
 
-it.each(['brief', 'brief-dirty'] as const)('creates a native chart, editable table and speaker notes from one %s request', async mode => {
-  const { ended, requests, workspaceRoot, original, draft, reports, approvals } = await run(mode)
-  const visits = mode === 'brief-dirty' ? 17 : 5
+it.each(['brief', 'brief-dirty', 'brief-xlsx'] as const)('creates a native chart, editable table and speaker notes from one %s request', async mode => {
+  const { ended, requests, workspaceRoot, original, draft, officeDraft, reports, approvals } = await run(mode)
+  const visits = mode === 'brief' ? 5 : 17
   expect(requests).toHaveLength(1)
   const schema = requests[0].tools?.find(t => t.name === 'workflow')?.inputSchema
   expect(schema?.properties).toHaveProperty('slides')
   expect(requests[0].tools?.map(tool => tool.name)).toEqual(['workflow', 'tools.load'])
   expect(schema?.required ?? []).not.toContain('method')
   const context = requests[0].messages.map(m => m.content).join('\n')
-  expect(context).toContain(briefSource(visits))
+  if (mode === 'brief-xlsx') {
+    expect(context).toContain(JSON.stringify({ 月度: [['月', '人次', '比例'], ['一月', visits, '12.5%'], ['二月', '1,200', '0.0%']], 提示: notesTable }))
+    expect(context).not.toMatch(/SECRET_|SUM\(17,0\)|99999/)
+    expect(officeDraft?.dirty).toBe(true)
+  } else expect(context).toContain(briefSource(visits))
   if (mode === 'brief-dirty') {
     expect(context).not.toContain(briefSource(5))
     expect(draft).toMatchObject({ dirty: true, model: { source: briefSource(17) } })
@@ -411,7 +455,10 @@ it.each(['brief', 'brief-dirty'] as const)('creates a native chart, editable tab
   expect(saves).toHaveLength(1)
   expect(saves[0].result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
   expect(reports).toEqual(['已保存 ' + briefFile])
-  expect(await readFile(original, 'utf8')).toBe(briefSource(5))
+  if (mode === 'brief-xlsx') {
+    const disk = await new ExcelJS.Workbook().xlsx.readFile(original)
+    expect(disk.getWorksheet('月度')!.getCell('C2').value).toBe(5)
+  } else expect(await readFile(original, 'utf8')).toBe(briefSource(5))
 
   const bytes = await readFile(join(workspaceRoot, briefFile))
   const deck = inspectOfficeContent(bytes, 'pptx')
@@ -423,18 +470,29 @@ it.each(['brief', 'brief-dirty'] as const)('creates a native chart, editable tab
   const chart = trend.shapes.find(s => s.chart)?.chart
   if (!chart) throw new Error('Expected a native chart on slide one')
   expect(descendants(new OfficePackage(bytes).xml(chart.part), 'http://schemas.openxmlformats.org/drawingml/2006/chart', 'lineChart')).toHaveLength(1)
-  expect(chart.series).toMatchObject([{ name: '人次', categories: ['一月', '二月'], values: [{ value: visits }, { value: 0 }] }])
+  expect(chart.series).toMatchObject([
+    { name: '人次', categories: ['一月', '二月'], values: [{ value: visits }, { value: mode === 'brief-xlsx' ? 1200 : 0 }] },
+    ...mode === 'brief-xlsx' ? [{ name: '比例', values: [{ value: 0.125 }, { value: 0 }] }] : [],
+  ])
   const table = detail.shapes.find(s => s.kind === 'table')
   expect(table?.editable).toContain('tableCell')
-  expect(table?.cells).toEqual([['月', '人次'], ['一月', String(visits)], ['二月', '0']])
+  expect(table?.cells).toEqual(mode === 'brief-xlsx' ? notesTable : [['月', '人次'], ['一月', String(visits)], ['二月', '0']])
 }, 25_000)
 
-it('rechecks the referenced data after approval and discards the stale presentation', async () => {
-  const { ended, approvals, workspaceRoot, original, reports } = await run('brief-stale')
+it('keeps a pinned range on the ordinary path without exposing other sheets', async () => {
+  const { requests, workspaceRoot } = await run('brief-xlsx-range')
+  expect(requests[0].tools?.some(tool => tool.name === 'file.read')).toBe(true)
+  expect(requests[0].tools?.some(tool => tool.name === 'workflow')).toBe(false)
+  expect(requests[0].messages.map(m => m.content).join('\n')).not.toMatch(/工作簿可见数据|SECRET_|12\.5%|1,200/)
+  expect(await readdir(workspaceRoot)).toEqual(['到馆.xlsx'])
+})
+
+it.each(['brief-stale', 'brief-xlsx-stale'] as const)('rechecks the referenced data after approval and discards the stale presentation (%s)', async mode => {
+  const { ended, approvals, workspaceRoot, original, reports } = await run(mode)
   const save = ended.tools.find(t => t.origin === 'host' && t.call.name === 'office.create')
   expect(approvals).toEqual([save?.callId])
   expect(save?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('原始数据已变更') })
-  expect(await readFile(original, 'utf8')).toBe(briefSource(91))
+  if (mode === 'brief-stale') expect(await readFile(original, 'utf8')).toBe(briefSource(91))
   expect(await readdir(workspaceRoot)).not.toContain(briefFile)
   expect(reports.join('\n')).not.toContain('已保存 ' + briefFile)
 }, 25_000)

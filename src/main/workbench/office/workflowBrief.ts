@@ -17,7 +17,7 @@ export const briefRequest = z.strictObject({
 
 export const briefTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '仅用于新建可编辑 PPTX。每页直给判断和关键数字，保留口径和条件，备注补充一句。凡要求图或表，该页另填一项，值为原表名，如 "line":"数据"。软件填入全表并排版，勿抄表或展开演算。其他操作用 tools.load。',
+  description: '仅用于新建可编辑 PPTX。按要求逐页给出判断和关键数字，保留口径和条件，备注补充一句。每页最多放一张图或表，按顺序分到对应页，只填原表名，如 "line":"数据"。软件填入全表并排版，勿抄表或展开演算。其他操作用 tools.load。',
   inputSchema: { type: 'object', required: ['slides'], properties: {
     targetFile: { type: 'string' }, slides: { type: 'array', items: { type: 'object', required: ['title'],
       properties: { title: { type: 'string' }, body: { type: 'string' }, notes: { type: 'string' },
@@ -47,7 +47,7 @@ function matrix(source: unknown): Cell[][] {
 
 /** A small bundle of primary tables and background facts can be handed to one
  * author. Raw table cells are expanded locally and never retyped by the model. */
-export function prepareWorkflowBrief(source: string) {
+export function prepareWorkflowBrief(source: string, sheetNumbers?: ReadonlyMap<string, (number | undefined)[][]>) {
   const json: unknown = JSON.parse(source)
   const input = Array.isArray(json) ? { 数据: json } : json
   if (!record(input)) throw new Error('请提供含原表的资料。')
@@ -73,8 +73,11 @@ export function prepareWorkflowBrief(source: string) {
           if (!rows) throw new Error('找不到原表「' + name + '」。')
           if (kind === 'table') return { ...output, table: { rows: rows.map(row => row.map(display)) } }
           const [header, ...values] = rows
-          const series = header.slice(1).map((label, j) => ({ name: display(label), values: values.map(row => {
-            const number = row[j + 1]
+          // Keep formatted text for labels and tables, but never parse a
+          // displayed percentage or a rounded amount back into chart data.
+          const numbers = sheetNumbers?.get(name)
+          const series = header.slice(1).map((label, j) => ({ name: display(label), values: values.map((row, i) => {
+            const number = numbers?.[i + 1]?.[j + 1] ?? row[j + 1]
             if (typeof number !== 'number') throw new Error('「' + name + '」除第一列分类外需为数值，或改用原表。')
             return number
           }) }))

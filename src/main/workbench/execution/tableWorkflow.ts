@@ -2,7 +2,8 @@ import path from 'node:path'
 import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import { readPresetMaterial, type PresetRead, type PresetRun as TableRun } from './presetMaterial'
+import { readPresetMaterial, type PresetRead, type PresetRun } from './presetMaterial'
+import { workbookReference } from './workbookBrief'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -16,6 +17,7 @@ import { prepareWorkflowDocument } from '../office/workflowDocument'
 import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 import { compileSite, siteMethod, siteRequest, siteSave } from './dataSiteWorkflow'
 
+type TableRun = PresetRun & { preset?: { workbookBrief?: ReturnType<typeof prepareWorkflowBrief>; versions: string[] } }
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
 const briefMethod = 'builtin.brief@1'
@@ -123,8 +125,9 @@ const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx', 'pptx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
-async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>) {
+async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version' | 'kind'>, brief = false) {
   const ref = tableReference(run.record.input, run.record.documentPaths)
+    ?? (brief || pin?.kind === 'pptx' ? workbookReference(run.record.input) : undefined)
   if (!ref)
     throw new Error('请在可写工作区引用一份完整 JSON 表格。')
   const source = await readPresetMaterial(run, files, ref.path)
@@ -156,7 +159,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     return compileSite(run, siteRequest.parse(entry.input), rows, source, entry.callId)
   }
   if (goals.length === 1 && goals[0].use === briefMethod && goals[0].kind === 'pptx') {
-    const { version, source, documentId } = await readTable(run, files)
+    const { version, source, documentId } = await readTable(run, files, undefined, true)
     if (version !== entry?.versions?.[0]) throw new Error('演示稿引用的资料已变更，请重新读取。')
     const brief = briefRequest.parse(entry.input)
     const name = brief.targetFile ?? '简报.pptx'
@@ -237,7 +240,12 @@ export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, 
   if (!author?.text || author.nextOffset !== undefined || author.truncated || author.candidateComplete === false)
     throw new Error('未收到完整方案，未写入文件。')
   const { bytes } = await readTable(run, files, pin)
-  const material = pin.kind === 'pptx' ? prepareWorkflowBrief(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  // Reuse the visible values sent on this run. Recalculating a volatile
+  // formula again could put different numbers into the finished chart.
+  const workbook = run.preset?.workbookBrief
+  if (pin.kind === 'pptx' && /\.xlsx$/i.test(pin.source) && (!workbook || run.preset?.versions[0] !== pin.version))
+    throw new Error('请重新读取工作簿，确认制作时的单元格读数。')
+  const material = pin.kind === 'pptx' ? workbook ?? prepareWorkflowBrief(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     : prepare(bytes, pin.kind === 'docx')
   const { operation: _operation, ...content } = material.create(author.text)
   return { name: 'office.create', input: { name: pin.name, content } }
@@ -261,9 +269,14 @@ export async function recheckTableSource(run: TableRun, callId: string, files?: 
   if (pin) await readTable(run, files, pin)
 }
 
-export function tableSourceChanged(record: ExecutionRunRecord, snapshot: (id: string) => DocumentSnapshot) {
+export async function tableSourceChanged(run: TableRun, snapshot: (id: string) => DocumentSnapshot, files?: AgentFileService) {
+  const { record } = run
   const pin = siteSave(record.workflow?.definition.nodes[0]) ?? pageTableSource(record)
     ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
+  if (pin && 'kind' in pin && pin.kind === 'pptx' && /\.xlsx$/i.test(pin.source)) {
+    try { await readTable(run, files, pin); return false }
+    catch { return true }
+  }
   if (!pin?.documentId) return false
   try { return sourceDocumentVersion(snapshot(pin.documentId)) !== pin.version }
   catch { return true }
