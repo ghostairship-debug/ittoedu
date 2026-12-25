@@ -6,6 +6,9 @@ import type { ObservationResult } from '../../../shared/workbench/toolPorts'
 import { createHash } from 'node:crypto'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 
+// An existing transport budget for historical images, measured on the encoded payload.
+export const historicalImageBytes = 4 * 1024 * 1024
+
 export interface ObservationModelInput {
   toolCallId: string
   toolName?: string
@@ -145,7 +148,8 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
       if (!record(result) || result.kind !== 'read' || result.status !== undefined || !record(result.data)) return
       const data = result.data, identity = data.identity, image = data.image
       if (data.status !== undefined || !record(identity) || typeof identity.documentId !== 'string' || typeof identity.epoch !== 'string'
-        || !Number.isSafeInteger(identity.revision) || !Array.isArray(data.structure) || !Array.isArray(data.diagnostics)
+        || !Number.isSafeInteger(identity.revision) || !Array.isArray(data.diagnostics)
+        || !Array.isArray(data.structure) && !(data.partial === true && record(data.fullObservationSource) && data.structure === undefined)
         || !['live', 'isolated-published', 'live-html-preview', 'isolated-html-preview'].includes(String(data.source))) return
       const resourceId = record(image) && image.mimeType === 'image/png' && typeof image.resourceId === 'string' ? image.resourceId : undefined
       if (!resourceId) {

@@ -16,7 +16,7 @@ import { officeCardAuxiliaryAllowed } from './officeCardScope'
 import type { ProgrammaticJournalEntry } from '../../../shared/workbench/programmatic'
 import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, projectObservationResult, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
-import { observationTools, retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
+import { historicalImageBytes, observationTools, retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
@@ -559,7 +559,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       const bytes = metadata ? metadata.imageBytes(part) : Buffer.byteLength(part.image_url.url, 'utf8')
       const fresh = index < initialCount && lastAssistant < initialCount || lastAssistant >= initialCount && index > lastAssistant
       if (fresh || !seenImages.has(part.image_url.url) && retainedCount < 2
-        && (retainedCount === 0 || retainedBytes + bytes <= 4 * 1024 * 1024)) {
+        && (retainedCount === 0 || retainedBytes + bytes <= historicalImageBytes)) {
         retained.add(`${index}:${partIndex}`)
         retainedCount++; retainedBytes += bytes; seenImages.add(part.image_url.url)
       }

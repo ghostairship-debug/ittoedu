@@ -4728,6 +4728,8 @@ export class ExecutionEngine {
         originalMessages: submitted ? new Set([submitted]) : undefined,
         reuseFrom: boundedThrough ?? record.compacted?.fromMessage,
       })
+      if (active.ordinary && !active.pageWindow && !active.priorTurn && !record.compacted)
+        active.modelImages.boundPreviewHistory(projection.messages, record.initialMessageCount)
     }
     // Replay the measured representation, including its image choices. Rebuilding
     // it with a live document revision would rewrite an already sent observation.
@@ -6414,7 +6416,8 @@ export class ExecutionEngine {
           toolName: tool.call.name as Parameters<typeof htmlActionModelMessage>[0]['toolName'],
           target: observation.title, observation, bytes: image.bytes, motion })
         active.modelImages.markOverview(frame,
-          observation.source === 'isolated-html-preview' ? observation.viewport ?? observation.observationScope?.viewport : undefined)
+          observation.source === 'isolated-html-preview' ? observation.viewport ?? observation.observationScope?.viewport : undefined,
+          observation.identity.documentId)
         ;(record.imageContextSources ??= {})[record.messages.length] = [...motion.map(image => image.source ?? ''), source]
         record.messages.push(frame)
         added = true

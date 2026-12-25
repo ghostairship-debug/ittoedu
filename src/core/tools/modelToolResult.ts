@@ -345,8 +345,10 @@ function projectToolResult(toolName: string, result: ToolResult): ToolResult {
   if (toolName === 'view.check') return viewCheckModelResult(result)
   if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(toolName) && result.kind === 'read'
     && record(result.data) && Object.hasOwn(result.data, 'fullObservation')) {
-    const { fullObservation: _full, ...data } = result.data
-    return { ...result, data }
+    // Large explicit observations may fill the delivery budget with elements.
+    // Keep the document version and capture identity ahead of those rows.
+    const { fullObservation: _full, identity, ...data } = result.data
+    return { ...result, data: { ...(identity !== undefined && { identity }), ...data } }
   }
   if (result.kind === 'read' && record(result.data)) {
     if (fileWriter(toolName) && operationReceipt(result.data.documentResult))

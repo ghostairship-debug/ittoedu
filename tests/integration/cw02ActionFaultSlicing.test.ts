@@ -110,6 +110,16 @@ it('keeps successful loading separate from a missed target and an unverified tra
   expect(result.act).toHaveBeenCalledOnce()
 })
 
+it('returns newly visible related text without treating a partial or negated reading as success', async () => {
+  const caption = item('a', 'span', '尝试通过此关')
+  const { act, result } = action([caption, item('b')], [caption, item('c', 'output', '未通过，请回看测量记录')], { text: '通过' })
+  const checked = await result
+  expect(pageCheckFacts(checked)).toMatchObject({ interaction: { status: 'unverified',
+    steps: [{ expectation: { reason: 'text-not-observed', relatedVisibleText: ['未通过，请回看测量记录'] } }] } })
+  expect(pageVerdict(inspect(checked)).status).toBe('partial')
+  expect(act).toHaveBeenCalledOnce()
+})
+
 it('does not repeat an earlier unverified click when a later target is absent', async () => {
   const act = vi.fn(async () => frame({ actionReceipt: receipt, elements: [] }))
   const checked = await executeViewCheck({ steps: [

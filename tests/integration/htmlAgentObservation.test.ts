@@ -91,6 +91,8 @@ it('bounds both current views and keeps raw addresses, reading order and feedbac
   expect(builtin(huge)).toMatchObject({ data: { fullObservationSource: { sourceId }, window: { partial: true } } })
   expect(builtin(huge)).not.toHaveProperty('data.elementColumns')
   expect(builtin(first, 'high')).toHaveProperty('modelDelivery')
+  const { identity, ...rest } = first
+  expect(builtin({ ...rest, identity }, 'high')).toHaveProperty('data.identity', identity)
   expect(builtin(first, 'full')).toHaveProperty('modelDelivery')
   const messages = [first, state(2)].flatMap((item, index): ModelChatMessage[] => [
     { role: 'assistant', content: null, tool_calls: [{ id: String(index), type: 'function', function: { name, arguments: '{}' } }] },
@@ -100,6 +102,12 @@ it('bounds both current views and keeps raw addresses, reading order and feedbac
   expect(JSON.parse(String(retired[1]!.content)).data).toMatchObject({ historicalElements: [{ label: '作者', value: '编辑1' }] })
   expect(retired[1]!.content).not.toContain(first.elements[0]!.handle)
   expect(retired[3]).toEqual(messages[3])
+  const partial = JSON.parse(String(messages[1]!.content))
+  delete partial.data.structure
+  partial.data.partial = true
+  messages[1] = { ...messages[1]!, content: JSON.stringify(partial) }
+  const sparse = retireSupersededObservationMessages('r', messages)
+  expect(JSON.parse(String(sparse[1]!.content)).data.observationStatus).toBe('historical')
 })
 
 it('offers only executable action and assertion shapes on the page and check menus', () => {

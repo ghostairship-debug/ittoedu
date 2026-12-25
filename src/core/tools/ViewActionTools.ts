@@ -101,6 +101,7 @@ export interface ViewCheckStepResult {
   target?: z.infer<typeof namedTarget>
   candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'within' | 'rect'>[]
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
+    relatedVisibleText?: string[]
     reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
 }
 export type PageFault = 'not_dispatched' | 'dispatched_unverified' | 'confirmed_defect'
@@ -218,6 +219,17 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
   if ('text' in expect) {
     if (matches.some(e => !incidentalReading(e, expect.text))) return { status: 'matched' }
     if (matches.length) return { status: 'unverified', reason: incidentalReading(matches[0]!, expect.text), actual: expect.text }
+    // A fragment can belong to the opposite claim. Surface the whole new
+    // reading for the author, never promote a substring to a successful action.
+    if (before) {
+      const fragment = normalized(expect.text)
+      const related = (frame: CheckObservation) => visibleElements(frame)
+        .flatMap(element => element.textRuns ?? [element.text]).map(normalized)
+        .filter(run => run.length <= 160 && run.includes(fragment))
+      const prior = new Set(related(before))
+      const appeared = [...new Set(related(observation))].filter(run => !prior.has(run)).slice(0, 2)
+      if (appeared.length) return { status: 'unverified', reason: 'text-not-observed', relatedVisibleText: appeared }
+    }
     // Canvas, images and text without an indexed owner can still present the word.
     return { status: 'unverified', reason: 'text-not-observed' }
   }

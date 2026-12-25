@@ -3,6 +3,11 @@ import { expect, it } from 'vitest'
 import { parseOrdinaryInput } from '../../src/core/tools/ordinaryInput'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 
+it('accepts an empty workspace directory as root only for listing', () => {
+  expect(parseOrdinaryInput('file.list', { path: '', query: 'css' })).toEqual({ query: 'css' })
+  expect(() => parseOrdinaryInput('file.read', { path: '' })).toThrow()
+})
+
 it('explains unsupported workspace fields without discarding them or restricting other sources', () => {
   const path = 'page.html'
   const read = { source: 'workspace', path, view: 'author', offset: 40, limit: 30 }

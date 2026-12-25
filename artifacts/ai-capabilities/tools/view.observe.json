@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "看布局用默认或 low，detail=state 查状态不截图，errors 读网页错误。high 取全部元素，截图可能较大。",
+  "description": "看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。high 取视口内全部元素及高清原图，errors 读网页错误。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

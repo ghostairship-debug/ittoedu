@@ -721,6 +721,22 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       if (observationRect(image.getBoundingClientRect(), image)) observationIssues.push({ kind: 'image-load-failed', target: image.alt.slice(0, 120) || source })
     }
   }
+  // Geometry is evidence about this instant, never a failure verdict. A running
+  // effect may be entirely below the screen even when its panel is active.
+  const root = document.scrollingElement
+  if (root && root.clientWidth > 0 && root.scrollWidth > root.clientWidth + 1)
+    diagnostics.push(`页面内容宽 ${root.scrollWidth}px，视口宽 ${root.clientWidth}px，横向偏移 ${Math.round(root.scrollLeft)}px`)
+  let sampled = 0, outside = 0
+  for (const animation of document.getAnimations?.().slice(0, 48) ?? []) {
+    const effect = animation.effect
+    if (animation.playState !== 'running' || !(effect instanceof KeyframeEffect) || !(effect.target instanceof Element)
+      || !Number.isFinite(effect.getComputedTiming().endTime) || effect.getComputedTiming().progress === null) continue
+    const box = effect.target.getBoundingClientRect()
+    if (!box.width || !box.height) continue
+    sampled++
+    if (box.top >= innerHeight || box.bottom <= 0 || box.left >= innerWidth || box.right <= 0) outside++
+  }
+  if (outside) diagnostics.push(`本帧采样的 ${sampled} 个限时动画中，${outside} 个目标边界完全在视口外`)
   const fallbackFonts = new Set<string>()
   document.fonts?.forEach(font => { if (font.status === 'error') fallbackFonts.add(font.family.slice(0, 120)) })
   for (const target of [...fallbackFonts].slice(0, 4)) observationIssues.push({ kind: 'font-fallback', target })

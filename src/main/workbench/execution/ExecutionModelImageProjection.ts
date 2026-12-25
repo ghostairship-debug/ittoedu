@@ -4,6 +4,7 @@ import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import { imageDerivativePlan, imageDerivativeTraits } from '../../../shared/imageDerivative'
 import { getImageDecoder } from '../imageDecoder'
 import { diagnosticLog } from '../../diagnosticLog'
+import { historicalImageBytes } from './observationModelInput'
 
 interface ImagePart {
   type: 'image_url'
@@ -80,12 +81,48 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
 export class ExecutionModelImageProjection {
   private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null>;
     representation?: { position?: OriginalPosition; parts: ModelJsonObject[] } }>()
-  private readonly overviews = new WeakMap<object, { viewport?: ObservationViewport; key: string }>()
+  private readonly overviews = new WeakMap<object, { viewport?: ObservationViewport; key: string; documentId?: string }>()
+  private readonly historical = new WeakMap<object, ModelJsonObject>()
   /** Only host captures. Supply the measured CSS viewport only for a full, isolated HTML preview. */
-  markOverview(message: ModelChatMessage, viewport?: ObservationViewport) {
+  markOverview(message: ModelChatMessage, viewport?: ObservationViewport, documentId?: string) {
     if (Array.isArray(message.content)) for (const part of message.content)
-      if (isImage(part)) this.overviews.set(part.image_url, { viewport,
+      if (isImage(part)) this.overviews.set(part.image_url, { viewport, documentId,
         key: createHash('sha256').update(part.image_url.url).update(JSON.stringify(viewport ?? null)).digest('hex') })
+  }
+  /** Batch only spent high-resolution preview frames. Keep the newest high
+   * capture per document, every fresh tool result, and all user and history
+   * reads. Change the sent prefix only when redundant pixels exceed budget. */
+  boundPreviewHistory(messages: ModelChatMessage[], from: number) {
+    const lastAssistant = messages.findLastIndex(m => m.role === 'assistant')
+    const latest = new Set<string>()
+    const pending: { image: ImagePart; position: OriginalPosition }[] = []
+    const candidates = new Set<number>()
+    let bytes = 0
+    for (let i = messages.length - 1; i >= from; i--) {
+      const content = messages[i]!.content
+      if (!Array.isArray(content)) continue
+      const documents: string[] = []
+      for (const part of content) {
+        if (!isImage(part) || part.image_url.detail !== 'high') continue
+        const document = this.overviews.get(part.image_url)?.documentId
+        const position = this.positions.get(part.image_url)
+        if (!document || !position) continue
+        documents.push(document)
+        if (i >= lastAssistant || !latest.has(document)) continue
+        candidates.add(i)
+        if (this.historical.has(part.image_url)) continue
+        bytes += part.image_url.url.length
+        pending.push({ image: part, position })
+      }
+      for (const document of documents) latest.add(document)
+    }
+    if (bytes > historicalImageBytes)
+      for (const { image, position } of pending) this.historical.set(image.image_url, frameReference(position))
+    for (const i of candidates) {
+      const message = messages[i]!
+      if (!Array.isArray(message.content) || !message.content.some(p => isImage(p) && this.historical.has(p.image_url))) continue
+      messages[i] = { ...message, content: message.content.map(p => isImage(p) ? this.historical.get(p.image_url) ?? p : p) }
+    }
   }
   private positions = new WeakMap<object, OriginalPosition>()
   private originals?: readonly ModelChatMessage[]

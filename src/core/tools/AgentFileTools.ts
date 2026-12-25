@@ -51,7 +51,7 @@ const createFile = namedFile.extend({ ...workspace, mode: z.literal('create'), n
     } else if (input.content === undefined) ctx.addIssue({ code: 'custom', path: ['content'], message: '请提供正文。' })
   }).transform(input => ({ ...input, content: input.content ?? '' }))
 export const agentFileSchemas = {
-  'file.list': z.strictObject({ ...workspace, path: path.optional(), cursor: z.string().uuid().optional(), query: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }),
+  'file.list': z.strictObject({ ...workspace, path: path.or(z.literal('').transform(() => undefined)).optional(), cursor: z.string().uuid().optional(), query: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }),
   'file.open': z.object({ path }).strict(),
   'file.observe': z.object({ path, limit: z.number().int().min(1).optional() }).strict(),
   'file.versions': z.object({ path: documentRelativePathSchema }).strict(),
