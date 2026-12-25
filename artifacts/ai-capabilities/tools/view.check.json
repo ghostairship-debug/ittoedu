@@ -98,6 +98,11 @@
                 "target": {
                   "properties": {},
                   "type": "object"
+                },
+                "withKey": {
+                  "description": "后半程加按的另一个键，一起松开",
+                  "pattern": "^(Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$",
+                  "type": "string"
                 }
               },
               "required": [
@@ -157,6 +162,25 @@
                 },
                 "target": {
                   "properties": {},
+                  "type": "object"
+                },
+                "withTouch": {
+                  "additionalProperties": false,
+                  "description": "触摸拖动后半程加按的第二点，视口 CSS 像素，一起松开",
+                  "properties": {
+                    "x": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "y": {
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
                   "type": "object"
                 }
               },

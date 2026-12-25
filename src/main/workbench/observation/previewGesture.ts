@@ -28,13 +28,20 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const frames: GestureEvidence['frames'] = []
   const key = gesture.action === 'holdKey' ? keyEvent(gesture.code) : undefined
   const path = gesture.action === 'drag' ? gesture.path : []
-  const touch = gesture.action === 'drag' && gesture.pointer === 'touch'
+  const extraKey = gesture.action === 'holdKey' && gesture.withKey ? keyEvent(gesture.withKey) : undefined
+  const extraPoint = gesture.action === 'drag' ? gesture.withTouch : undefined
+  if (extraKey && extraKey.code === key?.code) throw new Error('withKey 请指定另一个键')
+  if (extraPoint && gesture.action === 'drag' && gesture.pointer === 'mouse')
+    throw new Error('withTouch 仅支持触摸拖动')
+  const touch = gesture.action === 'drag' && (gesture.pointer === 'touch' || !!extraPoint)
+  let paired = false
   let point: Point | undefined = path[0]
   function dispatch(phase: 'start' | 'move' | 'end' | 'cancel') {
     if (key) return port.send('Input.dispatchKeyEvent', { ...key, type: phase === 'start' ? 'keyDown' : 'keyUp' })
     if (touch) return port.send('Input.dispatchTouchEvent', {
       type: { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' }[phase],
-      touchPoints: phase === 'start' || phase === 'move' ? [{ ...point, id: 1 }] : [],
+      touchPoints: phase === 'start' || phase === 'move'
+        ? [{ ...point, id: 1 }, ...(paired && extraPoint ? [{ ...extraPoint, id: 2 }] : [])] : [],
     })
     return port.send('Input.dispatchMouseEvent', {
       type: phase === 'start' ? 'mousePressed' : phase === 'move' ? 'mouseMoved' : 'mouseReleased',
@@ -49,6 +56,8 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const startedAt = performance.now()
   if (start) frames.push({ atMs: 0, capture: start })
   const elapsed = () => Math.round(performance.now() - startedAt)
+  const pairAt = (extraKey || extraPoint) ? gesture.durationMs / 2 : Infinity
+  const sampleAt = gesture.durationMs * (Number.isFinite(pairAt) ? 0.75 : 0.5)
   let sampled = false
   let during: GestureEvidence['during']
   let mid: Promise<void> | undefined
@@ -59,8 +68,17 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
     while (true) {
       check()
       const ms = elapsed()
-      if (ms >= gesture.durationMs) break
-      if (!sampled && (port.capture || port.sample) && ms >= gesture.durationMs / 2) {
+      if (ms >= gesture.durationMs) {
+        if (!paired && Number.isFinite(pairAt)) throw new Error('持续时间已过，未发出第二次按下')
+        break
+      }
+      if (!paired && ms >= pairAt) {
+        paired = true
+        if (extraKey) await port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyDown' })
+        else await dispatch('start')
+        continue
+      }
+      if (!sampled && (port.capture || port.sample) && ms >= sampleAt) {
         sampled = true
         // Only count a sample that returned during the press. Read-only sampling
         // cannot delay release or manufacture a result after the key is up.
@@ -74,7 +92,8 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
         }).catch(() => undefined)
       }
       // Advance by elapsed time, not a fixed number of IPC round trips.
-      const next = !sampled && (port.capture || port.sample) && ms < gesture.durationMs / 2 ? gesture.durationMs / 2 : gesture.durationMs
+      const next = Math.min(gesture.durationMs, paired ? Infinity : pairAt,
+        !sampled && (port.capture || port.sample) ? sampleAt : Infinity)
       await delay(Math.min(interval, next - ms), undefined, { signal })
       check()
       if (!key) {
@@ -92,7 +111,11 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
     check()
     releasedAt = elapsed()
   } finally {
-    await dispatch(releasedAt ? 'end' : 'cancel')
+    try {
+      if (paired && extraKey) await port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyUp' })
+    } finally {
+      await dispatch(releasedAt ? 'end' : 'cancel')
+    }
   }
   await mid
   return { durationMs: releasedAt, startedAt, frames, ...(during && { during }) }

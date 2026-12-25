@@ -7,9 +7,11 @@ const identity = z.string().trim().min(1).max(200)
 export const MAX_VIEW_CHECK_STEPS = 12
 const durationMs = z.number().int().min(1).max(10_000)
 const point = z.strictObject({ x: z.number().nonnegative(), y: z.number().nonnegative() })
-export const holdKeyAction = z.strictObject({ action: z.literal('holdKey'), durationMs,
-  code: z.string().regex(/^(Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$/) })
+const keyCode = z.string().regex(/^(Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$/)
+export const holdKeyAction = z.strictObject({ action: z.literal('holdKey'), durationMs, code: keyCode,
+  withKey: keyCode.optional().describe('后半程加按的另一个键，一起松开') })
 export const dragAction = z.strictObject({ action: z.literal('drag'), durationMs, pointer: z.enum(['mouse', 'touch']).optional(),
+  withTouch: point.optional().describe('触摸拖动后半程加按的第二点，视口 CSS 像素，一起松开'),
   path: z.array(point).min(2).max(64).describe('预览视口 CSS 像素，首点须命中目标') })
 export const viewGestureSchema = z.union([holdKeyAction, dragAction])
 export type ViewGesture = z.infer<typeof viewGestureSchema>

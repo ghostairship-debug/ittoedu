@@ -22,6 +22,8 @@ it('keeps the offered gestures executable without requiring authored controls or
   const check = ajv.compile(ordinaryTools.find(t => t.name === 'view.check')!.inputSchema)
   const page = ajv.compile(pageCheckSteps)
   for (const [step, valid] of [[hold, true], [drag, true], [{ ...drag, path: [] }, false],
+    [{ ...hold, withKey: 'Space' }, true], [{ ...drag, withTouch: { x: 190, y: 72 } }, true],
+    [{ ...hold, withKey: 'Tab' }, false], [{ ...drag, withTouch: { x: 45, y: -3 } }, false],
     [{ ...hold, durationMs: -1 }, false], [{ ...hold, code: 'Tab' }, false]] as const) {
     const args = { steps: [{ ...step, target }] }
     expect(check(args)).toBe(valid)
@@ -50,6 +52,37 @@ it.each([hold, drag])('releases one %s on interruption without resending it', as
   })
   await expect(attempt).rejects.toThrow()
   expect(events).toEqual(gesture.action === 'holdKey' ? ['keyDown', 'keyUp'] : ['touchStart', 'touchCancel'])
+})
+
+it('lifts both keys on cancellation even if releasing the second fails', async () => {
+  const events: string[] = [], stop = new AbortController()
+  const attempt = runPreviewGesture({ ...hold, withKey: 'Space' }, stop.signal, {
+    check() {},
+    async send(_, event) {
+      events.push(event.type + ':' + event.code)
+      if (event.code === 'Space' && event.type === 'keyDown') stop.abort()
+      if (event.code === 'Space' && event.type === 'keyUp') throw new Error('lost frame')
+    },
+  })
+  await expect(attempt).rejects.toThrow('lost frame')
+  expect(events).toEqual(['keyDown:ArrowRight', 'keyDown:Space', 'keyUp:Space', 'keyUp:ArrowRight'])
+})
+
+it('holds the second finger still while dragging and ends both contacts', async () => {
+  const touch = { x: 190, y: 72 }
+  const events: { type: string; points: { x: number; y: number; id: number }[] }[] = []
+  await runPreviewGesture({ ...drag, withTouch: touch }, new AbortController().signal, {
+    check() {},
+    async send(_, event) {
+      events.push({ type: String(event.type), points: event.touchPoints as typeof events[number]['points'] })
+    },
+  })
+  const start = events.findIndex(e => e.points.length === 2)
+  expect(start).toBeGreaterThan(0)
+  expect(events[start]?.type).toBe('touchStart')
+  for (const e of events.slice(start, -1)) expect(e.points[1]).toEqual({ ...touch, id: 2 })
+  expect(events.at(-2)?.points[0]).toEqual({ ...drag.path[1], id: 1 })
+  expect(events.at(-1)).toEqual({ type: 'touchEnd', points: [] })
 })
 
 it.each(['same', 'changed', 'duplicate', 'read-only'] as const)('rechecks a scrolled field before dispatch (%s)', async mode => {

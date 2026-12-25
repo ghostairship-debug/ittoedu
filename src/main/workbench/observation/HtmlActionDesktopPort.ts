@@ -457,16 +457,22 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     // The second hit test below checks that exact point and every frame owner.
     if (!prepared?.rect || !prepared.applied && !(gesture?.action === 'drag' && prepared.reason === 'covered-element'))
       return { ...prepared, applied: false, trustedInputDispatched: false }
-    const rootGeometry = await actionRootGeometry(frame)
+    const rootGeometry = frame.parent && gesture?.action === 'drag' && gesture.withTouch
+      ? await ownerGeometry(frame, gesture.withTouch)
+      : await actionRootGeometry(frame)
     if (!rootGeometry?.visible) return blocked(rootGeometry?.reason ?? 'not-visible')
     const chain = [...entry.chain, rootGeometry]
     const rect = mapRect(prepared.rect, chain)
     if (rect.width <= 0 || rect.height <= 0) return blocked('not-visible')
-    const path = gesture?.action === 'drag' ? gesture.path.map(p => ({
+    const rootPoint = (p: { x: number; y: number }) => ({
       x: rootGeometry.x + p.x * rootGeometry.scaleX, y: rootGeometry.y + p.y * rootGeometry.scaleY,
-    })) : undefined
+    })
+    const path = gesture?.action === 'drag' ? gesture.path.map(rootPoint) : undefined
+    const withTouch = gesture?.action === 'drag' && gesture.withTouch ? rootPoint(gesture.withTouch) : undefined
     const clip = rootGeometry.clip
-    if (path?.some(p => p.x < clip.x || p.x >= clip.x + clip.width || p.y < clip.y || p.y >= clip.y + clip.height))
+    const outside = (p: { x: number; y: number }) =>
+      p.x < clip.x || p.x >= clip.x + clip.width || p.y < clip.y || p.y >= clip.y + clip.height
+    if (path?.some(outside) || withTouch && outside(withTouch))
       return blocked('not-visible')
     const point = path?.[0] ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     const localPoint = { ...point }
@@ -540,7 +546,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         try {
           const signal = options.signal ? AbortSignal.any([options.signal, blur.signal]) : blur.signal
           const motion = await this.whilePainting(context, frameToken, signal, true, deadline =>
-            runPreviewGesture(gesture.action === 'drag' ? { ...gesture, path: path! } : gesture, deadline.signal, {
+            runPreviewGesture(gesture.action === 'drag' ? { ...gesture, path: path!, withTouch } : gesture, deadline.signal, {
               check: () => {
                 deadline.check('gesture')
                 frameFor(context, frameToken)
