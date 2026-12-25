@@ -2,13 +2,14 @@ import { z } from 'zod'
 import { pptxCreate } from '../../../shared/workbench/pptxCreation'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { workflowFileName } from '../../../shared/workbench/studioPlan'
+import { dataRange, dataRangeSchema, selectData } from './workflowData'
 
 // Source names are literal keys, never paths, selectors or workflow expressions.
 const names = ['table', 'column', 'bar', 'line'] as const
 const ref = z.string().min(1).optional()
 const slide = z.strictObject({
   title: z.string(), body: z.union([z.string(), z.array(z.string())]).optional(), notes: z.string().optional(),
-  table: ref, column: ref, bar: ref, line: ref,
+  table: ref, column: ref, bar: ref, line: ref, embed: dataRange.optional(),
 })
 const slides = z.array(slide).min(1)
 export const briefRequest = z.strictObject({
@@ -17,12 +18,13 @@ export const briefRequest = z.strictObject({
 
 export const briefTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '仅用于新建可编辑 PPTX。按要求逐页给出判断和关键数字，保留口径和条件，备注补充一句。每页最多放一张图或表，按顺序分到对应页，只填原表名，如 "line":"数据"。软件填入全表并排版，勿抄表或展开演算。其他操作用 tools.load。',
+  description: '仅用于新建可编辑 PPTX。逐页给出判断、关键数字、口径和备注。每页最多一张图或表，填原表名，如 "line":"数据"。默认填入全表。限制范围时在该页用 embed.where 按摘要中的值筛行，embed.fields 按顺序选列，图的首列为分类。勿抄表。其他操作用 tools.load。',
   inputSchema: { type: 'object', required: ['slides'], properties: {
     targetFile: { type: 'string' }, slides: { type: 'array', items: { type: 'object', required: ['title'],
       properties: { title: { type: 'string' }, body: { type: 'string' }, notes: { type: 'string' },
         table: { type: 'string', description: '原表' }, column: { type: 'string', description: '柱形图' },
-        bar: { type: 'string', description: '条形图' }, line: { type: 'string', description: '折线图' } },
+        bar: { type: 'string', description: '条形图' }, line: { type: 'string', description: '折线图' },
+        embed: z.toJSONSchema(dataRangeSchema) as ModelToolDefinition['inputSchema'] },
       additionalProperties: false } },
   }, additionalProperties: false },
 }
@@ -69,20 +71,29 @@ export function prepareWorkflowBrief(source: string, sheetNumbers?: ReadonlyMap<
           if (!visuals.length) return output
           if (visuals.length > 1) throw new Error('同页有多个图表，请拆页或使用通用工具。')
           const [kind] = visuals, name = page[kind]!
-          const rows = tables.get(name)
-          if (!rows) throw new Error('找不到原表「' + name + '」。')
-          if (kind === 'table') return { ...output, table: { rows: rows.map(row => row.map(display)) } }
-          const [header, ...values] = rows
-          // Keep formatted text for labels and tables, but never parse a
-          // displayed percentage or a rounded amount back into chart data.
+          const table = tables.get(name)
+          if (!table) throw new Error('找不到原表「' + name + '」。')
+          const [header, ...values] = table
+          // Keep the original coordinates for chart data. The visible values
+          // used for filtering can be formatted percentages or rounded amounts.
+          const { rows, fields } = selectData(values.map((_, i) => i + 1), page.embed, key => {
+            const index = header.indexOf(key)
+            if (index < 0 || index !== header.lastIndexOf(key)) throw new Error('「' + name + '」列名缺失或重复「' + key + '」。')
+            return index
+          }, (i, j) => table[i][j])
+          const columns = fields ?? header.map((_, j) => j)
+          if (kind === 'table') return { ...output, table: {
+            rows: [0, ...rows].map(i => columns.map(j => display(table[i][j]))),
+          } }
+          const [first, ...rest] = columns
           const numbers = sheetNumbers?.get(name)
-          const series = header.slice(1).map((label, j) => ({ name: display(label), values: values.map((row, i) => {
-            const number = numbers?.[i + 1]?.[j + 1] ?? row[j + 1]
+          const series = rest.map(j => ({ name: display(header[j]), values: rows.map(i => {
+            const number = numbers?.[i]?.[j] ?? table[i][j]
             if (typeof number !== 'number') throw new Error('「' + name + '」除第一列分类外需为数值，或改用原表。')
             return number
           }) }))
-          return { ...output, chart: { type: kind, categoryHeader: display(header[0]),
-            categories: values.map(row => display(row[0])), series } }
+          return { ...output, chart: { type: kind, categoryHeader: display(header[first]),
+            categories: rows.map(i => display(table[i][first])), series } }
         }) })
     },
   }

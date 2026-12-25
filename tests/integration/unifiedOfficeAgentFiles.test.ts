@@ -78,6 +78,7 @@ describe('Office agent file authority and observed versions', () => {
     ] } })
     const draft = await office.bindWorking(filename)
     expect(edited).toMatchObject({ status: 'draft', saved: false, applied: true, binding: draft })
+    expect(await invoke('office.inspect', file)).toMatchObject({ inspection: values(105, 41) })
     expect(await invoke('office.inspect', file)).toMatchObject({ binding: draft, inspection: values(105, 41) })
     expect(office.isDraftDirty(filename)).toBe(true)
     expect(await disk()).toMatchObject(values(80, 35))

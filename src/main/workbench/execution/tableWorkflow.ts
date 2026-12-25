@@ -15,6 +15,7 @@ import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '..
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import { prepareWorkflowTable, savedTableValues, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
+import { dataRange, dataRangeSchema, selectRecords } from '../office/workflowData'
 import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 import { compileSite, siteMethod, siteRequest, siteSave } from './dataSiteWorkflow'
 
@@ -40,16 +41,10 @@ export function tableTool(history: boolean): ModelToolDefinition {
     inputSchema: z.toJSONSchema(schema) as ModelToolDefinition['inputSchema'] }
 }
 const tableWithPlan = quickTable.extend({ plan: z.record(z.string(), z.unknown()).optional() })
-const pageData = z.union([z.literal('all'), z.strictObject({
-  where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
-  fields: z.array(z.string()).min(1).optional(),
-}).refine(v => !!v.fields || !!v.where && Object.keys(v.where).length > 0)])
 // Some routers restate the request in the shared tool's plan field. The original
 // user brief goes to the author verbatim. Only embed controls the source data.
 const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: studioTargetFileSchema.optional(),
-  // Keep the original JSON after validation. Rebuilding a record with z.record
-  // drops a literal "__proto__" column and can silently widen a filter.
-  embed: z.custom<z.infer<typeof pageData>>(v => pageData.safeParse(v).success),
+  embed: dataRange,
   plan: z.record(z.string(), z.string()).optional() })
 const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional(),
   embed: pageRequest.shape.embed.optional() })
@@ -75,11 +70,11 @@ export async function prepareTableEntry(run: PresetRead, files?: AgentFileServic
     return { tool: briefTool, summary: '完整资料（每张表首行为表头）\n' + brief.schema, versions: [version] }
   }
   const { summary, rows } = input
-  const pageHint = rows ? '离线单页或交互应用用 builtin.data-page@1，只填 method、targetFile、embed。按用户原话编写交互、计算和本地保存，不填 plan。同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，限制行列时也填 embed。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。站点搜索及筛选值写入源码。复杂脱敏、逐项绘图或其他交付请用通用工具。' : ''
+  const pageHint = rows ? '离线单页或交互应用用 builtin.data-page@1，只填 method、targetFile、embed。按用户原话编写交互、计算和本地保存，不填 plan。同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，限制行列时也填 embed。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。站点搜索及筛选值写入源码，限制发布范围时也填 embed。复杂脱敏、逐项绘图或其他交付请用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
     description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Word 要用 Excel 计算结果时在同一次调用交公式 plan，软件先存表再交实算值给 Word。两件独立时省略 plan。Excel 自动导入原列和类型、设置表头与列宽。单做 Excel 或联动时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
     inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod, siteMethod]),
-      embed: pageData.optional().describe('单页必填，SVG 省略时使用全表。允许内嵌全表（含网页上临时筛选）填 "all"。限制交付数据时用 where 指定列与原值相等的条件，fields 列出允许写入的列。无法表达请用通用工具。'),
+      embed: dataRangeSchema.optional().describe('单页必填，SVG 和目录站点省略时使用全表。允许内嵌全表（含网页上临时筛选）填 "all"。限制交付数据时用 where 指定列与原值相等的条件，fields 列出允许写入的列。无法表达请用通用工具。'),
       targetFile: workflowFileName.optional().describe('仅用于单文件，含扩展名。多页站点省略此字段，直接生成 index.html 和相邻内页。'),
       plan: tableWithPlan.shape.plan.describe('多页站点必填 {"name":"站名","tag":"栏目","intro":"导语","paper":"#底色","ink":"#正文色","accent":"#强调色","grid":false,"serif":true,"mark":"180×112 SVG 内部图形，用 currentColor 不画字","list":{"列名":"短标签"},"detail":{"列名":"短标签"},"back":"返回文字"}。六位色，首页和内页按需列出字段，标题及原值自动填。可加 next 或 previous 循环链接文字、search 搜索列名数组、filters 精确筛选列名到标签对象。Excel 按公式说明。'),
       titleField: siteRequest.shape.titleField.optional(), slugField: siteRequest.shape.slugField })
@@ -164,18 +159,6 @@ export async function readSiteTable(run: TableRun, files?: AgentFileService, pin
   return { rows, source }
 }
 
-// Project before sampling or computing aggregates for either author.
-function pageRecords(rows: NonNullable<ReturnType<typeof pageRows>['rows']>, embed: z.infer<typeof pageData>) {
-  if (embed === 'all') return rows
-  const { where = {}, fields } = embed
-  const conditions = Object.entries(where)
-  if ([...Object.keys(where), ...(fields ?? [])].some(key => !Object.hasOwn(rows[0], key)))
-    throw new Error('请按原表列名指定筛选条件和保留字段。')
-  const selected = rows.filter(row => conditions.every(([key, value]) => row[key] === value))
-  if (!selected.length) throw new Error('指定条件没有匹配的记录，请核对原表的字段值和类型。')
-  return fields ? selected.map(row => Object.fromEntries(fields.map(key => [key, row[key]]))) : selected
-}
-
 /** The formula author needs field references. A writer summarizing records needs values too. */
 export async function compileTableWorkflow(request: WorkflowComposition, run: TableRun, files?: AgentFileService,
   entry?: { input: unknown; callId: string; versions?: string[] }) {
@@ -208,7 +191,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     // Keep user keys out of the workflow expression language. Only the host
     // opens this field, the isolated model receives a sample.
     const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
-      fields: { json: JSON.stringify(pageRecords(rows, preset.data.embed ?? 'all')) } }]
+      fields: { json: JSON.stringify(selectRecords(rows, preset.data.embed)) } }]
     const label = svg ? '设计数据图' : '制作互动网页'
     const product = { file: preset.data.targetFile ?? (svg ? '设计.svg' : 'index.html'), format: 'text' as const,
       ...(!svg && { portableHtml: true as const }) }

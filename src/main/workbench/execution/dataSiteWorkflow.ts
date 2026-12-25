@@ -7,13 +7,14 @@ import type { ModelToolCall } from '../../../shared/workbench/tools'
 import type { WorkflowDefinition, WorkflowNode } from '../../../shared/workbench/workflow'
 import type { WorkflowFields, WorkflowMaterialInput } from '../../../shared/workbench/workflowDiscovery'
 import { dataSite, siteDesign } from '../delegation/dataSite'
+import { dataRange, selectRecords } from '../office/workflowData'
 import type { PresetRun } from './presetMaterial'
 
 export const siteMethod = 'builtin.data-site@1'
 const prefix = 'table:site:'
 export const siteRequest = z.strictObject({
   method: z.literal(siteMethod), targetFile: z.literal('index.html').optional(),
-  titleField: z.string().min(1), slugField: z.string().min(1).optional(), plan: siteDesign,
+  titleField: z.string().min(1), slugField: z.string().min(1).optional(), plan: siteDesign, embed: dataRange.optional(),
 })
 const page = z.strictObject({
   source: z.string(), version: z.string().min(1), documentId: z.string().optional(),
@@ -25,7 +26,7 @@ export async function compileSite(run: PresetRun, request: z.infer<typeof siteRe
   source: Pick<Pin, 'source' | 'version' | 'documentId'>, callId: string) {
   const { workspaceRoot } = run.record.input
   if (!workspaceRoot) throw new Error('请先打开可写工作区。')
-  const { files } = dataSite(rows, request.titleField, request.slugField)
+  const { files } = dataSite(selectRecords(rows, request.embed), request.titleField, request.slugField)
   // The ordinary create-only owner still checks each page at publication time.
   const existing = new Set((await readdir(workspaceRoot)).map(file => file.toLowerCase()))
   const conflict = files.find(file => existing.has(file.toLowerCase()))
@@ -67,9 +68,9 @@ export function siteAssembly(node: WorkflowNode, call: ModelToolCall, run: Prese
       callId: pin.callId, create: async () => {
         const owner = run.record.tools.find(t => t.callId === pin.callId && t.origin !== 'host'
           && t.call.name === 'workflow' && t.state === 'returned' && t.result?.kind === 'read' && !t.notInvokedReason)
-        const { titleField, slugField, plan } = siteRequest.parse(owner?.call.input)
+        const { titleField, slugField, plan, embed } = siteRequest.parse(owner?.call.input)
         // An edit may have arrived while the approval dialog was open.
-        const site = dataSite(await readRows(pin), titleField, slugField)
+        const site = dataSite(selectRecords(await readRows(pin), embed), titleField, slugField)
         if (site.files[Number(node.id.slice(prefix.length))] !== pin.destination)
           throw new Error('原表与站点文件名不一致。')
         return new TextEncoder().encode(site.render(plan, pin.destination))

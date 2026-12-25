@@ -341,13 +341,15 @@ export class OfficeFileService {
       if (copied) closeOfficeDraft(artifacts, draft.binding.path)
     }
   }
-  async inspect(binding: FileArtifactBinding, format: OfficeFormat, context: OfficeFileContext = {}): Promise<{
+  async inspect(binding: FileArtifactBinding, format: OfficeFormat, context: OfficeFileContext = {},
+    workbookValues?: (bytes: Uint8Array) => Promise<Extract<OfficeContentInspection, { format: 'xlsx' }>>): Promise<{
     binding: FileArtifactBinding; inspection: OfficeContentInspection; observedBytes: Uint8Array
   }> {
     this.active(context)
     const bytes = await this.readWorking(binding, context)
     this.active(context)
-    const inspection = await inspectOfficeContentOffThread(bytes, format, context.signal)
+    const inspection = format === 'xlsx' && workbookValues ? await workbookValues(bytes)
+      : await inspectOfficeContentOffThread(bytes, format, context.signal)
     this.active(context)
     const draft = this.draft(binding.path)
     if (draft) {

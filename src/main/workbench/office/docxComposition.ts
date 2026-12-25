@@ -115,8 +115,10 @@ function answerRow(block: TableBlock, row: number) {
     block.rows[row].some(value => !(typeof value === 'string' ? value : value.text).trim())
 }
 
-function diagramGap(previous: LayoutBlock | undefined, block: LayoutBlock) {
-  return previous?.type === 'table' && previous.flow && block.type === 'paragraph' && (block.runs?.length || block.text) ? 120 : 0
+// Tables have no paragraph spacing of their own. Leave 6 pt before
+// adjoining text unless the author already separated it with a break.
+function tableGap(previous: LayoutBlock | undefined, block: ParagraphBlock, firstLine: NonNullable<ParagraphBlock['runs']>) {
+  return previous?.type === 'table' && !block.pageBreakBefore && firstLine.some(run => run.text.trim()) ? 120 : 0
 }
 
 // Estimate in twips only to distribute spare space. Word still wraps text and
@@ -135,7 +137,6 @@ function writingSpace(page: Create['page'], blocks: LayoutBlock[], width: number
   let remaining = height - lineHeight(body)
   for (const [i, block] of blocks.entries()) {
     const previous = blocks[i - 1]
-    remaining -= diagramGap(previous, block)
     if (previous?.type === 'paragraph' && previous.writingLines) remaining -= block.type === 'table' ? lineHeight(body) : 120
     if (block.type === 'table') {
       const widths = columnWidths(block, width)
@@ -156,6 +157,7 @@ function writingSpace(page: Create['page'], blocks: LayoutBlock[], width: number
     }
     const size = block.fontSize ?? body * (block.heading ? headingScale[block.heading] : 1)
     const parts = paragraphLines(block)
+    remaining -= tableGap(previous, block, parts[0])
     for (const runs of parts) {
       const text = runs.map(run => run.text).join('')
       const largest = runs.reduce((max, run) => Math.max(max, run.fontSize ?? size), 0) || size
@@ -263,7 +265,7 @@ export async function createDocx(request: Create): Promise<Uint8Array> {
     }
     const parts = paragraphLines(block)
     const underline = fit?.underlines.get(block)
-    const before = (followsLines ? 120 : diagramGap(previous, block)) + (fit && underline ? Math.max(0, fit.target - underline) : 0)
+    const before = (followsLines ? 120 : tableGap(previous, block, parts[0])) + (fit && underline ? Math.max(0, fit.target - underline) : 0)
     for (const [line, runs] of parts.entries()) blocks.push(new Paragraph({
       heading: block.heading ? headings[block.heading] : undefined,
       alignment: block.alignment, pageBreakBefore: line === 0 ? block.pageBreakBefore : undefined,

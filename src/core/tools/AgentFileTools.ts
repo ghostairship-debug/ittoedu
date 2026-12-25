@@ -4,6 +4,7 @@ import type { ConversationHome } from '../../shared/workbench/conversations'
 import type { ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
 import type { DocumentKind, DocumentModel, DocumentResources, DocumentSnapshot } from '../../shared/workbench/document'
 import type { OfficeContentToolName } from './OfficeContentTools'
+import type { OfficeContentInspection } from '../../shared/workbench/officeFiles'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
 import { officeFileKinds, ordinaryTools } from './ordinaryTools'
 import { ToolError } from './ToolError'
@@ -136,6 +137,9 @@ export interface AgentFileService {
   /** Read the authorized working copy, including unsaved source edits, for a selected preset. */
   readCurrentMaterial?(context: AgentFileContext, raw: string,
     reference?: { fileVersion?: string; bindingVersion?: number }): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }>
+  /** Project already authorized bytes for the same run as file.read. */
+  workbookValues?(runId: string, source: { path: string; version: string; bytes: Uint8Array },
+    signal?: AbortSignal): Promise<Extract<OfficeContentInspection, { format: 'xlsx' }>>
   /** Capture local dependencies of the submitted page, before a separate draft can be written. */
   pageResources?(context: AgentFileContext, page: DocumentSnapshot): Promise<DocumentResources | undefined>
   /** Resolve a page member through its current text owner, without publishing it. */

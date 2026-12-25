@@ -15,6 +15,25 @@ function read(bytes: Uint8Array) {
 }
 
 describe('Native print layout at Word creation', () => {
+  it('separates a table from its summary and budgets that gap only where the text adjoins it', async () => {
+    const table = { type: 'table', rows: Array.from({ length: 12 }, () => ['编号', '']) }
+    const total = { type: 'paragraph', runs: [{ text: '合计', bold: true }, { text: ' 12 项' }] }
+    const fit = async (blocks: unknown[]) => read(await create({ format: 'docx', page: { fitOnePage: true }, blocks }))
+    const summary = await fit([table, total])
+    expect(summary.paragraphs.at(-1)?.style?.spaceBefore).toBe(6)
+    const introduction = await fit([total, table])
+    const height = (doc: typeof summary) => doc.body!.find(b => b.type === 'table')!.minRowHeightsMm![0]!
+    expect(height(summary)).toBeLessThan(height(introduction))
+
+    const separated = read(await create({ format: 'docx', page: {}, blocks: [
+      table, { type: 'paragraph', text: '\n\n备注' },
+      table, { type: 'paragraph', text: '新页', pageBreakBefore: true },
+    ] }))
+    expect(separated.paragraphs.slice(24, 27).map(p => p.text)).toEqual(['', '', '备注'])
+    expect(separated.paragraphs.every(p => !p.style?.spaceBefore)).toBe(true)
+    expect(separated.paragraphs.at(-1)?.style?.pageBreakBefore).toBe(true)
+  })
+
   it('turns plain and styled line breaks into independently editable paragraphs, preserving blanks, indentation and block boundaries', async () => {
     const bytes = await create({ format: 'docx', page: {}, blocks: [
       { type: 'paragraph', text: ' 石屏   松亭\n   │\r\n 入口\r', fontSize: 10, alignment: 'center', spaceAfter: 6 },

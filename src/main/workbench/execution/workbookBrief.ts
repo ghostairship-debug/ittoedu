@@ -65,12 +65,15 @@ function visibleMatrix(sheet: Worksheet) {
 export async function prepareWorkbookEntry(run: PresetRead, files?: AgentFileService) {
   const ref = workbookReference(run.record.input)
   if (!ref) throw new Error('请明确引用工作簿。')
-  const { bytes, version, name } = await readPresetMaterial(run, files, ref.path)
+  const source = await readPresetMaterial(run, files, ref.path)
+  const { bytes, version, name } = source
   if (ref.version && ref.version !== version) throw new Error('工作簿已改变。')
-  const { snapshot } = await projectEmbeddedWorkbookOffThread({ id: run.record.runId, name, bytes }, run.controller.signal)
+  const inspection = files?.workbookValues
+    ? await files.workbookValues(run.record.runId, source, run.controller.signal)
+    : (await projectEmbeddedWorkbookOffThread({ id: run.record.runId, name, bytes }, run.controller.signal)).snapshot.inspection
   const numbers = new Map<string, (number | undefined)[][]>()
   const sheets = new Map<string, unknown>()
-  for (const sheet of snapshot.inspection.sheets) {
+  for (const sheet of inspection.sheets) {
     if (sheet.state) continue
     const rows = visibleMatrix(sheet)
     if (!rows) continue

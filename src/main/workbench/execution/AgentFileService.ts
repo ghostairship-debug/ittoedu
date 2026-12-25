@@ -30,6 +30,7 @@ import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type
 import type { FieldObservation } from './officeFieldTools'
 import { bindOfficeCardEdit } from './officeCardScope'
 import { officeDraftSession } from '../office/OfficeDrafts'
+import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
@@ -86,6 +87,7 @@ export function resolveFileCreation(input: { path?: string; name?: string; kind?
 }
 
 type CapturedOfficeTarget = { session?: string; references: ExecutionFileReference[] }
+type WorkbookValues = Extract<OfficeContentInspection, { format: 'xlsx' }>
 /** Use only an unambiguous native object. A multi-area focus stays intact on the original file. */
 function officeReadObject(format: OfficeFormat, reference?: ExecutionFileReference) {
   const focus = reference?.focus
@@ -123,6 +125,7 @@ export class AgentFileService implements AgentFilePort {
   private readonly grepPages = new FileGrepPages()
   private readonly text: AgentFileText
   private office?: Promise<OfficeFileService>
+  private readonly workbookViews = new Map<string, Map<string, { version: string; values: Promise<WorkbookValues> }>>()
   // Retain only the last print per run. Subsequent page requests reuse the
   // physical layout, never the anchors of a previous inspect or a stale write.
   private readonly lastPrint = new Map<string, { path: string; version: string; pdf?: WordPreviewPdf }>()
@@ -171,6 +174,7 @@ export class AgentFileService implements AgentFilePort {
     return [...this.hostReadOnlyRoots, ...(context.readOnlyRoots ?? [])]
   }
   releaseRun(runId: string): void {
+    this.workbookViews.delete(runId)
     this.lastPrint.delete(runId)
     this.pages.releaseRun(runId); this.grepPages.releaseRun(runId); this.text.releaseRun(runId)
     this.officeBindings.delete(runId); this.capturedOfficeDrafts.delete(runId); this.fileObservations.delete(runId)
@@ -204,6 +208,20 @@ export class AgentFileService implements AgentFilePort {
     return (await this.officeService()).verifyDraftSession(target)
   }
   private officeKey(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
+  // Formula caches can predate unsaved changes. Compute from the authorized
+  // bytes once per revision so volatile values also agree with the slide data.
+  workbookValues(runId: string, source: { path: string; version: string; bytes: Uint8Array }, signal?: AbortSignal) {
+    const key = this.officeKey(source.path)
+    let views = this.workbookViews.get(runId)
+    if (!views) this.workbookViews.set(runId, views = new Map())
+    const previous = views.get(key)
+    if (previous?.version === source.version) return previous.values
+    const values = projectEmbeddedWorkbookOffThread({ id: runId, bytes: source.bytes }, signal).then(({ snapshot }) =>
+      snapshot.diagnostics?.length ? { ...snapshot.inspection, diagnostics: snapshot.diagnostics } : snapshot.inspection)
+    views.set(key, { version: source.version, values })
+    values.catch(() => { if (views.get(key)?.values === values) views.delete(key) })
+    return values
+  }
   private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array,
     inspection?: OfficeContentInspection | OfficeObjectSourceInspection,
     { printOnRead, editedDraft, createdHere }: { printOnRead?: boolean; editedDraft?: boolean; createdHere?: boolean } = {}): void {
@@ -744,7 +762,9 @@ export class AgentFileService implements AgentFilePort {
         this.rememberOfficeBinding(context.runId, binding, observedBytes, source, { printOnRead: keepPending })
         return inspect(observedBytes, { binding, object: source })
       }
-      const { observedBytes, ...inspected } = await service.inspect(binding, officeFormat(filename), { actor: 'ai', assertActive: context.assertActive })
+      const { observedBytes, ...inspected } = await service.inspect(binding, officeFormat(filename),
+        { actor: 'ai', signal: context.signal, assertActive: context.assertActive },
+        bytes => this.workbookValues(context.runId, { path: binding.path, version: binding.fileVersion, bytes }, context.signal))
       const matches = find && inspected.inspection.format === 'xlsx' ? findXlsxMatches(inspected.inspection.sheets, find) : undefined
       this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection, { printOnRead: keepPending })
       return inspect(observedBytes, matches ? { binding, matches } : inspected, inspected.inspection)

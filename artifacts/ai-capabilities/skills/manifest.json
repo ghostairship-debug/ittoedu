@@ -15,7 +15,7 @@
         "skills/orchestrate-workflow/references/web-composition-examples.md",
         "skills/orchestrate-workflow/scripts/assemble-html.mjs"
       ],
-      "version": "e7b626a87b8c4c50bac8f6f7e11d2d31fb142854c5c34a40e834b88357a6ea3b"
+      "version": "6eb5392fecc2d2e4ac3ebaa81f009df4020fe99377e6c558a2924028dfc86da0"
     },
     {
       "description": "将用户指定的已有 HTML 或多文件网页导入可编辑的果铃工程，保留原稿、布局与交互。",

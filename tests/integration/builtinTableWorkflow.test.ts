@@ -52,7 +52,7 @@ const briefSlides = [
 ]
 
 const notesTable = [['口径', '说明'], ['到馆', '人次'], ['基数', '1,200'], ['增长率', '12.5%']]
-async function briefWorkbook(visits: number) {
+async function briefWorkbook(visits: number, volatile = false) {
   const book = new ExcelJS.Workbook()
   const monthly = book.addWorksheet('月度')
   monthly.addRows([
@@ -70,6 +70,10 @@ async function briefWorkbook(visits: number) {
   monthly.getCell('D2').numFmt = '0.0%'
   monthly.getCell('D4').value = 0
   monthly.getCell('D4').numFmt = '0.0%'
+  if (volatile) {
+    monthly.getCell('E1').value = '抽签'
+    monthly.getCell('E2').value = { formula: 'RAND()', result: -1 }
+  }
   const notes = book.addWorksheet('提示')
   notes.addRows([['口径', '说明'], ['到馆', '人次'], ['基数', 1200], ['增长率', 0.125]])
   notes.getCell('B3').numFmt = '#,##0'
@@ -87,7 +91,7 @@ function reply(request: ModelRequest, text: string, input?: object, name = 'work
 }
 
 type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
-  | 'plan' | 'stale-plan' | 'pair-plan'
+  | 'plan' | 'stale-plan' | 'pair-plan' | 'brief-xlsx-selected'
   | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range' | 'brief-xlsx-mixed'
 
 async function run(mode: Mode, wordSource = documentSource) {
@@ -97,6 +101,7 @@ async function run(mode: Mode, wordSource = documentSource) {
   const workbook = mode.startsWith('brief-xlsx')
   const ask = mode === 'brief' || mode === 'brief-stale' || workbook
   const instruction = mode === 'brief-xlsx-mixed' ? '按当前稿更新来访网站的数字，另存简报.pptx 和核对.md。'
+    : mode === 'brief-xlsx-selected' ? '只发布一月的比例柱形图，附表只列一月的人次和月份。'
     : brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
     : paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
@@ -110,7 +115,7 @@ async function run(mode: Mode, wordSource = documentSource) {
   if (mode === 'brief-xlsx-mixed') await writeFile(join(workspaceRoot, 'visits.js'), 'const count = 5')
   const host = new DocumentHostService(join(root, 'documents'))
   const officeDraft = workbook ? openOfficeDraft(host.artifacts, await host.artifacts.bind(original)) : undefined
-  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17), true)
+  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17, mode === 'brief-xlsx-selected'), true)
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const reports: string[] = []
@@ -158,9 +163,14 @@ async function run(mode: Mode, wordSource = documentSource) {
         if (call) yield reply(request, '', call[1], call[0])
         else yield reply(request, '三件已保存。')
       } else if (mode === 'brief-xlsx-range') yield reply(request, '只处理所选区域。')
+      else if (mode === 'brief-xlsx-selected' && requests.length === 1) yield reply(request, '', {}, 'tools.load')
+      else if (mode === 'brief-xlsx-selected' && requests.length === 2) yield reply(request, '', { path: '到馆.xlsx' }, 'file.read')
       else if (brief) {
-        const slides = workbook || mode === 'brief-invalid' ? [briefSlides[0], { ...briefSlides[1], table: '提示' }] : briefSlides
-        if (requests.length === 1) yield reply(request, '', { targetFile: briefFile, slides })
+        const slides = mode === 'brief-xlsx-selected' ? [
+          { title: '比例', column: '月度', embed: { where: { 月: '一月' }, fields: ['月', '比例'] } },
+          { title: '明细', table: '月度', embed: { where: { 月: '一月' }, fields: ['人次', '月'] } },
+        ] : workbook || mode === 'brief-invalid' ? [briefSlides[0], { ...briefSlides[1], table: '提示' }] : briefSlides
+        if (requests.length === (mode === 'brief-xlsx-selected' ? 3 : 1)) yield reply(request, '', { targetFile: briefFile, slides })
         else yield reply(request, '没有其他操作。')
       } else if (inline && requests.length === 1) {
         // The request has already been built from the original column order.
@@ -510,6 +520,38 @@ it.each(['brief', 'brief-dirty', 'brief-xlsx'] as const)('creates a native chart
   const table = detail.shapes.find(s => s.kind === 'table')
   expect(table?.editable).toContain('tableCell')
   expect(table?.cells).toEqual(mode === 'brief-xlsx' ? notesTable : [['月', '人次'], ['一月', String(visits)], ['二月', '0']])
+}, 25_000)
+
+it('keeps file.read on recalculated draft values and projects each slide including its embedded workbook', async () => {
+  const { ended, requests, workspaceRoot, officeDraft } = await run('brief-xlsx-selected')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(requests).toHaveLength(3)
+  const read = ended.tools.find(t => t.call.name === 'file.read')?.result
+  expect(read).toMatchObject({ kind: 'read', data: { inspection: { sheets: expect.arrayContaining([
+    expect.objectContaining({ name: '月度', cells: expect.arrayContaining([
+      expect.objectContaining({ cell: 'C2', value: 17, formula: 'SUM(17,0)' }),
+    ]) }),
+  ]) } } })
+  expect(JSON.stringify(requests[2].messages)).not.toContain('99999')
+  const first = requests[0].messages.map(m => m.content).join('\n')
+  const draw = first.match(/"一月",17,"12\.5%",([\d.e-]+)/)?.[1]
+  expect(Number(draw)).toBeGreaterThanOrEqual(0)
+  expect(read).toMatchObject({ data: { inspection: { sheets: expect.arrayContaining([
+    expect.objectContaining({ cells: expect.arrayContaining([expect.objectContaining({ cell: 'E2', value: Number(draw) })]) }),
+  ]) } } })
+  expect(officeDraft?.dirty).toBe(true)
+  const bytes = await readFile(join(workspaceRoot, briefFile))
+  const deck = inspectOfficeContent(bytes, 'pptx')
+  if (deck.format !== 'pptx') throw new Error('Expected PowerPoint')
+  const [overview, detail] = deck.slides
+  const series = overview.shapes.find(s => s.chart)?.chart?.series
+  expect(series).toMatchObject([{ name: '比例', categories: ['一月'], values: [{ value: 0.125 }] }])
+  expect(detail.shapes.find(s => s.kind === 'table')?.cells).toEqual([['人次', '月'], ['17', '一月']])
+  const books = Object.entries(new OfficePackage(bytes).parts).filter(([name]) => name.endsWith('.xlsx'))
+  expect(books).toHaveLength(1)
+  const embedded = inspectOfficeContent(books[0][1], 'xlsx')
+  if (embedded.format !== 'xlsx') throw new Error('Expected embedded workbook')
+  expect(embedded.sheets.flatMap(sheet => sheet.cells.map(c => c.value))).toEqual(['月', '比例', '一月', 0.125])
 }, 25_000)
 
 it('lets a general conversation update the original site and create a native deck and checklist from a workbook', async () => {

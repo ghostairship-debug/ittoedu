@@ -94,6 +94,24 @@ describe('media file edits in original formats', () => {
     expect(file.reads.map(read => read.fileVersion)).toEqual(['1', '2'])
   })
 
+  it('uses the visible PDF order after a deletion for preview, rotation and a saved page move', async () => {
+    const document = await PDFDocument.create()
+    for (const width of [100, 200, 300, 400]) document.addPage([width, 500])
+    const file = fileOwner(await document.save())
+    const service = new MediaFilesService(file.owner)
+    const remove = { type: 'pdf.delete-page', page: 1 } as const
+    const preview = await service.preview(file.binding(), [remove])
+    expect(preview.content).toMatchObject({ pages: [{ width: 100 }, { width: 300 }, { width: 400 }] })
+    const saved = await service.save(file.binding(), [
+      remove,
+      { type: 'pdf.rotate-page', page: 2, degrees: 90 },
+      { type: 'pdf.move-page', from: 2, to: 1 },
+    ])
+    expect(saved.content).toMatchObject({ pages: [
+      { width: 100, rotation: 0 }, { width: 500, height: 400, rotation: 90 }, { width: 300, rotation: 0 },
+    ] })
+  })
+
   it('converts screen coordinates correctly for all PDF quarter turns and refuses deletion of the last page', async () => {
     const document = await PDFDocument.create()
     const page = document.addPage([300, 200]); page.setCropBox(20, 30, 240, 140)
