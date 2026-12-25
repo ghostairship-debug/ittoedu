@@ -17,6 +17,7 @@ import type { ImageGenerationService } from '../../src/main/workbench/images/Ima
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { mediaDeliveries } from '../helpers/glxMediaResources'
 import { launchTestChromium } from '../helpers/launchTestChromium'
@@ -47,6 +48,9 @@ async function run(spec: typeof svgTask | (Omit<typeof pageTask, 'call'> & {
   call: { method: string; targetFile: string; embed: 'all' | object; plan?: Record<string, string> }
 }) = pageTask, editDuringAuthoring = false) {
   const { rows, call, instruction, fragment, changed } = spec
+  const library = 'embed' in call && call.embed !== 'all' ? [{ ...libraryDraft({ name: '公开名录', brief: '', nodes: [
+    { id: 'n1', kind: 'html', label: '公开名录', task: '发布公开的名称', needs: [] },
+  ] }), id: 'list', enabled: true, updatedAt: 1, revision: 1 }] : []
   const root = await mkdtemp(join(tmpdir(), 'data-page-')), workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const host = new DocumentHostService(join(root, 'documents')), file = join(workspaceRoot, 'items.json')
   await writeFile(file, JSON.stringify(rows))
@@ -65,7 +69,7 @@ async function run(spec: typeof svgTask | (Omit<typeof pageTask, 'call'> & {
   })
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    workflowLibrary: { enabled: async () => [], hasEnabled: async () => false },
+    workflowLibrary: { enabled: async () => library, hasEnabled: async () => library.length > 0 },
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
@@ -134,6 +138,10 @@ it('removes excluded records and fields before sampling or embedding the data', 
     rows: rows.map((r, i) => ({ ...r, ['__proto__']: i === 1 })),
     call: { ...call, embed: { where: { ['__proto__']: true }, fields: ['name'] }, plan: { instructions: '只发布名称' } } })
   expect(requests).toHaveLength(2)
+  const entry = requests[0].tools?.filter(t => t.name === 'workflow')
+  expect(JSON.stringify(requests[0].messages)).toContain('公开名录')
+  expect(entry).toHaveLength(1)
+  expect(Object.keys(entry![0].inputSchema.properties as object)).toEqual(expect.arrayContaining(['goals', 'embed', 'method']))
   const page = await readFile(join(workspaceRoot, call.targetFile), 'utf8')
   for (const text of [page, JSON.stringify(requests[1].messages)]) {
     expect(text).toContain(rows[1].name)

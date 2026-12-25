@@ -97,7 +97,7 @@ import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
 import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
-import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
+import { workflowHints, type WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
 import { runAgentGraph } from './agentGraph'
@@ -3369,13 +3369,15 @@ export class ExecutionEngine {
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
-      if (pageMenu && canCompose && !library && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
+      if (pageMenu && canCompose && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
         pageMenu.unshift(turnGameEntry)
       if (methodTool) pageMenu?.push(methodTool)
-      const workbook = canCompose && this.options.files?.readCurrentMaterial && workbookReference(frozen)
-      const entry = (table || pdf || image || workbook) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
+      // Workbook methods bind their own public columns. The stand-alone briefing
+      // shortcut reads all visible cells, so don't run it before library selection.
+      const workbook = canCompose && !library && this.options.files?.readCurrentMaterial && workbookReference(frozen)
+      const entry = (table || pdf || image || workbook) && !history.length && !continuation && !frozen.skills?.length && !pageMenu
         ? await presetEntry(table ? 'table' : pdf ? 'pdf' : image ? 'image' : 'workbook', { record: { runId, input: frozen, documentPaths },
-          controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
+          controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files, !!library) : undefined
       if (entry && !methodTool) tools = [...tools, entry.tool]
       // A fixed file without a selection needs just its name. Keep discovery
       // details for other open files and active selections.
@@ -3390,11 +3392,15 @@ export class ExecutionEngine {
         else automatic[1] = guide
       }
       const entryMenu = board ? storyboardEntry
-        : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
-      const component = canCompose && !library && !entryMenu && !methodTool && !history.length && !frozen.skills?.length
+        : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
+      const component = canCompose && !entryMenu && (!methodTool || methodTool === libraryTool) && !history.length && !frozen.skills?.length
         && !options?.frozenReview && this.options.files?.readCurrentMaterial && tools.some(t => t.name === 'file.write')
         ? await prepareComponent({ record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
             permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
+      if (canCompose && library && !history.length && !continuation && !board && !component && !frozen.skills?.length) {
+        const hints = workflowHints(await canCompose.enabled(frozen.workspaceId!), frozen.instruction)
+        if (hints.length) automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。新建且用途相符时优先调用 workflow。每件写一个 goal 保留用户的具体要求，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。仅问答、修改、用途不符或无法覆盖全部交付时忽略候选。\n' + JSON.stringify(hints) })
+      }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let modelInstruction = singlePass ?? studioModelInstruction(studioSource)
       if (board) {

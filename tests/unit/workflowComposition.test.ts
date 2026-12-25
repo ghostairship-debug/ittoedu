@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { z } from 'zod'
-import { composeWorkflows, insertLibraryItem, libraryDraft, workflowCompositionSchema } from '../../src/shared/workbench/workflowComposition'
+import { composeWorkflows, insertLibraryItem, libraryDraft, workflowCompositionSchema, workflowHints } from '../../src/shared/workbench/workflowComposition'
 import { compileStudioPlan, type StudioKind, type StudioNode, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { workflowLibraryDraftSchema, type WorkflowLibraryItem } from '../../src/shared/workbench/workflowLibrary'
 import { validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
@@ -20,6 +20,22 @@ const slides = entry('p', [facts, ppt], ['np'])
 const goals = [{ goal: '带出处的引文简报', kind: 'docx' }, { goal: '校长演示', kind: 'pptx' }] as const
 const shared = '食堂周转餐具的同一批资料'
 const batch = { goals: [...goals], shared }
+
+it('uses operations only for short suggestions, not for automatic selection or disclosure', () => {
+  const note = entry('version', [node('npage', '版本记录', 'html', [], '支持对比修改前后差异，离线浏览。内部样例 PRIVATE')])
+  const catalog = [note, ...Array.from({ length: 12 }, (_, i) =>
+    entry('other' + i, [node('n1', '画册' + i, 'html', [], '展示封面，离线浏览。')]))]
+  const goal = '需要一个能对比修改的页面'
+  expect(workflowHints(catalog, goal)).toEqual([{ name: '版本记录', kinds: ['html'] }])
+  expect(composeWorkflows(catalog, { goals: [{ goal, kind: 'html' }] }, goal).status).not.toBe('ready')
+  expect(workflowHints(catalog, '离线浏览')).toEqual([])
+  const names = catalog.slice(1).map(i => i.plan.name)
+  expect(workflowHints(catalog, names.join(' '))).toHaveLength(10)
+  const selected = composeWorkflows(catalog, { goals: [{ goal, kind: 'html', recipe: '版本记录' }] }, goal)
+  expect(selected.status).toBe('ready')
+  if (selected.status === 'ready') expect(selected.plan.name).toBe(goal)
+  expect(workflowHints([{ ...note, enabled: false }], goal)).toEqual([])
+})
 
 it('resolves a batch locally through one explicitly shared source and only publishes the two products', () => {
   const catalog = [source, brief, slides]
@@ -116,6 +132,24 @@ it('suggests default labels without running an unrelated recipe or a singleton b
   expect(composeWorkflows([pair], { goals }, '').status).toBe('choice')
   const twins = entry('twins', [node('n1', '地理', 'html'), node('n2', '婚礼', 'html')])
   expect(composeWorkflows([twins], { goals: [page, page] }, '').status).toBe('choice')
+})
+
+it('keeps same-format output labels across an extra action choice without rewriting the tasks', () => {
+  const kit = entry('kit', [node('ns', '公共资料', 'search', [], '{{需求}}'),
+    node('na', '预约表单', 'html', ['ns']), node('nb', '图文海报', 'html', ['ns'])])
+  kit.plan.name = '展会整包'
+  const goals = [
+    { goal: '制作招贴页', kind: 'html' as const, recipe: '图文海报', targetFile: 'poster.html' },
+    { goal: '制作访客登记页', kind: 'html' as const, recipe: '预约表单', targetFile: 'form.html' },
+  ]
+  expect(workflowHints([kit], '使用展会整包')[0].labels).toEqual(['预约表单', '图文海报'])
+  expect(composeWorkflows([kit], { goals }, '').status).toBe('choice')
+  const pinned = { goals: goals.map(g => ({ ...g, use: 'kit@2' })) }
+  const chosen = composeWorkflows([kit], pinned, '')
+  if (chosen.status !== 'ready') throw Error(JSON.stringify(chosen))
+  expect(chosen.plan.name).toBe('制作招贴页、制作访客登记页')
+  expect(chosen.plan.nodes.map(n => n.targetFile)).toEqual([undefined, 'form.html', 'poster.html'])
+  expect(composeWorkflows([{ ...kit, revision: 3 }], pinned, '').status).toBe('unavailable')
 })
 
 it('reuses one upstream instance within a single goal even without shared', () => {

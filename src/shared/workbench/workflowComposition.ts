@@ -75,7 +75,7 @@ export function insertLibraryItem(plan: StudioPlan | null, item: WorkflowLibrary
 
 const text = z.string().trim().min(1)
 export const workflowCompositionSchema = z.object({
-  goals: z.array(z.strictObject({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional(),
+  goals: z.array(z.strictObject({ goal: text, kind: z.enum(studioKinds).optional(), use: text.optional(), recipe: text.optional(),
     targetFile: studioTargetFileSchema.optional() }).refine(matchesStudioTarget, '交付文件扩展名与目标类型不一致。')).min(1)
     .refine(goals => distinctStudioTargets(goals.map(g => g.targetFile)), '交付文件名重复，请为各件成果指定不同的文件名。'),
   shared: text.optional().describe('仅描述共用要求或来源，不用于绑定字段或授权。'),
@@ -98,7 +98,7 @@ export type CompositionResult = Decision & (
   | { status: 'choice' | 'unavailable' }
 )
 
-// Only labels are indexed. The saved task body, material and example are not instructions to the chooser.
+// Matching and binding use labels. Task text is never sent to the chooser.
 const normalize = (s: string) => s.normalize('NFKC').trim().toLowerCase()
 // A Studio default describes a format, not the user's choice of a particular recipe.
 const formats = new Set([...studioKinds, ...Object.values(studioLabels)].map(normalize))
@@ -106,12 +106,15 @@ const namesMethod = (goal: string, label: string) => {
   const name = normalize(label)
   return !!name && !formats.has(name) && normalize(goal).includes(name)
 }
-function terms(value: string) {
+function terms(value: string, includeCharacters = false) {
   return new Set(normalize(value).match(/[a-z0-9]+|[\p{Script=Han}]+/gu)?.flatMap(word =>
-    /^[a-z0-9]/.test(word) ? [word] : Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2))))
+    /^[a-z0-9]/.test(word) ? [word] : [
+      ...Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)),
+      ...(includeCharacters ? [...word] : []),
+    ]))
 }
 
-function candidate(item: WorkflowLibraryItem) {
+function candidate(item: WorkflowLibraryItem, suggest = false) {
   const files = new Set(studioDeliveryIds(item.plan))
   // A cut edge exposes a port, not necessarily a product. Keep the original
   // publication / non-file priority and use candidate HTML only as a fallback.
@@ -119,7 +122,7 @@ function candidate(item: WorkflowLibraryItem) {
   const primary = files.size ? item.plan.nodes.filter(n => files.has(n.id)) : outputs.filter(n => !isStudioFile(n.kind))
   const products = primary.length ? primary : outputs.filter(n => n.kind === 'html' && n.deliver === false)
   const names = [item.plan.name, ...item.aliases].map(normalize).filter(Boolean)
-  const keys = terms([...names, ...products.map(n => n.label)].join(' '))
+  const keys = terms([...names, ...products.map(n => n.label)].join(' '), suggest)
   return { item, products, keys, names }
 }
 type Candidate = ReturnType<typeof candidate>
@@ -155,27 +158,33 @@ function identity({ item }: Candidate) {
     item.plan.nodes.map(({ id, needs, origin, ...node }) => [node, indices(needs)])])
 }
 
-function discovery(items: WorkflowLibraryItem[], instruction: string) {
-  const catalog = items.map(candidate).filter(c => c.products.length)
+function discovery(items: WorkflowLibraryItem[], instruction: string, suggest = false) {
+  const catalog = items.map(item => candidate(item, suggest)).filter(c => c.products.length)
+  // Users often describe an operation rather than name a product. For local
+  // suggestions only, also match words in the recipe, never attached sources.
+  if (suggest) for (const { item, keys } of catalog) {
+    for (const node of item.plan.nodes) if (!isStudioSource(node.kind))
+      for (const key of terms(node.task, true)) keys.add(key)
+  }
   const frequency = new Map<string, number>()
   for (const c of catalog) for (const key of c.keys) frequency.set(key, (frequency.get(key) ?? 0) + 1)
-  const original = terms(instruction)
+  const original = terms(instruction, suggest)
   // Distinct-term BM25. Search each goal independently and interleave original wording.
   const average = catalog.reduce((total, c) => total + c.keys.size, 0) / catalog.length || 1
   const score = (row: Candidate, query: Set<string>) => {
     let sum = 0
-    for (const key of query) if (row.keys.has(key))
-      sum += Math.log((catalog.length + 1) / (frequency.get(key)! + 0.5))
+    for (const key of query) if (row.keys.has(key) && !(suggest && catalog.length > 1 && frequency.get(key)! > catalog.length / 2))
+      sum += Math.log((catalog.length + 1) / (frequency.get(key)! + 0.5)) * (suggest && key.length === 1 ? 0.4 : 1)
     return sum / (1.3 + 0.9 * row.keys.size / average)
   }
   const raw = new Map(catalog.map(row => [row, score(row, original)]))
   const identities = new Map<Candidate, string>()
-  return (goal: Goal, count: number) => {
-    const wanted = normalize(goal.goal), words = terms(wanted)
-    const hits = catalog.filter(c => c.products.length === count).map(c => ({
+  return (goal: Goal, count?: number) => {
+    const wanted = normalize(goal.goal), words = terms(wanted, suggest)
+    const hits = catalog.filter(c => count === undefined || c.products.length === count).map(c => ({
       c, exact: !formats.has(wanted) && c.names.includes(wanted), rank: score(c, words), original: raw.get(c)!,
-    })).filter(h => h.exact || h.rank || h.original)
-    const primary = hits.filter(h => h.exact || h.rank).sort((a, b) => Number(b.exact) - Number(a.exact) || b.rank - a.rank)
+    })).filter(h => h.exact || h.rank || h.original || suggest && h.c.names.some(name => namesMethod(instruction, name)))
+    const primary = hits.filter(h => suggest || h.exact || h.rank).sort((a, b) => Number(b.exact) - Number(a.exact) || b.rank - a.rank)
     const fallback = hits.filter(h => h.original).sort((a, b) => b.original - a.original)
     const seen = new Set<string>(), options: typeof hits = []
     for (let i = 0; i < Math.max(primary.length, fallback.length); i++) {
@@ -187,6 +196,27 @@ function discovery(items: WorkflowLibraryItem[], instruction: string) {
     }
     return options
   }
+}
+
+/** Orient the first decision with labels only. Resolving a method still requires
+ * the ordinary version, input, side-effect and coverage checks at invocation. */
+export function workflowHints(items: WorkflowLibraryItem[], instruction: string) {
+  const hits = discovery(items.filter(i => i.enabled), instruction, true)({ goal: instruction })
+    .filter(({ c }) => c.products.every(p => isStudioFile(p.kind) && p.deliver !== false))
+  const named = hits.filter(({ c }) => c.names.some(name => namesMethod(instruction, name)))
+  const options = named.length ? named : hits
+  const hints: { name: string; kinds: StudioNode['kind'][]; labels?: string[] }[] = []
+  let size = 0
+  for (const { c } of options) {
+    const hint = { name: c.item.plan.name, kinds: c.products.map(p => p.kind),
+      ...(c.products.length > 1 && { labels: c.products.map(p => p.label) }) }
+    const length = JSON.stringify(hint).length
+    if (size + length > 600) continue
+    hints.push(hint)
+    size += length
+    if (hints.length === 10) break
+  }
+  return hints
 }
 
 const isExternal = (node: StudioNode) => isStudioSource(node.kind) || node.kind === 'image'
@@ -460,12 +490,15 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
     }
   }
   const specified = goals.some(g => g.use)
+  // Use the model's selected label for matching only. Keep the actual brief
+  // unchanged, and never turn a suggestion into an explicit version grant.
+  const selection = goals.map(g => g.recipe ? { ...g, goal: g.recipe } : g)
   const kinds = goals.map(g => g.kind).sort().join(',')
   const possible = goals.length > 1 && goals.every(g => g.kind)
-    ? (specified ? items.filter(i => goals.every(g => g.use === ref(i))).map(candidate)
-      : search({ goal: goalText }, goals.length).filter(h => h.rank).map(h => h.c))
+    ? (specified ? items.filter(i => goals.every(g => g.use === ref(i))).map(item => candidate(item))
+      : search({ goal: selection.map(g => g.goal).join('、') }, goals.length).filter(h => h.rank).map(h => h.c))
       .filter(c => c.products.map(p => p.kind).sort().join(',') === kinds)
-      .map(c => bundleCoverage(c, goals))
+      .map(c => bundleCoverage(c, selection))
     : []
   const bundles = possible.filter(b => b !== undefined)
   let bundleFailure: string | undefined
@@ -520,7 +553,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
   if (specified && bundles.length === 1) take(bundles[0].c, 0)
   else if (whole) take(whole.c, 0, whole.option)
   else if (!specified && feasibleBundles.length > 0) {
-    const singles = goals.map(singleMethods)
+    const singles = selection.map(singleMethods)
     if (!takeCompleteSingles(singles.map(s => s.automatic))) {
       singles.forEach(({ ranked }, i) => pending.set(i, ranked))
     }
@@ -533,7 +566,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
         : items.some(i => goal.use!.startsWith(i.id + '@')) ? '指定方法版本冲突，请重新选择。' : '指定方法已停用或不存在。' })
       continue
     }
-    const { automatic, ranked } = singleMethods(goal)
+    const { automatic, ranked } = singleMethods(selection[index])
     if (automatic) take(automatic, index)
     else pending.set(index, ranked)
   }

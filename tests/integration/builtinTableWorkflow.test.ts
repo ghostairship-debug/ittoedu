@@ -218,7 +218,11 @@ it.each(['create', 'library'] as const)('uses one tool-free author and saves a w
   const { ended, workspaceRoot, original, requests, runs, reports } = await run(mode)
   const tool = requests[0].tools?.find(t => t.name === 'workflow')
   expect(JSON.stringify(tool)).toContain('builtin.table@1')
-  expect(tool?.inputSchema.required).toEqual([mode === 'library' ? 'goals' : 'method'])
+  if (mode === 'library') {
+    expect(requests[0].tools?.filter(t => t.name === 'workflow')).toHaveLength(1)
+    expect(Object.keys(tool!.inputSchema.properties as object)).toEqual(expect.arrayContaining(['goals', 'choices', 'method', 'plan']))
+    expect(tool?.inputSchema.required).toBeUndefined()
+  } else expect(tool?.inputSchema.required).toEqual(['method'])
   expect(ended.status, JSON.stringify({ failure: ended.failure, nodes: ended.workflow?.nodes,
     errors: ended.tools.filter(t => t.result?.kind === 'error').map(t => t.result) })).toBe('completed')
   expect(ended.requests).toHaveLength(1)

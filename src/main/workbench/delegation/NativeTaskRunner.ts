@@ -193,7 +193,7 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
   if (inputs.provided !== undefined) materials.push(inputs.provided)
   return { instruction: [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
     html
-      ? '直接返回完整单文件 HTML 源码，内联样式和脚本，常改的内容尽量保留为可编辑文字。不要附说明或代码围栏。'
+      ? '直接返回完整单文件 HTML 源码，内联样式和脚本，常改的内容尽量保留为可编辑文字。方法中要求但本次材料未提供的事实留空或省略，不要编造。不要附说明或代码围栏。'
       : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n') }
 }
 

@@ -352,7 +352,8 @@ async function joint(h: Project) {
       { data: { status: 'unavailable', gaps: [{ reason: expect.stringContaining('授权') }] } },
       { data: { status: 'running' } },
     ])
-    expect(enabled.mock.calls).toEqual(actions.map(() => ['local']))
+    // The initial suggestions and each subsequent call use the current library.
+    expect(enabled.mock.calls).toEqual([['local'], ...actions.map(() => ['local'])])
     expect(workflowMaterials.mock.calls).toEqual(actions.map(() => [{ workspaceId: 'local', runId: started.runId }]))
     expect(result.workflow, JSON.stringify(result.tools.filter(t => t.result?.kind === 'error'))).toMatchObject({
       revision: 4, status: 'completed', nodes: { accept: { status: 'succeeded' } } })
@@ -518,7 +519,7 @@ it('rejects orphan choices and model-supplied pins, even alongside explicit sele
       { kind: 'error', message: expect.stringContaining('目标') },
       { kind: 'error', message: expect.stringContaining('sourceDigest') },
     ])
-    expect(enabled).toHaveBeenCalledTimes(1)
+    expect(enabled).toHaveBeenCalledTimes(2) // suggestions, then the one valid discovery
     expect(result.workflow).toBeUndefined()
   } finally { await engine.shutdown() }
 }, 15000)

@@ -34,7 +34,7 @@ export class WorkflowLibraryStore implements WorkflowLibraryAPI {
     } finally { db.close() }
   }
 
-  /** Ordinary chat only needs a presence bit, not the names or bodies of hundreds of graphs. */
+  /** Check availability without decoding definitions for continuations and edits. */
   hasEnabled(workspaceId: string): Promise<boolean> {
     return this.open(db => !!db.prepare('SELECT 1 FROM library WHERE workspace=? AND enabled=1 LIMIT 1').get(workspaceId), { empty: false })
   }

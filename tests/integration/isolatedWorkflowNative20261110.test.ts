@@ -113,10 +113,11 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
           context: [{ role: 'assistant' as const, content: 'PRIVATE_HISTORY' }] }) })
     const ended = await engine.wait(started.runId)
     expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools.map(t => t.result) })).toBe('completed')
-    expect(enabled).toHaveBeenCalledTimes(byChat ? 1 : 0)
+    expect(enabled).toHaveBeenCalledTimes(byChat ? 2 : 0)
     if (byChat) {
       expect(enabled).toHaveBeenCalledWith('local')
       expect(requests[0].tools?.filter(t => t.name === 'workflow')).toHaveLength(1)
+      expect(JSON.stringify(requests[0].messages)).toContain('候选流程')
       expect(JSON.stringify(requests[0])).not.toMatch(/SUMMARIZE|MAKE_PAGE/)
     }
     expect(JSON.stringify(requests)).not.toMatch(/DECOY_|UNRELATED_|OTHER_|def_410/)
