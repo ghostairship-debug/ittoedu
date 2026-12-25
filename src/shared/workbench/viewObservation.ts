@@ -35,7 +35,7 @@ export const viewObserveInputSchema = z.union([
   z.object(observeOptions).strict(),
 ]).refine(value => !(value.cursor && value.viewport), '改变观察尺寸请省略 cursor 并重新观察')
   .refine(value => !(value.detail === 'state' && value.clip), 'clip 用于裁剪截图，只查状态请省略 clip')
-  .refine(value => value.detail !== 'errors' || !(value.viewport || value.clip || value.cursor
+  .refine(value => value.detail !== 'errors' || !(value.clip || value.cursor
     || value.query !== undefined || value.offset !== undefined || value.limit !== undefined),
     'errors 只读取当前 HTML 预览已捕获的错误，不接受截图或分页参数')
 export type ViewObserveInput = z.infer<typeof viewObserveInputSchema>

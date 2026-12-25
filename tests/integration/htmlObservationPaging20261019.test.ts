@@ -182,9 +182,18 @@ it('reads late HTML errors without replacing the current image, cursor or check 
   expect(first).toMatchObject({ kind: 'read', data: { errors: [], generation: 1 } })
   if (first.kind !== 'read') throw new Error('Expected preview')
   const { image, elements, elementsPage } = first.data as HtmlActionObservation
+  const viewport = { width: 400, height: 300 }, requestedViewport = { width: 420, height: 900 }
+  const otherSize = { path: join(root, 'index.html'), detail: 'errors', viewport: requestedViewport }
+  const missing = await observe('other-size', otherSize)
+  expect(missing).toMatchObject({ kind: 'read', data: { status: 'unverified', requestedViewport, viewport,
+    currentErrors: [], message: expect.stringContaining('detail=state') } })
+  expect(missing).not.toHaveProperty('data.errors')
   const issue = { level: 'error' as const, message: 'Failed after first paint', source: 'index.html', line: 3 }
   report(issue)
   expect(await observe('errors', { detail: 'errors' })).toMatchObject({ kind: 'read', data: { errors: [issue] } })
+  expect(await observe('same-size', { ...otherSize, viewport })).toMatchObject({ kind: 'read', data: { viewport, errors: [issue] } })
+  expect(await observe('other-again', otherSize)).toMatchObject({ kind: 'read', data: { status: 'unverified',
+    requestedViewport, viewport, currentErrors: [issue] } })
   expect(await observe('next', { cursor: elementsPage!.nextCursor })).toMatchObject({
     kind: 'read', data: { image, generation: 1, elementsPage: { offset: 1 } },
   })

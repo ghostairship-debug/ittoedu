@@ -61,6 +61,10 @@ export interface HtmlActionIdentity {
   url: string
 }
 
+type HtmlErrorReport = { identity: HtmlActionIdentity; viewport?: ObservationViewport } & (
+  | { errors: HtmlActionDiagnostic[] }
+  | { status: 'unverified'; requestedViewport: ObservationViewport; message: string; currentErrors: HtmlActionDiagnostic[] })
+
 interface HtmlPageObservation {
   actionReceipt?: ActionReceiptFacts
   identity: HtmlActionIdentity
@@ -204,11 +208,11 @@ export class HtmlActionService {
   executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
     action: { name: 'html.observe'; input: VisualObservationInput; operationId?: string }): Promise<HtmlActionObservation>
   executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
-    action: { name: HtmlActionToolName; input: unknown; operationId?: string }): Promise<HtmlPageObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }>
+    action: { name: HtmlActionToolName; input: unknown; operationId?: string }): Promise<HtmlPageObservation | HtmlErrorReport>
   async executeDocumentAction(runId: string,
     document: { documentId: string; epoch: string; revision: number; tabId?: string },
     action: { name: HtmlActionToolName; input: unknown; operationId?: string },
-  ): Promise<HtmlPageObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
+  ): Promise<HtmlPageObservation | HtmlErrorReport> {
     if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & {
       index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture }
@@ -243,7 +247,16 @@ export class HtmlActionService {
     if (!session || session.identity.revision !== document.revision)
       throw new Error('请先观察当前 HTML 源码版本，再执行页面动作')
     if (action.name === 'html.navigate') return this.navigate(runId, input.index!, action.operationId)
-    if (action.name === 'html.errors') return this.errors(runId)
+    if (action.name === 'html.errors') {
+      // A diagnostic read must not resize or reload a live preview. Its log
+      // cannot establish the absence of errors at a different viewport.
+      const { identity, viewport, errors } = await this.errors(runId)
+      if (input.viewport && !sameViewport(input.viewport, viewport)) return {
+        identity, status: 'unverified', requestedViewport: input.viewport, viewport,
+        message: '未切换视口。currentErrors 仅为当前预览已有日志。要检查指定尺寸，用同一目标和 viewport 将 view.observe 改为 detail=state。',
+        currentErrors: errors }
+      return { identity, viewport, errors }
+    }
     if (!action.operationId) throw new Error('HTML 操作缺少宿主执行身份')
     return this.action(runId, action.operationId, input.handle!, action.name === 'html.click'
       ? { type: 'click', gesture: input.gesture } : { type: 'input', value: input.value! }, input.detail, input.expect) as Promise<HtmlPageObservation>
@@ -770,10 +783,11 @@ export class HtmlActionService {
     return this.action(runId, input.operationId, input.handle, { type: 'input', value: input.value }) as Promise<HtmlActionObservation>
   }
 
-  async errors(runId: string): Promise<{ identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
+  async errors(runId: string) {
     const session = this.requireHtml(runId)
     await this.assertCurrent(session)
-    return { identity: { ...session.identity, url: reportUrl(session.identity.url) }, errors: reportErrors(session) }
+    return { identity: { ...session.identity, url: reportUrl(session.identity.url) },
+      viewport: session.lastObservation?.viewport, errors: reportErrors(session) }
   }
 
   async readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }> {
