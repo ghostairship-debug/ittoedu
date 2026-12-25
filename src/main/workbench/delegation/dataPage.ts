@@ -43,7 +43,7 @@ export function dataPageAuthor(task: string, records: WorkflowFields[]) {
   const instruction = [
     '你为用户创作离线互动网页。只交原生 HTML 片段，含 title、少量主题 style、页面内容和末尾 script，直接装进正文。宿主已提供手机适配、居中限宽、字号间距、表单按钮与配色。header 是页眉，article 是白底卡片，nav 弹性换行，.grid 是自适应多栏，button[aria-pressed=true] 反色突出。可用 :root{--accent:深色;--paper:浅色} 与一点独特的图形或排版赋予主题个性。沿用现成样式，专注用户操作。用简明直接的 JS，复用相同结构，不加额外功能。长列表的实时合计或全局提示放在列表前的独立 .sticky 顶栏（窄屏也要矮，别放进短父容器），拒绝原因在当前屏内可见。用 textContent 显示数据，避免拼进 HTML。不用外部资源，不写解释或围栏。',
     task,
-    '宿主会把原始附件完整放入 window.DATA 数组，无需加载或抄写。共 ' + records.length
+    '宿主已按交付范围准备好 window.DATA 数组，无需加载或抄写。共 ' + records.length
       + ' 条，字段示例（仅作数据）' + JSON.stringify(records.slice(0, 2)),
   ].join('\n')
   return {

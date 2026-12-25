@@ -2,8 +2,9 @@
 import { expect, it } from 'vitest'
 import { zipSync } from 'fflate'
 import { archiveStory, emptyStory, moveShot, openStoryArchive, sourceAt, storyPrompt, storyTime, storyTimeline, validateStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
-import { applyStoryboard, applyTimeline, resolveClip, resolveTimeline, storyboardProposal, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
+import { applyStoryboard, applyTimeline, boardFacts, resolveClip, resolveTimeline, storyboardProposal, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
 import { studioChanges } from '../../src/renderer/workbench/studio/studioProposal'
+import { captionAt, writeVtt } from '../../src/renderer/workbench/studio/storyboardCaptions'
 
 function project() {
   const value = emptyStory()
@@ -13,6 +14,52 @@ function project() {
   value.media.set(shot.asset, new Blob([new Uint8Array([1, 4, 8])], { type: shot.mime }))
   return value
 }
+
+it('reuses numbered project media without copying timing or captions from the donor', async () => {
+  const { story, media } = project()
+  const [first, second] = story.shots
+  const other = { ...first, asset: crypto.randomUUID(), id: crypto.randomUUID(), name: '傍晚.mp4',
+    mime: 'video/mp4' as const, duration: 4, caption: '落日', muted: true, end: 2.5 }
+  story.shots.push(other)
+  media.set(other.asset, new Blob(['clip'], { type: other.mime }))
+  const input = boardFacts(story)
+  expect(input).not.toContain(other.asset)
+  expect(storyPrompt(story).match(/素材号 \d+/g)).toEqual(['素材号 1', '素材号 1', '素材号 2'])
+  expect(JSON.parse(input.split('\n').at(-1)!).rows.map((r: number[]) => r[1])).toEqual([1, 1, 2])
+  const target = storyboardProposal(story, 'timeline:test')
+  const edit = (id: number, source: number, seconds?: number, current = target) =>
+    studioChanges(JSON.stringify({ changes: [{ id, patch: { source, seconds } }] }), target, current)
+  const changes = edit(1, 2)
+  expect(timelineSummary(story.shots, changes)).toContain('第 1 镜改用「傍晚.mp4」')
+  const next = applyStoryboard(story, changes)
+  const reopened = openStoryArchive(await archiveStory({ story: next, media }))
+  expect(reopened.story.shots).toEqual([{ ...first, asset: other.asset, name: other.name, mime: other.mime, duration: 4 }, second, other])
+  expect(reopened.media.size).toBe(2)
+  expect(() => edit(2, 2)).toThrow(/时间区间/)
+  expect(applyStoryboard(story, edit(2, 2, .5)).shots[1].end).toBe(3.7)
+  expect(() => edit(1, 3)).toThrow(/素材号/)
+  const moved = storyboardProposal({ ...story, shots: [other, first, second] }, 'timeline:test')
+  expect(() => edit(1, 2, undefined, moved)).toThrow(/原选区/)
+  const still = { ...other, mime: 'image/png' as const, start: 0, duration: null }
+  const mixed = storyboardProposal({ ...story, shots: [first, still] }, 'timeline:test')
+  expect(() => studioChanges('{"changes":[{"id":1,"patch":{"source":2}}]}', mixed, mixed)).toThrow(/同类型/)
+})
+
+it('retains timed subtitles on replacement and redistributes a kept total if the replacement is shorter', () => {
+  const { story } = project()
+  const [first, other] = story.shots
+  Object.assign(first, { start: 0, end: 7 })
+  Object.assign(other, { start: 0, end: 1, asset: crypto.randomUUID(), duration: 4 })
+  function edit(patch: object, intent?: object) {
+    const target = storyboardProposal(story, 'timeline:test')
+    return applyStoryboard(story, studioChanges(JSON.stringify({ changes: [{ id: 1, patch }], intent }), target, target))
+  }
+  expect(edit({ source: 2 }, { totalSeconds: 'keep' }).shots.map(s => s.end)).toEqual([4, 4])
+  Object.assign(first, { start: 5, end: 8, rate: 1.5, cues: [{ start: 5.3, end: 6.5, text: '花开' }] })
+  const cut = edit({ source: 2, start: 0 })
+  expect(captionAt(cut.shots[0], .4)).toContain('花开')
+  expect(writeVtt(cut)).toContain('00:00:00.200 --> 00:00:01.000\n花开')
+})
 
 it('persists one embedded source across splits, trims and reordered shots, without local paths in the AI draft', async () => {
   const source = project()

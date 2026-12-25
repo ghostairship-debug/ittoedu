@@ -29,7 +29,7 @@ const rows = [{ name: '首条样本', count: 0 }, { name: '次条样本', count:
   { name: '末条原文</script><i id="escaped">不是标记</i>', count: 2 }]
 const changed = JSON.stringify([...rows.slice(0, 2), { name: '只修改未抽样的记录', count: 2 }])
 const instruction = '把引用的记录做成 index.html，点击按钮后查看最后一条的名称。'
-const call = { method: 'builtin.data-page@1', targetFile: 'index.html' }
+const call = { method: 'builtin.data-page@1', targetFile: 'index.html', embed: 'all' as const }
 const fragment = `<button id="last">查看末条</button><output id="value"></output>
 <script>document.querySelector('#last').onclick=()=>{document.querySelector('#value').textContent=window.DATA.at(-1).name}</script>`
 
@@ -43,7 +43,9 @@ const svgTask = {
   changed: JSON.stringify([svgRows[0], { ...svgRows[1], name: '江湾&<河>' }, svgRows[2]]),
 }
 
-async function run(spec = pageTask, editDuringAuthoring = false) {
+async function run(spec: typeof svgTask | (Omit<typeof pageTask, 'call'> & {
+  call: { method: string; targetFile: string; embed: 'all' | object; plan?: Record<string, string> }
+}) = pageTask, editDuringAuthoring = false) {
   const { rows, call, instruction, fragment, changed } = spec
   const root = await mkdtemp(join(tmpdir(), 'data-page-')), workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const host = new DocumentHostService(join(root, 'documents')), file = join(workspaceRoot, 'items.json')
@@ -101,7 +103,7 @@ async function run(spec = pageTask, editDuringAuthoring = false) {
     expect(task).not.toContain('江湾')
     expect(task).toContain(String(Math.max(...rows.map(row => row.count))))
     expect(task).toContain(String(rows.reduce((sum, row) => sum + row.count, 0)))
-  } else {
+  } else if ('embed' in call && call.embed === 'all') {
     for (const row of rows.slice(0, 2)) expect(task).toContain(row.name)
     expect(task).not.toContain('末条原文')
   }
@@ -125,6 +127,20 @@ it('embeds all records safely after one tool-free author sees only two samples',
     await page.getByRole('button', { name: '查看末条' }).click({ timeout: 2500 })
     expect(await page.locator('#value').textContent()).toBe(rows[2].name)
   } finally { await browser.close() }
+}, 25_000)
+
+it('removes excluded records and fields before sampling or embedding the data', async () => {
+  const { requests, workspaceRoot } = await run({ ...pageTask, instruction: '只发布标记为公开的名称，源码不要附上数量。',
+    rows: rows.map((r, i) => ({ ...r, ['__proto__']: i === 1 })),
+    call: { ...call, embed: { where: { ['__proto__']: true }, fields: ['name'] }, plan: { instructions: '只发布名称' } } })
+  expect(requests).toHaveLength(2)
+  const page = await readFile(join(workspaceRoot, call.targetFile), 'utf8')
+  for (const text of [page, JSON.stringify(requests[1].messages)]) {
+    expect(text).toContain(rows[1].name)
+    expect(text).not.toContain(rows[0].name)
+    expect(text).not.toContain('末条原文')
+    expect(text).not.toContain('count')
+  }
 }, 25_000)
 
 it('keeps a newer unsaved edit and does not publish a page based on the previous draft', async () => {

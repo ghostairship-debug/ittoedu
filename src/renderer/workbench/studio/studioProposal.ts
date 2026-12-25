@@ -10,7 +10,7 @@ export const fieldNames: Record<string, string> = {
   width: '宽度', height: '高度', x: '横坐标', y: '纵坐标', rotation: '旋转', opacity: '不透明度',
   color: '颜色', fontSize: '字号', radius: '圆角', fit: '适配', bold: '粗体', align: '对齐', blend: '混合模式',
   border: '描边', borderWidth: '描边宽度', gradient: '渐变色', gradientAngle: '渐变角度', flip: '水平翻转', flipY: '垂直翻转', hidden: '隐藏图层',
-  position: '顺序', seconds: '时长（秒）', offset: '字幕偏移（秒）', volume: '音量', rate: '播放倍速', ratio: '画幅',
+  position: '顺序', seconds: '时长（秒）', offset: '字幕偏移（秒）', volume: '音量', rate: '播放倍速', ratio: '画幅', source: '素材号',
 }
 
 /** Validate against both the sent and the current selection. The editor owning

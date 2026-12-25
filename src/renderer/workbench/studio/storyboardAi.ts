@@ -1,13 +1,28 @@
 import { z } from 'zod'
 import { boardEditingPrompt } from '../../../shared/workbench/storyboardChat'
-import { frameSizes, maxRate, minRate, minSeconds, shotSchema, shotSeconds, sourceAt, storyTime, storyTimeline, type Story, type StoryShot } from './storyboard'
+import { boardSources, frameSizes, maxRate, minRate, minSeconds, shotSchema, shotSeconds, sourceAt, storyTime, storyTimeline, type Story, type StoryShot } from './storyboard'
 import type { ProposalTarget, StudioChange } from './studioProposal'
 
 const ms = (seconds: number) => Math.round(seconds * 1000)
 const length = (shot: StoryShot) => ms(shotSeconds(shot))
 const outPoint = (shot: StoryShot, millis: number) => Number(sourceAt(shot, millis / 1000).toFixed(9))
-function retime(shot: StoryShot, patch: StudioChange['patch']) {
+function retime(shot: StoryShot, patch: StudioChange['patch'], sources?: StoryShot[]) {
   const next = { ...shot, start: Number(patch.start ?? shot.start) }
+  if (patch.source !== undefined) {
+    const n = patch.source
+    const source = typeof n === 'number' && Number.isInteger(n) && sources?.[n - 1]
+    if (!source || (source.duration === null) !== (shot.duration === null))
+      throw new Error('请从当前分镜中选择同类型的素材号，视频换视频，静帧换静帧。')
+    const { asset, name, mime, duration } = source
+    Object.assign(next, { asset, name, mime, duration })
+    // Cues are stored on the original source clock. Move them with the clip
+    // when its content is replaced, leaving ordinary trims on their own clock.
+    if (asset !== shot.asset && shot.cues && next.start !== shot.start) {
+      const offset = next.start - shot.start
+      next.cues = shot.cues.flatMap(cue => cue.end + offset > 0
+        ? [{ ...cue, start: Math.max(0, cue.start + offset), end: cue.end + offset }] : [])
+    }
+  }
   if (patch.rate !== undefined) {
     const rate = Number(patch.rate)
     if (shot.duration === null || !(rate >= minRate && rate <= maxRate)) throw new Error('视频倍速超出可用范围。')
@@ -83,17 +98,20 @@ export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], int
   if (order && (order.length !== shots.length || new Set(order).size !== order.length || order.some(n => n > shots.length)))
     throw new Error('重排时每个原镜头编号必须出现一次。')
   if (weights && weights.length !== shots.length) throw new Error('请按原顺序给出每个镜头的相对权重。')
+  const sources = boardSources(shots)
   const patches = new Map(changes.map(({ id, patch }) => [id, patch]))
   const intervals = shots.map((shot, i) => {
     const patch = { ...patches.get(shot.id) }
     if ('position' in patch && patch.position !== i + 1) throw new Error('请通过 order 指定完整镜头顺序。')
     if (order) patch.position = order.indexOf(i + 1) + 1
-    const next = retime(shot, patch)
+    const next = retime(shot, patch, sources)
     const { start } = next
-    const max = Math.floor(((shot.duration ?? 3600) - start) * 1000 / (next.rate ?? 1) + 1e-7)
+    const max = Math.floor(((next.duration ?? 3600) - start) * 1000 / (next.rate ?? 1) + 1e-7)
     const original = length({ ...next, start: shot.start })
     const time = patch.seconds === undefined ? original : ms(Number(patch.seconds))
-    const unchanged = patch.seconds === undefined ? (next.rate ?? 1) === (shot.rate ?? 1) : patch.seconds === length(shot) / 1000
+    const unchanged = patch.seconds === undefined
+      ? (next.rate ?? 1) === (shot.rate ?? 1) && start + (shot.end - shot.start) <= (next.duration ?? 3600) + 1e-9
+      : patch.seconds === length(shot) / 1000
     const pendingTrim = patch.seconds === undefined && align?.some(point => point.trim === i + 1)
     if (start < 0 || max < min || time < min && !pendingTrim || patch.seconds !== undefined && !unchanged && time > max)
       throw new Error(`镜头 ${i + 1} 的入点或指定时长超出可用范围。`)
@@ -113,16 +131,16 @@ export function resolveTimeline(shots: StoryShot[], changes: StudioChange[], int
   return result
 }
 
-/** The proposal can only change timing, order, captions and presentation.
- * Media, clip identity and source type always come from the existing project. */
+/** Media and clip identity always come from the existing project. */
 export function applyTimeline(shots: StoryShot[], changes: StudioChange[]) {
+  const sources = boardSources(shots)
   const patches = new Map(changes.map(({ id, patch }) => [id, patch]))
   const next: StoryShot[] = []
   shots.forEach((shot, i) => {
     const patch = patches.get(shot.id) ?? {}
     const index = Number(patch.position ?? i + 1) - 1
     if (next[index] || !Number.isInteger(index) || index < 0 || index >= shots.length) throw new Error('镜头顺序无效。')
-    const updated = retime(shot, patch)
+    const updated = retime(shot, patch, sources)
     // A displayed 2.667 s may be 4/1.5 s in the source. Keeping it must
     // preserve the original clock, including fractions of a millisecond.
     const locked = patch.seconds === length(shot) / 1000
@@ -131,7 +149,7 @@ export function applyTimeline(shots: StoryShot[], changes: StudioChange[]) {
       : outPoint(updated, locked ? shotSeconds(shot) * 1000 : ms(Number(patch.seconds)))
     const result = shotSchema.safeParse({ ...updated, end, caption: patch.caption ?? shot.caption,
       fit: patch.fit ?? shot.fit, muted: patch.muted ?? shot.muted })
-    if (!result.success || end > (shot.duration ?? 3600)) throw new Error(`镜头 ${i + 1} 的时间区间、字幕或适配方式无效。`)
+    if (!result.success || end > (updated.duration ?? 3600)) throw new Error(`镜头 ${i + 1} 的时间区间、字幕或适配方式无效。`)
     next[index] = result.data
   })
   return next
@@ -142,7 +160,9 @@ export function timelineSummary(shots: StoryShot[], changes: StudioChange[]) {
   const next = applyTimeline(shots, changes)
   const limits = changes.some(({ patch }) => 'seconds' in patch || 'start' in patch)
     ? next.flatMap((shot, i) => shot.duration !== null && shot.duration === shot.end ? [i + 1] : []) : []
-  return `总时长　${total(shots)} → ${total(next)}` + (limits.length ? `。调整后的第 ${limits.join('、')} 镜已到原片末尾。` : '')
+  const swaps = next.flatMap((s, i) => shots.find(old => old.id === s.id)?.asset !== s.asset
+    ? [`第 ${i + 1} 镜改用「${s.name}」`] : [])
+  return [`总时长　${total(shots)} → ${total(next)}`, ...swaps].join('。') + (limits.length ? `。调整后的第 ${limits.join('、')} 镜已到原片末尾。` : '')
 }
 
 const frame = 'story:frame'
@@ -208,19 +228,25 @@ export function boardFacts(story: Story, discussion = false) {
     return JSON.stringify({ name: s.name, sourceSeconds: s.duration, ...timelineItem(s, 0).values, end: s.end, ratio: story.ratio,
       ...(discussion ? { title: story.title, cues: s.cues } : {}) })
   }
-  const sources = new Map(story.shots.map(s => [s.asset, [s.name, s.duration]]))
-  const keys = [...sources.keys()]
+  const sources = boardSources(story.shots)
+  const keys = sources.map(s => s.asset)
   const rows = story.shots.map((s, i) => [i + 1, keys.indexOf(s.asset) + 1, s.start, s.end, s.rate ?? 1,
     length(s) / 1000, s.fit, s.muted, s.caption, ...(discussion && s.cues?.length ? [s.cues] : [])])
   return '只提供数据。素材从1起，含名称和原长(null为静帧)。镜号、素材号、入点、出点、倍速、成片秒数、适配、静音、字幕'
     + (discussion && story.shots.some(s => s.cues?.length) ? '、可选分时字幕（原片或静帧秒）' : '') + '\n'
-    + JSON.stringify({ title: discussion ? story.title : undefined, ratio: story.ratio, sources: [...sources.values()], rows })
+    + JSON.stringify({ title: discussion ? story.title : undefined, ratio: story.ratio, sources: sources.map(s => [s.name, s.duration]), rows })
 }
 
 export function storyboardProposal(story: Story, scope: string): ProposalTarget {
   const shots = story.shots
+  const assets = boardSources(shots).map(s => s.asset)
+  const items = shots.map((s, i) => {
+    const item = timelineItem(s, i)
+    return { ...item, values: { ...item.values, source: assets.indexOf(s.asset) + 1 } }
+  })
   return {
-    scope, items: [...shots.map(timelineItem), { id: frame, label: '整条分镜', values: { ratio: story.ratio } }],
+    // A numbered replacement must never bind to a different source after reordering.
+    scope: scope + ':' + assets.join(','), items: [...items, { id: frame, label: '整条分镜', values: { ratio: story.ratio } }],
     resolve(changes, intent, notice) {
       if (typeof intent === 'string' && changes.length) {
         notice?.('只应用下方列出的修改。以下文字说明未转为操作：' + intent)

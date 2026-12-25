@@ -75,11 +75,16 @@ export const storyTime = (seconds: number) => {
   const t = Math.round(seconds * 100)
   return [Math.floor(t / 6000), Math.floor(t / 100) % 60, t % 100].map(n => String(n).padStart(2, '0')).join(':').replace(/:(\d\d)$/, '.$1')
 }
+// Use the same source numbers in draft references and editing suggestions, even after splits.
+export function boardSources(shots: StoryShot[]) {
+  return [...new Map(shots.map(s => [s.asset, s])).values()]
+}
 export function storyPrompt(story: Story) {
   const rows = storyTimeline(story.shots)
+  const assets = boardSources(story.shots).map(s => s.asset)
   const lines = rows.map(({ shot, start, end }, index) => {
     const source = shot.duration === null ? '静帧' : '原片 ' + storyTime(shot.start) + '–' + storyTime(shot.end) + (shot.rate && shot.rate !== 1 ? ' ×' + shot.rate : '') + (shot.muted ? ' 静音' : ' 保留原声')
-    return (index + 1) + '. ' + storyTime(start) + '–' + storyTime(end) + '  ' + JSON.stringify(shot.name) +
+    return (index + 1) + '. ' + storyTime(start) + '–' + storyTime(end) + '  素材号 ' + (assets.indexOf(shot.asset) + 1) + ' ' + JSON.stringify(shot.name) +
       '（' + source + (shot.duration === null ? '' : '，原长' + shot.duration + '秒') +
       '，成片' + Number(shotSeconds(shot).toFixed(3)) + '秒，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
       (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '') +
