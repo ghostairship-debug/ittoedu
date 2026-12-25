@@ -2228,7 +2228,7 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['html.create', 'tools.load'].map(wire))
+  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['game.create', 'html.create', 'tools.load'].map(wire))
   expectStaticTools(h.bodies.slice(1), ['view.observe', 'view.check'], 'empty')
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
@@ -2719,7 +2719,7 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests).toHaveLength(6)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expect(requests[0].tools.map(tool => tool.name)).toEqual(['html.create', 'tools.load'].map(wire))
+  expect(requests[0].tools.map(tool => tool.name)).toEqual(['game.create', 'html.create', 'tools.load'].map(wire))
   expectToolsAfterCreation(requests.slice(1), 0, [...deliveryTools, 'view.observe', 'view.check'])
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)

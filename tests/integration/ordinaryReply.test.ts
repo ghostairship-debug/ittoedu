@@ -34,7 +34,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'game.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
@@ -1513,12 +1513,46 @@ it('continues an interrupted html.create across retries and reviews only the ass
   expect(await readFile(join(workspace.rootPath, path), 'utf8')).toBe(first + middle + tail)
 })
 
+it.each([true, false])('creates a turn game using one tool-free author and verifies it (finish=%s)', async finish => {
+  const source = 'const game={title:"落子",keys:{"计数":"Space"}}; let n=0;function play(a){if(a)n++;return [[String(n)],""]}function paint(ctx){}'
+  const { send, requests, documents, workspace } = await fixture([
+    { name: 'game.create', input: { path: 'board.html', finish } }, '{"click":"计数","text":"1"}\n' + source,
+    '点击计数即可落子。',
+  ])
+  previewPage(documents)
+  const text = '新建单屏回合游戏，点击计数落子。' + (finish ? '' : '实测完成后另回复一句话说明玩法。')
+  const run = await send(text)
+  expect(requests).toHaveLength(finish ? 2 : 3)
+  expect(requests[1].tools ?? []).toEqual([])
+  expect(requests[1].messages.at(-1)?.content).toBe(text)
+  expect(run.requests[1].kind).toBe('game-author')
+  expect(run.tools.map(t => t.call.name)).toEqual(['game.create', 'file.write', 'view.observe', 'view.observe', 'view.check'])
+  expect(run.tools.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
+  expect(await readFile(join(workspace.rootPath, 'board.html'), 'utf8')).toContain(source)
+  expect(executionFinalReply(run)).toBe(finish ? null : '点击计数即可落子。')
+})
+
+it('drops a game draft if the user changes the request during authorship', async () => {
+  const { send, requests, service, workspace, documents } = await fixture([
+    { name: 'game.create', input: {} }, '{"click":"落子","text":"1"}\nconst game={title:"旧局"}', '先讨论玩法。',
+  ], 'supported', async turn => {
+    if (turn === 2) await service.engine.steer(wait.mock.calls[0][0], randomUUID(), '先别建游戏，只讨论玩法。')
+  })
+  const wait = vi.spyOn(service.engine, 'wait')
+  previewPage(documents)
+  const run = await send('做一个按键落子的小游戏。')
+  expect(requests[2].tools?.map(t => t.function.name)).not.toContain(modelToolWireName('game.create'))
+  expect(run.tools.some(t => t.call.name === 'file.write')).toBe(false)
+  await expect(readFile(join(workspace.rootPath, 'index.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(executionFinalReply(run)).toBe('先讨论玩法。')
+})
+
 it('hands off the checked page with both viewports and mapping evidence without another model request', async () => {
   const { send, documents, workspace, requests, service } = await fixture([submitPage])
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(1)
-  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['html.create', 'tools.load'].map(modelToolWireName))
+  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['game.create', 'html.create', 'tools.load'].map(modelToolWireName))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: {

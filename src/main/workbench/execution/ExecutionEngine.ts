@@ -129,6 +129,7 @@ import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
+import { readTurn, turnGameAuthor, turnGameEntry } from './turnGame'
 import { scriptRepair } from './pageScriptRepair'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
@@ -3368,6 +3369,8 @@ export class ExecutionEngine {
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
+      if (pageMenu && canCompose && !library && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
+        pageMenu.unshift(turnGameEntry)
       if (methodTool) pageMenu?.push(methodTool)
       const workbook = canCompose && this.options.files?.readCurrentMaterial && workbookReference(frozen)
       const entry = (table || pdf || image || workbook) && !library && !history.length && !continuation && !frozen.skills?.length && !pageMenu
@@ -3650,6 +3653,8 @@ export class ExecutionEngine {
       if (value.advancementMode) active.record.messages.push({ role: 'user', content: `用户已接受推进方式调整：${value.advancementMode}。该最新选择覆盖旧偏好，目标、权限和材料仍按原冻结事实。` })
       if (active.record.workingNote && !value.senderRunId) active.record.workingNote.userConstraints.push(value.text)
     }
+    if (pending.length && active.entryMenu?.includes(turnGameEntry))
+      active.entryMenu = active.entryMenu.filter(tool => tool !== turnGameEntry)
     if (active.pageReview && pending.some(value => !value.senderRunId)) {
       // A changed brief ends automatic delivery of the old draft.
       active.pageReview = active.entryMenu = active.pageWindow = undefined
@@ -4481,7 +4486,7 @@ export class ExecutionEngine {
     return { summary: summary ?? '该存档区间没有新的公开文本；原记录可按来源回读。', throughMessage: Math.min(until, record.messages.length) }
   }
   private async auxiliaryText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
-    kind: 'context-summary' | 'page-repair', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
+    kind: 'context-summary' | 'page-repair' | 'game-author', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
     const summary = kind === 'context-summary'
@@ -4491,7 +4496,7 @@ export class ExecutionEngine {
         provider: selection.connection.provider, model: selection.model, billingKind: selection.connection.billing.kind } }
     record.requests.push(request); await this.checkpoint(record)
     await this.event(record, 'run-state', 'run.state', { status: 'running', phase: summary ? 'context' : 'generating',
-      label: summary ? '正在整理上下文，保留目标和已有结论' : '正在修复网页运行错误' })
+      label: summary ? '正在整理上下文，保留目标和已有结论' : kind === 'game-author' ? '正在创作游戏规则和画面' : '正在修复网页运行错误' })
     try {
       timing.adapterEnteredAt = this.now()
       const stream = context.prepared ? context.prepared.stream(requestId, { signal: active.controller.signal })
@@ -4513,14 +4518,15 @@ export class ExecutionEngine {
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
-          const text = event.assistant.content?.trim()
+          const text = (kind === 'game-author' ? textDeliveryBody(event.assistant) : event.assistant.content)?.trim()
           return (summary ? text?.slice(0, 6000) : text) || undefined
         }
       }
     } catch { /* Auxiliary generation cannot modify a document. */ }
     timing.completedAt = this.now()
     if (request.state === 'sending') { request.state = 'failed'; request.failure = { outcome: 'unknown', kind: active.stopped ? 'aborted' : 'protocol',
-      code: kind + '-incomplete', message: summary ? '上下文笔记未完成；原记录、来源与已有工作笔记均保留' : '未收到完整的网页修复建议，已保留原稿。' } }
+      code: kind + '-incomplete', message: summary ? '上下文笔记未完成；原记录、来源与已有工作笔记均保留'
+        : kind === 'game-author' ? '游戏创作未完成。' : '未收到完整的网页修复建议，已保留原稿。' } }
     await this.checkpoint(record)
     return undefined
   }
@@ -6600,6 +6606,19 @@ export class ExecutionEngine {
       || verifyEffectiveDraftIdentity(draft, await this.currentPage(page.path)) !== 'verified'
   }
 
+  private async gameDraft(active: ActiveRun, input: unknown) {
+    const { record } = active
+    const game = pageSubmission.pick({ path: true }).strict().safeParse(input)
+    if (!game.success || record.steering?.length) return
+    const selection = record.input.selection, started = this.now()
+    const context = this.preparePayload(selection, [
+      { role: 'system', content: turnGameAuthor }, { role: 'user', content: record.input.instruction },
+    ], [], { key: 'conversation:' + active.affinityConversationId + ':game-author' })
+    const reply = await this.auxiliaryText(active, selection, context, 'game-author', this.id(), started)
+    if (!reply || active.stopped || record.steering?.length) return
+    return pageSubmission.safeParse({ path: game.data.path, ...readTurn(reply) })
+  }
+
   /** An incomplete proposal hands the original draft to the usual reviewer.
    * Once a patch is dispatched it owns this attempt, including unknown outcomes. */
   private async repairScript(active: ActiveRun, inspection: PageInspection, message: string): Promise<boolean | undefined> {
@@ -6648,7 +6667,7 @@ export class ExecutionEngine {
       settleInspection(inspection, draft, verdict.status)
       page.repairing = verdict.detail
       active.pageReview = page
-      if (calls.length === 1 && calls[0]?.call.name === pageCreation && verdict.issue?.kind === 'runtime-error') {
+      if (calls.length === 1 && (calls[0]?.call.name === pageCreation || calls[0]?.call.name === turnGameEntry.name) && verdict.issue?.kind === 'runtime-error') {
         const done = await this.repairScript(active, inspection, verdict.issue.message)
         if (done !== undefined) return done
       }
@@ -7274,7 +7293,7 @@ export class ExecutionEngine {
               input = JSON.parse(call.argumentsText)
               if (pageDraft && call.name === pageCreation) input = finishPageDraft(pageDraft, input)
               // finish belongs to the conversation, not the file operation.
-              if (active.ordinary && (call.name === 'file.write' || call.name === pageCreation
+              if (active.ordinary && (call.name === 'file.write' || call.name === pageCreation || call.name === turnGameEntry.name
                 || active.pageReview && call.name === 'file.patch') && input && typeof input === 'object') {
                 const { finish, ...write } = input as { finish?: boolean; mode?: string; path?: string; from?: string; project?: string }
                 input = write
@@ -7385,10 +7404,13 @@ export class ExecutionEngine {
               await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
               return
             }
-            if (active.entryMenu && tool.call.name === pageCreation) {
-              const draft = pageSubmission.safeParse(input)
-              if (!draft.success) {
-                await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '需要完整的网页 content 和可选的 HTML 路径 path。' })
+            const game = tool.call.name === turnGameEntry.name && active.entryMenu?.includes(turnGameEntry)
+            if (active.entryMenu && (tool.call.name === pageCreation || game)) {
+              const draft = game ? calls.length === 1 && await this.gameDraft(active, input) : pageSubmission.safeParse(input)
+              if (game && userSteeringCount(record) > steeringAtDispatch) { await this.cancelUnstartedForSteering(active, tool); return }
+              if (!draft || !draft.success) {
+                await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: game
+                  ? '本次游戏未能创建。可改用 html.create 提交完整网页。' : '需要完整的网页 content 和可选的 HTML 路径 path。' })
                 return
               }
               const roles = this.options.gateway.runImageRoles(record.runId)

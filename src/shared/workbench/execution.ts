@@ -167,7 +167,7 @@ export interface ExecutionToolRecord {
 export interface ExecutionModelRecord {
   requestId: string
   /** Auxiliary requests are metered alongside conversation requests and have no chat message. */
-  kind?: 'visual-analysis' | 'context-summary' | 'page-repair' | 'component-creation'
+  kind?: 'visual-analysis' | 'context-summary' | 'page-repair' | 'component-creation' | 'game-author'
   /** Public answer only. The private composition response is not a conversation turn. */
   componentAnswer?: string
   selection?: { connectionId: string; connectionRevision: number; provider: string; model: string; billingKind: string }
