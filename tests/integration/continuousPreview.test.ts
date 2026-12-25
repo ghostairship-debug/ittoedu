@@ -30,6 +30,18 @@ it('keeps the offered gestures executable without requiring authored controls or
   }
 })
 
+it.each([false, true])('samples once without requiring images or delaying keyup (late=%s)', async late => {
+  const events: string[] = []
+  const result = await runPreviewGesture(hold, new AbortController().signal, {
+    check() {},
+    async send(_, event) { events.push(String(event.type)) },
+    async sample() { events.push('sample'); return late ? new Promise<string[]>(() => {}) : ['moving'] },
+  })
+  expect(events).toEqual(['keyDown', 'sample', 'keyUp'])
+  expect(result.frames).toEqual([])
+  expect(result.during?.text).toEqual(late ? undefined : ['moving'])
+})
+
 it.each([hold, drag])('releases one %s on interruption without resending it', async gesture => {
   const events: string[] = [], stop = new AbortController()
   const attempt = runPreviewGesture(gesture, stop.signal, {

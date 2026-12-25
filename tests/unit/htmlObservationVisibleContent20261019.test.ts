@@ -104,6 +104,34 @@ it('separates an offscreen named input from visible evidence and still rejects a
   expect(scrolls).toBe(1)
 })
 
+it('reveals a control inside a scrollable dialog without scrolling its clipped ancestors', () => {
+  const { window, evaluate } = fixture(`<section style="overflow-y:hidden" data-rect="0,70,280,150">
+    <div role="dialog" style="overflow-y:auto" data-rect="0,80,280,130">
+      <button data-rect="20,340,100,40">继续</button>
+    </div></section>`)
+  const { document } = window
+  const mask = document.querySelector('section')!, dialog = document.querySelector('div')!, button = document.querySelector('button')!
+  Object.defineProperties(dialog, { scrollHeight: { value: 400 }, clientHeight: { value: 130 } })
+  Object.defineProperties(mask, { scrollHeight: { value: 480 }, clientHeight: { value: 150 } })
+  let scrolls = 0
+  dialog.scrollBy = ((options: ScrollToOptions) => {
+    scrolls++
+    button.setAttribute('data-rect', `20,${340 - options.top!},100,40`)
+  }) as typeof dialog.scrollBy
+  mask.scrollBy = button.scrollIntoView = () => { throw Error('must not scroll the mask') }
+  document.elementFromPoint = () => button
+  const locate = () => evaluate<HtmlScrollCandidate[]>({ type: 'locate', label: '继续', action: 'click' })
+  expect(evaluate().elements.some(e => e.label === '继续')).toBe(false)
+  const { path, fingerprint } = locate()[0]!
+  expect(scrolls).toBe(0)
+  expect(evaluate({ type: 'reveal', path, fingerprint })).toEqual({ applied: true })
+  expect(scrolls).toBe(1)
+  expect(evaluate().elements.find(e => e.label === '继续')?.interactive).toBe(true)
+  expect(evaluate({ type: 'click', path, fingerprint })).toMatchObject({ applied: true })
+  dialog.setAttribute('data-rect', '0,300,280,130')
+  expect(locate()).toEqual([])
+})
+
 it('does not reveal collapsed, hidden, restricted or clipped fields', () => {
   const { evaluate } = fixture(`<section hidden><input aria-label="数据"></section>
     <div style="opacity:0"><input aria-label="数据"></div><input disabled aria-label="数据">

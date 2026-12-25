@@ -58,7 +58,7 @@ export interface HtmlFrameObservationScope {
 /** Host-only location hints, never a visible observation or a clickable handle. */
 export type HtmlScrollCandidate = Pick<HtmlPageElement, 'path' | 'fingerprint' | 'nodeId' | 'tag' | 'role' | 'label' | 'within' | 'editable'>
 export type HtmlPageOperation =
-  | { type: 'observe'; clip?: HtmlPageElement['rect'] }
+  | { type: 'observe'; clip?: HtmlPageElement['rect']; textOnly?: true }
   | { type: 'locate'; label: string; action: 'click' | 'input' }
   | { type: 'reveal'; path: number[]; fingerprint: string }
   | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture }
@@ -114,7 +114,8 @@ export function sameHtmlPreviewDocumentUrl(actual: string, expected: string): bo
 }
 
 /** Kept self-contained so its compiled source can be evaluated by WebFrameMain. */
-export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void): HtmlPageState | HtmlPageActionResult | HtmlScrollCandidate[] {
+export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void):
+  HtmlPageState | Pick<HtmlPageState, 'structure'> | HtmlPageActionResult | HtmlScrollCandidate[] {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
   const within = (element: Element | null, ancestor: Element) => {
@@ -452,27 +453,62 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   if (input.type === 'locate' || input.type === 'reveal') {
     // Scrolling may expose a control in an ordinary scroll port. Never open
     // folded content, scroll a hidden overflow box, or alter the artwork.
-    const reachable = (element: Element) => {
+    const reachable = (element: Element, reveal = false) => {
       const box = element.getBoundingClientRect()
       if (!box.width || !box.height || element.matches('input[type="password"],input[type="file"],[readonly],[aria-readonly="true" i]')
         || !interactiveControl(element, controlRole(element))) return false
+      let { left, top, right, bottom } = box
+      let clipped = false
+      const ports: { node: Element; x: boolean; y: boolean }[] = []
       for (let node: Element | null = element; node; node = parentOf(node)) {
         const style = getComputedStyle(node)
         if (node.matches('[hidden],[inert],[aria-hidden="true" i]') || hiddenDetailsContent(node)
           || style.opacity === '0' || style.display === 'none' || style.contentVisibility === 'hidden'
           || style.visibility === 'hidden' || style.visibility === 'collapse') return false
-        if (node === element || style.display === 'contents') continue
+        if (node === element || style.display === 'contents' || node === document.body && bodyOverflowAtViewport && node !== document.scrollingElement) continue
+        const viewport = node === document.scrollingElement
+        const { overflowX, overflowY } = viewport && bodyOverflowAtViewport && document.body ? getComputedStyle(document.body) : style
+        const scrolls = (overflow: string) => /^(auto|scroll)$/.test(overflow) || viewport && overflow === 'visible'
+        const x = scrolls(overflowX) && node.scrollWidth > node.clientWidth
+        const y = scrolls(overflowY) && node.scrollHeight > node.clientHeight
+        if (x || y) ports.push({ node, x, y })
+        // An outer mask clips the inner scroll port, not the initial offscreen
+        // position of a control inside it. This is only a candidate region.
         const clip = overflowRect(node, element)
-        if (/hidden|clip/.test(style.overflowY) && (box.top >= clip.bottom || box.bottom <= clip.top)
-          || /hidden|clip/.test(style.overflowX) && (box.left >= clip.right || box.right <= clip.left)) return false
+        if (x) { left = clip.left; right = clip.right }
+        if (y) { top = clip.top; bottom = clip.bottom }
+        if (/hidden|clip/.test(overflowX)) {
+          clipped = true
+          left = Math.max(left, clip.left); right = Math.min(right, clip.right)
+        }
+        if (/hidden|clip/.test(overflowY)) {
+          clipped = true
+          top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom)
+        }
+        if (left >= right || top >= bottom) return false
+      }
+      if (!reveal) return true
+      // scrollIntoView can also scroll overflow:hidden. When such a boundary
+      // exists move only the allowed axes, inside out, before the real hit test.
+      if (!clipped) element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
+      else for (const { node, x, y } of ports) {
+        const target = element.getBoundingClientRect(), clip = overflowRect(node, element)
+        const offset = (a: number, b: number, start: number, end: number, size: number) => {
+          if (a >= start && b <= end || end <= start) return 0
+          // Keep the surrounding page in view when exposing a nested control.
+          const delta = node === document.scrollingElement ? (a < start ? a - start : b - end) : (a + b - start - end) / 2
+          return delta * size / (end - start)
+        }
+        const dx = x ? offset(target.left, target.right, clip.left, clip.right, node.clientWidth) : 0
+        const dy = y ? offset(target.top, target.bottom, clip.top, clip.bottom, node.clientHeight) : 0
+        if (dx || dy) node.scrollBy({ behavior: 'instant', left: dx, top: dy })
       }
       return true
     }
     if (input.type === 'reveal') {
       const element = resolve(input.path)
-      if (!element || !reachable(element) || fingerprint(element) !== input.fingerprint)
+      if (!element || fingerprint(element) !== input.fingerprint || !reachable(element, true))
         return { applied: false, reason: 'stale-element' }
-      element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
       return { applied: true }
     }
     const found: HtmlScrollCandidate[] = []
@@ -655,6 +691,10 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     runs.push({ text, name: normalizedText(name), readings })
     textByOwner.set(owner, runs)
   }
+  const structure = segments.map(segment => normalizedText(segment.text)).filter(Boolean)
+  // In-flight samples share visibility and text ownership with the final frame.
+  // No control geometry, hit testing or diagnostic scan during a gesture.
+  if (input.type === 'observe' && input.textOnly) return { structure }
   if (textByOwner.has(document.body)) candidates.push(document.body)
   candidates.sort((a, b) => Number(isControl(b)) - Number(isControl(a)))
   const observationIssues: PreviewObservationIssue[] = []
@@ -773,7 +813,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   return { url: location.href, title: document.title.slice(0, 240), readyState: document.readyState,
     pageIndex: courseScenes.length ? Math.max(0, courseIndex) : visibleIndex < 0 ? 0 : visibleIndex,
     pageCount: courseScenes.length || pages.length || 1,
-    structure: segments.map(segment => normalizedText(segment.text)).filter(Boolean),
+    structure,
     diagnostics: diagnostics.slice(0, 32), elements, observationIssues, matchedElements, viewport: { width: innerWidth, height: innerHeight } }
 }
 

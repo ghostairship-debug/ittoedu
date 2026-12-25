@@ -114,6 +114,31 @@ describe('M28 HTML action sessions', () => {
     } finally { f.service.stopRun(run) }
   })
 
+  it('reports a transient whole reading, without polling after release or treating a fragment as success', async () => {
+    const f = fixture(), doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }, run = 'mid-press'
+    const act = f.frames.act, read = f.frames.observe
+    let reads = 0
+    f.frames.observe = (...args) => { reads++; return read(...args) }
+    f.frames.act = async (...args) => ({ ...await act(...args), motion: {
+      durationMs: 800, startedAt: 0, frames: [], during: { atMs: 425, text: [
+        'clicked 0; input ', 'clicked 1; input ', 'a', 'b', 'c', 'd', 'e', 'f', '移动中 · 12', '移动中 · 12',
+      ] },
+    } })
+    try {
+      const result = await executeViewCheck({ detail: 'state', steps: [
+        { action: 'holdKey', code: 'ArrowUp', durationMs: 800, target: { label: '展开' }, expect: { text: '移动中' } },
+      ] }, async input => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc, { name: 'html.observe', input }) }),
+      async (_, __, input) => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc,
+        { name: 'html.click', operationId: 'hold', input }) }), () => null)
+      expect(result).toMatchObject({ data: {
+        actionReceipt: { motion: { frames: [], during: { atMs: 425, text: ['移动中 · 12', 'a', 'b', 'c', 'd', 'e'] } } },
+        check: { status: 'unverified', steps: [{ expectation: { reason: 'text-not-observed' } }] },
+      } })
+      expect(reads).toBe(2)
+      expect(f.clicks()).toBe(1)
+    } finally { f.service.stopRun(run) }
+  })
+
   it.each(['stop', 'changed'])('stops waiting for the action result on %s, keeping the applied receipt', async reason => {
     const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
     const run = 'interrupted'

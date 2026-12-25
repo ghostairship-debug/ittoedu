@@ -544,6 +544,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
               // Release bypasses the stop check. The same session that received
               // the press must be told to lift, even on cancellation.
               send: (method, params) => contents.debugger.sendCommand(method, params, mouseSession),
+              sample: async () => {
+                const clip = visibleLocalRect({ frame: entry.frame, chain })
+                return entry.frame.executeJavaScript(`${htmlActionScript({ type: 'observe', clip, textOnly: true })}.structure`) as Promise<string[]>
+              },
               ...(options.visual !== false && { capture: () => this.captureReady(context, frameToken, deadline, 512) }),
             }))
           return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, motion }

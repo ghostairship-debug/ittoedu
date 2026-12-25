@@ -7,6 +7,7 @@ export type GestureEvidence = {
   startedAt: number
   durationMs: number
   frames: { atMs: number; capture: HtmlActionCapture }[]
+  during?: { atMs: number; text: string[] }
 }
 
 function keyEvent(code: string) {
@@ -22,6 +23,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   check(): void
   send(method: string, params: Record<string, unknown>): Promise<unknown>
   capture?(): Promise<HtmlActionCapture>
+  sample?(): Promise<string[]>
 }): Promise<GestureEvidence> {
   const frames: GestureEvidence['frames'] = []
   const key = gesture.action === 'holdKey' ? keyEvent(gesture.code) : undefined
@@ -47,6 +49,8 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const startedAt = performance.now()
   if (start) frames.push({ atMs: 0, capture: start })
   const elapsed = () => Math.round(performance.now() - startedAt)
+  let sampled = false
+  let during: GestureEvidence['during']
   let mid: Promise<void> | undefined
   let releasedAt = 0
   try {
@@ -56,14 +60,21 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
       check()
       const ms = elapsed()
       if (ms >= gesture.durationMs) break
-      if (port.capture && !mid && ms >= gesture.durationMs / 2) {
-        mid = port.capture().then(capture => {
+      if (!sampled && (port.capture || port.sample) && ms >= gesture.durationMs / 2) {
+        sampled = true
+        // Only count a sample that returned during the press. Read-only sampling
+        // cannot delay release or manufacture a result after the key is up.
+        void port.sample?.().then(text => {
+          const atMs = elapsed()
+          if (!releasedAt && text.length) during = { atMs, text }
+        }).catch(() => undefined)
+        mid = port.capture?.().then(capture => {
           const atMs = elapsed()
           if (!releasedAt) frames.push({ atMs, capture })
         }).catch(() => undefined)
       }
       // Advance by elapsed time, not a fixed number of IPC round trips.
-      const next = !mid && port.capture && ms < gesture.durationMs / 2 ? gesture.durationMs / 2 : gesture.durationMs
+      const next = !sampled && (port.capture || port.sample) && ms < gesture.durationMs / 2 ? gesture.durationMs / 2 : gesture.durationMs
       await delay(Math.min(interval, next - ms), undefined, { signal })
       check()
       if (!key) {
@@ -84,5 +95,5 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
     await dispatch(releasedAt ? 'end' : 'cancel')
   }
   await mid
-  return { durationMs: releasedAt, startedAt, frames }
+  return { durationMs: releasedAt, startedAt, frames, ...(during && { during }) }
 }

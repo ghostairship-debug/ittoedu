@@ -231,7 +231,8 @@ export interface ActionReceiptFacts {
   /** Whether the desktop port sent the trusted input, when directly observed. */
   trustedInputDispatched?: boolean
   /** Input down to release, plus samples relative to down. The final image can follow release. */
-  motion?: { durationMs: number; frames: { atMs: number; image: ObservationImageResource }[] }
+  motion?: { durationMs: number; frames: { atMs: number; image: ObservationImageResource }[]
+    during?: { atMs: number; text: string[] } }
   application: 'not_applied' | 'applied' | 'unknown'
   goal: 'achieved' | 'mismatch' | 'unverified'
   observation: 'not_requested' | 'complete' | 'failed'

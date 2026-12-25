@@ -121,7 +121,7 @@ type PublishedValueInput = PublishedClickInput & { value: string }
 type PageActionObservation = HtmlPageObservation | PublishedPageObservation
 type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
 type AfterInput = Pick<Awaited<ReturnType<HtmlActionFramePort['act']>>, 'reloadedFrame' | 'motion'>
-  & { previous?: PreviousControls; expect?: Expectation; receipt: ActionReceiptFacts }
+  & { previous?: PreviousControls; priorText?: string[]; expect?: Expectation; receipt: ActionReceiptFacts }
 const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
@@ -454,7 +454,14 @@ export class HtmlActionService {
       session.cursors.clear()
       session.frameToken = await deadline.wait('reload', () => after.reloadedFrame!(deadline.signal))
     }
-    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state', after?.expect)
+    const motion = after?.motion
+    const during = motion?.during
+    const newlyVisible = during && [...new Set(during.text)].filter(value => value.length <= 160 && !after?.priorText?.includes(value))
+    const requested = after?.expect && 'text' in after.expect && after.expect.text.replace(/\s+/gu, ' ').trim()
+    // Once the pressed-state reading has appeared, release can remove it.
+    // Capture the release immediately; matching remains a final-frame decision.
+    const related = requested && newlyVisible?.find(value => value.includes(requested))
+    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state', related ? undefined : after?.expect)
     const observedAt = performance.now()
     const store = async (frame: NonNullable<typeof capture>) => {
       const image = await deadline.wait('image-store', () => this.options.images.put(session.runId, frame.png, frame.width, frame.height),
@@ -463,7 +470,6 @@ export class HtmlActionService {
       return image
     }
     const storedImage = capture && await store(capture)
-    const motion = after?.motion
     const keyframes: { atMs: number; image: ObservationImageResource }[] = []
     if (motion && storedImage) {
       for (const frame of motion.frames) keyframes.push({ atMs: frame.atMs, image: await store(frame.capture) })
@@ -473,7 +479,13 @@ export class HtmlActionService {
     // No awaited work follows this check. A timed-out attempt cannot publish
     // handles, advance generation or overwrite a newer same-revision observation.
     deadline.check('publish')
-    if (after && motion) after.receipt.motion = { durationMs: motion.durationMs, frames: keyframes }
+    if (after && motion) {
+      const transient = newlyVisible?.filter(value => !state.structure.includes(value))
+      const text = related && transient?.includes(related)
+        ? [related, ...transient.filter(value => value !== related).slice(0, 5)] : transient?.slice(0, 6)
+      after.receipt.motion = { durationMs: motion.durationMs, frames: keyframes,
+        ...(during && text?.length && { during: { atMs: during.atMs, text } }) }
+    }
     session.generation += 1
     session.handles.clear()
     const frameElements = new Map<string, HtmlPageElement[]>()
@@ -662,6 +674,8 @@ export class HtmlActionService {
     const previous = session.kind === 'html' && session.lastObservation ? {
       pageIndex: session.lastObservation.pageIndex, url: session.lastObservation.currentUrl, handles: new Map<string, string>(),
     } : undefined
+    const priorText = input.type === 'click' && input.gesture && session.kind === 'html'
+      ? session.lastObservation?.structure : undefined
     if (previous) for (const [id, element] of session.handles) {
       if (id !== handle) previous.handles.set(controlKey(element), id)
     }
@@ -706,7 +720,7 @@ export class HtmlActionService {
         facts.observation = 'failed'
         const observation = await this.observeCurrent(session, { detail }, undefined, {
           previous: result.reloadedFrame ? undefined : previous, reloadedFrame: result.reloadedFrame,
-          expect, motion: result.motion, receipt: facts,
+          expect, priorText, motion: result.motion, receipt: facts,
         })
         const { nodeId, frameToken, frameProcessId } = target
         if (nodeId && !result.reloadedFrame) session.previousControl = { handle, nodeId, frameToken, frameProcessId }
