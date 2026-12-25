@@ -40,6 +40,51 @@ it.each([hold, drag])('releases one %s on interruption without resending it', as
   expect(events).toEqual(gesture.action === 'holdKey' ? ['keyDown', 'keyUp'] : ['touchStart', 'touchCancel'])
 })
 
+it.each(['same', 'changed', 'duplicate', 'read-only'] as const)('rechecks a scrolled field before dispatch (%s)', async mode => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'reveal-'))
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  try {
+    const session = await host.registry.open({ kind: 'file', path: path.join(root, 'index.html'), version: null, bindingVersion: 0 },
+      async () => ({ kind: 'text', source: '<input type="number">', resources: { assets: {}, components: {} } }))
+    const actions: unknown[] = []
+    const identity = { ...session.readIdentity(), loadId: 'load-a' }
+    const field = { handle: 'field-2', role: 'spinbutton', tag: 'input', editable: true, label: '估计值', value: '', text: '' }
+    const view = { source: 'isolated-html-preview', identity, generation: 1, elements: [] }
+    let scrolls = 0
+    host.tools.configureHostServices({ htmlActions: {
+      async execute(_, __, action) {
+        if (action.name === 'html.observe') return view
+        actions.push(action.input)
+        return { ...view, generation: 3, elements: [{ ...field, value: '10' }],
+          actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'achieved' } }
+      },
+      async reveal(_, input) {
+        scrolls++
+        expect(input).toMatchObject({ action: 'input', generation: 1, loadId: 'load-a' })
+        return { ...view, generation: 2, identity: mode === 'changed' ? { ...identity, revision: identity.revision + 1 } : identity,
+          elements: mode === 'duplicate' ? [field, { ...field, role: 'textbox', handle: 'field-3' }] : [field] }
+      },
+      async readResource() { throw new Error('state only') },
+    } })
+    await host.tools.beginRun({ runId: 'reveal', actor: 'agent',
+      documents: [{ documentId: session.documentId, writable: mode === 'read-only' ? [] : [{ kind: 'document' }] }],
+      fileAccess: { workspaceRoot: root, permission: mode === 'read-only' ? 'read-only' : 'workspace' } })
+    const doc = await host.tools.issueTarget('reveal', session.documentId, { kind: 'document' }, { readOnly: true })
+    const call = { name: 'view.check', input: { target: doc, detail: 'state',
+      steps: [{ action: 'input', value: '10', target: { label: '估计值', role: 'textbox' } }] } }
+    const result = await host.tools.execute('reveal', 'check', call)
+    await host.tools.execute('reveal', 'check', call)
+    expect(scrolls).toBe(mode === 'read-only' ? 0 : 1)
+    if (mode === 'same') {
+      expect(result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' } } })
+      expect(actions).toMatchObject([{ handle: 'field-2', value: '10' }])
+    } else expect(actions).toEqual([])
+  } finally {
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('delivers a time-ordered preview through the document gateway and keeps unverified motion separate from success', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'motion-'))
   const host = new DocumentHostService(path.join(root, 'documents'))

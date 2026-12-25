@@ -16,7 +16,7 @@ import { missingPageResources, pageDeliveryTimingBreakdown, resolveEffectivePage
 
 export const pageCreation = 'html.create'
 const finish = { type: 'boolean' }
-const continueHint = '仅当用户还要求实测后再改、另交成果等后续工作时，本次填 finish=false。'
+const continueHint = '默认结束。要查看实测结果或继续操作，填 finish=false。'
 export const generalEntry: ModelToolDefinition = {
   name: 'tools.load', description: '需要其他操作时，加载本次授权的通用工具（文件、搜索、计算、图片等）。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -32,7 +32,7 @@ export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelTo
       ...(images && { prompt: text, referenceSlots: { type: 'array', items: text } }) },
     required: ['id', 'role'], additionalProperties: false } }
   return [{ name: pageCreation,
-    description: '新建独立 HTML 作品，提供完整源码 content，默认 index.html。可选 steps 提示要试的操作。'
+    description: '新建独立 HTML 作品，提供完整源码 content，默认 index.html。可选 steps 试操作，expect.text 匹配新出现的完整可见文字。'
       + (images ? '多图用 assets。单图可填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
       + '软件自动保存、试运行并交付。' + continueHint,
     inputSchema: { type: 'object', properties: { finish, path: text, ...(images && { illustration: text }), assets, content: text, steps },
@@ -43,7 +43,7 @@ export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelT
   return [...tools.filter(t => ['file.grep', 'file.patch', 'view.check'].includes(t.name)).map(t => {
     if (t.name !== 'file.patch') return t
     const { oldText, newText, edits, range, inlineImages } = t.inputSchema.properties as ModelJsonObject
-    return { ...t, description: t.description + '已绑定当前页及版本。软件自动保存、复验并交付，省略 finish。只有用户另有未做的步骤才填 false。',
+    return { ...t, description: t.description + '已绑定当前页及版本。软件自动保存、复验并交付。' + continueHint,
       inputSchema: { ...t.inputSchema, properties: { oldText, newText, edits, range, inlineImages, finish } } }
   }), generalEntry]
 }

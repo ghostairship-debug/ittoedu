@@ -25,7 +25,7 @@ import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource,
 import { artifactGroupInput, type ArtifactGroupInput } from './artifactGroup'
 import type { MaterialToolName } from './MaterialTools'
 import type { HtmlActionToolName } from './HtmlActionTools'
-import { viewActionToolSchemas, type ViewActionToolName } from './ViewActionTools'
+import { viewActionToolSchemas, type HtmlActionRevealInput, type ViewActionToolName } from './ViewActionTools'
 import { projectModelJobSnapshot, serviceToolOutcome } from './modelToolResult'
 import { taskTargetDeclaration } from '../../shared/workbench/taskTargetContext'
 import { glxPageContext } from './GlxWorkflowScope'
@@ -47,6 +47,7 @@ export interface HostToolServices {
   /** The document owner proves a saved source and an opened document share identity; this grants no access. */
   matchesSavedDocument?(sourceDocumentId: string, currentDocumentId: string): Promise<boolean>
   htmlActions?: {
+    reveal?(runId: string, input: HtmlActionRevealInput): Promise<unknown>
     execute(runId: string, document: { documentId: string; epoch: string; revision: number },
       action: { name: HtmlActionToolName; input: unknown; operationId: string }): Promise<unknown>
     readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }>
@@ -610,6 +611,15 @@ export class HostToolCoordinator {
       return { kind: 'error', code: 'not-authorized', message: '只读任务不能点击或输入 HTML 页面内容' }
     if (!this.services.htmlActions) return this.serviceUnavailable('HTML 页面操作服务尚未配置')
     const data = await this.services.htmlActions.execute(runId, document, action)
+    return this.htmlResult(runId, data)
+  }
+  async revealHtmlTarget(runId: string, input: HtmlActionRevealInput) {
+    const run = this.serviceRun(runId)
+    if (run.grant.fileAccess?.permission === 'read-only') return
+    const data = await this.services.htmlActions?.reveal?.(runId, input)
+    if (data) return this.htmlResult(runId, data)
+  }
+  private htmlResult(runId: string, data: unknown) {
     this.serviceRun(runId)
     const result = this.observationImageResult({ kind: 'read', data })
     if (result.kind === 'read' && result.images?.length) {

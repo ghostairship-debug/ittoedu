@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { hasExpectedState, htmlActionToolSchemas, type Expectation, type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
+import { hasExpectedState, htmlActionToolSchemas, matchesViewActionTarget, type Expectation, type HtmlActionRevealInput,
+  type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
 import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from './ObservationImageStore'
@@ -550,6 +551,30 @@ export class HtmlActionService {
         || input.offset !== undefined && input.offset !== cursor.offset || input.limit !== undefined && input.limit !== cursor.limit
         || input.detail !== undefined && input.detail !== cursor.detail) throw this.cursorExpired(query)
       return this.observationPage(session, session.lastObservation, cursor)
+    } finally { session.busy = false }
+  }
+
+  async reveal(runId: string, input: HtmlActionRevealInput): Promise<HtmlPageObservation | undefined> {
+    const session = this.requireHtml(runId), { frames } = this.options
+    if (!frames.reveal || session.context.source !== 'isolated') return
+    if (session.busy || session.identity.loadId !== input.loadId || session.lastObservation?.generation !== input.generation)
+      throw new Error('页面观察已变化，请先重新观察再定位控件')
+    session.busy = true
+    try {
+      const nodeId = await this.waitForRun(runId, async signal => {
+        const deadline = new ObservationDeadline(signal, this.options.observationTimeoutMs)
+        try {
+          const check = () => this.assertCurrent(session, deadline)
+          await check()
+          return await frames.reveal!(session.context, session.frameToken, input, deadline, check)
+        } finally { deadline.dispose() }
+      })
+      if (!nodeId) return
+      const observation = await this.observeCurrent(session, { detail: input.detail })
+      if (![...session.handles.values()].some(element => element.nodeId === nodeId && element.interactive
+        && (input.action === 'click' || element.editable) && matchesViewActionTarget(element, input.target, input.action)))
+        throw new Error('滚动后原控件仍不可见或已变化，未执行输入')
+      return observation
     } finally { session.busy = false }
   }
 

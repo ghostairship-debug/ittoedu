@@ -82,6 +82,15 @@ type Step = ViewCheckInput['steps'][number]
 export type Expectation = NonNullable<Step['expect']>
 // Standalone HTML has a document revision but no GLX location.
 type CheckIdentity = Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision' | 'stateId'> & { locationId?: string }
+/** A named action can reveal an off-screen control inside the current isolated
+ * HTML preview. This is an internal continuation, not an author-facing tool. */
+export interface HtmlActionRevealInput {
+  generation: number
+  loadId: string
+  action: 'click' | 'input'
+  target: z.infer<typeof namedTarget>
+  detail?: 'state'
+}
 export interface ViewCheckStepResult {
   index: number
   tool: ViewActionToolName
@@ -103,21 +112,32 @@ export interface ViewCheckReceipt {
   observationStep?: number
 }
 type CheckObservation = Partial<Pick<ObservationResult, 'elements' | 'actionReceipt'>>
-  & { identity?: CheckIdentity; fullObservation?: { elements?: readonly ObservedElement[] }; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
+  & { identity?: CheckIdentity & { loadId?: string }; source?: string; generation?: number
+    fullObservation?: { elements?: readonly ObservedElement[] }; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
     observationScope?: { viewport?: ObservationViewport; frames?: { status: string; truncatedElements: number }[] } }
 const normalized = (value: string) => value.replace(/\s+/gu, ' ').trim()
 const observationData = (result?: ToolResult): CheckObservation | undefined =>
   (result?.kind === 'read' || result?.kind === 'error') && result.data && typeof result.data === 'object'
     ? result.data as CheckObservation : undefined
 const visibleElements = (observation?: CheckObservation) => observation?.fullObservation?.elements ?? observation?.elements ?? []
-const sameLabel = (element: ObservedElement, target: { label: string; role?: string }) =>
+const sameLabel = (element: Pick<ObservedElement, 'tag' | 'role' | 'label'>, target: { label: string; role?: string }) =>
   normalized(element.label) === normalized(target.label) && (!target.role || (element.role || element.tag) === target.role)
 const interactive = (e: ObservedElement) => e.interactive ?? (e.editable ||
   /^(button|a|input|select|textarea|summary)$/.test(e.tag) ||
   /^(button|link|checkbox|combobox|menuitem|option|radio|slider|switch|tab|textbox)$/.test(e.role))
 
+export function matchesViewActionTarget(e: Pick<ObservedElement, 'tag' | 'role' | 'label' | 'within' | 'editable'>,
+  target: z.infer<typeof namedTarget>, action: Step['action']) {
+  if (target.within && normalized(e.within ?? '') !== normalized(target.within)) return false
+  // Native inputs used to be identified by tag. Numeric fields can also be
+  // filled by typing. Count all compatible fields to retain ambiguity checks.
+  const byTag = target.role === e.tag && (e.tag === 'input' || e.tag === 'textarea' || e.tag === 'select')
+  const numericEntry = action === 'input' && target.role === 'textbox' && e.tag === 'input' && e.editable && e.role === 'spinbutton'
+  return sameLabel(e, byTag || numericEntry ? { label: target.label } : target)
+}
+
 function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedTarget>, action: Step['action']) {
-  const named = elements.filter(e => sameLabel(e, target) && (!target.within || normalized(e.within ?? '') === normalized(target.within)))
+  const named = elements.filter(e => matchesViewActionTarget(e, target, action))
   const controls = named.filter(e => interactive(e) && (action !== 'input' || e.editable))
   // Custom delegated click targets can be ordinary elements. Only fall back
   // to these when there is no actionable exact match.
@@ -217,7 +237,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
   sameControl?: (before: string, after: string) => boolean | undefined,
-  currentHtmlPath?: (path: string) => Promise<boolean>): Promise<ToolResult> {
+  currentHtmlPath?: (path: string) => Promise<boolean>,
+  reveal?: (input: HtmlActionRevealInput) => Promise<ToolResult | undefined>): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
@@ -252,8 +273,28 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
         return finish()
       }
     }
-    const observed: CheckObservation | undefined = elements ? { elements, identity: currentIdentity() ?? undefined } : observationData(current)
-    const matching = 'handle' in wanted ? [] : actionMatches(visibleElements(observed), wanted, step.action)
+    let observed: CheckObservation | undefined = elements ? { elements, identity: currentIdentity() ?? undefined } : observationData(current)
+    let matching = 'handle' in wanted ? [] : actionMatches(visibleElements(observed), wanted, step.action)
+    if (!matching.length && reveal && 'label' in wanted && (step.action === 'input' || step.action === 'click')
+      && observed?.source === 'isolated-html-preview' && observed.identity?.loadId && observed.generation !== undefined
+      && !incompleteFrameCoverage(observed)) {
+      const revealed = await reveal({ generation: observed.generation, loadId: observed.identity.loadId,
+        action: step.action, target: wanted, ...(input.detail && { detail: input.detail }) })
+      if (revealed) {
+        const next = observationData(revealed)
+        const prior = observed.identity
+        if (revealed.kind !== 'read' || next?.identity?.loadId !== prior.loadId || next?.identity?.documentId !== prior.documentId
+          || next.identity.epoch !== prior.epoch || next.identity.revision !== prior.revision) {
+          receipt = undefined
+          check.steps.push({ index, tool, target: wanted, result: revealed.kind === 'error' ? revealed :
+            { kind: 'error', code: 'observation-stale', message: '定位控件时预览已变化，尚未操作。' } })
+          return finish()
+        }
+        current = revealed
+        observed = next
+        matching = actionMatches(visibleElements(observed), wanted, step.action)
+      }
+    }
     const targetAmbiguous = matching.length > 1 || matching.length === 1 && !!observed && incompleteFrameCoverage(observed)
     const handle = 'handle' in wanted ? wanted.handle : !targetAmbiguous ? matching[0]?.handle : undefined
     const identity = observed?.identity ?? currentIdentity()

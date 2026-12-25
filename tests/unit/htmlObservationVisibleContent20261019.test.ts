@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
 import { JSDOM } from 'jsdom'
-import { htmlActionScript, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { htmlActionScript, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState,
+  type HtmlScrollCandidate } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import type { HtmlPreviewAutomationContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
@@ -55,6 +56,39 @@ function visibleReport(state: HtmlPageState) {
   // Fingerprints are private action preparation data, stripped by HtmlActionService.
   return { structure: state.structure, elements: state.elements.map(({ label, text, value }) => ({ label, text, value })) }
 }
+
+it('separates an offscreen named input from visible evidence and still rejects a covered hit after scrolling', () => {
+  const { window, evaluate } = fixture(`<label for="quantity">数量</label>
+    <input id="quantity" type="number" data-rect="10,720,90,40">
+    <label><input type="radio" name="choice"><span>改变数量</span></label><div id="cover"></div>`)
+  const { document } = window, field = document.getElementById('quantity')!
+  let scrolls = 0
+  field.scrollIntoView = () => { scrolls++; field.setAttribute('data-rect', '10,90,90,40') }
+  document.elementFromPoint = () => document.getElementById('cover')
+  expect(evaluate().elements.some(e => e.role === 'spinbutton')).toBe(false)
+  const targets = evaluate<HtmlScrollCandidate[]>({ type: 'locate', label: '数量', action: 'input' })
+  expect(targets).toMatchObject([{ tag: 'input', role: 'spinbutton', label: '数量', editable: true }])
+  expect(scrolls).toBe(0)
+  const { path, fingerprint } = targets[0]!
+  expect(evaluate({ type: 'reveal', path, fingerprint })).toEqual({ applied: true })
+  expect(scrolls).toBe(1)
+  const visible = evaluate().elements
+  expect(visible.find(e => e.role === 'radio')?.label).toBe('改变数量')
+  expect(visible.find(e => e.role === 'spinbutton')?.nodeId).toBe(targets[0]!.nodeId)
+  expect(evaluate({ type: 'input', path, fingerprint, value: '10' })).toMatchObject({ applied: false, reason: 'covered-element' })
+  field.setAttribute('aria-label', '另一个字段')
+  expect(evaluate({ type: 'reveal', path, fingerprint })).toMatchObject({ applied: false, reason: 'stale-element' })
+  expect(scrolls).toBe(1)
+})
+
+it('does not reveal collapsed, hidden, restricted or clipped fields', () => {
+  const { evaluate } = fixture(`<section hidden><input aria-label="数据"></section>
+    <div style="opacity:0"><input aria-label="数据"></div><input disabled aria-label="数据">
+    <div inert><input aria-label="数据"></div><input type="password" aria-label="数据">
+    <input readonly aria-label="数据">
+    <div style="overflow-y:hidden" data-rect="0,0,100,30"><input data-rect="10,500,80,20" aria-label="数据"></div>`)
+  expect(evaluate({ type: 'locate', label: '数据', action: 'input' })).toEqual([])
+})
 
 it('reports unique visible text owners and controls without ancestor, hidden or source text duplication', () => {
   const f = fixture(`<main><section><article>

@@ -54,8 +54,12 @@ export interface HtmlFrameObservationScope {
   reason?: string
 }
 
+/** Host-only location hints, never a visible observation or a clickable handle. */
+export type HtmlScrollCandidate = Pick<HtmlPageElement, 'path' | 'fingerprint' | 'nodeId' | 'tag' | 'role' | 'label' | 'within' | 'editable'>
 export type HtmlPageOperation =
   | { type: 'observe'; clip?: HtmlPageElement['rect'] }
+  | { type: 'locate'; label: string; action: 'click' | 'input' }
+  | { type: 'reveal'; path: number[]; fingerprint: string }
   | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture }
   | { type: 'input'; path: number[]; fingerprint: string; value: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; requireFocus?: boolean; expectedIdentity?: string }
 
@@ -109,7 +113,7 @@ export function sameHtmlPreviewDocumentUrl(actual: string, expected: string): bo
 }
 
 /** Kept self-contained so its compiled source can be evaluated by WebFrameMain. */
-export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void): HtmlPageState | HtmlPageActionResult {
+export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void): HtmlPageState | HtmlPageActionResult | HtmlScrollCandidate[] {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
   const within = (element: Element | null, ancestor: Element) => {
@@ -211,7 +215,23 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       }).filter(Boolean).join(' ')
       if (name) return name
     }
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
+      const name = Array.from(element.labels ?? []).map(referencedName).filter(Boolean).join(' ')
+      if (name) return name
+    }
     return element.getAttribute('title')?.trim() || element.getAttribute('placeholder')?.trim() || ''
+  }
+  const controlRole = (element: Element) => {
+    const role = element.getAttribute('role')?.trim()
+    if (role) return role
+    if (element instanceof HTMLInputElement) {
+      if (element.type === 'number') return 'spinbutton'
+      if (element.type === 'radio' || element.type === 'checkbox') return element.type
+      if (element.type === 'range') return 'slider'
+      if (['text', 'tel', 'url', 'email'].includes(element.type)) return 'textbox'
+    }
+    if (element instanceof HTMLTextAreaElement) return 'textbox'
+    return element.localName === 'button' ? 'button' : element.matches('a[href]') ? 'link' : ''
   }
   const editable = (element: Element): boolean => {
     if (element instanceof HTMLInputElement) return !['file', 'password', 'hidden', 'submit', 'button', 'reset', 'checkbox', 'radio'].includes(element.type)
@@ -322,7 +342,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     groupNames.set(group, result)
     return result
   }
-  if (input.type !== 'observe') {
+  if (input.type === 'click' || input.type === 'input') {
     const element = resolve(input.path)
     if (!element?.isConnected || (input.type === 'input' && input.expectedIdentity
       ? stableIdentity(element) !== input.expectedIdentity : fingerprint(element) !== input.fingerprint))
@@ -413,6 +433,42 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     return owner?.localName === 'details' && !owner.hasAttribute('open')
       && owner.querySelector(':scope > summary') !== node
       && getComputedStyle(owner, '::details-content').contentVisibility === 'hidden'
+  }
+  if (input.type === 'locate' || input.type === 'reveal') {
+    // Scrolling may expose a control in an ordinary scroll port. Never open
+    // folded content, scroll a hidden overflow box, or alter the artwork.
+    const reachable = (element: Element) => {
+      const box = element.getBoundingClientRect()
+      if (!box.width || !box.height || element.matches('input[type="password"],input[type="file"],[readonly],[aria-readonly="true" i]')
+        || !interactiveControl(element, controlRole(element))) return false
+      for (let node: Element | null = element; node; node = parentOf(node)) {
+        const style = getComputedStyle(node)
+        if (node.matches('[hidden],[inert],[aria-hidden="true" i]') || hiddenDetailsContent(node)
+          || style.opacity === '0' || style.display === 'none' || style.contentVisibility === 'hidden'
+          || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+        if (node === element || style.display === 'contents') continue
+        const clip = overflowRect(node, element)
+        if (/hidden|clip/.test(style.overflowY) && (box.top >= clip.bottom || box.bottom <= clip.top)
+          || /hidden|clip/.test(style.overflowX) && (box.left >= clip.right || box.right <= clip.left)) return false
+      }
+      return true
+    }
+    if (input.type === 'reveal') {
+      const element = resolve(input.path)
+      if (!element || !reachable(element) || fingerprint(element) !== input.fingerprint)
+        return { applied: false, reason: 'stale-element' }
+      element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
+      return { applied: true }
+    }
+    const found: HtmlScrollCandidate[] = []
+    for (const element of candidates) {
+      if (!isControl(element) || input.action === 'input' && !editable(element)) continue
+      const label = explicitName(element) || referencedName(element)
+      if (normalizedText(label) !== normalizedText(input.label) || !reachable(element)) continue
+      found.push({ label, tag: element.localName, role: controlRole(element), editable: editable(element),
+        within: groupName(element), path: pathOf(element), fingerprint: fingerprint(element), nodeId: nodeId(element) })
+    }
+    return found
   }
   function observationRect(rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>, element: Element) {
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top)
@@ -597,7 +653,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     if (!rect) continue
     if (element.matches('[aria-modal="true" i],dialog[open]:not([aria-modal="false" i])')) visibleModals.push(element)
     const tag = element.localName
-    const role = element.getAttribute('role')?.trim() || (tag === 'button' ? 'button' : element.matches('a[href]') ? 'link' : '')
+    const role = controlRole(element)
     const runs = textByOwner.get(element)
     const owned = runs?.length === 1 ? runs[0] : undefined
     const text = owned?.text ?? ''

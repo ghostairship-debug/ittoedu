@@ -389,6 +389,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     viewActionElements: (runId, handle) => htmlActionServices?.actions.viewActionElements(runId, handle),
     sameViewControl: (runId, before, after) => htmlActionServices?.actions.sameControl(runId, before, after),
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
+      reveal: (runId, input) => workbenchHtmlActions().reveal(runId, input),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
     office: { captureInputs: (runId, jobId) => host.agentFiles.captureOfficeInputs(runId, jobId),
       execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {

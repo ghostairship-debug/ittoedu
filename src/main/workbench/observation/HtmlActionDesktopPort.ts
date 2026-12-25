@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
+import { matchesViewActionTarget, type HtmlActionRevealInput } from '../../../core/tools/ViewActionTools'
 import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
-  type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from './HtmlActionPageScript'
+  type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState, type HtmlScrollCandidate } from './HtmlActionPageScript'
 import { waitForCaptureFramePaint } from './captureFramePaint'
 import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadline'
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
@@ -38,6 +39,8 @@ interface HtmlActionOptions {
 type DesktopActionResult = HtmlPageActionResult & { motion?: GestureEvidence; reloadedFrame?: (signal: AbortSignal) => Promise<string> }
 
 export interface HtmlActionFramePort {
+  reveal?(context: HtmlPreviewAutomationContext, frameToken: string, input: HtmlActionRevealInput,
+    deadline: ObservationDeadline, checkSource: () => Promise<void>): Promise<string | undefined>
   frameToken(context: PageActionAutomationContext): Promise<string>
   observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState>
   /** A single invocation owns readiness, DOM sampling and the immediately following pixels. */
@@ -327,6 +330,34 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
 
   async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState> {
     return this.whilePainting(context, frameToken, signal, false, deadline => this.readObservation(context, frameToken, deadline))
+  }
+
+  /** Resolve a single accessible control across the same preview frames.
+   * Scrolling is only preparation. Normal observation and hit testing follow. */
+  async reveal(context: HtmlPreviewAutomationContext, frameToken: string, input: HtmlActionRevealInput,
+    deadline: ObservationDeadline, checkSource: () => Promise<void>) {
+    if (context.source !== 'isolated') return
+    const { frame } = frameFor(context, frameToken)
+    const root = await actionRootGeometry(frame, deadline)
+    if (!root?.visible) return
+    const descendants = await visibleChildFrames(frame, visibleLocalRect({ frame, chain: [root] }), deadline)
+    if (descendants.excluded.some(entry => !['not-visible', 'empty-paint'].includes(entry.reason))) return
+    const find = htmlActionScript({ type: 'locate', action: input.action, label: input.target.label })
+    let match: { owner: WebFrameMain; element: HtmlScrollCandidate } | undefined
+    for (const owner of [frame, ...descendants.visible.map(entry => entry.frame)]) {
+      const candidates = await deadline.wait('locate', () => owner.executeJavaScript(find)) as HtmlScrollCandidate[]
+      for (const element of candidates) {
+        if (!matchesViewActionTarget(element, input.target, input.action)) continue
+        if (match) return
+        match = { owner, element }
+      }
+    }
+    if (!match) return
+    const { owner, element } = match
+    await checkSource()
+    const scroll = htmlActionScript({ type: 'reveal', path: element.path, fingerprint: element.fingerprint })
+    const result = await deadline.wait('scroll', () => owner.executeJavaScript(scroll)) as HtmlPageActionResult
+    return result.applied ? element.nodeId : undefined
   }
 
   private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline): Promise<HtmlPageState> {

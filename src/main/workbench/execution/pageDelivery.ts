@@ -224,9 +224,10 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
     return { status: 'partial', interaction, detail: '未确认当前版本加载完成，已保留当前稿，结果未验。' } as const
   if (interaction !== 'not_requested' && interaction !== 'passed') {
     const why = step?.result.kind === 'error' ? step.result.message
-      : step?.expectation?.reason === 'text-not-observed' ? '未匹配预期文字' : '未确认预期结果'
+      : step?.expectation?.reason === 'already-matched' ? '操作前页面已满足这项预期，无法据此确认操作效果'
+      : step?.expectation?.reason === 'text-not-observed' ? '当前画面未匹配预期文字' : '未确认预期结果'
     return { status: 'partial', interaction, fault: interaction === 'expectation_mismatch' ? 'dispatched_unverified' : interaction,
-      detail: '可先试用。' + number + '未核实，' + why + '。' }
+      detail: '可先试用。' + number + '未核实，' + why.replace(/。$/, '') + '。' }
   }
   const preview = '网页预览加载成功。' + (interaction === 'passed' ? '本次交互检查通过。' : '未测试交互。')
   return { status: 'passed', interaction,

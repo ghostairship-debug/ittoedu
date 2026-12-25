@@ -74,7 +74,7 @@ it('chooses an actionable exact match over prose and keeps a fresh explicit hand
   const elements = [item('aside', 'p'), item('red')]
   const { act, result } = action(elements, [item('ok', 'output', '通过')], { text: '通过' })
   expect(await result).toMatchObject({ data: { check: { status: 'passed' } } })
-  expect(act).toHaveBeenCalledWith(0, 'view.click', { handle: 'red' })
+  expect(act).toHaveBeenCalledWith(0, 'view.click', { handle: 'red', expect: { text: '通过' } })
   const observe = vi.fn(async () => frame())
   await executeViewCheck({ steps: [{ action: 'click', target: { handle: 'second' } }] }, observe, act, () => null,
     () => [item('first'), item('second')])
@@ -493,6 +493,7 @@ it('B5 does not prove an input transition with a preexisting unrelated assertion
         elements: [{ ...elements[0], value: '甲' }, elements[1]] }), () => null)
     expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified',
       steps: [{ expectation: { reason: 'already-matched' } }] } } })
+    expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', detail: expect.stringContaining('操作前页面已满足') })
   }
 })
 
@@ -617,7 +618,7 @@ it.each([true, false])('R3 B3-R2b distinguishes the covered link from the select
     const checked = await executeViewCheck({ steps: [
       { action: 'click', target: { label: '确认', role: 'button' }, expect: { text: '关闭' } },
     ] }, async () => initial, act, () => null)
-    expect(act).toHaveBeenCalledWith(0, 'view.click', { handle: 'button' })
+    expect(act).toHaveBeenCalledWith(0, 'view.click', { handle: 'button', expect: { text: '关闭' } })
     expect(checked).toMatchObject({ data: { check: { status: 'passed' } } })
     expect(pageVerdict(inspect(checked, modal ? initial : frame())).status).toBe('passed')
   } finally { window.close() }
