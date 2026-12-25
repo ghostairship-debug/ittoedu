@@ -74,8 +74,10 @@ export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCa
     ? { name: 'office.inspect', input: { path: input.path } } : undefined
   const next = '按公开字段合同修正本项输入，已确认的目标和内容无需重新读取。'
   const label = `${operationIndex === undefined ? '' : `operations[${operationIndex}] `}${tool ?? '工具'}`
+  const editIndex = tool === 'file.patch' && issuePath[0] === 'edits' && typeof issuePath[1] === 'number' ? issuePath[1] : undefined
   return { kind: 'error', code: 'invalid-input',
-    message: `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}；${read ? `局部读取 ${read.name} ${JSON.stringify(read.input)}` : next}`,
+    message: editIndex !== undefined ? `第 ${editIndex + 1} 处补丁的 ${field} 参数有误，整组未提交。${expected}`
+      : `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}；${read ? `局部读取 ${read.name} ${JSON.stringify(read.input)}` : next}`,
     data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex, commit: 'not_committed' }), ...(target ? { target } : {}),
       ...(typeof input?.path === 'string' ? { path: input.path } : {}), field, inputField: field, phase: context.phase ?? 'admission', expected,
       diagnostics: related, ...(read ? { read } : {}), repair: { kind: read ? 'observation' : 'input', next } } }

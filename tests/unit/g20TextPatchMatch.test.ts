@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { matchHtmlTextPatch, matchTextPatch } from '../../src/main/workbench/execution/textPatchMatch'
+import { matchHtmlTextPatch, matchTextPatch, matchTextPatches } from '../../src/main/workbench/execution/textPatchMatch'
 
 it('maps LF request offsets back to exact CRLF source offsets and preserves BOM and outside mixed endings', () => {
   const source = '\uFEFF前\r\n目标甲\r\n目标乙\r\n尾\n'
@@ -17,8 +17,16 @@ it('uses unique exact matches before newline equivalence and refuses ambiguous e
 it('never widens a supplied range and preserves intended exact replacement bytes', () => {
   expect(matchTextPatch('x甲\r\n乙z', '甲\n乙', '新甲\n新乙', { from: 1, to: 5 }))
     .toMatchObject({ from: 1, to: 5, text: '新甲\r\n新乙', equivalent: true })
-  expect(() => matchTextPatch('x甲\r\n乙z', '甲\n乙', 'X', { from: 0, to: 5 })).toThrow('已改变')
+  expect(() => matchTextPatch('x甲\r\n乙z', '甲\n乙', 'X', { from: 0, to: 5 })).toThrow(/range \[0, 5\).*oldText 不符/)
   expect(matchTextPatch('甲\r\n乙', '甲\r\n乙', '新甲\n新乙').text).toBe('新甲\n新乙')
+})
+
+it('rejects the whole group at the supplied offset even when oldText occurs elsewhere', () => {
+  const source = '甲'.repeat(30) + '小满必须在这里。给小满的速查单'
+  const edits = [{ oldText: '小满', newText: '阿满', range: { from: 33, to: 35 } },
+    { oldText: '给小满的速查单', newText: '给阿满的速查单' }]
+  expect(() => matchTextPatches(source, { edits, expectedVersion: 'v1' }, false))
+    .toThrow(/第 1 处.*整组未提交.*range \[33, 35\).*oldText 不符.*UTF-16/)
 })
 
 it('keeps raw ranges explicit and never patches a hidden copy or jumps across the playback wrapper', () => {
@@ -31,7 +39,7 @@ it('keeps raw ranges explicit and never patches a hidden copy or jumps across th
   expect(() => matchHtmlTextPatch(raw, 'version', 'v')).toThrow('不存在')
   expect(() => matchHtmlTextPatch(raw, '前甲', '新')).toThrow('跨过')
   expect(() => matchHtmlTextPatch(raw + '甲', '甲', '新')).toThrow('多处')
-  expect(() => matchHtmlTextPatch(raw, '甲', '新', { from: 1, to: 2 })).toThrow('已改变')
+  expect(() => matchHtmlTextPatch(raw, '甲', '新', { from: 1, to: 2 })).toThrow(/range \[1, 2\).*oldText 不符/)
   const from = raw.indexOf('甲')
   expect(matchHtmlTextPatch(raw + '甲', '甲', '新', { from, to: from + 1 })).toMatchObject({ from, to: from + 1 })
 })

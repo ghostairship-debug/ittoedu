@@ -7,7 +7,8 @@ import { htmlAuthorRead, rawPageRange } from './htmlAuthorRead'
 import { mapMarkdownRange } from './ToolTargets'
 
 export const filePatchEdit = z.strictObject({ oldText: z.string().min(1), newText: z.string(),
-  range: z.strictObject({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional() })
+  range: z.strictObject({ from: z.number().int().min(0), to: z.number().int().min(0) },
+    { error: 'range 需要 {from, to} 对象。oldText 唯一时可省略 range，不能传 null。' }).optional() })
 export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1) })
 export type FilePatch = (z.infer<typeof filePatchEdit> | z.infer<typeof filePatchEdits>) & { expectedVersion?: string }
 export type LocatedEdit = { from: number; to: number; text: string }
@@ -24,7 +25,8 @@ export function matchTextPatch(source: string, oldText: string, newText: string,
       throw new Error('补丁范围无效，请重新读取')
     const actual = source.slice(from, to)
     if (actual !== oldText) {
-      if (normalize(actual) !== normalize(oldText)) throw new Error('补丁范围或原文已改变，请重新读取')
+      if (normalize(actual) !== normalize(oldText))
+        throw new Error(`range [${from}, ${to}) 内的原文与 oldText 不符。请核对从 0 起的 UTF-16 偏移，或省略 range 并用含上下文的唯一原文。`)
       equivalent = true
     }
   } else {

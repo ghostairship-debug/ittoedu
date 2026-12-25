@@ -5,7 +5,8 @@ import { hostArtifactSaveSchema } from './HostArtifactTools'
 import { viewCheckInputSchema } from './ViewActionTools'
 import { viewObserveInputSchema } from '../../shared/workbench/viewObservation'
 import { computeRunSchema, localRunSchema, parseJobCancellation } from './ordinaryJobs'
-import { parseOrdinaryProjectInput } from './ordinaryProject'
+import { ordinaryProjectSchemas, parseOrdinaryProjectInput } from './ordinaryProject'
+import { compactToolInputError } from './ToolInputDiagnostic'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 import { webReadSchemas } from './WebReadInput'
 import { isOrdinaryTool } from './ordinaryTools'
@@ -53,7 +54,14 @@ export function parseOrdinaryInput(name: string, input: unknown) {
   if (!isOrdinaryTool(name)) throw new Error('此连接未提供该工具')
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('工具参数应为对象')
   if (ordinaryExternalCall(name, input)) return input
+  const project = 'project' in input || 'source' in input && input.source === 'project'
   switch (name) {
+    case 'file.patch': {
+      const schema = project ? ordinaryProjectSchemas[name] : 'target' in input ? targetPatch : agentFileSchemas[name]
+      const parsed = schema.safeParse(input)
+      if (!parsed.success) throw new Error(compactToolInputError(parsed.error, { name, input }).message)
+      return parsed.data
+    }
     case 'compute.run': case 'local.run':
       return parseJobCancellation(input) ?? (name === 'compute.run' ? computeRunSchema : localRunSchema).parse(input)
     case 'file.save': return ('source' in input ? hostArtifactSaveSchema : fileSaveInputSchema).parse(input)
@@ -62,15 +70,14 @@ export function parseOrdinaryInput(name: string, input: unknown) {
     case 'view.observe': return viewObserveInputSchema.parse(input)
     case 'ask_user': return input
     default:
-      if ('project' in input || 'source' in input && input.source === 'project') return parseOrdinaryProjectInput(name, input)
+      if (project) return parseOrdinaryProjectInput(name, input)
       if ('target' in input) {
-        if (name === 'file.patch') return targetPatch.parse(input)
         if (name === 'file.write') return targetWrite.parse(input)
         if (name === 'file.read') return targetRead.parse(input)
         if (name === 'file.grep') return targetGrep.parse(input)
         throw new Error('该操作需要文件路径或来源')
       }
-      if (name !== 'file.write' && name !== 'file.patch' && 'source' in input && input.source !== 'workspace') return input
+      if (name !== 'file.write' && 'source' in input && input.source !== 'workspace') return input
       if (name === 'file.read' || name === 'file.list') {
         const parsed = agentFileSchemas[name].safeParse(input)
         if (parsed.success) return parsed.data

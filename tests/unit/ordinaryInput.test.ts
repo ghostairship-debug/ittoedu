@@ -3,6 +3,14 @@ import { expect, it } from 'vitest'
 import { parseOrdinaryInput } from '../../src/core/tools/ordinaryInput'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 
+it.each([{ path: 'scene.js' }, { target: 'live' }, { source: 'project', path: 'scene.js' }])(
+  'identifies the invalid patch field in the selected batch for %j', location => {
+    const edits = Array.from({ length: 17 }, (_, index) => ({ oldText: 'old' + index, newText: 'new' + index }))
+    const input = { ...location, edits: edits.map((edit, i) => i === 12 ? { ...edit, range: null } : edit) }
+    expect(() => parseOrdinaryInput('file.patch', input)).toThrow(/第 13 处.*edits\.12\.range.*整组未提交.*省略/)
+    expect(parseOrdinaryInput('file.patch', { ...location, edits })).toEqual({ ...location, edits })
+  })
+
 it('accepts an empty workspace directory as root only for listing', () => {
   expect(parseOrdinaryInput('file.list', { path: '', query: 'css' })).toEqual({ query: 'css' })
   expect(() => parseOrdinaryInput('file.read', { path: '' })).toThrow()
