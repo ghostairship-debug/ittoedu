@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { StreamingEditArguments, StreamingEditArgumentsError } from '../../src/core/execution/StreamingEditArguments'
+import { parseOrdinaryInput } from '../../src/core/tools/ordinaryInput'
 
 const create = (firstSequence = 0) => new StreamingEditArguments({ toolCallId: 'call-1', toolName: 'text.replace' }, firstSequence)
 function rejects(action: () => unknown, code: string) {
@@ -12,6 +13,24 @@ function rejects(action: () => unknown, code: string) {
 
 describe('ordinary file.write selection previews', () => {
   const write = () => new StreamingEditArguments({ toolCallId: 'call-1', toolName: 'file.write', defaultTarget: 'ignored' })
+
+  it('accepts the explicit text kind without changing the target, version or source', () => {
+    const stream = write(), prefix = '{"target":"t","mode":"replace","kind":"te'
+    const raw = prefix + 'xt","content":"原稿\\n下一行","expectedVersion":"v2"}'
+    expect(stream.push(0, prefix)).toMatchObject({ complete: false })
+    expect(stream.push(1, raw.slice(prefix.length))).toEqual({ target: 't', content: '原稿\n下一行', complete: true })
+    const expected = { mode: 'replace', target: 't', expectedVersion: 'v2', content: '原稿\n下一行' }
+    expect(stream.finish(raw)).toEqual(expected)
+    expect(parseOrdinaryInput('file.write', JSON.parse(raw))).toEqual(expected)
+  })
+
+  it('distinguishes conflicting write arguments from incomplete text', () => {
+    const prefix = '{"target":"t","mode":"replace","kind":"text"'
+    rejects(() => write().finish(prefix + ',"content":"未完'), 'incomplete-json')
+    rejects(() => write().finish(prefix + ',"kind":"text","content":"x"}'), 'duplicate-key')
+    rejects(() => write().finish(prefix + ',"content":"x","path":"a.txt"}'), 'invalid-schema')
+    rejects(() => write().finish('{"kind":"image","mode":"replace","target":"t","content":"x"}'), 'invalid-schema')
+  })
 
   it.each([false, true])('ignores page delivery on a streamed selection replacement (finish=%s)', finish => {
     const stream = write(), edit = { mode: 'replace', target: 't', content: '正文' }

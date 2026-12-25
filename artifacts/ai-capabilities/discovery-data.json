@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "64160f51ed830b2352b0b375d244973253984dda93849c3d281ec7d77e411a9a",
+  "semanticVersion": "f70271173f73ad61908e3e23c51ac2e4c3304373d755ae40e21c5410bd827e95",
   "entries": [
     {
       "id": "ask_user",
@@ -234,7 +234,7 @@
         "html",
         "markdown"
       ],
-      "summary": "把 sources 复制到已有文件夹 destination，保留原名，逐项返回结果，目标已存在时不覆盖。单个源可用 name 指定副本名称（含后缀，不含路径）。同目录改编可直接传 {\"sources\":[\"母稿.glx\"],\"destination\":\".\",\"name\":\"改编稿.glx\"}。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version。sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。"
+      "summary": "复制 sources 到 destination 目录，保留原名，逐项返回结果，目标已存在时不覆盖。单个源可用 name 指定副本名称（含后缀，不含路径）。单文件可传 prepareParent=true 创建工作区目标目录。同目录改编可直接传 {\"sources\":[\"母稿.glx\"],\"destination\":\".\",\"name\":\"改编稿.glx\"}。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version。sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。"
     },
     {
       "id": "file.grep",

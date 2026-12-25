@@ -53,6 +53,7 @@ import type { BodyStreamingObservation } from '../../../shared/workbench/bodyStr
 import type { ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { LocalToolRunPreview, ObservationResult, VisualAnalysisPort } from '../../../shared/workbench/toolPorts'
 import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/workbench/tools'
+import { documentRelativePathSchema } from '../../../shared/document/resources'
 import { readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema, glxPageSelections } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
@@ -682,6 +683,19 @@ function bindToolDefaults(active: ActiveRun, call: ModelToolCall) {
     call.input = { ...call.input, path: workspaceInput.source }
 }
 
+// A path-only copy is a file operation. A supplied body, even an empty one,
+// still belongs to the original writer and its HTML handle or project contract.
+const copyPath = z.string().transform(value => path.normalize(value).split(path.sep).join('/')).pipe(documentRelativePathSchema)
+const copyRequest = z.strictObject({ mode: z.literal('create'), source: z.literal('workspace').optional(),
+  from: copyPath, path: copyPath, prepareParent: z.boolean().optional() })
+function workspaceCopyCall(input: unknown): ModelToolCall | undefined {
+  if (!input || typeof input !== 'object' || !('from' in input) || 'content' in input) return
+  const copy = copyRequest.safeParse(input).data
+  if (!copy) return
+  return { name: 'file.copy', input: { sources: [copy.from], destination: path.dirname(copy.path), name: path.basename(copy.path),
+    sourceVersion: 'current', prepareParent: copy.prepareParent ?? true } }
+}
+
 // An explicit copy call identifies its source and destination. The current unsaved page
 // is available even when that destination was never mentioned in a message.
 function currentPageCopy(active: ActiveRun, call: ModelToolCall) {
@@ -690,7 +704,7 @@ function currentPageCopy(active: ActiveRun, call: ModelToolCall) {
   if (!active.copySource || !workspaceRoot || !original) return
   if (call.name !== 'file.copy') return
   const copy = agentFileSchemas['file.copy'].safeParse(call.input).data
-  if (copy && copy.sources.length === 1 && copy.resourcePolicy !== 'cancel' && copy.sourceVersion !== 'disk'
+  if (copy && copy.prepareParent === undefined && copy.sources.length === 1 && copy.resourcePolicy !== 'cancel' && copy.sourceVersion !== 'disk'
     && !path.relative(original, path.resolve(workspaceRoot, copy.sources[0]!))) return original
 }
 const ordinaryPageEdit = 'html-draft:replace'
@@ -7313,7 +7327,7 @@ export class ExecutionEngine {
         let newPage = false, continuePage = false
         const calls: ExecutionToolRecord[] = completed.toolCalls.map((call, index) => {
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
-          let input: unknown, external: OrdinaryExternalCall | undefined, invalid = streamed?.invalid
+          let input: unknown, resolvedCall: ModelToolCall | undefined, invalid = streamed?.invalid
           let code = 'invalid-tool-arguments'
           try {
             if (streamed?.id && streamed.id !== call.id || streamed?.name && streamed.name !== call.name
@@ -7365,15 +7379,18 @@ export class ExecutionEngine {
                   if (!active.ordinary || !supportsOrdinaryExternal(definition)
                     || imageRequest(service) && this.options.gateway.runImageRoles(record.runId)?.[service.name === 'image.edit' ? 'edit' : 'generate'].status !== 'configured')
                     throw new Error('本连接未提供该外部服务，未发送请求。')
-                  external = service
-                } else input = parseOrdinaryInput(call.name, current.input)
+                  resolvedCall = service
+                } else {
+                  if (active.ordinary && call.name === 'file.write') resolvedCall = workspaceCopyCall(current.input)
+                  if (!resolvedCall) input = parseOrdinaryInput(call.name, current.input)
+                }
               }
             }
           } catch (error) { invalid = error instanceof Error ? error.message : '工具参数无效'; input ??= null }
-          // Resolve only a disclosed office.edit envelope, before journaling,
+          // Resolve the disclosed operation before journaling,
           // so scope, approval and gateway admission all see the same operation.
           const name = !invalid && active.ordinary && call.name === 'office.edit' ? officeEditOperation(input) : call.name
-          return { callId, providerCallId: call.id, requestId, call: external ?? { name, input }, state: invalid ? 'returned' : 'pending',
+          return { callId, providerCallId: call.id, requestId, call: resolvedCall ?? { name, input }, state: invalid ? 'returned' : 'pending',
             ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) }
         })
         for (const stream of active.streams.values()) {

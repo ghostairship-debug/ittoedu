@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -1444,6 +1444,45 @@ it('offers supported file sources and switches from offline HTML to GLX reader e
   expect(menu(1, 'document.export')[0]).not.toHaveProperty('options.properties.scope')
   expect(menu(2, 'document.export')).toMatchObject([{ format: { enum: ['html-offline', 'html-online', 'web-package'] } }])
   expect(menu(2, 'document.export')[0]).toHaveProperty('options.properties.scope')
+})
+
+it('copies named current files in one ordinary batch without rebinding or saving the original', async () => {
+  const copy = (from: string, path: string) => ({ name: 'file.write' as const, input: { mode: 'create', from, path, prepareParent: true } })
+  const { send, requests, documents, workspace } = await fixture([[
+    copy('实测.csv', '原稿/数据/实测.csv'), copy('说明.txt', '原稿/数据/备课.txt'), copy('index.html', '原稿/index.html')
+  ], '已复制。'])
+  const root = workspace.rootPath, original = join(root, 'index.html')
+  const data = '\uFEFF组,值\r\n甲,7\r\n', note = '早场改为九时。', changed = finishPage.input.content.replace('计数', '手改标题')
+  await writeFile(join(root, '实测.csv'), data)
+  await writeFile(join(root, '说明.txt'), note)
+  await writeFile(original, finishPage.input.content)
+  const { documentId, epoch, revision } = await documents.open(original)
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+  const run = await send('保留当前稿，另存源网页、数据和备课说明。')
+  expect(requests).toHaveLength(2)
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.copy', 'file.copy', 'file.copy'])
+  for (const tool of run.tools) expect(tool.result).toMatchObject({ kind: 'read', data: { operation: { status: 'success' } } })
+  expect(await readFile(join(root, '原稿/数据/实测.csv'), 'utf8')).toBe(data)
+  expect(await readFile(join(root, '原稿/数据/备课.txt'), 'utf8')).toBe(note)
+  expect(await readFile(join(root, '原稿/index.html'), 'utf8')).toContain('手改标题')
+  expect(await readFile(original, 'utf8')).toBe(finishPage.input.content)
+  expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, binding: { path: original }, model: { source: changed } })
+})
+
+it.each(['existing', 'directory', 'read-only', 'outside', 'missing'] as const)('keeps the single-file copy within its grant (%s)', async mode => {
+  const from = mode === 'directory' ? '目录' : '已有.txt'
+  const path = mode === 'existing' ? '已保留.txt' : mode === 'outside' ? '../超出.txt' : '副本/新建.txt'
+  const { send, workspace } = await fixture([{ name: 'file.write', input: { mode: 'create', from, path,
+    prepareParent: mode !== 'missing' } }, '没有完成。'])
+  const root = workspace.rootPath, kept = join(root, '已保留.txt')
+  await writeFile(kept, '手改保留')
+  await writeFile(join(root, '已有.txt'), '原文')
+  if (mode === 'directory') await mkdir(join(root, '目录'))
+  const run = await send('复制文件。', mode === 'read-only' ? { permission: 'read-only' } : {}, 'partial')
+  expect(run.tools[0].result).not.toMatchObject({ data: { operation: { status: 'success' } } })
+  expect(await readFile(kept, 'utf8')).toBe('手改保留')
+  if (mode !== 'existing') await expect(readFile(join(root, path))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('keeps page continuation out of creation and patch operations', async () => {

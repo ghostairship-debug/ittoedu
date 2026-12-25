@@ -70,6 +70,7 @@ export const agentFileSchemas = {
   'file.patch': z.union([filePatchEdit.extend(patchFile), filePatchEdits.extend(patchFile)]),
   'file.mkdir': z.object({ path: path.optional(), name: z.string().min(1) }).strict(),
   'file.copy': z.object({ sources: paths, destination: path, name: z.string().min(1).optional(),
+    prepareParent: prepareParent.describe('指定此项时仅复制单个文件。true 允许在工作区内创建所需的目标父目录。'),
     sourceVersion: z.enum(['disk', 'current']).optional(), flushFirst: z.boolean().optional(), resourcePolicy: z.enum(['copy', 'cancel']).optional() }).strict(),
   'file.move': z.object({ sources: paths, destination: path, resourcePolicy: z.enum(['copy', 'cancel']).optional() }).strict(),
   'file.rename': z.object({ path, name: z.string().min(1) }).strict(),

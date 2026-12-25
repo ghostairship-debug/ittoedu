@@ -427,22 +427,25 @@ export class AgentFileService implements AgentFilePort {
       }
     } else {
       const input = agentFileSchemas[name].parse(raw)
-      const sources = await Promise.all(input.sources.map(value => this.filenameOrDirectory(context, value, name === 'file.move')))
+      const singleFile = name === 'file.copy' && 'prepareParent' in input && input.prepareParent !== undefined
+      if (singleFile && input.sources.length !== 1) throw new Error('创建父目录时仅可指定单个源文件。')
+      const sources = await Promise.all(input.sources.map(value => this.filenameOrDirectory(context, value, name === 'file.move', singleFile)))
       const copyName = 'name' in input && typeof input.name === 'string' ? input.name : undefined
-      const pageCopy = name === 'file.copy' && context.htmlCopyFrom
-      const destination = pageCopy
+      const prepareParent = singleFile ? input.prepareParent : name === 'file.copy' && context.htmlCopyFrom
+      const destination = prepareParent
         ? await scopedArtifactParent(context.workspaceRoot, path.resolve(context.workspaceRoot, input.destination))
         : (await this.directory(context, input.destination, true)).directory
       paths = [...sources, ...sources.map(source => path.join(destination, transferEntryName(source, sources.length, copyName)))]
-      if (pageCopy) {
+      if (prepareParent) {
         await this.requireMutationScope(context, paths, sources.length)
         return { paths, outside: false, prepareParent: true }
       }
     }
     return { paths, outside: paths.some(value => !this.inWriteRoot(context, value)) }
   }
-  private async filenameOrDirectory(context: AgentFileContext, raw: string, forWrite: boolean): Promise<string> {
+  private async filenameOrDirectory(context: AgentFileContext, raw: string, forWrite: boolean, fileOnly = false): Promise<string> {
     const { resolved: value, stat, linked } = await inspectPath(path.resolve(context.workspaceRoot, raw))
+    if (fileOnly && !stat.isFile()) throw new Error('请指定单个源文件，不能复制整个目录。')
     if (linked || !stat.isFile() && !stat.isDirectory()) throw new Error('目标不是可访问文件或文件夹')
     if (forWrite ? !this.mayWrite(context, value) && !(context.permission !== 'read-only' && !isInsideRoot(context.workspaceRoot, value))
       : !await this.mayRead(context, value)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')

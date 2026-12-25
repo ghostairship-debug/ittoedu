@@ -30,9 +30,11 @@ const invalid = (code: string, message: string): never => { throw new ArgumentSy
 
 function validateInput(input: unknown, fileWrite = false): EditArguments {
   const parsed = (fileWrite ? targetWrite : textReplaceInputSchema).safeParse(input)
-  if (!parsed.success) return invalid('invalid-schema', fileWrite ? '覆盖选区需要 target、mode="replace" 和 content' : '编辑参数不符合正式 text.replace 合同')
+  if (!parsed.success) return invalid('invalid-schema', fileWrite ? targetWriteUsage : '编辑参数不符合正式 text.replace 合同')
   return parsed.data
 }
+
+const targetWriteUsage = '替换当前稿需要 target、mode="replace" 和 content，可带 expectedVersion、kind="text"。请勿同时指定文件路径或其他写入方式。'
 
 /** Emits only decoded, complete Unicode scalar values, including across transport chunks. */
 class JsonString {
@@ -91,15 +93,16 @@ class ArgumentParser {
   constructor(private readonly fileWrite: boolean) {}
   target: string | undefined
   private mode?: string
+  private kind?: string
   private expectedVersion?: string
   private otherWrite = false
   private contentValue: string | undefined
   private formatValue: string | undefined
   private phase: 'root' | 'first-key' | 'key' | 'colon' | 'value' | 'separator' | 'done' = 'root'
-  private field: 'target' | 'content' | 'format' | 'finish' | 'mode' | 'expectedVersion' | undefined
+  private field: 'target' | 'content' | 'format' | 'finish' | 'mode' | 'kind' | 'expectedVersion' | undefined
   private flag = ''
   private string: JsonString | undefined
-  private purpose: 'key' | 'target' | 'content' | 'format' | 'mode' | 'expectedVersion' | undefined
+  private purpose: 'key' | 'target' | 'content' | 'format' | 'mode' | 'kind' | 'expectedVersion' | undefined
   private seen = new Set<string>()
 
   get complete(): boolean { return this.phase === 'done' }
@@ -121,7 +124,7 @@ class ArgumentParser {
             if (this.fileWrite) {
               // A file path, project entry or new draft belongs to its own writer.
               // Leave the entire call to ordinary input validation.
-              if (value !== 'mode' && value !== 'expectedVersion') { this.otherWrite = true; return }
+              if (value !== 'mode' && value !== 'kind' && value !== 'expectedVersion') { this.otherWrite = true; return }
             } else if (value !== 'format') return invalid('unexpected-field', '不支持的文字编辑参数')
           }
           this.seen.add(value); this.field = value; this.phase = 'colon'
@@ -132,6 +135,9 @@ class ArgumentParser {
           } else if (purpose === 'mode') {
             if (value !== 'replace') { this.otherWrite = true; return }
             this.mode = value
+          } else if (purpose === 'kind') {
+            if (value !== 'text') { this.otherWrite = true; return }
+            this.kind = value
           } else if (purpose === 'expectedVersion') {
             this.expectedVersion = value
           } else if (purpose === 'format') this.formatValue = value
@@ -165,7 +171,7 @@ class ArgumentParser {
         else if (character === '}') {
           if (this.fileWrite) {
             if (!this.target) { this.otherWrite = true; return }
-            validateInput({ target: this.target, content: this.contentValue, mode: this.mode, expectedVersion: this.expectedVersion }, true)
+            validateInput({ target: this.target, content: this.contentValue, mode: this.mode, kind: this.kind, expectedVersion: this.expectedVersion }, true)
           } else validateInput({ target: this.target, content: this.contentValue, format: this.formatValue })
           this.phase = 'done'
         } else return invalid('invalid-json', '编辑参数字段后需要逗号或对象结束符')
@@ -174,6 +180,9 @@ class ArgumentParser {
   }
 
   finish(): void {
+    // Only target replacements reach finish. A different route stopped the
+    // preview parser intentionally, regardless of how many bytes followed.
+    if (this.otherWrite) return invalid('invalid-schema', targetWriteUsage)
     if (this.string) return this.string.unfinished()
     if (!this.complete) return invalid('incomplete-json', '编辑参数 JSON 尚未完整结束')
   }

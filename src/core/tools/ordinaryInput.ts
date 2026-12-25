@@ -36,7 +36,10 @@ export type OrdinaryExternalCall = NonNullable<ReturnType<typeof ordinaryExterna
 const target = z.string().min(1)
 const identity = { target, expectedVersion: z.string().min(1).optional() }
 export const targetPatch = z.union([filePatchEdit.extend(identity), filePatchEdits.extend(identity)])
-export const targetWrite = z.strictObject({ ...identity, mode: z.literal('replace'), content: z.string() })
+// An existing target already fixes the document and range. An explicit text
+// body is equivalent to the default, never a request to change file type.
+export const targetWrite = z.strictObject({ ...identity, mode: z.literal('replace'), content: z.string(), kind: z.literal('text').optional() })
+  .transform(({ kind: _text, ...input }) => input)
 export const targetRead = agentFileSchemas['file.read'].pick({ offset: true, cursor: true, limit: true, view: true })
   .extend({ target, detail: z.enum(['semantic', 'object']).optional(), maxChars: z.number().int().positive().optional() })
   .refine(input => !input.cursor || input.offset === undefined, 'offset 和 cursor 不能同时使用')
