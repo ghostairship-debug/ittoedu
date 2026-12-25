@@ -2740,12 +2740,14 @@ export class DocumentToolGateway implements ToolGateway {
         this.authorizeDocument(run, snapshot)
         const action = htmlObservationAction(input)
         // A fresh preview follows the file. Handles and pagination still refer to a particular revision.
-        if (this.options.refreshHtmlFile && snapshot.binding.kind === 'file' && !('target' in input) && !input.cursor && action.name === 'html.observe') {
+        const newPage = run.currentObservationCarrier !== 'html' || run.currentHtmlDocumentId !== snapshot.documentId
+        if (this.options.refreshHtmlFile && snapshot.binding.kind === 'file' && !('target' in input) && !input.cursor
+          && (action.name === 'html.observe' || action.input.openIfNeeded && newPage)) {
           const { documentId } = snapshot
           snapshot = await this.options.refreshHtmlFile(snapshot, () => this.operationLease(runId, operationId, documentId))
         }
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { ...action, operationId })
-        if (result.kind === 'read' && action.name !== 'html.errors') {
+        if (result.kind === 'read' && (action.name === 'html.observe' || action.input.openIfNeeded)) {
           run.currentHtmlDocumentId = snapshot.documentId
           run.currentObservationCarrier = 'html'
         }

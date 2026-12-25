@@ -204,7 +204,7 @@ export class HtmlActionService {
   }
 
   /** Both Engine and Gateway bind the document and action ID before calling
-   * this same service. Only observe can refresh a changed canonical revision. */
+   * this same service. Input actions always require a current observation. */
   executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
     action: { name: 'html.observe'; input: VisualObservationInput; operationId?: string }): Promise<HtmlActionObservation>
   executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
@@ -215,7 +215,7 @@ export class HtmlActionService {
   ): Promise<HtmlPageObservation | HtmlErrorReport> {
     if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & {
-      index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture }
+      index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture; openIfNeeded?: true }
     const current = this.runs.get(runId)
     if (action.name === 'html.observe' && input.cursor) {
       if (input.viewport) throw new Error('改变观察尺寸需要新捕获，请省略 cursor')
@@ -225,23 +225,28 @@ export class HtmlActionService {
         throw this.cursorExpired(query)
       return this.observe(runId, input)
     }
+    const changedDocument = current && (current.kind !== 'html' || current.identity.documentId !== document.documentId
+      || current.identity.epoch !== document.epoch)
+    const openForErrors = action.name === 'html.errors' && input.openIfNeeded
+      && (!current || changedDocument || current.identity.revision !== document.revision)
+    const observing = action.name === 'html.observe' || openForErrors
     if (current?.kind === 'published') {
-      if (action.name !== 'html.observe') throw new Error('当前观察是课件页面，请使用对应的课件页面动作')
+      if (!observing) throw new Error('当前观察是课件页面，请使用对应的课件页面动作')
       if (current.busy) throw new Error('页面操作尚未完成')
       this.retire(current)
     }
     const session = this.runs.get(runId)
-    const changedDocument = session && (session.identity.documentId !== document.documentId || session.identity.epoch !== document.epoch)
-    if (changedDocument && action.name !== 'html.observe')
+    if (changedDocument && !observing)
       throw new Error('HTML 任务目标已变化，不能沿用其他文档的观察会话')
-    if (action.name === 'html.observe') {
+    if (observing) {
       const viewport = input.viewport ?? (!changedDocument ? session?.previewViewport : undefined)
       const request = { ...document, ...(viewport ? { viewport } : {}) }
       if (!session) await this.beginDocumentRun(runId, request)
       else if (changedDocument || session.identity.revision !== document.revision || !sameViewport(viewport, session.previewViewport)
         || session.kind === 'html' && session.context.resourcesChanged?.()) await this.restartDocumentRun(runId, request)
-      const result = await this.observe(runId, input)
+      const result = await this.observe(runId, openForErrors ? { detail: 'state', viewport } : input)
       assertViewport(viewport, result.viewport ?? result.observationScope?.viewport)
+      if (openForErrors) return { identity: result.identity, viewport: result.viewport, errors: result.errors }
       return result
     }
     if (!session || session.identity.revision !== document.revision)

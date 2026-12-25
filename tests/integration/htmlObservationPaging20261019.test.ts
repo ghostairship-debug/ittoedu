@@ -73,6 +73,7 @@ function fixture(rootCount = 260, childCount = 2, doc = { documentId: 'doc', epo
     document: () => ({ documentId: 'doc', epoch: 'epoch', revision }),
     async begin() { await service.beginDocumentRun('run', { documentId: 'doc', epoch: 'epoch', revision }) },
     counts: () => ({ observes, captures, actions }), setRevision(next: number) { revision = next },
+    setDocument(next: typeof doc) { doc = next; revision = next.revision },
     replaceFrame() { frameToken = 'replaced' }, failNextAction() { failAction = true } }
 }
 
@@ -161,6 +162,37 @@ it('compares the first handle click with its complete capture and continues only
   expect(await check('unavailable')).toMatchObject({ data: { check: { observationStep: 0,
     steps: [{ expectation: { status: 'unverified', reason: 'missing-before' } }] } } })
   expect(f.counts()).toEqual({ observes: 7, captures: 0, actions: 4 })
+})
+
+it('opens the named page for HTML errors and never reuses the prior page log or controls', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'html-errors-page-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  for (const name of ['source.html', 'offline.html']) await writeFile(join(root, name), '<button>Needle 0</button>')
+  const source = await host.open(join(root, 'source.html')), offline = await host.open(join(root, 'offline.html'))
+  const f = fixture(3, 0, source)
+  f.frames.onDiagnostic = (context, _frame, report) => {
+    if ('lease' in context) report({ level: 'error', message: context.lease.documentId, source: 'script.js', line: 3 })
+    return () => {}
+  }
+  host.tools.configureHostServices({ htmlActions: {
+    execute: (run, doc, action) => f.service.executeDocumentAction(run, doc, action),
+    readResource: (run, id) => f.service.readResource(run, id),
+  } })
+  await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  onTestFinished(async () => { await host.tools.stop('run'); await rm(root, { recursive: true, force: true }) })
+  const observe = (id: string, input: object) => host.tools.executeOrdinary('run', id, { name: 'view.observe', input })
+  const first = await observe('first', { path: 'source.html', detail: 'state' })
+  if (first.kind !== 'read') throw new Error('Expected source preview')
+  const oldHandle = (first.data as HtmlActionObservation).elements[0]!.handle
+  expect(first.data).toMatchObject({ errors: [{ message: source.documentId }] })
+  f.setDocument(offline)
+  const result = await observe('switch', { path: 'offline.html', purpose: 'required', detail: 'errors' })
+  const expected = { kind: 'read', data: { identity: { documentId: offline.documentId }, errors: [{ message: offline.documentId }] } }
+  expect(result).toMatchObject(expected)
+  expect(result).not.toHaveProperty('data.elements')
+  expect(await observe('current', { detail: 'errors' })).toMatchObject(expected)
+  expect(f.service.viewActionElements('run', oldHandle)).toBeUndefined()
+  expect(f.counts()).toEqual({ observes: 2, captures: 0, actions: 0 })
 })
 
 it('reads late HTML errors without replacing the current image, cursor or check handle', async () => {

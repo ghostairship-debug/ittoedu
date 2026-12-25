@@ -70,7 +70,7 @@ export const htmlActionToolSchemas = {
   'html.navigate': z.object({ index: z.number().int().min(0).max(10_000) }).strict(),
   'html.click': viewActionToolSchemas['view.click'],
   'html.input': viewActionToolSchemas['view.input'],
-  'html.errors': z.object({ viewport: htmlObservationOptions.viewport }).strict(),
+  'html.errors': z.object({ viewport: htmlObservationOptions.viewport, openIfNeeded: z.literal(true).optional() }).strict(),
 } as const
 export type HtmlActionToolName = keyof typeof htmlActionToolSchemas
 export const isHtmlActionTool = (name: string): name is HtmlActionToolName =>

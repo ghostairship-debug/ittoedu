@@ -2,10 +2,12 @@ import { viewObserveInputSchema, type ViewObserveInput } from '../../shared/work
 import type { ObservationServicePort } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
 
-/** Keep the live preview and its handles intact when only fetching diagnostics. */
+/** A log read can open an explicitly named page. An implicit read stays on the live preview. */
 export function htmlObservationAction(input: ViewObserveInput) {
   const { query, offset, limit, cursor, purpose, viewport, detail, clip } = input
-  if (detail === 'errors') return { name: 'html.errors', input: viewport ? { viewport } : {} } as const
+  if (detail === 'errors') return { name: 'html.errors', input: {
+    ...('path' in input || 'target' in input ? { openIfNeeded: true } : {}), ...(viewport && { viewport }),
+  } } as const
   return { name: 'html.observe', input: { query, offset, limit, cursor, purpose, viewport, ...(clip && { clip }),
     // The cursor already carries its capture's detail level.
     ...(detail && { detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' }) } } as const

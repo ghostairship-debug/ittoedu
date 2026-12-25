@@ -9,6 +9,8 @@ describe('preview tool contract', () => {
     expect(htmlActionToolRegistrations.map(tool => tool.name)).toEqual(['html.navigate'])
     expect(htmlActionToolRegistrations[0]!.inputSchema.parse({ index: 2 })).toEqual({ index: 2 })
     expect(htmlObservationAction(viewObserveInputSchema.parse({ target: 'doc', detail: 'errors' })))
+      .toEqual({ name: 'html.errors', input: { openIfNeeded: true } })
+    expect(htmlObservationAction(viewObserveInputSchema.parse({ detail: 'errors' })))
       .toEqual({ name: 'html.errors', input: {} })
     expect(htmlObservationAction(viewObserveInputSchema.parse({ path: 'one.html', query: '答案', detail: 'high' })))
       .toMatchObject({ name: 'html.observe', input: { query: '答案', detail: 'full' } })
