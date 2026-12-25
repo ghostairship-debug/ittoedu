@@ -69,6 +69,41 @@ function startOfficeWorker(engine: ExecutionEngine, input: ExecutionStart) {
 }
 
 describe('Office references, editing cards and delegated Office operations', () => {
+  it('preserves inspected formulas, recalculates stale values and reports malformed cells locally', async () => {
+    const sheet = '账目', file = 'lesson/balance.xlsx'
+    let turn = 0
+    const f = await fixture({ async *stream(request) {
+      turn++
+      if (turn === 1) yield complete(request, 'load-office', 'tools.load', { families: ['office'] })
+      else if (turn === 2) yield complete(request, 'read', 'office.inspect', { path: file })
+      else if (turn === 3) yield complete(request, 'bad', 'office.edit', { path: file, content: { format: 'xlsx', edits: [
+        { sheet, cell: 'B1', formula: '', value: 100 },
+      ] } })
+      else if (turn === 4) yield complete(request, 'update', 'office.edit', { path: file, content: { format: 'xlsx', edits: [
+        { sheet, cell: 'A1', value: 7 }, { sheet, cell: 'B1', formula: 'A1*2', value: 100 },
+        { sheet, cell: 'C1', formula: '=SUM(A1:B1)' }, { sheet, cell: 'D1', value: '=A1' },
+      ] } })
+      else yield complete(request)
+    } })
+    try {
+      const original = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+        sheets: [{ name: sheet, rows: [[2, { formula: 'A1*2' }]] }] })
+      const filename = path.join(f.workspace, file)
+      await fs.writeFile(filename, original.bytes)
+      const started = await startOfficeWorker(f.engine, { conversationId: 'conversation', taskId: 'formula-edit',
+        instruction: '更新账目并保留公式。', documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection })
+      const final = await f.engine.wait(started.runId)
+      const bad = final.tools.find(tool => tool.providerCallId === 'bad')?.result
+      expect(bad).toMatchObject({ kind: 'error', code: 'invalid-input', data: { field: 'content.edits.0.formula' },
+        message: expect.stringContaining('非空公式') })
+      expect(JSON.stringify(bad)).not.toContain('invalid_union')
+      expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({ sheets: [{ cells: [
+        { cell: 'A1', value: 7 }, { cell: 'B1', formula: 'A1*2', value: 14 },
+        { cell: 'C1', formula: 'SUM(A1:B1)', value: 21 }, { cell: 'D1', value: '=A1' },
+      ] }] })
+    } finally { await closeTestDocuments(f.host) }
+  }, 20_000)
+
   it('routes a GLX card through the current project and binds a one-shot selection lock only when chosen', async () => {
     let turn = 0
     let currentVersion: () => Promise<string>

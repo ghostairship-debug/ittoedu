@@ -42,7 +42,7 @@ const fieldEdit = z.strictObject({ format: z.enum(['docx', 'pptx']),
 // without repeating every format's full operation schema on every turn.
 const editContent = z.looseObject({ format: officeFormatSchema }).refine(input => !('field' in input && 'edits' in input),
   '请分开提交 edits 与 field。').pipe(z.union([officeAgentEditContentSchema, fieldEdit]))
-  .describe('给出 format 和 edits 数组。例如 {format:"xlsx",edits:[{sheet:"清单",cell:"C5",value:12}]}。docx 改段用 {type:"paragraph",index:0,text:"…"}，pptx 改字用 {slide:0,shapeId:"…",text:"…"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。')
+  .describe('给出 format 和 edits 数组。例如 {format:"xlsx",edits:[{sheet:"清单",cell:"C5",value:12}]}。公式用 value:{formula:"A5*B5"}，字符串按文本写入。docx 改段用 {type:"paragraph",index:0,text:"…"}，pptx 改字用 {slide:0,shapeId:"…",text:"…"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。')
 export const officeContentSchemas = {
   'office.inspect': z.object({ path, project, preview: readPreview, links: links.optional(), trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
     .optional().describe('底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。') }).strict()

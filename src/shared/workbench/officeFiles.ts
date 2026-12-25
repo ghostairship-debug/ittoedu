@@ -42,6 +42,22 @@ const docxEdit = z.object({
     docxAdvancedEditSchema,
   ])).min(1),
 })
+// Inspection returns the formula beside its cached value. Accept that shape
+// before object parsing strips the formula, and let the workbook recalculate.
+const xlsxCellEdit = z.preprocess((edit, ctx) => {
+  if (!edit || typeof edit !== 'object' || !('cell' in edit) || !('formula' in edit)) return edit
+  if (typeof edit.formula !== 'string' || !edit.formula.trim().replace(/^=/, '').trim()) {
+    ctx.addIssue({ code: 'custom', path: ['formula'], message: '请提供非空公式，如 B2-C2。要写入常量，请只传 value。' })
+    return z.NEVER
+  }
+  if ('value' in edit && edit.value && typeof edit.value === 'object') {
+    if ('formula' in edit.value && edit.value.formula === edit.formula) return edit
+    ctx.addIssue({ code: 'custom', path: ['formula'], message: '公式与 value 对象冲突，请只提供一个 value，如 {formula:"B2-C2"}。' })
+    return z.NEVER
+  }
+  return { ...edit, value: { formula: edit.formula } }
+}, z.object({ sheet: z.string(), cell: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*$/i), value: cellValue }))
+
 const xlsxEdit = z.object({
   format: z.literal('xlsx'), operation: z.literal('edit'),
   edits: z.array(z.union([
@@ -54,7 +70,7 @@ const xlsxEdit = z.object({
       kind: z.enum(['column', 'bar', 'line', 'pie', 'donut']), title: z.string().trim().max(255).optional(),
       dataLabels: z.boolean().optional(),
     }),
-    z.object({ sheet: z.string(), cell: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*$/i), value: cellValue }),
+    xlsxCellEdit,
     ...workbookStructureOperations,
     z.object({ type: z.literal('sheetMove'), sheet: z.string(), index: z.number().int().nonnegative() }),
     z.object({ type: z.literal('columnWidth'), sheet: z.string(), column: z.number().int().min(1).max(16384), width: z.number().finite().min(0).max(255) }),
@@ -90,6 +106,7 @@ const pptxObjectTarget = z.object({
     part: z.string().min(1).optional().describe('可省略，宿主沿用已观察的幻灯片部件'),
     partVersion: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('可省略，宿主沿用已观察的部件版本'),
 })
+const pptxCell = z.strictObject({ row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), text: z.string() })
 const pptxTextStyle = z.object({
   bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(),
   fontSize: z.number().finite().positive().optional().describe('字号，单位为磅'),
@@ -125,7 +142,7 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
       type: z.literal('imageCrop'),
       left: z.number().finite(), top: z.number().finite(), right: z.number().finite(), bottom: z.number().finite(),
     }).refine(edit => edit.left + edit.right < 100 && edit.top + edit.bottom < 100, '裁切后须保留可见图片区域'),
-    pptxModernTarget.extend({ type: z.literal('tableCell'), row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), text: z.string() }),
+    pptxModernTarget.extend({ type: z.literal('tableCell'), ...pptxCell.shape }),
   ]).refine(edit => edit.shapeId !== undefined || edit.shape !== undefined, 'PPT 对象目标需要 shapeId 或 shape')
   const pptxAdvancedEdit = z.union([
     pptxObjectTarget.omit({ shape: true, shapeId: true }).extend({ part, partVersion,
@@ -148,6 +165,29 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
 const { part, partVersion } = pptxObjectTarget.shape
 const { pptxObjectEdit, pptxAdvancedEdit } = pptxEditSchemas(part.unwrap(), partVersion.unwrap())
 const agentPptx = pptxEditSchemas(part, partVersion)
+// A named cell or note is a single edit. Do not discard a second action,
+// or let nested fields replace the observed slide and shape.
+const namedPptxEdit = z.union([
+  pptxObjectTarget.required({ shapeId: true }).extend({ tableCell: pptxCell }).strict(),
+  pptxObjectTarget.omit({ shape: true, shapeId: true }).extend({ notes: z.string(), notesPart: part, notesVersion: partVersion }).strict(),
+])
+const agentPptxEdit = z.preprocess((edit, ctx) => {
+  if (!edit || typeof edit !== 'object' || !('tableCell' in edit || 'notes' in edit)) return edit
+  const named = namedPptxEdit.safeParse(edit)
+  if (!named.success) {
+    ctx.addIssue({ code: 'custom', message: '请分项提交表格单元格 {slide,shapeId,type:"tableCell",row,column,text} 和备注 {slide,type:"notes",text}。' })
+    return z.NEVER
+  }
+  if ('tableCell' in named.data) {
+    const { tableCell, ...target } = named.data
+    return { ...target, type: 'tableCell', ...tableCell }
+  }
+  const { notes, ...target } = named.data
+  return { ...target, type: 'notes', text: notes }
+}, z.union([
+  pptxObjectTarget.required({ shapeId: true }).extend({ type: z.literal('replaceImage'), source: officeImageSource }).strict(),
+  agentPptx.pptxObjectEdit, agentPptx.pptxAdvancedEdit,
+]))
 const chartRefresh = pptxObjectTarget.required({ shapeId: true, part: true, partVersion: true }).extend({
   type: z.literal('chartRefresh'), chartPart: part.unwrap(), chartVersion: partVersion.unwrap(),
 })
@@ -176,10 +216,7 @@ export const officeEditContentSchema = z.discriminatedUnion('format', [docxEdit.
 export const officeAgentEditContentSchema = z.discriminatedUnion('format', [
   docxEdit.omit({ operation: true }).extend({ edits: z.array(z.union([docxImageSourceEditSchema, docxEdit.shape.edits.element])).min(1) }),
   xlsxEdit.omit({ operation: true }),
-  pptxEdit.omit({ operation: true }).extend({ edits: z.array(z.union([
-    pptxObjectTarget.required({ shapeId: true }).extend({ type: z.literal('replaceImage'), source: officeImageSource }).strict(),
-    agentPptx.pptxObjectEdit, agentPptx.pptxAdvancedEdit,
-  ])).min(1) }),
+  pptxEdit.omit({ operation: true }).extend({ edits: z.array(agentPptxEdit).min(1) }),
 ])
 export type OfficeAgentEditContent = z.infer<typeof officeAgentEditContentSchema>
 export type OfficeCreateContent = z.infer<typeof officeCreateContentSchema>

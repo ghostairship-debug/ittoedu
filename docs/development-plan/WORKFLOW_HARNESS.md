@@ -1,5 +1,7 @@
 # 果铃内置 AI 怎样使用几百个工作流
 
+2026-12-25 [Sol 与 Astra 四项核心任务对照](benchmarks/workflow-core-1225.md)覆盖综合办公、前端工程、实时游戏与同稿续改。仅数据网页题实际选用了内置流程，原成绩和补救分开登记。
+
 2026-12-25 更新见[创作工作流 v1.1 交接](benchmarks/workflow-v11.md)。启用库且有候选时，普通聊天可直接制作或复用流程。Studio 新建保留空白画布，六个示例可手选。
 
 面向内容设计、互动前端和持续改编，见[创作 Agent 整合方案](CREATIVE_WORKFLOW_INTEGRATED.md)、[执行任务包](CREATIVE_WORKFLOW_PACKAGES.md)与[联合评审记录](CREATIVE_WORKFLOW_REVIEW.md)。保留[首版论证](CREATIVE_WORKFLOW_PLAN.md)供追溯。独立网页现有交付行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。

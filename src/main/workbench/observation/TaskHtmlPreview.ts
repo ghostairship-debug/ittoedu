@@ -6,6 +6,7 @@ import { HTML_PREVIEW_SCHEME } from '../../protocols'
 import { PreviewNetworkPolicy } from '../../previewNetworkPolicy'
 import { configureRestrictedSession, hardenWebContents, isAllowedHtmlPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl } from '../../security'
 import { HtmlPreviewService, HtmlPreviewUnavailableError, type HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
+import { parseHtmlPreviewProtocolUrl } from '../htmlPreview/htmlPreviewProtocol'
 import { HtmlActionService, recordHtmlDiagnostic, type HtmlActionPreviewPort } from './HtmlActionService'
 import { authoringViewport, HtmlActionDesktopPort, listenHtmlDiagnostics, type HtmlActionDiagnostic } from './HtmlActionDesktopPort'
 import { ObservationImageStore } from './ObservationImageStore'
@@ -114,7 +115,12 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       width: Math.ceil(viewport?.width ?? 1280), height: Math.ceil(viewport?.height ?? 720),
       useContentSize: true, webPreferences: { session: partition, sandbox: true, contextIsolation: true,
         nodeIntegration: false, backgroundThrottling: false } })
-    const shell = 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;overflow:hidden"></body></html>')
+    // Windows constrains the initial bounds to the monitor work area. Apply
+    // the same content size on first load as on a later viewport change.
+    if (viewport) window.setContentSize(viewport.width, viewport.height)
+    // An opaque data: top frame blocks localStorage even in a same-origin-enabled
+    // iframe. Keep the shell distinct from the page and private to this task's session.
+    const shell = `${HTML_PREVIEW_SCHEME}://task-frame.app/`
     hardenWebContents(window.webContents, url => url === shell,
       (url, frame) => isAllowedHtmlPreviewFrameUrl(url, window.webContents.id)
         || isAllowedHtmlPreviewChildFrameUrl(url, window.webContents.id, frame))
@@ -125,11 +131,29 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
         const frame = window.webContents.mainFrame
         return { webContentsId: window.webContents.id, processId: frame.processId, frameToken: frame.frameToken }
       }, agentBundlePath: this.options.agentBundlePath })
-    partition.protocol.handle(HTML_PREVIEW_SCHEME, preview.handleProtocolRequest)
+    // A failed module request can leave an empty, fully loaded document without
+    // any console event. Report the failed resource, without starting project scripts.
+    const loadDiagnostics: HtmlActionDiagnostic[] = []
+    partition.protocol.handle(HTML_PREVIEW_SCHEME, async request => {
+      if (request.url === shell) return new Response(
+        '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;overflow:hidden"></body></html>',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+      const response = await preview.handleProtocolRequest(request)
+      if (!response.ok) {
+        const target = parseHtmlPreviewProtocolUrl(request.url)
+        const path = target?.kind === 'file' ? target.relativePath : new URL(request.url).pathname
+        if (/\.(?:tsx?|jsx)$/i.test(path)) {
+          const source = path.slice(0, 240)
+          recordHtmlDiagnostic(loadDiagnostics, { level: 'error', source, line: 0,
+            message: `加载 ${source} 失败（${response.status}）。隔离预览不编译源码，请检查构建后的网页，或在可信工程中使用“预览当前稿”。` })
+        }
+      }
+      return response
+    })
     let rejectClosed!: (error: Error) => void
     const closed = new Promise<never>((_, reject) => { rejectClosed = reject })
     const owner: OwnedPreview = { documentId: input.documentId, epoch: input.epoch, key, viewport, preview, window, closed: false, rejectClosed,
-      loadDiagnostics: [], releaseProtocol: () => partition.protocol.unhandle(HTML_PREVIEW_SCHEME),
+      loadDiagnostics, releaseProtocol: () => partition.protocol.unhandle(HTML_PREVIEW_SCHEME),
       context: Promise.resolve(null as never) }
     this.owned.set(input.runId, owner)
     window.once('closed', () => this.close(owner))

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "8236ff91c6218707ce561495ea0aac5a61992abb4733de2d5295083b983eb1f2",
+  "semanticVersion": "5643cac70d08bdeec3aeb3be732eac75a06c3196164b5adf32b4c16f3e767716",
   "entries": [
     {
       "id": "ask_user",
@@ -286,7 +286,7 @@
         "html",
         "markdown"
       ],
-      "summary": "列工作区根目录用 {}，省略 path。子目录用相对 path。可传 query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。"
+      "summary": "列工作区根目录用 {}，子目录用相对 path。可传 query（名称）、limit、cursor。source=project 和 refresh 仅用于已打开的 GLX 工程。pages、representation 用于 source=material。"
     },
     {
       "id": "file.mkdir",
@@ -390,7 +390,7 @@
         "html",
         "markdown"
       ],
-      "summary": "读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。"
+      "summary": "读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读 GLX 工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。"
     },
     {
       "id": "file.rename",
@@ -520,7 +520,7 @@
         "html",
         "markdown"
       ],
-      "summary": "create 仅新建。文本给 content，省略 path 和 name 建未命名稿。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。"
+      "summary": "create 仅新建。文本给 content，省略 path 和 name 建未命名稿。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，GLX 工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。"
     },
     {
       "id": "glx-v2-bindings",

@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "create 仅新建。文本给 content，省略 path 和 name 建未命名稿。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。",
+  "description": "create 仅新建。文本给 content，省略 path 和 name 建未命名稿。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，GLX 工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

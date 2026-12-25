@@ -16,7 +16,7 @@ export interface HtmlPageElement {
   /** Exact name of the enclosing group, for otherwise identical controls. */
   within?: string
   text: string
-  /** Separate rendered runs when a single element surrounds another control. */
+  /** Complete rendered runs, including independent readings in status regions. */
   textRuns?: string[]
   editable: boolean
   interactive?: boolean
@@ -504,7 +504,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     return Array.from(common.querySelectorAll('br')).some(element => between.intersectsNode(element)
       && (!forName || !element.closest('[aria-hidden="true" i]')) && element.getClientRects().length > 0) ? ' ' : ''
   }
-  const textByOwner = new Map<Element, { text: string; name: string }[]>()
+  const textByOwner = new Map<Element, { text: string; name: string; readings?: string[] }[]>()
   const clippedTextOwners = new Set<Element>()
   // A run of inline prose belongs to its nearest common container. Keep
   // controls and status regions independent, even when they have no text.
@@ -543,10 +543,28 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   }
   for (const segment of segments) {
     const { owner } = segment
+    // Keep the status as a whole for its name and for whole-message checks.
+    // Its separate paragraphs and explicitly identified, space-separated
+    // sibling fields are also complete readings. Inline emphasis is not.
+    const status = owner.matches('[role="status"],[role="alert"],[role="log"],output')
+    const lines: { text: string; fields?: string[]; last?: Element }[] = []
     let previousText: Text | undefined, previousName: Text | undefined, name = ''
     for (const { node, text } of segment.parts) {
       if (clippedTextNodes.has(node)) clippedTextOwners.add(owner)
       const separator = textSeparator(previousText, node, owner)
+      if (status) {
+        if (separator || !lines.length) lines.push({ text: '', fields: [] })
+        const line = lines.at(-1)!, field = textParent(node)!
+        if (line.fields && text.trim()) {
+          // Chromium can give the space between fields zero width at a line wrap.
+          const gap = field.previousSibling
+          const wrappedSpace = gap?.nodeType === 3 && gap.previousSibling === line.last && /^\s+$/u.test(gap.textContent ?? '')
+          if (!field.id || field === owner || field === line.last || line.last &&
+            (field.parentElement !== line.last.parentElement || !wrappedSpace && !/\s$/u.test(line.text))) line.fields = undefined
+          else { line.fields.push(normalizedText(text)); line.last = field }
+        }
+        line.text += text
+      }
       segment.text += separator + text
       // An aria-hidden decoration still paints. Exclude it only from the name.
       if (!textParent(node)?.closest('[aria-hidden="true" i]')) {
@@ -557,7 +575,10 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       previousText = node
     }
     const runs = textByOwner.get(owner) ?? []
-    runs.push({ text: normalizedText(segment.text), name: normalizedText(name) })
+    const text = normalizedText(segment.text)
+    const readings = lines.flatMap(line => [normalizedText(line.text), ...(line.fields && line.fields.length > 1 ? line.fields : [])])
+      .filter(value => value && value !== text)
+    runs.push({ text, name: normalizedText(name), readings })
     textByOwner.set(owner, runs)
   }
   if (textByOwner.has(document.body)) candidates.push(document.body)
@@ -577,7 +598,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const runs = textByOwner.get(element)
     const owned = runs?.length === 1 ? runs[0] : undefined
     const text = owned?.text ?? ''
-    const textRuns = runs && runs.length > 1 ? runs.map(run => run.text) : undefined
+    const textRuns = runs && (runs.length > 1 || owned?.readings?.length)
+      ? runs.flatMap(run => [run.text, ...(run.readings ?? [])]) : undefined
     const name = explicitName(element)
     const label = name || owned?.name || ''
     const meaningful = label || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')

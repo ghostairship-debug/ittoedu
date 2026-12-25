@@ -12,6 +12,7 @@ import { ViewObservationService } from '../../src/main/workbench/observation/Vie
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 
 const state = vi.hoisted(() => ({ windows: [] as any[], png: Buffer.from('png'), load: async () => undefined as void,
+  handleProtocol: vi.fn<(_scheme: string, handler: (request: Request) => Promise<Response>) => void>(),
   execute: async (_source: string) => ({ locationId: 'page', stateId: null, structure: ['ready'], diagnostics: [] }) as unknown }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -26,11 +27,12 @@ vi.mock('electron', async () => {
         toPNG: () => state.png }),
     })
     constructor() { super(); state.windows.push(this) }
+    setContentSize = vi.fn()
     loadURL() { return state.load() }
     isDestroyed() { return this.destroyed }
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit('closed') } }
   }
-  return { BrowserWindow: Window, session: { fromPartition: () => ({ protocol: { handle() {}, unhandle() {} },
+  return { BrowserWindow: Window, session: { fromPartition: () => ({ protocol: { handle: state.handleProtocol, unhandle() {} },
     clearStorageData: async () => undefined }) } }
 })
 vi.mock('../../src/main/protocols', () => ({ installEditorProtocol() {}, HTML_PREVIEW_SCHEME: 'courseware-html-preview' }))
@@ -39,7 +41,7 @@ vi.mock('../../src/main/security', () => ({ configureRestrictedSession() {}, har
 vi.mock('../../src/main/workbench/htmlPreview/HtmlPreviewService', () => {
   class Unavailable extends Error { constructor(readonly reason: string) { super('missing') } }
   class Preview {
-    handleProtocolRequest() {}
+    async handleProtocolRequest() { return new Response(null, { status: 404 }) }
     async open() { return { leaseId: 'lease', loadId: 'load', url: 'courseware-html-preview://app/page' } }
     async automationContext() { return { lease: { leaseId: 'lease', loadId: 'load' }, webContentsId: 1, tabId: 'task', bindingPath: 'lesson.html' } }
     dispose() {}
@@ -48,6 +50,7 @@ vi.mock('../../src/main/workbench/htmlPreview/HtmlPreviewService', () => {
 })
 
 afterEach(() => {
+  state.handleProtocol.mockClear()
   for (const window of state.windows.splice(0)) window.destroy()
   state.load = async () => undefined
   state.execute = async () => ({ locationId: 'page', stateId: null, structure: ['ready'], diagnostics: [] })
@@ -127,6 +130,20 @@ it.each(['closed', 'render-process-gone'])('ends pending observation on actual %
   else state.windows[0].webContents.emit(event)
   await rejected
   expect(state.windows[0].destroyed).toBe(true)
+})
+
+it('reports a failed TSX request in an isolated preview even when the console stays silent', async () => {
+  const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
+    binding: { kind: 'file', bindingVersion: 1, version: null, path: 'index.html' } }), agentBundlePath: 'fixture' })
+  const context = await preview.automationContextForDocument({ ...identity, runId: 'run', viewport: { width: 390, height: 1600 } })
+  expect(state.windows[0].setContentSize).toHaveBeenCalledWith(390, 1600)
+  const [, handle] = state.handleProtocol.mock.calls[0]!
+  expect(context.loadDiagnostics).toEqual([])
+  const response = await handle(new Request('courseware-html-preview://app/src/main.tsx?v=1'))
+  expect(response.status).toBe(404)
+  expect(context.loadDiagnostics).toEqual([expect.objectContaining({ level: 'error',
+    source: '/src/main.tsx', message: expect.stringContaining('预览当前稿') })])
+  preview.dispose()
 })
 
 it('reports isolated startup faults before iframe load and keeps a single listener until task release', async () => {

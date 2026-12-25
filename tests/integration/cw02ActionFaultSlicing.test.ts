@@ -752,6 +752,38 @@ it('R4 B5-R3b splits status text at a visible input with no text children', asyn
   } finally { window.close() }
 })
 
+it('matches the complete status, its separate lines and spaced value fields without accepting inline fragments', async () => {
+  const { window, sample } = preview(`<div role="status">
+    <p><strong id="total">已选 0 处 · 预计 0 分钟</strong> <span id="crossing" hidden>（含过河 10 分钟）</span></p>
+    <p id="places">未选择</p><p>仅本次有效</p></div>`, 'strong')
+  try {
+    const elements = () => sample().elements.map(e => ({ ...e, handle: e.tag }))
+    const check = (before: ReturnType<typeof elements>, text: string) => action([item('go'), ...before], elements(), { text }).result
+    const doc = window.document, initial = elements()
+    const total = doc.querySelector('strong')!, places = doc.getElementById('places')!, crossing = doc.getElementById('crossing')!
+    total.textContent = '已选 1 处 · 预计 15 分钟'
+    places.textContent = '白帆栈桥'
+    expect(await check(initial, total.textContent)).toMatchObject({ data: { check: { status: 'passed' } } })
+    const absent = { data: { check: { status: 'unverified', steps: [{ expectation: { reason: 'text-not-observed' } }] } } }
+    expect(await check(initial, '预计 15 分钟')).toMatchObject(absent)
+    expect(await check(initial, crossing.textContent!)).toMatchObject(absent)
+    const one = elements()
+    total.textContent = '已选 2 处 · 预计 45 分钟'
+    places.textContent = '白帆栈桥、风铃渡'
+    crossing.hidden = false
+    const line = total.textContent + ' ' + crossing.textContent
+    for (const text of [total.textContent, line, line + ' 白帆栈桥、风铃渡 仅本次有效'])
+      expect(await check(one, text)).toMatchObject({ data: { check: { status: 'passed' } } })
+    expect(await check(one, '仅本次有效')).toMatchObject({ data: { check: { status: 'unverified',
+      steps: [{ expectation: { reason: 'already-matched' } }] } } })
+    total.textContent = line
+    crossing.hidden = true
+    expect(await check(one, '已选 2 处 · 预计 45 分钟')).toMatchObject(absent)
+    doc.querySelector('p')!.innerHTML = '未<strong id="verdict">通过</strong>'
+    expect(await check(one, '通过')).toMatchObject(absent)
+  } finally { window.close() }
+})
+
 it('R4 B5-R3b counts visible runs across a wrapper-only change', async () => {
   const { window, sample } = preview('<p>通过<button>取消</button>通过</p>', 'button')
   try {

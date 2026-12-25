@@ -69,6 +69,7 @@ import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type App
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas, officeEditOperation, ordinaryOfficeCreate, withOfficeTools, officeDraftSaveCall, projectOfficePath } from '../../../core/tools/OfficeContentTools'
+import { compactToolInputError } from '../../../core/tools/ToolInputDiagnostic'
 import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
 import { withProjectEditTool } from '../../../core/tools/ProjectFileTools'
 import { isGlxV2Model, readGlxModel } from '../../../core/drivers/GlxV2Driver'
@@ -627,6 +628,11 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
   }
   return edits + (html ? '当前网页创作源码' : '当前正文') + '（数据），修订 ' + current.revision
     + (text.length < source.length ? '，节选 ' + from + '–' + to + ' / ' + source.length : '') + '\n' + text
+}
+
+function officePreflightFailure(error: unknown, call: ModelToolCall) {
+  if (error instanceof z.ZodError) return compactToolInputError(error, call)
+  return error instanceof Error ? error.message : String(error)
 }
 
 function isTargetReplacement(call: ModelToolCall): boolean {
@@ -5050,7 +5056,7 @@ export class ExecutionEngine {
     const historyRead = tool.call.name === 'context.read' || tool.call.name === 'file.read' && source === 'history'
     if (tool.state !== 'returned' && tool.call.name === USER_QUESTION_TOOL && !record.frozenReview) return this.ask(active, tool)
     const officeCard = record.input.fileContext?.officeCard
-    let filePreflightError: string | undefined
+    let filePreflightError: string | ReturnType<typeof compactToolInputError> | undefined
     if (officeCard && tool.state !== 'returned') try {
       const priorOfficeEdits = record.tools.slice(0, record.tools.indexOf(tool))
         .filter(prior => ['office.edit', 'office.deepEdit', 'office.acceptCandidate'].includes(prior.call.name))
@@ -5087,7 +5093,7 @@ export class ExecutionEngine {
           tool.call = { ...tool.call, input: { ...input, ...(restricted && { onlySelection: true }), expectedVersion } }
         }
       }
-    } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
+    } catch (error) { filePreflightError = officePreflightFailure(error, tool.call) }
     let webSource: { url: string; version?: string } | undefined
     if (precomputed === undefined && tool.state !== 'returned') this.options.gateway.captureHostOperation(record.runId, this.options.gateway.operationIdentity(record.runId, tool.callId),
       tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, historyGroup)
@@ -5146,7 +5152,7 @@ export class ExecutionEngine {
       if (officeCard && tool.call.name !== 'office.inspect') {
         validateOfficeCardPath(officeCard, filePreflight.paths[0]!)
       }
-    } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
+    } catch (error) { filePreflightError = officePreflightFailure(error, tool.call) }
     else if (officeCard && !(officeCard.project && projectOffice) && isOfficeContentTool(tool.call.name) && !filePreflightError && tool.state !== 'returned')
       filePreflightError = 'Office 文件服务尚未就绪。'
     // Resolve only the writable text target. Keep the full source local until the
@@ -5176,6 +5182,7 @@ export class ExecutionEngine {
         : await this.options.gateway.lookup(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets))
       if (known) tool.result = known
       else if (active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
+      else if (typeof filePreflightError === 'object') tool.result = filePreflightError
       else if (officeCard && filePreflightError) tool.result = { kind: 'error', code: 'office-selection', message: filePreflightError }
       else if (active.unresolvedScopelessCalls?.some(prior => sameScopelessOperation(prior, tool.call, active.unresolvedCatalog))
         || conflictsWithUnresolvedEffects(active.unresolvedEffects, this.effectNames(active, tool.call), tool.effectTargets, tool.effectPaths)) {

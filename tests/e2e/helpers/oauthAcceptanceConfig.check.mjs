@@ -21,6 +21,10 @@ test('acceptance model and effort allowlist rejects missing, unsupported and mis
   assert.deepEqual(resolveOAuthAcceptanceSelection(undefined, 'high'), { model: 'gpt-6-luna', effort: 'high' });
   for (const effort of ['xhigh', 'max']) assert.deepEqual(resolveOAuthAcceptanceSelection('gpt-6-luna', effort), { model: 'gpt-6-luna', effort });
   assert.deepEqual(resolveOAuthAcceptanceSelection('gpt-6.1-sol', 'xhigh'), { model: 'gpt-6.1-sol', effort: 'xhigh' });
+  for (const model of ['gpt-6.2-sol', 'gpt-6.3-astra']) {
+    assert.deepEqual(resolveOAuthAcceptanceSelection(model, 'high'), { model, effort: 'high' });
+    assert.throws(() => resolveOAuthAcceptanceSelection(model, 'max'));
+  }
   for (const [model, effort] of [['other-model', 'high'], ['gpt-6-luna', 'unsupported-effort'], ['gpt-6.1-sol', 'none'],
     ['gpt-6.1-sol', 'max'], ['gpt-6-luna', undefined], ['__proto__', 'high']]) {
     assert.throws(() => resolveOAuthAcceptanceSelection(model, effort));
