@@ -780,6 +780,14 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (receiver.name === 'Array' && memberName(callee) === 'from') return args.length === 1 && domCollection(args[0], seen)
     return receiver.name === 'document' && memberName(callee) === 'querySelectorAll' && args.length === 1
   }
+  const singleReturn = (callee: JsNode): JsNode | undefined => {
+    const fn = functionValue(callee)
+    if (!fn) return undefined
+    const body = fn.body as JsNode
+    const last = body.type === 'BlockStatement' ? (body.body as JsNode[]).at(-1) : undefined
+    if (last && allNodes.some(n => n.type === 'ReturnStatement' && n.start > body.start && n.start < last.start)) return undefined
+    return last?.type === 'ReturnStatement' ? last.argument as JsNode : expressionBody(fn)
+  }
   // Follow stable aliases and simple element factories, including helpers
   // that configure an element before returning it. A global or a record field
   // named "dataset" may itself refer to an image and must stay a URL receiver.
@@ -794,13 +802,82 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const callee = unwrap(node.callee as JsNode)
     if (callee.type === 'MemberExpression' && ['createElement', 'createElementNS', 'querySelector', 'getElementById', 'closest'].includes(memberName(callee) ?? ''))
       return true
-    const fn = functionValue(callee)
-    if (!fn) return false
-    const body = fn.body as JsNode
-    const last = body.type === 'BlockStatement' ? (body.body as JsNode[]).at(-1) : undefined
-    if (last && allNodes.some(n => n.type === 'ReturnStatement' && n.start > body.start && n.start < last.start)) return false
-    const value = last?.type === 'ReturnStatement' ? last.argument as JsNode : expressionBody(fn)
+    const value = singleReturn(callee)
     return !!value && elementReceiver(value, seen)
+  }
+  // Mutable state may be reset to null, restored from JSON, or created from
+  // a literal. Check every replacement, including writes to a restored field.
+  // A DOM value in any branch must keep the assignment a potential URL sink.
+  const mutableRecords = new Map<Binding, boolean>()
+  const mutableRecord = (source: JsNode, root: Binding): boolean => {
+    const cached = mutableRecords.get(root)
+    if (cached !== undefined) return cached
+    let budget = 64, foundRecord = false
+    const record = (node: JsNode, field?: string): boolean => {
+      if (--budget < 0) return false
+      if (node.type === 'Literal') return node.value === null
+      if (node.type === 'LogicalExpression') return record(node.left as JsNode, field) && record(node.right as JsNode, field)
+      if (node.type === 'ConditionalExpression') return record(node.consequent as JsNode, field) && record(node.alternate as JsNode, field)
+      if (node.type === 'ObjectExpression') {
+        if (field === undefined) {
+          foundRecord = true
+          return true
+        }
+        const props = node.properties as JsNode[]
+        if (props.some(prop => prop.type !== 'Property' || prop.computed || prop.kind !== 'init')) return false
+        const prop = props.filter(item => keyOf(item.key as JsNode) === field).at(-1)
+        return !!prop && record(prop.value as JsNode)
+      }
+      if (node.type === 'CallExpression') {
+        const callee = unwrap(node.callee as JsNode)
+        if (memberName(callee) === 'parse' && (node.arguments as JsNode[]).length === 1) {
+          const owner = callee.object as JsNode
+          if (owner.type === 'Identifier' && owner.name === 'JSON' && !bindingOf(owner)) {
+            foundRecord = true
+            return true
+          }
+        }
+        const value = singleReturn(callee)
+        return !!value && record(value, field)
+      }
+      if (node.type === 'MemberExpression' && field === undefined) {
+        const key = memberName(node)
+        return !!key && record(node.object as JsNode, key)
+      }
+      if (node.type !== 'Identifier') return false
+      const binding = bindingOf(node)
+      if (!binding?.initial || binding.duplicate) return false
+      if (field !== undefined && objectAssigns.has(binding)) return false
+      for (const ref of referencesOf(binding)) {
+        const use = parentOf(ref)
+        if (!use || use.type === 'ArrayPattern' || (use.type === 'Property' && parentOf(use)?.type === 'ObjectPattern')) return false
+        if (use.left === ref && ['AssignmentExpression', 'ForInStatement', 'ForOfStatement'].includes(use.type) && use.operator !== '=') return false
+        if (field === undefined) continue
+        // A separate alias could replace the field outside this binding.
+        if (use.type === 'VariableDeclarator' || (use.type === 'AssignmentExpression' && use.right === ref && ref !== node)) return false
+        if (use.type === 'CallExpression') {
+          const callee = unwrap(use.callee as JsNode), args = use.arguments as JsNode[]
+          const owner = callee.object as JsNode | undefined
+          if (memberName(callee) === 'stringify' && args.length === 1 && owner?.name === 'JSON' && !bindingOf(owner)) continue
+          const fn = functionValue(callee), param = fn && (fn.params as JsNode[])[args.indexOf(ref)]
+          const target = param && bindingOf(param)
+          if (!target || mutations.has(target) || objectAssigns.has(target)) return false
+        }
+        if (use.type !== 'MemberExpression' || use.object !== ref) continue
+        const write = parentOf(use)
+        if (write?.type !== 'AssignmentExpression' || write.left !== use) continue
+        const key = memberName(use)
+        if (!key) return false
+        if (key !== field) continue
+        const value = write.right as JsNode
+        // Saving the live record back to the same field adds no new source.
+        if (write.operator !== '=' || (bindingOf(value) !== root && !record(value))) return false
+      }
+      return record(binding.initial, field) && (assignments.get(binding) ?? []).every(write => record(write.right as JsNode, field))
+    }
+    const result = record(source) && foundRecord
+    mutableRecords.set(root, result)
+    return result
   }
   // A local container remains a data receiver when it stores a runtime answer.
   // Its contents need not be statically known: assigning input.value or a function
@@ -812,7 +889,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (node.type === 'MemberExpression') return memberName(node) === 'dataset' && elementReceiver(node.object as JsNode)
     if (node.type !== 'Identifier') return false
     const binding = bindingOf(node)
-    if (!binding?.initial || binding.duplicate || seen.has(binding) || assignments.has(binding)) return false
+    if (!binding?.initial || binding.duplicate || seen.has(binding)) return false
+    if (assignments.has(binding)) return mutableRecord(node, binding)
     if (['ArrayExpression', 'ObjectExpression'].includes(binding.initial.type)) return true
     return localContainer(binding.initial, new Set(seen).add(binding))
   }

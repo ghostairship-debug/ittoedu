@@ -4,7 +4,7 @@ import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, coldPageDelivery, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages } from './ordinaryReply'
 import { programSelections, selectedProgramOriginals } from './programSelectionContext'
 import { HTML_LOCAL_TEXT_GUIDANCE, htmlLocalText, mayHaveHtmlLocalText } from '../../../core/tools/htmlLocalText'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
@@ -2693,6 +2693,7 @@ export class ExecutionEngine {
     const page = !!pageHistory
     const ordinary = desktop && ordinaryInput(frozen)
     let previousPage: { source?: string } | undefined
+    let coldDelivery: string | undefined
     const deliveredReplies = new Map<string, string>()
     let suppliedHistory = pageHistory
     if (ordinary && history.length) {
@@ -2706,6 +2707,8 @@ export class ExecutionEngine {
           const source = binding && binding.kind === 'file' && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, binding.path)
             ? path.relative(frozen.workspaceRoot, binding.path) : undefined
           previousPage = { source }
+          if (!binding && this.options.creationCoordination !== false && !executionFinalReply(prior))
+            coldDelivery = coldPageDelivery(prior, frozen, documentId)
           if (source && binding && binding.kind === 'file') {
             const id = history.at(-1)!.provenance.id
             const excerpt = deliveredReplyExcerpt(prior, id, binding.path)
@@ -3416,6 +3419,7 @@ export class ExecutionEngine {
       }
       const entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
+      if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
       const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
       if (desktop && !textOnly && !pageAtSend && !entryMenu && !history.length && !continuation && !scoped.length
         && !options?.frozenReview && !options?.delegatedBy && this.options.files?.readCurrentMaterial

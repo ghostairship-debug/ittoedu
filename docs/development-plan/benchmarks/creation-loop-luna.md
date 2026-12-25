@@ -103,3 +103,15 @@ A、B 用同一桌面构建 `2bdf0ff09`。两位作者自然选择 HTML 和 900 
 课件的原生导航用按钮对应同级互斥的 section，程序位于独立 JS。原版没有识别出可调序页面。现在软件直接通过导航与目标的对应关系识别五页。原程序仍决定能否切页，实际切换后才同步。调序同时维护导航按钮与原页面。普通长文和指向含混的导航不自动拆页。首稿未增加私有约定。
 
 首稿已在真实工作台直接导入，普通脚本、样式随入口接入。三份原始教学材料和数据准备脚本由研发通过工程原件接口补入。将标题改为“苇溪雨洪探究课”，拖动图例右 12、上 8 像素，调序为预测、实验、读图、讲评、改造。[未存当前稿](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/live-v1/) revision 5。真实试运行两次跨页回到实验均保留当次记录，教师从读图到讲评，运行文档没有重启，退出试运行后手改仍未保存。[交接目录](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/)保留原始结果。
+
+### 改版与独立交付
+
+- [课件验收与接续开销](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/README.md)。按当前未存版本接续，只写回运行逻辑、观测数据和原始表。教师保存冷开后再把第四场降雨从 48 调到 40 毫米。最终[教师工程](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/苇溪雨洪探究课.glx)与[离线课件](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/苇溪雨洪探究课.html)复验保留旧实验 20 毫米的 16→6。新组 25、35、40 毫米分别实得 20→7.5、28→10.5、32→12 立方米。错因分流、补救、回题、重答、讲评与换组均实走。使用模拟触控，未做现场教学。编辑器保留了教师手改，提取与回填当前原件、同步 CSV 与运行数据仍需研发操作。
+- [游戏交接](file:///D:/Guoling-Acceptance/creation-full-1226/tide/integration/交接.md)。从桌面双击改船名、拖动标识后，直接在软件外更换三个脚本，首次保存遇到资源冲突。用果铃的正式 file.patch 接受三份修改后，HTML 仍是 revision 2 的未保存稿，一次保存成功。保留未确认外部改动的冲突保护。冷开后白翎号和横 32、纵 9 像素位移保留。
+- 原生离线导出曾把普通状态的 action 字段当成表单 URL，五处游戏提示导致阻断。现跟踪记录来源与写入，真实表单或无法确认的地址仍检查。正式[离线游戏](file:///D:/Guoling-Acceptance/creation-full-1226/tide/handoff/delivery/潮汐救援队.html)实开可读取首区 7 人存档，保留升级并进入西流海域。[改版源码](file:///D:/Guoling-Acceptance/creation-full-1226/tide/author-v2/index.html)与[旧档](file:///D:/Guoling-Acceptance/creation-full-1226/tide/independent/keys/silver-bay.json)另存。完整实玩分开计量，详见[独验记录](file:///D:/Guoling-Acceptance/creation-full-1226/tide/independent/v2-README.md)。
+
+### 无库时的接续
+
+新工作区的流程库开关已启用，默认启用的条目数为零。此前四件果铃小试首稿均直接制作 HTML。A 与 B 在这些委托上没有触发可归因的编排差异。课件返修时两个首稿都已保存，交互首步未发出，冷开后的两组均没有打开的文档，历史里只有写入动作编号和结果。A 先查一次目录，B 空路径失败后再查目录。
+
+默认协调现在能在同一会话、同一工作区、前轮单一网页有写盘证明但已无原文档绑定和作者总结时，随已有请求给出上轮保存的相对路径与已知交互缺口。仅提供历史事实，不沿用句柄、写入目标或授权。[接续测试](../../../tests/integration/ordinaryReply.test.ts)覆盖关闭协调、切换工作区、无写盘与仍有绑定的分支。两组前期样本未使用这项改动。是否减少真实往返仍待同条件复核。

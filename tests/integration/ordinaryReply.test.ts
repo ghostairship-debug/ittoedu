@@ -21,6 +21,7 @@ import type { PageReviewWindow } from '../../src/main/workbench/execution/htmlCr
 import { finishPageDraft, interruptedPageDraft } from '../../src/main/workbench/execution/htmlCreationContinuation'
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
+import { coldPageDelivery } from '../../src/main/workbench/execution/ordinaryReply'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
@@ -1608,6 +1609,34 @@ it('hands off the checked page with both viewports and mapping evidence without 
   expect(await service.events.findEvent(run.input.conversationId, run.runId + ':terminal'))
     .toMatchObject({ type: 'run.end', data: { status: 'completed' } })
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
+it.each(['unverified', 'verified', 'bound', 'disabled'] as const)('cold page handoff carries only missing receipt facts (%s)', async mode => {
+  const verified = mode === 'verified'
+  const { send, requests, service, documents, workspace } = await fixture([{ name: 'html.create',
+    input: { ...submitPage.input, path: 'notebook.html', ...(!verified && {
+      steps: [{ action: 'click', target: { label: '计数一' }, expect: { text: '1' } }] }) } }, '可以接着讨论。'])
+  if (mode === 'disabled') service.engine['options'].creationCoordination = false
+  previewPage(documents)
+  const prior = await send('请做一个可点击的计数网页。', {}, verified ? 'completed' : 'partial')
+  const id = documents.registry.list()[0]!.documentId
+  if (mode !== 'bound') await documents.registry.close(id)
+  if (mode === 'unverified') {
+    expect(coldPageDelivery(prior, { ...prior.input, workspaceId: 'other' }, id)).toBeUndefined()
+    expect(coldPageDelivery(prior, { ...prior.input, workspaceRoot: join(workspace.rootPath, 'other') }, id)).toBeUndefined()
+    expect(coldPageDelivery({ ...prior, tools: [] }, prior.input, id)).toBeUndefined()
+  }
+  const follow = await send('介绍一下上次做的网页。')
+  expect(requests).toHaveLength(2)
+  expect(follow.tools).toEqual([])
+  expect(follow.input.documents).toEqual([])
+  const facts = requests[1].messages.filter(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes('仅为历史回执'))
+  if (mode === 'bound' || mode === 'disabled') expect(facts).toEqual([])
+  else {
+    expect(facts).toHaveLength(1)
+    expect(facts[0].content).toBe('上轮已保存 "notebook.html"' + (verified ? '' : '，交互首步未找到目标，结果未核实') + '（仅为历史回执）')
+  }
+  if (mode === 'bound') expect(JSON.stringify(requests[1].messages)).toContain('上轮交付文件')
 })
 
 it('keeps a confirmed interaction mismatch on standalone HTML partial even if the model says done', async () => {

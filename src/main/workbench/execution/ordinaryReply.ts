@@ -3,7 +3,9 @@ import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits 
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { validHomePath } from '../../../shared/workbench/conversations'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
+import { readPageFrame } from './effectivePageDraft'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorReadForEditing, rawPageRange } from '../../../core/tools/htmlAuthorRead'
 import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
@@ -254,6 +256,26 @@ export function writtenPages(record: ExecutionRunRecord): string[] {
       && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written') paths.add(data.path)
   }
   return [...paths]
+}
+
+/** A host-only handoff can lose its live document across a restart. This is
+ * historical evidence, never a new binding, default target or write grant. */
+export function coldPageDelivery(prior: ExecutionRunRecord, input: ExecutionStart, documentId: string) {
+  const root = input.workspaceRoot
+  if (!root || !prior.input.workspaceRoot || input.workspaceId !== prior.input.workspaceId
+    || path.relative(root, prior.input.workspaceRoot)) return
+  const [file, other] = writtenPages(prior)
+  if (!file || other || !path.isAbsolute(file)) return
+  const relative = path.relative(root, file).split(path.sep).join('/')
+  if (!validHomePath(relative)) return
+  const last = prior.tools.findLast(tool => tool.origin === 'host' && tool.call.name === 'view.check')
+  const frame = readPageFrame(last?.result)
+  const check = frame?.identity?.documentId === documentId ? frame.check : undefined
+  const first = check?.steps?.[0]?.result
+  const detail = check?.status !== 'unverified' ? ''
+    : first?.kind === 'error' && first.code === 'view-check-target-missing'
+      ? '，交互首步未找到目标，结果未核实' : '，交互结果未核实'
+  return '上轮已保存 ' + JSON.stringify(relative) + detail + '（仅为历史回执）'
 }
 
 export function selectedHtmlField(documents: ExecutionStart['documents']) {

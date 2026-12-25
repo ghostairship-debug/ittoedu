@@ -35,6 +35,39 @@ it('packs DOM dataset metadata while retaining actual URL assignments in the sam
     .toEqual(expect.arrayContaining(['form-endpoint', 'named.png', 'photo.png', 'other.png', 'cover.png']))
 })
 
+it('packs action labels on restored state while preserving genuine form destinations', async () => {
+  const code = `function fresh(){return {current:null}}
+    function valid(value){return value && value.ok}
+    function restored(raw){const parsed=JSON.parse(raw);return valid(parsed)?parsed:null}
+    let model=fresh(), selected=null
+    function load(raw){
+      const saved=restored(raw)
+      if(saved)model=saved
+      selected=model.current||{count:0}
+      model.current=selected
+      return JSON.stringify(model)
+    }
+    function update(){const row=selected;row.action=flag?'retry':'stop';row.action='confirm'}
+    function reset(){model.current=null;selected=null}`
+  const text = '<script src="state.js"></script>'
+  const packed = await preparePortableHtml({ filename: 'index.html', text, bytes: bytes(text), siblingFiles: new Map([['state.js', bytes(code)]]) })
+  expect(new TextDecoder().decode(packed)).toContain('confirm')
+  for (const write of [
+    'selected=document.createElement("form")',
+    'selected ||= document.createElement("form")',
+    '({selected}=document.forms)',
+    'model.current=document.createElement("form")',
+    'const alias=model;alias.current=document.createElement("form")',
+    'function attach(target){target.current=document.createElement("form")}attach(model)',
+    'model={current:document.createElement("form")}',
+    'model=JSON.parse(raw,reviver)',
+    'model=unknownFactory()',
+  ]) {
+    const mixed = extract(`<script>${code};${write};selected.action="submit"</script>`)
+    expect(mixed.diagnostics, write).toContainEqual(expect.objectContaining({ code: 'missing-relative-resource', reference: 'submit' }))
+  }
+})
+
 it('resolves site entry scripts and styles without changing page navigation, remote bases or script literals', () => {
   const links = '<script type="module" src="/build/main.js?v=2"></script><link rel="stylesheet" href="/public/main.css">'
   const other = '<a href="/docs.html">文档</a><script src="//static.example/lib.js"></script>'
