@@ -90,7 +90,7 @@ function reply(request: ModelRequest, text: string, input?: object, name = 'work
       type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) }) } }
 }
 
-type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
+type Mode = 'create' | 'direct-json' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
   | 'plan' | 'stale-plan' | 'pair-plan' | 'brief-xlsx-selected'
   | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range' | 'brief-xlsx-mixed'
 
@@ -149,7 +149,12 @@ async function run(mode: Mode, wordSource = documentSource) {
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
-      if (mode === 'brief-xlsx-mixed') {
+      if (mode === 'direct-json') {
+        if (requests.length === 1) yield reply(request, '', {}, 'tools.load')
+        else if (requests.length === 2) yield reply(request, '', { name: output,
+          content: { format: 'xlsx', sheets: [{ name: '清单', rows: [['数量', '单价', '合计'], [2, 12, { formula: 'A2*B2' }]] }] } }, 'office.create')
+        else yield reply(request, '已保存。')
+      } else if (mode === 'brief-xlsx-mixed') {
         const calls = [
           ['tools.load', {}],
           ['file.read', { path: 'visits.js' }],
@@ -212,7 +217,7 @@ async function run(mode: Mode, wordSource = documentSource) {
     }
     await engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
   })
-  const opened = mode === 'dirty' || mode === 'selection' || mode === 'brief-dirty' ? await host.internalAPI.open(original) : undefined
+  const opened = mode === 'dirty' || mode === 'direct-json' || mode === 'selection' || mode === 'brief-dirty' ? await host.internalAPI.open(original) : undefined
   if (opened) {
     const edit = await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
       operationId: 'human-edit', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace',
@@ -428,11 +433,20 @@ it('does not apply a late formula plan to a replaced source', async () => {
   expect(await readdir(workspaceRoot)).not.toContain(output)
 }, 25_000)
 
+it('allows direct native creation from a pinned JSON draft after expanding the ordinary tools', async () => {
+  const { requests, workspaceRoot, draft } = await run('direct-json')
+  expect(requests[1].tools?.map(tool => tool.name)).toContain('office.create')
+  const book = await new ExcelJS.Workbook().xlsx.readFile(join(workspaceRoot, output))
+  expect(book.getWorksheet('清单')!.getCell('C2').formula).toBe('A2*B2')
+  expect(draft).toMatchObject({ dirty: true, model: { source: replacement } })
+})
+
 it.each(['read-only', 'unbound', 'selection'] as const)('offers no extra preset in %s chat', async mode => {
   const { ended, requests } = await run(mode)
   expect(ended.status).toBe('completed')
   expect(requests).toHaveLength(1)
   expect(requests[0].tools?.some(tool => tool.name === 'workflow')).toBe(false)
+  expect(requests[0].tools?.some(tool => tool.name === 'office.create')).toBe(false)
   expect(JSON.stringify(requests[0])).not.toContain('builtin.table@1')
 })
 

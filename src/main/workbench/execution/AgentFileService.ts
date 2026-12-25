@@ -844,7 +844,7 @@ export class AgentFileService implements AgentFilePort {
       const saved = await service.create({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, name: input.name },
         { ...content, operation: 'create' }, { assertActive: context.assertActive })
       const printOnRead = content.format === 'docx' ? !!content.page
-        : content.format === 'xlsx' ? content.sheets.some(sheet => !!sheet.regions?.length)
+        : content.format === 'xlsx' ? content.sheets.some(sheet => sheet.regions?.some(region => region.role))
         : !!content.design || content.slides.some(slide => !!slide.design || !!slide.highlights?.length || !!slide.sketch?.length || !!slide.svg || !!slide.table || !!slide.labels?.length)
       return writeOutcome(saved, input.preview, printOnRead)
     }

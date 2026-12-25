@@ -116,7 +116,7 @@ export const ordinaryOfficeCreate: ModelToolDefinition = {
   name: 'office.create',
   description: '新建并保存原生 Office 文件。name 传文件名，path 可指定目录。content 按 format 给出内容。'
     + 'pptx 用 slides:[{title,body:["正文"],notes,table:{rows:[["列名"],["值"]]}}]，表格可选，首行为表头，单元格用文字。'
-    + 'docx 用 blocks:[{type:"paragraph",text}]，xlsx 用 sheets:[{name,rows}]。已有文件用 office.edit。',
+    + 'docx 用 blocks:[{type:"paragraph",text}]，xlsx 用 sheets:[{name,rows,autoFilter:true}]。单元格如 12 或 {formula:"A2*B2",numberFormat:"0.00"}，等号开头的字符串仍是文本。已有文件用 office.edit。',
   inputSchema: z.toJSONSchema(officeContentSchemas['office.create'].extend({
     content: z.looseObject({ format: officeFormatSchema }),
   }), { io: 'input' }) as ModelJsonObject,

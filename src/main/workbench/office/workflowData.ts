@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { WorkflowFields } from '../../../shared/workbench/workflowDiscovery'
 
+export const dataPageMethod = 'builtin.data-page@1'
 export const dataRangeSchema = z.union([z.literal('all'), z.strictObject({
   where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
   fields: z.array(z.string()).min(1).optional(),

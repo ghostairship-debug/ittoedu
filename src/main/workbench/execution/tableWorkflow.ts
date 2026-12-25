@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { readPresetMaterial, type PresetRead, type PresetRun } from './presetMaterial'
-import { workbookReference } from './workbookBrief'
+import { workbookReference, type WorkbookMaterial } from './workbookBrief'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -15,15 +15,14 @@ import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '..
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import { prepareWorkflowTable, savedTableValues, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
-import { dataRange, dataRangeSchema, selectRecords } from '../office/workflowData'
+import { dataPageMethod as pageMethod, dataRange, dataRangeSchema, selectRecords } from '../office/workflowData'
 import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 import { compileSite, siteMethod, siteRequest, siteSave } from './dataSiteWorkflow'
 
-type TableRun = PresetRun & { preset?: { workbookBrief?: ReturnType<typeof prepareWorkflowBrief>; versions: string[] } }
+type TableRun = PresetRun & { preset?: WorkbookMaterial & { versions: string[] } }
 const method = 'builtin.table@1'
 const documentMethod = 'builtin.document@1'
 const briefMethod = 'builtin.brief@1'
-const pageMethod = 'builtin.data-page@1'
 const svgMethod = 'builtin.data-svg@1'
 const pageId = 'table:page'
 const authorId = 'table:formulas', createId = 'table:save'
@@ -44,7 +43,7 @@ const tableWithPlan = quickTable.extend({ plan: z.record(z.string(), z.unknown()
 // Some routers restate the request in the shared tool's plan field. The original
 // user brief goes to the author verbatim. Only embed controls the source data.
 const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: studioTargetFileSchema.optional(),
-  embed: dataRange,
+  embed: dataRange, sheet: z.string().min(1).optional(),
   plan: z.record(z.string(), z.string()).optional() })
 const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional(),
   embed: pageRequest.shape.embed.optional() })
@@ -135,11 +134,11 @@ const pinSchema = z.strictObject({ source: z.string(), version: z.string().min(1
   documentId: z.string().optional(), kind: z.enum(['docx', 'xlsx', 'pptx']).optional() })
 type Pin = z.infer<typeof pinSchema>
 
-async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version' | 'kind'>, brief = false) {
+async function readTable(run: PresetRead, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>, workbook = false) {
   const ref = tableReference(run.record.input, run.record.documentPaths)
-    ?? (brief || pin?.kind === 'pptx' ? workbookReference(run.record.input) : undefined)
+    ?? (workbook || (pin && /\.xlsx$/i.test(pin.source)) ? workbookReference(run.record.input) : undefined)
   if (!ref)
-    throw new Error('请在可写工作区引用一份完整 JSON 表格。')
+    throw new Error('请在可写工作区引用一份完整数据表。')
   const source = await readPresetMaterial(run, files, ref.path)
   if ((ref.version && source.version !== ref.version) || (pin && (ref.path !== pin.source || source.version !== pin.version)))
     throw new Error('制作期间原始数据已变更，未保存过时的文件。')
@@ -182,16 +181,21 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
   }
   const svg = goals[0].use === svgMethod
   if (goals.length === 1 && (svg || goals[0].kind === 'html' && goals[0].use === pageMethod)) {
-    const { bytes, version, source } = await readTable(run, files)
+    const book = !svg && !!workbookReference(run.record.input)
+    const { bytes, version, source } = await readTable(run, files, undefined, book)
     const preset = (svg ? svgRequest : pageRequest).safeParse(entry?.input)
     if (version !== entry?.versions?.[0] || !preset.success)
-      throw new Error('请引用当前完整的 JSON 数组，并确认输出文件名。')
-    const { rows } = pageRows(bytes)
-    if (!rows) throw new Error('数据需为相同字段的记录数组。')
+      throw new Error('请核对当前数据源的版本与输出文件名。')
+    const sheet = 'sheet' in preset.data ? preset.data.sheet : undefined
+    if (sheet && !book) throw new Error('仅工作簿使用 sheet。')
+    const records = !book ? pageRows(bytes).rows : undefined
+    const rows = records ? selectRecords(records, preset.data.embed)
+      : book && preset.data.embed ? run.preset?.workbookPage?.(sheet, preset.data.embed) : undefined
+    if (!rows?.length) throw new Error('数据需为相同字段的记录数组或当前工作簿中的表格。')
     // Keep user keys out of the workflow expression language. Only the host
     // opens this field, the isolated model receives a sample.
     const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
-      fields: { json: JSON.stringify(selectRecords(rows, preset.data.embed)) } }]
+      fields: { json: JSON.stringify(rows) } }]
     const label = svg ? '设计数据图' : '制作互动网页'
     const product = { file: preset.data.targetFile ?? (svg ? '设计.svg' : 'index.html'), format: 'text' as const,
       ...(!svg && { portableHtml: true as const }) }
@@ -283,7 +287,7 @@ export function pageTableSource(record: ExecutionRunRecord) {
   if (author?.kind !== 'worker' || !author.singlePass) return
   const input = author.inputs as { materials?: WorkflowMaterialInput[] } | undefined
   const version = input?.materials?.[0]?.sourceVersion
-  const ref = tableReference(record.input, record.documentPaths)
+  const ref = tableReference(record.input, record.documentPaths) ?? workbookReference(record.input)
   if (ref && version) return { source: ref.path, version, documentId: ref.documentId }
 }
 
@@ -300,7 +304,7 @@ export async function tableSourceChanged(run: TableRun, snapshot: (id: string) =
   const { record } = run
   const pin = siteSave(record.workflow?.definition.nodes[0]) ?? pageTableSource(record)
     ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
-  if (pin && 'kind' in pin && pin.kind === 'pptx' && /\.xlsx$/i.test(pin.source)) {
+  if (pin && /\.xlsx$/i.test(pin.source)) {
     try { await readTable(run, files, pin); return false }
     catch { return true }
   }

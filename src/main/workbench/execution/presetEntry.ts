@@ -1,5 +1,5 @@
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import type { PresetRead, PresetRun } from './presetMaterial'
+import { presetSummaryLimit, type PresetRead, type PresetRun } from './presetMaterial'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import type { WorkflowNode } from '../../../shared/workbench/workflow'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -38,7 +38,7 @@ export async function presetEntry(kind: 'table' | 'pdf' | 'image' | 'workbook', 
   try {
     const entry = await ({ table: prepareTableEntry, pdf: preparePdfEntry, image: prepareImageEntry, workbook: prepareWorkbookEntry })[kind](run, files)
     if (library && entry.tool === briefTool) return
-    if (entry.summary.length <= 2400) return entry
+    if (entry.summary.length <= presetSummaryLimit) return entry
   } catch {
     run.controller.signal.throwIfAborted()
   }

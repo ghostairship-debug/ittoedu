@@ -1,12 +1,15 @@
 import path from 'node:path'
+import { z } from 'zod'
+import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import { dataPageMethod, dataRangeSchema, selectData } from '../office/workflowData'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ExecutionStart } from '../../../shared/workbench/execution'
 import { visiblePoint } from '../../../shared/workbench/officeCellValue'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
-import { briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
+import { briefInstructions, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import { readPresetMaterial, type PresetRead } from './presetMaterial'
+import { presetSummaryLimit, readPresetMaterial, type PresetRead } from './presetMaterial'
 
 /** A pinned book may also have the editor's automatic cursor. An active tab
  * or an explicit sheet/range alone never requests the rest of the workbook. */
@@ -26,7 +29,7 @@ export function workbookReference(input: ExecutionStart) {
 
 // Charts and tables must refer to the same visible cells. Keep the original
 // coordinates until the header has fixed the columns, including empty fields.
-function visibleMatrix(sheet: Worksheet) {
+function visibleTable(sheet: Worksheet) {
   const unsupported = () => { throw new Error('请使用常规工具读取复杂工作表。') }
   if (sheet.mergedRanges?.length) return unsupported()
   type Cell = Worksheet['cells'][number]
@@ -49,17 +52,53 @@ function visibleMatrix(sheet: Worksheet) {
   const indexes = [...rows.keys()].sort((a, b) => a - b)
   const header = rows.get(indexes[0])!
   const columns = [...header.keys()].sort((a, b) => a - b)
-  // Even an array of zeroes takes at least two characters per cell in JSON.
-  // Avoid allocating a dense matrix for a sparse worksheet that cannot fit.
-  if (indexes.length < 2 || indexes.length * columns.length * 2 > 2400
-    || [...header.values()].some(({ value }) => typeof value !== 'string' || !value.trim())) return unsupported()
+  if (indexes.length < 2 || [...header.values()].some(({ value }) => typeof value !== 'string' || !value.trim())) return unsupported()
   const hidden = new Set(sheet.hiddenRows)
-  return indexes.map((index, i) => {
+  const body = indexes.map((index, i) => {
     const row = rows.get(index)!
     if ([...row.keys()].some(key => !header.has(key))) return unsupported()
     if (i) for (let n = indexes[i - 1] + 1; n < index; n++) if (!hidden.has(n)) return unsupported()
-    return columns.map(key => row.get(key))
+    return row
   })
+  return { columns, body, names: columns.map(key => String(header.get(key)!.value)) }
+}
+
+type Table = NonNullable<ReturnType<typeof visibleTable>>
+type CellRow = Table['body'][number]
+const reading = (row: CellRow, column: number) => {
+  const cell = row.get(column)
+  return cell?.display ?? cell?.value ?? null
+}
+
+// Both outputs read the version already projected for this request. Select the
+// public fields before expanding sparse rows and before sampling for the author.
+function pageRows(tables: Map<string, Table>, sheet: string | undefined, embed: z.infer<typeof dataRangeSchema>) {
+  const table = sheet !== undefined ? tables.get(sheet) : tables.size === 1 ? [...tables.values()][0] : undefined
+  if (!table) throw new Error('请用 sheet 指定一张表头不重复的可见工作表。')
+  const { columns, names, body } = table
+  const indexes = new Map(names.map((name, i) => [name, columns[i]]))
+  const { rows, fields } = selectData(body.slice(1), embed, name => {
+    const index = indexes.get(name)
+    if (index === undefined) throw new Error('请按原表列名指定筛选条件和发布字段。')
+    return index
+  }, reading)
+  const chosen = (fields ?? columns).map(column => ({ column, name: String(body[0].get(column)!.value) }))
+  return rows.map(row => Object.fromEntries(chosen.map(({ column, name }) => [name, reading(row, column)])))
+}
+
+function workbookTool(brief: boolean): ModelToolDefinition {
+  return { name: 'workflow',
+    description: '从当前 Excel 可见数据制作离线互动单页，填 method="' + dataPageMethod + '"、targetFile、embed。按原要求编写交互，自动嵌入全部选中行，无需抄表。多表填 sheet。embed:"all" 发布整张表，限制范围用 {where:{列名:原值},fields:["发布列"]}，筛选和选列均可单用。'
+      + (brief ? '新建 PPTX 时只填 targetFile 和 slides。' + briefInstructions : '其他任务用 tools.load。'),
+    inputSchema: { type: 'object', additionalProperties: false,
+      properties: { ...(brief ? briefTool.inputSchema.properties as object : {}),
+        method: { type: 'string', enum: [dataPageMethod] }, sheet: { type: 'string' }, targetFile: { type: 'string' },
+        embed: z.toJSONSchema(dataRangeSchema) as ModelToolDefinition['inputSchema'] } } }
+}
+
+export type WorkbookMaterial = {
+  workbookBrief?: ReturnType<typeof prepareWorkflowBrief>
+  workbookPage?: (sheet: string | undefined, embed: z.infer<typeof dataRangeSchema>) => ReturnType<typeof pageRows>
 }
 
 export async function prepareWorkbookEntry(run: PresetRead, files?: AgentFileService) {
@@ -71,16 +110,36 @@ export async function prepareWorkbookEntry(run: PresetRead, files?: AgentFileSer
   const inspection = files?.workbookValues
     ? await files.workbookValues(run.record.runId, source, run.controller.signal)
     : (await projectEmbeddedWorkbookOffThread({ id: run.record.runId, name, bytes }, run.controller.signal)).snapshot.inspection
-  const numbers = new Map<string, (number | undefined)[][]>()
-  const sheets = new Map<string, unknown>()
+  const visible = new Map<string, Table>()
   for (const sheet of inspection.sheets) {
     if (sheet.state) continue
-    const rows = visibleMatrix(sheet)
-    if (!rows) continue
-    numbers.set(sheet.name, rows.map(row => row.map(cell => typeof cell?.value === 'number' && !cell.dateSystem ? cell.value : undefined)))
-    sheets.set(sheet.name, rows.map(row => row.map(cell => cell?.display ?? cell?.value ?? null)))
+    const table = visibleTable(sheet)
+    if (table) visible.set(sheet.name, table)
   }
-  const workbookBrief = prepareWorkflowBrief(JSON.stringify(Object.fromEntries(sheets)), numbers)
-  return { tool: briefTool, versions: [version], workbookBrief,
-    summary: '工作簿可见数据（键为工作表名，首行为表头，不含隐藏表、行和列）。需要公式、样式、定位或编辑时用 tools.load。\n' + workbookBrief.schema }
+  // Only the slide author needs every cell in the initial message. A page
+  // request can use just the worksheet names, headers and record counts.
+  const intro = '工作簿可见数据（键为工作表名，首行为表头，不含隐藏表、行和列）。需要公式、样式、定位或编辑时用 tools.load。\n'
+  const numbers = new Map<string, (number | undefined)[][]>()
+  const sheets = new Map<string, unknown>()
+  let cells = 0
+  for (const [name, { columns, body }] of visible) {
+    cells += columns.length * body.length
+    if (cells * 2 > presetSummaryLimit) break
+    numbers.set(name, body.map(row => columns.map(key => {
+      const cell = row.get(key)
+      return typeof cell?.value === 'number' && !cell.dateSystem ? cell.value : undefined
+    })))
+    sheets.set(name, body.map(row => columns.map(column => reading(row, column))))
+  }
+  const sourceText = sheets.size === visible.size ? JSON.stringify(Object.fromEntries(sheets)) : undefined
+  const brief = sourceText && intro.length + sourceText.length <= presetSummaryLimit ? prepareWorkflowBrief(sourceText, numbers) : undefined
+  const tables = new Map([...visible].filter(([, table]) => new Set(table.names).size === table.names.length))
+  const page: WorkbookMaterial['workbookPage'] = tables.size ? (sheet, embed) => {
+    if (!sheet && visible.size > 1) throw new Error('工作簿含有多张表，请用 sheet 指定数据表。')
+    return pageRows(tables, sheet, embed)
+  } : undefined
+  if (!brief && !page) throw new Error('请用通用工具读取工作簿。')
+  return { tool: page ? workbookTool(!!brief) : briefTool, versions: [version], workbookBrief: brief, workbookPage: page,
+    summary: brief ? intro + brief.schema : '当前工作簿的可见表头与记录数，公式已按当前稿重算。\n'
+      + JSON.stringify([...tables].map(([sheet, table]) => ({ sheet, fields: table.names, rows: table.body.length - 1 }))) }
 }

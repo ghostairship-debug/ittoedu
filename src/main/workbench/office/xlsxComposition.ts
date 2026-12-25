@@ -43,6 +43,7 @@ function cellsOf(input: XlsxCreationSheet, parse: LayoutTools['parse']) {
     at(r + 1, c + 1)
   }))
   const areas = (input.regions ?? []).map(region => ({ ...region, ...parse(region.range) }))
+  const designed = areas.some(area => area.role)
   for (const area of areas) {
     const { first, last, role, numberFormat } = area
     lastColumn = Math.max(lastColumn, last.column)
@@ -50,8 +51,10 @@ function cellsOf(input: XlsxCreationSheet, parse: LayoutTools['parse']) {
       for (let column = first.column; column <= last.column; column++) {
         const cell = at(row, column)
         if (cell.role === 'input' && role === 'note') continue
-        cell.region = area
-        cell.role = role
+        if (role) {
+          cell.region = area
+          cell.role = role
+        }
         if (numberFormat) cell.numberFormat = numberFormat
       }
     }
@@ -59,7 +62,7 @@ function cellsOf(input: XlsxCreationSheet, parse: LayoutTools['parse']) {
   // A single note, or an otherwise unassigned long line explicitly padded with
   // empty strings across the report, can use the full width. A blank field
   // with a declared role still occupies its cell and blocks this expansion.
-  if (areas.length && lastColumn > 1) for (const [row, cells] of rows) {
+  if (designed && lastColumn > 1) for (const [row, cells] of rows) {
     const first = cells.get(1), line = input.rows[row - 1]
     if (!first || cells.size !== 1 || typeof line?.[0] !== 'string') continue
     const padded = !first.role && line.length === lastColumn && line.slice(1).every(value => value === '')
@@ -70,7 +73,7 @@ function cellsOf(input: XlsxCreationSheet, parse: LayoutTools['parse']) {
   // through its own trailing empty cells, never through another field.
   for (const area of areas) {
     const { first, last, role } = area
-    if (first.column === last.column || !['title', 'section', 'note'].includes(role)) continue
+    if (!role || first.column === last.column || !['title', 'section', 'note'].includes(role)) continue
     for (let row = first.row; row <= last.row; row++) {
       const cells = rows.get(row)!
       let end = last.column
@@ -88,7 +91,7 @@ function cellsOf(input: XlsxCreationSheet, parse: LayoutTools['parse']) {
       }
     }
   }
-  return rows
+  return { cells: rows, designed }
 }
 
 // Excel widths count digits in the default font. Reserve room for CJK glyphs,
@@ -102,7 +105,8 @@ function lineWidths(text: string, size: number, bold: boolean) {
 }
 
 export function sizeXlsxSheet(input: XlsxCreationSheet, { parse, display }: LayoutTools, resultAt?: ResultAt) {
-  const cells = cellsOf(input, parse)
+  const { cells, designed } = cellsOf(input, parse)
+  const filter = typeof input.autoFilter === 'string' ? parse(input.autoFilter) : undefined
   const bars = (input.dataBars ?? []).map(bar => ({ ...bar, ...parse(bar.range) }))
   const widths = new Map<number, number>(), heights = new Map<number, number>()
   const wrap = new Set<Cell>()
@@ -110,7 +114,7 @@ export function sizeXlsxSheet(input: XlsxCreationSheet, { parse, display }: Layo
   const textCells: { cell: Cell; sizes: number[]; size: number }[] = []
   let lastColumn = 0, hasFormulas = false
   for (const line of cells.values()) for (const cell of line.values()) {
-    if (!cell.role && input.regions?.length) cell.role = 'data'
+    if (!cell.role && designed) cell.role = 'data'
     const { row, column, end, role } = cell
     lastColumn = Math.max(end, lastColumn)
     const raw = input.rows[row - 1]?.[column - 1]
@@ -123,7 +127,8 @@ export function sizeXlsxSheet(input: XlsxCreationSheet, { parse, display }: Layo
     const formatted = numeric && cell.numberFormat ? display(value, cell.numberFormat, false, formula) : undefined
     const sizes = lineWidths(formatted ?? String(value ?? ''), size, bold)
     let required = 0
-    const padding = input.autoFilter && row === 1 ? 6 : 3
+    const filtered = filter ? row === filter.first.row && rangeContains(filter, cell) : input.autoFilter && row === 1
+    const padding = filtered ? 6 : 3
     for (const width of sizes) required = Math.max(required, Math.ceil(width + padding))
     if (!input.columnWidths?.[column - 1] && end === column) {
       const minimum = role === 'input' ? 17 : role === 'output' ? 21 : role && formula ? 18 : role ? 10 : 0
@@ -153,7 +158,7 @@ export function sizeXlsxSheet(input: XlsxCreationSheet, { parse, display }: Layo
   let totalWidth = 0
   for (let column = 1; column <= lastColumn; column++) totalWidth += widthAt(column)
   const orientation = totalWidth > 95 ? 'landscape' : 'portrait'
-  return { cells, widths, heights, wrap, orientation, hasFormulas, bars } as const
+  return { cells, widths, heights, wrap, orientation, hasFormulas, bars, designed, filter } as const
 }
 
 // ExcelJS emits each threshold in both legacy and x14 markup. autoMin/autoMax
@@ -165,14 +170,14 @@ function threshold(ref: string, bound: 'MIN' | 'MAX', value?: number): Cvfo {
 }
 
 export function composeXlsxSheet(sheet: Worksheet, input: XlsxCreationSheet, tools: LayoutTools) {
-  const { cells, widths, heights, wrap, orientation, bars } = sizeXlsxSheet(input, tools)
+  const { cells, widths, heights, wrap, orientation, bars, designed, filter } = sizeXlsxSheet(input, tools)
   for (const [column, width] of widths) sheet.getColumn(column).width = width
   for (const [row, height] of heights) sheet.getRow(row).height = height
-  const designed = !!input.regions?.length
-  if (input.header && input.rows.length) sheet.views = [{ state: 'frozen', ySplit: 1, showGridLines: !designed }]
+  const frozen = input.freezeRows ?? (input.header ? 1 : 0)
+  if (frozen && input.rows.length) sheet.views = [{ state: 'frozen', ySplit: frozen, showGridLines: !designed }]
   else if (designed) sheet.views = [{ state: 'normal', showGridLines: false }]
   if (input.autoFilter && sheet.columnCount && input.rows.length) {
-    sheet.autoFilter = { from: 'A1', to: { row: input.rows.length, column: sheet.columnCount } }
+    sheet.autoFilter = filter?.ref ?? { from: 'A1', to: { row: input.rows.length, column: sheet.columnCount } }
   }
   for (const line of cells.values()) for (const cell of line.values()) {
     const { row, column, end, role } = cell

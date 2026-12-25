@@ -2,6 +2,7 @@ import type { AgentFileContext, AgentFileService } from '../../../core/tools/Age
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ExecutionFileReference } from '../../../shared/workbench/fileContext'
 
+export const presetSummaryLimit = 2400
 export type PresetRun = Pick<AgentFileContext, 'permission' | 'boundPaths' | 'readOnlyRoots'> & {
   record: ExecutionRunRecord
   controller: AbortController

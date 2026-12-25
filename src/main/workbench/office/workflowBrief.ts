@@ -16,9 +16,10 @@ export const briefRequest = z.strictObject({
   targetFile: workflowFileName.regex(/\.pptx$/i).optional(), slides,
 })
 
+export const briefInstructions = '逐页给出判断、关键数字、口径和备注。每页最多一张图或表，填原表名，如 "line":"数据"。默认填入全表。限制范围时在该页用 embed.where 按摘要中的值筛行，embed.fields 按顺序选列，图的首列为分类。勿抄表。其他操作用 tools.load。'
 export const briefTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '仅用于新建可编辑 PPTX。逐页给出判断、关键数字、口径和备注。每页最多一张图或表，填原表名，如 "line":"数据"。默认填入全表。限制范围时在该页用 embed.where 按摘要中的值筛行，embed.fields 按顺序选列，图的首列为分类。勿抄表。其他操作用 tools.load。',
+  description: '仅用于新建可编辑 PPTX。' + briefInstructions,
   inputSchema: { type: 'object', required: ['slides'], properties: {
     targetFile: { type: 'string' }, slides: { type: 'array', items: { type: 'object', required: ['title'],
       properties: { title: { type: 'string' }, body: { type: 'string' }, notes: { type: 'string' },

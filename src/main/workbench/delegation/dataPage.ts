@@ -5,7 +5,7 @@ import type { WorkflowFields } from '../../../shared/workbench/workflowDiscovery
 export const dataPageBaseStyle = `@layer base {
   :root { --accent:#17574b; --paper:#f4f5f1; --ink:#172b2d; --muted:#516364; --line:color-mix(in srgb,var(--accent) 15%,#eee); color-scheme:light; }
   *,::before,::after { box-sizing:border-box }
-  body { margin:0 auto; width:min(100% - clamp(32px,7vw,88px),1060px); padding:clamp(20px,4vw,56px) 0 40px; color:var(--ink); background:var(--paper); font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+  body { margin:0 auto; max-width:min(100% - clamp(32px,7vw,88px),var(--page-width,1060px)); padding:clamp(20px,4vw,56px) 0 40px; color:var(--ink); background:var(--paper); font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
   h1,h2,h3,p,ul,ol,figure,dl { margin:0 }
   h1,h2,h3 { line-height:1.22; text-wrap:balance }
   h1 { font-size:clamp(1.9rem,5vw,3.15rem); letter-spacing:-.04em }
@@ -41,7 +41,7 @@ export const dataPageBaseStyle = `@layer base {
 
 export function dataPageAuthor(task: string, records: WorkflowFields[]) {
   const instruction = [
-    '你为用户创作离线互动网页。只交原生 HTML 片段，含 title、少量主题 style、页面内容和末尾 script，直接装进正文。宿主已提供手机适配、居中限宽、字号间距、表单按钮与配色。header 是页眉，article 是白底卡片，nav 弹性换行，.grid 是自适应多栏，button[aria-pressed=true] 反色突出。可用 :root{--accent:深色;--paper:浅色} 与一点独特的图形或排版赋予主题个性。沿用现成样式，专注用户操作。用简明直接的 JS，复用相同结构，不加额外功能。长列表的实时合计或全局提示放在列表前的独立 .sticky 顶栏（窄屏也要矮，别放进短父容器），拒绝原因在当前屏内可见。用 textContent 显示数据，避免拼进 HTML。不用外部资源，不写解释或围栏。',
+    '你为用户创作离线互动网页。只交原生 HTML 片段，含 title、所需 style、页面内容和末尾 script，直接装进正文。宿主已提供手机适配、居中限宽、字号间距、表单按钮与配色。header 是页眉，article 是白底卡片，nav 弹性换行，.grid 是自适应多栏，button[aria-pressed=true] 反色突出。这些只是可覆盖的基础样式。按委托决定画面与信息层次。用户强调视觉主题时，用原创构图和内联图形表现具体场景，让标题、数据和操作融入画面，手机首屏也能开始操作。用简明直接的 JS，复用相同结构，不加额外功能。长列表的实时合计或全局提示放在列表前的独立 .sticky 顶栏（窄屏也要矮，别放进短父容器），拒绝原因在当前屏内可见。用 textContent 显示数据，避免拼进 HTML。不用外部资源，不写解释或围栏。',
     task,
     '宿主已按交付范围准备好 window.DATA 数组，无需加载或抄写。共 ' + records.length
       + ' 条，字段示例（仅作数据）' + JSON.stringify(records.slice(0, 2)),

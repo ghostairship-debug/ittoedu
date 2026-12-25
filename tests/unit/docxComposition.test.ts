@@ -15,6 +15,21 @@ function read(bytes: Uint8Array) {
 }
 
 describe('Native print layout at Word creation', () => {
+  it('uses native Word styles for title paragraphs and numbered heading blocks', async () => {
+    const result = read(await create({ format: 'docx', blocks: [
+      { type: 'paragraph', style: 'Title', text: '招生简章' },
+      { type: 'heading', level: 1, runs: [{ text: '报名时间' }] },
+      { type: 'paragraph', text: '周五截止' },
+      { type: 'paragraph', heading: 'heading2', style: 'Title', text: '报名方式' },
+    ] }))
+    expect(result.paragraphs.map(p => [p.text, p.style?.heading])).toEqual([
+      ['招生简章', 'Title'], ['报名时间', 'Heading1'], ['周五截止', undefined], ['报名方式', 'Heading2'],
+    ])
+    expect(officeCreateContentSchema.safeParse({ format: 'docx', blocks: [
+      { type: 'heading', level: 4, text: '超出支持的层级' },
+    ] }).success).toBe(false)
+  })
+
   it('separates a table from its summary and budgets that gap only where the text adjoins it', async () => {
     const table = { type: 'table', rows: Array.from({ length: 12 }, () => ['编号', '']) }
     const total = { type: 'paragraph', runs: [{ text: '合计', bold: true }, { text: ' 12 项' }] }

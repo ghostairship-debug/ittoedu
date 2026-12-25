@@ -8,6 +8,24 @@ function sheet(bytes: Uint8Array) {
   return view.sheets[0]
 }
 
+it('applies cell and range formats without replacing formulas, design roles or partial filters', async () => {
+  const content = officeCreateContentSchema.parse({ format: 'xlsx', sheets: [{
+    name: '金额', autoFilter: 'B2:C3', numberFormats: { 'B3:C3': '0.0' },
+    regions: [{ range: 'C3', role: 'output' }],
+    rows: [['备注'], ['序号', '原价', '合计'], [1, { value: 1.2, numberFormat: '0.00' },
+      { formula: '=B3*2', value: 99, numberFormat: '0.00' }]],
+  }] })
+  if (content.format !== 'xlsx') throw new Error('Expected XLSX')
+  expect(content.sheets[0]).not.toHaveProperty('numberFormats')
+  expect(content.sheets[0].rows[2]).toEqual([1, 1.2, { formula: '=B3*2' }])
+  const created = sheet((await applyOfficeContent(undefined, { ...content, operation: 'create' })).bytes)
+  expect(created.autoFilter?.range).toBe('B2:C3')
+  expect(created.cells.find(c => c.cell === 'B3')).toMatchObject({ value: 1.2, display: '1.20' })
+  expect(created.cells.find(c => c.cell === 'C3')).toMatchObject({
+    formula: 'B3*2', value: 2.4, display: '2.40', style: { background: '#CBF1E6' },
+  })
+})
+
 it('expands the first formula row before sizing, recalculates on edit and leaves the caller’s rows intact', async () => {
   const content = officeCreateContentSchema.parse({ format: 'xlsx', sheets: [{
     name: '账单', fillDown: ['C2:D3', 'E2:E4'],

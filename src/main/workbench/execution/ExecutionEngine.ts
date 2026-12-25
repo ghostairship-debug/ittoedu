@@ -3231,8 +3231,13 @@ export class ExecutionEngine {
           scope.kind === 'document' || scope.kind === 'course-instance'))
       const baseTools = professional ? professional.tools
         : office ? withOfficeTools(core, office === 'write') : core
-      if (composer && office === 'write' && frozen.workspaceRoot && frozen.fileContext?.references.some(ref =>
-        ref.pinned && ref.scope === 'file' && !ref.focus && officeFileFormat({ path: ref.path })))
+      // The same pinned table can be used directly, including after expanding
+      // ordinary tools. Creating a workbook does not require an existing one.
+      const tableSource = composer && !textOnly && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
+      const pinnedTable = tableSource && (tableSource.documentId ? frozen.documents[0]?.pinned : frozen.fileContext?.references[0]?.pinned)
+      if (composer && frozen.workspaceRoot && (office === 'write' && frozen.fileContext?.references.some(ref =>
+        ref.pinned && ref.scope === 'file' && !ref.focus && officeFileFormat({ path: ref.path }))
+        || pinnedTable && permission !== 'read-only' && !options?.delegatedBy))
         baseTools.push(ordinaryOfficeCreate)
       const selected = single?.selection?.length === 1 ? single.selection[0] : undefined
       const fieldTarget = frozen.contentOutput?.target ?? (selected && single?.writable.length === 1
@@ -3359,7 +3364,7 @@ export class ExecutionEngine {
       const check = tools.find(t => t.name === 'view.check')
       const canCompose = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
         && permission !== 'read-only' && !options?.delegatedBy && !scoped.length && this.options.workflowLibrary
-      const table = canCompose && this.options.files?.readCurrentMaterial && tableReference(frozen, documentPaths)
+      const table = canCompose && tableSource
       const pdf = canCompose && this.options.files?.readCurrentMaterial && pdfReferences(frozen)
       const image = canCompose && this.options.files?.readCurrentMaterial && imageReference(frozen)
       const library = canCompose && await canCompose.hasEnabled(frozen.workspaceId!)

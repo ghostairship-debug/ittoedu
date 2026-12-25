@@ -3,7 +3,7 @@ import { dataPageBaseStyle } from './dataPage'
 /** Small, self-contained styles. A copied detail page keeps the same typography. */
 export const dataSiteStyle = dataPageBaseStyle + `
 :root{--muted:color-mix(in srgb,var(--ink) 82%,var(--paper));--line:color-mix(in srgb,var(--ink) 23%,var(--paper))}
-body{padding-top:clamp(18px,3vw,42px);max-width:1050px}
+body{padding-top:clamp(18px,3vw,42px);--page-width:1050px}
 .band,.mast,nav{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .band{padding-block:.55rem;border-top:3px solid currentColor;border-bottom:1px solid var(--line);font-size:.84rem;letter-spacing:.09em;font-weight:650;color:var(--accent)}
 .mast{padding-block:clamp(1.25rem,4vw,3.2rem);margin:0}

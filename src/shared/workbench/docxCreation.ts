@@ -11,6 +11,17 @@ const paragraph = paragraphStyle.extend({
   pageBreakBefore: z.boolean().optional(),
   writingLines: z.number().int().min(0).max(50).optional().describe('在本段下方留几行手写横线。每行至少 14 毫米，生成可编辑的单列表格，无需另打下划线。'),
 })
+// Accept native style names and numbered heading blocks at the creation boundary.
+const paragraphInput = z.preprocess(raw => {
+  if (!raw || typeof raw !== 'object' || !('type' in raw)) return raw
+  if (raw.type === 'heading' && 'level' in raw && typeof raw.level === 'number')
+    return { ...raw, type: 'paragraph', heading: 'heading' + raw.level }
+  if (raw.type === 'paragraph' && !('heading' in raw) && 'style' in raw && typeof raw.style === 'string') {
+    const heading = paragraph.shape.heading.safeParse(raw.style.toLowerCase())
+    if (heading.success) return { ...raw, heading: heading.data }
+  }
+  return raw
+}, paragraph)
 const cell = paragraphStyle.extend({ text: z.string(), fill: z.string().regex(/^[0-9A-Fa-f]{6}$/).optional() })
 const table = z.object({
   type: z.literal('table'),
@@ -40,5 +51,5 @@ export const docxCreate = z.object({
     marginMm: z.number().min(0).lt(105).optional(),
     fitOnePage: z.boolean().optional().describe('单页工作单按纸面余高分配作答空间。含空单元格的记录行省略 minRowHeightsMm 即可，也支持 writingLines 和独占一段的下划线。保留指定行高下限，放不下时仍自然分页。'),
   }).optional().describe('A4 打印排版。{} 为纵向、四边各 12 毫米、正文 11 磅单倍行距、黑色标题、表格等宽列。'),
-  blocks: z.array(z.union([paragraph, table, flow])).min(1),
+  blocks: z.array(z.union([paragraphInput, table, flow])).min(1),
 })
