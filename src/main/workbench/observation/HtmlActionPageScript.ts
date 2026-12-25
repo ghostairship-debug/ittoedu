@@ -273,7 +273,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   }
   const stableIdentity = (element: Element): string => JSON.stringify([element.localName, element.id, element.getAttribute('name'),
     element.getAttribute('role'), element.getAttribute('type'), element.getAttribute('aria-label'), element.getAttribute('title'), element.getAttribute('placeholder'),
-    groupName(element)])
+    groupName(element), element instanceof HTMLSelectElement ? explicitName(element) : undefined])
   // Root overflow clips the viewport. In HTML, a visible root propagates the
   // body's overflow to that same viewport, even when absolute children leave
   // the body's own box empty. Ordinary overflow containers still clip normally.

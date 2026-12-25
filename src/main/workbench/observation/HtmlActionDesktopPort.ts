@@ -489,12 +489,14 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       if (!isCurrent()) throw new Error('HTML 观察已停止')
       return contents.debugger.sendCommand(method, parameters, sessionId)
     }
+    const selectFocusLost = new Error('下拉控件的焦点已变化，已停止发送按键')
     const checkInput = async (requireFocus = true) => {
       if (input.type !== 'input') throw new Error('HTML 输入类型不匹配')
       if (!isCurrent()) throw new Error('HTML 观察已停止')
       const focused = contents.focusedFrame
       const target = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint, requireFocus,
         expectedIdentity: prepared.identityFingerprint })) as HtmlPageActionResult
+      if (checked.selectIndex !== undefined && !target.applied && target.reason === 'input-focus-changed') throw selectFocusLost
       if ((requireFocus && (focused?.processId !== entry.frame.processId || focused.frameToken !== entry.frame.frameToken)) || !target.applied)
         throw new Error('真实输入目标或焦点已变化，未继续发送文字')
       return target
@@ -581,10 +583,20 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       if (input.type === 'input') {
         await checkInput()
+        let actual: HtmlPageActionResult | undefined
         if (checked.selectIndex !== undefined) {
-          await key('Home', 36)
-          for (let index = 0; index < checked.selectIndex; index++) await key('ArrowDown', 40)
-          await key('Enter', 13)
+          try {
+            await key('Home', 36)
+            for (let index = 0; index < checked.selectIndex; index++) await key('ArrowDown', 40)
+            await key('Enter', 13)
+            await key('Tab', 9)
+          } catch (error) {
+            // A native change handler can redraw the select after ArrowDown,
+            // before Enter or Tab. Never send another key after focus loss.
+            if (error !== selectFocusLost || checked.value === input.value) throw error
+            actual = await checkInput(false)
+            if (actual.value !== input.value || actual.selectIndex !== checked.selectIndex) throw error
+          }
         } else if (checked.dateParts) {
           for (const [index, part] of checked.dateParts.entries()) {
             for (let step = 0; step < 6; step++) await key('ArrowLeft', 37)
@@ -616,8 +628,8 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
           await key('Backspace', 8)
           if (input.value) { await checkInput(); await command('Input.insertText', { text: input.value }) }
         }
-        await key('Tab', 9)
-        const actual = await checkInput(false)
+        if (checked.selectIndex === undefined) await key('Tab', 9)
+        actual ??= await checkInput(false)
         if (checked.range ? Number(actual.value) !== Number(input.value) : actual.value !== input.value)
           inputOutcome = { status: 'value-mismatch', requestedValue: input.value, actualValue: actual.value ?? '' }
       }

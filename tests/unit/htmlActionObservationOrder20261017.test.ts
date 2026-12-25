@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest'
+import { JSDOM } from 'jsdom'
+import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import type { PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 
 const current = vi.hoisted(() => ({ painted: false, order: [] as string[], contents: undefined as unknown }))
@@ -10,6 +12,40 @@ vi.mock('../../src/main/workbench/observation/captureFramePaint', () => ({
 import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 
 beforeEach(() => { current.painted = false; current.order = [] })
+
+it.each(['retained', 'reset', 'replaced'] as const)('stops trusted keys and measures a redrawn select after change (%s)', async mode => {
+  const { window } = new JSDOM('<label for="size">大小</label><select id="size"><option>小</option><option>大</option></select>',
+    { runScripts: 'outside-only' })
+  try {
+    window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(10, 12, 100, 40)
+    const select = () => window.document.querySelector('select')!
+    window.document.elementFromPoint = select
+    Object.assign(window, { __COURSEWARE_OBSERVATION_READ__: () => ({}) })
+    const state = window.eval(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    const { path, fingerprint } = state.elements.find(e => e.tag === 'select')!
+    const frame = { processId: 1, frameToken: 'root', url: 'courseware-editor://app/main.html', detached: false,
+      isDestroyed: () => false, executeJavaScript: async (script: string) => window.eval(script) }
+    const keys: string[] = []
+    current.contents = { mainFrame: frame, focusedFrame: frame, isDestroyed: () => false,
+      debugger: { isAttached: () => true, sendCommand: async (_method: string, event: { type: string; key: string }) => {
+        if (event.type === 'mousePressed') select().focus()
+        if (event.type !== 'keyDown') return
+        keys.push(event.key)
+        if (event.key !== 'ArrowDown') return
+        const next = select().cloneNode(true) as HTMLSelectElement
+        if (mode !== 'reset') next.value = '大'
+        if (mode === 'replaced') window.document.querySelector('label')!.textContent = '字号'
+        select().replaceWith(next)
+      } } }
+    const context: PublishedActionAutomationContext = { kind: 'published', runId: 'run', webContentsId: 1,
+      frameProcessId: 1, frameToken: 'root', url: frame.url,
+      identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page', stateId: null, viewGeneration: 'view' } }
+    const result = new HtmlActionDesktopPort().act(context, 'root', { type: 'input', path, fingerprint, value: '大' })
+    if (mode === 'retained') await expect(result).resolves.toMatchObject({ applied: true, trustedInputDispatched: true })
+    else await expect(result).rejects.toThrow(/焦点/)
+    expect(keys).toEqual(['Home', 'ArrowDown'])
+  } finally { window.close() }
+})
 
 it.each(['root-ready', 'dom-root', 'capture'] as const)('bounds a stalled %s and does not resume it after a later observation', async stage => {
   let blocked = true, release!: (value?: unknown) => void, captures = 0
