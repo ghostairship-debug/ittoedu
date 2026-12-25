@@ -11,7 +11,7 @@ import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeli
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
-import { authorSourceAfterEdits, pendingRewriteSource } from './AgentFileText'
+import { authorSourceAfterEdits, matchesOpenedDiskVersion, pendingRewriteSource } from './AgentFileText'
 import { applyTextPatches, matchTextPatches } from './textPatchMatch'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
 import { ESTIMATED_IMAGE_TOKENS, estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
@@ -5044,6 +5044,26 @@ export class ExecutionEngine {
       this.options.edits?.abort(stream.callId, stream.invalid)
     }
   }
+  /** A preview can open a file between a raw read and a patch. Translate only
+   * the version already delivered for this file. Keep the target and all
+   * normal scope, lease and revision checks at the actual edit boundary. */
+  private async bindOpenedPatchVersion(active: ActiveRun, call: ModelToolCall) {
+    const input = call.input as { target?: string; expectedVersion?: string }
+    if (!input?.target || typeof input.expectedVersion !== 'string' || !input.expectedVersion.startsWith('sha256:') || !active.deliveredFileReads.size) return
+    const doc = await this.options.gateway.resolveWholeDocumentHandle(active.record.runId, input.target, 'read').catch(() => undefined)
+    if (!doc || !this.options.registry.has(doc.documentId)) return
+    const snapshot = this.options.registry.get(doc.documentId).read()
+    const { binding, model } = snapshot
+    if (binding.kind !== 'file' || snapshot.epoch !== doc.epoch || snapshot.revision !== doc.revision || !isSourceDocumentModel(model)) return
+    const delivered = active.record.tools.some(tool => {
+      if (!active.deliveredFileReads.has(tool.callId) || tool.result?.kind !== 'read') return false
+      const data = tool.result.data as { version: string; text: string; path?: string }
+      return data.version === input.expectedVersion && data.text === model.source && data.path && !path.relative(binding.path, data.path)
+    })
+    if (delivered && await matchesOpenedDiskVersion(snapshot, input.expectedVersion).catch(() => false))
+      call.input = { ...input, expectedVersion: sourceDocumentVersion(snapshot) }
+  }
+
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
     { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, steeringAtDispatch = userSteeringCount(active.record) }: {
       unresolvedRefs?: string[]
@@ -5085,6 +5105,8 @@ export class ExecutionEngine {
     }
     if (active.ordinary && tool.origin !== 'host' && tool.state === 'pending' && tool.call.name === 'file.save')
       tool.call = officeDraftSaveCall(tool.call, record.tools.slice(0, record.tools.indexOf(tool)))
+    if (!precomputed && active.ordinary && tool.origin !== 'host' && tool.state === 'pending' && tool.call.name === 'file.patch')
+      await this.bindOpenedPatchVersion(active, tool.call)
     const route = ordinaryToolRoute(tool.call.name, tool.call.input)
     const source = route && tool.call.input && typeof tool.call.input === 'object' && 'source' in tool.call.input
       ? tool.call.input.source : undefined

@@ -1722,6 +1722,37 @@ it('keeps a draft unsaved when a new instruction arrives after the author expand
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
 })
 
+it.each(['same', 'disk', 'hand', 'partial', 'other'] as const)('binds a disk read to the preview document only for the same delivered source (%s)', async mode => {
+  const input = { target: '', expectedVersion: '', oldText: '计数', newText: '加一' }
+  const { send, requests, documents, workspace } = await fixture([
+    { name: 'file.read', input: { path: mode === 'other' ? 'other.html' : 'index.html', limit: mode === 'partial' ? 16 : 8000 } },
+    checkPage, { name: 'file.patch', input }, '已核对。'
+  ], 'supported', async turn => {
+    if (turn !== 3) return
+    input.expectedVersion = JSON.parse(String(requests[1].messages.findLast(m => m.role === 'tool')?.content)).data.version
+    const facts = requests[2].messages.map(m => String(m.content)).join('\n')
+    input.target = /"target":"(t[\w-]+)"/.exec(facts)?.[1] ?? ''
+    if (mode === 'disk') await writeFile(path, changed)
+    if (mode === 'hand') {
+      const { documentId, epoch, revision } = documents.registry.list()[0]!
+      await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+    }
+  })
+  const path = join(workspace.rootPath, 'index.html')
+  const source = finishPage.input.content, changed = source.replace('<body>', '<body class="manual">')
+  await writeFile(path, source)
+  if (mode === 'other') await writeFile(join(workspace.rootPath, 'other.html'), source)
+  previewPage(documents)
+  const run = await send('检查 index.html 的计数按钮，把按钮文字改为加一。', {}, mode === 'same' ? 'completed' : 'partial')
+  expect(input.expectedVersion).toMatch(/^sha256:/)
+  expect(input.target).toBeTruthy()
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.read', 'view.check', 'file.patch'])
+  expect(run.tools[2].result).toMatchObject(mode === 'same' ? { kind: 'document-operation' } : { kind: 'error', code: 'target-conflict' })
+  expect(documents.registry.list()[0]!.model).toMatchObject({ source: mode === 'hand' ? changed : mode === 'same' ? source.replace('计数', '加一') : source })
+  expect(await readFile(path, 'utf8')).toBe(mode === 'disk' ? changed : source)
+})
+
 it('preserves the observed target handle without adding a conflicting page path', async () => {
   const { send, documents } = await fixture([continuePage,
     { name: 'view.check', input: { steps: [{ action: 'click', target: { handle: 'counter' } }] } }, '完成'])

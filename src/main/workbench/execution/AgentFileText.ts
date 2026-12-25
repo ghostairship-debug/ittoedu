@@ -39,6 +39,14 @@ function liveSource(snapshot: DocumentSnapshot): Source {
     dirty: snapshot.dirty, snapshot }
 }
 
+// Opening a file changes the kind of version. The disk receipt still identifies
+// this document only while both the file and the clean session agree.
+export async function matchesOpenedDiskVersion(snapshot: DocumentSnapshot, expected: string): Promise<boolean> {
+  if (snapshot.binding.kind !== 'file' || snapshot.dirty || !expected.startsWith('sha256:') || !isSourceDocumentModel(snapshot.model)) return false
+  const disk = await readUtf8File(snapshot.binding.path)
+  return disk.version === expected && disk.text === snapshot.model.source
+}
+
 /** Apply this author's committed edits to what they saw. Another person's
  * simultaneous change is preserved in the live document, not adopted as intent. */
 export function authorSourceAfterEdits(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
@@ -138,7 +146,7 @@ export class AgentFileText {
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
     }
     const current = opened ? liveSource(opened) : await this.source(filename)
-    if (position && !await this.matchesVersion(filename, current, position.version)) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
+    if (position && !await this.matchesVersion(current, position.version)) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
     const author = view === 'author' ? htmlAuthorReadForEditing(current.source, false, current.source.slice(offset, offset + Math.min(2048, limit))) : undefined
     const localText = html && !author && !position ? htmlLocalText(current.source) : undefined
     const text = author?.source ?? current.source
@@ -196,7 +204,7 @@ export class AgentFileText {
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
-      if (expectedVersion && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
+      if (expectedVersion && !await this.matchesVersion(current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
       if (/\.html?$/i.test(filename)) {
         const replacement = { from: 0, to: current.source.length, text: content }
         await this.host.tools.inlinePageEdits(context.runId, current.source, [replacement])
@@ -248,13 +256,9 @@ export class AgentFileText {
     return authorSourceAfterEdits(session, context.runId, revision, snapshot.revision, base).source
   }
 
-  private async matchesVersion(filename: string, current: Source, expected: string): Promise<boolean> {
+  private async matchesVersion(current: Source, expected: string): Promise<boolean> {
     if (current.version === expected) return true
-    // Opening a file gives it a session version. A prior disk receipt still identifies
-    // the source only if the disk and clean session both contain that exact text.
-    if (!current.snapshot || current.dirty || !expected.startsWith('sha256:')) return false
-    const disk = await readUtf8File(filename)
-    return disk.version === expected && disk.text === current.source
+    return !!current.snapshot && matchesOpenedDiskVersion(current.snapshot, expected)
   }
 
   async patch(context: AgentFileContext, filename: string, patch: FilePatch, operationId: string): Promise<AgentFileOutcome> {
@@ -263,7 +267,7 @@ export class AgentFileText {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
       const { expectedVersion } = patch
-      if (expectedVersion !== undefined && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
+      if (expectedVersion !== undefined && !await this.matchesVersion(current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
       // A resolved edit already has the exact live version and range. An
       // unbound literal must be located before a human can move it elsewhere.
       const resolved = expectedVersion && ('edits' in patch ? patch.edits.every(edit => edit.range) : patch.range)
