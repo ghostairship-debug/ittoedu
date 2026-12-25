@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
 import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
@@ -31,12 +32,15 @@ interface HtmlActionOptions {
   checkSource?(): Promise<void>
 }
 
+/** Only the desktop port can witness a same-entry reload during trusted input. */
+type DesktopActionResult = HtmlPageActionResult & { reloadedFrame?: (signal: AbortSignal) => Promise<string> }
+
 export interface HtmlActionFramePort {
   frameToken(context: PageActionAutomationContext): Promise<string>
   observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState>
   /** A single invocation owns readiness, DOM sampling and the immediately following pixels. */
   observeAndCapture?(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
-  act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<HtmlPageActionResult>
+  act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<DesktopActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
   onDiagnostic(context: PageActionAutomationContext, frameToken: string, receive: (diagnostic: HtmlActionDiagnostic) => void): () => void
@@ -380,7 +384,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   }
 
   async act(context: PageActionAutomationContext, frameToken: string,
-    input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent = () => true, options: HtmlActionOptions = {}): Promise<HtmlPageActionResult> {
+    input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent = () => true, options: HtmlActionOptions = {}): Promise<DesktopActionResult> {
     const { contents, frame } = frameFor(context, frameToken)
     const blocked = (reason: string): HtmlPageActionResult => ({ applied: false, reason, trustedInputDispatched: false })
     if (isPublishedActionContext(context)) {
@@ -455,6 +459,8 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, windowsVirtualKeyCode: code, modifiers })
     }
     let mouseSession: string | undefined
+    let stopWatching: (() => void) | undefined
+    let reloadedFrame: DesktopActionResult['reloadedFrame']
     try {
       let inputOutcome: HtmlPageActionResult['inputOutcome']
       // After an isolated window grows, Chromium can route trusted input to the
@@ -472,6 +478,23 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       const mouse = { x: currentPoint.x, y: currentPoint.y }
       await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse }, mouseSession)
       if (mouseSession) frameFor(context, frameToken)
+      // A synchronous reload can start before mouseReleased is acknowledged.
+      // The old realm would never resolve a fresh requestAnimationFrame.
+      if (input.type === 'click' && !isPublishedActionContext(context) && context.source === 'isolated') {
+        const { url, frameTreeNodeId } = frame
+        const navigation = (event: Electron.WebContentsDidStartNavigationEventParams) => {
+          if (event.isSameDocument || event.frame?.frameTreeNodeId !== frameTreeNodeId || event.url !== url) return
+          reloadedFrame = async signal => {
+            if (contents.isLoading()) await once(contents, 'did-stop-loading', { signal })
+            const next = frameFor(context).frame
+            if (next.frameTreeNodeId !== frameTreeNodeId || next.url !== url || next.frameToken === frameToken)
+              throw new Error('无法确认原预览页已重新加载，请重新观察')
+            return next.frameToken
+          }
+        }
+        contents.on('did-start-navigation', navigation)
+        stopWatching = () => contents.off('did-start-navigation', navigation)
+      }
       await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       if (input.type === 'input') {
@@ -516,9 +539,11 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         if (checked.range ? Number(actual.value) !== Number(input.value) : actual.value !== input.value)
           inputOutcome = { status: 'value-mismatch', requestedValue: input.value, actualValue: actual.value ?? '' }
       }
-      frameFor(context, frameToken)
-      return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, ...(inputOutcome ? { inputOutcome } : {}) }
+      if (!reloadedFrame) frameFor(context, frameToken)
+      return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true,
+        ...(reloadedFrame ? { reloadedFrame } : {}), ...(inputOutcome ? { inputOutcome } : {}) }
     } finally {
+      stopWatching?.()
       if (attachedHere && contents.debugger.isAttached()) contents.debugger.detach()
       else if (mouseSession && contents.debugger.isAttached()) {
         // A navigation during the action may already have detached the child.

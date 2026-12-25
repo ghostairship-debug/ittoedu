@@ -118,6 +118,7 @@ type PublishedClickInput = { operationId: string; handle: string; detail?: 'stat
 type PublishedValueInput = PublishedClickInput & { value: string }
 type PageActionObservation = HtmlPageObservation | PublishedPageObservation
 type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
+type AfterInput = PreviousControls | { reloadedFrame: (signal: AbortSignal) => Promise<string> }
 const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
@@ -399,8 +400,8 @@ export class HtmlActionService {
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>): Promise<HtmlActionObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput): Promise<HtmlPageObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input: HtmlObservationInput, signal?: AbortSignal): Promise<PublishedPageObservation>
-  private observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation>
-  private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, previous?: PreviousControls): Promise<PageActionObservation> {
+  private observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, after?: AfterInput): Promise<PageActionObservation>
+  private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, after?: AfterInput): Promise<PageActionObservation> {
     return this.waitForRun(session.runId, async signal => {
     const deadline = new ObservationDeadline(observationSignal ? AbortSignal.any([signal, observationSignal]) : signal,
       this.options.observationTimeoutMs)
@@ -409,6 +410,13 @@ export class HtmlActionService {
     session.previousControl = undefined
     session.lastObservation = undefined
     session.handles.clear()
+    // Keep the operation receipt, never handles or cursors from the old load.
+    // Revalidate the original lease and source before sampling the new frame.
+    const previous = after && 'handles' in after ? after : undefined
+    if (after && 'reloadedFrame' in after && session.kind === 'html' && session.context.source === 'isolated') {
+      session.cursors.clear()
+      session.frameToken = await deadline.wait('reload', () => after.reloadedFrame(deadline.signal))
+    }
     await this.assertCurrent(session, deadline)
     const stateOnly = input?.detail === 'state'
     const combined = !stateOnly && this.options.frames.observeAndCapture
@@ -631,9 +639,10 @@ export class HtmlActionService {
         // The trusted input port measures retention before returning its ACK.
         if (input.type === 'input') facts.goal = 'achieved'
         facts.observation = 'failed'
-        const observation = await this.observeCurrent(session, { detail }, undefined, previous)
+        const observation = await this.observeCurrent(session, { detail }, undefined,
+          result.reloadedFrame ? { reloadedFrame: result.reloadedFrame } : previous)
         const { nodeId, frameToken, frameProcessId } = target
-        if (nodeId) session.previousControl = { handle, nodeId, frameToken, frameProcessId }
+        if (nodeId && !result.reloadedFrame) session.previousControl = { handle, nodeId, frameToken, frameProcessId }
         facts.observation = 'complete'
         return { ...observation, actionReceipt: { ...facts } }
       } catch (cause) {

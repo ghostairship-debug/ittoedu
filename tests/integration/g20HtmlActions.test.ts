@@ -17,13 +17,14 @@ import { modelToolResult } from '../../src/core/tools/modelToolResult'
 
 const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/vS8AAAAASUVORK5CYII=', 'base64'))
 
-function fixture(options: { images?: ObservationImageStore; observationTimeoutMs?: number; published?: PublishedActionPreviewPort } = {}) {
+function fixture(options: { images?: ObservationImageStore; observationTimeoutMs?: number; published?: PublishedActionPreviewPort; isolated?: boolean } = {}) {
   let revision = 2, frameToken = 'frame-a', clicks = 0, inputValue = '', stopped = 0
   let unknownAfterAction = false
   let frameWait: Promise<void> = Promise.resolve()
   const lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 2, bindingVersion: 1,
     loadId: 'load', url: 'courseware-preview://preview.app/file/demo.html' }
   const context: HtmlPreviewAutomationContext = { lease, tabId: 'tab', webContentsId: 7, bindingPath: 'D:\\lesson\\demo.html' }
+  if (options.isolated) Object.assign(context, { source: 'isolated', loadDiagnostics: [] })
   let activeContext = { ...context }
   const preview = { automationContext: async (leaseId: string, loadId: string, expected: number) => {
     if (leaseId !== activeContext.lease.leaseId || loadId !== activeContext.lease.loadId
@@ -427,6 +428,42 @@ describe('M28 HTML action sessions', () => {
     expect(f.stopped()).toBe(1)
     await expect(f.service.readResource('run', typed.image.resourceId)).rejects.toThrow('已停止')
     await expect(f.service.observe('run')).rejects.toThrow('已停止')
+  })
+
+  it('observes a click-triggered isolated reload without repeating input or carrying a sibling handle', async () => {
+    const f = fixture({ isolated: true })
+    const act = f.frames.act
+    f.frames.act = async (...args) => ({ ...await act(...args), reloadedFrame: async () => {
+      f.setFrame('frame-b')
+      return 'frame-b'
+    } })
+    const frames: string[] = []
+    const observe = f.frames.observe
+    f.frames.observe = async (...args) => { frames.push(args[1]); return observe(...args) }
+    await f.service.beginRun('run', { leaseId: 'lease', loadId: 'load', revision: 2 })
+    const first = await f.service.observe('run')
+    const click = { operationId: 'restart', handle: first.elements[0]!.handle }
+    const after = await f.service.click('run', click)
+    expect(frames).toEqual(['frame-a', 'frame-b'])
+    expect(after.elements[1]!.handle).not.toBe(first.elements[1]!.handle)
+    expect(await f.service.click('run', click)).toEqual(after)
+    expect(f.clicks()).toBe(1)
+  })
+
+  it('keeps the applied click receipt when the source changes during isolated reload', async () => {
+    const f = fixture({ isolated: true })
+    const act = f.frames.act
+    f.frames.act = async (...args) => ({ ...await act(...args), reloadedFrame: async () => {
+      f.setFrame('frame-b')
+      f.setRevision(3)
+      return 'frame-b'
+    } })
+    await f.service.beginRun('run', { leaseId: 'lease', loadId: 'load', revision: 2 })
+    const first = await f.service.observe('run')
+    const click = { operationId: 'restart', handle: first.elements[0]!.handle }
+    for (let i = 0; i < 2; i++) await expect(f.service.click('run', click)).rejects
+      .toMatchObject({ actionReceipt: { application: 'applied', observation: 'failed' } })
+    expect(f.clicks()).toBe(1)
   })
 
   it('rejects source revisions and frame reloads rather than attributing an old screenshot to a new page', async () => {
