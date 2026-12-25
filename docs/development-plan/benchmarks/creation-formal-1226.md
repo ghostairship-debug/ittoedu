@@ -68,3 +68,45 @@ A 首作想将两份材料和当前 HTML 原文复制到工程，连续三项写
 - [流式参数](../../../tests/unit/g20StreamingEditArguments.test.ts)按实际失败的完整文本写入请求分片验证。原始 1,211 字符 JSON 被误报截断，现能保留 1,097 字符的正文和原目标。冲突字段、重复键和真正的截断各有对应结果。
 
 冻结组记录保留。六路课件均有成品、真实改版及一次返修，不能据此证明额外编排在陌生创作上稳定获益。优先保留共享的操作和文件能力，未引入强制评审、选题模板、固定题型或重复自评。
+
+## 中型游戏《借影开场》
+
+[委托与两份剧团原料](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/game/)要求三幕六场、实时走位、录制回放、影印门、摆梭与追光桥。首作进行中要求按真实片长提示倒计时。实打前两场留下第一枚花钿、弹力鞋、3 票和下一幕解锁，做两处可见未存手改。随后才揭晓[织幕间改版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/game/edit.txt)，第三、四场改为离印开门三秒，第四场可选挑战，其他幕仍须踩印。实玩以真实输入驱动，可以读取位置辅助选时，禁止改状态、造档或跳关。触控使用浏览器模拟。
+
+### Sol high
+
+[匿名读图](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/游戏首批画面盲评.md)发现三路都用了深色页首、横向舞台、右侧信息、底部键位，甚至都给学徒起名“小满”。三路来自新会话，同一份委托没有规定名字和页面布局，外部 C 没有果铃工具或工程模板。能确认高度趋同。现有证据无法把它归因于工作流，也不能排除相同题材、模型偏好和工具环境的作用。B 的人、影、印最易对应，C 的落脚点与时间醒目，A 的桥面聚光突出。手机截图方向有异，未混合同排打分。
+
+| 路径 | 首作含追加 / 改版 / 返修秒数 | 作者累计秒数 | 输入（其中缓存） | 输出（其中推理） | 总 token / 去缓存 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [A](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/game/sol/A/) | 1,008.5 / 390.6 / 410.1 | 1,809.2 | 4,452,406（4,195,248） | 73,429（12,744） | 4,525,835 / 330,587 |
+| [B](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/game/sol/B/) | 935.6 / 447.6 / 465.9 | 1,849.1 | 4,613,947（4,373,794） | 76,790（17,091） | 4,690,737 / 316,943 |
+| [C](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/game/sol/C/) | 1,445.8 / 446.9 / 466.8 | 2,359.6 | 8,552,949（8,386,563） | 106,089（29,821） | 8,659,038 / 272,475 |
+
+**代价。** A 比 B 少 39.9 秒，去缓存多 13,644。C 比 A 多 550.4 秒，去缓存少 58,112。仅集中返修一轮 A、B、C 去缓存分别为 93,766、95,182、53,170。A、B 同一工具包，观察相关请求分别为 45/95 和 39/97，占去缓存的 29.3%、26.8%。加上集中返修轮次，按请求去重为 46.7%、48.6%。本地计算与命令授权均拒绝，A、B 等待约 6.7 和 9.2 秒。B 首交、改版虽记录为 partial，已有实玩成品。没有把额外编排未触发的组间波动、C 的高缓存占比或更短的熟练路线换算成等质节省。
+
+**首作实玩。** 三路均从头跑到六场结算，双指使用模拟触控，均验证到第一机关，导出的第一幕旧档均能交接。熟悉路线后的成功局内时长，A 约 197 秒、B 约 192 秒、C 约 140 秒，不含摸索和失败重试。不能证明满足新手 20–30 分钟，也不能用这几组数推出新手时长。初稿都有开门后能否赶到的问题，但影印本身基本可以原地录制。B 的 25 处影印均能原地录，A 的单门有实操，连门可分次站录由侧印位置推断。C 第一印已实测，其余根据位置和机制判断。买鞋后 A 九处、B 七处桥可靠直跳绕开。C 可沿固定板连续跳过。三路因此都收到一次关于终局配合和追光价值的集中反馈，未指定解法。
+
+**接手与规则。** A/B 在真实桌面各有两份未存文件，提交前编辑器有手改而磁盘未改，提交后对应文件均已保存。C 的两处未存手改用 482 字节编辑器差异带入。首交旧档原样交给改版作品。A/B 源工程独立冷开再导出，C 源码包另行解压重建，均在不同实例断网试玩。
+
+- [A 首交](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/秋/盲评.md)在制作中曾有第三场开局即死，交付前已消除。[改版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/秋/改版盲评.md)第三场开窗 360 帧，暂停约 3.69 秒仍余 294 帧。第四场旧档三奖可同领 5 票，新档分次领 2、2、1、0 票。已领后仍提示将入账，计数正确。改版独验约 267 秒。
+- [B 首交](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/鹤/盲评.md)和[改版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/鹤/改版盲评.md)均能续玩。改版原件实打无装备六场，桌面另存版穿鞋通关。普通鞋也能从固定踏步跳过全部追光桥。第四场旧档按 7、9、10、10 票结算，重开仍 10 票。改版独验约 424 秒。
+- [C 首交](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/冬/盲评.md)用高低台和三段桥。[改版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/冬/改版盲评.md)第三场 180 帧，暂停约 3.48 秒不扣时。模拟触控可过第三场。第四场早先达成后跌落，重试须再做。旧档顺次结算 4、6、7、7 票，重建新档同场拿 5 票。改版浏览器实操含并行约 517 秒，重叠后约 322 秒。
+
+**集中返修效果。** 按各自主创的做法回测，末幕已无法靠初版捷径完成。
+
+- [A 实测](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/秋/返修复验.md)原地录被挡，需录下接力走位，九座桥均实落亮板。第五、六场成功局约 46、77 秒。赶三拍重演明确提示此前已入账，新增 0 票。[终演版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/秋/fix/借影开场-离线终演版/index.html) · [可改原件](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/秋/fix/借影开场-源工程/)。
+- [B 实测](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/鹤/返修复验.md)鞋也无法直接跳过。终局录三段轨迹分别约 4.19、7.23、8.25 秒，完成三次双闸接力并补到花钿，旧档余额从 10 到 12 到 15。第五、六场带鞋成功局约 38、63 秒，无装备约 35、62 秒。静录误入双闸间会被关住，须按重试。[追光修订版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/鹤/fix/借影开场-追光修订版/index.html) · [可改原件](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/鹤/fix/借影开场-源工程/)。
+- [C 实测](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/冬/返修复验.md)原地站录能开门，真人穿鞋也回不去上层。改在上层起录、走下层踩印，真人沿上层踩光通关。穿鞋和零购买都能过第五、六场，穿鞋成功局约 27、61 秒。第三场相互矛盾的起跑信号已统一。[离线版](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/冬/fix/offline/index.html) · [原件 ZIP](file:///D:/Guoling-Acceptance/creation-full-1226/compare/formal01/checks/冬/fix/source-project.zip)。
+
+### 游戏中观察和收尾的实测问题
+
+- 两组分别在跨页和原件保存后查当前错误，冻结版拒绝了明确指定的新目标。现在[明确目标的日志读取](../../../tests/integration/htmlObservationPaging20261019.test.ts)能在已有授权内切到该版本，无需多发一次动作。隐式读取不另开页面。同一现场不同尺寸的证据仍标明未验。
+- A 改版第 21 项中 17 处补丁只有第 13 项传入空范围，整组不提交。现有[输入诊断](../../../tests/unit/ordinaryInput.test.ts)将 1,005 字符的校验信息压到 89 字，指明该字段。第 30 项 [33,35) 与原文不符，指出准确范围。修正后的 17 项和 5 项均能匹配。禁止范围不符时猜测替换。
+- B 首作、改版的会话均为 partial，成品可以玩。首作导出后分别改了源脚本和成品，缺少最新源版本的导出证明，保留缺口。改版中第 39 项导出旧路径失败，第 40 项换目录交付，第 54 项另存旧路径被拒，第 62 项确认新版干净。此前仍按没保存结算。[修正后](../../../tests/integration/g20ExecutionOutcomeR7.test.ts)按同一来源、导出、绑定和实际保存证据复算，未存项由 1 变 0，7 条警告仍在。实际拒绝不变，原文明确旧路径、额外副本和已变化的稿件仍须单列。
+
+### 观察工具补齐同时操作
+
+首作要求走位中起跳。冻结版一次持续手势只可按一键或用一指，分两步会先松再按。原组实玩结果原样保留。当前[桌面预览](../../../src/main/workbench/observation/previewGesture.ts)允许按需在后半程加按另一键或另一个触点，采集组合动作的画面，退出释放。无需改作品或读内部状态。
+
+[独立复现](file:///D:/Guoling-Acceptance/creation-full-1226/compare/simultaneous/run.cjs)在冬首稿上通过真实 Electron 操作。[1280×800 键盘](file:///D:/Guoling-Acceptance/creation-full-1226/compare/simultaneous/keyboard.json)向右移动 441 毫秒后加按空格，[390×844 模拟触控](file:///D:/Guoling-Acceptance/creation-full-1226/compare/simultaneous/touch.json)滑动约 450 毫秒后第二指按跳。两次均见人物向右腾空、松开后无残留输入。没有文字断言时回执为 `dispatched_unverified`，实际效果另由中帧和独立事件记录确认。[聚焦测试](../../../tests/integration/continuousPreview.test.ts)还覆盖取消、第二键释放出错时第一键仍抬起。没有把新增操作的可用性折算成作者用量节省。
