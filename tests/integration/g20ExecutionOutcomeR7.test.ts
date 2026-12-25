@@ -522,6 +522,48 @@ it('recovers a requested project save only after a current save of that document
     epoch: 'lesson-epoch', savedRevision: 0, fileVersion: null } }
   expect(hasUnresolvedToolFailure(wrongBinding)).toBe(true)
 })
+it('settles a repeated rejected Save As only after saving the current alternate export in place', () => {
+  const occupied = 'old/index.html', alternate = 'new/index.html'
+  const source = { documentId: 'source', epoch: 'author', format: 'html-offline', currentRevision: 0, warnings: [] }
+  const output = { documentId: 'output', epoch: 'preview', currentRevision: 1, dirty: false, warnings: [] }
+  const refused = tool('document.export', { format: source.format, destination: occupied }, {
+    ...error('delivery-rejected'), data: { ...source, status: 'rejected' },
+  }, 39)
+  refused.effectTargets = [{ documentId: source.documentId, epoch: source.epoch, target: { kind: 'document' } }]
+  const exported = tool('document.export', { format: source.format, destination: alternate }, { kind: 'read', data: {
+    ...source, status: 'written', exportedRevision: 0, path: 'C:/fixture/new/index.html', fileVersion: 'export',
+  } }, 40)
+  const saved = (index: number, epoch = output.epoch) => tool('file.save', {}, { kind: 'read', data: {
+    ...output, epoch, status: 'saved', savedRevision: 1, path: 'C:/fixture/new/index.html', fileVersion: 'edited',
+  } }, index)
+  const rejected = tool('file.save', { destination: occupied }, {
+    ...error('delivery-rejected'), data: { ...output, status: 'rejected' },
+  }, 54)
+  rejected.effectTargets = [{ documentId: output.documentId, epoch: output.epoch, target: { kind: 'document' } }]
+  const outputState = { epoch: output.epoch, revision: 1, dirty: false, htmlPath: 'C:/fixture/new/index.html' }
+  const record = { ...run(refused, exported, saved(53), rejected, saved(62)),
+    currentDocuments: { output: outputState, source: { epoch: source.epoch, revision: 0, dirty: false } } }
+  record.input.workspaceRoot = 'C:/fixture'
+  expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [],
+    warnings: [{ callId: refused.callId }, { callId: rejected.callId }] })
+
+  const named = { ...rejected, callId: 'named', call: { name: 'task.delivery', input: { destination: occupied } } }
+  for (const tools of [
+    [refused, exported, saved(53), rejected],
+    [refused, exported, saved(53), rejected, saved(62, 'reopened')],
+    [refused, exported, saved(53), named, rejected, saved(62)],
+  ]) expect(executionCompletionIssues({ ...record, tools })).toContainEqual(expect.objectContaining({ status: 'unsaved' }))
+  const copyMissing = expect.objectContaining({ status: 'unsaved', callId: rejected.callId,
+    message: expect.stringContaining('当前稿已保存到 C:/fixture/new/index.html，另存目标 old/index.html 被拒') })
+  expect(executionCompletionIssues({ ...record, tools: [exported, saved(53), rejected, saved(62)] })).toContainEqual(copyMissing)
+  expect(executionCompletionIssues({ ...record, input: { ...record.input, instruction: '还要交付 Old\\index.html' } }))
+    .toContainEqual(copyMissing)
+  outputState.dirty = true
+  expect(executionCompletionIssues(record)).toContainEqual(expect.objectContaining({ status: 'unsaved' }))
+  outputState.dirty = false
+  record.currentDocuments.source.revision++
+  expect(executionCompletionIssues(record)).toContainEqual(expect.objectContaining({ name: 'task.delivery', status: 'unverified' }))
+})
 it('keeps proved saves and current course delivery settled across formal rename or Save As', () => {
   const currentBinding = { kind: 'glx-v2' as const, path: 'C:/fixture/renamed.glx', projectId: 'lesson-project',
     epoch: 'lesson-epoch', savedRevision: 1, fileVersion: null }

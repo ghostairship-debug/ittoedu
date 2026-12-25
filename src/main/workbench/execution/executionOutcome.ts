@@ -8,7 +8,7 @@ import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction, isBlockingPreviewRuntime } from '../../../shared/workbench/creationWorkflow'
 import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import type { ActionReceiptFacts, ObservationResult } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ExportReceipt, ObservationResult, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { workflowArtifactSource } from './workflowArtifacts'
@@ -608,6 +608,51 @@ export function writtenCompanion(record: ExecutionRunRecord, tool: ExecutionTool
     return receipt
 }
 export { savedSelection }
+
+/** A clean save of an exported document proves that file, never a second copy.
+ * Only the same export's superseded destination may be retired. Named deliveries,
+ * host actions and unknown effects keep their own obligations. */
+function alternateExportSave(record: SettledExecutionRun, request: SettledExecutionTool) {
+  if (request.origin === 'host' || request.call.name !== 'file.save' || request.result?.kind !== 'error'
+    || request.result.code !== 'delivery-rejected' || request.sourceRunId && request.sourceRunId !== record.runId) return
+  const destination = deliveryInput(request)?.destination
+  const rejected = request.result.data as SaveReceipt | undefined
+  if (typeof destination !== 'string' || !destination || rejected?.status !== 'rejected' || rejected.dirty !== false
+    || !rejected.epoch || !Number.isSafeInteger(rejected.currentRevision)
+    || rejected.documentId !== deliveryDocument(record, request)) return
+
+  const index = record.tools.indexOf(request)
+  const latest = record.tools.slice(index + 1).findLast(tool => tool.call.name === 'file.save'
+    && saveFact(tool.call.name, tool.result)?.documentId === rejected.documentId)
+  if (!latest || latest.origin === 'host' || latest.sourceRunId !== request.sourceRunId || deliveryInput(latest)?.destination) return
+  const saved = saveFact(latest.call.name, latest.result)
+  const current = record.currentDocuments?.[rejected.documentId]
+  if (!saved?.path || saved.epoch !== rejected.epoch || !currentSave(saved) || !matchesSaveBinding(record, saved)
+    || saved.currentRevision < Math.max(rejected.currentRevision, currentRevision(record, saved.documentId, saved.epoch))
+    || current && (current.dirty || current.epoch !== saved.epoch || current.revision !== saved.currentRevision)) return
+  const kept = deliveryPath(record, saved.path), refused = deliveryPath(record, destination)
+  if (kept === refused || current?.htmlPath && deliveryPath(record, current.htmlPath) !== kept) return
+
+  const exports = record.tools.slice(0, index).filter(tool => tool.call.name === 'document.export'
+    && tool.origin !== 'host' && tool.sourceRunId === request.sourceRunId)
+  const output = exports.map(tool => exportFact(tool.call.name, tool.result))
+    .findLast(fact => fact?.path && deliveryPath(record, fact.path) === kept)
+  if (!output || !currentExport(output)) return
+  const sameOutput = exports.some(tool => {
+    const target = deliveryInput(tool)?.destination
+    if (typeof target !== 'string' || deliveryPath(record, target) !== refused
+      || tool.result?.kind !== 'error' || tool.result.code !== 'delivery-rejected') return false
+    const other = tool.result.data as ExportReceipt | undefined
+    return other?.status === 'rejected' && output.documentId === other.documentId && output.epoch === other.epoch
+      && output.format === other.format && output.exportedRevision === other.currentRevision
+  })
+  const relative = path.posix.relative(deliveryPath(record, '.'), refused)
+  const named = [record.input.instruction, record.input.originalInstruction,
+    ...record.steering?.filter(item => !item.senderRunId).map(item => item.text) ?? []]
+    .some(text => text && pathKey(text).includes(relative))
+  return { saved, destination, superseded: sameOutput && !named }
+}
+
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
 function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
@@ -635,7 +680,13 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     return fact?[fact]:[]
   })
   const requiredSaves=new Map<string|undefined,ExecutionToolRecord>()
-  for(const request of saveRequests)requiredSaves.set(deliveryDocument(record,request),request)
+  for(const request of saveRequests) {
+    const alternate = alternateExportSave(record, request)
+    if (!alternate) requiredSaves.set(deliveryDocument(record,request),request)
+    else if (!alternate.superseded) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
+      callId: request.callId, receiptCallId: request.callId, requestId: request.requestId,
+      message: `当前稿已保存到 ${alternate.saved.path}，另存目标 ${alternate.destination} 被拒，未写入。` })
+  }
   for(const [documentId,request] of requiredSaves){
     const input=deliveryInput(request)
     const target=typeof input?.destination==='string'?deliveryPath(record,input.destination):undefined
