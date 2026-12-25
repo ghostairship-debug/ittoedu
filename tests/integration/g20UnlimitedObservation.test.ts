@@ -132,6 +132,21 @@ it.each(['closed', 'render-process-gone'])('ends pending observation on actual %
   expect(state.windows[0].destroyed).toBe(true)
 })
 
+it('wakes a reused hidden preview once on resize without replacing its loaded document', async () => {
+  const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
+    binding: { kind: 'file', bindingVersion: 1, version: null, path: 'index.html' } }), agentBundlePath: 'fixture' })
+  try {
+    const request = { ...identity, runId: 'resize' }
+    const original = await preview.automationContextForDocument(request)
+    const capture = vi.spyOn(state.windows[0].webContents, 'capturePage')
+    const resized = { ...request, viewport: { width: 1050, height: 810 } }
+    expect(await preview.automationContextForDocument(resized)).toBe(original)
+    expect(await preview.automationContextForDocument(resized)).toBe(original)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(capture).toHaveBeenCalledWith({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true })
+  } finally { preview.dispose() }
+})
+
 it('reports a failed TSX request in an isolated preview even when the console stays silent', async () => {
   const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
     binding: { kind: 'file', bindingVersion: 1, version: null, path: 'index.html' } }), agentBundlePath: 'fixture' })

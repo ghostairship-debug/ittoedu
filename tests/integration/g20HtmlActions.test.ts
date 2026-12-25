@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -112,6 +112,33 @@ describe('M28 HTML action sessions', () => {
       else expect(checked).toMatchObject({ data: { check: { fault: 'dispatched_unverified',
         steps: [{ expectation: { reason: 'text-not-observed' } }] } } })
     } finally { f.service.stopRun(run) }
+  })
+
+  it.each(['disabled', 'replaced', 'ready'])('reads once more only for the clicked control still busy (%s)', async mode => {
+    const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const run = 'pending-click'
+    let elapsed = 0, samples = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+    f.frames.observe = async (...args) => {
+      const state = await read(...args), button = state.elements[0]!
+      button.nodeId = 'original'
+      if (f.clicks()) {
+        elapsed = 1290 // Simulate a slow first capture already past the normal polling window.
+        if (mode === 'replaced') button.nodeId = 'other'
+        button.disabled = true
+        button.text = ++samples === 1 && mode !== 'ready' ? '正在处理' : '已完成'
+      }
+      return state
+    }
+    try {
+      await f.service.beginDocumentRun(run, doc)
+      const initial = await f.service.observe(run, { detail: 'state' })
+      const result = await f.service.executeDocumentAction(run, doc, { name: 'html.click', operationId: 'one',
+        input: { detail: 'state', handle: initial.elements[0]!.handle, expect: { text: '已完成' } } })
+      expect(samples).toBe(mode === 'disabled' ? 2 : 1)
+      expect(result).toMatchObject({ generation: 2, elements: [{ text: mode === 'replaced' ? '正在处理' : '已完成' }, {}] })
+      expect(f.clicks()).toBe(1)
+    } finally { clock.mockRestore(); f.service.stopRun(run) }
   })
 
   it('reports a transient whole reading, without polling after release or treating a fragment as success', async () => {

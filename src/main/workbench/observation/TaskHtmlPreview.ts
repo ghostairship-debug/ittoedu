@@ -80,6 +80,11 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
             const frame = document.querySelector('iframe'); if (!frame) throw new Error('HTML 任务预览不存在');
             frame.style.width = ${JSON.stringify(viewport.width + 'px')}; frame.style.height = ${JSON.stringify(viewport.height + 'px')};
           })()`)
+          // Resizing a hidden Electron window can leave its compositor at 1 Hz,
+          // even with frame subscription. Wake the resized surface once without
+          // showing the window or retaining an image. The real observation follows.
+          await existing.window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 },
+            { stayHidden: true, stayAwake: true }).catch(() => undefined)
           if (existing.closed || this.stopped.has(input.runId!)) throw new Error('HTML 观察已停止')
           existing.viewport = viewport
         } catch (error) { this.close(existing); throw error }

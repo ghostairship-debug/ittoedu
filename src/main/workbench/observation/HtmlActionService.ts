@@ -120,8 +120,11 @@ type PublishedClickInput = { operationId: string; handle: string; detail?: 'stat
 type PublishedValueInput = PublishedClickInput & { value: string }
 type PageActionObservation = HtmlPageObservation | PublishedPageObservation
 type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
+type ControlNode = Pick<HtmlPageElement, 'nodeId' | 'frameToken' | 'frameProcessId'>
+const sameNode = (a: ControlNode, b: ControlNode) => !!a.nodeId && a.nodeId === b.nodeId
+  && a.frameToken === b.frameToken && a.frameProcessId === b.frameProcessId
 type AfterInput = Pick<Awaited<ReturnType<HtmlActionFramePort['act']>>, 'reloadedFrame' | 'motion'>
-  & { previous?: PreviousControls; priorText?: string[]; expect?: Expectation; receipt: ActionReceiptFacts }
+  & { previous?: PreviousControls; priorText?: string[]; clicked?: ControlNode; expect?: Expectation; receipt: ActionReceiptFacts }
 const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
@@ -147,7 +150,7 @@ interface SessionState {
   frameToken: string
   generation: number
   handles: Map<string, HtmlPageElement>
-  previousControl?: Pick<HtmlPageElement, 'nodeId' | 'frameToken' | 'frameProcessId'> & { handle: string }
+  previousControl?: ControlNode & { handle: string }
   observationPageSize: number
   cursors: Map<string, ObservationCursor>
   errors: HtmlActionDiagnostic[]
@@ -401,7 +404,7 @@ export class HtmlActionService {
 
   /** Transitional samples are read-only. Only the final state publishes
    * handles and a generation, and the original observation deadline still wins. */
-  private async samplePage(session: ActionSession, deadline: ObservationDeadline, visual: boolean, expect?: Expectation) {
+  private async samplePage(session: ActionSession, deadline: ObservationDeadline, visual: boolean, expect?: Expectation, clicked?: ControlNode) {
     const { frames, published } = this.options
     const read = async (pixels: boolean) => {
       await this.assertCurrent(session, deadline)
@@ -419,14 +422,23 @@ export class HtmlActionService {
     const until = performance.now() + 900
     let sample = await read(visual)
     if (!expect || ('locationId' in expect && session.kind === 'html')) return sample
+    const matched = () => hasExpectedState(expect, sample.state.elements, sample.runtime)
+    const pause = (ms: number) => deadline.wait('action-settle', () => delay(ms, undefined, { signal: deadline.signal }))
     // Do not wait for a whole page to become idle. Recheck only the requested
     // outcome; the check owner still judges causality against the original state.
     for (const interval of [60, 100, 160, 240, 340]) {
-      if (hasExpectedState(expect, sample.state.elements, sample.runtime)) break
+      if (matched()) break
       const remaining = until - performance.now()
       if (remaining <= 0) break
-      await deadline.wait('action-settle', () => delay(Math.min(interval, remaining), undefined, { signal: deadline.signal }))
+      await pause(Math.min(interval, remaining))
       sample = await read(false)
+    }
+    // A control disabling itself on click can signal work still in progress.
+    // Give that same live node one more reading, never a second input.
+    const remaining = until + 400 - performance.now()
+    if (clicked && remaining > 0 && !matched() && sample.state.elements.some(e => e.disabled && sameNode(clicked, e))) {
+      await pause(remaining)
+      return read(visual)
     }
     // For visual checks the final DOM and pixels must describe the same frame.
     return visual && !sample.capture ? read(true) : sample
@@ -461,7 +473,7 @@ export class HtmlActionService {
     // Once the pressed-state reading has appeared, release can remove it.
     // Capture the release immediately; matching remains a final-frame decision.
     const related = requested && newlyVisible?.find(value => value.includes(requested))
-    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state', related ? undefined : after?.expect)
+    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state', related ? undefined : after?.expect, after?.clicked)
     const observedAt = performance.now()
     const store = async (frame: NonNullable<typeof capture>) => {
       const image = await deadline.wait('image-store', () => this.options.images.put(session.runId, frame.png, frame.width, frame.height),
@@ -720,6 +732,7 @@ export class HtmlActionService {
         facts.observation = 'failed'
         const observation = await this.observeCurrent(session, { detail }, undefined, {
           previous: result.reloadedFrame ? undefined : previous, reloadedFrame: result.reloadedFrame,
+          clicked: input.type === 'click' && !input.gesture && !target.disabled && !result.reloadedFrame ? target : undefined,
           expect, priorText, motion: result.motion, receipt: facts,
         })
         const { nodeId, frameToken, frameProcessId } = target
@@ -769,8 +782,7 @@ export class HtmlActionService {
   sameControl(runId: string, before: string, after: string): boolean {
     const session = this.runs.get(runId)
     const previous = session?.previousControl, current = session?.handles.get(after)
-    return previous?.handle === before && !!current && previous.nodeId === current.nodeId
-      && previous.frameToken === current.frameToken && previous.frameProcessId === current.frameProcessId
+    return previous?.handle === before && !!current && sameNode(previous, current)
   }
 
   publishedIdentity(runId: string): PublishedActionIdentity & { frozenCandidate?: FrozenCandidateObservationBinding } {
