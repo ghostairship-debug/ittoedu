@@ -115,3 +115,9 @@ A、B 用同一桌面构建 `2bdf0ff09`。两位作者自然选择 HTML 和 900 
 新工作区的流程库开关已启用，默认启用的条目数为零。此前四件果铃小试首稿均直接制作 HTML。A 与 B 在这些委托上没有触发可归因的编排差异。课件返修时两个首稿都已保存，交互首步未发出，冷开后的两组均没有打开的文档，历史里只有写入动作编号和结果。A 先查一次目录，B 空路径失败后再查目录。
 
 默认协调现在能在同一会话、同一工作区、前轮单一网页有写盘证明但已无原文档绑定和作者总结时，随已有请求给出上轮保存的相对路径与已知交互缺口。仅提供历史事实，不沿用句柄、写入目标或授权。[接续测试](../../../tests/integration/ordinaryReply.test.ts)覆盖关闭协调、切换工作区、无写盘与仍有绑定的分支。两组前期样本未使用这项改动。是否减少真实往返仍待同条件复核。
+
+### Windows 保存与替换
+
+B 游戏返修在约 400 秒内有四次原目标替换被拒。原作者成功另存 `index-fixed.html`，预算结束时原入口未更新，叠加了失去末次用量的失败。独立实玩确认备用稿能用，见[修订实玩报告](file:///D:/Guoling-Acceptance/luna-1225/checks/tide-a/修订实玩.md)。本机退出实验后仍可复现，查询仅原目标有 System 持有，不能断言是哪项服务造成。原件有独立备份后，研发用 Windows 原生替换把已验副本[接回原入口](file:///D:/Guoling-Acceptance/luna-1225/game/B/accepted/receipt.json)，作为后续未存手改的起点。此次研发干预不能算成模型自主交付。
+
+隔离同稿在 Windows 持有允许删除共享的读取句柄时，普通 rename 也会被拒。已将闭稿补丁与打开文本保存的此类确定拒绝统一接到系统 ReplaceFile。仅 Windows 原目标替换确切被拒时启用，在替换前再次核对磁盘和当前稿，打开稿在更换前先关闭临时句柄。不截断旧文件，不重试未知结果。[允许删除共享](file:///D:/Guoling-Acceptance/luna-1225/rename/desktop-open-updated-delete-share.json)时原目标可保存。[禁止删除共享](file:///D:/Guoling-Acceptance/luna-1225/rename/desktop-open-updated-no-delete-share.json)时保留原件和当前稿，解除占用后保存成功。[并发外改](../../../tests/integration/currentSourceSave20261019.test.ts)期间仍拒绝覆盖。

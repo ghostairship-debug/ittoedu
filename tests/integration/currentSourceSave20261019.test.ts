@@ -45,6 +45,24 @@ async function edit(f: Awaited<ReturnType<typeof fixture>>, source: string, reso
 }
 
 describe('current source capture and exact publication', () => {
+  it.runIf(process.platform === 'win32').each([false, true])('rechecks the bound source before native replacement (changed=%s)', async changed => {
+    const f = await fixture('<p>original</p>')
+    await edit(f, '<p>手改</p>')
+    const rename = fs.rename.bind(fs)
+    let rejected = false
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to !== f.filename) return rename(from, to)
+      rejected = true
+      if (changed) await fs.writeFile(f.filename, '<p>other</p>')
+      throw Object.assign(new Error('shared read handle'), { code: 'EPERM', syscall: 'rename' })
+    })
+    const save = f.host.saveToPath(f.documentId)
+    if (changed) await expect(save).rejects.toMatchObject({ publication: 'not-published', code: 'file-conflict' })
+    else await expect(save).resolves.toMatchObject({ dirty: false })
+    expect(rejected).toBe(true)
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(changed ? '<p>other</p>' : '<p>手改</p>')
+    expect(await f.host.internalAPI.read(f.documentId)).toMatchObject({ dirty: changed, model: { source: '<p>手改</p>' } })
+  })
   it('saves the unsaved current HTML after its original directory disappears, and cold opens it', async () => {
     const f = await fixture('<!doctype html><p>disk source</p>')
     const source = '<!doctype html>\r\n<p>current author draft</p>\r\n'

@@ -20,6 +20,7 @@ import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecord
 import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
+import { replaceSourceFile, SourceReplacementUnknown } from '../replaceSourceFile'
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' | 'raw' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
@@ -346,12 +347,19 @@ export class AgentFileText {
     } finally { await handle.close() }
     try {
       await fs.chmod(temporary, originalStat.mode)
-      if ((await this.source(filename)).version !== current.version || this.live(filename))
-        throw new Error('提交前文件或打开状态已改变，请重新读取')
-      if (!samePath(await fs.realpath(path.dirname(filename)), path.dirname(filename)))
-        throw new Error('提交前文件夹位置已改变，请重新读取')
-      context.assertActive?.()
-      await fs.rename(temporary, filename)
+      const check = async () => {
+        if ((await this.source(filename)).version !== current.version || this.live(filename))
+          throw new Error('提交前文件或打开状态已改变，请重新读取')
+        if (!samePath(await fs.realpath(path.dirname(filename)), path.dirname(filename)))
+          throw new Error('提交前文件夹位置已改变，请重新读取')
+        context.assertActive?.()
+      }
+      await check()
+      try { await replaceSourceFile(temporary, filename, check) }
+      catch (error) {
+        if (error instanceof SourceReplacementUnknown) throw new AgentFileOutcomeUnknown(error.message)
+        throw error
+      }
       this.host.fileCoordinator.acknowledgeSourceWrite(filename, current.version, hash(bytes))
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
     const afterVersion = hash(bytes)

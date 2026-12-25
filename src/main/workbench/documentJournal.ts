@@ -6,6 +6,7 @@ import path from 'node:path'
 import { deserialize, serialize } from 'node:v8'
 import { isDeepStrictEqual } from 'node:util'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof, type DocumentSourcePublication } from '../../shared/workbench/documentSave'
+import { replaceSourceFile } from './replaceSourceFile'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { isArchivedCourse, JournalBindingIndex, journalIdentity, type JournalBindingMetadata } from './JournalBindingIndex'
 import { DocumentJournalCodec, DocumentJournalDecoder } from './documentJournalCodec'
@@ -418,6 +419,15 @@ async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
     if (binding.version === null) {
       // New/Save As targets use exclusive creation, closing the check-then-create race.
       await publishNewFile(temporary, filename)
+    } else if (input.model.kind === 'text' && !input.writeContainer) {
+      await replaceSourceFile(temporary, filename, async () => {
+        publishing = false
+        // ReplaceFile requires the replacement itself to be closed.
+        await candidate?.close()
+        candidate = undefined
+        await assertCurrent(input.sourcePublication)
+        publishing = true
+      })
     } else {
       try { await fs.rename(temporary, filename) }
       catch (error) {

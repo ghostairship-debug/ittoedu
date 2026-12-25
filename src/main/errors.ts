@@ -114,6 +114,16 @@ export function normalizeDesktopError(
     }
   }
 
+  if (code === 'EPERM' && error instanceof DocumentSaveFailure && error.publication === 'not-published'
+    && (error.cause as NodeJS.ErrnoException)?.syscall === 'rename') {
+    return {
+      code: 'FILE_PERMISSION_DENIED',
+      title: '未能替换原文件',
+      message: '文件可能正被占用，或缺少替换权限。当前稿已保留。',
+      suggestion: '解除占用后再保存，或将当前稿另存到新文件。',
+    }
+  }
+
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
     return {
       code: 'FILE_PERMISSION_DENIED',
