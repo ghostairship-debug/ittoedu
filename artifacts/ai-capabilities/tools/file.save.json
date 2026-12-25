@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "保存当前稿。destination 另存，source 可指定已有成果。",
+  "description": "用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

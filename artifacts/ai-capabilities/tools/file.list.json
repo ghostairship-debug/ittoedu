@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "列工作区根目录用 {}，子目录用相对 path。可传 query（名称）、limit、cursor。source=project 和 refresh 仅用于已打开的 GLX 工程。pages、representation 用于 source=material。",
+  "description": "工作区根目录用 {}，子目录传 path。可传 query、limit、cursor。列作业用 source=jobs，GLX 工程用 source=project。pages、representation 用于 source=material。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -51,11 +51,7 @@
           "material",
           "skill",
           "mcp",
-          "history",
-          "handoff",
-          "operation",
-          "jobs",
-          "artifact"
+          "jobs"
         ],
         "type": "string"
       },

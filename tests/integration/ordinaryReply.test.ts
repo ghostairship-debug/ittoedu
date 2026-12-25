@@ -1424,6 +1424,28 @@ function previewPage(documents: DocumentHostService,
 const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
 const continuePage = { ...submitPage, input: { ...submitPage.input, finish: false } }
 
+it('offers supported file sources and switches from offline HTML to GLX reader exports when the project opens', async () => {
+  const { send, workspace, documents, requests } = await fixture([
+    { name: 'file.read', input: { path: 'index.html', detail: 'object' } },
+    { name: 'file.write', input: { mode: 'create', name: '作品.glx', kind: 'glx-v2' } }, '已打开。'])
+  previewPage(documents, 'ok', workspace.rootPath)
+  await writeFile(join(workspace.rootPath, 'index.html'), finishPage.input.content)
+  await send('先打开网页，再建一个空白 GLX。')
+  const menu = (round: number, tool: string) => requests[round].tools!.filter(t => t.function.name === modelToolWireName(tool))
+    .map(t => (t.function as { name: string; parameters: { properties: Record<string, { enum?: string[] }> } }).parameters.properties)
+  expect(menu(0, 'file.list')[0].source.enum).toContain('jobs')
+  expect(menu(0, 'file.list')[0].source.enum).not.toContain('artifact')
+  expect(menu(0, 'file.grep')[0].source.enum).not.toContain('jobs')
+  const sources = menu(0, 'file.read')[0].source.enum
+  expect(sources).toEqual(expect.arrayContaining(['workspace', 'history', 'jobs', 'artifact']))
+  expect(sources).not.toContain('operation')
+  expect(sources).not.toContain('handoff')
+  expect(menu(1, 'document.export')).toMatchObject([{ format: { enum: ['html-offline'] } }])
+  expect(menu(1, 'document.export')[0]).not.toHaveProperty('options.properties.scope')
+  expect(menu(2, 'document.export')).toMatchObject([{ format: { enum: ['html-offline', 'html-online', 'web-package'] } }])
+  expect(menu(2, 'document.export')[0]).toHaveProperty('options.properties.scope')
+})
+
 it('keeps page continuation out of creation and patch operations', async () => {
   const { send, documents, workspace, requests } = await fixture([continuePage,
     { name: 'file.patch', input: { oldText: '<body>', newText: '<body style="color:navy">', finish: false } },

@@ -60,12 +60,7 @@
           "project",
           "material",
           "skill",
-          "mcp",
-          "history",
-          "handoff",
-          "operation",
-          "jobs",
-          "artifact"
+          "mcp"
         ],
         "type": "string"
       },

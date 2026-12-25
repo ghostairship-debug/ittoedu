@@ -26,7 +26,7 @@ import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { exportFact, modelToolResult, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
-import { isOrdinaryTool, ordinaryTools, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames, withPageDelivery } from '../../../core/tools/ordinaryTools'
+import { isOrdinaryTool, ordinaryTools, standaloneHtmlExport, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames, withPageDelivery } from '../../../core/tools/ordinaryTools'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
 import { ordinaryExternalCall, parseOrdinaryInput, type OrdinaryExternalCall } from '../../../core/tools/ordinaryInput'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -460,6 +460,13 @@ function imageRoleRateLimited(tools: readonly ExecutionToolRecord[], name: strin
 const imageCooldown = () => ({ kind: 'error' as const, code: 'image-rate-limited-for-run',
   message: '本次任务的同一图片角色已收到 HTTP 429；未重复发送图片请求。请继续独立的文字、编辑和保存工作，交付时说明缺少的图片；连接恢复后的图片任务另行处理。' })
 const LOAD_TOOLS = 'tools.load'
+function workspaceFileMenu(core: ModelToolDefinition[], format?: 'glx' | 'html', blank = false) {
+  return core.flatMap(tool => {
+    if (tool.name === 'document.export') return format === 'glx' ? [tool] : format === 'html' ? [standaloneHtmlExport] : []
+    if (blank && (tool.name === 'file.patch' || tool.name === 'file.save')) return []
+    return [tool]
+  })
+}
 const TASK_MODE = 'task.setMode'
 const TASK_NOTE = 'task.note'
 const TASK_FINISH = 'task.finish'
@@ -903,14 +910,15 @@ export class ExecutionEngine {
     }
     return readable ? 'read' : undefined
   }
-  private extendWorkspaceTools(active: ActiveRun, project: boolean, office?: 'read' | 'write', hasFile = false, exportable = false) {
+  private extendWorkspaceTools(active: ActiveRun, project: boolean, office?: 'read' | 'write', hasFile = false, exportable?: 'glx' | 'html') {
     if (!active.ordinary || active.record.input.fileContext?.officeCard) return
     const writable = active.permission !== 'read-only'
     let tools = active.tools
     const core = active.workspaceTools
     if (core && (hasFile || project || office)) {
-      const available = core.filter(t => t.name !== 'document.export' || project || exportable || tools.includes(t))
-      if (available.some(t => !tools.includes(t))) tools = [...available, ...tools.filter(t => !core.includes(t))]
+      const previousExport = tools.find(t => t.name === 'document.export')
+      const available = workspaceFileMenu(core, exportable ?? (previousExport === standaloneHtmlExport ? 'html' : project || previousExport ? 'glx' : undefined))
+      if (available.some(t => !tools.includes(t))) tools = [...available, ...tools.filter(t => !core.includes(t) && t !== standaloneHtmlExport)]
     }
     if (office) {
       const additions = withOfficeTools([], writable && office === 'write')
@@ -942,9 +950,9 @@ export class ExecutionEngine {
     const produced = !active.tools.some(t => t.name === 'file.patch') && record.tools.some(t =>
       savedFilePath(t) || fileCreated(t.call.name, t.result) || imageRequest(t.call)
       || t.call.name === 'compute.run' || t.call.name === 'local.run')
-    const exportable = documents.some(d => d.glx || /\.html?$/i.test('path' in d ? d.path : d.suggestedName))
-      || writtenPages(record).length > 0
-    this.extendWorkspaceTools(active, project, office, !!documents.length || produced || exportable, exportable)
+    const exportable = documents.some(d => d.glx) ? 'glx'
+      : documents.some(d => /\.html?$/i.test('path' in d ? d.path : d.suggestedName)) || writtenPages(record).length ? 'html' : undefined
+    this.extendWorkspaceTools(active, project, office, !!documents.length || produced || !!exportable, exportable)
     return documents
   }
   /** Restore/open return formal snapshots without necessarily publishing a changed event. */
@@ -3238,8 +3246,8 @@ export class ExecutionEngine {
       const workspaceTools = ordinaryRequest && !textOnly
         ? [...this.options.gateway.ordinaryTools({ external: true, runId }).map(withPageDelivery),
           ...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL)] : []
-      const core = workspaceTools.filter(tool => tool.name === 'document.export'
-        ? documents.some(doc => isGlxV2Model(doc.model) || isHtmlDocument(doc)) : !blank || tool.name !== 'file.patch' && tool.name !== 'file.save')
+      const core = workspaceFileMenu(workspaceTools, documents.some(doc => isGlxV2Model(doc.model)) ? 'glx'
+        : documents.some(isHtmlDocument) ? 'html' : undefined, blank)
       const hasWritableGlxV2 = documents.some(doc => isGlxV2Model(doc.model)
         && !!frozen.documents.find(item => item.documentId === doc.documentId)?.writable.some(scope =>
           scope.kind === 'document' || scope.kind === 'course-instance'))

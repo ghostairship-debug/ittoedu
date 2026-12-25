@@ -12,7 +12,8 @@ const fields = (properties: ModelJsonObject, ...required: string[]): ModelJsonOb
   ({ type: 'object', additionalProperties: false, properties, ...(required.length ? { required } : {}) })
 const page = { offset: number, limit: number, cursor: text }
 const location = { path: text, project: text, target: text }
-const origin = { source: choice('workspace', 'project', 'material', 'skill', 'mcp', 'history', 'handoff', 'operation', 'jobs', 'artifact'), sourceId: text }
+const searchable = ['workspace', 'project', 'material', 'skill', 'mcp']
+const origin = { source: choice(...searchable, 'history', 'handoff', 'operation', 'jobs', 'artifact'), sourceId: text }
 const read = { ...location, ...origin, ...page, view: choice('author', 'raw'), version: text,
   pages: fields({ from: number, to: number }, 'from', 'to'), representation: text, representationId: text }
 const edit = { oldText: text, newText: text, range: fields({ from: number, to: number }, 'from', 'to') }
@@ -25,22 +26,22 @@ export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
 const definitions = [
-  { name: 'file.list', description: '列工作区根目录用 {}，子目录用相对 path。可传 query（名称）、limit、cursor。source=project 和 refresh 仅用于已打开的 GLX 工程。pages、representation 用于 source=material。', inputSchema:
-    fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
+  { name: 'file.list', description: '工作区根目录用 {}，子目录传 path。可传 query、limit、cursor。列作业用 source=jobs，GLX 工程用 source=project。pages、representation 用于 source=material。', inputSchema:
+    fields({ source: choice(...searchable, 'jobs'), sourceId: text, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
   { name: 'file.read', description: '读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读 GLX 工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
-    fields({ ...read, query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。文本给 content，省略 path 和 name 建未命名稿。' + singleHtmlImageHint + '空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，GLX 工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。', inputSchema:
+    fields({ ...read, source: choice(...searchable), query: { anyOf: [text, strings] } }, 'query') },
+  { name: 'file.write', description: 'create 仅新建。文本必传 content，省略 path 和 name 建未命名稿。网页副本可另传原网页整稿 target 作为 from。' + singleHtmlImageHint + '空白 GLX 或 Office 给 kind 或后缀，省略正文。GLX 内用 source=project 和相对路径，Office 可用 from 导入文件或计算成果。replace 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool, inlineImages: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, inlineImages: bool, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
-  { name: 'file.save', description: '保存当前稿。destination 另存，source 可指定已有成果。', inputSchema:
+  { name: 'file.save', description: '用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: '导出当前 GLX 或将 HTML 导出为 html-offline。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
+  { name: 'document.export', description: '导出读者版。独立 HTML 仅支持 html-offline。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
       options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
@@ -63,8 +64,21 @@ const definitions = [
 export type OrdinaryToolName = typeof definitions[number]['name']
 export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryToolName })[] = definitions
 
+export const standaloneHtmlExport: ModelToolDefinition = {
+  name: 'document.export', description: '将独立 HTML 导出为离线读者网页，destination 为 HTML 路径。可编辑源文件需单独保存。',
+  inputSchema: fields({ target: text, destination: text, format: choice('html-offline'),
+    options: fields({ readerProfile: choice('safe', 'enhanced') }) }),
+}
+
 /** Only the built-in conversation can hand its final reply to the host. */
 export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
+  // Only managed connections issue operation tickets and handoff sections.
+  if (tool.name === 'file.read') {
+    const { ticket, ...properties } = tool.inputSchema.properties as ModelJsonObject
+    return { ...tool, description: tool.description + ' 历史记录用 source=history 配 sourceId。',
+      inputSchema: fields({ ...properties, source: choice(...searchable, 'history', 'jobs', 'artifact', ...(supportsOrdinaryExternal(tool) ? ['web'] : [])),
+        section: choice('deck', 'canvas', 'bindings') }) }
+  }
   if (tool.name !== 'file.write') return tool
   return { ...tool, description: '独立网页直接 create 指定 path，软件逐件保存和检查。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
@@ -72,7 +86,7 @@ export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition
 // Fixed connection variants. Managed agents use their native network and image services.
 const webSource = choice(...origin.source.enum, 'web')
 const search = { name: 'file.grep', description: '搜索正文。仅 source=web 把 query 交给联网搜索连接，返回可引用的网页来源。',
-  inputSchema: fields({ ...read, source: webSource, query: { anyOf: [text, strings] } }, 'query') } as const
+  inputSchema: fields({ ...read, source: choice(...searchable, 'web'), query: { anyOf: [text, strings] } }, 'query') } as const
 const openWeb = { name: 'file.read', description: definitions[1].description + ' source=web 按 url 或 sourceId 读取公开网页。',
   inputSchema: fields({ ...definitions[1].inputSchema.properties as ModelJsonObject, source: webSource, url: text }) } as const
 function createImage(generate: boolean, edit: boolean) {
