@@ -744,8 +744,9 @@ export class HtmlActionService {
   }
 
   /** The captured controls for a still-live handle. A fresh observation would retire it. */
-  viewActionElements(runId: string, handle: string) {
+  viewActionElements(runId: string, handle: string, viewport?: ObservationViewport) {
     const session = this.runs.get(runId)
+    if (viewport && (session?.kind !== 'html' || !sameViewport(viewport, session.lastObservation?.viewport))) return
     return session?.handles.has(handle) ? session.lastObservation?.elements : undefined
   }
 

@@ -22,7 +22,7 @@ describe('preview tool contract', () => {
     const step = { action: 'input', target, value: '答案' }
     expect(viewCheckInputSchema.parse({ steps: [step] })).toEqual({ steps: [step] })
     expect(viewCheckInputSchema.safeParse({ steps: [step, { action: 'click', target: { label: '保存' } }] }).success).toBe(true)
-    expect(viewCheckInputSchema.safeParse({ target: 'other', steps: [step] }).success).toBe(false)
+    expect(viewCheckInputSchema.safeParse({ project: 'other', path: 'index.html', steps: [step] }).success).toBe(false)
     expect(viewCheckInputSchema.safeParse({ steps: [step, step] }).success).toBe(false)
     for (const field of [{ operationId: 'model-picked' }, { documentId: 'other' }, { value: 'a'.repeat(8193) }])
       expect(viewCheckInputSchema.safeParse({ steps: [{ ...step, ...field }] }).success).toBe(false)

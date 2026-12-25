@@ -260,6 +260,11 @@ export interface PreviewQuickFacts {
   omittedIssues?: number
 }
 
+export interface ObservedControlState {
+  pressed?: boolean | 'mixed'
+  checked?: boolean | 'mixed'
+}
+
 export type ObservationResult = {
   frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding
   actionReceipt?: ActionReceiptFacts
@@ -279,6 +284,7 @@ export type ObservationResult = {
   /** Only a persistent interactive observation supplies handles. */
   generation?: number
   elements?: readonly { handle: string; tag: string; role: string; label: string; within?: string; description?: string; disabled?: boolean; text: string; textRuns?: string[]; editable: boolean; interactive?: boolean; value?: string;
+    controlState?: ObservedControlState
     rect: { x: number; y: number; width: number; height: number } }[]
   reason?: string
 }

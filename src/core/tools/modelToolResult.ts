@@ -193,7 +193,7 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   if (record(data.check) && Array.isArray(data.check.steps) && data.check.steps.length > 1) {
     const { steps, ...check } = data.check
     const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors
-      || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
+      || step.controlChange || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
     data.check = { ...check, stepCount: steps.length, steps: problems }
   }
   const sourceId = typeof read.input.sourceId === 'string' ? read.input.sourceId : undefined
@@ -274,8 +274,8 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
       status: batch.status, fault: batch.fault, observationStep: batch.observationStep, stepCount: batch.stepCount,
-      steps: batch.steps.map(({ index, tool, code, candidates, expectation, diagnostics, errors, observationIssues, quickFacts }) => ({
-        index, tool, code, ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
+      steps: batch.steps.map(({ index, tool, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
+        index, tool, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
         ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
         ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
       })),

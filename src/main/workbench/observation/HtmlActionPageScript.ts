@@ -1,6 +1,6 @@
 /** Code in this file executes only in the sandboxed HTML preview frame. Its
  * return values are observations, never authority to read or write host files. */
-import type { PreviewHitBlocker, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
+import type { ObservedControlState, PreviewHitBlocker, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ViewGesture } from '../../../shared/workbench/viewObservation'
 
 export interface HtmlPageElement {
@@ -16,6 +16,7 @@ export interface HtmlPageElement {
   label: string
   description?: string
   disabled?: boolean
+  controlState?: ObservedControlState
   /** Exact name of the enclosing group, for otherwise identical controls. */
   within?: string
   text: string
@@ -232,6 +233,20 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     }
     if (element instanceof HTMLTextAreaElement) return 'textbox'
     return element.localName === 'button' ? 'button' : element.matches('a[href]') ? 'link' : ''
+  }
+  function readControlState(element: Element): ObservedControlState | undefined {
+    const aria = (name: string): ObservedControlState['checked'] => {
+      const value = element.getAttribute(name)?.trim().toLowerCase()
+      return value === 'mixed' ? 'mixed' : value === 'true' ? true : value === 'false' ? false : undefined
+    }
+    const pressed = aria('aria-pressed')
+    // HTML checked attributes are defaults. Use the control's current state,
+    // including a checkbox made indeterminate by the running application.
+    const checked = element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')
+      ? element.type === 'checkbox' && element.indeterminate ? 'mixed' : element.checked
+      : aria('aria-checked')
+    if (pressed === undefined && checked === undefined) return
+    return { ...(pressed !== undefined && { pressed }), ...(checked !== undefined && { checked }) }
   }
   const editable = (element: Element): boolean => {
     if (element instanceof HTMLInputElement) return !['file', 'password', 'hidden', 'submit', 'button', 'reset', 'checkbox', 'radio'].includes(element.type)
@@ -664,7 +679,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     // Provide a way to target it without claiming its pixels are a reading.
     const label = name || owned?.name || (tag === 'canvas' ? 'canvas' : '')
     const description = element.getAttribute('aria-description')?.trim()
-    const meaningful = label || description || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
+    const controlState = isControl(element) ? readControlState(element) : undefined
+    const meaningful = label || description || controlState || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
       || isNativeClickTarget(element) || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
     if (!meaningful) continue
     // These sampled geometry facts may include intentional scrolling.
@@ -685,6 +701,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     elements.push({ path: pathOf(element), nodeId: nodeId(element), fingerprint: fingerprint(element, name), tag, role, label,
       ...(within && { within }),
       ...(description && { description }),
+      ...(controlState && { controlState }),
       ...(element.matches(':disabled,[aria-disabled="true" i]') && { disabled: true }),
       text, ...(textRuns && { textRuns }), interactive, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),

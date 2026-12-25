@@ -57,6 +57,29 @@ function visibleReport(state: HtmlPageState) {
   return { structure: state.structure, elements: state.elements.map(({ label, text, value }) => ({ label, text, value })) }
 }
 
+it('reports only live visible toggle states without treating existing button captions as changes', () => {
+  const { window, evaluate } = fixture(`<button aria-pressed="false">40 mm</button>
+    <button aria-pressed="mixed">全部</button><button aria-pressed="undefined">普通</button>
+    <div role="checkbox" aria-label="部分" aria-checked="mixed"></div>
+    <input type="checkbox" aria-label="复选" aria-checked="true" checked>
+    <input type="radio" aria-label="单选" aria-checked="false">
+    <button aria-pressed="true" data-rect="0,700,80,30">屏外</button>`)
+  const states = () => Object.fromEntries(evaluate().elements.map(e => [e.label, e.controlState]))
+  const checkbox = window.document.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  const radio = window.document.querySelector<HTMLInputElement>('input[type=radio]')!
+  checkbox.checked = false
+  radio.checked = true
+  expect(states()).toEqual({ '40 mm': { pressed: false }, '全部': { pressed: 'mixed' }, '普通': undefined,
+    '部分': { checked: 'mixed' }, '复选': { checked: false }, '单选': { checked: true } })
+  window.document.querySelector('button')!.setAttribute('aria-pressed', 'true')
+  checkbox.indeterminate = true
+  radio.checked = false
+  expect(states()).toMatchObject({ '40 mm': { pressed: true }, '复选': { checked: 'mixed' }, '单选': { checked: false } })
+  const report = evaluate().elements
+  expect(report.find(e => e.label === '普通')).not.toHaveProperty('controlState')
+  expect(report.some(e => e.label === '屏外')).toBe(false)
+})
+
 it('separates an offscreen named input from visible evidence and still rejects a covered hit after scrolling', () => {
   const { window, evaluate } = fixture(`<label for="quantity">数量</label>
     <input id="quantity" type="number" data-rect="10,720,90,40">

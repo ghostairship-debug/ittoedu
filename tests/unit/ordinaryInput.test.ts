@@ -6,6 +6,8 @@ import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 it('accepts an empty workspace directory as root only for listing', () => {
   expect(parseOrdinaryInput('file.list', { path: '', query: 'css' })).toEqual({ query: 'css' })
   expect(() => parseOrdinaryInput('file.read', { path: '' })).toThrow()
+  expect(parseOrdinaryInput('file.read', { target: 'open', maxChars: 2400 })).toEqual({ target: 'open', limit: 2400 })
+  expect(() => parseOrdinaryInput('file.grep', { target: 'open', path: 'other.txt', query: 'x' })).toThrow()
 })
 
 it('explains unsupported workspace fields without discarding them or restricting other sources', () => {

@@ -2061,6 +2061,24 @@ it.each(['add', 'remove'])('R4 B01 settles the explicitly saved HTML after %s', 
   } else expect(run.remainingGoal?.join(' ')).toContain('index.html（absent.png）')
 })
 
+it('searches the live document by its advertised target without saving a draft or reading stale disk', async () => {
+  const grep = { target: '', query: '本组观测', limit: 1 }
+  const { send, requests, workspace, documents } = await fixture([
+    openPage, { name: 'file.patch', input: { path: 'index.html', oldText: '雨量', newText: '本组观测' } },
+    { name: 'file.grep', input: grep }, '已在当前稿定位。'],
+  'supported', async turn => {
+    if (turn === 2) grep.target = JSON.parse(String(requests[1].messages.findLast(m => m.role === 'tool')!.content)).data.target
+  })
+  const path = join(workspace.rootPath, 'index.html')
+  const source = '<!doctype html><title>分析</title><main>雨量</main>'
+  await writeFile(path, source)
+  const run = await send('打开 index.html，将雨量改为本组观测，不保存。用文档句柄搜索本组观测。')
+  expect(run.tools[2]?.result).toMatchObject({ kind: 'read', data: { view: 'author',
+    matches: [{ offset: source.indexOf('雨量'), matchLength: 4 }], truncated: false } })
+  expect(documents.registry.list()).toMatchObject([{ dirty: true }])
+  expect(await readFile(path, 'utf8')).toBe(source)
+})
+
 it('R4 B02 associates a pathless check with the saved page opened by handle', async () => {
   const input = { target: '', detail: 'state', steps: checkPage.input.steps }
   const { send, requests, workspace, documents } = await fixture([

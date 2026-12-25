@@ -40,6 +40,10 @@ it('reports a real wrong center hit in a state-only observation even after many 
         navigate: async () => {}, onDiagnostic: () => () => {} } })
     try {
       const state = await service.executeDocumentAction('r', doc, { name: 'html.observe', input: { detail: 'state' } })
+      if (!('elements' in state)) throw new Error('missing controls')
+      const handle = state.elements[0]!.handle
+      expect(service.viewActionElements('r', handle, { width: 390, height: 844 })).toBeDefined()
+      expect(service.viewActionElements('r', handle, { width: 390, height: 845 })).toBeUndefined()
       const projected = JSON.parse(JSON.stringify(builtin(state))).data
       expect(projected.image).toBeUndefined()
       expect(projected.observationIssues).toContainEqual({ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next',

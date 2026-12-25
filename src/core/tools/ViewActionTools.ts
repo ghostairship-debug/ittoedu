@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
-import type { ActionReceiptFacts, ObservationResult, ObservationViewport } from '../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ObservationResult, ObservationViewport, ObservedControlState } from '../../shared/workbench/toolPorts'
 import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema, dragAction, holdKeyAction, viewGestureSchema,
   type ViewGesture } from '../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow'
@@ -51,8 +51,8 @@ export const viewCheckInputSchema = z.union([
   z.object(checkFields).strict(),
 ]).superRefine((input, ctx) => {
   for (const [index, step] of input.steps.entries()) {
-    if ('handle' in step.target && (index !== 0 || 'target' in input || 'project' in input || input.viewport))
-      ctx.addIssue({ code: 'custom', path: ['steps', index, 'target'], message: '首步沿用当前观察请只传 handle。切换目标、尺寸或后续步骤请用 label，可加 role 和所在分组 within。' })
+    if ('handle' in step.target && (index !== 0 || 'project' in input))
+      ctx.addIssue({ code: 'custom', path: ['steps', index, 'target'], message: '仅首步可沿用当前观察的 handle。工程路径或后续步骤请用 label，可加 role 和所在分组 within。' })
   }
 })
 export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
@@ -100,6 +100,7 @@ export interface ViewCheckStepResult {
   viewport?: ObservationViewport
   target?: z.infer<typeof namedTarget>
   candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'within' | 'rect'>[]
+  controlChange?: { before: ObservedControlState; after: ObservedControlState }
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
     relatedVisibleText?: string[]
     reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
@@ -249,7 +250,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
   sameControl?: (before: string, after: string) => boolean | undefined,
-  currentHtmlPath?: (path: string) => Promise<boolean>,
+  currentHtmlScope?: (path?: string) => Promise<boolean>,
   reveal?: (input: HtmlActionRevealInput) => Promise<ToolResult | undefined>): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
@@ -279,9 +280,10 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     // would invalidate the very handle that disambiguated the action.
     let elements: ObservationResult['elements']
     if ('handle' in wanted) {
-      if (!('path' in input) || await currentHtmlPath?.(input.path)) elements = handleElements?.(wanted.handle)
-      if ('path' in input && !elements?.some(e => e.handle === wanted.handle)) {
-        check.initial = { kind: 'error', code: 'observation-stale', message: '路径或句柄与当前 HTML 观察不一致，未执行动作。请重新观察目标页面。' }
+      const scoped = 'path' in input || 'target' in input || !!input.viewport
+      if (!scoped || await currentHtmlScope?.('path' in input ? input.path : undefined)) elements = handleElements?.(wanted.handle)
+      if (scoped && !elements?.some(e => e.handle === wanted.handle)) {
+        check.initial = { kind: 'error', code: 'observation-stale', message: '目标、尺寸或句柄与当前 HTML 观察不一致，未执行动作。请重新观察目标页面。' }
         return finish()
       }
     }
@@ -351,6 +353,11 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       return finish()
     }
     const sameTarget = (e: ObservedElement) => sameControl?.(handle, e.handle) ?? e.handle === handle
+    if (selected?.controlState) {
+      const before = selected.controlState, after = visibleElements(outcome).find(sameTarget)?.controlState
+      if (after && (before.checked !== after.checked || before.pressed !== after.pressed))
+        facts.controlChange = { before, after }
+    }
     const writtenControl = step.action === 'input' && step.expect && 'value' in step.expect && step.expect.value === step.value
       && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
     let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl)

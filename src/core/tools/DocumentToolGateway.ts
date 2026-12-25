@@ -10,10 +10,10 @@ import { hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifact
 import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
 import { htmlObservationAction } from './ViewObserveTools'
 import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
-import { targetPatch, targetWrite, targetRead, type OrdinaryExternalCall } from './ordinaryInput'
+import { targetPatch, targetWrite, targetRead, targetGrep, type OrdinaryExternalCall } from './ordinaryInput'
 import { textReplaceInputSchema } from './TextReplaceInput'
 import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
-import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
+import { grepText, isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
 import { applyTextPatches, matchTextPatches, nativeFrameEdit, type LocatedEdit } from './textPatchMatch'
 import type { ToolTargetResolver } from './ToolRegistration'
@@ -2655,6 +2655,10 @@ export class DocumentToolGateway implements ToolGateway {
       }
       throw new ToolError('target-required', '请先打开相应的 GLX 工程')
     }
+    if (call.name === 'file.grep' && 'target' in args) {
+      const input = targetGrep.parse(args)
+      return this.read(runId, 'read', input.view === 'raw' ? { ...input, detail: 'object' } : input)
+    }
     if (call.name === 'file.read' && 'target' in args) {
       const input = targetRead.parse(args)
       return this.read(runId, 'read', input.view === 'raw' ? { ...input, detail: 'object' } : input)
@@ -2669,9 +2673,14 @@ export class DocumentToolGateway implements ToolGateway {
         (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
-        handle => this.hostTools.viewActionElements(runId, handle),
+        handle => this.hostTools.viewActionElements(runId, handle, input.viewport),
         (before, after) => this.hostTools.sameViewControl(runId, before, after),
-        path => this.currentHtmlObservationPath(runId, path),
+        async path => {
+          if (path) return this.currentHtmlObservationPath(runId, path)
+          const target = 'target' in input ? await this.resolveObservationTarget(runId, input.target) : undefined
+          return !run.stopped && !run.grant.frozenReview && run.currentObservationCarrier === 'html'
+            && !!run.currentHtmlDocumentId && (!target || target.documentId === run.currentHtmlDocumentId)
+        },
         async target => run.currentObservationCarrier === 'html' && !run.stopped
           ? this.hostTools.revealHtmlTarget(runId, target).catch(error => this.error(error)) : undefined))
     }
@@ -3207,7 +3216,7 @@ export class DocumentToolGateway implements ToolGateway {
     return { runId, lease: this.runs.get(runId)?.documentLeases.get(snapshot.documentId) ?? runId, documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, target: documentDigest(target) }
   }
 
-  private async read(runId: string, method: string, input: { target: string; state?: string | null; cursor?: string; offset?: number; limit?: number; detail?: 'semantic' | 'object' }): Promise<ToolResult> {
+  private async read(runId: string, method: string, input: { target: string; state?: string | null; cursor?: string; offset?: number; limit?: number; detail?: 'semantic' | 'object'; query?: string | string[] }): Promise<ToolResult> {
     let handle = this.handle(runId, input.target)
     await this.options.prepareInput?.(handle.documentId)
     const snapshot = await this.registry.get(handle.documentId).drain()
@@ -3237,6 +3246,12 @@ export class DocumentToolGateway implements ToolGateway {
           (tool.manual.group === 'read' || writable && !handle.readOnly)).map(tool => tool.name) } }
     }
     const content = method === 'listChildren' ? childTargets(snapshot.model, target) : typeof current === 'string' ? current : JSON.stringify(current)
+    if (input.query !== undefined && typeof content === 'string') {
+      const targetId = this.refreshReadHandle(handle, snapshot, target)
+      return { kind: 'read', data: { target: targetId, query: input.query, version: sourceDocumentVersion(snapshot),
+        ...(author ? { view: 'author' } : input.detail === 'object' ? { view: 'raw' } : {}),
+        ...grepText(content, { query: input.query, limit: input.limit, offset: Math.min(input.offset ?? 0, content.length) }) } }
+    }
     const digest = documentDigest(content)
     let offset = input.offset ?? 0
     if (input.cursor) {

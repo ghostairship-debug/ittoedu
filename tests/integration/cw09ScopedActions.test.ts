@@ -30,7 +30,7 @@ it('resolves only a unique control under the exact session heading and invalidat
       data: { check: { fault: 'not_dispatched' } } })
     expect(act).not.toHaveBeenCalled()
     expect(await check('周日场')).toMatchObject({ data: { check: { status: 'passed', steps: [{ target: targets[1] }] } } })
-    expect(act).toHaveBeenCalledExactlyOnceWith(0, 'view.click', { handle: '1' })
+    expect(act).toHaveBeenCalledExactlyOnceWith(0, 'view.click', { handle: '1', expect: { text: '报名成功' } })
     const { path, fingerprint } = buttons[1]!
     window.document.querySelector('article:last-child h3')!.textContent = '周一场'
     expect(window.eval(htmlActionScript({ type: 'click', path, fingerprint }))).toMatchObject({
@@ -90,12 +90,27 @@ it('reacquires the Saturday button through every card redraw until waitlist, lea
   } finally { window.close() }
 })
 
-it('rejects a handle on a changed viewport, explicit target, project or later step', () => {
+it('checks repeated document and viewport against the live preview without refreshing its handle', async () => {
   const step = { action: 'click', target: { handle: 'sat' } }
-  for (const target of [{ path: 'index.html', viewport: { width: 400, height: 700 } }, { target: 'other' },
-    { project: 'course', path: 'index.html' }]) {
-    expect(viewCheckInputSchema.safeParse({ ...target, steps: [step] }).success).toBe(false)
+  const viewport = { width: 400, height: 700 }
+  const element = { handle: 'sat', tag: 'button', label: '报名', role: 'button', text: '报名', editable: false,
+    rect: { x: 10, y: 20, width: 40, height: 20 } }
+  const observe = vi.fn(async () => frame({}))
+  const act = vi.fn(async () => frame({ actionReceipt: applied }))
+  for (const target of [{ path: 'index.html', viewport }, { target: 'other' }]) {
+    const input = viewCheckInputSchema.parse({ ...target, steps: [step] })
+    for (const [scope, live] of [[false, true], [true, false]]) {
+      const result = await executeViewCheck(input, observe, act, () => null, () => live ? [element] : undefined,
+        undefined, async () => !!scope)
+      expect(result).toMatchObject({ data: { check: { fault: 'not_dispatched', initial: { code: 'observation-stale' } } } })
+    }
   }
+  expect(act).not.toHaveBeenCalled()
+  await executeViewCheck(viewCheckInputSchema.parse({ target: 'same', viewport, steps: [step] }), observe, act,
+    () => null, () => [element], undefined, async () => true)
+  expect(act).toHaveBeenCalledOnce()
+  expect(observe).not.toHaveBeenCalled()
+  expect(viewCheckInputSchema.safeParse({ project: 'course', path: 'index.html', steps: [step] }).success).toBe(false)
   expect(viewCheckInputSchema.safeParse({ steps: [{ action: 'click', target: register }, step] }).success).toBe(false)
 })
 

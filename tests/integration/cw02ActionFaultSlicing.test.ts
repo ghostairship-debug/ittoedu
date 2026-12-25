@@ -110,6 +110,17 @@ it('keeps successful loading separate from a missed target and an unverified tra
   expect(result.act).toHaveBeenCalledOnce()
 })
 
+it('keeps a measured toggle transition alongside an inconclusive pre-existing label', async () => {
+  const button = (handle: string, pressed: boolean) => ({ ...item(handle), controlState: { pressed } })
+  const check = (same: boolean) => executeViewCheck({ steps: [{ action: 'click', target: { label: '红布' }, expect: { text: '红布' } }] },
+    async () => frame({ elements: [button('old', false)] }),
+    async () => frame({ elements: [button('new', true)], actionReceipt: receipt }),
+    () => null, undefined, () => same)
+  expect(pageCheckFacts(await check(true))).toMatchObject({ interaction: { status: 'unverified', steps: [{
+    expectation: { reason: 'already-matched' }, controlChange: { before: { pressed: false }, after: { pressed: true } } }] } })
+  expect(pageCheckFacts(await check(false))).not.toHaveProperty('interaction.steps.0.controlChange')
+})
+
 it('returns newly visible related text without treating a partial or negated reading as success', async () => {
   const caption = item('a', 'span', '尝试通过此关')
   const { act, result } = action([caption, item('b')], [caption, item('c', 'output', '未通过，请回看测量记录')], { text: '通过' })

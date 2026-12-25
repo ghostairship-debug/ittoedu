@@ -26,7 +26,7 @@ function directory<T extends { name?: string; sourceId: string }>(entries: T[], 
     ...(end < items.length ? { nextOffset: end } : {}) }
 }
 
-function grepText(text: string, input: Record<string, unknown>, skill = false) {
+export function grepText(text: string, input: Record<string, unknown>, skill = false) {
   const { query, offset, limit = 20 } = search.parse(input)
   // Page all terms beginning at the same position together, so an offset alone can resume the search.
   const found = literalTextMatches(text, query, { offset: skill ? 0 : offset, limit: limit + (Array.isArray(query) ? query.length : 1) })

@@ -38,8 +38,11 @@ const identity = { target, expectedVersion: z.string().min(1).optional() }
 export const targetPatch = z.union([filePatchEdit.extend(identity), filePatchEdits.extend(identity)])
 export const targetWrite = z.strictObject({ ...identity, mode: z.literal('replace'), content: z.string() })
 export const targetRead = agentFileSchemas['file.read'].pick({ offset: true, cursor: true, limit: true, view: true })
-  .extend({ target, detail: z.enum(['semantic', 'object']).optional() })
+  .extend({ target, detail: z.enum(['semantic', 'object']).optional(), maxChars: z.number().int().positive().optional() })
   .refine(input => !input.cursor || input.offset === undefined, 'offset 和 cursor 不能同时使用')
+  .transform(({ maxChars, ...input }) => maxChars === undefined ? input : { ...input, limit: input.limit ?? maxChars })
+export const targetGrep = agentFileSchemas['file.grep'].pick({ query: true, limit: true, view: true })
+  .extend({ target, offset: z.number().int().nonnegative().optional() })
 
 /** Validate before approval with the same parsers used by the executing owners.
  * History, attached sources and questions are resolved in their owning scope. */
@@ -61,6 +64,7 @@ export function parseOrdinaryInput(name: string, input: unknown) {
         if (name === 'file.patch') return targetPatch.parse(input)
         if (name === 'file.write') return targetWrite.parse(input)
         if (name === 'file.read') return targetRead.parse(input)
+        if (name === 'file.grep') return targetGrep.parse(input)
         throw new Error('该操作需要文件路径或来源')
       }
       if (name !== 'file.write' && name !== 'file.patch' && 'source' in input && input.source !== 'workspace') return input
