@@ -24,6 +24,8 @@ import { replaceSourceFile, SourceReplacementUnknown } from '../replaceSourceFil
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' | 'raw' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
+type DiskRead = { version: string; text: string; opened?: ReturnType<typeof openedBasis> }
+const openedBasis = ({ documentId, epoch, revision }: DocumentSnapshot, source: string) => ({ documentId, epoch, revision, source })
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
@@ -102,7 +104,7 @@ export class AgentFileText {
   private readonly pages = new Map<string, Page>()
   // A disk hash identifies bytes, but alone cannot identify an occurrence after an edit.
   // Retain only the last whole raw read per file. The caller's delivered version controls its use.
-  private readonly diskReads = new Map<string, Map<string, { version: string; text: string }>>()
+  private readonly diskReads = new Map<string, Map<string, DiskRead>>()
   private rememberDiskSource(runId: string, filename: string, version: string, text: string) {
     const reads = this.diskReads.get(runId) ?? new Map()
     reads.set(filename, { version, text })
@@ -263,9 +265,21 @@ export class AgentFileText {
         base = session.readSavedSource()
         if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion) {
           const read = this.diskReads.get(context.runId)?.get(filename)
-          revision = base !== undefined && revision !== undefined && read?.version === basis.diskVersion
-            ? ownSavedRevision(session, context.runId, revision, snapshot.revision, read.text, base) : undefined
-          if (revision === undefined) throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+          const changed = '原文件在读取后已改变，请重新读取当前稿。'
+          if (!read || read.version !== basis.diskVersion || base === undefined) throw new Error(changed)
+          // Save As moves the original document to another path. A reopened
+          // original has a new identity and cannot prove those earlier edits.
+          const origin = read.opened
+          const owner = origin && origin.documentId !== snapshot.documentId
+            ? this.host.registry.has(origin.documentId) && this.host.registry.get(origin.documentId) : session
+          const from = origin?.revision ?? revision
+          if (!owner || from === undefined) throw new Error(changed)
+          const head = owner.readIdentity()
+          if (origin && origin.epoch !== head.epoch) throw new Error(changed)
+          const saved = ownSavedRevision(owner, context.runId, from, head.revision, origin?.source ?? read.text, base)
+          if (saved === undefined) throw new Error(changed)
+          if (owner === session) revision = saved
+          else if (base === current.source) read.opened = openedBasis(snapshot, base)
         }
       } else base = basis.source
     }
@@ -327,6 +341,9 @@ export class AgentFileText {
       const result = receipt.result
       if (result.status !== 'applied' && result.status !== 'unchanged')
         throw new Error(result.status === 'conflict' ? '文档在批准后又被修改，请重新读取并核对后再提交' : '正式文档事务未提交，本次内容没有改变')
+      const read = this.diskReads.get(context.runId)?.get(filename)
+      if (result.status === 'applied' && read?.text === current.source && !read.opened)
+        read.opened = openedBasis(snapshot, current.source)
       return { data: { path: filename, operationId, status: result.status, documentResult: result,
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
           ? { afterVersion: sourceDocumentVersion(snapshot, result.revision) } : {}),

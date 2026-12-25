@@ -2727,19 +2727,26 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   }
 })
 
-it.each([false, true])('continues a path patch after saving the opened page only across its own changes (human save: %s)', async human => {
+it.each(['own', 'human', 'reopened', 'external'])('continues a path patch after saving the opened page only across its own changes (%s)', async scenario => {
   const path = 'lesson/index.html', saved = page.replace('9 席', '8 席')
   const changed = saved.replace('开放日', '家庭日')
+  const reopened = scenario === 'reopened' || scenario === 'external'
+  const human = scenario === 'human' || scenario === 'external'
   const h = await desktop(async (body, i): Promise<Reply> => {
     if (!i) return { name: 'file.write', input: { mode: 'create', path, content: page, finish: false } }
     if (i === 1) return { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
     if (i === 2 || i === 4 && !human) {
       const facts = String(body.messages.findLast(m => m.role === 'user' && String(m.content).includes('"currentDocuments"'))?.content)
-      return { name: 'file.save', input: { target: JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0].target } }
+      const dirty = JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments.find((doc: { dirty: boolean }) => doc.dirty)
+      return { name: 'file.save', input: { target: dirty?.target } }
     }
     if (i === 3) {
-      if (human) {
-        const [{ documentId, epoch, revision }] = h.documents.registry.list()
+      const [{ documentId, epoch, revision }] = h.documents.registry.list()
+      if (reopened) {
+        await h.documents.internalAPI.save(documentId, join(h.workspace.rootPath, 'author.html'))
+        if (human) await writeFile(join(h.workspace.rootPath, path), changed)
+        await h.documents.internalAPI.open(join(h.workspace.rootPath, path))
+      } else if (human) {
         await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
           mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
         await h.documents.internalAPI.save(documentId)
@@ -2758,6 +2765,7 @@ it.each([false, true])('continues a path patch after saving the opened page only
     ? { kind: 'error', message: '原文件在读取后已改变，请重新读取当前稿。' }
     : { kind: 'read', data: { status: 'applied', saved: false } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(human ? changed : saved.replace('8 席', '7 席'))
+  if (reopened) expect(await readFile(join(h.workspace.rootPath, 'author.html'), 'utf8')).toBe(saved)
 })
 
 it.each(['one', 'several', 'external', 'between'])('continues a written disk patch after opening the same file (%s)', async scenario => {
