@@ -136,6 +136,7 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
+import { prepareComponent, componentDecision, type ComponentEntry } from './componentCreation'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -294,6 +295,7 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
+  component?: ComponentEntry
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -3386,6 +3388,10 @@ export class ExecutionEngine {
       }
       const entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined) : pageMenu
+      const component = canCompose && !library && !entryMenu && !methodTool && !history.length && !frozen.skills?.length
+        && !options?.frozenReview && this.options.files?.readCurrentMaterial && tools.some(t => t.name === 'file.write')
+        ? await prepareComponent({ record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
+            permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let modelInstruction = singlePass ?? studioModelInstruction(studioSource)
       if (board) {
@@ -3483,7 +3489,7 @@ export class ExecutionEngine {
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
-        entryMenu, preset: entry, pageAssetReceipts,
+        entryMenu, preset: entry, pageAssetReceipts, component,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -5495,6 +5501,8 @@ export class ExecutionEngine {
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
               if (fileMutationNames.has(name)) {
                 await active.steeringAcceptance?.catch(() => undefined)
+                if (tool.origin === 'host' && name === 'file.write' && active.component
+                  && record.requests.at(-1)?.kind === 'component-creation') await active.component.check()
                 assertDispatchActive()
               }
               const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!, glxDraft,
@@ -6768,6 +6776,51 @@ export class ExecutionEngine {
     return true
   }
 
+  private componentContext(active: ActiveRun) {
+    const { record, component } = active
+    if (!component || record.requests.length || record.steering?.length) return
+    const user = record.messages[record.initialUserMessageIndex ?? record.initialMessageCount - 1]
+    if (user?.role !== 'user') return
+    const selection = record.input.selection
+    const context = this.preparePayload(selection, component.messages(user), [],
+      { key: 'conversation:' + active.affinityConversationId + ':component' })
+    if (context.tokens <= modelContextBudget(selection).inputTokens) return context
+  }
+
+  private async finishComponent(active: ActiveRun, request: ExecutionRunRecord['requests'][number],
+    completed: Extract<ModelEvent, { type: 'response.completed' }>, steering: number) {
+    const { record, component } = active
+    if (await this.applySteering(active) || record.steering?.length) return true
+    if (!component || completed.finishReason !== 'stop' || completed.toolCalls.length)
+      throw new ExecutionStopReason('component-incomplete', '未收到完整的组件结果，未创建文件。')
+    const result = componentDecision(completed.assistant.content)
+    if (!result || 'other' in result) return true
+    const id = request.requestId
+    let saved: ExecutionToolRecord | undefined
+    if ('source' in result) {
+      saved = await this.executeHost(active, id + ':component', id, { name: 'file.write',
+        input: { source: 'workspace', path: component.output, mode: 'create', kind: 'text', prepareParent: true, content: result.source } }, steering)
+    }
+    if (await this.applySteering(active)) return true
+    active.steeringClosed = true
+    await active.steeringAcceptance?.catch(() => undefined)
+    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return !active.stopped }
+    if ('answer' in result) {
+      request.componentAnswer = result.answer
+      await this.event(record, id + ':answer', 'text', { label: '最终回答', text: result.answer })
+    } else {
+      if (!saved || !savedFilePath(saved)) {
+        record.status = 'partial'
+        record.remainingGoal = [saved?.result?.kind === 'error' ? saved.result.message : '未确认组件已保存。']
+        return false
+      }
+      request.componentAnswer = '已新建 ' + component.output + '，尚未运行工程。'
+      await this.event(record, id + ':saved', 'text', { label: '已保存组件', text: request.componentAnswer })
+    }
+    record.status = 'completed'
+    return false
+  }
+
   private async drive(active: ActiveRun): Promise<void> {
     const { record } = active
     let accepted: ResponsesTurn | undefined
@@ -6847,8 +6900,9 @@ export class ExecutionEngine {
         const preparationStartedAt = this.now()
         const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
-        const tools = active.professional && !active.ordinary ? await active.professional.refresh(active) : active.entryMenu ?? active.tools
-        const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
+        const component = this.componentContext(active)
+        const tools = component ? [] : active.professional && !active.ordinary ? await active.professional.refresh(active) : active.entryMenu ?? active.tools
+        const context = component ?? await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
         const initial = record.initialPayload ? record.initialPayload.delivery.status === 'prepared'
@@ -6863,6 +6917,7 @@ export class ExecutionEngine {
         const payloadDigest = createHash('sha256').update(serialized).digest('hex')
         if (initial && record.initialPayload && payloadDigest !== record.initialPayload.payloadDigest) throw new Error('首次最终请求与编译清单不一致，未发送')
         const requestId = `${logicalRoundId}.attempt-${attempts + 1}`, request: ExecutionRunRecord['requests'][number] = { requestId, state: 'sending',
+          ...(component && { kind: 'component-creation' }),
           timing: { preparationStartedAt, preparationFinishedAt: this.now() },
           payload: { phase: initial ? 'initial' : 'dynamic', digest: payloadDigest, serializedBytes: Buffer.byteLength(serialized, 'utf8') } }
         const workflowNode = record.workflow?.activeNodeId ? record.workflow.nodes[record.workflow.activeNodeId] : undefined
@@ -6965,7 +7020,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: event.type === 'reasoning.delta' ? '正在思考' : '正在生成', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry)
+              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry && request.kind !== 'component-creation')
                 await this.display(record, `${requestId}:${event.type}`, event.type === 'text.delta' ? 'text' : 'reasoning', { text: event.text, status: 'running' }, 'append')
             }
             else if (event.type === 'tool.delta') {
@@ -6973,7 +7028,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: '正在准备操作', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (!record.input.directOutput && !active.textOnly) await this.preview(active, requestId, sentTools, event)
+              if (!record.input.directOutput && !active.textOnly && !request.kind) await this.preview(active, requestId, sentTools, event)
             }
             else if (event.type === 'response.failed') {
               finishRequest(requestId, event.failure.outcome)
@@ -7073,13 +7128,15 @@ export class ExecutionEngine {
         active.rejectedBytes = undefined
         attempts = 0; logicalRoundId = this.id()
         if (context.liveStart && active.priorTurn) active.priorSources = active.priorTurn.sources
-        request.assistantMessageIndex = record.messages.length
-        record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
-        accepted = active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
+        if (!request.kind) {
+          request.assistantMessageIndex = record.messages.length
+          record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
+        }
+        accepted = !request.kind && active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
           ? rememberResponsesTurn(active.responsesScope, record, context, sentTools, completed.assistant, active.priorTurn) : undefined
         const boardAction = active.entryMenu === storyboardEntry && completed.finishReason === 'stop' && !completed.toolCalls.length
           ? storyboardDecision(completed.assistant.content) : undefined
-        if (!boardAction && completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
+        if (!request.kind && !boardAction && completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
           await this.event(record, `${requestId}:text.delta`, 'text', { text: completed.assistant.content, status: 'completed',
           label: completed.finishReason === 'length' ? '未完成的回复' : '任务过程' })
         if (completed.usage) {
@@ -7486,6 +7543,7 @@ export class ExecutionEngine {
         if (typeof packet === 'boolean') return packet
         const frame = await model(packet)
         if (typeof frame === 'boolean') return frame
+        if (frame.request.kind === 'component-creation') return this.finishComponent(active, frame.request, frame.completed, frame.steeringAtDispatch)
         if (!frame.completed.toolCalls.length || record.input.directOutput || record.input.studioProposal || active.textOnly)
           return finishAnswer(frame)
         const batch = await admit(frame)

@@ -79,6 +79,9 @@ export function textDeliveryBody(message: ModelChatMessage): string | null {
 export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text'): string | null {
   if (!delivery && proposedStoryboard(record)) return storyboardMessage
   if (!['completed', 'partial'].includes(record.status)) return null
+  const last = record.requests.at(-1)
+  if (last?.kind === 'component-creation' && last.state === 'completed' && last.finishReason === 'stop')
+    return delivery ? null : last.componentAnswer ?? null
   const request = record.requests.filter(value => value.kind === undefined).at(-1)
   if (!request || request.state !== 'completed' || request.finishReason !== 'stop'
     || record.tools.some(tool => tool.origin !== 'host' && tool.requestId === request.requestId)) return null
