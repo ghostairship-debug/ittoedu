@@ -95,3 +95,11 @@ A、B 用同一桌面构建 `2bdf0ff09`。两位作者自然选择 HTML 和 900 
 - [B 实玩](file:///D:/Guoling-Acceptance/luna-1225/checks/tide-a/README.md)真实救人得到 160，结算和船毁之后 `syncUI` 未定义，主循环中断，不能现场升级、继续驾驶或重试。刷新才能用 70 买预报台，之后时间预算 100 → 120 秒，重读无重复领奖。手机滚到方向键时海图已出屏。
 - [同稿 A](file:///D:/Guoling-Acceptance/luna-1225/wait/tideA/README.md) 和 [同稿 B](file:///D:/Guoling-Acceptance/luna-1225/wait/tide/README.md) 复用原请求，不重发模型调用。软件只卷动允许滚动的内层，保留外框裁剪并按实际命中点复核。A 出港后原短名未命中，单独用已观察到的完整名称继续三步通过，未重发出港。B 出港、暂停、恢复通过。第四步仅在按键期间有带地速的完整反馈，松手即消失，原作者提供的短句仍未确认，第五步未执行。
 - [单机计时](file:///D:/Guoling-Acceptance/luna-1225/wait/tide-perf/README.md)和[缩减后的复测](file:///D:/Guoling-Acceptance/luna-1225/wait/tide-perf/reduced.json)表明保留三张画面有成本。900 毫秒实按前，首帧使按下确认约慢 38 毫秒。中途只读一次可见文字，移除与首尾重复内容，最多带回六条新读数，不发布中态控件。相关反馈已出现时，松手立即取终帧。B 原请求该动作由单次 2,082 毫秒到三次中位 1,126 毫秒，中段采样附近帧间隔从约 25 到 17–21 毫秒。另有一次在采样时间外出现三个超过 50 毫秒的间隔。仅证实减少本次等待，未推算真实用户手感或模型 token 节省。
+
+## 完整开发作品首稿接入
+
+[雨洪完整原件](file:///D:/Guoling-Acceptance/creation-full-1226/rain/author-v1/index.html)和[游戏工程](file:///D:/Guoling-Acceptance/creation-full-1226/tide/author-v1/index.html)单列为研发作品，独立作者从零开发，没有用作三组的起点、答案或计量样本。课件用全新街区材料，游戏为多文件六任务，均可本地运行。
+
+课件的原生导航用按钮对应同级互斥的 section，程序位于独立 JS。原版没有识别出可调序页面。现在软件直接通过导航与目标的对应关系识别五页。原程序仍决定能否切页，实际切换后才同步。调序同时维护导航按钮与原页面。普通长文和指向含混的导航不自动拆页。首稿未增加私有约定。
+
+首稿已在真实工作台直接导入，普通脚本、样式随入口接入。三份原始教学材料和数据准备脚本由研发通过工程原件接口补入。将标题改为“苇溪雨洪探究课”，拖动图例右 12、上 8 像素，调序为预测、实验、读图、讲评、改造。[未存当前稿](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/live-v1/) revision 5。真实试运行两次跨页回到实验均保留当次记录，教师从读图到讲评，运行文档没有重启，退出试运行后手改仍未保存。[交接目录](file:///D:/Guoling-Acceptance/creation-full-1226/rain/glx/)保留原始结果。

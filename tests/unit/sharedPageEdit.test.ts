@@ -3,6 +3,8 @@ import { expect, it } from 'vitest'
 import { buildToc, entryPage, parseProjectDocuments, serializeProjectDocuments } from '../../src/core/v2/guolingProject'
 import { ProjectEditSession, type ProjectEditInput } from '../../src/core/v2/projectEdit'
 import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
+import { rebindSharedPages } from '../../src/core/v2/sharedPageRebind'
+import { htmlPageStructure } from '../../src/renderer/editing/htmlPageStructure'
 
 const path = 'story.html'
 const slides = '<main><section class="slide" id="sea"><h2>海</h2></section>' +
@@ -40,6 +42,40 @@ function edit(session: ProjectEditSession, ...operations: ProjectEditInput['oper
   session.edit({ expectedRevision: session.revision, operationId: 'edit-' + session.revision, operations })
   return session.snapshot()
 }
+
+const linked = `<nav><button data-panel="sea"><span>1</span>海</button><button data-panel="sun"><span>2</span>日</button><button data-panel="moon"><span>3</span>月</button></nav>
+  <main><section id="sea">甲<button data-panel="sun">前往</button></section>
+    <section id="sun" hidden>乙</section><section id="moon" hidden>丙</section></main><script src="lesson.js"></script>`
+
+it('uses original controls and keys when reordering an externally scripted deck', () => {
+  const session = setup(linked)
+  const before = session.snapshot()
+  const moved = edit(session, { op: 'page.move', pageId: 'p2', index: 0 })
+  const html = String(moved.files[path])
+  expect(moved.deck.pages.filter(p => p.view).map(p => [p.view!.key,p.title])).toEqual([['moon','月'],['sea','海'],['sun','日']])
+  expect(html).toContain('<button data-panel="moon"><span>1</span>月</button><button data-panel="sea"><span>2</span>海</button>')
+  expect(html).toContain('<section id="sea">甲<button data-panel="sun">前往</button></section>')
+  expect(html).toContain('<script src="lesson.js"></script>')
+  expect(sharedPageSource(html)?.pages.map(p => p.key)).toEqual(['moon','sea','sun'])
+  const outline = htmlPageStructure(linked, ['1 海','2 日','3 月'].map(title => ({kind:'tab',title})))!
+  expect(outline.update({kind:'order',ids:[2,0,1].map(i=>outline.pages[i].id)})).toBe(html)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files[path]).toBe(linked)
+  const draft = structuredClone(before)
+  draft.files[path] = linked.replace('甲','甲一')
+  expect(rebindSharedPages(before,draft)).toBe(false)
+  draft.files[path] = linked.replace('海','深海')
+  expect(rebindSharedPages(before,draft)).toBe(true)
+  expect(draft.deck.pages[0].title).toBe('深海')
+})
+
+it('requires unambiguous navigation and mutually exclusive panels, leaving prose and unrelated controls alone', () => {
+  expect(sharedPageSource(linked.replaceAll(' hidden',''))).toBeUndefined()
+  expect(sharedPageSource(linked.replace('data-panel="sun"','data-panel="sea"'))).toBeUndefined()
+  expect(sharedPageSource(linked.replace('id="sun"','id="sea"'))).toBeUndefined()
+  expect(sharedPageSource(linked.replace(/<nav>.*<\/nav>/,''))).toBeUndefined()
+  expect(sharedPageSource(linked.replaceAll('data-panel','aria-controls'))?.kind).toBe('tab')
+})
 
 it('跨程序拖动只改编排，同源多选移动按最终顺序写回一次，入口仍指向原页', () => {
   const session = setup(slides)

@@ -11,7 +11,7 @@ import type { ProgramRouteEdit } from './programRoutes'
 type Patch = HtmlSpan & { text: string }
 type Element = HtmlElementIndexEntry
 type Page = { id: string; title: string; copyId?: string; copyIssue?: string; deleteIssue?: string }
-type Kind = 'sections' | 'slide' | 'reveal'
+type Kind = 'sections' | 'slide' | 'reveal' | 'tab'
 type Program = { ast: Syntax; selector: string; active?: string; inactive?: 'hidden' | 'aria-hidden' | 'display'
   fixed: boolean; setter: boolean }
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ')
@@ -93,15 +93,52 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
       selector = 'section'
     }
   }
-  if (!selected.length || expected && kind !== expected ||
+  if (!selected.length ||
     selected.some(el => !el.endTag || kind !== 'reveal' && el.parent !== selected[0].parent)) return
-  const children = selected.map(el => elements.filter(other => contains(el,other)))
   const text = (el: Element) => decodeHtmlEntities(raw(source,el.content).replace(/<!--[\s\S]*?-->|<[^>]+>/g,''))
+  // A navigation group can address the panels even when its script is in
+  // another file. A table of contents pointing at visible prose is not a deck.
+  function linkedSections() {
+    if (kind !== 'sections' || expected === 'sections' || selected.length < 2 ||
+      selected.filter(el => !attr(el,'hidden') && value(el,'aria-hidden') !== 'true').length !== 1) return
+    const ids = selected.map(el => el.id ?? '')
+    const keys = new Set(ids)
+    if (keys.has('') || keys.size !== ids.length || elements.filter(el => el.id && keys.has(el.id)).length !== ids.length) return
+    const groups: {buttons: Element[]; field:string}[] = []
+    for (const group of elements) {
+      if (group.name !== 'nav' && !['navigation','tablist'].includes(value(group,'role'))) continue
+      const buttons = elements.filter(el => parent(el) === group && el.name === 'button')
+      if (buttons.length !== ids.length || buttons.some(button => !button.endTag || !normalize(value(button,'aria-label') || text(button))
+        || value(button,'type') !== 'button' && (attr(button,'form') || elements.some(el => el.name === 'form' && contains(el,button))))) continue
+      const field = attrs(buttons[0]).find(a => (a.name === 'aria-controls' || a.name.startsWith('data-')) &&
+        buttons.every((button,i) => value(button,a.name).replace(/^#/,'') === ids[i]))?.name
+      if (field) groups.push({buttons, field})
+    }
+    if (groups.length !== 1) return
+    const {buttons, field} = groups[0]
+    // Renumber only a separate, complete sequence of ordinal markers. Keep
+    // numbers in the lesson text, scores and other button content untouched.
+    const markers = buttons.map((button,i) => elements.find(el => parent(el) === button && el.endTag &&
+      raw(source,el.content).trim() === String(i+1) && text(button).trim() !== String(i+1)))
+    const numbers = markers.every(n => !!n) ? markers : undefined
+    const titles = buttons.map((button,i) => {
+      const marker = numbers?.[i]
+      const content = marker ? source.slice(button.content.start, marker.full.start) + source.slice(marker.full.end,button.content.end)
+        : raw(source,button.content)
+      return normalize(value(button,'aria-label') || decodeHtmlEntities(content.replace(/<!--[^]*?-->|<[^>]+>/g,' '))).slice(0,100)
+    })
+    return { buttons, field, ids, numbers, titles }
+  }
+  const navigation = linkedSections()
+  if (navigation) { kind = 'tab'; selector = undefined }
+  if (expected && kind !== expected) return
+  const children = selected.map(el => elements.filter(other => contains(el,other)))
   const pages: Page[] = selected.map((el, i) => {
     const heading = children[i].find(child => /^h[1-6]$/.test(child.name) || kind !== 'reveal' && value(child,'role') === 'heading')
     const body = text(heading ?? el).trim()
     let title: string
-    if (program) title = normalize(body).slice(0,50)
+    if (navigation) title = navigation.titles[i]
+    else if (program) title = normalize(body).slice(0,50)
     else if (kind === 'reveal') {
       const caption = !heading && attr(el,'data-markdown') ? body.split(/\r?\n/)[0].replace(/^#{1,6}\s+/,'') : body
       const image = children[i].find(child => child.name === 'img' && attr(child, 'alt'))
@@ -109,7 +146,8 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
     } else title = value(el,'data-title') || normalize(value(heading ?? el,'aria-label') || body).slice(0,100)
     return { id: '@' + el.full.start, title: title || '第 ' + (i+1) + ' 页', copyId: '@copy-' + el.full.start }
   })
-  if (labels && (pages.length !== labels.length || pages.some((page,i) => normalize(page.title) !== normalize(labels[i])))) return
+  if (labels && (pages.length !== labels.length || pages.some((page,i) => normalize(page.title) !== normalize(labels[i]) &&
+    (!navigation || text(navigation.buttons[i]).replace(/\s+/g,'') !== labels[i].replace(/\s+/g,''))))) return
 
   const ast = program?.ast ?? (/<script\b|\son\w+\s*=/i.test(source) ? syntax(scripts(source,'html',undefined,'interactive').inputs) : undefined)
   const cursor = selector && ast ? domPageCursor(source, pages.length, selector, ast) : undefined
@@ -125,6 +163,7 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
   for (const [i, list] of owned.entries()) {
     if (pages.length === 1) pages[i].deleteIssue = '至少保留一页。'
     else pages[i].deleteIssue = cursor?.protected.get(i)
+    if (navigation) block(i, '原程序按 ID 切换页面，请在源码中同步增删导航和内容。')
     for (const el of list) {
       if (el.id) ids.set(el.id, i)
       if (el.name === 'script' && !/^(?:application\/json|text\/template)$/i.test(value(el,'type')))
@@ -292,7 +331,7 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
           modify(el,'data-title',title || pages[i].title + ' 副本')
         }
       }
-      if (kind !== 'reveal') {
+      if (kind !== 'reveal' && !navigation) {
         // The startup cursor is positional. Move the initial visibility
         // attributes to that slot without moving any unrelated classes.
         if (marker) {
@@ -333,6 +372,14 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
       }
       const from = change.kind === 'order' ? order[i] : i
       const at = change.kind === 'order' ? i : order.indexOf(i)
+      if (navigation && from !== i) {
+        const {buttons,numbers} = navigation
+        const marker = numbers?.[from]
+        const patchesForButton = marker ? [{ ...marker.content, text:raw(source,marker.content).replace(/\d+/,String(i+1)) }] : []
+        const text = apply(source,patchesForButton,buttons[from].full)
+        if (text === undefined) return
+        patches.push({ ...buttons[i].full, text })
+      }
       let text = render(from, at, false)
       if (text === undefined) return
       if (i === clone) {
@@ -360,18 +407,19 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
       const candidates = elements.filter(el => el.name === match[1] && el.siblingIndex + 1 === number &&
         match[2].split('.').slice(1).every(c => classes(el).includes(c)))
       if (candidates.length !== 1) return
-      const origin = selected.indexOf(candidates[0])
+      const group = navigation?.buttons.includes(candidates[0]) ? navigation.buttons : selected
+      const origin = group.indexOf(candidates[0])
       if (origin < 0) return
       const slots = order.flatMap((page, to) => {
         if (page !== origin) return []
-        if (change.kind === 'order') return [selected[to].siblingIndex+1]
+        if (change.kind === 'order') return [group[to].siblingIndex+1]
         return [number + to - origin]
       })
       if (slots.length === 1 && slots[0] === number) return
       return slots.map(slot => ({ ...address, selector:selector.replace(match[0], match[0].replace(/\d+\)$/,slot + ')')) }))
     })
   }
-  return { overview:{ kind, pages, orderIssue }, edit }
+  return { overview:{ kind, pages, orderIssue, ...(navigation && { navigation: {field:navigation.field, ids:navigation.ids} }) }, edit }
 }
 
 export function inspectDOMPages(source: string, labels?: readonly string[], kind?: Kind) {

@@ -260,8 +260,9 @@ export function sharedPageBridge(source:string,kind:Kind,keys?:readonly (string|
     mount = '()=>('+deckControl.toString()+')(('+innerPageControls.toString()+')(null,{read:()=>[]},null,('+revealSlides.toString()+')))'
   } else {
     const panels = kind === 'tab' ? 'tabs' : '('+htmlPanelNavigation.toString()+')(document,turns,[],undefined,tabs)'
+    const navigation = kind === 'tab' && inspectDOMPages(source,undefined,'tab')?.navigation
     mount = '()=>{const turns=('+panelTurns.toString()+')(document),tabs=('+htmlTabNavigation.toString()+
-      ')(document,turns);return ('+panelControl.toString()+')('+json(kind)+','+panels+')}'
+      ')(document,turns'+(navigation ? ','+json(navigation) : '')+');return ('+panelControl.toString()+')('+json(kind)+','+panels+')}'
   }
   const script = (';((readCursor)=>{const __name=fn=>fn;('+connect.toString()+')('+json(kind)+','+mount+');})('+cursor+');')
     .replace(/<\/script/gi,'<\\/script')

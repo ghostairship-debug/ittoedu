@@ -13,12 +13,11 @@ type Previous = Pick<ProjectData, 'deck' | 'files'>
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-// Menu and tab rows come from script records, including JSON text overrides.
-// Keep the tags too: event attributes, script types and delegated selectors
-// are inputs. CSS and document prose alone cannot change these records.
-function sameCollectionInputs(before: string, after: string) {
+// A tab title can also come from the original DOM navigation button.
+// Menu collections use only scripts, tags and event attributes.
+function sameCollectionInputs(before: string, after: string, tabs: boolean) {
   const inputs = (source: string) => scanHtmlSource(source).tokens.filter(t =>
-    t.kind === 'start-tag' || t.kind === 'end-tag' || t.rawKind === 'script')
+    t.kind === 'start-tag' || t.kind === 'end-tag' || t.rawKind === 'script' || tabs && t.kind === 'text')
   const left = inputs(before), right = inputs(after)
   return left.length === right.length && left.every((token, i) => {
     const other = right[i]
@@ -198,7 +197,7 @@ export function rebindSharedPages(before: Previous, draft: ProjectData) {
     // reader. Use the same comparison as the frame patch, including undo.
     if ((hasLiveStyles(prior) || hasLiveStyles(html)) && entryStyleChanges(prior, html)) continue
     const kind = old[0].view!.kind
-    if ((kind === 'tab' || kind === 'menu') && sameCollectionInputs(prior, html)) continue
+    if ((kind === 'tab' || kind === 'menu') && sameCollectionInputs(prior, html, kind === 'tab')) continue
     const next = sharedPageSource(html)
     // For a complete, keyed program the deck can already identify every
     // fresh row. Only changed or ambiguous identities need the old parse.

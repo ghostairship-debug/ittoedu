@@ -62,7 +62,7 @@ export function htmlPageStructure(source: string, items: readonly OutlineEntry[]
     const owner = 'owner' in items[0] ? items[0].owner : undefined
     const group = inspectCollectionPages(html, labels, owner)
     if (group?.kind === kind) return { ...group, update: (edit,redirect) => wrap(applyCollectionPageEdit(html, edit, labels, owner, redirect)) }
-    return
+    if (kind === 'menu') return
   }
   const titles = kind === 'sections' ? undefined : labels
   const dom = inspectDOMPages(html, titles, kind)

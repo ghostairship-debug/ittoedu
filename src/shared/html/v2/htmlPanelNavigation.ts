@@ -10,7 +10,7 @@ export interface HtmlPanel {
 }
 
 /** Shared by the author outline and the compact tab-only player. */
-export function htmlTabNavigation(doc:Document, turns:ReturnType<typeof panelTurns>) {
+export function htmlTabNavigation(doc:Document, turns:ReturnType<typeof panelTurns>, navigation?: {field:string;ids:string[]}) {
   const { visible, confirmed } = turns
   const label = (node: Element) => (node.getAttribute('aria-label')?.trim()
     || Array.from(node.childNodes, child => child.textContent).join(' ')).trim().replace(/\s+/g, ' ').slice(0, 100)
@@ -38,6 +38,19 @@ export function htmlTabNavigation(doc:Document, turns:ReturnType<typeof panelTur
       if (!visible(group)) continue
       const tabs = Array.from(group.querySelectorAll<HTMLElement>('[role=tab],button'))
         .filter(node => node.closest('[role=tablist],nav,[role=navigation]') === group && visible(node))
+      if (navigation) {
+        const {field,ids} = navigation
+        if (tabs.length !== ids.length || !tabs.every((tab,i) => tab instanceof HTMLButtonElement &&
+          (!tab.form || tab.type === 'button') && tab.getAttribute(field)?.replace(/^#/,'') === ids[i])) continue
+        // The application's own listener may refuse a turn. A selected
+        // button alone cannot prove that the requested panel became visible.
+        const active = ids.map(id => doc.getElementById(id)).map(target => !!target && visible(target))
+        if (active.filter(Boolean).length !== 1) continue
+        tabs.forEach((node,i) => rows.push({ node, panel: {
+          kind:'tab', title:label(node), active:active[i], disabled:node.matches(':disabled,[aria-disabled=true]'),
+        } }))
+        continue
+      }
       if (tabs.filter(selected).length !== 1 || !tabs.every(tab => tabControl(group, tab))) continue
       if (tabs.length === 1 && !group.matches('[role=tablist]') && !tabs[0].matches('[role=tab]') &&
         !Array.from(tabs[0].classList).some(name => /(?:^|[-_])tab$/i.test(name))) continue

@@ -99,6 +99,32 @@ it('waits for hydration without speculative clicks, refuses disabled tabs and re
   expect(errors).toEqual([])
 })
 
+it('follows the original navigation buttons, confirms visible panels, and keeps answers on a round trip', async () => {
+  const {frame,send,events,errors} = await mount(`
+    <nav><button data-dest="one">Start</button><button data-dest="two">Next</button></nav>
+    <main><section id="one"><input></section><section hidden id="two">Finish</section></main>
+    <output>0</output>
+    <script>
+      document.querySelector('nav').onclick=e=>{
+        document.querySelector('output').textContent++
+        e.target.setAttribute('aria-current','step')
+        if (!document.querySelector('input').value) return
+        document.querySelectorAll('section').forEach(node=>node.hidden=node.id!==e.target.dataset.dest)
+      }
+    </script>`,'tab')
+  expect(await send()).toBe(0)
+  expect(await send(1)).toBe(false)
+  expect(await send()).toBe(0)
+  expect(await frame.locator('output').textContent()).toBe('1')
+  await frame.locator('input').fill('keep')
+  expect(await send(1)).toBe(true)
+  await frame.getByText('Start').click()
+  await expect.poll(events).toBe('0/-,')
+  expect(await frame.locator('input').inputValue()).toBe('keep')
+  expect(await frame.locator('output').textContent()).toBe('3')
+  expect(errors).toEqual([])
+})
+
 it('addresses Reveal leaf sections using the live deck and confirms a refused turn',async () => {
   const {frame,send,errors} = await mount(`
     <div class="reveal"><div class="slides"><section><section>A</section><section>B</section></section>
