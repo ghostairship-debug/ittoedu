@@ -128,6 +128,7 @@ import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
+import { scriptRepair } from './pageScriptRepair'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
@@ -4431,7 +4432,7 @@ export class ExecutionEngine {
     const fits = (sources: SourcePart[]) => prepared(sources).tokens <= inputLimit
     const flush = async () => {
       if (!packet.length) return true
-      const next = await this.summarizeContextPart(active, selection, prepared(packet))
+      const next = await this.auxiliaryText(active, selection, prepared(packet), 'context-summary', this.id())
       if (!next) return false
       summary = next; packet = []; lastCandidate = undefined; return true
     }
@@ -4469,18 +4470,23 @@ export class ExecutionEngine {
     if (!await flush()) return undefined
     return { summary: summary ?? '该存档区间没有新的公开文本；原记录可按来源回读。', throughMessage: Math.min(until, record.messages.length) }
   }
-  private async summarizeContextPart(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext): Promise<string | undefined> {
+  private async auxiliaryText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
+    kind: 'context-summary' | 'page-repair', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
-    const requestId = this.id(), request: ExecutionRunRecord['requests'][number] = { requestId, kind: 'context-summary', state: 'sending',
+    const summary = kind === 'context-summary'
+    const timing: NonNullable<ExecutionRunRecord['requests'][number]['timing']> = { preparationStartedAt, preparationFinishedAt: this.now() }
+    const request: ExecutionRunRecord['requests'][number] = { requestId, kind, state: 'sending', timing,
       selection: { connectionId: selection.connection.id, connectionRevision: selection.connection.revision,
         provider: selection.connection.provider, model: selection.model, billingKind: selection.connection.billing.kind } }
     record.requests.push(request); await this.checkpoint(record)
-    await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'context', label: '正在整理上下文，保留目标和已有结论' })
+    await this.event(record, 'run-state', 'run.state', { status: 'running', phase: summary ? 'context' : 'generating',
+      label: summary ? '正在整理上下文，保留目标和已有结论' : '正在修复网页运行错误' })
     try {
+      timing.adapterEnteredAt = this.now()
       const stream = context.prepared ? context.prepared.stream(requestId, { signal: active.controller.signal })
         : this.options.provider.stream({ requestId, selection, messages: context.messages, tools: [],
-          sessionAffinity: { key: `conversation:${active.affinityConversationId}:context-summary` } }, { signal: active.controller.signal })
+          sessionAffinity: { key: `conversation:${active.affinityConversationId}:${kind}` } }, { signal: active.controller.signal })
       for await (const event of stream) {
         if (active.stopped) break
         if (event.type === 'usage.reported') {
@@ -4492,15 +4498,19 @@ export class ExecutionEngine {
         if (event.type === 'response.failed') { request.state = 'failed'; request.failure = event.failure; break }
         if (event.type === 'response.completed') {
           request.state = 'completed'; request.responseId = event.responseId; request.actualModel = event.actualModel
+          timing.completedAt = this.now(); request.finishReason = event.finishReason
           if (event.usage) { request.usage = structuredClone(event.usage); request.inputTokens = event.usage.inputTokens; request.outputTokens = event.usage.outputTokens }
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
-          return event.assistant.content?.trim().slice(0, 6000) || undefined
+          const text = event.assistant.content?.trim()
+          return (summary ? text?.slice(0, 6000) : text) || undefined
         }
       }
-    } catch { /* Advisory summarization failing must not lose receipts or restart actual work. */ }
-    if (request.state === 'sending') { request.state = 'failed'; request.failure = { outcome: 'unknown', kind: active.stopped ? 'aborted' : 'protocol', code: 'context-summary-incomplete', message: '上下文笔记未完成；原记录、来源与已有工作笔记均保留' } }
+    } catch { /* Auxiliary generation cannot modify a document. */ }
+    timing.completedAt = this.now()
+    if (request.state === 'sending') { request.state = 'failed'; request.failure = { outcome: 'unknown', kind: active.stopped ? 'aborted' : 'protocol',
+      code: kind + '-incomplete', message: summary ? '上下文笔记未完成；原记录、来源与已有工作笔记均保留' : '未收到完整的网页修复建议，已保留原稿。' } }
     await this.checkpoint(record)
     return undefined
   }
@@ -6578,6 +6588,34 @@ export class ExecutionEngine {
       || verifyEffectiveDraftIdentity(draft, await this.currentPage(page.path)) !== 'verified'
   }
 
+  /** An incomplete proposal hands the original draft to the usual reviewer.
+   * Once a patch is dispatched it owns this attempt, including unknown outcomes. */
+  private async repairScript(active: ActiveRun, inspection: PageInspection, message: string): Promise<boolean | undefined> {
+    const { record } = active, { page } = inspection
+    if (!active.entryMenu?.some(t => t.name === 'file.patch')) return
+    const started = this.now(), plan = scriptRepair(inspection, message, SELECTION_PREVIEW_CHARS)
+    if (!plan) return
+    const requestId = this.id(), steering = userSteeringCount(record)
+    const context = this.preparePayload(record.input.selection, plan.messages, [],
+      { key: 'conversation:' + active.affinityConversationId + ':page-repair' })
+    const answer = await this.auxiliaryText(active, record.input.selection, context, 'page-repair', requestId, started)
+    if (active.stopped || await this.applySteering(active)) return false
+    const partial = (detail: string) => {
+      record.status = 'partial'; record.remainingGoal = [detail]
+      return true
+    }
+    if (await this.pageChanged(active, page)) return partial('当前稿已变，已保留你的修改。')
+    if (record.requests.at(-1)?.state === 'failed') return partial('网页已保存，未收到完整修复建议。' + message)
+    const patch = answer && plan.patch(answer)
+    if (!patch) return
+    const tool = await this.executeHost(active, requestId + ':repair', requestId, patch, steering)
+    if (active.stopped || await this.applySteering(active)) return false
+    const review = await this.reviewPageRepair(active, page, [tool], requestId, steering)
+    if (active.stopped || await this.applySteering(active)) return false
+    if (!review?.inspection) return partial(tool.result?.kind === 'error' ? tool.result.message : '未确认返修已保存并通过复验。')
+    return this.finishPage(active, [tool], review.inspection, false)
+  }
+
   /** Finish only the batch for which these observations were collected. */
   private async finishPage(active: ActiveRun, calls: ExecutionToolRecord[], inspection: PageInspection, continuePage: boolean) {
     const { record } = active
@@ -6598,6 +6636,10 @@ export class ExecutionEngine {
       settleInspection(inspection, draft, verdict.status)
       page.repairing = verdict.detail
       active.pageReview = page
+      if (calls.length === 1 && calls[0]?.call.name === pageCreation && verdict.issue?.kind === 'runtime-error') {
+        const done = await this.repairScript(active, inspection, verdict.issue.message)
+        if (done !== undefined) return done
+      }
       if (draft && active.pageWindow?.callId !== draft.callId) {
         active.entryMenu = pageFollowupTools(active.workspaceTools!)
         active.pageWindow = { callId: draft.callId, path: draft.path, start: record.messages.length, result: { kind: 'read',

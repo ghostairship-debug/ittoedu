@@ -1385,7 +1385,7 @@ const checkPage = { name: 'view.check' as const, input: { path: 'index.html', de
   steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
 
 function previewPage(documents: DocumentHostService,
-  mode: 'ok' | 'warning' | 'error' | 'initial-error' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
+  mode: 'ok' | 'warning' | 'error' | 'initial-error' | 'missing-counter' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
   root?: string, onClick?: (documentId: string) => Promise<string>) {
   let viewport = { width: 390, height: 844 }
   documents.tools.configureHostServices({ ...(root && { deliveries: new DocumentDeliveryService({
@@ -1403,11 +1403,13 @@ function previewPage(documents: DocumentHostService,
         viewport = (action.input as { viewport?: typeof viewport }).viewport ?? viewport
       const broken = typeof mode === 'function' ? mode(revision, viewport.width) : mode === 'broken-image'
       const level = mode === 'initial-error' && revision === 0 ? 'error' : mode
+      const error = mode === 'missing-counter' && revision === 0 ? 'Uncaught ReferenceError: counter is not defined' : undefined
       const text = !clicked ? '计数' : onClick ? await onClick(documentId) : mode === 'unverified' ? '计数' : '1'
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
         viewport,
         ...(broken && { observationIssues: [{ kind: 'image-load-failed' as const, target: 'cover' }] }),
-        errors: level === 'error' || level === 'warning'
+        ...(error && { currentUrl: 'index.html', observationIssues: [{ kind: 'runtime-error' as const, message: error }] }),
+        errors: error ? [{ level: 'error' as const, message: error, source: 'index.html', line: 1 }] : level === 'error' || level === 'warning'
           ? [{ level, message: level === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
         ...(clicked && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
@@ -1736,6 +1738,54 @@ it.each(['html.create', 'file.write'] as const)('hands over a text fragment matc
   expect(await service.events.findEvent(run.input.conversationId, run.runId + ':terminal'))
     .toMatchObject({ type: 'run.end', data: { status: 'partial', remainingGoal: run.remainingGoal } })
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
+const scriptFailure = { ...submitPage, input: { ...submitPage.input, content:
+  submitPage.input.content.replace('</body>', '<p>不要回传整页</p><script>counter++;</script></body>') } }
+const fixScript = JSON.stringify({ 1: 'let counter = 1;' })
+
+it('repairs a located script once with no tools, a host patch, save and original steps', async () => {
+  const { send, documents, workspace, requests } = await fixture([scriptFailure, fixScript])
+  const clicked = vi.fn(async () => '1')
+  previewPage(documents, 'missing-counter', workspace.rootPath, clicked)
+  const run = await send('创建能点击加一的计数网页。')
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toEqual([])
+  expect(JSON.stringify(requests[1].messages)).toContain('counter++;')
+  expect(JSON.stringify(requests[1].messages)).not.toMatch(/不要回传整页|index\.html|image_url/)
+  expect(run.requests[1]).toMatchObject({ kind: 'page-repair', state: 'completed' })
+  expect(run.tools.filter(t => ['file.patch', 'file.save'].includes(t.call.name))).toMatchObject([
+    { origin: 'host', call: { name: 'file.patch', input: { expectedVersion: expect.any(String) } } },
+    { origin: 'host', call: { name: 'file.save' } },
+  ])
+  expect(clicked).toHaveBeenCalledTimes(1)
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content.replace('counter++;', 'let counter = 1;'))
+})
+
+it('keeps a human revision made during a no-tool script repair', async () => {
+  const { send, documents, workspace, requests } = await fixture([scriptFailure, fixScript], 'supported', async turn => {
+    if (turn !== 2) return
+    const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, 'index.html'))
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: '<p>我的新稿</p>' } } })
+  })
+  previewPage(documents, 'missing-counter', workspace.rootPath)
+  const run = await send('创建计数网页。', {}, 'partial')
+  expect(requests).toHaveLength(2)
+  expect(run.tools.some(t => t.call.name === 'file.save' || t.call.name === 'file.patch')).toBe(false)
+  expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: '<p>我的新稿</p>' } }])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content)
+})
+
+it.each(['{"99":"bad"}', '{"1":"let counter = ("}'])('falls back to the page tools once for an unknown repair fragment or invalid syntax (%s)', async proposal => {
+  const { send, documents, workspace, requests } = await fixture([scriptFailure, proposal,
+    { name: 'file.patch', input: { oldText: 'counter++;', newText: 'let counter = 1;' } }])
+  previewPage(documents, 'missing-counter', workspace.rootPath)
+  const run = await send('创建计数网页。')
+  expect(requests).toHaveLength(3)
+  expect(requests[1].tools ?? []).toEqual([])
+  expect(requests[2].tools?.length).toBeGreaterThan(0)
+  expect(run.tools.filter(t => t.call.name === 'file.patch')).toHaveLength(1)
 })
 
 it('repairs a load failure before dispatching the original steps once', async () => {

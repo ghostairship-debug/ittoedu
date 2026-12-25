@@ -23,6 +23,9 @@ interface Hints {
 }
 interface Candidate {
   role: 'candidate'
+  runtime?: 'unbound' | 'method' | 'initializer' | 'related'
+  visibleNames?: string[]
+  memberUses?: string[]
   file: string
   basis: string
   text: string
@@ -98,9 +101,9 @@ function dynamicCall(node: AnyNode) {
 
 // A runtime diagnostic may have no DOM target or stack. Prefer a free use and
 // the declaration in a different scope over every valid use of the same name.
-function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, generated: Set<AnyNode>,
-  add: (start: number, end: number, basis: string, score: number) => void) {
-  const uses = new Map<AnyNode, { start: number; end: number; count: number }>(), heads = new Set<AnyNode>()
+function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, generated: Set<AnyNode>, onLine: (n: AnyNode) => boolean,
+  add: (start: number, end: number, basis: string, score: number, use?: AnyNode) => void) {
+  const uses = new Map<AnyNode, { start: number; end: number; count: number; node: AnyNode; first: boolean }>(), heads = new Set<AnyNode>()
   for (const n of ast.nodes) {
     if (n.type !== 'Identifier' || n.name !== name || dynamic.has(n)) continue
     const { offset, attribute } = ast.script(n)
@@ -114,7 +117,10 @@ function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, genera
     const binding = ast.bindingAt(n, name)
     if (binding !== undefined && binding !== n) continue
     const previous = !binding && uses.get(scope)
-    if (previous) { previous.count++; continue }
+    if (previous) {
+      previous.count++
+      if (onLine(previous.node) || !onLine(n)) continue
+    }
     // Prefer a complete patchable statement. On a long minified line use
     // the largest short expression around the identifier, never a prefix.
     let part: AnyNode = n
@@ -123,50 +129,93 @@ function referenceSpans(ast: Syntax, name: string, dynamic: Set<AnyNode>, genera
       part = p
       if (p.type === 'VariableDeclaration' || p.type.endsWith('Statement')) break
     }
-    if (!binding) uses.set(scope, { start: offset + part.start, end: offset + part.end, count: 1 })
-    else if (part !== n) add(offset + part.start, offset + part.end, 'declaration · ' + name, 14)
+    // The method accepting a short callback determines its arguments. Keep
+    // the arrow, parameters and body together, including an expression body.
+    const owner = ast.parent(scope)
+    if (isFunction(scope) && owner?.type === 'CallExpression' && owner.arguments.some(arg => arg === scope)
+      && owner.end - owner.start <= 550 && !generated.has(owner)) part = owner
+    if (!binding) uses.set(scope, { start: offset + part.start, end: offset + part.end, count: previous ? previous.count : 1, node: n, first: !previous })
+    if (part === owner) continue
+    if (binding && part !== n) add(offset + part.start, offset + part.end, 'declaration · ' + name, 14)
     if (!isFunction(scope) || heads.has(scope) || scope.params.some(p => generated.has(p))) continue
     heads.add(scope)
-    const owner = ast.parent(scope)
     const start = owner?.type === 'VariableDeclarator' && owner.id.type === 'Identifier'
       || (owner?.type === 'MethodDefinition' || owner?.type === 'Property') && !owner.computed ? owner.start : scope.start
     const end = scope.body.start + Number(scope.body.type === 'BlockStatement')
     add(offset + start, offset + end, 'function scope · ' + name, binding ? 12 : 13)
   }
-  for (const { start, end, count } of uses.values())
-    add(start, end, 'unbound reference · ' + name + (count > 1 ? ' · 同一作用域共 ' + count + ' 处，列首处' : ''), 15)
+  for (const { start, end, count, node, first } of uses.values()) {
+    const note = count > 1 ? ' · 同一作用域共 ' + count + (first ? ' 处，列首处' : ' 处，列报错行') : ''
+    add(start, end, 'unbound reference · ' + name + note, onLine(node) ? 15 : 9, node)
+  }
+}
+
+// A read of a local in its own initializer can hide a similarly named member.
+// Only offer actual uses whose receiver resolves to the same visible binding.
+function initializerSpan(ast: Syntax, name: string, line: number | undefined, dynamic: Set<AnyNode>,
+  span: ReturnType<typeof locate>): Candidate | undefined {
+  const matches = ast.nodes.flatMap(n => {
+    if (n.type !== 'VariableDeclarator' || n.id.type !== 'Identifier' || n.id.name !== name
+      || !n.init || dynamic.has(n) || ast.script(n).attribute) return []
+    const declaration = ast.parent(n)
+    if (declaration?.type !== 'VariableDeclaration' || declaration.kind === 'var') return []
+    let base: AnyNode = n.init
+    while (base.type === 'MemberExpression') base = base.object
+    if (base.type !== 'Identifier' || ast.bindingAt(base, base.name) !== n.id) return []
+    const { offset } = ast.script(n)
+    const part = span(offset + n.start, offset + n.end, 'self reference · ' + name)
+    return line && (line < part.startLine || line > part.endLine) ? [] : [{ n, part }]
+  })
+  if (matches.length !== 1) return
+  const { n, part } = matches[0]!
+  const uses = new Set<string>()
+  for (const m of ast.nodes) {
+    if (m.type !== 'MemberExpression' || property(m.property, m.computed) !== name
+      || m.object.type !== 'Identifier' || dynamic.has(m) || ast.script(m).attribute) continue
+    const id = ast.bindingAt(m.object, m.object.name)
+    if (id && id !== n.id && ast.bindingAt(n, m.object.name) === id) uses.add(ast.source(m))
+  }
+  return { ...part, runtime: 'initializer', memberUses: [...uses] }
 }
 
 /** A failing method can be correct in the callee but receive the wrong value.
  * Show direct call sites as candidates, never as an inferred runtime stack. */
-function methodSpans(ast: Syntax, method: string, line: number, dynamic: Set<AnyNode>,
+function methodSpans(ast: Syntax, method: string, line: number | undefined, dynamic: Set<AnyNode>,
   span: ReturnType<typeof locate>, add: (candidate: Candidate, score: number) => void) {
-  for (const n of ast.nodes) {
+  const matches = ast.nodes.flatMap(n => {
     if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression' || ast.source(n.callee) !== method
-      || dynamic.has(n) || ast.script(n).attribute) continue
+      || dynamic.has(n) || ast.script(n).attribute) return []
     const { offset } = ast.script(n)
     const parent = ast.parent(n)
     const part = parent?.type === 'ExpressionStatement' ? parent : n
     const use = span(offset + part.start, offset + part.end, 'failing method · ' + method)
-    if (use.startLine !== line) continue
-    add(use, 16)
-    const owner = ast.enclosing(n), receiver = n.callee.object
-    if (owner?.type !== 'FunctionDeclaration' || !owner.id || receiver.type !== 'Identifier') return
-    const index = owner.params.findIndex(p => p === ast.bindingAt(receiver, receiver.name))
-    if (index < 0) return
-    add(span(offset + owner.start, offset + owner.body.start + 1, 'function scope · ' + receiver.name), 15)
-    const seen = new Map<string, number>()
-    for (const call of ast.nodes) {
-      if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== owner.id.name
-        || ast.bindingAt(call, owner.id.name) !== owner.id || dynamic.has(call) || ast.script(call).attribute) continue
-      const arg = call.arguments[index], value = arg ? ast.source(arg) : ''
-      const count = seen.get(value) ?? 0
-      if (count >= 2) continue
-      seen.set(value, count + 1)
-      const start = ast.script(call).offset
-      add(span(start + call.start, start + call.end, 'argument · ' + receiver.name), 14 - count)
-    }
-    return
+    return line && use.startLine !== line ? [] : [{ n, receiver: n.callee.object, offset, use }]
+  })
+  if (matches.length !== 1) return
+  const { n, receiver, offset, use } = matches[0]!
+  add({ ...use, runtime: 'method' }, 16)
+  if (receiver.type !== 'Identifier') return
+  const binding = ast.bindingAt(receiver, receiver.name), declaration = binding && ast.parent(binding)
+  if (declaration?.type === 'VariableDeclarator' && declaration.init && !dynamic.has(declaration)
+    && !ast.script(declaration).attribute) {
+    const start = ast.script(declaration).offset
+    add(span(start + declaration.start, start + declaration.end, 'receiver · ' + receiver.name), 15)
+  }
+  const owner = ast.enclosing(n)
+  if (owner?.type !== 'FunctionDeclaration' || !owner.id) return
+  const index = owner.params.findIndex(p => p === binding)
+  if (index < 0) return
+  add(span(offset + owner.start, offset + owner.body.start + 1, 'function scope · ' + receiver.name), 15)
+  const seen = new Map<string, number>()
+  for (const call of ast.nodes) {
+    if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== owner.id.name
+      || ast.bindingAt(call, owner.id.name) !== owner.id || dynamic.has(call) || ast.script(call).attribute) continue
+    const arg = call.arguments[index], value = arg ? ast.source(arg) : ''
+    const count = seen.get(value) ?? 0
+    if (count >= 2) continue
+    seen.set(value, count + 1)
+    const start = ast.script(call).offset
+    add(span(start + call.start, start + call.end, 'argument · ' + receiver.name), 14 - count)
   }
 }
 
@@ -219,8 +268,9 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
     }) && issue.message
   const reference = runtime && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError:\s*([$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*) is not defined\b/u.exec(runtime)?.[1]
   const method = runtime && /^(?:Uncaught(?: \(in promise\))? )?TypeError: (\S+) is not a function$/.exec(runtime)?.[1]
-  const line = method && captures.flatMap(r => observed(r)?.errors ?? [])
-    .find(e => e.level === 'error' && e.message === runtime && e.sourceLine)?.sourceLine
+  const initializer = runtime && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError: Cannot access '([^']+)' before initialization$/.exec(runtime)?.[1]
+  const diagnostic = runtime && captures.map(observed).map(r => r?.errors?.find(e =>
+    e.level === 'error' && e.message === runtime && (e.sourceLine || e.source && e.source === r.currentUrl))).find(Boolean)
   const entry = { file: page.path, source }, span = locate(entry)
   const supplied = hints.external ?? []
   const base = posix.dirname(sourcePath(page.path))
@@ -330,10 +380,28 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
         && n.init.arguments.some(arg => arg.type === 'Literal' && typeof arg.value === 'string' && terms.has(arg.value.replace(/^[.#]/, ''))))
         aliases.add(n.id)
     }
-    if (reference && file === entry) referenceSpans(ast, reference, insideDynamic, generated,
-      (start, end, basis, score) => offer(slice.scripts, position(start, end, basis), score))
-    if (method && line && file === entry) methodSpans(ast, method, line, new Set([...insideDynamic, ...generated]), position,
-      (candidate, score) => offer(slice.scripts, candidate, score))
+    const onLine = (node: AnyNode) => {
+      if (!diagnostic || !diagnostic.sourceLine) return true
+      const start = ast.script(node).offset + node.start
+      return position(start, start, '').startLine === diagnostic.sourceLine
+    }
+    if (reference && file === entry) referenceSpans(ast, reference, insideDynamic, generated, onLine,
+      (start, end, basis, score, use) => {
+        const candidate = position(start, end, basis)
+        if (diagnostic && !use) candidate.runtime = 'related'
+        if (use && diagnostic && onLine(use)) {
+          candidate.runtime = 'unbound'
+          const names = ast.visibleNames(use)
+          if (JSON.stringify(names).length <= limit / 4) candidate.visibleNames = names
+        }
+        offer(slice.scripts, candidate, score)
+      })
+    if (method && diagnostic && file === entry) methodSpans(ast, method, diagnostic.sourceLine, new Set([...insideDynamic, ...generated]), position,
+      (candidate, score) => offer(slice.scripts, { runtime: 'related', ...candidate }, score))
+    if (initializer && diagnostic && file === entry) {
+      const part = initializerSpan(ast, initializer, diagnostic.sourceLine, new Set([...insideDynamic, ...generated]), position)
+      if (part) offer(slice.scripts, part, 16)
+    }
     for (const input of js.inputs) {
       const raw = input.attribute?.valueSpan
       const score = input.elementOffset !== undefined && handlerScores.get(input.elementOffset)

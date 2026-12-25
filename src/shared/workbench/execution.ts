@@ -166,8 +166,8 @@ export interface ExecutionToolRecord {
 }
 export interface ExecutionModelRecord {
   requestId: string
-  /** An independent no-tool vision or context-note request is accounted alongside conversation requests. */
-  kind?: 'visual-analysis' | 'context-summary'
+  /** Auxiliary requests are metered alongside conversation requests and have no chat message. */
+  kind?: 'visual-analysis' | 'context-summary' | 'page-repair'
   selection?: { connectionId: string; connectionRevision: number; provider: string; model: string; billingKind: string }
   state: 'sending' | 'completed' | 'failed'
   actualModel?: string

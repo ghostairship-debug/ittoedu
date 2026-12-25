@@ -228,6 +228,48 @@ it('maps an instrumented error to the right repeated line and shows distinct arg
   expect(slice.scripts.some(s => s.startLine === 3 || s.text.includes('unrelated'))).toBe(false)
 })
 
+it('limits automatic script repairs to unambiguous entry errors and reports scoped names', () => {
+  function located(code: string, message: string, url: string, sourceLine?: number) {
+    const seen = frame({ currentUrl: 'index.html', errors: [{ level: 'error', source: url, message, sourceLine }],
+      quickFacts: { issues: [{ kind: 'runtime-error', message }] } })
+    const source = '<script>\n' + code + '\n</script>'
+    return slicePageFault({ ...inspect(undefined, seen), source }).scripts.filter(s => s.runtime && s.runtime !== 'related')
+  }
+  const missing = 'Uncaught ReferenceError: show is not defined'
+  const code = 'function display(){} function later(data){show(data)} function other(hidden){}'
+  expect(located(code, missing, 'helper.js')).toEqual([])
+  const names = located(code, missing, 'index.html')[0]?.visibleNames
+  expect(names).toEqual(expect.arrayContaining(['display', 'data']))
+  expect(names).not.toContain('hidden')
+  expect(located('if (false) show("idle");\nshow("real");', missing, 'index.html', 3)).toMatchObject([{ text: 'show("real");' }])
+  expect(located('show("different");', missing, 'index.html', 3)).toEqual([])
+  const broken = 'TypeError: item.toFix is not a function'
+  expect(located('item.toFix(2)', broken, 'index.html')).toHaveLength(1)
+  expect(located('item.toFix(2)', broken, 'other.html')).toHaveLength(0)
+  expect(located('item.toFix(2); item.toFix(4)', broken, 'index.html', 2)).toHaveLength(0)
+})
+
+it('includes the receiver initializer, short callback call and in-scope member uses for script repair', () => {
+  function located(code: string, message: string, sourceLine = 2) {
+    const seen = frame({ currentUrl: page.path, errors: [{ level: 'error', source: page.path, message, sourceLine }],
+      quickFacts: { issues: [{ kind: 'runtime-error', message }] } })
+    const source = '<script>\n' + code + '\n</script>'
+    const candidates = slicePageFault({ ...inspect(undefined, seen), source }).scripts.filter(s => s.runtime)
+    for (const c of candidates) expect(source.slice(c.startOffset, c.endOffset)).toBe(c.text)
+    return candidates
+  }
+  const parts = located('const list = getItem(); list.map(f); function other(){const list = hidden()}', 'TypeError: list.map is not a function')
+  expect(parts.map(s => s.text)).toEqual(['list.map(f);', 'list = getItem()'])
+  const callback = located('let ids = names.filter(() => position > 2)', 'ReferenceError: position is not defined')
+  expect(callback.map(s => s.text)).toEqual(['names.filter(() => position > 2)'])
+  const shadow = "ReferenceError: Cannot access 'search' before initialization"
+  const code = 'const dom = getUI(); function run(){const search = search.value;} dom.search.focus(); function other(hidden){hidden.search()}'
+  expect(located(code, shadow)).toMatchObject([{ text: 'search = search.value', memberUses: ['dom.search'] }])
+  expect(located(code, shadow, 3)).toEqual([])
+  expect(located('const search = f(); function f(){return search}', shadow)).toEqual([])
+  expect(located('function idle(){var search=search.value} alert(search); const search=1;', shadow)).toEqual([])
+})
+
 it('omits a source line when the preview or the original has ambiguous or rewritten context', () => {
   const block = 'a()\nb()\nc()\n'
   for (const [body, source] of [[block + block, block], [block, block + block], [block, 'a()\nb(x)\nc()\n']] as const)

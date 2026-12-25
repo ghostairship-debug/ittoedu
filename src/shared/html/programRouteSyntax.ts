@@ -260,6 +260,12 @@ export function syntax(inputs: Script[]) {
       if (declaration !== undefined) return declaration
     }
   }
+  function visibleNames(node: AnyNode) {
+    const names = new Set<string>()
+    for (let scope: Scope | undefined = context.get(node)!.frame; scope; scope = scope.outer)
+      if (scope.names) for (const name of scope.names.keys()) names.add(name)
+    return [...names]
+  }
   function ref(node: AnyNode): string | undefined {
     if (node.type === 'Identifier') {
       const id = bindingAt(node, node.name)
@@ -278,7 +284,7 @@ export function syntax(inputs: Script[]) {
     while (current && !isFunction(current) && current.type !== 'Program') current = parent(current)
     return current
   }
-  return { nodes, ref, script, source, key, parent, enclosing, bindingAt }
+  return { nodes, ref, script, source, key, parent, enclosing, bindingAt, visibleNames }
 }
 
 /** A circular deck wraps relative moves. An explicit in-range page number
