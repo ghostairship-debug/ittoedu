@@ -1,3 +1,4 @@
+import { excel1900Value, excel1904Offset as epochDays } from '../../../shared/workbench/officeCellValue'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import type { ColumnPermutation, RowPermutation } from '../../../shared/workbench/workbookStructure'
 import { WorkspaceViewConflict } from './sourceLink'
@@ -84,12 +85,6 @@ function copyIndex(sheet: Worksheet) {
   return { labels, headers, cells }
 }
 
-// 1904-01-01 is day 1462 in Excel's 1900 system, including its leap-day
-// compatibility offset. Retain fractional days for dates with times.
-const epochDays = 1462
-const comparable = (cell?: Cell) => typeof cell?.value === 'number' && cell.dateSystem === 1904
-  ? cell.value + epochDays : cell?.value ?? null
-
 // Re-saving a copy can rebuild the XML, shared strings and formula caches.
 // Import only direct inputs identified by the same row label and column
 // heading in all three copies. Never transplant a formula result as a value.
@@ -97,7 +92,7 @@ export function workbookCopyEdits(sent: Worksheet[], returned: Worksheet[], curr
   const edits: { sheet: string; cell: string; value: Cell['value'] }[] = []
   const notices = new Set<string>()
   const same = (a?: Cell, b?: Cell) => a?.formula === b?.formula &&
-    (a?.formula !== undefined || comparable(a) === comparable(b))
+    (a?.formula !== undefined || excel1900Value(a) === excel1900Value(b))
   for (const name of new Set([...sent, ...returned].map(sheet => sheet.name))) {
     const [base, incoming, local] = [sent, returned, current].map(sheets => sheets.find(sheet => sheet.name === name))
     if (!base || !incoming || !local || [incoming, local].some(s => s.sheetId !== base.sheetId || s.part !== base.part)) {

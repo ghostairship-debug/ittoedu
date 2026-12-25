@@ -1,10 +1,14 @@
 import path from 'node:path'
 import { z } from 'zod'
+import { columnName } from '../../../shared/workbench/xlsxCoordinates'
+import type { RecordSheet } from '../office/workflowTable'
+import type { XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
+import { tableMethod, documentMethod, recordOfficeInstructions, tableWithPlan } from './recordOffice'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { dataPageMethod, dataRangeSchema, selectData } from '../office/workflowData'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ExecutionStart } from '../../../shared/workbench/execution'
-import { visiblePoint } from '../../../shared/workbench/officeCellValue'
+import { excel1900Value, visiblePoint } from '../../../shared/workbench/officeCellValue'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
 import { briefInstructions, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
@@ -86,17 +90,48 @@ function pageRows(tables: Map<string, Table>, sheet: string | undefined, embed: 
   return rows.map(row => Object.fromEntries(chosen.map(({ column, name }) => [name, reading(row, column)])))
 }
 
-function workbookTool(brief: boolean): ModelToolDefinition {
+// Word uses displayed readings. Excel uses numeric inputs and evaluated formulas
+// with their original display formats, in the new workbook's 1900 date system.
+function officeRecords(name: string, table: Table, word: boolean) {
+  const { body, columns, names } = table
+  const rows = body.slice(1).map(row => columns.map(col =>
+    word ? reading(row, col) : excel1900Value(row.get(col))))
+  return { name, columns: names, rows }
+}
+
+// Apply source formats at the new coordinates, before any explicit output formats.
+// Hidden rows and columns have already been removed from the imported table.
+function copyNumberFormats(table: Table, sheet: XlsxCreationSheet) {
+  const fields = new Map(table.names.map((name, i) => [name, table.columns[i]]))
+  const formats: NonNullable<XlsxCreationSheet['regions']> = []
+  sheet.rows[0].forEach((label, i) => {
+    const source = fields.get(String(label))
+    if (!source) return
+    const column = columnName(i + 1)
+    for (let r = 1; r < table.body.length; r++) {
+      const format = table.body[r].get(source)?.numberFormat
+      if (!format || typeof sheet.rows[r][i] !== 'number') continue
+      formats.push({ range: column + (r + 1), numberFormat: format })
+    }
+  })
+  if (formats.length) sheet.regions = formats.concat(sheet.regions ?? [])
+}
+
+function workbookTool(brief: boolean, office: boolean): ModelToolDefinition {
+  const native = office ? z.toJSONSchema(tableWithPlan.omit({ shared: true })).properties : undefined
   return { name: 'workflow',
     description: '从当前 Excel 可见数据制作离线互动单页，填 method="' + dataPageMethod + '"、targetFile、embed。按原要求编写交互，自动嵌入全部选中行，无需抄表。多表填 sheet。embed:"all" 发布整张表，限制范围用 {where:{列名:原值},fields:["发布列"]}，筛选和选列均可单用。'
+      + (office ? '新建 Excel、Word 时不填 sheet 或 embed。原表公式取当前实算值，输出从 A 列连续排列可见列，保留原表名。' + recordOfficeInstructions : '')
       + (brief ? '新建 PPTX 时只填 targetFile 和 slides。' + briefInstructions : '其他任务用 tools.load。'),
     inputSchema: { type: 'object', additionalProperties: false,
-      properties: { ...(brief ? briefTool.inputSchema.properties as object : {}),
-        method: { type: 'string', enum: [dataPageMethod] }, sheet: { type: 'string' }, targetFile: { type: 'string' },
+      properties: { ...native, ...(brief ? briefTool.inputSchema.properties as object : {}),
+        method: { type: 'string', enum: office ? [dataPageMethod, tableMethod, documentMethod] : [dataPageMethod] },
+        ...(!office && { sheet: { type: 'string' } }), targetFile: { type: 'string' },
         embed: z.toJSONSchema(dataRangeSchema) as ModelToolDefinition['inputSchema'] } } }
 }
 
 export type WorkbookMaterial = {
+  workbookOffice?: { records(word: boolean): RecordSheet; applyFormats(sheet: XlsxCreationSheet): void }
   workbookBrief?: ReturnType<typeof prepareWorkflowBrief>
   workbookPage?: (sheet: string | undefined, embed: z.infer<typeof dataRangeSchema>) => ReturnType<typeof pageRows>
 }
@@ -139,7 +174,12 @@ export async function prepareWorkbookEntry(run: PresetRead, files?: AgentFileSer
     return pageRows(tables, sheet, embed)
   } : undefined
   if (!brief && !page) throw new Error('请用通用工具读取工作簿。')
-  return { tool: page ? workbookTool(!!brief) : briefTool, versions: [version], workbookBrief: brief, workbookPage: page,
+  const single = visible.size === 1 ? tables.entries().next().value : undefined
+  const workbookOffice: WorkbookMaterial['workbookOffice'] = single ? {
+    records: word => officeRecords(single[0], single[1], word),
+    applyFormats: sheet => copyNumberFormats(single[1], sheet),
+  } : undefined
+  return { tool: page ? workbookTool(!!brief, !!single) : briefTool, versions: [version], workbookBrief: brief, workbookPage: page, workbookOffice,
     summary: brief ? intro + brief.schema : '当前工作簿的可见表头与记录数，公式已按当前稿重算。\n'
       + JSON.stringify([...tables].map(([sheet, table]) => ({ sheet, fields: table.names, rows: table.body.length - 1 }))) }
 }

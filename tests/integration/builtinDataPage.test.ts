@@ -70,20 +70,28 @@ const svgTask = {
 
 async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.call & { embed?: object } }) | (Omit<typeof pageTask, 'call'> & {
   workbook?: boolean
+  csv?: string
   call: { method: string; targetFile: string; embed: 'all' | object; sheet?: string; plan?: Record<string, string> }
 }) = pageTask, editDuringAuthoring = false) {
   const { rows, call, instruction, fragment, changed } = spec
   const xlsx = 'workbook' in spec && spec.workbook
+  const csv = 'csv' in spec ? spec.csv : undefined
   const library = !xlsx && 'embed' in call && call.embed !== 'all' ? [{ ...libraryDraft({ name: '公开名录', brief: '', nodes: [
     { id: 'n1', kind: 'html', label: '公开名录', task: '发布公开的名称', needs: [] },
   ] }), id: 'list', enabled: true, updatedAt: 1, revision: 1 }] : []
   const root = await mkdtemp(join(tmpdir(), 'data-page-')), workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const multiple = 'sheet' in call && !!call.sheet
-  const host = new DocumentHostService(join(root, 'documents')), file = join(workspaceRoot, xlsx ? 'items.xlsx' : 'items.json')
-  await writeFile(file, xlsx ? await workbook(5, multiple) : JSON.stringify(rows))
+  const host = new DocumentHostService(join(root, 'documents')), file = join(workspaceRoot, xlsx ? 'items.xlsx' : csv ? 'items.csv' : 'items.json')
+  await writeFile(file, xlsx ? await workbook(5, multiple) : csv ?? JSON.stringify(rows))
   const officeDraft = xlsx ? openOfficeDraft(host.artifacts, await host.artifacts.bind(file)) : undefined
   if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await workbook(17, multiple), true)
-  const opened = !xlsx && editDuringAuthoring ? await host.internalAPI.open(file) : undefined
+  let opened = !xlsx && (editDuringAuthoring || csv) ? await host.internalAPI.open(file) : undefined
+  if (opened && csv) {
+    await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: 'before-start', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+    opened = await host.internalAPI.read(opened.documentId)
+    expect(opened).toMatchObject({ dirty: true, model: { source: changed } })
+  }
   const requests: ModelRequest[] = []
   let engine!: ExecutionEngine
   const jobs = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
@@ -107,7 +115,7 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
       const tools = requests.length === 1 ? [{ id: 'choose', name: 'workflow', argumentsText: JSON.stringify(call) }] : []
       if (requests.length === 2 && editDuringAuthoring && officeDraft)
         advanceOfficeDraft(host.artifacts, officeDraft, await workbook(91, multiple), true)
-      if (requests.length === 2 && opened) await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch,
+      if (requests.length === 2 && opened && editDuringAuthoring) await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch,
         baseRevision: opened.revision, operationId: 'edit', actor: 'human',
         mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
       yield { type: 'response.completed', requestId, responseId: requestId, sequence: 1,
@@ -152,7 +160,7 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
     const current = await new ExcelJS.Workbook().xlsx.load(Uint8Array.from(officeDraft.bytes!).buffer)
     expect(disk.getWorksheet('站点')!.getCell('C2').formula).toBe('SUM(5,0)')
     expect(current.getWorksheet('站点')!.getCell('C2').formula).toBe(editDuringAuthoring ? 'SUM(91,0)' : 'SUM(17,0)')
-  } else expect(await readFile(file, 'utf8')).toBe(JSON.stringify(rows))
+  } else expect(await readFile(file, 'utf8')).toBe(csv ?? JSON.stringify(rows))
   return { ended, requests, workspaceRoot, draft: opened && await host.internalAPI.read(opened.documentId) }
 }
 
@@ -198,6 +206,27 @@ it('keeps a newer unsaved edit and does not publish a page based on the previous
   const save = ended.tools.find(t => t.call.name === 'file.save')
   expect(save?.result).toMatchObject({ kind: 'error', code: 'workflow-source-unavailable', message: expect.stringContaining('原始数据已变更') })
   expect(await readdir(workspaceRoot)).not.toContain(call.targetFile)
+}, 25_000)
+
+it('publishes selected fields from a pinned CSV draft offline without saving the edits or losing leading zeros', async () => {
+  const csv = 'name,code,publish,memo\n磁盘旧站,999,公开,旧备注'
+  const changed = 'name,code,publish,memo\n"江湾,新站",001,公开,内部电话\n未发布站,002,待定,内部电话'
+  const { requests, workspaceRoot, draft } = await run({ ...pageTask, csv, changed,
+    instruction: '请按当前 CSV 做离线网页，只发布公开站点的站名和编号，点击查看末条站名。',
+    call: { ...call, embed: { where: { publish: '公开' }, fields: ['name', 'code'] } } })
+  expect(draft).toMatchObject({ dirty: true, model: { source: changed } })
+  expect(requests).toHaveLength(2)
+  const target = join(workspaceRoot, call.targetFile)
+  for (const text of [JSON.stringify(requests[1].messages), await readFile(target, 'utf8')])
+    expect(text).not.toMatch(/磁盘旧站|未发布站|内部电话|publish|memo/)
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.goto(pathToFileURL(target).href)
+    expect(await page.evaluate('window.DATA')).toEqual([{ name: '江湾,新站', code: '001' }])
+    await page.getByRole('button', { name: '查看末条' }).click({ timeout: 2500 })
+    expect(await page.locator('#value').textContent()).toBe('江湾,新站')
+  } finally { await browser.close() }
 }, 25_000)
 
 it('publishes only selected, recalculated rows from a large pinned XLSX draft', async () => {

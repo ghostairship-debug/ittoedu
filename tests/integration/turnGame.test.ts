@@ -129,3 +129,39 @@ it('places four arrow actions by key code on phones while keeping their authored
     expect(await page.locator('output').textContent()).toBe('撤销')
   } finally { await browser.close() }
 }, 15_000)
+
+it('animates without replaying a turn and keeps the ending action playable', async () => {
+  const { content } = readTurn(`{"click":"走","text":"步数 1"}
+    const game={title:'风车',height:720,keys:{'走':'KeyW','下一关':'Enter'}}
+    let step=0
+    function play(a){
+      if(a==='走')step++
+      if(a==='下一关')step=0
+      return [['步数 '+step],step===2?'到站':'',{ms:a==='走'?400:0,primary:'下一关'}]
+    }
+    function paint(ctx,t){ctx.fillRect((step-1+t)*100,700,12,12)}`)!
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'no-preference' })
+    const now = Date.UTC(2026, 11, 25)
+    await page.clock.install({ time: now })
+    await page.clock.pauseAt(now + 1000)
+    await page.setContent(content)
+    const ink = (x: number) => page.locator('canvas').evaluate((el, x) =>
+      (el as HTMLCanvasElement).getContext('2d')!.getImageData(x, 704, 1, 1).data[3], x)
+    await page.keyboard.press('w')
+    await page.clock.runFor(200)
+    expect(await ink(55)).toBe(255)
+    await page.keyboard.press('w')
+    await page.clock.runFor(450)
+    expect(await ink(205)).toBe(255)
+    expect(await page.locator('output').textContent()).toBe('步数 2')
+    expect(await page.locator('.ending button').textContent()).toContain('下一关')
+    await page.keyboard.press('Enter')
+    expect(await page.locator('output').textContent()).toBe('步数 0')
+    expect(await page.locator('nav button').count()).toBe(2)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.keyboard.press('w')
+    expect(await ink(105)).toBe(255)
+  } finally { await browser.close() }
+}, 15_000)

@@ -52,7 +52,7 @@ const briefSlides = [
 ]
 
 const notesTable = [['口径', '说明'], ['到馆', '人次'], ['基数', '1,200'], ['增长率', '12.5%']]
-async function briefWorkbook(visits: number, volatile = false) {
+async function briefWorkbook(visits: number, volatile = false, single = false) {
   const book = new ExcelJS.Workbook()
   const monthly = book.addWorksheet('月度')
   monthly.addRows([
@@ -74,6 +74,20 @@ async function briefWorkbook(visits: number, volatile = false) {
     monthly.getCell('E1').value = '抽签'
     monthly.getCell('E2').value = { formula: 'RAND()', result: -1 }
   }
+  if (single) {
+    book.properties.date1904 = true
+    monthly.getCell('E1').value = '2025'
+    monthly.getCell('F1').value = '开始'
+    monthly.getCell('G1').value = '日期'
+    for (const index of [2, 4]) {
+      monthly.getCell('E' + index).value = 20 + index
+      monthly.getCell('F' + index).value = index === 2 ? 8 / 24 : 0.5
+      monthly.getCell('F' + index).numFmt = 'hh:mm'
+      monthly.getCell('G' + index).value = 44196
+      monthly.getCell('G' + index).numFmt = 'yyyy-mm-dd'
+    }
+    return new Uint8Array(await book.xlsx.writeBuffer())
+  }
   const notes = book.addWorksheet('提示')
   notes.addRows([['口径', '说明'], ['到馆', '人次'], ['基数', 1200], ['增长率', 0.125]])
   notes.getCell('B3').numFmt = '#,##0'
@@ -91,18 +105,19 @@ function reply(request: ModelRequest, text: string, input?: object, name = 'work
 }
 
 type Mode = 'create' | 'direct-json' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
-  | 'plan' | 'stale-plan' | 'pair-plan' | 'brief-xlsx-selected'
+  | 'plan' | 'stale-plan' | 'pair-plan' | 'pair-workbook' | 'brief-xlsx-selected'
   | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range' | 'brief-xlsx-mixed'
 
 async function run(mode: Mode, wordSource = documentSource) {
-  const paired = mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
+  const paired = mode === 'pair-workbook' || mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
   const inline = mode === 'plan' || mode === 'stale-plan'
   const brief = mode.startsWith('brief')
-  const workbook = mode.startsWith('brief-xlsx')
+  const workbook = mode.startsWith('brief-xlsx') || mode === 'pair-workbook'
   const ask = mode === 'brief' || mode === 'brief-stale' || workbook
   const instruction = mode === 'brief-xlsx-mixed' ? '按当前稿更新来访网站的数字，另存简报.pptx 和核对.md。'
     : mode === 'brief-xlsx-selected' ? '只发布一月的比例柱形图，附表只列一月的人次和月份。'
     : brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
+    : mode === 'pair-workbook' ? '用可见数据新建结算.xlsx，末列按实算人次乘 12 算合计，另写交接.docx 列出一月合计。'
     : paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
     : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
@@ -115,7 +130,7 @@ async function run(mode: Mode, wordSource = documentSource) {
   if (mode === 'brief-xlsx-mixed') await writeFile(join(workspaceRoot, 'visits.js'), 'const count = 5')
   const host = new DocumentHostService(join(root, 'documents'))
   const officeDraft = workbook ? openOfficeDraft(host.artifacts, await host.artifacts.bind(original)) : undefined
-  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17, mode === 'brief-xlsx-selected'), true)
+  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17, mode === 'brief-xlsx-selected', mode === 'pair-workbook'), true)
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const reports: string[] = []
@@ -182,7 +197,8 @@ async function run(mode: Mode, wordSource = documentSource) {
         if (mode === 'stale-plan') await writeFile(original, replacement)
         yield reply(request, '', { method: 'builtin.table@1', targetFile: output, plan: { 清单: { add: { 合计: '=A2*B2' } } } })
       } else if (requests.length === 1 && !['read-only', 'unbound', 'selection'].includes(mode)) {
-        yield reply(request, '', mode === 'pair-plan' ? { ...pairRequest, plan: { 清单: { add: { 合计: '=B2*12' } } } }
+        yield reply(request, '', mode === 'pair-workbook' ? { ...pairRequest, plan: { 月度: { add: { 合计: '=B2*12', 差额: '=D2-B2', 时刻数: '=COUNT($E$2:$E$3)' }, format: { 比例: '0.00%' } } } }
+          : mode === 'pair-plan' ? { ...pairRequest, plan: { 清单: { add: { 合计: '=B2*12' } } } }
           : paired ? pairRequest
           : mode === 'document' ? { method: 'builtin.document@1', targetFile: documentFile }
           : library.length ? { goals: [{ kind: 'xlsx', goal: instruction, targetFile: output, use: 'builtin.table@1' }] }
@@ -190,7 +206,8 @@ async function run(mode: Mode, wordSource = documentSource) {
       } else if (paired && requests.length <= 3 && !request.tools?.length) {
         // The native workers may arrive in either order.
         const task = JSON.stringify(request.messages)
-        if (task.includes('只负责 Word')) yield reply(request, JSON.stringify(mode === 'invalid-word'
+        if (task.includes('只负责 Word')) yield reply(request, JSON.stringify(mode === 'pair-workbook'
+          ? { blocks: [{ type: 'paragraph', text: '一月合计 204' }] } : mode === 'invalid-word'
           ? { blocks: [{ source: '不存在的表' }] } : documentPlan))
         else if (task.includes('只负责 Excel')) yield reply(request, JSON.stringify({ 清单: { add: { 合计: '=B2*12' } } }))
         else yield reply(request, '未指定分工。')
@@ -306,12 +323,16 @@ async function checkWordFile(workspaceRoot: string) {
   expect(doc.tables).toEqual([[['编号', '数量', '备注'], ['0007', '3', 'A&B <西仓> “暂存”'], ['0008', '0', '=B2 & "$1" 📦']]])
 }
 
+function promptText(request: ModelRequest) {
+  return request.messages.flatMap(m => Array.isArray(m.content)
+    ? m.content.map(part => part && typeof part === 'object' && 'text' in part ? part.text : '') : m.content).join('\n')
+}
+
 it('retains the companion file when the first call already contains the Excel plan', async () => {
   const { ended, requests, reports, workspaceRoot } = await run('pair-plan')
   expect(requests).toHaveLength(2)
   expect(requests[1].tools ?? []).toHaveLength(0)
-  const brief = requests[1].messages.flatMap(m => Array.isArray(m.content)
-    ? m.content.map(part => part && typeof part === 'object' && 'text' in part ? part.text : '') : m.content).join('\n')
+  const brief = promptText(requests[1])
   expect(brief).toContain('["编号","数量","备注","合计"]')
   expect(brief).toContain('["0007",3,"A&B <西仓> “暂存”",36]')
   expect(brief).toContain('📦",0]')
@@ -323,6 +344,30 @@ it('retains the companion file when the first call already contains the Excel pl
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile(join(workspaceRoot, output))
   expect(book.getWorksheet('清单')!.getCell('D3').formula).toBe('B3*12')
+}, 25_000)
+
+it('links a pinned workbook draft to a new calculated workbook and a Word handover', async () => {
+  const { ended, requests, workspaceRoot, officeDraft, reports } = await run('pair-workbook')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  expect(requests).toHaveLength(2)
+  expect(JSON.stringify(requests[0].tools)).toContain('builtin.table@1')
+  const task = promptText(requests[1])
+  expect(task).toContain('["月","人次","比例","2025","开始","日期","合计","差额","时刻数"]')
+  expect(task).toContain('["一月",17,0.125,22,')
+  expect(task).toContain(',45658,204,5,2]')
+  expect(task).not.toMatch(/SECRET|99999/)
+  const sheet = (await new ExcelJS.Workbook().xlsx.readFile(join(workspaceRoot, output))).getWorksheet('月度')!
+  expect(sheet.getCell('B2').value).toBe(17)
+  expect(sheet.getCell('B3').value).toBe(1200)
+  expect(sheet.getCell('B3').numFmt).toBe('#,##0')
+  expect(sheet.getCell('C2').numFmt).toBe('0.00%')
+  // ExcelJS materializes numeric dates and times as UTC Dates when reopening.
+  expect(sheet.getCell('E2').value).toEqual(new Date('1899-12-30T08:00:00Z'))
+  expect(sheet.getCell('F2').value).toEqual(new Date('2025-01-01T00:00:00Z'))
+  expect(sheet.getCell('E2').numFmt).toBe('hh:mm')
+  expect(sheet.getCell('G3').formula).toBe('B3*12')
+  expect(reports.join(' ')).toContain(documentFile)
+  expect(officeDraft?.dirty).toBe(true)
 }, 25_000)
 
 it('keeps the whole calculated table tool-free even when the generic brief has to be shortened', async () => {

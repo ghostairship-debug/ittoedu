@@ -3,6 +3,14 @@ import type { OfficeRangeReading } from './officeFields'
 import { parseXlsxSelectionRange } from './xlsxSelection'
 import type { Worksheet } from './xlsxProductivity'
 
+// 1904-01-01 is day 1462 in Excel's 1900 system, including the leap-day
+// compatibility offset. Preserve fractional days and time-only numbers.
+export const excel1904Offset = 1462
+export function excel1900Value(cell?: Worksheet['cells'][number]) {
+  return typeof cell?.value === 'number' && cell.dateSystem === 1904
+    ? cell.value + excel1904Offset : cell?.value ?? null
+}
+
 export function visiblePoint(sheet: Worksheet, cell: string) {
   const point = position(cell)
   if (point && !sheet.hiddenRows?.includes(point.row)
