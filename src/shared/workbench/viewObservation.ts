@@ -5,6 +5,15 @@ import type { ObservationResult } from './toolPorts'
 
 const identity = z.string().trim().min(1).max(200)
 export const MAX_VIEW_CHECK_STEPS = 12
+const durationMs = z.number().int().min(1).max(10_000)
+const point = z.strictObject({ x: z.number().nonnegative(), y: z.number().nonnegative() })
+export const holdKeyAction = z.strictObject({ action: z.literal('holdKey'), durationMs,
+  code: z.string().regex(/^(Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$/) })
+export const dragAction = z.strictObject({ action: z.literal('drag'), durationMs, pointer: z.enum(['mouse', 'touch']).optional(),
+  path: z.array(point).min(2).max(64).describe('预览视口 CSS 像素，首点须命中目标') })
+export const viewGestureSchema = z.union([holdKeyAction, dragAction])
+export type ViewGesture = z.infer<typeof viewGestureSchema>
+export type ViewExpectation = { text: string } | { label: string; role?: string; value?: string } | { locationId: string; stateId?: string | null }
 const MAX_VIEWPORT_AREA = 4_194_304
 const viewportAreaLimit = `观察视口总面积不能超过 ${MAX_VIEWPORT_AREA} CSS 像素`
 export const observationViewportSchema = z.object({ width: z.number().int().min(240).max(4096),

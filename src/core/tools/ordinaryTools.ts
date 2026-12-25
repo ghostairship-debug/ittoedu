@@ -47,7 +47,7 @@ const definitions = [
   { name: 'view.observe', description: '看布局用默认或 low，detail=state 查状态不截图，errors 读网页错误。high 取全部元素，截图可能较大。', inputSchema:
     fields({ ...preview, ...page, query: text, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
-  { name: 'view.check', description: `预览点击、输入，每次 1 至 ${MAX_VIEW_CHECK_STEPS} 步。只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 匹配完整文字。`, inputSchema:
+  { name: 'view.check', description: `预览点击、输入、持续按键或鼠标/触摸拖动，1 至 ${MAX_VIEW_CHECK_STEPS} 步。持续动作默认看关键帧，只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 短时等待完整文字。`, inputSchema:
     fields({ ...preview, detail: choice('state'), steps: viewCheckSteps }, 'steps') },
   { name: 'compute.run', description: '运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。' + jobUsage, inputSchema:
     fields({ ...job, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,

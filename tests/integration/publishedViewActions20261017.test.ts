@@ -77,6 +77,23 @@ function fixture(showCheckFeedback = false) {
     failNextAction() { failAfterInput = true }, mismatchNextInput() { mismatch = true } }
 }
 
+it('waits for the requested Published location and state without sending navigation again', async () => {
+  const f = fixture(), read = f.published.readState
+  let reads = 0
+  try {
+    const first = await f.service.observePublished('run', { ...f.target(), detail: 'state' })
+    f.published.readState = async context => ({ ...await read(context), locationId: 'second',
+      pageIndex: 1, stateId: ++reads === 1 ? 'loading' : 'ready' })
+    const transition = { operationId: 'go', handle: first.elements[0]!.handle, detail: 'state' as const,
+      expect: { locationId: 'second', stateId: 'ready' } }
+    const second = await f.service.clickPublished('run', transition)
+    expect(second).toMatchObject({ identity: transition.expect, pageIndex: 1, generation: first.generation + 1 })
+    expect(await f.service.clickPublished('run', transition)).toBe(second)
+    expect(f.clicks()).toBe(1)
+    expect(reads).toBe(2)
+  } finally { f.service.stopRun('run') }
+})
+
 it('shares one action owner for persistent Published click, fill, nested slider, reobserve and page navigation', async () => {
   const f = fixture(), before = structuredClone(f.snapshot)
   const first = await f.service.observePublished('run', f.target())

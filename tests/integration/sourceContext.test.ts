@@ -29,11 +29,14 @@ export default function App() { return <Greeting guest={guest}/> }`,
 }
 const source = `import type { GreetingProps } from './schema'
 export function Greeting({ guest }: GreetingProps) { return <p className="welcome">欢迎，{guest}</p> }`
-const create = '{"create":true}\n' + source
+const create = { name: 'file.write', input: { mode: 'create', path: 'Greeting.tsx', content: source } }
 const instruction = '补上页面里缺的欢迎组件，原样显示来宾姓名。'
 const manual = 'export const Greeting = () => <p>我自己写的欢迎语</p>'
+const changed = 'export const guest = "新来宾"\nexport const previous = "青禾"'
+const rows = 'export const rows = ' + JSON.stringify(Array.from({ length: 80 }, (_, i) => ({ name: 'visitor-' + i, rank: i })))
 
-async function chat(text: string, replies: string[], change?: 'existing' | 'late' | 'data' | 'tabs') {
+async function chat(text: string, replies: (string | { name: string; input: object })[],
+  change?: 'existing' | 'late' | 'tabs' | 'changed' | 'sampled') {
   const root = await mkdtemp(join(tmpdir(), 'component-creation-'))
   const workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const target = join(workspaceRoot, 'Greeting.tsx')
@@ -45,20 +48,21 @@ async function chat(text: string, replies: string[], change?: 'existing' | 'late
   const engine = new ExecutionEngine({
     registry: host.registry, gateway: host.tools, files: host.agentFiles, events,
     runs: new ExecutionRunStore(join(root, 'runs')),
-    workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ serializePayload: serializeModelPayload,
       attachments: { readRepresentation: async () => { throw new Error('No attachments') } } }),
     provider: { async *stream(request) {
       const { requestId } = request
-      const content = replies[requests.length] ?? '没有其他操作。'
+      const reply = replies[requests.length] ?? '没有其他操作。'
+      const content = typeof reply === 'string' ? reply : ''
+      const toolCalls = typeof reply === 'string' ? [] : [{ id: requestId + ':action', name: reply.name, argumentsText: JSON.stringify(reply.input) }]
       requests.push(structuredClone(request))
-      if (requests.length === 1) {
-        if (change === 'late') await writeFile(target, manual)
-        if (change === 'data') await writeFile(join(workspaceRoot, 'data.ts'), 'export const guest = "新来宾"')
-      }
-      yield { type: 'text.delta', requestId, sequence: 1, text: content }
+      if (requests.length === 1 && change === 'late') await writeFile(target, manual)
+      if (requests.length === 1 && change === 'changed') await writeFile(join(workspaceRoot, 'data.ts'), changed)
+      if (content) yield { type: 'text.delta', requestId, sequence: 1, text: content }
       yield { type: 'response.completed', requestId, responseId: requestId, sequence: 2, actualModel: selection.model,
-        nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content } }
+        nativeResponse: {}, finishReason: toolCalls.length ? 'tool_calls' : 'stop', toolCalls,
+        assistant: { role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls.map(call => ({
+          id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
     } },
   })
   onTestFinished(async () => {
@@ -68,6 +72,7 @@ async function chat(text: string, replies: string[], change?: 'existing' | 'late
   })
   for (const [name, body] of Object.entries(files)) await writeFile(join(workspaceRoot, name), body)
   if (change === 'existing') await writeFile(target, manual)
+  if (change === 'sampled') await writeFile(join(workspaceRoot, 'data.ts'), rows)
   await host.files.registerRoot(workspaceRoot)
   const openFiles = []
   const documents = []
@@ -86,7 +91,9 @@ async function chat(text: string, replies: string[], change?: 'existing' | 'late
   const { runId } = await engine.start({
     conversationId: 'ordinary', taskId: 'component', instruction: text, workspaceRoot, workspaceId: 'local',
     documents, boundReadPaths: openFiles.map(f => f.path), permission: 'workspace', selection, selectionSource: { role: 'conversation', reason: 'fixture' },
-    fileContext: { openFiles, references: documents.length ? [] : Object.keys(files).map(path => ({ path, scope: 'file' as const, pinned: true })) },
+    fileContext: { openFiles, references: documents.length ? [] : [...Object.keys(files), ...(change === 'existing' ? ['Greeting.tsx'] : [])]
+      .map(path => ({ path: process.platform === 'win32' && change === 'changed' ? path.toUpperCase() : path,
+        scope: 'file' as const, pinned: true })) },
     inputContext: { id: 'new', capturedAt: 1, instruction: text, context: [], attachments: [] },
   })
   const run = await engine.wait(runId)
@@ -94,62 +101,59 @@ async function chat(text: string, replies: string[], change?: 'existing' | 'late
   return { run, requests, visible: visible.join(''), workspaceRoot, target }
 }
 
-it('creates just the missing component in one private request and never streams its source into the chat', async () => {
-  const { run, requests, visible, target, workspaceRoot } = await chat(instruction, [create])
+it.each([undefined, 'tabs'] as const)('includes selected live sources on the first ordinary tool request (%s)', async change => {
+  const { run, requests, visible, target, workspaceRoot } = await chat(instruction, [create, '已保存。'], change)
   expect(run.status, JSON.stringify(run.failure ?? run.remainingGoal)).toBe('completed')
-  expect(requests).toHaveLength(1)
-  expect(requests[0].tools ?? []).toEqual([])
-  expect(JSON.stringify(requests[0].messages)).toContain('GreetingProps')
-  expect(run.requests).toMatchObject([{ kind: 'component-creation', state: 'completed' }])
-  expect(run.tools).toMatchObject([{ origin: 'host', call: { name: 'file.write', input: { mode: 'create' } },
+  const first = requests[0]
+  expect(first.tools?.map(tool => tool.name)).toContain('file.write')
+  const context = JSON.stringify(first.messages)
+  expect(context).toContain('GreetingProps')
+  expect(context).toContain(change === 'tabs' ? '青禾的新名字' : '青禾')
+  expect(run.tools).toMatchObject([{ call: { name: 'file.write', input: { mode: 'create' } },
     result: { kind: 'read', data: { saved: true } } }])
   expect(visible).not.toContain('export function Greeting')
-  expect(executionFinalReply(run)).toContain('Greeting.tsx')
-  expect(executionFinalReply(run)).not.toContain('export function Greeting')
   expect((await readFile(target, 'utf8')).trim()).toBe(source)
+  expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(files['data.ts'])
   expect((await readdir(workspaceRoot)).sort()).toEqual([...Object.keys(files), 'Greeting.tsx'].sort())
 })
 
-it('uses pinned source tabs including the unsaved current text without saving the inputs', async () => {
-  const framed = '{"create":true}\r\n```tsx\r\n' + source + '\r\n```'
-  const { run, requests, target, workspaceRoot } = await chat(instruction, [framed], 'tabs')
-  expect(run.status, JSON.stringify(run.failure ?? run.remainingGoal)).toBe('completed')
-  expect(requests).toHaveLength(1)
-  expect(requests[0].tools ?? []).toEqual([])
-  expect(JSON.stringify(requests[0].messages)).toContain('青禾的新名字')
-  expect((await readFile(target, 'utf8')).trim()).toBe(source)
-  expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(files['data.ts'])
-})
-
-it('publishes just the answer when the supplied project is the subject of a question', async () => {
+it('provides existing components too and lets the model answer directly', async () => {
   const answer = '当前来宾是青禾。'
-  const { run, requests, visible, workspaceRoot } = await chat('现在的来宾是谁？', [JSON.stringify({ answer })])
-  expect(run.status).toBe('completed')
+  const { run, requests, target } = await chat('现在的来宾是谁？', [answer], 'existing')
   expect(requests).toHaveLength(1)
+  expect(JSON.stringify(requests[0].messages)).toContain('我自己写的欢迎语')
+  expect(JSON.stringify(requests[0].messages)).toContain('青禾')
   expect(executionFinalReply(run)).toBe(answer)
-  expect(visible).not.toContain('"answer"')
+  expect(run.tools).toEqual([])
+  expect(await readFile(target, 'utf8')).toBe(manual)
+})
+
+it('does not interpret a former component header in a chat response as a command', async () => {
+  const content = '{"create":true}\n' + source
+  const { requests, run, workspaceRoot } = await chat('请举例说明源码如何表示。', [content])
+  expect(requests).toHaveLength(1)
+  expect(executionFinalReply(run)).toBe(content)
   expect(run.tools).toEqual([])
   expect(await readdir(workspaceRoot)).not.toContain('Greeting.tsx')
 })
 
-it.each(['{"other":true}', '{"create":true}', JSON.stringify({ source }), '{\n"create":true\n}\n' + source,
-  '{"create":true}\n```tsx\n```', '{"create":true}\n```tsx\n' + source + '\n```\n解释',
-])('keeps ordinary replies inert after handoff (%#)', async reply => {
-  const { run, requests, workspaceRoot } = await chat('请举例说明源码如何表示。', [reply, create])
-  expect(requests).toHaveLength(2)
-  expect(requests[0].tools ?? []).toEqual([])
-  expect(requests[1].tools?.map(tool => tool.name)).toContain('file.read')
-  expect(executionFinalReply(run)).toBe(create)
-  expect(run.tools).toEqual([])
-  expect(await readdir(workspaceRoot)).not.toContain('Greeting.tsx')
+it('does not overwrite a component created during the request', async () => {
+  const { run, target, workspaceRoot } = await chat(instruction, [create], 'late')
+  expect(await readFile(target, 'utf8')).toBe(manual)
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { saved: false } })
+  expect(await readdir(workspaceRoot)).toHaveLength(Object.keys(files).length + 1)
 })
 
-it.each(['existing', 'late', 'data'] as const)('keeps user work when the component or its inputs change (%s)', async change => {
-  const { requests, target, workspaceRoot } = await chat(instruction, [create], change)
-  if (change === 'existing') expect(requests[0].tools?.map(tool => tool.name)).toContain('file.read')
-  else expect(requests[0].tools ?? []).toEqual([])
-  if (change === 'data') {
-    expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toContain('新来宾')
-    expect(await readdir(workspaceRoot)).not.toContain('Greeting.tsx')
-  } else expect(await readFile(target, 'utf8')).toBe(manual)
+it.each([undefined, 'changed'] as const)('keeps file.patch bound to the displayed disk source (%s)', async change => {
+  const patch = { name: 'file.patch', input: { path: 'data.ts', oldText: '"青禾"', newText: '"小禾"' } }
+  const { workspaceRoot } = await chat('把来宾青禾改为小禾。', [patch], change)
+  expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(change ? changed : files['data.ts'].replace('青禾', '小禾'))
+})
+
+it.each([false, true])('distinguishes a sample from a whole-file read before replacement (read=%s)', async full => {
+  const read = { name: 'file.read', input: { path: 'data.ts' } }
+  const replace = { name: 'file.write', input: { path: 'data.ts', mode: 'replace', content: rows.replace('visitor-71', '新来宾') } }
+  const { requests, workspaceRoot } = await chat('更新来宾名单。', full ? [read, replace] : [replace], 'sampled')
+  expect(JSON.stringify(requests[0].messages)).toContain('以下是抽样')
+  expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(full ? replace.input.content : rows)
 })

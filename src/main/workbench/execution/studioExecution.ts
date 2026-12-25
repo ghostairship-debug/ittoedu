@@ -34,7 +34,8 @@ const discoveries = new WeakMap<Discovery, {
   workspaceId: string; instruction: string; request: WorkflowComposition; decision: Discovery
 }>()
 
-function completeRequest(workspaceId: string, request: WorkflowComposition, instruction: string, supplement: Supplement): WorkflowRecheck | undefined {
+function completeRequest(workspaceId: string, request: WorkflowComposition, instruction: string,
+  supplement: Supplement, allowPartial: boolean): WorkflowRecheck | undefined {
   const record = discoveries.get(supplement.previous)
   if (!record || record.workspaceId !== workspaceId || record.instruction !== instruction
     || !isDeepStrictEqual(request, record.request) || !isDeepStrictEqual(supplement.previous, record.decision))
@@ -61,7 +62,8 @@ function completeRequest(workspaceId: string, request: WorkflowComposition, inst
       throw new Error('整包方法必须一致覆盖全部目标。')
     for (const gap of gaps) choices.set(gap.index, bundle.use)
   }
-  if (choices.size !== gaps.length) return
+  const handoff = gaps.filter(gap => !choices.has(gap.index)).map(gap => gap.index)
+  if (handoff.length && (!allowPartial || !matched.length && !choices.size)) return
 
   const automatic = new Set<number>()
   const pins = new Map<number, Discovery['matched'][number] | Discovery['candidates'][number]>()
@@ -77,18 +79,18 @@ function completeRequest(workspaceId: string, request: WorkflowComposition, inst
     request.goals[index].use = use
     if (option) pins.set(index, option)
   }
-  return { automatic, pins }
+  return { automatic, pins, handoff }
 }
 
 /** Only this host boundary accepts supplements. Keep the original request and
  * receipt here, then recheck selections against the current library and grants. */
 export async function resolveLibraryWorkflow(library: Pick<WorkflowLibraryStore, 'enabled'>, workspaceId: string,
-  input: WorkflowComposition, instruction: string, lookup?: WorkflowMaterialLookup, supplement?: Supplement) {
+  input: WorkflowComposition, instruction: string, lookup?: WorkflowMaterialLookup, supplement?: Supplement, allowPartial = false) {
   const request = workflowCompositionSchema.parse(input)
-  const recheck = supplement && completeRequest(workspaceId, request, instruction, supplement)
+  const recheck = supplement && completeRequest(workspaceId, request, instruction, supplement, allowPartial)
   if (supplement && !recheck) return supplement.previous
   const current = await library.enabled(workspaceId)
-  const result = composeWorkflows(current, request, instruction, lookup, recheck)
+  const result = composeWorkflows(current, request, instruction, lookup, recheck, allowPartial)
   if (result.status !== 'ready') {
     // The host accepts selections per target, including consumers of a single read prompt.
     result.gaps = result.gaps.flatMap(({ also = [], ...gap }) => [gap, ...also]).sort((a, b) => a.index - b.index)
@@ -97,7 +99,11 @@ export async function resolveLibraryWorkflow(library: Pick<WorkflowLibraryStore,
     if (!supplement) discoveries.set(result, { workspaceId, instruction, request, decision: structuredClone(result) })
     return result
   }
-  return { ...result, definition: compileStudioPlan(result.plan, result.bindings) }
+  const remaining = result.gaps.map(({ index, goal }) => {
+    const { kind, targetFile } = request.goals[index]
+    return { index, goal, ...(kind && { kind }), ...(targetFile && { targetFile }) }
+  })
+  return { ...result, definition: compileStudioPlan(result.plan, result.bindings), remaining }
 }
 
 /** The user already chose the exact library nodes. Keep their canvas IDs,

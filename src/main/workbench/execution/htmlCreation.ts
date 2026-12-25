@@ -32,7 +32,7 @@ export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelTo
       ...(images && { prompt: text, referenceSlots: { type: 'array', items: text } }) },
     required: ['id', 'role'], additionalProperties: false } }
   return [{ name: pageCreation,
-    description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，逐步返回变化。只在确定完整文字时给 expect）。默认 index.html。'
+    description: '新建独立 HTML 作品，提供完整源码 content，默认 index.html。可选 steps 提示要试的操作。'
       + (images ? '多图用 assets。单图可填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
       + '软件自动保存、试运行并交付。' + continueHint,
     inputSchema: { type: 'object', properties: { finish, path: text, ...(images && { illustration: text }), assets, content: text, steps },
@@ -288,7 +288,9 @@ export async function createAndReviewPage<T extends ReviewTool>(
       if (frames.some(frame => frame.observationFailure)) return false
       let input
       try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: saved!.purpose ?? 'required',
-        ...(saved!.viewport && { viewport: saved!.viewport }), detail: 'state' }) }
+        ...(saved!.viewport && { viewport: saved!.viewport }),
+        ...(!Array.isArray(saved!.steps) || !saved!.steps.some(step => step?.action === 'drag' || step?.action === 'holdKey')
+          ? { detail: 'state' } : {}) }) }
       catch { facts.interaction = '步骤无法执行，改用 view.check 提交修正的步骤。'; return false }
       const { result } = await run('check', { name: 'view.check', input })
       checked = result

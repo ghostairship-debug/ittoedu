@@ -542,8 +542,11 @@ export class HostToolCoordinator {
   private observationImageResult(result: ToolResult): ToolResult {
     if (result.kind !== 'read' || !result.data || typeof result.data !== 'object') return result
     type Image = { resourceId?: unknown; mimeType?: unknown; byteLength?: unknown }
-    const data = result.data as { image?: Image; sections?: { image?: Image }[]; detail?: unknown }
-    const candidates = [data.image, ...(Array.isArray(data.sections) ? data.sections.map(section => section?.image) : [])]
+    const data = result.data as { image?: Image; sections?: { image?: Image }[]; detail?: unknown; actionReceipt?: ObservationResult['actionReceipt'] }
+    const motion = data.actionReceipt?.motion?.frames ?? []
+    // Keep the current full-resolution observation first for existing consumers.
+    const candidates = [data.image, ...(Array.isArray(data.sections) ? data.sections.map(section => section?.image) : []),
+      ...motion.filter(frame => frame.image.resourceId !== data.image?.resourceId).map(frame => frame.image)]
     const images: ToolResultImage[] = []
     for (const image of candidates) {
       if (!image || typeof image.resourceId !== 'string' || typeof image.mimeType !== 'string' || !image.mimeType.startsWith('image/')) continue
@@ -608,13 +611,13 @@ export class HostToolCoordinator {
     if (!this.services.htmlActions) return this.serviceUnavailable('HTML 页面操作服务尚未配置')
     const data = await this.services.htmlActions.execute(runId, document, action)
     this.serviceRun(runId)
-    const resourceId = (data as { image?: { resourceId?: string } })?.image?.resourceId
-    if (resourceId) {
+    const result = this.observationImageResult({ kind: 'read', data })
+    if (result.kind === 'read' && result.images?.length) {
       let resources = this.htmlResources.get(runId)
       if (!resources) { resources = new Set(); this.htmlResources.set(runId, resources) }
-      resources.add(resourceId)
+      for (const image of result.images) resources.add(image.resourceId)
     }
-    return this.observationImageResult({ kind: 'read', data })
+    return result
   }
   deliverDocument(context: DocumentDeliveryToolContext, name: 'file.save' | 'document.export', input: unknown): Promise<ToolResult> {
     if (!this.services.deliveries) return Promise.resolve({ kind: 'error', code: 'service-unavailable', message: '文档保存与导出服务尚未就绪' })

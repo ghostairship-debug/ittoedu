@@ -8,6 +8,7 @@ import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
 import { waitForCaptureFramePaint } from './captureFramePaint'
 import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadline'
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
+import { runPreviewGesture, type GestureEvidence } from './previewGesture'
 
 export interface HtmlActionCapture { png: Uint8Array; width: number; height: number }
 export type HtmlActionDiagnostic = HtmlPreviewDiagnostic
@@ -28,12 +29,13 @@ export const isPublishedActionContext = (context: PageActionAutomationContext): 
 
 interface HtmlActionOptions {
   signal?: AbortSignal
+  visual?: boolean
   observedTarget?: Pick<ViewObservationIdentity, 'locationId' | 'stateId'>
   checkSource?(): Promise<void>
 }
 
 /** Only the desktop port can witness a same-entry reload during trusted input. */
-type DesktopActionResult = HtmlPageActionResult & { reloadedFrame?: (signal: AbortSignal) => Promise<string> }
+type DesktopActionResult = HtmlPageActionResult & { motion?: GestureEvidence; reloadedFrame?: (signal: AbortSignal) => Promise<string> }
 
 export interface HtmlActionFramePort {
   frameToken(context: PageActionAutomationContext): Promise<string>
@@ -415,13 +417,23 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       options.signal?.throwIfAborted()
       return blocked('input-not-ready')
     } finally { preparation.dispose() }
-    if (!prepared?.applied || !prepared.rect) return { ...prepared, applied: false, trustedInputDispatched: false }
+    const gesture = input.type === 'click' ? input.gesture : undefined
+    // A covered centre does not rule out a valid drag at its requested start.
+    // The second hit test below checks that exact point and every frame owner.
+    if (!prepared?.rect || !prepared.applied && !(gesture?.action === 'drag' && prepared.reason === 'covered-element'))
+      return { ...prepared, applied: false, trustedInputDispatched: false }
     const rootGeometry = await actionRootGeometry(frame)
     if (!rootGeometry?.visible) return blocked(rootGeometry?.reason ?? 'not-visible')
     const chain = [...entry.chain, rootGeometry]
     const rect = mapRect(prepared.rect, chain)
     if (rect.width <= 0 || rect.height <= 0) return blocked('not-visible')
-    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+    const path = gesture?.action === 'drag' ? gesture.path.map(p => ({
+      x: rootGeometry.x + p.x * rootGeometry.scaleX, y: rootGeometry.y + p.y * rootGeometry.scaleY,
+    })) : undefined
+    const clip = rootGeometry.clip
+    if (path?.some(p => p.x < clip.x || p.x >= clip.x + clip.width || p.y < clip.y || p.y >= clip.y + clip.height))
+      return blocked('not-visible')
+    const point = path?.[0] ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     const localPoint = { ...point }
     for (const geometry of [...chain].reverse()) { localPoint.x = (localPoint.x - geometry.x) / geometry.scaleX; localPoint.y = (localPoint.y - geometry.y) / geometry.scaleY }
     const checked = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint })) as HtmlPageActionResult
@@ -474,6 +486,37 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         if (targets.length !== 1) return blocked('stale-element')
         mouseSession = (await command('Target.attachToTarget', { targetId: targets[0].targetId, flatten: true })).sessionId
         frameFor(context, frameToken)
+      }
+      if (gesture) {
+        const keyboard = gesture.action === 'holdKey'
+        const focused = () => contents.focusedFrame?.frameToken === entry.frame.frameToken
+          && contents.focusedFrame?.processId === entry.frame.processId
+        // Keyboard input must never fall through to the editor or a sibling
+        // preview. Establish frame focus without inventing a mouse click.
+        if (keyboard && !focused()) {
+          await entry.frame.executeJavaScript('window.focus()')
+          if (!focused()) return blocked('input-focus-changed')
+        }
+        const blur = new AbortController()
+        const interrupt = () => blur.abort(new Error('预览焦点发生变化，已中止持续输入'))
+        contents.on('blur', interrupt)
+        try {
+          const signal = options.signal ? AbortSignal.any([options.signal, blur.signal]) : blur.signal
+          const motion = await this.whilePainting(context, frameToken, signal, true, deadline =>
+            runPreviewGesture(gesture.action === 'drag' ? { ...gesture, path: path! } : gesture, deadline.signal, {
+              check: () => {
+                deadline.check('gesture')
+                frameFor(context, frameToken)
+                if (!isCurrent() || entry.frame.detached || entry.frame.isDestroyed() || keyboard && !focused())
+                  throw new Error('预览、目标或焦点发生变化，已中止持续输入')
+              },
+              // Release bypasses the stop check. The same session that received
+              // the press must be told to lift, even on cancellation.
+              send: (method, params) => contents.debugger.sendCommand(method, params, mouseSession),
+              ...(options.visual !== false && { capture: () => this.captureReady(context, frameToken, deadline, 512) }),
+            }))
+          return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, motion }
+        } finally { contents.off('blur', interrupt) }
       }
       const mouse = { x: currentPoint.x, y: currentPoint.y }
       await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse }, mouseSession)
@@ -573,13 +616,20 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     } finally { deadline.dispose() }
   }
 
-  private async captureReady(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline): Promise<HtmlActionCapture> {
+  private async captureReady(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline,
+    maxEdge?: number): Promise<HtmlActionCapture> {
     const { contents } = frameFor(context, frameToken)
+    const capture = (bitmap: Electron.NativeImage, minimum: number) => {
+      const { width, height } = bitmap.getSize()
+      if (bitmap.isEmpty() || width < minimum || height < minimum) throw new Error('预览没有生成真实截图')
+      const frame = maxEdge && Math.max(width, height) > maxEdge
+        ? bitmap.resize(width > height ? { width: maxEdge } : { height: maxEdge }) : bitmap
+      return { png: new Uint8Array(frame.toPNG()), ...frame.getSize() }
+    }
     if (isPublishedActionContext(context)) {
-      const bitmap = await deadline.wait('capture', () => contents.capturePage()), size = bitmap.getSize()
+      const bitmap = await deadline.wait('capture', () => contents.capturePage())
       frameFor(context, frameToken)
-      if (bitmap.isEmpty() || size.width < 1 || size.height < 1) throw new Error('课件页面没有生成真实截图')
-      return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height }
+      return capture(bitmap, 1)
     }
     const rect = await deadline.wait('capture-geometry', () => contents.mainFrame.executeJavaScript(iframeScript(context.lease.url, 'rect'))) as {
       x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number
@@ -592,9 +642,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     if (width < minimum || height < minimum) throw new Error('HTML 预览没有可见画面')
     const bitmap = await deadline.wait('capture', () => contents.capturePage({ x, y, width, height }))
     frameFor(context, frameToken)
-    const size = bitmap.getSize()
-    if (bitmap.isEmpty() || size.width < minimum || size.height < minimum) throw new Error('HTML 预览没有生成真实截图')
-    return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height }
+    return capture(bitmap, minimum)
   }
 
   onDiagnostic(context: PageActionAutomationContext, frameToken: string,

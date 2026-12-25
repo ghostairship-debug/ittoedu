@@ -44,7 +44,7 @@ import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, delegationJobProducer, fileCreated, fileOpened, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
-  currentSourceDiagnostics, verifiableContentDiagnostics, savedSelection, trustedRunDocumentIds, writtenCompanion, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
+  currentSourceDiagnostics, verifiableContentDiagnostics, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
 import { ExecutionRunStore } from './ExecutionRunStore'
@@ -138,7 +138,7 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { prepareComponent, componentDecision, type ComponentEntry } from './componentCreation'
+import { prepareSourceContext } from './sourceContext'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -160,6 +160,8 @@ interface EditProjectionPort {
   subscribe?(listener: (event: EditEvent) => void): () => void
 }
 export interface ExecutionEngineOptions {
+  /** Compare automatic handoffs with the same tools and ordinary author, without changing any grants. */
+  creationCoordination?: boolean
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     & Partial<Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'list'>>
   workflowMaterials?: (context: { workspaceId: string; runId: string }) => WorkflowMaterialLookup
@@ -263,6 +265,7 @@ interface ActiveRun {
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
    * deliberately omitted from the model's author view. */
+  sourceVersions?: Map<string, { version: string; sampled: boolean }>
   submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
     rewriteSource?: string; files?: PageSource[]; versions?: Map<string, string> }
   htmlTarget?: string
@@ -297,7 +300,6 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
-  component?: ComponentEntry
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -349,10 +351,13 @@ function capturedObservationPixels(record: ExecutionRunRecord, tool: ExecutionTo
       if (!part || typeof part !== 'object' || Array.isArray(part)) continue
       if (part.type === 'text' && typeof part.text === 'string') capture = /^工具 (?:html|view)\./.test(part.text)
         && part.text.includes(`toolCallId=${tool.providerCallId};`) && part.text.includes(`resourceId=${resourceId};`)
-      else if (part.type === 'image_url' && (capture || sources?.[imageIndex++] === `observation:${record.runId}:${resourceId}`)
-        && part.image_url && typeof part.image_url === 'object'
-        && !Array.isArray(part.image_url) && typeof part.image_url.url === 'string' && /^data:image\/png;base64,/.test(part.image_url.url))
-        return part.image_url.url
+      else if (part.type === 'image_url') {
+        const source = sources?.[imageIndex++]
+        if ((source ? source === `observation:${record.runId}:${resourceId}` : capture)
+          && part.image_url && typeof part.image_url === 'object'
+          && !Array.isArray(part.image_url) && typeof part.image_url.url === 'string' && /^data:image\/png;base64,/.test(part.image_url.url))
+          return part.image_url.url
+      }
     }
   }
   return undefined
@@ -534,7 +539,10 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
     // Reopening or reading part of the file must not advance an earlier basis.
     firstPreview = revision
   }
-  const dependency = submittedPage?.versions?.get(filename)
+  const preview = active.sourceVersions?.get(filename)
+  if (replacement && preview?.sampled)
+    throw new Error('仅预读了数据样本。整稿替换前请先读取完整原件，局部修改可直接用 file.patch。')
+  const dependency = submittedPage?.versions?.get(filename) ?? preview?.version
   if (dependency?.startsWith('sha256:')) return { diskVersion: afterPatches(dependency), revision: firstPatch }
   if (prefix && dependency?.startsWith(prefix)) return Number(dependency.slice(prefix.length))
   if (initial === undefined && partialDiskVersion) return { diskVersion: partialDiskVersion, revision: firstPatch }
@@ -1629,13 +1637,15 @@ export class ExecutionEngine {
         : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, callId: tool.callId, versions })
         : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
         workspaceId, request, instruction, lookup,
-        choices && pending ? { previous: pending.decision, choices } : undefined)
+        choices && pending ? { previous: pending.decision, choices } : undefined, this.options.creationCoordination !== false)
       if (match.status !== 'ready') {
         if (!choices) active.pendingWorkflowDiscovery = { request, decision: match }
         // Gap cards already describe each option. Keep source pins and the receipt in the host.
         const { status, gaps, extraEffects } = match
         const matched = match.matched.map(({ sources, sourceDigest, ...goal }) => goal)
-        return { kind: 'read', data: { status, matched, gaps, extraEffects } }
+        return { kind: 'read', data: { status, matched, gaps, extraEffects,
+          ...(matched.length && this.options.creationCoordination !== false
+            ? { hint: '可仅补选需要的 choices（可空），其余目标由你直接处理。' } : {}) } }
       }
       const { definition } = match
       // Only expand registrations in the host. No catalog or graph goes on the wire.
@@ -1648,7 +1658,8 @@ export class ExecutionEngine {
       active.pendingWorkflowDiscovery = undefined
       record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: userSteeringCount(record, true) }
-      return { kind: 'read', data: { status: 'running', name: definition.name } }
+      return { kind: 'read', data: { status: 'running', name: definition.name,
+        ...('remaining' in match && match.remaining.length ? { gaps: match.remaining } : {}) } }
     }
     const input = parseWorkflowControl(tool.call.input, record.workflow?.replacements)
     if (input.action === 'describe') return { kind: 'read', data: {
@@ -3382,7 +3393,7 @@ export class ExecutionEngine {
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (pageMenu && canCompose && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
-        pageMenu.unshift(turnGameEntry)
+        pageMenu.push(turnGameEntry)
       if (methodTool) pageMenu?.push(methodTool)
       // Workbook methods bind their own public columns. The stand-alone briefing
       // shortcut reads all visible cells, so don't run it before library selection.
@@ -3405,13 +3416,24 @@ export class ExecutionEngine {
       }
       const entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
-      const component = canCompose && !entryMenu && (!methodTool || methodTool === libraryTool) && !history.length && !frozen.skills?.length
-        && !options?.frozenReview && this.options.files?.readCurrentMaterial && tools.some(t => t.name === 'file.write')
-        ? await prepareComponent({ record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
-            permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
-      if (canCompose && library && !history.length && !continuation && !board && !component && !frozen.skills?.length) {
+      const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
+      if (desktop && !textOnly && !pageAtSend && !entryMenu && !history.length && !continuation && !scoped.length
+        && !options?.frozenReview && !options?.delegatedBy && this.options.files?.readCurrentMaterial
+        && tools.some(t => t.name === 'file.read')) {
+        const sources = await prepareSourceContext({ record: { runId, input: frozen, documentPaths },
+          controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files, sourceVersions)
+        if (sources) automatic.push(sources)
+      }
+      if (canCompose && library && !history.length && !continuation && !board && !frozen.skills?.length) {
         const hints = workflowHints(await canCompose.enabled(frozen.workspaceId!), frozen.instruction)
-        if (hints.length) automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。按需求选择直接制作或复用。一步能做好可直接做，复用方法或分头制作更合适时可调用 workflow。每件写一个 goal 保留用户的具体要求，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。仅问答、修改、用途不符或无法覆盖全部交付时忽略候选。\n' + JSON.stringify(hints) })
+        if (hints.length) {
+          const partial = this.options.creationCoordination !== false
+            ? '部分复用也列出全部交付目标，未覆盖的可用通用工具接手。'
+            : '无法覆盖全部交付时可直接制作。'
+          automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。按需求选择直接制作或复用。'
+            + '复用时调用 workflow，每件写一个 goal，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。'
+            + partial + '仅问答、修改或用途不符时忽略候选。\n' + JSON.stringify(hints) })
+        }
       }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let modelInstruction = singlePass ?? studioModelInstruction(studioSource)
@@ -3510,7 +3532,7 @@ export class ExecutionEngine {
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
-        entryMenu, preset: entry, pageAssetReceipts, component,
+        entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -4562,7 +4584,9 @@ export class ExecutionEngine {
       (record.workflow?.definition.schemaVersion === 2
         ? '当前 Workflow 结果（独立子任务与机械节点的原回执投影）：软件负责派发、等待和交接。只处理结果、必要协调或重规划，不重复执行已完成节点。needsReview=true时已阻止旧图继续，先revise调整未开始节点或resume明确沿用；失败与未知回执如实保留。可按sourceId扩读。\n'
         : '当前 Workflow 阶段（宿主调度数据，不增加权限；原用户要求和后续调整优先）：agent阶段沿原主助手继续，只推进current.task，正常回复结束该阶段。needsReview=true时先revise或resume；需要结构化输出才调用complete，未知操作不重放。\n')
-      + JSON.stringify(workflowFacts) } : undefined
+      + JSON.stringify(workflowFacts)
+      + (record.workflow?.status === 'completed' && workflowHandoffGoals(record)
+        ? '\n已完成复用部分。请结合最新要求和已交成果，用现有工具接手其余目标。' : '') } : undefined
     if (workflowMessage && workflowMessage.content !== record.messages[active.workflowMessageIndexes?.at(-1) ?? -1]?.content) {
       ;(active.workflowMessageIndexes ??= []).push(record.messages.length)
       ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
@@ -5374,7 +5398,7 @@ export class ExecutionEngine {
               const checkImages = check ? [check.initial, ...check.steps.map(step => step.result)].flatMap(result => {
                 if (result?.kind !== 'read') return []
                 const observation = result.data as Partial<ObservationResult> | null
-                return [observation?.image, observation?.originalImage]
+                return [observation?.image, observation?.originalImage, ...(observation?.actionReceipt?.motion?.frames.map(frame => frame.image) ?? [])]
               }) : []
               const proofImages = originalTool && isOfficeContentTool(originalTool.call.name) && originalTool.result?.kind === 'read'
                 ? originalTool.result.images ?? [] : []
@@ -5526,8 +5550,6 @@ export class ExecutionEngine {
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
               if (fileMutationNames.has(name)) {
                 await active.steeringAcceptance?.catch(() => undefined)
-                if (tool.origin === 'host' && name === 'file.write' && active.component
-                  && record.requests.at(-1)?.kind === 'component-creation') await active.component.check()
                 assertDispatchActive()
               }
               const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!, glxDraft,
@@ -5730,8 +5752,8 @@ export class ExecutionEngine {
       && tool.result.data && typeof tool.result.data === 'object'
       ? (() => { const { timing: _timing, ...data } = tool.result!.data as Record<string, unknown>; return { kind: 'read' as const, data } })()
       : tool.result
-    if (tool.origin !== 'host' && tool.call.name === 'view.check' && tool.result?.kind === 'read')
-      tool.result = await retainCheckImages(tool.result, id => this.options.gateway.readObservationResource(record.runId, id))
+    if (tool.call.name === 'view.check' && tool.result?.kind === 'read')
+      tool.result = await retainCheckImages(tool.result, id => this.options.gateway.readObservationResource(record.runId, id), tool.origin === 'host')
     // A tool-based field edit can be pending while the author types. Show
     // both readings, without renewing the handle or retrying the mutation.
     if (isTargetReplacement(tool.call) && tool.origin !== 'host' && publicResult?.kind === 'error'
@@ -6288,10 +6310,10 @@ export class ExecutionEngine {
       // silently sent to a model that cannot take images.
       if (modelAcceptsImages(record.input.selection.connection.capabilities.vision)) {
         try {
-          const resource = (await this.preparedResultImages(active, result))[0]
+          const [resource, ...motion] = await this.preparedResultImages(active, result)
           if (!resource) throw new Error('观察结果没有可消费图片')
           images.push({ toolCallId: tool.providerCallId, toolName: tool.call.name, target: typeof target === 'string' ? target : '',
-            observation, bytes: resource.bytes, ...(step !== undefined ? { checkStep: step } : {}),
+            observation, bytes: resource.bytes, motion, ...(step !== undefined ? { checkStep: step } : {}),
             detail: (tool.call.input as { detail?: 'auto' | 'low' | 'high' } | null)?.detail })
         } catch {
           if (slideReview) continue
@@ -6384,16 +6406,16 @@ export class ExecutionEngine {
         // Each control page shares the capture. A failed first read leaves
         // no retained pixels, so a later page can still supply them.
         if (input?.cursor && Object.values(record.imageContextSources ?? {}).some(ids => ids.includes(source))) continue
-        const image = (await this.preparedResultImages(active, tool.result))[0]
+        const [image, ...motion] = await this.preparedResultImages(active, tool.result)
         if (!image) throw new Error('HTML 观察结果没有可消费图片')
         const detail = observation.elementsPage?.detail === 'full' || input?.detail === 'high' || input?.detail === 'full'
           ? 'high' : input?.detail === 'low' ? 'low' : 'auto'
         const frame = htmlActionModelMessage({ toolCallId: tool.providerCallId, detail,
           toolName: tool.call.name as Parameters<typeof htmlActionModelMessage>[0]['toolName'],
-          target: observation.title, observation, bytes: image.bytes })
+          target: observation.title, observation, bytes: image.bytes, motion })
         active.modelImages.markOverview(frame,
           observation.source === 'isolated-html-preview' ? observation.viewport ?? observation.observationScope?.viewport : undefined)
-        ;(record.imageContextSources ??= {})[record.messages.length] = [source]
+        ;(record.imageContextSources ??= {})[record.messages.length] = [...motion.map(image => image.source ?? ''), source]
         record.messages.push(frame)
         added = true
       } catch {
@@ -6403,6 +6425,9 @@ export class ExecutionEngine {
       }
     }
     const deliveredImages = appendObservationModelMessages(record.messages, images, !!slideReview)
+    if (!slideReview && deliveredImages && images.some(item => item.motion?.length))
+      (record.imageContextSources ??= {})[record.messages.length - 1] = images.flatMap(item =>
+        [...(item.motion ?? []).map(image => image.source ?? ''), `observation:${record.runId}:${item.observation.image.resourceId}`])
     // A full-view GLX preview is the same working evidence as an HTML
     // overview. Preserve explicit crops and review captures at source quality.
     if (deliveredImages && !slideReview && !record.frozenReview
@@ -6814,50 +6839,6 @@ export class ExecutionEngine {
     return true
   }
 
-  private componentContext(active: ActiveRun) {
-    const { record, component } = active
-    if (!component || record.requests.length || record.steering?.length) return
-    const user = record.messages[record.initialUserMessageIndex ?? record.initialMessageCount - 1]
-    if (user?.role !== 'user') return
-    const selection = record.input.selection
-    const context = this.preparePayload(selection, component.messages(user), [],
-      { key: 'conversation:' + active.affinityConversationId + ':component' })
-    if (context.tokens <= modelContextBudget(selection).inputTokens) return context
-  }
-
-  private async finishComponent(active: ActiveRun, request: ExecutionRunRecord['requests'][number],
-    completed: Extract<ModelEvent, { type: 'response.completed' }>, steering: number) {
-    const { record, component } = active
-    if (await this.applySteering(active) || record.steering?.length) return true
-    if (!component || completed.finishReason !== 'stop' || completed.toolCalls.length)
-      throw new ExecutionStopReason('component-incomplete', '未收到完整的组件结果，未创建文件。')
-    const result = componentDecision(completed.assistant.content)
-    if (!result || 'other' in result) return true
-    const id = request.requestId
-    let saved: ExecutionToolRecord | undefined
-    if ('source' in result) {
-      saved = await this.executeHost(active, id + ':component', id, { name: 'file.write',
-        input: { source: 'workspace', path: component.output, mode: 'create', kind: 'text', prepareParent: true, content: result.source } }, steering)
-    }
-    if (await this.applySteering(active)) return true
-    active.steeringClosed = true
-    await active.steeringAcceptance?.catch(() => undefined)
-    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return !active.stopped }
-    if ('answer' in result) {
-      request.componentAnswer = result.answer
-      await this.event(record, id + ':answer', 'text', { label: '最终回答', text: result.answer })
-    } else {
-      if (!saved || !savedFilePath(saved)) {
-        record.status = 'partial'
-        record.remainingGoal = [saved?.result?.kind === 'error' ? saved.result.message : '未确认组件已保存。']
-        return false
-      }
-      request.componentAnswer = '已新建 ' + component.output + '，尚未运行工程。'
-      await this.event(record, id + ':saved', 'text', { label: '已保存组件', text: request.componentAnswer })
-    }
-    record.status = 'completed'
-    return false
-  }
 
   private async drive(active: ActiveRun): Promise<void> {
     const { record } = active
@@ -6885,7 +6866,7 @@ export class ExecutionEngine {
       // intervening human edits, undo, another actor or a different run.
       let patchGroup: string | undefined
       let patchSteering: number | undefined
-      let pageDraft: HtmlCreationDraft | undefined
+      let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
       const schedule = async () => {
         if (active.stopped) return false
         if (record.frozenReview && frozenReviewUnknownAction(record)) {
@@ -6908,7 +6889,8 @@ export class ExecutionEngine {
         await active.steeringAcceptance?.catch(() => undefined)
         await this.applySteering(active)
         if (active.stopped) return false
-        if (record.workflow?.status === 'completed' && (await this.handoffStudio(active) || await this.handoffSavedProgram(active))) return false
+        if (record.workflow?.status === 'completed' && !workflowHandoffGoals(record)
+          && (await this.handoffStudio(active) || await this.handoffSavedProgram(active))) return false
         if (active.fixedStudio && record.workflow && !record.steering?.length) {
           const remaining = Object.values(record.workflow.nodes).flatMap(node => node.error ?? node.reason ?? [])
           record.status = 'partial'
@@ -6938,9 +6920,10 @@ export class ExecutionEngine {
         const preparationStartedAt = this.now()
         const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
-        const component = this.componentContext(active)
-        const tools = component ? [] : active.professional && !active.ordinary ? await active.professional.refresh(active) : active.entryMenu ?? active.tools
-        const context = component ?? await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
+        // Interrupted arguments belong only to the direction that produced them.
+        if (pageDraft && pageDraft.steering !== userSteeringCount(record, true)) pageDraft = undefined
+        const tools = active.professional && !active.ordinary ? await active.professional.refresh(active) : active.entryMenu ?? active.tools
+        const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
         const initial = record.initialPayload ? record.initialPayload.delivery.status === 'prepared'
@@ -6955,7 +6938,6 @@ export class ExecutionEngine {
         const payloadDigest = createHash('sha256').update(serialized).digest('hex')
         if (initial && record.initialPayload && payloadDigest !== record.initialPayload.payloadDigest) throw new Error('首次最终请求与编译清单不一致，未发送')
         const requestId = `${logicalRoundId}.attempt-${attempts + 1}`, request: ExecutionRunRecord['requests'][number] = { requestId, state: 'sending',
-          ...(component && { kind: 'component-creation' }),
           timing: { preparationStartedAt, preparationFinishedAt: this.now() },
           payload: { phase: initial ? 'initial' : 'dynamic', digest: payloadDigest, serializedBytes: Buffer.byteLength(serialized, 'utf8') } }
         const workflowNode = record.workflow?.activeNodeId ? record.workflow.nodes[record.workflow.activeNodeId] : undefined
@@ -7058,7 +7040,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: event.type === 'reasoning.delta' ? '正在思考' : '正在生成', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry && request.kind !== 'component-creation')
+              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry)
                 await this.display(record, `${requestId}:${event.type}`, event.type === 'text.delta' ? 'text' : 'reasoning', { text: event.text, status: 'running' }, 'append')
             }
             else if (event.type === 'tool.delta') {
@@ -7139,7 +7121,7 @@ export class ExecutionEngine {
               if (draft?.toolName === pageCreation && userSteeringCount(record) === steeringAtDispatch) {
                 const next = interruptedPageDraft(draft.argumentsText, pageDraft)
                 if (next) {
-                  pageDraft = next.draft
+                  pageDraft = { ...next.draft, steering: steeringAtDispatch }
                   ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
                   record.messages.push({ role: 'user', content: next.message })
                 }
@@ -7268,7 +7250,9 @@ export class ExecutionEngine {
           const partial = pageIssues.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
-          if (pageIssues.length) record.remainingGoal = [...record.remainingGoal ?? [], ...pageIssues]
+          const missingFiles = decision.remaining.filter(item => item.code === 'workflow-file-pending').map(item => item.message)
+          if (pageIssues.length || missingFiles.length)
+            record.remainingGoal = [...record.remainingGoal ?? [], ...pageIssues, ...missingFiles]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
           record.status = partial ? 'partial' : 'completed'
           return false
@@ -7545,7 +7529,12 @@ export class ExecutionEngine {
         // Reuse the editor preview budget so small drafts need no search to patch.
         if (active.pageWindow && inspection && active.pageWindow.callId === inspection.effectiveDraft?.callId)
           active.pageWindow.draft = pageDraftPreview(inspection, SELECTION_PREVIEW_CHARS)
-        await this.deliverObservationRound(active, calls)
+        // User-requested motion in html.create runs in the host. If the author is
+        // continuing, carry that evidence into this turn without repeating the input.
+        const check = inspection?.checked
+        const motion = check?.kind === 'read' && (check.data as Partial<ObservationResult> | null)?.actionReceipt?.motion
+          ? record.tools.findLast(t => t.origin === 'host' && t.requestId === requestId && t.result === check) : undefined
+        await this.deliverObservationRound(active, motion ? [...calls, motion] : calls)
         if (await this.applySteering(active)) return true
       }
 
@@ -7584,7 +7573,6 @@ export class ExecutionEngine {
         if (typeof packet === 'boolean') return packet
         const frame = await model(packet)
         if (typeof frame === 'boolean') return frame
-        if (frame.request.kind === 'component-creation') return this.finishComponent(active, frame.request, frame.completed, frame.steeringAtDispatch)
         if (!frame.completed.toolCalls.length || record.input.directOutput || record.input.studioProposal || active.textOnly)
           return finishAnswer(frame)
         const batch = await admit(frame)

@@ -1,5 +1,5 @@
 import type { PageFault } from '../../../core/tools/ViewActionTools'
-import { committedFact, currentSave, previewIssueFacts, savedFilePath, saveFact } from '../../../core/tools/modelToolResult'
+import { committedFact, currentSave, previewIssueFacts, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
@@ -30,9 +30,7 @@ function deliveryReport(receipt?: ToolResult) {
 export function remainingPageIssues(tools: ExecutionToolRecord[]) {
   const latest = new Map<string, string>()
   for (const tool of tools) {
-    const patch = tool.call.name === 'file.patch' && tool.result?.kind === 'read'
-      ? tool.result.data as { saved?: boolean; path?: string } : undefined
-    const file = patch?.saved ? patch.path : savedFilePath(tool)
+    const file = persistedFilePath(tool)
     if (!file || !/\.html?$/i.test(file)) continue
     const report = deliveryReport(tool.result)
     const key = normalizeWorkspacePath(file)

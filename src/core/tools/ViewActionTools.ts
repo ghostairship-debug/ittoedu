@@ -2,8 +2,10 @@ import { z } from 'zod'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ActionReceiptFacts, ObservationResult, ObservationViewport } from '../../shared/workbench/toolPorts'
-import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema } from '../../shared/workbench/viewObservation'
+import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema, dragAction, holdKeyAction, viewGestureSchema,
+  type ViewGesture } from '../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow'
+export type { ViewGesture } from '../../shared/workbench/viewObservation'
 
 const handle = z.string().min(1).max(256)
 const label = z.string().trim().min(1).max(300)
@@ -11,29 +13,38 @@ const namedElement = z.strictObject({ label, role: z.string().trim().min(1).max(
 const namedTarget = namedElement.extend({ within: label.optional() })
 const value = z.string().max(8192)
 const pageExpectations = [z.strictObject({ text: label }), namedElement.extend({ value: value.optional() })] as const
-function steps<T extends z.ZodType, E extends z.ZodType>(target: T, expectation: E) {
-  const fields = { target, expect: expectation.optional() }
-  return z.array(z.union([
-    z.strictObject({ action: z.literal('click'), ...fields }),
-    z.strictObject({ action: z.literal('input'), ...fields, value }),
-  ])).min(1).max(MAX_VIEW_CHECK_STEPS)
-}
+const click = z.strictObject({ action: z.literal('click') })
+const inputText = z.strictObject({ action: z.literal('input'), value })
+const steps = <T extends z.ZodType>(step: T) => z.array(step).min(1).max(MAX_VIEW_CHECK_STEPS)
 // These are nested properties, so each schema must be self-contained.
 function wireSteps(schema: z.ZodType) {
   const { $schema, ...items } = z.toJSONSchema(schema, { io: 'input' })
   return items as ModelJsonObject
 }
-// A newly authored page has no previous handle or GLX navigation identity.
-export const pageCheckSteps = wireSteps(steps(namedTarget, z.union(pageExpectations)))
 const detail = z.literal('state').optional()
+const stepTarget = z.union([z.strictObject({ handle }), namedTarget])
+const expected = z.union([...pageExpectations, z.strictObject({ locationId: label, stateId: label.nullable().optional() })])
+const actionFields = { handle, detail, expect: expected.optional() }
+const stepFields = { target: stepTarget, expect: expected.optional() }
 const checkFields = {
   detail,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
-  steps: steps(z.union([z.strictObject({ handle }), namedTarget]),
-    z.union([...pageExpectations, z.strictObject({ locationId: label, stateId: label.nullable().optional() })])),
+  steps: steps(z.discriminatedUnion('action', [click.extend(stepFields), inputText.extend(stepFields),
+    holdKeyAction.extend(stepFields), dragAction.extend(stepFields)])),
 }
-export const viewCheckSteps = wireSteps(checkFields.steps)
+// Share the same target and expectation once on the wire, instead of charging
+// for them once per action at every turn. The parser above checks exact fields.
+function actionSteps(fields: { target: z.ZodType; expect: z.ZodType }) {
+  const shared = { target: z.object({}), expect: z.object({}).optional() }
+  const shape = wireSteps(steps(z.object(fields)))
+  return { ...shape, items: { ...shape.items as ModelJsonObject, ...wireSteps(z.union([
+    click.extend(shared), inputText.extend(shared), holdKeyAction.extend(shared), dragAction.extend(shared),
+  ])) } }
+}
+export const viewCheckSteps = actionSteps(stepFields)
+// A newly authored page has no previous handle or GLX navigation identity.
+export const pageCheckSteps = actionSteps({ target: namedTarget, expect: z.union(pageExpectations).optional() })
 export const viewCheckInputSchema = z.union([
   z.object({ ...checkFields, target: handle }).strict(),
   z.object({ ...checkFields, project: z.string().min(1).max(1000).optional(), path: z.string().min(1).max(500) }).strict(),
@@ -48,8 +59,8 @@ export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
 
 /** Internal dispatch to the preview ports. Only view.check is callable. */
 export const viewActionToolSchemas = {
-  'view.click': z.object({ handle, detail }).strict(),
-  'view.input': z.object({ handle, value: z.string().max(8192), detail }).strict(),
+  'view.click': z.strictObject({ ...actionFields, gesture: viewGestureSchema.optional() }),
+  'view.input': z.strictObject({ ...actionFields, value }),
 } as const
 export type ViewActionToolName = keyof typeof viewActionToolSchemas
 
@@ -68,12 +79,13 @@ export const isHtmlActionTool = (name: string): name is HtmlActionToolName =>
 type ReadResult = Extract<ToolResult, { kind: 'read' }>
 type ObservedElement = NonNullable<ObservationResult['elements']>[number]
 type Step = ViewCheckInput['steps'][number]
-type Expectation = NonNullable<Step['expect']>
+export type Expectation = NonNullable<Step['expect']>
 // Standalone HTML has a document revision but no GLX location.
 type CheckIdentity = Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision' | 'stateId'> & { locationId?: string }
 export interface ViewCheckStepResult {
   index: number
   tool: ViewActionToolName
+  action?: ViewGesture['action']
   result: ToolResult
   before?: CheckIdentity
   viewport?: ObservationViewport
@@ -106,7 +118,7 @@ const interactive = (e: ObservedElement) => e.interactive ?? (e.editable ||
 
 function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedTarget>, action: Step['action']) {
   const named = elements.filter(e => sameLabel(e, target) && (!target.within || normalized(e.within ?? '') === normalized(target.within)))
-  const controls = named.filter(e => interactive(e) && (action === 'click' || e.editable))
+  const controls = named.filter(e => interactive(e) && (action !== 'input' || e.editable))
   // Custom delegated click targets can be ordinary elements. Only fall back
   // to these when there is no actionable exact match.
   return controls.length ? controls : named
@@ -157,7 +169,15 @@ function assertionMatches(expect: ElementExpectation, observation: CheckObservat
   return matches
 }
 
-function checkExpected(expect: Expectation, observation: CheckObservation, before?: CheckObservation,
+/** Local polling inspects state without issuing fresh handles or accepting a goal. */
+export function hasExpectedState(expect: Expectation, elements: readonly Omit<ObservedElement, 'handle'>[],
+  runtime?: { locationId: string; stateId?: string | null }) {
+  if ('locationId' in expect) return runtime?.locationId === expect.locationId
+    && (expect.stateId === undefined || runtime.stateId === expect.stateId)
+  return checkExpected(expect, { elements: elements.map(element => ({ ...element, handle: '' })) }).status === 'matched'
+}
+
+export function checkExpected(expect: Expectation, observation: CheckObservation, before?: CheckObservation,
   writtenControl?: (element: ObservedElement) => boolean): NonNullable<ViewCheckStepResult['expectation']> {
   if ('locationId' in expect) {
     const identity = observation.identity
@@ -193,7 +213,7 @@ function checkExpected(expect: Expectation, observation: CheckObservation, befor
 
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
-  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state' }) => Promise<ToolResult>,
+  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
   sameControl?: (before: string, after: string) => boolean | undefined,
@@ -253,11 +273,14 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
         message: targetAmbiguous ? '当前观察无法唯一定位目标。可用候选的 within 区分同名控件，或在首步直接传已确认的 handle。' : '当前观察没有对应目标；本步动作未发出。' } })
       return finish()
     }
+    const { target: _target, expect, ...action } = step
+    const gesture = action.action === 'holdKey' || action.action === 'drag' ? action : undefined
     const result = await act(index, tool, { handle, ...(input.detail ? { detail: input.detail } : {}),
+      ...(expect && { expect }), ...(gesture && { gesture }),
       ...(step.action === 'input' ? { value: step.value } : {}) })
     const outcome = observationData(result)
     receipt = outcome?.actionReceipt
-    const facts: ViewCheckStepResult = { index, tool, result, ...stepIdentity }
+    const facts: ViewCheckStepResult = { index, tool, result, ...stepIdentity, ...(gesture && { action: gesture.action }) }
     check.steps.push(facts)
     if (result.kind !== 'read' || receipt?.application !== 'applied' || receipt.observation !== 'complete' || !outcome) {
       if (receipt?.dispatch === 'dispatched' && (receipt.application !== 'not_applied' || receipt.observation === 'failed')) {

@@ -6,15 +6,21 @@ import { launchTestChromium } from '../helpers/launchTestChromium'
 it('keeps the opening action separate from the authored script', () => {
   expect(readTurn('{"click":"移动","text":"已走 1"}')).toBeUndefined()
   expect(readTurn('{"click":"移动","text":"已走 1"}\n```js\n```')).toBeUndefined()
-  expect(readTurn('{"click":"移动"}\nconst game={}')).toBeUndefined()
+  expect(readTurn('{"click":"移动"}\nconst game={}')).toEqual(readTurn('const game={}'))
   const authored = readTurn('{"click":"移动","text":"已走 1","path":"elsewhere"}\r\n```js\nconst s="</script>"\n```')!
   expect(authored.steps).toEqual([{ action: 'click', target: { label: '移动' }, expect: { text: '已走 1' } }])
   expect(authored.content).not.toContain('elsewhere')
   expect(authored.content.match(/<\/script>/gi)).toHaveLength(1)
 })
 
-it('button and key actions share one turn and both stay locked until restart', async () => {
-  const { content } = readTurn(`{"click":"落子","text":"已走 1"}
+it('passes standalone HTML through without adding the turn shell', () => {
+  const html = '<!doctype html><canvas></canvas><script>let game = true</script>'
+  expect(readTurn(html)?.content).toBe(html)
+  expect(readTurn('```html\n' + html + '\n```')?.content).toBe(html)
+})
+
+it('button and key actions share one turn without a check header and stay locked until restart', async () => {
+  const { content, steps } = readTurn(`
     const game={title:'两次落子',keys:{'落子':'Space','重新开始':'KeyR'},help:'第二次结束',color:'#ff8532'}
     let n=0
     function play(a){
@@ -25,6 +31,7 @@ it('button and key actions share one turn and both stay locked until restart', a
       ctx.rect(n*100,0,100,100)
       ctx.fill()
     }`)!
+  expect(steps).toBeUndefined()
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 360, height: 640 }, hasTouch: true })

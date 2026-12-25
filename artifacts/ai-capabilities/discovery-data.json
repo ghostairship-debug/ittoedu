@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "d4082e7a5c97876ccdc6128a8e96c95e32c3eaa81b77a68baea49304c1f4502d",
+  "semanticVersion": "5495dd67c369c2b8e0bc0c5999c59427806d3fa6beab31379daf1fc95171f4b5",
   "entries": [
     {
       "id": "ask_user",
@@ -2224,7 +2224,7 @@
         "html",
         "markdown"
       ],
-      "summary": "预览点击、输入，每次 1 至 12 步。只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 匹配完整文字。"
+      "summary": "预览点击、输入、持续按键或鼠标/触摸拖动，1 至 12 步。持续动作默认看关键帧，只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。首步可沿用上一观察的 handle，省略页面目标和尺寸。expect.text 短时等待完整文字。"
     },
     {
       "id": "view.observe",

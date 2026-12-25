@@ -14,6 +14,7 @@ import { HtmlPreviewService as RealHtmlPreviewService } from '../../src/main/wor
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
+import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
 
 const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/vS8AAAAASUVORK5CYII=', 'base64'))
 
@@ -83,6 +84,58 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
 }
 
 describe('M28 HTML action sessions', () => {
+  it.each([true, false])('samples after one click and advances the batch only on real evidence (settles: %s)', async settles => {
+    const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    let samples = 0
+    f.frames.capture = async () => { throw new Error('state-only checks must not capture pixels') }
+    f.frames.observe = async (...args) => {
+      const state = await read(...args)
+      if (f.clicks() === 1) {
+        samples++
+        state.elements[0]!.text = settles && samples >= 2 ? '完成' : '运行中'
+      } else if (f.clicks() === 2) state.elements[0]!.text = '已返回'
+      return state
+    }
+    const run = 'settle'
+    try {
+      const checked = await executeViewCheck({ detail: 'state', steps: [
+        { action: 'click', target: { label: '展开' }, expect: { text: '完成' } },
+        { action: 'click', target: { label: '展开' }, expect: { text: '已返回' } },
+      ] }, async input => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc, { name: 'html.observe', input }) }),
+      async (index, _, input) => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc,
+        { name: 'html.click', operationId: String(index), input }) }), () => null)
+      expect(checked).toMatchObject({ kind: 'read', data: {
+        generation: settles ? 3 : 2, check: { status: settles ? 'passed' : 'unverified', observationStep: settles ? 1 : 0 },
+      } })
+      expect(f.clicks()).toBe(settles ? 2 : 1)
+      if (settles) expect(samples).toBe(2)
+      else expect(checked).toMatchObject({ data: { check: { fault: 'dispatched_unverified',
+        steps: [{ expectation: { reason: 'text-not-observed' } }] } } })
+    } finally { f.service.stopRun(run) }
+  })
+
+  it.each(['stop', 'changed'])('stops waiting for the action result on %s, keeping the applied receipt', async reason => {
+    const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const run = 'interrupted'
+    try {
+      await f.service.beginDocumentRun(run, doc)
+      const first = await f.service.observe(run, { detail: 'state' })
+      let samples = 0
+      f.frames.observe = async (...args) => {
+        samples++
+        setTimeout(() => reason === 'stop' ? f.service.stopRun(run) : f.setRevision(3), 0)
+        return read(...args)
+      }
+      const input = { handle: first.elements[0]!.handle, expect: { label: '收起' }, detail: 'state' }
+      const action = { name: 'html.click' as const, operationId: 'once', input }
+      const failure = { code: 'html-action-observation-failed', actionReceipt: { application: 'applied', observation: 'failed' } }
+      await expect(f.service.executeDocumentAction(run, doc, action)).rejects.toMatchObject(failure)
+      if (reason === 'changed') await expect(f.service.executeDocumentAction(run, doc, action)).rejects.toMatchObject(failure)
+      expect(f.clicks()).toBe(1)
+      expect(samples).toBe(1)
+    } finally { f.service.stopRun(run) }
+  })
+
   it('a timed-out identity wait cannot block or publish over the next observation', async () => {
     const f = fixture({ observationTimeoutMs: 80 })
     await f.service.beginDocumentRun('identity-timeout', { documentId: 'doc', epoch: 'epoch', revision: 2 })

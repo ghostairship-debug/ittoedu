@@ -1,6 +1,7 @@
 /** Code in this file executes only in the sandboxed HTML preview frame. Its
  * return values are observations, never authority to read or write host files. */
 import type { PreviewHitBlocker, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
+import type { ViewGesture } from '../../../shared/workbench/viewObservation'
 
 export interface HtmlPageElement {
   /** Host-captured child realm inside the current preview; never a caller-supplied frame selector. */
@@ -13,6 +14,8 @@ export interface HtmlPageElement {
   tag: string
   role: string
   label: string
+  description?: string
+  disabled?: boolean
   /** Exact name of the enclosing group, for otherwise identical controls. */
   within?: string
   text: string
@@ -53,7 +56,7 @@ export interface HtmlFrameObservationScope {
 
 export type HtmlPageOperation =
   | { type: 'observe'; clip?: HtmlPageElement['rect'] }
-  | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number } }
+  | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture }
   | { type: 'input'; path: number[]; fingerprint: string; value: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; requireFocus?: boolean; expectedIdentity?: string }
 
 export type HtmlPageActionResult = { applied: boolean; reason?: string; point?: { x: number; y: number }; rect?: HtmlPageElement['rect']; selectIndex?: number;
@@ -297,7 +300,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   // Native rules delegate clicks through the document; their live target marker
   // owns its visible text even inside a focusable playback viewport.
   const isNativeClickTarget = (element: Element) => element.hasAttribute('data-guoling-node-click')
-  const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label'].includes(element.localName)
+  const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label', 'canvas'].includes(element.localName)
     || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element) || isNativeClickTarget(element)
   // Use the markup's group, not a coincidentally close label or card index.
   // Recompute at dispatch so a reused DOM button under a new heading is stale.
@@ -601,8 +604,11 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const textRuns = runs && (runs.length > 1 || owned?.readings?.length)
       ? runs.flatMap(run => [run.text, ...(run.readings ?? [])]) : undefined
     const name = explicitName(element)
-    const label = name || owned?.name || ''
-    const meaningful = label || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
+    // A painted surface may have neither DOM text nor an accessible name.
+    // Provide a way to target it without claiming its pixels are a reading.
+    const label = name || owned?.name || (tag === 'canvas' ? 'canvas' : '')
+    const description = element.getAttribute('aria-description')?.trim()
+    const meaningful = label || description || text || textRuns || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
       || isNativeClickTarget(element) || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
     if (!meaningful) continue
     // These sampled geometry facts may include intentional scrolling.
@@ -622,6 +628,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const within = interactive ? groupName(element) : undefined
     elements.push({ path: pathOf(element), nodeId: nodeId(element), fingerprint: fingerprint(element, name), tag, role, label,
       ...(within && { within }),
+      ...(description && { description }),
+      ...(element.matches(':disabled,[aria-disabled="true" i]') && { disabled: true }),
       text, ...(textRuns && { textRuns }), interactive, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),
       rect: { x: rect.left, y: rect.top, width, height } })

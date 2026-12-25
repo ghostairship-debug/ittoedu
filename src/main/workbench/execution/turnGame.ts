@@ -2,32 +2,38 @@ import type { ModelToolDefinition } from '../../../shared/workbench/modelProvide
 
 export const turnGameEntry: ModelToolDefinition = {
   name: 'game.create',
-  description: '用户要制作自绘场景、按钮或按键操作的回合制单屏游戏时，优先用此项。按用户原话创作、试运行、保存为独立 HTML，默认 index.html。若另有后续工作填 finish=false。',
+  description: '可选的单屏回合游戏外壳，带画布、按钮和键盘。另一次创作请求使用用户原话，保存为独立 HTML，默认 index.html。若另有后续工作填 finish=false。',
   inputSchema: { type: 'object', properties: { path: { type: 'string' }, finish: { type: 'boolean' } }, additionalProperties: false },
 }
 
 /** A turn is a synchronous state transition followed by a fresh drawing.
  * The author owns the game rules, input names, keyboard mappings and art. */
-export const turnGameAuthor = `你创作单屏回合游戏。只交原生 JS，宿主提供页面、按键、触控和状态展示。顶层定义 const game={title:"游戏名",keys:{"动作名":"KeyboardEvent.code或空串"},help:"简短玩法",color:"#主题色"}。四向动作映射 ArrowUp 等方向键会形成手机十字键。标题栏默认重新载入页面，有存档时用 game.restart 指定 keys 中的重开动作名，由 play 重置局面和自己的存档。
-共享常量和局面放顶层，原始布局照录，状态另存。play(a) 每次同步结算一次，首次 a 为空串，之后为按钮名。返回 [[独立读数文字,...],结局文字或空串,{ms:过渡毫秒数,primary:"结局主按钮名"}]，第三项和各字段可省。结局会锁定普通操作，primary 指定 keys 中一个仍可点击的动作，切换关卡、失败重试和最终重玩都能用它。
-paint(ctx,t) 在清空的 720×600 画布绘制完整场景。方形棋盘设 game.height=720，主体铺满画幅，配合精细氛围、易分辨的造型和轨迹，标题与说明留在画外。需要动作过渡时 play 留存起止姿态并返回 ms，宿主逐帧从 t=0 绘至 1，静止时 t=1。新动作会中断旧动画，绘制不改局面。首行先写 {"click":"一个有效按钮名","text":"开局按它后变化的一个数组元素的完整原文"} 供宿主实测，text 与读数数组中某一项完全相同，不拼接多项，从第二行起直接写源码。`
+export const turnGameAuthor = `直接交付游戏源码。可用独立 HTML，也可交给回合外壳装配的原生 JS。外壳提供画布、按键、触控和状态展示。使用外壳时提供以下接口。
+const game={title:"游戏名",keys:{"动作名":"KeyboardEvent.code或空串"}}。可设 help、color、height 和 restart（keys 中的重开动作名，默认重载页面）。
+play(a) 同步结算，首次 a 为空串，之后为按钮名。返回 [[读数文字,...],结局文字或空串,{ms:过渡毫秒数,primary:"结局主按钮名"}]。第三项可省。结局会锁定普通操作，primary 指定 keys 中仍可点击的动作。
+paint(ctx,t) 画布每帧清空，默认 720×600。过渡 t 从 0 到 1，静止时为 1。新动作中断旧动画。`
 
-// Read only the JSON header. All authored code runs in the page, never in the host.
+// Only legacy authors supplied a check header. All code runs in the page.
 export function readTurn(reply: string) {
-  const body = reply.trim()
-  const first = body.indexOf('\n')
-  if (first < 0) return
-  let check
-  try { check = JSON.parse(body.slice(0, first)) } catch { return }
-  const source = body.slice(first + 1).trim()
-  const code = source.startsWith('```')
-    ? /^\x60{3}(?:js|javascript)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(source)?.[1]?.trim()
-    : source
-  if (!code || typeof check?.click !== 'string' || typeof check.text !== 'string'
-    || !check.click.trim() || !check.text.trim()) return
-  const content = template.replace('___GAME___', () => code.replace(/<\/script\b/gi, match => '<\\/' + match.slice(2)))
-  return { content,
-    steps: [{ action: 'click' as const, target: { label: check.click }, expect: { text: check.text } }] }
+  let code = reply.trim()
+  let steps
+  if (code.startsWith('{')) {
+    const line = code.split('\n', 1)[0]!
+    try {
+      const check = JSON.parse(line)
+      if ('click' in check || 'text' in check) {
+        code = code.slice(line.length).trim()
+        if (typeof check.click === 'string' && check.click.trim() && typeof check.text === 'string' && check.text.trim())
+          steps = [{ action: 'click' as const, target: { label: check.click }, expect: { text: check.text } }]
+      }
+    } catch { /* A JS block is part of the source. */ }
+  }
+  if (code.startsWith('```'))
+    code = /^\x60{3}(?:js|javascript|html)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(code)?.[1]?.trim() ?? ''
+  if (!code) return
+  const content = code.startsWith('<') ? code
+    : template.replace('___GAME___', () => code.replace(/<\/script\b/gi, match => '<\\/' + match.slice(2)))
+  return { content, steps }
 }
 
 const template = `<!doctype html>

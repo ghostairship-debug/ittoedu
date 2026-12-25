@@ -1478,23 +1478,51 @@ it('restarts a cut SVG path at the line boundary without guessing which coordina
   expect(cut(long).draft.source).toBe(long)
 })
 
+function cutPage(raw: string) {
+  const delta = { tool_calls: [{ index: 0, id: 'cut', type: 'function',
+    function: { name: modelToolWireName('html.create'), arguments: raw } }] }
+  const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta }] }
+  return new Response('data: ' + JSON.stringify(chunk) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
+}
+
+it('does not silently retarget a continuation with a matching overlap', () => {
+  const { draft } = interruptedPageDraft('{"path":"original.html","content":"<body>')!
+  const content = draft.overlap + '正文</body>'
+  expect(() => finishPageDraft(draft, { path: 'other.html', content })).toThrow(/original\.html.*path/)
+  expect(finishPageDraft(draft, { path: './original.html', content })).toMatchObject({ path: 'original.html', content })
+})
+
+it('does not bind a superseded HTML draft when the user redirects a retry', async () => {
+  const wait = vi.spyOn(generationRetry, 'waitForGenerationRetry').mockResolvedValue(undefined)
+  onTestFinished(() => { wait.mockRestore() })
+  // A common HTML prefix matches the old overlap even though this is a new document.
+  const prefix = finishPage.input.content.slice(0, 24)
+  const { service, documents, send, workspace } = await fixture([
+    cutPage(JSON.stringify({ path: 'old.html', content: prefix }).slice(0, -2)),
+    cutPage('{"content":"'),
+    { name: 'html.create', input: { path: 'new.html', ...submitPage.input } },
+  ], 'supported', async turn => {
+    if (turn === 2) await service.engine.steer(pending.mock.calls[0][0], randomUUID(), '不再做旧稿，改成创建计数网页 new.html。')
+  })
+  const pending = vi.spyOn(service.engine, 'wait')
+  previewPage(documents)
+  const run = await send('创建旧稿 old.html。')
+  expect(run.tools.filter(tool => tool.call.name === 'file.write')).toHaveLength(1)
+  await expect(readFile(join(workspace.rootPath, 'old.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(workspace.rootPath, 'new.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
 it('continues an interrupted html.create across retries and reviews only the assembled page', async () => {
   const wait = vi.spyOn(generationRetry, 'waitForGenerationRetry').mockResolvedValue(undefined)
   onTestFinished(() => { wait.mockRestore() })
-  function cut(raw: string) {
-    const delta = { tool_calls: [{ index: 0, id: 'cut', type: 'function',
-      function: { name: modelToolWireName('html.create'), arguments: raw } }] }
-    const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta }] }
-    return new Response('data: ' + JSON.stringify(chunk) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
-  }
   const first = '<!doctype html><html><head><!--' + 'A'.repeat(23000) + '--><title>计数</title></head>\n'
   const middle = '<body><button onclick="this.textContent=1">计数'
   const tail = '</button></body></html>'
   const path = 'counter.html'
   const { requests, documents, send, workspace } = await fixture([
-    cut('{"path":"cou'),
-    cut(JSON.stringify({ path, content: first + '<bo' }).slice(0, -2) + '\\uD8'),
-    cut(JSON.stringify({ content: first.slice(-32) + middle }).slice(0, -2)),
+    cutPage('{"path":"cou'),
+    cutPage(JSON.stringify({ path, content: first + '<bo' }).slice(0, -2) + '\\uD8'),
+    cutPage(JSON.stringify({ content: first.slice(-32) + middle }).slice(0, -2)),
     { name: 'html.create', input: { content: tail } },
     { name: 'html.create', input: { content: middle.slice(-32) + tail, finish: 'false' } },
     { name: 'html.create', input: { content: middle.slice(-32) + tail, steps: checkPage.input.steps } },
@@ -1532,6 +1560,21 @@ it.each([true, false])('creates a turn game using one tool-free author and verif
   expect(executionFinalReply(run)).toBe(finish ? null : '点击计数即可落子。')
 })
 
+it('keeps a standalone game without author checks and does not claim it was played', async () => {
+  const source = '<!doctype html><button id="play">开始</button>'
+  const { send, documents, workspace, service } = await fixture([{ name: 'game.create', input: {} }, source])
+  previewPage(documents)
+  const delivered: string[] = []
+  const unsubscribe = service.events.subscribe(event => {
+    if (event.type === 'text' && event.data.label === '网页交付' && event.data.text) delivered.push(event.data.text)
+  })
+  const run = await send('新建一个游戏。')
+  unsubscribe()
+  expect(run.tools.map(t => t.call.name)).toEqual(['game.create', 'file.write', 'view.observe', 'view.observe'])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(source)
+  expect(delivered.join('')).toContain('未测试交互')
+})
+
 it('drops a game draft if the user changes the request during authorship', async () => {
   const { send, requests, service, workspace, documents } = await fixture([
     { name: 'game.create', input: {} }, '{"click":"落子","text":"1"}\nconst game={title:"旧局"}', '先讨论玩法。',
@@ -1552,7 +1595,7 @@ it('hands off the checked page with both viewports and mapping evidence without 
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(1)
-  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['game.create', 'html.create', 'tools.load'].map(modelToolWireName))
+  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['html.create', 'tools.load', 'game.create'].map(modelToolWireName))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: {

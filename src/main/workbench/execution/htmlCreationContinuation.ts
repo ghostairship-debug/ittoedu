@@ -1,3 +1,5 @@
+import { normalize } from 'node:path'
+
 /** A transport failure never authorizes an operation. Only a subsequent complete
  * html.create may finish this source, with an exact overlap at the cut. */
 export interface HtmlCreationDraft {
@@ -7,6 +9,10 @@ export interface HtmlCreationDraft {
 }
 
 export function finishPageDraft(draft: HtmlCreationDraft, input: unknown) {
+  const target = draft.fields.path
+  if (typeof target === 'string' && input && typeof input === 'object' && 'path' in input
+    && (typeof input.path !== 'string' || normalize(input.path) !== normalize(target)))
+    throw new Error('未写入。断流前的网页是 ' + JSON.stringify(target) + '。续写请省略 path 或沿用该路径。')
   if (!input || typeof input !== 'object' || !('content' in input) || typeof input.content !== 'string'
     || !input.content.startsWith(draft.overlap))
     throw new Error('未写入。请从这段原文开始续写 content，原样保留开头：' + JSON.stringify(draft.overlap))
@@ -47,7 +53,7 @@ export function interruptedPageDraft(raw: string, prior?: HtmlCreationDraft) {
     const message = '上次 html.create 断流，未执行。下列数据是已保留的源码' + (prior ? '增量' : '')
       + '和参数。继续用 html.create，content 从 overlap 原文开始，'
       + (unfinishedLine ? '参考 unfinishedLine 重写被截断的整行，' : '')
-      + '接着写完余下源码，软件自动合并。保留的参数无需重复，补齐交互检查。\n'
+      + '接着写完余下源码，软件自动合并。保留的参数无需重复。\n'
       + JSON.stringify({ ...fields, content: added, overlap, unfinishedLine })
     return { draft, message }
   } catch { return }

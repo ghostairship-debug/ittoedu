@@ -7,6 +7,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { workflowNeedsReview } from '../../src/main/workbench/execution/workflowExecution'
+import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -40,7 +41,7 @@ function complete(request: ModelRequest, calls: ModelToolCall[] = [], content = 
 }
 const ref = (node: string, ...segments: string[]) => ({ $ref: { node, path: segments } })
 
-it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per worker, returning control to the planner only on steering (%s)', async entry => {
+it.each(['studio', 'chat', 'chat-steer', 'chat-fill', 'chat-omit'])('uses one tool-free generation per worker, returning control for steering or missing deliveries (%s)', async entry => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'studio-single-'))
   const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents'))
@@ -52,6 +53,8 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
   ] }
   plan.delivery = studioDeliverySelection(plan)
   const byChat = entry !== 'studio', steer = entry === 'chat-steer'
+  const mixed = entry === 'chat-fill' || entry === 'chat-omit'
+  const missing = { goal: '独立入场须知', kind: 'html', targetFile: 'notice.html' }
   const adjustment = '保持原方案继续，不需要增加其他作品。'
   let needsReview = false
   const enabled = vi.fn(async (_space: string) => Array.from({ length: 500 }, (_, i) => ({
@@ -64,7 +67,14 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
   const provider: ModelProvider = { async *stream(request) {
     requests.push(structuredClone(request))
     if (byChat && requests.length === 1) {
-      yield complete(request, [{ name: 'workflow', input: { goals: [{ goal, kind: 'html' }] } }], '')
+      yield complete(request, [{ name: 'workflow', input: { goals: [{ goal, kind: 'html' }, ...(mixed ? [missing] : [])] } }], '')
+      return
+    }
+    if (mixed && request.tools?.length) {
+      if (entry === 'chat-fill' && requests.length === 4) yield complete(request, [
+        { name: 'file.write', input: { mode: 'create', path: missing.targetFile, content: '<p>NOTICE</p>' } },
+      ], '')
+      else yield complete(request, [], '全部交付。')
       return
     }
     if (steer && requests.length === 3) {
@@ -104,7 +114,7 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
       serializePayload: serializeModelPayload }),
     events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
-    const instruction = byChat ? '请帮我制作一份' + goal : studioInstruction(plan)
+    const instruction = byChat ? '请帮我制作一份' + goal + (mixed ? '，另做一份独立入场须知 notice.html。' : '') : studioInstruction(plan)
     const started = await engine.start({ conversationId: 'studio', taskId: 'single', instruction,
       documents: [], workspaceRoot, workspaceId: 'local', selection, permission: 'workspace',
       ...(byChat ? { selectionSource: { role: 'conversation' as const, reason: 'fixture' },
@@ -112,7 +122,8 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
         : { orchestration: 'workflow' as const, workflow: compileStudioPlan(plan),
           context: [{ role: 'assistant' as const, content: 'PRIVATE_HISTORY' }] }) })
     const ended = await engine.wait(started.runId)
-    expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools.map(t => t.result) })).toBe('completed')
+    expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools.map(t => t.result) }))
+      .toBe(entry === 'chat-omit' ? 'partial' : 'completed')
     expect(enabled).toHaveBeenCalledTimes(byChat ? 2 : 0)
     if (byChat) {
       expect(enabled).toHaveBeenCalledWith('local')
@@ -121,7 +132,26 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
       expect(JSON.stringify(requests[0])).not.toMatch(/SUMMARIZE|MAKE_PAGE/)
     }
     expect(JSON.stringify(requests)).not.toMatch(/DECOY_|UNRELATED_|OTHER_|def_410/)
-    if (steer) {
+    if (mixed) {
+      expect(ended.tools[0].result).toMatchObject({ kind: 'read', data: { gaps: [{ index: 1, ...missing }] } })
+      expect(requests[3].tools?.some(t => t.name === 'file.write')).toBe(true)
+      expect(JSON.stringify(requests[3].messages)).toContain('PAYLOAD_RESULT')
+      if (entry === 'chat-fill') {
+        expect(await fs.readFile(path.join(workspaceRoot, missing.targetFile), 'utf8')).toContain('NOTICE')
+        expect(ended.remainingGoal ?? []).toEqual([])
+      } else {
+        expect(ended.remainingGoal?.join(' ')).toContain(missing.targetFile)
+        expect(await fs.readdir(workspaceRoot)).not.toContain(missing.targetFile)
+        const resumed = structuredClone(ended)
+        resumed.steering = [{ submissionId: 'keep-plan', acceptedAt: 1, text: adjustment, messageIndex: 1 }]
+        resumed.workflow!.reviewedInput = { runId: resumed.runId, steeringCount: 1 }
+        const remaining = () => executionCompletionIssues(resumed).filter(item => item.code === 'workflow-file-pending')
+        expect(remaining()).toHaveLength(1)
+        resumed.tools.push({ ...ended.tools[0], callId: 'save-patch', call: { name: 'file.patch', input: {} },
+          result: { kind: 'read', data: { saved: true, status: 'written', path: path.join(workspaceRoot, missing.targetFile) } } })
+        expect(remaining()).toHaveLength(0)
+      }
+    } else if (steer) {
       expect(needsReview).toBe(true)
       expect(JSON.stringify(requests[2].messages)).toContain(adjustment)
       const controls = requests[2].tools?.filter(t => t.name === 'workflow')
@@ -151,7 +181,7 @@ it.each(['studio', 'chat', 'chat-steer'])('uses one tool-free generation per wor
       if (node.task === 'SUMMARIZE') expect(payload).not.toContain('MAKE_PAGE')
       else { expect(payload).toContain('PAYLOAD_RESULT'); expect(payload).not.toContain('SUMMARIZE') }
     }
-    const [file] = await fs.readdir(workspaceRoot)
+    const [file] = (await fs.readdir(workspaceRoot)).filter(file => file !== missing.targetFile)
     expect(file).toMatch(/\.html$/)
     const saved = await fs.readFile(path.join(workspaceRoot, file), 'utf8')
     expect(saved).toContain('<button>PAYLOAD_RESULT</button>')

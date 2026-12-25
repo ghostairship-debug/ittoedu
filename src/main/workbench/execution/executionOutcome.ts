@@ -16,7 +16,7 @@ import { workflowPendingTargets } from './workflowPendingTargets'
 import path from 'node:path'
 import { ordinaryToolCapability, ordinaryToolEffect, ordinaryToolRoute } from '../../../core/tools/ordinaryTools'
 import { isNativeAgentMessage } from '../../../core/tools/NativeTaskDelivery'
-import { committedFact, currentExport, currentSave, exportFact, jobViewReceipt, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, currentExport, currentSave, exportFact, jobViewReceipt, knownApplication, operationFact, persistedFilePath, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 
 export const committed = (result?: ToolResult): result is Extract<ToolResult, { kind: 'document-operation' }> =>
   result?.kind === 'document-operation' && (result.result.status === 'applied' || result.result.status === 'unchanged')
@@ -567,6 +567,33 @@ function deliveryPath(record:ExecutionRunRecord,value:string):string {
     (record.input.workspaceRoot?record.input.workspaceRoot.replace(/\\/g,'/')+'/'+normalized:normalized)
   return pathKey(path.posix.normalize(absolute))
 }
+/** Only a started library fragment hands goals back. Discovery and later graph control
+ * calls may contain options, but they never establish delivery obligations. */
+export function workflowHandoffGoals(record: ExecutionRunRecord) {
+  if (!record.workflow) return
+  for (const tool of record.tools) {
+    if (tool.origin === 'host' || tool.call.name !== 'workflow' || tool.result?.kind !== 'read') continue
+    const receipt = tool.result.data as { status?: string; gaps?: { index: number; goal: string; targetFile?: string }[] } | null
+    if (receipt?.status === 'running' && receipt.gaps?.length) return receipt.gaps
+  }
+}
+
+function missingHandoffFiles(record: ExecutionRunRecord) {
+  if (record.workflow?.status !== 'completed') return []
+  // A human adjustment is not itself a cancellation. Keep named deliverables
+  // when the author explicitly resumes the same plan. A revised plan owns its own targets.
+  const changes = record.steering?.filter(item => !item.senderRunId).length ?? 0
+  if (changes && (record.workflow.reviewedInput?.steeringCount !== changes || record.workflow.revision > 1)) return []
+  const targets = workflowHandoffGoals(record)?.flatMap(gap => gap.targetFile ? [gap.targetFile] : [])
+  if (!targets?.length) return []
+  const saved = new Set<string>()
+  for (const tool of record.tools) {
+    const name = persistedFilePath(tool)
+    if (name) saved.add(deliveryPath(record, name))
+  }
+  return targets.filter(name => !saved.has(deliveryPath(record, name)))
+}
+
 function deliveryInput(tool:ExecutionToolRecord):{format?:string;destination?:string}|null {
   const input=tool.call.input as {format?:string;destination?:string;delivery?:{format?:string;destination?:string}}|null
   return tool.call.name==='task.finish'?input?.delivery??null:input
@@ -897,6 +924,10 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
       code: 'workflow-intent-unfulfilled', message: !workflow || !executed
         ? '本次 /workflow 意图尚未由原任务的实际工作图执行证明；文字说明与普通工具调用不代替 Workflow。'
         : '本次 /workflow 的原工作图尚未完成；保留节点、Job 与未完成事实，未另建任务或重放动作。' })
+  }
+  for (const file of missingHandoffFiles(record)) {
+    issues.push({ name: 'workflow', status: 'unverified', code: 'workflow-file-pending',
+      message: '已复用部分流程，尚无以下文件的交付回执：' + file })
   }
   for (const item of workflowPendingTargets(record, unresolved.length > 0)) {
     issues.push({ name: 'workflow', status: 'unverified',

@@ -195,6 +195,40 @@ it('allows an explicit new method after an unavailable result without silently r
   expect(result).toMatchObject({ status: 'ready', matched: [{ use: 'signup@2' }, { use: 'poster@2' }] })
 })
 
+it('reuses a standalone read and leaves the unsupported output to the author in the original order', async () => {
+  const data = method('find', [{ ...node('nf', '排期检索', 'files'), task: '学期表' }])
+  const library = { enabled: async () => [data] }
+  const report = { goal: '绘制交互地图', kind: 'html' as const, targetFile: 'map.html' }
+  const input: WorkflowComposition = { goals: [report, { goal: '排期检索', kind: 'files' }] }
+  const result = await resolveLibraryWorkflow(library, 'P', input, '先做排期检索，再绘制交互地图', undefined, undefined, true)
+  if (result.status !== 'ready') throw new Error(JSON.stringify(result))
+  expect(result.definition.name).toBe('排期检索')
+  expect(validateWorkflowDefinition(result.definition).nodes).toMatchObject([
+    { kind: 'tool', call: { name: 'file.list', input: { query: '学期表' } } },
+  ])
+  expect(result.remaining).toEqual([{ index: 0, ...report }])
+  expect(await resolveLibraryWorkflow(library, 'P', input, '先做排期检索，再绘制交互地图')).not.toHaveProperty('definition')
+})
+
+it('accepts a partial choice without capturing skipped targets, rechecking every selected source', async () => {
+  const library = { enabled: vi.fn(async () => [page, poster]) }
+  const note = { goal: '试验记录', kind: 'docx' as const, targetFile: 'notes.docx' }
+  const input = { ...request, goals: [...request.goals, note] }
+  const previous = await resolveLibraryWorkflow(library, 'P', input, instruction, lookup, undefined, true)
+  if (previous.status === 'ready') throw new Error('An ambiguous choice must not launch automatically')
+  // A new exact match appeared after discovery. The author did not select it.
+  library.enabled.mockResolvedValue([page, poster, method('notes', [node('nn', '试验记录', 'docx')])])
+  const take = { previous, choices: [{ index: 1, use: 'poster@2' }] }
+  const selected = await resolveLibraryWorkflow(library, 'P', input, instruction, lookup, take, true)
+  if (selected.status !== 'ready') throw new Error(JSON.stringify(selected))
+  expect(selected.matched.map(m => m.use)).toEqual(['signup@2', 'poster@2'])
+  expect(selected.remaining).toEqual([{ index: 2, ...note }])
+  expect(selected.definition.nodes).toHaveLength(2)
+  const changed = await resolveLibraryWorkflow(library, 'P', input, instruction, splitSchedule, take, true)
+  expect(changed).not.toHaveProperty('definition')
+  expect(changed.gaps.some(g => g.index === 1 && /冲突|不一致/.test(g.reason))).toBe(true)
+})
+
 it('requires an explicit version even after an exact match appears for an unavailable goal', async () => {
   const library = { enabled: vi.fn(async () => [page]) }
   const previous = await resolveLibraryWorkflow(library, 'P', request, instruction, lookup)
@@ -224,6 +258,17 @@ it('keeps all targets of one bundle while asking once about its external operati
   const result = await resolveLibraryWorkflow(library, 'P', request, instruction, undefined,
     { previous, choices: [{ index: 1, use: 'kit@2' }] })
   expect(result).toMatchObject({ status: 'ready', matched: [{ use: 'kit@2' }, { use: 'kit@2' }] })
+})
+
+it('does not let a newly available bundle silently take a goal left to the author', async () => {
+  const library = { enabled: vi.fn(async (): Promise<WorkflowLibraryItem[]> => []) }
+  const input = { goals: request.goals.map(g => ({ ...g, use: 'kit@2' })) }
+  const previous = await resolveLibraryWorkflow(library, 'P', input, instruction, undefined, undefined, true)
+  if (previous.status !== 'unavailable') throw new Error(JSON.stringify(previous))
+  library.enabled.mockResolvedValue([method('kit', [node('na', '报名页', 'html'), node('nb', '竖版海报', 'html')])])
+  const result = await resolveLibraryWorkflow(library, 'P', input, instruction, undefined,
+    { previous, choices: [{ index: 0, use: 'kit@2' }] }, true)
+  expect(result).not.toHaveProperty('definition')
 })
 
 it.each([0, 1])('checks the sources of every explicitly selected bundle target (bad index %i)', index => {

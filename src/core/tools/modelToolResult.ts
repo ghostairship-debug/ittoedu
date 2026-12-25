@@ -590,6 +590,17 @@ export function savedFilePath(tool: SaveTool): string | undefined {
   return currentSave(saveFact(name, result)) || savedSelection(tool) ? data.path : undefined
 }
 
+/** Include persisted in-place edits when reconciling existing targets, without
+ * advertising every edit as a freshly delivered file in the UI. */
+export function persistedFilePath(tool: SaveTool): string | undefined {
+  if (tool.call.name === 'file.patch' && tool.result?.kind === 'read') {
+    const data = tool.result.data
+    if (record(data) && data.saved === true && data.purpose !== 'assembly' && typeof data.path === 'string')
+      return data.path
+  }
+  return savedFilePath(tool)
+}
+
 export function exportFact(name: string, result?: ToolResult): ExportReceipt | null {
   if (!['document.export', 'task.delivery'].includes(name) || result?.kind !== 'read' || !record(result.data)) return null
   const data = result.data

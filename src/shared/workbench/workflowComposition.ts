@@ -83,7 +83,7 @@ export const workflowCompositionSchema = z.object({
 export type WorkflowComposition = z.infer<typeof workflowCompositionSchema>
 type Goal = WorkflowComposition['goals'][number]
 type Selection = { index: number; use: string; sources?: string[]; sourceDigest?: string }
-export type WorkflowRecheck = { automatic: ReadonlySet<number>; pins: ReadonlyMap<number, Selection> }
+export type WorkflowRecheck = { automatic: ReadonlySet<number>; pins: ReadonlyMap<number, Selection>; handoff: readonly number[] }
 type Choice = { use: string; name: string; outputs: string[]; effects: string[] }
 type GoalGap = { index: number; goal: string; reason: string; choices?: Choice[] }
 type Gap = GoalGap & { also?: GoalGap[] }
@@ -392,7 +392,7 @@ function assemble(items: WorkflowLibraryItem[], header: Pick<StudioPlan, 'name' 
 /** A plain call starts a fresh discovery. Only resolveLibraryWorkflow can turn
  * a previous receipt and index/use choices into an out-of-band recheck. */
 export function composeWorkflows(library: WorkflowLibraryItem[], input: WorkflowComposition, instruction: string,
-  lookup?: WorkflowMaterialLookup, recheck?: WorkflowRecheck): CompositionResult {
+  lookup?: WorkflowMaterialLookup, recheck?: WorkflowRecheck, allowPartial = false): CompositionResult {
   if (input.goals.some(g => 'sources' in g || 'sourceDigest' in g))
     return { status: 'unavailable', matched: [], candidates: [], extraEffects: [],
       gaps: input.goals.map(({ goal }, index) => ({ index, goal, reason: '来源由宿主复核，请重新发现工作流。' })) }
@@ -405,6 +405,9 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
   const goalText = goals.map(g => g.goal).join('、')
   const header = { name: goalText.slice(0, 120), brief: shared ?? '' }
   const pending = new Map<number, ReturnType<typeof search>>()
+  // Skipping a choice hands that goal to the caller. A newly added library
+  // method must never capture it while the selected methods are rechecked.
+  const handoff = new Set(recheck?.handoff)
   const operations = new Map<string, StudioNode>()
   function preview(c: Candidate, index: number, base = parts) {
     const bundle = c.products.length > 1
@@ -494,7 +497,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
   // unchanged, and never turn a suggestion into an explicit version grant.
   const selection = goals.map(g => g.recipe ? { ...g, goal: g.recipe } : g)
   const kinds = goals.map(g => g.kind).sort().join(',')
-  const possible = goals.length > 1 && goals.every(g => g.kind)
+  const possible = !handoff.size && goals.length > 1 && goals.every(g => g.kind)
     ? (specified ? items.filter(i => goals.every(g => g.use === ref(i))).map(item => candidate(item))
       : search({ goal: selection.map(g => g.goal).join('、') }, goals.length).filter(h => h.rank).map(h => h.c))
       .filter(c => c.products.map(p => p.kind).sort().join(',') === kinds)
@@ -558,6 +561,10 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
       singles.forEach(({ ranked }, i) => pending.set(i, ranked))
     }
   } else for (const [index, goal] of goals.entries()) {
+    if (handoff.has(index)) {
+      gaps.push({ index, goal: goal.goal, reason: '由主创继续。' })
+      continue
+    }
     if (goal.use) {
       const item = items.find(i => ref(i) === goal.use)
       const c = item && candidate(item)
@@ -604,6 +611,7 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
     if (cards.length) gap.reason = '请按实际成果选择 use 或改用通用能力。'
     else if (clarify) gap.reason = '整包中的同类成果无法逐一对应，请明确各项目标。'
     else if (failure) gap.reason = failure
+    else if (allowPartial && !recheck && !bundleFailure) handoff.add(index)
   }
   if (bundleFailure) {
     for (const gap of targets) gap.reason = gap.choices?.length ? join(gap.reason, bundleFailure) : bundleFailure
@@ -611,8 +619,12 @@ export function composeWorkflows(library: WorkflowLibraryItem[], input: Workflow
   decision.extraEffects = [...summarizeEffects(targets, parts?.nodes ?? [], operations), ...new Set(extraEffects)]
   matched.sort((a, b) => a.index - b.index)
   gaps.sort((a, b) => a.index - b.index)
-  if (gaps.length || !parts) return { status: gaps.every(g => g.choices) ? 'choice' : 'unavailable', ...decision }
+  // A graph can start with independent matches only. Ambiguous candidates,
+  // failed pins and extra operations still require the usual discovery turn.
+  if (!parts || gaps.some(gap => !allowPartial || !handoff.has(gap.index)))
+    return { status: gaps.every(g => g.choices) ? 'choice' : 'unavailable', ...decision }
   const { plan } = parts
-  return { status: 'ready', ...decision, plan: { ...plan, delivery: studioDeliverySelection(plan) },
+  const name = gaps.length ? matched.map(m => m.goal).join('、').slice(0, 120) : plan.name
+  return { status: 'ready', ...decision, plan: { ...plan, name, delivery: studioDeliverySelection(plan) },
     ...(parts.bindings.size && { bindings: parts.bindings }) }
 }
