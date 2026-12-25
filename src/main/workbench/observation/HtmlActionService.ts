@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { hasExpectedState, htmlActionToolSchemas, matchesViewActionTarget, type Expectation, type HtmlActionRevealInput,
   type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
-import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from './ObservationImageStore'
 import type { HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
@@ -80,6 +80,7 @@ interface HtmlPageObservation {
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string; detail?: HtmlObservationInput['detail'] }
   observationScope?: HtmlPageState['observationScope']
   viewport?: ObservationViewport
+  coverage?: ObservationResult['coverage']
   image?: ObservationImageResource
 }
 export interface HtmlActionObservation extends HtmlPageObservation {
@@ -129,6 +130,7 @@ const controlKey = (element: HtmlPageElement) => JSON.stringify([element.framePr
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
   viewport?: ObservationViewport
+  clip?: ObservationClip
   purpose?: 'required' | 'diagnostic'
   query?: string
   offset?: number
@@ -383,8 +385,13 @@ export class HtmlActionService {
     input: Omit<HtmlObservationInput, 'cursor'> = {}): HtmlPageObservation {
     const query = input.query?.trim() ?? '', search = query.toLocaleLowerCase()
     const detail = input.detail ?? 'overview'
-    const elements = search ? snapshot.elements.filter(element => [element.tag, element.role, element.label, element.within ?? '', element.description ?? '', element.text, ...element.textRuns ?? [], element.value ?? '']
-      .some(value => value.toLocaleLowerCase().includes(search))) : snapshot.elements
+    // Filter before pagination. The live controls and their coordinates still
+    // belong to the original viewport, even when an edge crosses the clip.
+    const clip = snapshot.coverage?.clip
+    const visible = clip ? snapshot.elements.filter(({ rect }) => rect.x < clip.x + clip.width && rect.y < clip.y + clip.height
+      && rect.x + rect.width > clip.x && rect.y + rect.height > clip.y) : snapshot.elements
+    const elements = search ? visible.filter(element => [element.tag, element.role, element.label, element.within ?? '', element.description ?? '', element.text, ...element.textRuns ?? [], element.value ?? '']
+      .some(value => value.toLocaleLowerCase().includes(search))) : visible
     const offset = input.offset ?? 0, limit = input.limit ?? (detail === 'full' ? Math.max(1, elements.length) : session.observationPageSize)
     const page = elements.slice(offset, offset + limit)
     let nextCursor: string | undefined
@@ -404,12 +411,14 @@ export class HtmlActionService {
 
   /** Transitional samples are read-only. Only the final state publishes
    * handles and a generation, and the original observation deadline still wins. */
-  private async samplePage(session: ActionSession, deadline: ObservationDeadline, visual: boolean, expect?: Expectation, clicked?: ControlNode) {
+  private async samplePage(session: ActionSession, deadline: ObservationDeadline, visual: boolean, expect?: Expectation,
+    clicked?: ControlNode, clip?: ObservationClip) {
     const { frames, published } = this.options
     const read = async (pixels: boolean) => {
       await this.assertCurrent(session, deadline)
       const combined = pixels && frames.observeAndCapture
-        ? await deadline.wait('dom-and-capture', () => frames.observeAndCapture!(session.context, session.frameToken, deadline.signal)) : undefined
+        ? await deadline.wait('dom-and-capture', () => frames.observeAndCapture!(session.context, session.frameToken, deadline.signal, clip)) : undefined
+      if (clip && !combined?.capture.coverage?.clip) throw new Error('此预览没有返回局部截图')
       const state = combined?.state ?? await deadline.wait('dom', () => frames.observe(session.context, session.frameToken, deadline.signal))
       const capture = !pixels ? undefined : combined?.capture ?? await deadline.wait('capture', () => frames.capture(session.context, session.frameToken, deadline.signal))
       await this.assertCurrent(session, deadline)
@@ -473,7 +482,8 @@ export class HtmlActionService {
     // Once the pressed-state reading has appeared, release can remove it.
     // Capture the release immediately; matching remains a final-frame decision.
     const related = requested && newlyVisible?.find(value => value.includes(requested))
-    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state', related ? undefined : after?.expect, after?.clicked)
+    const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state',
+      related ? undefined : after?.expect, after?.clicked, input?.clip)
     const observedAt = performance.now()
     const store = async (frame: NonNullable<typeof capture>) => {
       const image = await deadline.wait('image-store', () => this.options.images.put(session.runId, frame.png, frame.width, frame.height),
@@ -536,6 +546,7 @@ export class HtmlActionService {
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
       const snapshot: HtmlPageObservation = { ...common,
+        ...(capture?.coverage && { coverage: capture.coverage }),
         identity: { ...session.identity, url: reportUrl(session.identity.url) },
         source: session.context.source === 'isolated' ? 'isolated-html-preview' : 'live-html-preview' }
       session.lastObservation = snapshot
@@ -562,6 +573,7 @@ export class HtmlActionService {
   observe(runId: string, value: HtmlObservationInput): Promise<HtmlPageObservation>
   async observe(runId: string, value: HtmlObservationInput = {}): Promise<HtmlPageObservation> {
     const input = htmlActionToolSchemas['html.observe'].parse(value)
+    if (input.cursor && input.clip) throw new Error('改变观察区域需要新捕获，请省略 cursor')
     const session = this.requireHtml(runId)
     if (session.busy) throw new Error('HTML 操作尚未完成')
     session.busy = true

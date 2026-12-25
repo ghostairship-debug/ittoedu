@@ -25,11 +25,10 @@ export const htmlObservationOptions = {
   query: z.string().optional(), offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().optional(), cursor: z.string().min(1).optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
-}
-const observeOptions = { ...htmlObservationOptions, detail: z.enum(['auto', 'low', 'high', 'state', 'errors']).optional(),
   clip: z.object({ x: z.number().finite(), y: z.number().finite(),
     width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional(),
 }
+const observeOptions = { ...htmlObservationOptions, detail: z.enum(['auto', 'low', 'high', 'state', 'errors']).optional() }
 export const viewObserveInputSchema = z.union([
   z.object({ target: identity, ...observeOptions }).strict(),
   z.object({ project: z.string().min(1).max(1000).optional(), path: z.string().min(1).max(500), ...observeOptions }).strict(),

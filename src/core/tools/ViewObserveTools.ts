@@ -4,9 +4,9 @@ import type { ToolResult } from '../../shared/workbench/tools'
 
 /** Keep the live preview and its handles intact when only fetching diagnostics. */
 export function htmlObservationAction(input: ViewObserveInput) {
-  const { query, offset, limit, cursor, purpose, viewport, detail } = input
+  const { query, offset, limit, cursor, purpose, viewport, detail, clip } = input
   if (detail === 'errors') return { name: 'html.errors', input: {} } as const
-  return { name: 'html.observe', input: { query, offset, limit, cursor, purpose, viewport,
+  return { name: 'html.observe', input: { query, offset, limit, cursor, purpose, viewport, ...(clip && { clip }),
     // The cursor already carries its capture's detail level.
     ...(detail && { detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' }) } } as const
 }

@@ -2738,7 +2738,6 @@ export class DocumentToolGateway implements ToolGateway {
       }
       if (snapshot && isHtmlDocument(snapshot)) {
         this.authorizeDocument(run, snapshot)
-        if (input.clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip，请省略 clip 获取实际 viewport 画面')
         const action = htmlObservationAction(input)
         // A fresh preview follows the file. Handles and pagination still refer to a particular revision.
         if (this.options.refreshHtmlFile && snapshot.binding.kind === 'file' && !('target' in input) && !input.cursor && action.name === 'html.observe') {

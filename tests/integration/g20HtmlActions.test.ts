@@ -15,6 +15,7 @@ import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
+import { htmlObservationAction } from '../../src/core/tools/ViewObserveTools'
 
 const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/vS8AAAAASUVORK5CYII=', 'base64'))
 
@@ -84,6 +85,28 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
 }
 
 describe('M28 HTML action sessions', () => {
+  it('keeps a clipped observation in preview coordinates through projection and the next action', async () => {
+    const f = fixture(), doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const viewport = { width: 400, height: 300 }, clip = { x: 24, y: 12, width: 32, height: 10 }
+    const coverage = { viewport, clip, width: 64, height: 20, scale: { x: 2, y: 2 } }
+    f.frames.observeAndCapture = async (context, token, signal, requested) => {
+      expect(requested).toEqual(clip)
+      return { state: { ...await f.frames.observe(context, token, signal), viewport },
+        capture: { png: PNG, width: 64, height: 20, coverage } }
+    }
+    try {
+      const observed = await f.service.executeDocumentAction('clip', doc, htmlObservationAction({ path: 'index.html', viewport, clip }))
+      if (!('elements' in observed)) throw Error('Expected an observation')
+      expect(modelToolResult('view.observe', { kind: 'read', data: observed })).toMatchObject({ data: {
+        coverage, viewport, elements: [{ label: '展开', rect: { x: 1, y: 1, width: 80, height: 20 } }], elementsPage: { total: 1 } } })
+      const clicked = await f.service.executeDocumentAction('clip', doc, { name: 'html.click', operationId: 'one-click',
+        input: { handle: observed.elements[0]!.handle, detail: 'state' } })
+      expect(clicked).toMatchObject({ structure: ['clicked 1; input '] })
+      expect(clicked).not.toHaveProperty('coverage')
+      expect(f.clicks()).toBe(1)
+    } finally { f.service.stopRun('clip') }
+  })
+
   it.each([true, false])('samples after one click and advances the batch only on real evidence (settles: %s)', async settles => {
     const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
     let samples = 0

@@ -6442,7 +6442,8 @@ export class ExecutionEngine {
           toolName: tool.call.name as Parameters<typeof htmlActionModelMessage>[0]['toolName'],
           target: observation.title, observation, bytes: image.bytes, motion })
         active.modelImages.markOverview(frame,
-          observation.source === 'isolated-html-preview' ? observation.viewport ?? observation.observationScope?.viewport : undefined,
+          observation.source === 'isolated-html-preview' && !observation.coverage?.clip
+            ? observation.viewport ?? observation.observationScope?.viewport : undefined,
           observation.identity.documentId)
         ;(record.imageContextSources ??= {})[record.messages.length] = [...motion.map(image => image.source ?? ''), source]
         record.messages.push(frame)

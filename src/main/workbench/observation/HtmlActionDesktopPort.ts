@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
 import { matchesViewActionTarget, type HtmlActionRevealInput } from '../../../core/tools/ViewActionTools'
 import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
+import type { ObservationClip, ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState, type HtmlScrollCandidate } from './HtmlActionPageScript'
@@ -11,7 +12,7 @@ import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadli
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
 import { runPreviewGesture, type GestureEvidence } from './previewGesture'
 
-export interface HtmlActionCapture { png: Uint8Array; width: number; height: number }
+export interface HtmlActionCapture { png: Uint8Array; width: number; height: number; coverage?: ObservationResult['coverage'] }
 export type HtmlActionDiagnostic = HtmlPreviewDiagnostic
 /** Main-owned Published runtime target; no file binding or HTML preview lease is invented. */
 export interface PublishedActionAutomationContext {
@@ -44,7 +45,8 @@ export interface HtmlActionFramePort {
   frameToken(context: PageActionAutomationContext): Promise<string>
   observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState>
   /** A single invocation owns readiness, DOM sampling and the immediately following pixels. */
-  observeAndCapture?(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
+  observeAndCapture?(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal,
+    clip?: ObservationClip): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
   act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<DesktopActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
@@ -318,18 +320,20 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     }
   }
 
-  async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
+  async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal,
+    clip?: ObservationClip): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
     return this.whilePainting(context, frameToken, signal, true, async deadline => {
-      const state = await this.readObservation(context, frameToken, deadline)
+      const { state, geometry } = await this.readObservation(context, frameToken, deadline)
       // The immediately preceding DOM sample already completed frame paint.
-      const capture = await this.captureReady(context, frameToken, deadline)
+      const capture = clip ? await this.captureClip(context, frameToken, deadline, geometry, clip)
+        : await this.captureReady(context, frameToken, deadline)
       deadline.check('complete')
       return { state, capture }
     })
   }
 
   async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState> {
-    return this.whilePainting(context, frameToken, signal, false, deadline => this.readObservation(context, frameToken, deadline))
+    return this.whilePainting(context, frameToken, signal, false, async deadline => (await this.readObservation(context, frameToken, deadline)).state)
   }
 
   /** Resolve a single accessible control across the same preview frames.
@@ -360,7 +364,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     return result.applied ? element.nodeId : undefined
   }
 
-  private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline): Promise<HtmlPageState> {
+  private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline) {
     const { contents, frame } = frameFor(context, frameToken)
     // Let postMessage navigation from a clicked child reach the host, then
     // wait for the new originals before collecting the frame tree.
@@ -413,7 +417,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     frameFor(context, frameToken)
     if (!observed || !sameHtmlPreviewDocumentUrl(observed.url, isPublishedActionContext(context) ? context.url : context.lease.url) || !Array.isArray(observed.elements))
       throw new Error('HTML 页面观察来源不匹配')
-    return observed
+    return { state: observed, geometry }
   }
 
   async act(context: PageActionAutomationContext, frameToken: string,
@@ -649,6 +653,30 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       await prepareVisibleFramePaint(contents, frame, deadline)
       return await this.captureReady(context, frameToken, deadline)
     } finally { deadline.dispose() }
+  }
+
+  /** Crop at capture time. The preview's CSS coordinates belong to its iframe,
+   * while capturePage takes an integer rectangle in the host window. */
+  private async captureClip(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline,
+    geometry: FrameGeometry, requested: ObservationClip): Promise<HtmlActionCapture> {
+    const { contents } = frameFor(context, frameToken)
+    const viewport = { width: geometry.viewportWidth, height: geometry.viewportHeight }
+    const visible = mapRect({ x: 0, y: 0, ...viewport }, [geometry])
+    const rect = mapRect(requested, [{ ...geometry, clip: visible }])
+    if (!rect.width || !rect.height) throw new Error(`局部观察 clip 不在当前可见视口内，请按预览 CSS 像素指定 0,0,${viewport.width},${viewport.height} 内的区域`)
+    const zoom = contents.getZoomFactor()
+    const x = Math.floor(rect.x * zoom), y = Math.floor(rect.y * zoom)
+    const width = Math.ceil((rect.x + rect.width) * zoom) - x, height = Math.ceil((rect.y + rect.height) * zoom) - y
+    const bitmap = await deadline.wait('capture', () => contents.capturePage({ x, y, width, height }))
+    frameFor(context, frameToken)
+    if (bitmap.isEmpty()) throw new Error('预览没有生成真实截图')
+    // NativeImage.getSize() reports DIP. The PNG header gives the actual
+    // pixel dimensions including the monitor's scale factor.
+    const png = bitmap.toPNG(), pixels = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
+    const clip = { x: (x / zoom - geometry.x) / geometry.scaleX, y: (y / zoom - geometry.y) / geometry.scaleY,
+      width: width / zoom / geometry.scaleX, height: height / zoom / geometry.scaleY }
+    return { png, ...pixels, coverage: { ...pixels, viewport, clip, coordinateSpace: 'preview-viewport-css-pixels',
+      scale: { x: pixels.width / clip.width, y: pixels.height / clip.height } } }
   }
 
   private async captureReady(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline,
