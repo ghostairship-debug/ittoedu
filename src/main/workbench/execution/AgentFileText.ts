@@ -71,6 +71,19 @@ export function authorSourceAfterEdits(session: DocumentSession, runId: string, 
   return { source: base, acknowledged }
 }
 
+// Saving an opened file replaces its disk basis. Follow the original source
+// only across this run's own commits, stopping before any unseen source edit.
+function ownSavedRevision(session: DocumentSession, runId: string, revision: number, through: number, known: string, saved: string) {
+  for (const change of session.committedChangesSince(revision)) {
+    if (change.result.revision > through) break
+    const edit = change.sourceChange
+    if (edit?.kind === 'unchanged') continue
+    if (change.runId !== runId || edit?.kind !== 'changed' || edit.before !== known) break
+    known = edit.after
+    if (known === saved) return change.result.revision
+  }
+}
+
 /** A change notice advances the comparison snapshot, not a whole-file read.
  * Carry only the difference still needed for a later three-way merge. */
 export function pendingRewriteSource(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
@@ -243,15 +256,19 @@ export class AgentFileText {
       return
     }
     const session = this.host.registry.get(snapshot.documentId)
+    let revision = typeof basis === 'number' ? basis : basis.revision
     let base: string | undefined
     if (typeof basis !== 'number') {
       if ('diskVersion' in basis) {
         base = session.readSavedSource()
-        if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion)
-          throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+        if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion) {
+          const read = this.diskReads.get(context.runId)?.get(filename)
+          revision = base !== undefined && revision !== undefined && read?.version === basis.diskVersion
+            ? ownSavedRevision(session, context.runId, revision, snapshot.revision, read.text, base) : undefined
+          if (revision === undefined) throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+        }
       } else base = basis.source
     }
-    const revision = typeof basis === 'number' ? basis : basis.revision
     if (revision === undefined || revision === snapshot.revision) return base
     return authorSourceAfterEdits(session, context.runId, revision, snapshot.revision, base).source
   }

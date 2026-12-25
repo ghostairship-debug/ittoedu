@@ -2727,6 +2727,39 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   }
 })
 
+it.each([false, true])('continues a path patch after saving the opened page only across its own changes (human save: %s)', async human => {
+  const path = 'lesson/index.html', saved = page.replace('9 席', '8 席')
+  const changed = saved.replace('开放日', '家庭日')
+  const h = await desktop(async (body, i): Promise<Reply> => {
+    if (!i) return { name: 'file.write', input: { mode: 'create', path, content: page, finish: false } }
+    if (i === 1) return { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
+    if (i === 2 || i === 4 && !human) {
+      const facts = String(body.messages.findLast(m => m.role === 'user' && String(m.content).includes('"currentDocuments"'))?.content)
+      return { name: 'file.save', input: { target: JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0].target } }
+    }
+    if (i === 3) {
+      if (human) {
+        const [{ documentId, epoch, revision }] = h.documents.registry.list()
+        await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+          mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+        await h.documents.internalAPI.save(documentId)
+      }
+      return { name: 'file.patch', input: { path, oldText: '8 席', newText: '7 席' } }
+    }
+    return human ? '请核对当前稿。' : '已保存。'
+  })
+  enableDelivery(h)
+  await h.service.operate({ type: 'timeline', conversationId: h.conversationId, consumerId: 'live' }, { id: 'view', isCurrent: () => true })
+  const run = await h.send('新建 lesson/index.html，改为 8 席并保存，再改为 7 席并保存。')
+  await h.service.releaseTimelineClient('view')
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { status: 'applied', saved: false } })
+  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+  expect(run.tools[3].result).toMatchObject(human
+    ? { kind: 'error', message: '原文件在读取后已改变，请重新读取当前稿。' }
+    : { kind: 'read', data: { status: 'applied', saved: false } })
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(human ? changed : saved.replace('8 席', '7 席'))
+})
+
 it.each(['one', 'several', 'external', 'between'])('continues a written disk patch after opening the same file (%s)', async scenario => {
   const path = 'sample.html', content = '<!doctype html><html><body><p>Draft</p><i>Blue</i></body></html>'
   const patch = (oldText: string, newText: string) => ({ name: 'file.patch', input: { path, oldText, newText } })
