@@ -144,7 +144,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
     nodes.push({ id, label: unit.name, kind: 'worker', needs: ['design', ...(unit.after ?? []).map(name => `${workflowTaskIdentity(name)}:candidate`)],
       task: unit.task, shared: unitShared + (verify ? '\n交回前，' + verify
         + '。本单元只检查未分配给独立检查者的范围。' + FIRST_DRAFT_REVIEW_GUIDANCE : ''),
-      capabilityProfile: 'glx', skills: ['orchestrate-courseware#references/production.md'],
+      capabilityProfile: 'glx',
       delegation: { delivery: 'document', role: 'producer', target: target(input.project, unit.paths),
         ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
     const attempts: CreationDeliveryUnit['attempts'] = []

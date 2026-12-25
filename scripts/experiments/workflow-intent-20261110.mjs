@@ -205,7 +205,7 @@ function runGlx(mode, args) {
   const harnessFiles = [spec, 'scripts/experiments/workflow-intent-20261110.mjs',
     'tests/e2e/helpers/oauthLunaLaunch.ts', 'tests/e2e/helpers/oauthLunaMain.cjs', 'tests/e2e/helpers/oauthAcceptanceConfig.cjs',
     'tests/e2e/helpers/actualOfficeModel.ts', 'tests/e2e/helpers/g20M20Harness.ts', 'tests/e2e/helpers/navigationPosteriorPlan.ts',
-    '.agents/skills/orchestrate-courseware/SKILL.md', '.agents/skills/orchestrate-workflow/SKILL.md', 'playwright.config.ts']
+    '.agents/skills/orchestrate-workflow/references/creation-method.md', '.agents/skills/orchestrate-workflow/SKILL.md', 'playwright.config.ts']
   const identity = () => ({ runtimeRoot, buildInfo, runtime: digest(runtimeRoot, runtimeFiles), source: digest(root, sourceFiles),
     harness: digest(root, harnessFiles), packageLockSha256: sha(fs.readFileSync(path.join(root, 'package-lock.json'))),
     caseSha256: sha(fs.readFileSync(casePath)) })

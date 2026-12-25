@@ -1,4 +1,0 @@
-interface:
-  display_name: "创作互动演示"
-  short_description: "先形成充实内容，再设计完整视听与互动脚本，沿正式工程交付可编辑作品"
-  default_prompt: "Use $orchestrate-courseware to develop the content, design the presentation script, and create an editable work from my materials."

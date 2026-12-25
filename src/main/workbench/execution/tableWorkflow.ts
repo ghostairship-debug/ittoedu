@@ -7,12 +7,13 @@ import { workbookReference } from './workbookBrief'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import type { OfficeCalculation, OfficeContentInspection } from '../../../shared/workbench/officeFiles'
 import { studioMaterialViews, studioTargetFileSchema, workflowFileName } from '../../../shared/workbench/studioPlan'
 import type { WorkflowMaterialInput } from '../../../shared/workbench/workflowDiscovery'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from '../../../shared/workbench/workflow'
 import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
-import { prepareWorkflowTable, workflowTableInstruction } from '../office/workflowTable'
+import { prepareWorkflowTable, savedTableValues, workflowTableInstruction } from '../office/workflowTable'
 import { prepareWorkflowDocument } from '../office/workflowDocument'
 import { briefRequest, briefTool, prepareWorkflowBrief } from '../office/workflowBrief'
 import { compileSite, siteMethod, siteRequest, siteSave } from './dataSiteWorkflow'
@@ -29,7 +30,7 @@ const secondAuthor = 'table:companion', secondSave = 'table:publish'
 const tableDescription = '仅在用户要求用当前 JSON 新建以下文件时直接调用。系统自动读全表及未保存的修改，按原话完成分析和制作，无需先 file.read。Word 摘要、可编辑原表与打印排版用 builtin.document@1。Excel 原表导入、公式、冻结和筛选用 builtin.table@1。'
 export const tableWorkflowHint = tableDescription + '每个文件提交一项 goals，kind 选 xlsx 或 docx，use 填对应方法。两种文件可各做一件。'
 const quickTable = z.strictObject({ method: z.enum([method, documentMethod]), targetFile: studioTargetFileSchema.optional(),
-  companionFile: studioTargetFileSchema.optional().describe('仅在同时要求 Excel 和 Word 时，填另一种文件的输出名。两件各自基于同一份原表制作。'),
+  companionFile: studioTargetFileSchema.optional().describe('同时要求 Excel 和 Word 时填另一种文件名。'),
   shared: z.string().trim().optional().describe('仅补充本轮未写出的前文要求。') })
 
 // Avoid publishing the full composition schema just to select one method.
@@ -50,7 +51,8 @@ const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: 
   // drops a literal "__proto__" column and can silently widen a filter.
   embed: z.custom<z.infer<typeof pageData>>(v => pageData.safeParse(v).success),
   plan: z.record(z.string(), z.string()).optional() })
-const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional() })
+const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional(),
+  embed: pageRequest.shape.embed.optional() })
 
 function pageRows(bytes: Uint8Array, instruction?: string) {
   const table = prepareWorkflowTable(new TextDecoder('utf-8', { fatal: true }).decode(bytes), instruction)
@@ -73,11 +75,11 @@ export async function prepareTableEntry(run: PresetRead, files?: AgentFileServic
     return { tool: briefTool, summary: '完整资料（每张表首行为表头）\n' + brief.schema, versions: [version] }
   }
   const { summary, rows } = input
-  const pageHint = rows ? '离线单页或交互应用用 builtin.data-page@1，只填 method、targetFile、embed。按用户原话编写交互、计算和本地保存，不填 plan。同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，只填方法和文件名。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。站点搜索及筛选值写入源码。复杂脱敏、逐项绘图或其他交付请用通用工具。' : ''
+  const pageHint = rows ? '离线单页或交互应用用 builtin.data-page@1，只填 method、targetFile、embed。按用户原话编写交互、计算和本地保存，不填 plan。同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，限制行列时也填 embed。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。站点搜索及筛选值写入源码。复杂脱敏、逐项绘图或其他交付请用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
-    description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Excel 自动导入原列和类型、设置表头与列宽。只做 Excel 时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
+    description: pageHint + tableDescription + 'Word 作者会自行读取全表并按原话合并统计、核算和排版，只需文件名。双件加 companionFile。Word 要用 Excel 计算结果时在同一次调用交公式 plan，软件先存表再交实算值给 Word。两件独立时省略 plan。Excel 自动导入原列和类型、设置表头与列宽。单做 Excel 或联动时按表头交 plan，如 {"表名":{"add":{"新列":"=B2*C2"},"format":{"原列名":"0.00","新列":"0.00"}}}。第2行英文公式依次加列填至末行，四舍五入用 ROUND。跨行汇总按实际首末行用 $ 锁定范围，避免整列引用。format 要覆盖所有要求的原列和新增列。无需计算和格式填 {}。',
     inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod, siteMethod]),
-      embed: pageData.optional().describe('仅单页必填。允许内嵌全表（含网页上临时筛选）填 "all"。限制交付数据时用 where 指定列与原值相等的条件，fields 列出允许写入的列。无法表达请用通用工具。'),
+      embed: pageData.optional().describe('单页必填，SVG 省略时使用全表。允许内嵌全表（含网页上临时筛选）填 "all"。限制交付数据时用 where 指定列与原值相等的条件，fields 列出允许写入的列。无法表达请用通用工具。'),
       targetFile: workflowFileName.optional().describe('仅用于单文件，含扩展名。多页站点省略此字段，直接生成 index.html 和相邻内页。'),
       plan: tableWithPlan.shape.plan.describe('多页站点必填 {"name":"站名","tag":"栏目","intro":"导语","paper":"#底色","ink":"#正文色","accent":"#强调色","grid":false,"serif":true,"mark":"180×112 SVG 内部图形，用 currentColor 不画字","list":{"列名":"短标签"},"detail":{"列名":"短标签"},"back":"返回文字"}。六位色，首页和内页按需列出字段，标题及原值自动填。可加 next 或 previous 循环链接文字、search 搜索列名数组、filters 精确筛选列名到标签对象。Excel 按公式说明。'),
       titleField: siteRequest.shape.titleField.optional(), slugField: siteRequest.shape.slugField })
@@ -162,13 +164,13 @@ export async function readSiteTable(run: TableRun, files?: AgentFileService, pin
   return { rows, source }
 }
 
-// Project once before sampling. Neither the author nor the saved HTML needs the excluded values.
+// Project before sampling or computing aggregates for either author.
 function pageRecords(rows: NonNullable<ReturnType<typeof pageRows>['rows']>, embed: z.infer<typeof pageData>) {
   if (embed === 'all') return rows
   const { where = {}, fields } = embed
   const conditions = Object.entries(where)
   if ([...Object.keys(where), ...(fields ?? [])].some(key => !Object.hasOwn(rows[0], key)))
-    throw new Error('请按原表列名指定单页的筛选条件和保留字段。')
+    throw new Error('请按原表列名指定筛选条件和保留字段。')
   const selected = rows.filter(row => conditions.every(([key, value]) => row[key] === value))
   if (!selected.length) throw new Error('指定条件没有匹配的记录，请核对原表的字段值和类型。')
   return fields ? selected.map(row => Object.fromEntries(fields.map(key => [key, row[key]]))) : selected
@@ -206,7 +208,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     // Keep user keys out of the workflow expression language. Only the host
     // opens this field, the isolated model receives a sample.
     const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
-      fields: { json: JSON.stringify(preset.data.method === pageMethod ? pageRecords(rows, preset.data.embed) : rows) } }]
+      fields: { json: JSON.stringify(pageRecords(rows, preset.data.embed ?? 'all')) } }]
     const label = svg ? '设计数据图' : '制作互动网页'
     const product = { file: preset.data.targetFile ?? (svg ? '设计.svg' : 'index.html'), format: 'text' as const,
       ...(!svg && { portableHtml: true as const }) }
@@ -238,11 +240,15 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
       continue
     }
     const { schema, instruction } = prepare(bytes, word, run.record.input.instruction)
-    const role = paired ? word ? '只负责 Word，按原表自行核算。仅原封不动的表用 source。增列或筛选时，直接交一张含所需列的 {"type":"table","rows":[["文字"]]}。'
+    const fromWorkbook = word && paired && !!plan
+    const role = paired ? word ? (fromWorkbook
+      ? '只负责 Word。上游是已保存 Excel 的实算数据，首行为表头。直接用实算值，error 表示未算出，勿推测或当零。逐项核对时保留列名，让读者能逐行对照对象和数值，明确下一步行动。'
+      : '只负责 Word，按原表自行核算。') + '仅原封不动的原表用 source。增列或筛选时，直接交一张含所需列的 {"type":"table","rows":[["文字"]]}。'
       : '只负责 Excel，另有节点制作 Word。' : undefined
     definition.nodes.push(
       { id: author, kind: 'worker', label: word ? '撰写正文' : '编写公式', singlePass: true, delegation: { delivery: 'text' },
-        task: [run.record.input.instruction, request.shared, goal.goal, role, instruction, schema]
+        ...(fromWorkbook && { needs: [index ? createId : secondSave] }),
+        task: [run.record.input.instruction, request.shared, goal.goal, role, instruction, fromWorkbook ? undefined : schema]
           .filter((part, i, all) => part && all.indexOf(part) === i).join('\n') },
       { id: save, kind: 'tool', label: word ? '排版并保存文稿' : '生成工作簿', needs: [author], call: { name: 'office.create',
         input: { table: { ...source, name, kind: goal.kind }, author: { $ref: { node: author, path: ['data'] } } } } },
@@ -256,6 +262,19 @@ function tablePin(node?: WorkflowNode) {
   const pin = pinSchema.safeParse((node.call.input as { table?: unknown } | null)?.table).data
   if (!node.needs?.length) return pin?.kind === 'xlsx' || pin?.kind === 'pptx' ? pin : undefined
   if (node.needs.length === 1 && node.needs[0] === (node.id === createId ? authorId : secondAuthor)) return pin
+}
+
+/** Only the built-in paired author consumes this receipt as data. Other workers
+ * and explicit references retain the ordinary tool result. */
+export function tableAuthorInput(id: string, upstream: WorkflowNode, result: unknown) {
+  if (id !== authorId && id !== secondAuthor) return result
+  const pin = tablePin(upstream)
+  if (pin?.kind !== 'xlsx') return result
+  const receipt = savedTable(upstream, result)
+  const data = (result as { data?: { inspection?: OfficeContentInspection; calculation?: OfficeCalculation } })?.data
+  if (!receipt || data?.inspection?.format !== 'xlsx') throw new Error('未读回本次保存的工作簿，无法按计算结果成文。')
+  return { kind: 'saved-table', data: { tables: savedTableValues(data.inspection, data.calculation),
+    ...(receipt.issues.length && { issues: receipt.issues }) } }
 }
 
 export async function composeTableCall(node: WorkflowNode, call: ModelToolCall, run: TableRun, files?: AgentFileService) {

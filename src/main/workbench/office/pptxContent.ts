@@ -96,11 +96,18 @@ export async function createPptx(request: OfficeRequest<'pptx', 'create'>, diagn
         if (!lines && !request.slides[index].table) continue
         const doc = pkg.xml(part)
         if (lines) applyVectorLines(doc, lines)
-        // PptxGenJS numbers tables by slide number. Assign the table the
-        // missing slot in its ordinary sequence (root group = 1, objects = 2…).
-        if (request.slides[index].table) descendants(doc, NS.slide, 'cNvPr').forEach((node, i) => {
-          if (node.getAttribute('name') === 'evidence-table') node.setAttribute('id', String(i + 1))
-        })
+        // PptxGenJS numbers tables separately. Speaker notes can consume an
+        // object index without emitting a drawing, so check the actual IDs.
+        if (request.slides[index].table) {
+          const drawings = descendants(doc, NS.slide, 'cNvPr')
+          const table = drawings.find(node => node.getAttribute('name') === 'evidence-table')
+          if (table) {
+            const used = new Set(drawings.filter(node => node !== table).map(node => node.getAttribute('id')))
+            let id = drawings.indexOf(table) + 1
+            while (used.has(String(id))) id++
+            table.setAttribute('id', String(id))
+          }
+        }
         pkg.write(part)
       }
     }

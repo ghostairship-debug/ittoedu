@@ -22,13 +22,12 @@ import { isViewObservationTool } from '../../../shared/workbench/viewObservation
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
 import type { InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import type { DocumentKind } from '../../../shared/workbench/document'
-import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
+import type { TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
 type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills' | 'initialToolProfile'>
 type ContextDocumentKind = DocumentKind | 'glx-v2'
 /** Only explicit task metadata and referenced files select a domain. Open tabs and prose do not. */
 export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): TaskCapabilityProfile {
-  if (coursewarePlanningStage(input)) return 'general'
   if (input.capabilityProfile) return input.capabilityProfile
   if (documentKinds.includes('glx-v2') || input.documents.some(document => !!document.glxSelection
       || [...document.writable, ...document.selection ?? []].some(target => target.kind === 'course-surface'))) return 'glx'
@@ -51,7 +50,6 @@ function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'co
 export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): InitialToolProfile {
   const profile = executionContextCapabilityProfile(input, documentKinds)
   if (profile === 'office') return profile
-  if (coursewarePlanningStage(input)) return 'general'
   if (profile === 'general' && input.initialToolProfile === 'workflow-html') return input.initialToolProfile
   if (input.capabilityProfile === 'general') return 'general'
   if (input.contentOutput) {
@@ -209,7 +207,7 @@ export async function createRunToolContext(
     return registered
   }
 
-  async function guidance({ delegated, coursewareMethod, delivery }: { delegated: boolean; coursewareMethod: boolean; delivery: string }) {
+  async function guidance({ delegated, delivery }: { delegated: boolean; delivery: string }) {
     const messages: ModelChatMessage[] = []
     if (workflowHtml) return messages
     const add = (content: string) => messages.push({ role: 'system', content })
@@ -217,11 +215,8 @@ export async function createRunToolContext(
       add('画布工作图已绑定。依据节点保存回执交付已写入的文件，不重复生成或另存。明确标注仅作候选的文件留在内部。其余成果依照原任务授权核对并交付，指出尚未保存或无法验证的项目。不要重新启动同一张图。')
     else if (input.orchestration === 'workflow' && !delegated)
       add('用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查。沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。')
-    if (isFocusedToolProfile(profile) && !visible.has(workflowTool.name) && !coursewareMethod)
+    if (isFocusedToolProfile(profile) && !visible.has(workflowTool.name))
       add('局部编辑直接使用所选目标和已有工具。需要更多能力时，tools.load({}) 查目录，按 names 或 families 展开。复杂任务可按名加载 workflow。')
-    else if (coursewareMethod && !coursewarePlanningStage(input) && !input.contentOutput && !delegated && !card
-      && input.workspaceRoot && files && writable)
-      add('可运行且可继续编辑的互动作品默认交付 .glx。用户明确指定其他形式时按要求交付。新建用 file.write 的 create 模式，kind 为 glx-v2。HTML、脚本和样式按工程内相对路径写入标准原件，读取 deck、canvas、bindings 后用 project.edit 修改工程关系。需要工作流时按需读取 orchestrate-courseware 和 references/production.md。')
     add(delivery + '遵从用户最新要求、已给授权和明确审阅点。不要询问用户选择自动或逐步模式，不逐项确认。长任务可用 task.note 记录决定和来源，remaining 只留必要事项，可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。笔记不代替回执，也不阻止正常结束。')
     if (input.inputContext?.context.length) add('明确续作时可用 task.note 的 continuationRunId 指向本会话历史 runId，承接原目标与笔记。新任务不继承旧待办。')
     if (tools.some(tool => tool.name === 'file.read') && tools.some(tool => tool.name === 'compute.run' || tool.name === 'local.run'))

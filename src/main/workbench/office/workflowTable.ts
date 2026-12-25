@@ -1,4 +1,5 @@
-import type { OfficeRequest } from '../../../shared/workbench/officeFiles'
+import type { OfficeCalculation, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
+import { visiblePoint } from '../../../shared/workbench/officeCellValue'
 import { columnName, position, XLSX_COLUMN_LIMIT, XLSX_ROW_LIMIT } from '../../../shared/workbench/xlsxCoordinates'
 import { validateSheetName, type XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
 
@@ -7,6 +8,29 @@ export const workflowTableInstruction = '宿主负责导入、排版、筛选和
 type Scalar = string | number | boolean | null
 type Table = { name: string; columns: string[]; records: Record<string, Scalar>[] }
 type CreateWorkbook = OfficeRequest<'xlsx', 'create'>
+
+/** Project the just-published table, not the formulas or the Office editing metadata.
+ * A display format may round a value, so keep the actual value for downstream sums. */
+export function savedTableValues(book: Extract<OfficeContentInspection, { format: 'xlsx' }>, calculation?: OfficeCalculation) {
+  const errors = new Set(calculation?.values.filter(v => v.error).map(v => v.sheet + '!' + v.cell))
+  return book.sheets.filter(sheet => !sheet.state).map(sheet => {
+    // The host sets the filter over the original rectangle, including blank
+    // records for which the XLSX reader returns no cells at all.
+    const last = position(sheet.autoFilter?.range.split(':').pop()?.replaceAll('$', '') ?? '')
+    const rows: (Scalar | { error: string })[][] = []
+    let width = last?.column ?? 0
+    for (const cell of sheet.cells) {
+      const point = visiblePoint(sheet, cell.cell)
+      if (!point) continue
+      const line = rows[point.row - 1] ??= []
+      const bad = cell.formula && (cell.value == null || errors.has(sheet.name + '!' + cell.cell))
+      line[point.column - 1] = bad ? { error: String(cell.value ?? '未算出') } : cell.value
+      width = Math.max(width, point.column)
+    }
+    return { sheet: sheet.name, rows: Array.from({ length: Math.max(last?.row ?? 0, rows.length) },
+      (_, i) => Array.from({ length: width }, (_, j) => rows[i]?.[j] ?? null)) }
+  })
+}
 
 function json(text: string, label: string): unknown {
   try { return JSON.parse(text.trim()) } catch { throw new Error(label + '不是有效的 JSON。') }

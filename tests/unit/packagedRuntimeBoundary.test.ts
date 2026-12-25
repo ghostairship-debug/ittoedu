@@ -75,7 +75,7 @@ describe('packaged runtime file boundary', () => {
   })
   it('matches glob patterns the way electron-builder does', () => {
     // 反例控制：确保匹配器不是「永远为真」，否则下面的断言会空过。
-    expect(patternToRegExp('.agents/**').test('.agents/skills/orchestrate-courseware/references/main-progression.md')).toBe(true)
+    expect(patternToRegExp('.agents/**').test('.agents/skills/orchestrate-workflow/references/creation-method.md')).toBe(true)
     expect(patternToRegExp('.agents/**').test('dist-electron/main/index.js')).toBe(false)
     expect(patternToRegExp('resources/icons/**').test('resources/icons/icon.png')).toBe(true)
     expect(patternToRegExp('resources/icons/**').test('resources/icons/nested/icon.png')).toBe(true)
@@ -135,7 +135,7 @@ describe('packaged runtime file boundary', () => {
     // 后匹配者胜：负向模式之后再出现正向模式应重新包含。
     expect(uncovered(
       ['.agents/**', '!.agents/**', '.agents/skills/**/references/*.md'],
-      ['.agents/skills/orchestrate-courseware/references/main-progression.md'],
+      ['.agents/skills/orchestrate-workflow/references/creation-method.md'],
     )).toEqual([])
   })
 
@@ -147,7 +147,7 @@ describe('packaged runtime file boundary', () => {
     const mustNotShip = [
       '.agents/skills/build-courseware-project/editor-root.local.json',
       '.agents/skills/build-courseware-project/references/external-case-build.md',
-      '.agents/skills/orchestrate-courseware/SKILL.md',
+      '.agents/skills/orchestrate-workflow/SKILL.md',
     ]
     expect(mustNotShip.filter((relativePath) => coveredBy(patterns, relativePath))).toEqual([])
     // 反向控制：运行时读取集必须仍然被覆盖，否则上一条断言会因清单为空而空过。

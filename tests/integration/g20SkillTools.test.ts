@@ -19,9 +19,9 @@ import { courseAgentBundledSkills } from '../../src/shared/courseAgentSkills'
 
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
-const skill = bundledSkills.manifest.skills.find(entry => entry.name === 'orchestrate-courseware' && entry.references.length > 0)!
+const skill = bundledSkills.manifest.skills.find(entry => entry.name === 'orchestrate-workflow' && entry.references.length > 0)!
 const files: Readonly<Record<string, string>> = bundledSkills.files
-const referencePath = 'references/production.md'
+const referencePath = 'references/creation-method.md'
 const reference = `skills/${skill.name}/${referencePath}`
 
 async function fixture() {

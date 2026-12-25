@@ -188,6 +188,10 @@
       },
       "__schema25": {
         "properties": {
+          "autoFilter": {
+            "$ref": "#/$defs/__schema35",
+            "description": "以首行为表头，为整张表启用筛选。"
+          },
           "columnWidths": {
             "$ref": "#/$defs/__schema34",
             "description": "省略时按内容和公式结果定宽。"
@@ -208,7 +212,7 @@
             "type": "string"
           },
           "regions": {
-            "$ref": "#/$defs/__schema35",
+            "$ref": "#/$defs/__schema36",
             "description": "按 A1 区域标注用途，如 [{\"range\":\"B3\",\"role\":\"input\"},{\"range\":\"C3:D3\",\"role\":\"output\"}]。"
           },
           "rows": {
@@ -325,6 +329,9 @@
         "type": "array"
       },
       "__schema35": {
+        "type": "boolean"
+      },
+      "__schema36": {
         "items": {
           "properties": {
             "numberFormat": {
@@ -358,7 +365,7 @@
         },
         "type": "array"
       },
-      "__schema36": {
+      "__schema37": {
         "anyOf": [
           {
             "type": "boolean"
@@ -369,30 +376,26 @@
           }
         ]
       },
-      "__schema37": {
+      "__schema38": {
         "description": "底色、文字色、强调色用六位 RGB，可带 #。可指定本机字体。单页仅覆盖指定项。",
         "properties": {
           "accent": {
-            "$ref": "#/$defs/__schema41"
-          },
-          "background": {
-            "$ref": "#/$defs/__schema38"
-          },
-          "fontFace": {
             "$ref": "#/$defs/__schema42"
           },
+          "background": {
+            "$ref": "#/$defs/__schema39"
+          },
+          "fontFace": {
+            "$ref": "#/$defs/__schema43"
+          },
           "ink": {
-            "$ref": "#/$defs/__schema40"
+            "$ref": "#/$defs/__schema41"
           }
         },
         "type": "object"
       },
-      "__schema38": {
-        "$ref": "#/$defs/__schema39"
-      },
       "__schema39": {
-        "pattern": "^#?[a-fA-F0-9]{6}$",
-        "type": "string"
+        "$ref": "#/$defs/__schema40"
       },
       "__schema4": {
         "anyOf": [
@@ -538,19 +541,23 @@
         ]
       },
       "__schema40": {
-        "$ref": "#/$defs/__schema39"
+        "pattern": "^#?[a-fA-F0-9]{6}$",
+        "type": "string"
       },
       "__schema41": {
-        "$ref": "#/$defs/__schema39"
+        "$ref": "#/$defs/__schema40"
       },
       "__schema42": {
+        "$ref": "#/$defs/__schema40"
+      },
+      "__schema43": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema43": {
+      "__schema44": {
         "properties": {
           "artPosition": {
-            "$ref": "#/$defs/__schema49",
+            "$ref": "#/$defs/__schema50",
             "description": "插画居左、居右或铺底。省略则按画幅和文字量试排。"
           },
           "body": {
@@ -560,18 +567,18 @@
             "type": "array"
           },
           "chart": {
-            "$ref": "#/$defs/__schema60",
+            "$ref": "#/$defs/__schema61",
             "description": "原生图表含内嵌工作簿。按内容和点数选择图文并排或上下排列。"
           },
           "design": {
-            "$ref": "#/$defs/__schema37"
+            "$ref": "#/$defs/__schema38"
           },
           "highlights": {
-            "$ref": "#/$defs/__schema59",
+            "$ref": "#/$defs/__schema60",
             "description": "突出显示的文字或带单位的数字。给一项作主角，给两三项并排比较。均为可单独编辑的文本，不随图表自动改数。"
           },
           "labels": {
-            "$ref": "#/$defs/__schema50",
+            "$ref": "#/$defs/__schema51",
             "description": "附加原生文字标注，按整页 960×540 磅左上角给 x,y,w,h，自动适应框。size 为字号上限。可在底图上自由编排。"
           },
           "notes": {
@@ -580,24 +587,24 @@
           "sketch": {
             "description": "可编辑原生题图。逐笔给局部 [x,y] 坐标，向右向下。单点画圆，多点连线，dots 为节点半径，width 为线宽，stroke 为线色，fill 填色并闭合，smooth 平滑。按宽高比和页面留白排图。",
             "items": {
-              "$ref": "#/$defs/__schema44"
+              "$ref": "#/$defs/__schema45"
             },
             "type": "array"
           },
           "sketchFrom": {
-            "$ref": "#/$defs/__schema71",
+            "$ref": "#/$defs/__schema74",
             "description": "参考库或工作区中的题图 JSON 文件路径，内容为 sketch 笔画数组。由软件读入并排成可编辑图形，另给 sketch 可在同一坐标系追加笔画。"
           },
           "svg": {
-            "$ref": "#/$defs/__schema48",
+            "$ref": "#/$defs/__schema49",
             "description": "自绘 SVG 路径、几何和分组转为原生可改形状。用 viewBox 定画幅，颜色可引用 var(--accent)、var(--ink)、var(--background)。文字另用 labels。"
           },
           "svgFrom": {
-            "$ref": "#/$defs/__schema70",
+            "$ref": "#/$defs/__schema73",
             "description": "工作区或参考库的 SVG 路径。单独给出时使用整图，同时给 svg 时只取其中用 <use href=\"#组名\"/> 借用的局部。"
           },
           "table": {
-            "$ref": "#/$defs/__schema55",
+            "$ref": "#/$defs/__schema56",
             "description": "原生可编辑表格。rows 首行为表头，emphasis 指定强调行（1 为首条数据）。省略 box 随正文与图表排版，列宽可用 columnWeights 给比例。"
           },
           "title": {
@@ -609,18 +616,18 @@
         ],
         "type": "object"
       },
-      "__schema44": {
+      "__schema45": {
         "properties": {
           "dots": {
             "exclusiveMinimum": 0,
             "type": "number"
           },
           "fill": {
-            "$ref": "#/$defs/__schema47"
+            "$ref": "#/$defs/__schema48"
           },
           "points": {
             "items": {
-              "$ref": "#/$defs/__schema45"
+              "$ref": "#/$defs/__schema46"
             },
             "minItems": 1,
             "type": "array"
@@ -629,7 +636,7 @@
             "type": "boolean"
           },
           "stroke": {
-            "$ref": "#/$defs/__schema47"
+            "$ref": "#/$defs/__schema48"
           },
           "width": {
             "exclusiveMinimum": 0,
@@ -641,21 +648,21 @@
         ],
         "type": "object"
       },
-      "__schema45": {
+      "__schema46": {
         "items": {
-          "$ref": "#/$defs/__schema46"
+          "$ref": "#/$defs/__schema47"
         },
         "maxItems": 2,
         "minItems": 2,
         "type": "array"
       },
-      "__schema46": {
+      "__schema47": {
         "type": "number"
       },
-      "__schema47": {
+      "__schema48": {
         "anyOf": [
           {
-            "$ref": "#/$defs/__schema39"
+            "$ref": "#/$defs/__schema40"
           },
           {
             "enum": [
@@ -667,10 +674,13 @@
           }
         ]
       },
-      "__schema48": {
+      "__schema49": {
         "type": "string"
       },
-      "__schema49": {
+      "__schema5": {
+        "type": "boolean"
+      },
+      "__schema50": {
         "enum": [
           "left",
           "right",
@@ -678,10 +688,7 @@
         ],
         "type": "string"
       },
-      "__schema5": {
-        "type": "boolean"
-      },
-      "__schema50": {
+      "__schema51": {
         "items": {
           "properties": {
             "align": {
@@ -696,14 +703,14 @@
               "type": "boolean"
             },
             "color": {
-              "$ref": "#/$defs/__schema47"
+              "$ref": "#/$defs/__schema48"
             },
             "fontFace": {
               "minLength": 1,
               "type": "string"
             },
             "h": {
-              "$ref": "#/$defs/__schema54"
+              "$ref": "#/$defs/__schema55"
             },
             "size": {
               "minimum": 1,
@@ -713,13 +720,13 @@
               "type": "string"
             },
             "w": {
-              "$ref": "#/$defs/__schema53"
+              "$ref": "#/$defs/__schema54"
             },
             "x": {
-              "$ref": "#/$defs/__schema51"
+              "$ref": "#/$defs/__schema52"
             },
             "y": {
-              "$ref": "#/$defs/__schema52"
+              "$ref": "#/$defs/__schema53"
             }
           },
           "required": [
@@ -733,14 +740,10 @@
         },
         "type": "array"
       },
-      "__schema51": {
-        "type": "number"
-      },
       "__schema52": {
         "type": "number"
       },
       "__schema53": {
-        "exclusiveMinimum": 0,
         "type": "number"
       },
       "__schema54": {
@@ -748,9 +751,13 @@
         "type": "number"
       },
       "__schema55": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema56": {
         "properties": {
           "box": {
-            "$ref": "#/$defs/__schema58"
+            "$ref": "#/$defs/__schema59"
           },
           "columnWeights": {
             "items": {
@@ -769,7 +776,7 @@
           },
           "rows": {
             "items": {
-              "$ref": "#/$defs/__schema56"
+              "$ref": "#/$defs/__schema57"
             },
             "minItems": 1,
             "type": "array"
@@ -780,29 +787,29 @@
         ],
         "type": "object"
       },
-      "__schema56": {
+      "__schema57": {
         "items": {
-          "$ref": "#/$defs/__schema57"
+          "$ref": "#/$defs/__schema58"
         },
         "minItems": 1,
         "type": "array"
       },
-      "__schema57": {
+      "__schema58": {
         "type": "string"
       },
-      "__schema58": {
+      "__schema59": {
         "properties": {
           "h": {
-            "$ref": "#/$defs/__schema54"
+            "$ref": "#/$defs/__schema55"
           },
           "w": {
-            "$ref": "#/$defs/__schema53"
+            "$ref": "#/$defs/__schema54"
           },
           "x": {
-            "$ref": "#/$defs/__schema51"
+            "$ref": "#/$defs/__schema52"
           },
           "y": {
-            "$ref": "#/$defs/__schema52"
+            "$ref": "#/$defs/__schema53"
           }
         },
         "required": [
@@ -813,7 +820,10 @@
         ],
         "type": "object"
       },
-      "__schema59": {
+      "__schema6": {
+        "type": "boolean"
+      },
+      "__schema60": {
         "items": {
           "properties": {
             "label": {
@@ -830,25 +840,25 @@
         },
         "type": "array"
       },
-      "__schema6": {
-        "type": "boolean"
-      },
-      "__schema60": {
+      "__schema61": {
         "properties": {
           "box": {
-            "$ref": "#/$defs/__schema62"
-          },
-          "categories": {
-            "$ref": "#/$defs/__schema65"
-          },
-          "dataLabels": {
             "$ref": "#/$defs/__schema63"
           },
+          "categories": {
+            "$ref": "#/$defs/__schema68"
+          },
+          "categoryHeader": {
+            "$ref": "#/$defs/__schema66"
+          },
+          "dataLabels": {
+            "$ref": "#/$defs/__schema64"
+          },
           "series": {
-            "$ref": "#/$defs/__schema67"
+            "$ref": "#/$defs/__schema70"
           },
           "type": {
-            "$ref": "#/$defs/__schema61"
+            "$ref": "#/$defs/__schema62"
           }
         },
         "required": [
@@ -858,7 +868,7 @@
         ],
         "type": "object"
       },
-      "__schema61": {
+      "__schema62": {
         "enum": [
           "column",
           "bar",
@@ -866,42 +876,53 @@
         ],
         "type": "string"
       },
-      "__schema62": {
-        "$ref": "#/$defs/__schema58",
+      "__schema63": {
+        "$ref": "#/$defs/__schema59",
         "description": "仅在自由构图时指定图表外框，960×540 磅。给出后由作者留出该区，其余内容自动排版时不避让。"
       },
-      "__schema63": {
-        "$ref": "#/$defs/__schema64",
+      "__schema64": {
+        "$ref": "#/$defs/__schema65",
         "description": "在数据点旁显示数值。少量柱形或条形默认标数。"
       },
-      "__schema64": {
+      "__schema65": {
         "type": "boolean"
       },
-      "__schema65": {
-        "items": {
-          "$ref": "#/$defs/__schema66"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
       "__schema66": {
-        "type": "string"
+        "$ref": "#/$defs/__schema67",
+        "description": "内嵌工作簿首列的原始表头。"
       },
       "__schema67": {
+        "type": "string"
+      },
+      "__schema68": {
         "items": {
-          "$ref": "#/$defs/__schema68"
+          "$ref": "#/$defs/__schema69"
         },
         "minItems": 1,
         "type": "array"
       },
-      "__schema68": {
+      "__schema69": {
+        "type": "string"
+      },
+      "__schema7": {
+        "pattern": "^(?:[0-9A-Fa-f]{6}|auto)$",
+        "type": "string"
+      },
+      "__schema70": {
+        "items": {
+          "$ref": "#/$defs/__schema71"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema71": {
         "properties": {
           "name": {
             "type": "string"
           },
           "values": {
             "items": {
-              "$ref": "#/$defs/__schema69"
+              "$ref": "#/$defs/__schema72"
             },
             "minItems": 1,
             "type": "array"
@@ -913,29 +934,25 @@
         ],
         "type": "object"
       },
-      "__schema69": {
+      "__schema72": {
         "type": "number"
       },
-      "__schema7": {
-        "pattern": "^(?:[0-9A-Fa-f]{6}|auto)$",
-        "type": "string"
-      },
-      "__schema70": {
+      "__schema73": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema71": {
+      "__schema74": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema72": {
+      "__schema75": {
         "type": "boolean"
       },
-      "__schema73": {
+      "__schema76": {
         "properties": {
           "pages": {
             "items": {
-              "$ref": "#/$defs/__schema74"
+              "$ref": "#/$defs/__schema77"
             },
             "minItems": 1,
             "type": "array"
@@ -946,7 +963,7 @@
         ],
         "type": "object"
       },
-      "__schema74": {
+      "__schema77": {
         "exclusiveMinimum": 0,
         "maximum": 9007199254740991,
         "type": "integer"
@@ -1021,11 +1038,11 @@
           {
             "properties": {
               "chartText": {
-                "$ref": "#/$defs/__schema36",
+                "$ref": "#/$defs/__schema37",
                 "description": "本次写入用 {{系列名[分类名]}} 或 {{系列名[1]}} 从 1 起取值，或 {{系列名.median}} 取 sum、mean、median、min、max、count、minLabel、maxLabel、delta（末减首）。用全稿唯一的系列名。true 仅本次取数。创建和编辑都用 linked 时，果铃更新未被手改的引用，编辑器外改图不自动更新。"
               },
               "design": {
-                "$ref": "#/$defs/__schema37"
+                "$ref": "#/$defs/__schema38"
               },
               "format": {
                 "const": "pptx",
@@ -1033,7 +1050,7 @@
               },
               "slides": {
                 "items": {
-                  "$ref": "#/$defs/__schema43"
+                  "$ref": "#/$defs/__schema44"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -1063,10 +1080,10 @@
       "preview": {
         "anyOf": [
           {
-            "$ref": "#/$defs/__schema72"
+            "$ref": "#/$defs/__schema75"
           },
           {
-            "$ref": "#/$defs/__schema73"
+            "$ref": "#/$defs/__schema76"
           }
         ],
         "description": "随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。"

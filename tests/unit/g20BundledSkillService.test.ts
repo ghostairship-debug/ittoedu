@@ -10,17 +10,17 @@ import type { SkillReadResult } from '../../src/shared/workbench/toolPorts'
 
 const bundle: BundledSkillBundle = {
   manifest: { skills: [{
-    name: 'orchestrate-courseware', description: 'Plan a lesson.', version: 'sha256:one',
-    path: 'skills/orchestrate-courseware/SKILL.md',
-    references: ['skills/orchestrate-courseware/references/guide.md'],
+    name: 'orchestrate-workflow', description: 'Plan a workflow.', version: 'sha256:one',
+    path: 'skills/orchestrate-workflow/SKILL.md',
+    references: ['skills/orchestrate-workflow/references/guide.md'],
   }, {
     name: 'build-courseware-project', description: 'Build a project.', version: 'sha256:two',
     path: 'skills/build-courseware-project/SKILL.md', references: [],
   }] },
   files: {
-    'skills/orchestrate-courseware/SKILL.md': 'A😀e\u0301B',
-    'skills/orchestrate-courseware/references/guide.md': 'direct reference',
-    'skills/orchestrate-courseware/references/not-listed.md': 'hidden',
+    'skills/orchestrate-workflow/SKILL.md': 'A😀e\u0301B',
+    'skills/orchestrate-workflow/references/guide.md': 'direct reference',
+    'skills/orchestrate-workflow/references/not-listed.md': 'hidden',
     'skills/build-courseware-project/SKILL.md': 'second skill',
   },
 }
@@ -28,22 +28,22 @@ const bundle: BundledSkillBundle = {
 describe('BundledSkillService', () => {
   it('returns the actual installed reference root without depending on the workspace', async () => {
     const installed = { ...bundle, files: { ...bundle.files,
-      'skills/orchestrate-courseware/SKILL.md': '{{CREATIVE_REFERENCE_ROOT}}/creative-reference/README.md' } }
+      'skills/orchestrate-workflow/SKILL.md': '{{CREATIVE_REFERENCE_ROOT}}/creative-reference/README.md' } }
     const service = new BundledSkillService(installed, { referenceRoot: 'C:\\Installed\\reference-library' })
-    expect(await service.read({ skill: 'orchestrate-courseware', path: 'SKILL.md', offset: 0, limit: 1000 }))
+    expect(await service.read({ skill: 'orchestrate-workflow', path: 'SKILL.md', offset: 0, limit: 1000 }))
       .toMatchObject({ status: 'read', content: 'C:/Installed/reference-library/creative-reference/README.md' })
   })
   it('reads only embedded, registered Skill and direct reference files', async () => {
     const service = new BundledSkillService(bundle)
     expect(await service.catalog()).toEqual([
-      { name: 'orchestrate-courseware', description: 'Plan a lesson.' },
+      { name: 'orchestrate-workflow', description: 'Plan a workflow.' },
       { name: 'build-courseware-project', description: 'Build a project.' },
     ])
-    expect(await service.read({ skill: 'orchestrate-courseware', path: 'references/guide.md', offset: 0, limit: 100 }))
-      .toEqual({ status: 'read', skill: 'orchestrate-courseware', path: 'references/guide.md', version: `sha256:${createHash('sha256').update('skills/orchestrate-courseware/references/guide.md').update('direct reference').digest('hex')}`, content: 'direct reference', truncated: false })
+    expect(await service.read({ skill: 'orchestrate-workflow', path: 'references/guide.md', offset: 0, limit: 100 }))
+      .toEqual({ status: 'read', skill: 'orchestrate-workflow', path: 'references/guide.md', version: `sha256:${createHash('sha256').update('skills/orchestrate-workflow/references/guide.md').update('direct reference').digest('hex')}`, content: 'direct reference', truncated: false })
     for (const path of ['references/not-listed.md', '../missing/SKILL.md', '/etc/passwd', 'C:/secret', 'references\\guide.md', 'references/./guide.md', 'references//guide.md', 'references/../references/guide.md']) {
-      expect(await service.read({ skill: 'orchestrate-courseware', path, offset: 0, limit: 1 }))
-        .toEqual({ status: 'unknown-path', skill: 'orchestrate-courseware', path })
+      expect(await service.read({ skill: 'orchestrate-workflow', path, offset: 0, limit: 1 }))
+        .toEqual({ status: 'unknown-path', skill: 'orchestrate-workflow', path })
     }
     expect(await service.read({ skill: 'missing', path: 'SKILL.md', offset: 0, limit: 1 }))
       .toEqual({ status: 'unknown-skill', skill: 'missing' })
@@ -51,7 +51,7 @@ describe('BundledSkillService', () => {
 
   it('resolves the real registered sibling reference and pages its canonical target without OS lookup', async () => {
     const service = new BundledSkillService(bundledSkills)
-    const source = { skill: 'orchestrate-courseware', path: '../workbench-usage/references/project-files.md', offset: 0, limit: 30 }
+    const source = { skill: 'orchestrate-workflow', path: '../workbench-usage/references/project-files.md', offset: 0, limit: 30 }
     const linked = await service.read(source)
     expect(linked).toMatchObject({ status: 'read', skill: 'workbench-usage', path: 'references/project-files.md', truncated: true })
     if (linked.status !== 'read') throw new Error('Registered sibling reference must be readable')
@@ -71,7 +71,7 @@ describe('BundledSkillService', () => {
     }] }, files: { ...bundle.files, 'skills/sibling/SKILL.md': 'Sibling body',
       'skills/sibling/references/hash#name.md': 'Exact hash file', 'skills/sibling/references/not-listed.md': 'Unregistered bytes' } }
     const service = new BundledSkillService(fixture)
-    const input = { skill: 'orchestrate-courseware', offset: 0, limit: 100 }
+    const input = { skill: 'orchestrate-workflow', offset: 0, limit: 100 }
     expect(await service.read({ ...input, path: '../sibling/references/hash#name.md' }))
       .toMatchObject({ status: 'read', skill: 'sibling', path: 'references/hash#name.md', content: 'Exact hash file' })
     for (const path of ['../sibling/references/not-listed.md', '../missing/SKILL.md', '../../sibling/SKILL.md',
@@ -86,7 +86,7 @@ describe('BundledSkillService', () => {
     let offset = 0
     const chunks: string[] = []
     for (let page = 0; page < 4; page += 1) {
-      const result = await service.read({ skill: 'orchestrate-courseware', path: 'SKILL.md', offset, limit: 1 })
+      const result = await service.read({ skill: 'orchestrate-workflow', path: 'SKILL.md', offset, limit: 1 })
       expect(result.status).toBe('read')
       if (result.status !== 'read') break
       chunks.push(result.content)
@@ -98,12 +98,12 @@ describe('BundledSkillService', () => {
       offset = result.nextOffset
     }
     expect(chunks).toEqual(['A', '😀', 'e\u0301', 'B'])
-    expect(chunks.join('')).toBe(bundle.files['skills/orchestrate-courseware/SKILL.md'])
+    expect(chunks.join('')).toBe(bundle.files['skills/orchestrate-workflow/SKILL.md'])
   })
 
   it('returns the next unread grapheme through the model byte ceiling even when the owner returned the full page', async () => {
-    const filename = 'skills/orchestrate-courseware/references/guide.md'
-    const skill = 'orchestrate-courseware', path = 'references/guide.md'
+    const filename = 'skills/orchestrate-workflow/references/guide.md'
+    const skill = 'orchestrate-workflow', path = 'references/guide.md'
     const content = '说明👩‍💻e\u0301\n'.repeat(6000) + '末尾'
     const service = new BundledSkillService({ ...bundle, files: { ...bundle.files, [filename]: content } })
     let offset = 0, version: string | undefined, restored = '', pageCount = 0
@@ -134,7 +134,7 @@ describe('BundledSkillService', () => {
     const crossing = { ...bundle, manifest: { skills: [{ ...bundle.manifest.skills[0], references: ['skills/build-courseware-project/SKILL.md'] }] } }
     expect(() => new BundledSkillService(crossing)).toThrow('Bundled Skill key crosses its root')
     const service = new BundledSkillService(bundle)
-    await expect(service.read({ skill: 'orchestrate-courseware', path: 'SKILL.md', offset: -1, limit: 1 })).rejects.toThrow(RangeError)
-    await expect(service.read({ skill: 'orchestrate-courseware', path: 'SKILL.md', offset: 0, limit: 64_001 })).rejects.toThrow(RangeError)
+    await expect(service.read({ skill: 'orchestrate-workflow', path: 'SKILL.md', offset: -1, limit: 1 })).rejects.toThrow(RangeError)
+    await expect(service.read({ skill: 'orchestrate-workflow', path: 'SKILL.md', offset: 0, limit: 64_001 })).rejects.toThrow(RangeError)
   })
 })

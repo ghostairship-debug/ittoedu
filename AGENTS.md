@@ -11,6 +11,6 @@
 
 ## 内容任务入口
 
-产品开发不加载创作方法。实际创作按需使用 [新建/续写](.agents/skills/orchestrate-courseware/SKILL.md)、[局部编辑](.agents/skills/edit-content/SKILL.md) 或 [外来 HTML 导入](.agents/skills/build-courseware-project/SKILL.md)；[能力操作](.agents/skills/workbench-usage/SKILL.md) 与 [创作参考](creative-reference/README.md) 分开读取，不预读全库。
+产品开发不加载创作方法。实际创作按需使用 [创作判断](.agents/skills/orchestrate-workflow/references/creation-method.md)、[通用编排](.agents/skills/orchestrate-workflow/SKILL.md)、[局部编辑](.agents/skills/edit-content/SKILL.md) 或 [外来 HTML 导入](.agents/skills/build-courseware-project/SKILL.md)；[能力操作](.agents/skills/workbench-usage/SKILL.md) 与 [创作参考](creative-reference/README.md) 分开读取，不预读全库。
 
 保全未提交成果、人工修改和真实数据。内部可逆实现自主推进，越过[自主决策边界](DEVELOPMENT.md#自主决策边界)先交用户决定。提交、费用和发行以当前授权为准。

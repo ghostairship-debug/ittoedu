@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "读当前稿含未存修改。工作区文本和 Office 直接传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。",
+  "description": "读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

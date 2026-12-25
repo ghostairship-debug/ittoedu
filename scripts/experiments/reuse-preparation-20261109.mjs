@@ -131,7 +131,7 @@ async function gateway() {
     // Check the real thin entry and its current authorized consumer separately.
     facts.referenceEntry = {};
     try {
-      facts.referenceEntry.skill = (await host.call('skills.read', { skill: 'orchestrate-courseware', path: 'references/creative-reference.md' })).data;
+      facts.referenceEntry.skill = (await host.call('file.read', { source: 'skill', sourceId: 'orchestrate-workflow', path: 'references/creative-reference.md' })).data;
       facts.referenceEntry.index = (await host.call('file.read', { path: path.join(carrier, 'creative-reference/README.md') })).data;
       facts.referenceEntry.productionIndex = (await host.call('file.read', { path: path.join(carrier, 'docs/creative-production/README.md') })).data;
     } catch (error) { facts.referenceEntry.failure = String(error); }

@@ -38,7 +38,7 @@ export const creationWorkflowSchema = z.object({
   requirements: creationRequirementsSchema.optional(),
   design: z.object({
     mode: z.enum(['designed', 'existing', 'open']),
-    summary: nonempty.max(600).describe('承接已确认或已授权自动采用的人读策划的内联技术摘要；不替代策划MD或默认用户确认。开放使用无需导航，摘要不作为实现或验用证明。'),
+    summary: nonempty.max(600).describe('本次制作共用的内容与体验决定，可沿用已有设计。开放使用无需导航。'),
     shared: nonempty.optional().describe('各组共用的字体、色彩、操作和数据约定。单幕取景、构图、素材和分支可见后果写入负责单元。'),
   }).strict(),
   units: z.array(z.object({ ...work,

@@ -1,5 +1,7 @@
 # 果铃内置 AI 怎样使用几百个工作流
 
+2026-12-25 更新见[创作工作流 v1.1 首轮交接](benchmarks/workflow-v11.md)。启用库且有候选时，普通聊天可直接制作或复用流程。Studio 新建保留空白画布，六个示例可手选。
+
 面向内容设计、互动前端和持续改编，见[创作 Agent 整合方案](CREATIVE_WORKFLOW_INTEGRATED.md)、[执行任务包](CREATIVE_WORKFLOW_PACKAGES.md)与[联合评审记录](CREATIVE_WORKFLOW_REVIEW.md)。保留[首版论证](CREATIVE_WORKFLOW_PLAN.md)供追溯。独立网页现有交付行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。
 
 2026-12-23 与 Antigravity 联合评审，原设计基于 `36a8f9641`，实施前基线为 `b3224d0bb`。先看[实施结果](#implemented)，其后的原始设计和可行性实验保留当时口径。

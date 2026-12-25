@@ -35,6 +35,8 @@
 .studio-toolbar > span { flex: 1; }
 .studio-board-toolbar select { width: 116px; }
 .studio-board-toolbar [data-group=board] select { width: 162px; font-weight: 600; }
+.studio-tool-popover.studio-board-examples { --menu-width: 174px; }
+.studio-board-examples > button { justify-content: flex-start; }
 .studio-board-toolbar [data-group=stats] { color: var(--text-muted); white-space: nowrap; }
 .studio .studio-run { background: var(--accent); color: var(--on-accent); padding-inline: 12px; font-weight: 600; }
 .studio .studio-run:not(:disabled):hover { background: var(--accent-hover); }

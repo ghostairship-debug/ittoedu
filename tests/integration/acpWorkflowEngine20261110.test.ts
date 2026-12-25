@@ -13,11 +13,10 @@ import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTask
 import { AcpDelegationRunner } from '../../src/main/workbench/delegation/AcpDelegationRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { artifactDeliverySource, delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
-import { compileWorkflowPlan, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
-import type { WorkflowDefinition } from '../../src/shared/workbench/workflow'
+import { workflowSaveNode, type WorkflowDefinition } from '../../src/shared/workbench/workflow'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import { fakeAcpProgram } from '../fixtures/fakeAcpExecutable20261110'
@@ -167,17 +166,20 @@ it('mixes native work, independent Codex/OpenCode ACP workers and a mechanical j
 
 it.each(['codex', 'antigravity'] as const)('publishes a named %s ACP manuscript, passes its exact text and version, and retains a truncated successor as partial', async agentId => {
   const h = await fixture(), planPath = '稿件/内容策划.md', scriptPath = '稿件/呈现脚本.md'
-  const definition = compileWorkflowPlan({ tasks: [
-    { name: '策划', task: 'write-opening', skills: ['orchestrate-courseware#references/creation-plan.md'],
-      executor: { kind: 'acp', agentId, modelId: 'fixture-small' }, output: { path: planPath, format: 'text' } },
-    { name: '脚本', task: 'truncated-manuscript', after: ['策划'], skills: ['orchestrate-courseware#references/presentation-script.md'],
-      executor: { kind: 'acp', agentId: 'opencode' }, output: { path: scriptPath, format: 'text' } },
-  ] })
+  const opening = { file: planPath, format: 'text' as const }, successor = { file: scriptPath, format: 'text' as const }
+  const definition: WorkflowDefinition = { schemaVersion: 2, name: '文稿交接', nodes: [
+    { id: 'plan', kind: 'worker', task: 'write-opening', product: opening, delegation: { delivery: 'text' },
+      executor: { kind: 'acp', agentId, modelId: 'fixture-small' } },
+    workflowSaveNode('plan', '策划', opening),
+    { id: 'script', kind: 'worker', task: 'truncated-manuscript', needs: ['plan', 'plan:save'], product: successor,
+      delegation: { delivery: 'text' }, executor: { kind: 'acp', agentId: 'opencode' } },
+    workflowSaveNode('script', '脚本', successor),
+  ] }
   const ended = await h.finish(await h.start(definition))
   expect(ended.status, JSON.stringify(ended.workflow)).toBe('partial')
   const prompts = (await h.audit()).filter(value => value.method === 'accepted')
   expect(prompts.map(value => value.agentId)).toEqual([agentId, 'opencode'])
-  const plan = ended.workflow!.nodes[workflowTaskIdentity('策划')]!, script = ended.workflow!.nodes[workflowTaskIdentity('脚本')]!
+  const plan = ended.workflow!.nodes.plan!, script = ended.workflow!.nodes.script!
   const written = await fs.readFile(path.join(h.workspaceRoot, planPath), 'utf8')
   expect(written).toBe('final:' + prompts[0]!.goal)
   const first = await h.delegation.status(ended.runId, plan.jobId!)

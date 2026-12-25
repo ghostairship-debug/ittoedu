@@ -22,7 +22,7 @@ it('follows the staged reference library, opens the editable copies and runs its
     const filters: string[] = config.extraResources.find((entry: { to: string }) => entry.to === 'reference-library').filter
     const location = workbenchReferenceLibrary({ isPackaged: true, resourcesPath: root, appPath: path.join(root, 'app.asar') })
     const skills = new BundledSkillService(bundledSkills, location)
-    const guide = await skills.read({ skill: 'orchestrate-courseware', path: 'references/creative-reference.md', offset: 0, limit: 64000 })
+    const guide = await skills.read({ skill: 'orchestrate-workflow', path: 'references/creative-reference.md', offset: 0, limit: 64000 })
     if (guide.status !== 'read') throw new Error(guide.status)
     const index = path.join(location.referenceRoot, 'creative-reference', 'README.md')
     expect(guide.content).toContain(index.replaceAll('\\', '/'))

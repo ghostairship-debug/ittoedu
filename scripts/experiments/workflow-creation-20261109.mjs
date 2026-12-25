@@ -83,7 +83,7 @@ const runtimeFiles = ['package.json', 'dist-renderer/index.html', 'dist-electron
   'dist-electron/main/workbench/execution/ExecutionEngine.js', 'dist-electron/main/workbench/execution/workflowGraph.js',
   'dist-electron/main/workbench/execution/workflowExecution.js', 'dist-electron/core/tools/WorkflowTools.js',
   'dist-electron/main/workbench/delegation/NativeTaskRunner.js', 'dist-electron/main/workbench/delegation/DelegationJobService.js',
-  'dist-electron/main/workbench/delegation/nativeTaskRequirements.js', '.agents/skills/orchestrate-courseware/SKILL.md']
+  'dist-electron/main/workbench/delegation/nativeTaskRequirements.js', '.agents/skills/orchestrate-workflow/SKILL.md']
 const harnessFiles = [spec, 'scripts/experiments/workflow-creation-20261109.mjs', 'tests/e2e/helpers/oauthLunaLaunch.ts',
   'tests/e2e/helpers/oauthLunaMain.cjs', 'tests/e2e/helpers/oauthAcceptanceConfig.cjs', 'tests/e2e/helpers/actualOfficeModel.ts',
   'tests/e2e/helpers/g20M20Harness.ts', 'tests/e2e/helpers/navigationPosteriorPlan.ts']

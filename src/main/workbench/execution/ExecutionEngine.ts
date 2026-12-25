@@ -63,12 +63,12 @@ import { DisplayEventBuffer } from './DisplayEventBuffer'
 import { appendObservationModelMessages, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
 import { isViewObservationTool, observationProjectId, observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
-import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
+import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
-import { isOfficeContentTool, officeContentSchemas, officeEditOperation, withOfficeTools, officeDraftSaveCall, projectOfficePath } from '../../../core/tools/OfficeContentTools'
+import { isOfficeContentTool, officeContentSchemas, officeEditOperation, ordinaryOfficeCreate, withOfficeTools, officeDraftSaveCall, projectOfficePath } from '../../../core/tools/OfficeContentTools'
 import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
 import { withProjectEditTool } from '../../../core/tools/ProjectFileTools'
 import { isGlxV2Model, readGlxModel } from '../../../core/drivers/GlxV2Driver'
@@ -3206,7 +3206,6 @@ export class ExecutionEngine {
         taskSkillSources.set(index, { kind: 'runtime', id: prepared.sourceId })
       }
       const stableSystem: ModelChatMessage[] = []
-      const planningStage = coursewarePlanningStage(frozen)
       const professional = !ordinaryRequest && !direct && !frozen.studioProposal && !textOnly
         ? await createRunToolContext(this.options, runId, permission, frozen, toolProfile, !!inheritedWorkflow, preparationSignal) : undefined
       const office = ordinaryRequest && !textOnly && (frozen.workspaceRoot || documents.some(doc => isGlxV2Model(doc.model)))
@@ -3226,6 +3225,9 @@ export class ExecutionEngine {
           scope.kind === 'document' || scope.kind === 'course-instance'))
       const baseTools = professional ? professional.tools
         : office ? withOfficeTools(core, office === 'write') : core
+      if (composer && office === 'write' && frozen.workspaceRoot && frozen.fileContext?.references.some(ref =>
+        ref.pinned && ref.scope === 'file' && !ref.focus && officeFileFormat({ path: ref.path })))
+        baseTools.push(ordinaryOfficeCreate)
       const selected = single?.selection?.length === 1 ? single.selection[0] : undefined
       const fieldTarget = frozen.contentOutput?.target ?? (selected && single?.writable.length === 1
         && documentDigest(selected) === documentDigest(single.writable[0]) ? selected : undefined)
@@ -3276,8 +3278,7 @@ export class ExecutionEngine {
       }
       if (localEdits) stableSystem.push({ role: 'system', content: HTML_LOCAL_TEXT_GUIDANCE })
       if (professional && !options?.frozenReview) {
-        const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
-        stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, coursewareMethod, delivery: DELIVERY_GUIDANCE }))
+        stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, delivery: DELIVERY_GUIDANCE }))
       } else if (ordinaryRequest && !textOnly && !board) stableSystem.push({ role: 'system', content: DELIVERY_GUIDANCE })
       const reference = references.length === 1 ? references[0] : undefined
       const pagePath = pageAtSend?.binding.kind === 'file' && htmlBinding === 'file' ? pageAtSend.binding.path : undefined
@@ -3399,7 +3400,7 @@ export class ExecutionEngine {
             permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files) : undefined
       if (canCompose && library && !history.length && !continuation && !board && !component && !frozen.skills?.length) {
         const hints = workflowHints(await canCompose.enabled(frozen.workspaceId!), frozen.instruction)
-        if (hints.length) automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。新建且用途相符时优先调用 workflow。每件写一个 goal 保留用户的具体要求，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。仅问答、修改、用途不符或无法覆盖全部交付时忽略候选。\n' + JSON.stringify(hints) })
+        if (hints.length) automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。按需求选择直接制作或复用。一步能做好可直接做，复用方法或分头制作更合适时可调用 workflow。每件写一个 goal 保留用户的具体要求，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。仅问答、修改、用途不符或无法覆盖全部交付时忽略候选。\n' + JSON.stringify(hints) })
       }
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let modelInstruction = singlePass ?? studioModelInstruction(studioSource)

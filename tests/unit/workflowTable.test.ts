@@ -1,6 +1,16 @@
 import { expect, it } from 'vitest'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { prepareWorkflowTable } from '../../src/main/workbench/office/workflowTable'
+import { prepareWorkflowTable, savedTableValues } from '../../src/main/workbench/office/workflowTable'
+
+it('keeps empty records, distinguishes errors from text and preserves zero and false in the handoff', () => {
+  const data = savedTableValues({ format: 'xlsx', sheets: [{ name: '明细', autoFilter: { range: '$A$1:$C$5', columns: [] },
+    cells: [{ cell: 'A1', value: '原文' }, { cell: 'B1', value: '计算' }, { cell: 'C1', value: '核对' },
+      { cell: 'A2', value: '#DIV/0!' }, { cell: 'B2', value: '#DIV/0!', formula: '1/0' },
+      { cell: 'B4', value: 0, formula: '2-2' }, { cell: 'C4', value: false }] }] },
+  { engine: 'univer', status: 'complete', values: [{ sheet: '明细', cell: 'B2', value: '#DIV/0!', error: true }] })
+  expect(data).toEqual([{ sheet: '明细', rows: [['原文', '计算', '核对'], ['#DIV/0!', { error: '#DIV/0!' }, null],
+    [null, null, null], [null, 0, false], [null, null, null]] }])
+})
 
 function reopen(bytes: Uint8Array) {
   const result = inspectOfficeContent(bytes, 'xlsx')

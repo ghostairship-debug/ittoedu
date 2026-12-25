@@ -2,7 +2,7 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { createPortal } from 'react-dom'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
-import { PanelRight, Copy, Download, Ellipsis, FilePlus2, Hand, ListPlus, MessageSquarePlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X, Library, Scan, BookmarkPlus } from 'lucide-react'
+import { ChevronDown, PanelRight, Copy, Download, Ellipsis, FilePlus2, Hand, ListPlus, MessageSquarePlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X, Library, Scan, BookmarkPlus } from 'lucide-react'
 import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
   studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, studioSinglePass,
   type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
@@ -11,12 +11,22 @@ import { FitRow } from '../../ui/FitRow'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
 import { WorkflowShelf } from './WorkflowShelf'
+import { exampleBoard } from './boardExamples'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
 import { sections, type StudioSection } from './studioSections'
 import './studio.css'
 
 export type { StudioSection } from './studioSections'
+
+const boardExamples = [
+  ['research', '并行调研', kindIcon.search],
+  ['story', '网页、演示与讲义', kindIcon.pptx],
+  ['app', '轻应用开发与复核', kindIcon.html],
+  ['report', '调研、报告与演示', kindIcon.docx],
+  ['visual', '多图变体', kindIcon.image],
+  ['data', '数据分析', kindIcon.xlsx],
+] as const
 
 interface Props {
   workspaceId: string
@@ -354,8 +364,13 @@ export default function WorkflowStudio(props: Props) {
           { id: 'board', priority: 4, content: <select aria-label="选择工作流" value={data.active} onChange={e => switchTo(e.target.value)}>
           {data.items.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.board.plan.name || '未命名'}</option>)}
         </select> },
-          { id: 'new', priority: 2, content: <button type="button" onClick={() => create(blankBoard())}>
-            <FilePlus2 size={16}/>新建工作流</button> },
+          { id: 'new', priority: 2, content: <>
+            <button type="button" onClick={() => create(blankBoard())}><FilePlus2 size={16}/>新建工作流</button>
+            <StudioPopover label="从示例新建" className="studio-board-examples" button={<ChevronDown size={15}/>}>
+              {boardExamples.map(([kind, label, Icon]) =>
+                <button key={kind} type="button" onClick={() => create(exampleBoard(kind))}><Icon size={15}/>{label}</button>)}
+            </StudioPopover>
+          </> },
           ...(surface?.offlineDelivery ? [{ id: 'offline', priority: 2, content: <button type="button"
             aria-label="导出离线网页" onClick={surface.offlineDelivery.open}><Download size={16}/>
             <span title={'将「' + surface.offlineDelivery.name + '」当前稿导出为离线网页，无需模型'}>导出离线网页</span></button> }] : []),

@@ -78,7 +78,7 @@ export async function startG20M18Model(mode: M18Mode) {
       throw new Error(`GLX change was not applied: ${JSON.stringify(data)}`)
     revision = data.revision
   }
-  skill('orchestrate-courseware', 'project.edit')
+  skill('orchestrate-workflow', 'creation-method.md')
   add('file.read', () => ({ path: 'material.md' }), result => {
     if (requireRead(result, 'material').text !== M18_MATERIAL) throw new Error('Model did not receive actual material')
   })

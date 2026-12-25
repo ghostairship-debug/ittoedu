@@ -76,8 +76,8 @@ it('assembles the explicitly selected root and exact provenance into each real N
   await h.sending
   expect(professionalCatalog).not.toHaveBeenCalled()
   const runner = new NativeTaskRunner({ engine: () => h.engine })
-  const rootText = bundledSkills.files['skills/orchestrate-courseware/SKILL.md']
-  const expectedVersion = `sha256:${createHash('sha256').update('skills/orchestrate-courseware/SKILL.md').update(rootText).digest('hex')}`
+  const rootText = bundledSkills.files['skills/orchestrate-workflow/SKILL.md']
+  const expectedVersion = `sha256:${createHash('sha256').update('skills/orchestrate-workflow/SKILL.md').update(rootText).digest('hex')}`
   const snapshot = await h.host.internalAPI.read(h.session.documentId)
   for (const { id: surfaceId, path: page } of modelToProjectData(snapshot.model).deck.pages) {
     expect(await h.host.tools.executeOrdinary(parent.runId, `read-${surfaceId}`, {
@@ -87,15 +87,15 @@ it('assembles the explicitly selected root and exact provenance into each real N
     const copyRoot = path.join(h.directory, surfaceId); await mkdir(copyRoot)
     const result = await runner.run({ runId: parent.runId, jobId: surfaceId, taskId: surfaceId,
       permission: 'workspace', copyRoot, documentGrant, sources: [], intent: { goal: `说明本页 ${surfaceId}`,
-        target: { path: page }, delivery: 'document', capabilityProfile: 'glx', skills: ['orchestrate-courseware', 'orchestrate-courseware'] } })
+        target: { path: page }, delivery: 'document', capabilityProfile: 'glx', skills: ['orchestrate-workflow', 'orchestrate-workflow'] } })
     expect(result).toMatchObject({ status: 'verified' })
     const child = (await h.engine.read(result.childRunId!))!
     expect(child.tools).toEqual([])
     const request = h.requests.at(-1)!, methods = skillMessages(request.messages)
     expect(methods).toHaveLength(1)
-    expect(skillEntry(methods[0]!)).toEqual({ skill: 'orchestrate-courseware', result: { kind: 'read', data: {
-      status: 'read', skill: 'orchestrate-courseware', path: 'SKILL.md', version: expectedVersion, content: rootText, truncated: false } } })
-    expect(child.initialPayload!.automaticContext.some(context => context.provenance.id === `task-skill:orchestrate-courseware:SKILL.md@${expectedVersion}`)).toBe(true)
+    expect(skillEntry(methods[0]!)).toEqual({ skill: 'orchestrate-workflow', result: { kind: 'read', data: {
+      status: 'read', skill: 'orchestrate-workflow', path: 'SKILL.md', version: expectedVersion, content: rootText, truncated: false } } })
+    expect(child.initialPayload!.automaticContext.some(context => context.provenance.id === `task-skill:orchestrate-workflow:SKILL.md@${expectedVersion}`)).toBe(true)
     expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
     expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_GOAL')
     expect(request.tools!.map(tool => tool.name)).not.toContain('object.insert')
@@ -113,11 +113,11 @@ it('keeps general tasks without explicit Skills and frozen checkers free of prod
   const parent = await h.engine.start(h.input('parent'))
   await h.sending
   expect(skillMessages(h.requests[0]!.messages)).toEqual([])
-  expect(JSON.stringify(h.requests[0]!.tools)).not.toContain('orchestrate-courseware')
+  expect(JSON.stringify(h.requests[0]!.tools)).not.toContain('orchestrate-workflow')
   const snapshot = await h.host.internalAPI.read(h.session.documentId)
   if (snapshot.model.kind !== 'text' || !snapshot.model.resources.glx) throw new Error('Missing frozen GLX project')
   const checker = await h.engine.start(h.input('checker', { permission: 'read-only', capabilityProfile: 'general',
-    skills: ['orchestrate-courseware'] }), undefined, undefined, {
+    skills: ['orchestrate-workflow'] }), undefined, undefined, {
     delegatedBy: { runId: parent.runId, jobId: 'frozen-checker' }, frozenReview: { candidateId: 'candidate-original',
       sourceJob: 'delegate-original', scopes: [{ path: 'page-a.html', version: 'scope-original', locationId: 'page-a',
         snapshot: { ...snapshot, model: snapshot.model } }] } })
@@ -135,19 +135,19 @@ it('gives a file-delivery planner the selected reference in its first request wi
   await h.sending
   const copyRoot = path.join(h.directory, 'planning-job'); await mkdir(copyRoot)
   const runner = new NativeTaskRunner({ engine: () => h.engine })
-  const reference = 'references/creation-plan.md'
+  const reference = 'references/creation-method.md'
   const result = await runner.run({ runId: parent.runId, jobId: 'planner', taskId: 'planner', permission: 'workspace',
     copyRoot, sources: [], intent: { delivery: 'files', outputs: ['策划.md'], goal: '规划一件新作',
-      skills: [`orchestrate-courseware#${reference}`] } })
+      skills: [`orchestrate-workflow#${reference}`] } })
   const child = (await h.engine.read(result.childRunId!))!
   const methods = skillMessages(h.requests[1]!.messages)
   expect(methods).toHaveLength(1)
   const data = skillEntry(methods[0]!).result
-  expect(data).toMatchObject({ kind: 'read', data: { skill: 'orchestrate-courseware', path: reference,
-    content: bundledSkills.files['skills/orchestrate-courseware/references/creation-plan.md'], truncated: false } })
+  expect(data).toMatchObject({ kind: 'read', data: { skill: 'orchestrate-workflow', path: reference,
+    content: bundledSkills.files['skills/orchestrate-workflow/references/creation-method.md'], truncated: false } })
   if (data.kind !== 'read') throw new Error('Missing planning reference')
   expect(child.initialPayload!.automaticContext.some(context => context.provenance.id
-    === `task-skill:orchestrate-courseware:${reference}@${data.data.version}`)).toBe(true)
+    === `task-skill:orchestrate-workflow:${reference}@${data.data.version}`)).toBe(true)
   expect(read.mock.calls.map(([input]) => input.path)).toEqual([reference])
   expect(h.requests[1]!.tools!.map(tool => tool.name)).not.toContain('object.insert')
   h.release(); await h.engine.wait(parent.runId)
@@ -219,7 +219,7 @@ it('stops a cancelled preparation before publishing a late Skill body or sending
     runId = id; const result = await bundled.read(input); entered(); await gate; return result
   } }
   const h = await fixture({ skills }), controller = new AbortController()
-  const starting = h.engine.start(h.input('cancel', { skills: ['orchestrate-courseware'], capabilityProfile: 'glx',
+  const starting = h.engine.start(h.input('cancel', { skills: ['orchestrate-workflow'], capabilityProfile: 'glx',
     documents: [{ documentId: h.session.documentId, writable: [{ kind: 'course-surface', surfaceId: 'page-a' }] }] }),
   undefined, undefined, { signal: controller.signal })
   const rejection = expect(starting).rejects.toMatchObject({ name: 'AbortError' })

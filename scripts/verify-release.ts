@@ -607,7 +607,7 @@ async function main(): Promise<void> {
     path.join(projectRoot, 'docs', 'README.md'),
     path.join(projectRoot, 'docs', 'USER_GUIDE.md'),
     path.join(projectRoot, 'docs', 'development-plan', 'GLX_V2_EXECUTABLE_PLAN.md'),
-    path.join(projectRoot, '.agents', 'skills', 'orchestrate-courseware', 'SKILL.md'),
+    path.join(projectRoot, '.agents', 'skills', 'orchestrate-workflow', 'SKILL.md'),
     path.join(projectRoot, '.agents', 'skills', 'build-courseware-project', 'SKILL.md'),
     path.join(projectRoot, 'package-lock.json'),
   ]

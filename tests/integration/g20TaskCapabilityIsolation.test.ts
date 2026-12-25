@@ -11,12 +11,12 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { agentFileSchemas } from '../../src/core/tools/AgentFileTools'
-import { connectedOrdinaryTools, ordinaryTools } from '../../src/core/tools/ordinaryTools'
+import { connectedOrdinaryTools, ordinaryTools, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { executionContextCapabilityProfile, executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
-import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../src/shared/workbench/taskCapabilities'
+import { taskCapabilitySelectionSchema } from '../../src/shared/workbench/taskCapabilities'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -101,30 +101,22 @@ it('uses only explicit task targets and references, never unrelated tabs or task
   expect(executionContextToolProfile({ ...glx, capabilityProfile: 'general' }, ['glx-v2'])).toBe('general')
 })
 
-it('uses one exact planning reference to focus GLX sources without reclassifying unrelated or conflicting Skill choices', () => {
+it('uses the actual GLX grant regardless of old or user-installed method references', () => {
   const source = { documents: [{ documentId: 'bound', writable: [{ kind: 'document' as const }],
     glxSelection: { pageId: 'page', blockIds: ['source-object'] } }],
     capabilityProfile: 'glx' as const }
-  const content = 'orchestrate-courseware#references/creation-plan.md'
-  const presentation = 'orchestrate-courseware#references/presentation-script.md'
-  const production = 'orchestrate-courseware#references/production.md'
-  for (const [selector, stage] of [[content, 'content'], [presentation, 'presentation']] as const) {
-    const input = { ...source, skills: [selector, selector] }, original = structuredClone(input)
-    expect(coursewarePlanningStage(input)).toBe(stage)
-    expect(executionContextCapabilityProfile(input, ['glx-v2'])).toBe('general')
-    expect(executionContextToolProfile(input, ['glx-v2'])).toBe('general')
-    expect(input).toEqual(original)
-  }
-  for (const skills of [[content, presentation], [content, production], [presentation, production], ['orchestrate-courseware'],
-    [production], [`user/${content}`], [`workspace/${presentation}`],
-    ['orchestrate-courseware#references/creation-plan.md#example']]) {
-    expect(coursewarePlanningStage({ skills })).toBeUndefined()
-    expect(executionContextCapabilityProfile({ ...source, skills }, ['glx-v2'])).toBe('glx')
+  for (const ref of ['creation-plan.md', 'presentation-script.md', 'production.md']) {
+    const selector = 'orchestrate-courseware#references/' + ref
+    for (const name of [selector, 'user/' + selector, 'workspace/' + selector]) {
+      const input = { ...source, skills: [name] }
+      expect(executionContextCapabilityProfile(input, ['glx-v2'])).toBe('glx')
+      expect(executionContextToolProfile(input, ['glx-v2'])).toBe('glx')
+    }
   }
 })
 
-it.each(['creation-plan.md', 'presentation-script.md'] as const)(
-  'keeps the actual %s request focused with a GLX source and preserves explicit sources and grants', async reference => {
+it('reports a retired reference and keeps the original GLX page grant', async () => {
+    const reference = 'creation-plan.md'
     const directory = await mkdtemp(path.join(tmpdir(), 'planning-capability-wire-')); directories.push(directory)
     const host = new DocumentHostService(path.join(directory, 'documents'))
     host.tools.configureHostServices(fixture().services)
@@ -155,7 +147,7 @@ it.each(['creation-plan.md', 'presentation-script.md'] as const)(
       const run = await engine.wait(start.runId)
       expect(run.status, JSON.stringify(run.failure)).toBe('completed')
       expect(requests).toHaveLength(2)
-      expect(run.input.capabilityProfile).toBe('general')
+      expect(run.input.capabilityProfile).toBe('glx')
       expect(run.input.documents[0]!.writable).toEqual(documents[0]!.writable)
       expect(run.input.documents[0]!.selection).toEqual(documents[0]!.selection)
       expect(run.input.permission).toBe('workspace')
@@ -167,14 +159,8 @@ it.each(['creation-plan.md', 'presentation-script.md'] as const)(
         .map(message => JSON.parse(String(message.content).slice(String(message.content).indexOf('\n') + 1)))
       expect(explicitSkills).toHaveLength(1)
       expect(explicitSkills[0]).toMatchObject({ skill: 'orchestrate-courseware', path: `references/${reference}`,
-        result: { kind: 'read', data: { path: `references/${reference}`, truncated: false } } })
-      expect(requests[1]!.tools).toEqual(initial.tools)
-      expect(run.tools[0]!.result).toMatchObject({ kind: 'read', data: { sourceId: 'orchestrate-courseware', path: `references/${reference}` } })
-      for (const request of requests) {
-        const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
-        for (const guidance of ['创建完整新作时', 'GLX 创作先按', 'project.apply', 'surface.add', 'course.logic', 'playback.hostNavigation'])
-          expect(system, guidance).not.toContain(guidance)
-      }
+        result: { kind: 'error', code: 'unknown-skill' } })
+      expect(run.tools[0]!.result).toMatchObject({ kind: 'error', code: 'unknown-skill' })
       expect((await host.internalAPI.read(session.documentId)).revision).toBe(source.revision)
     } finally { await engine.shutdown() }
   })
@@ -215,7 +201,7 @@ it.each([undefined, 'general'] as const)('keeps the ordinary wire definition unc
   expect(run.tools[2]!.result).toMatchObject({ kind: 'read', data: { sourceId: 'research-and-report', path: 'SKILL.md' } })
   const initial = requests[0], serialized = serializeModelRequest(initial)
   const available = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'compute.run', 'local.run', 'ask_user']
-  const connected = connectedOrdinaryTools({ web: true }).filter(tool => available.includes(tool.name))
+  const connected = connectedOrdinaryTools({ web: true }).filter(tool => available.includes(tool.name)).map(withPageDelivery)
   for (const request of requests) expect(request.tools).toEqual(connected)
   expect(JSON.stringify(initial.tools)).not.toContain('orchestrate-courseware')
   for (const hidden of ['build-courseware-project', 'workbench-usage', 'office-content', 'project.apply',

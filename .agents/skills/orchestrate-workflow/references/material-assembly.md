@@ -4,7 +4,7 @@
 
 ## 文件与素材
 
-在工作区、已授权材料和当前工程里找内容。`file.list {source:"project"}` 查看本工程原件。`file.read {source:"project",path:"index.html"}` 读当前页。`file.grep {source:"project",query:"维修间"}` 查找引用。已知目标时直接读相应文件。文本原件按[制作与交付](production.md)用 `file.patch` 或 `file.write` 修改。
+在工作区、已授权材料和当前工程里找内容。`file.list {source:"project"}` 查看本工程原件。`file.read {source:"project",path:"index.html"}` 读当前页。`file.grep {source:"project",query:"维修间"}` 查找引用。已知目标时直接读相应文件。文本原件用 `file.patch` 局改，或按授权用 `file.write` 写入。
 
 保留原图、字体、视频、字幕、脚本和数据的相对引用。页面在 `pages/lab.html`，原图在 `images/lens.webp` 时，页面里用 `../images/lens.webp`。给导入或装配入口提供可访问的原件。工作区有文件、图像生成成功或搜索到网址，都不能证明原件已进入当前工程。沿实际文件列表和画面确认。缺图时核对路径、大小写、来源和授权范围，只补受影响的部分。
 

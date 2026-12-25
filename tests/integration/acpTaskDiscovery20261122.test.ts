@@ -118,9 +118,9 @@ it('rejects hidden tools and the old bridge before approval, including when a de
 it('prepares the actual run and selected skill before initialize without adding professional tools', async () => {
   const f = await fixture(), begin = vi.spyOn(f.host.tools, 'beginRun')
   const prepared = await f.service.prepareManagedTask({ documents: [], capabilityProfile: 'glx',
-    skills: ['orchestrate-courseware#references/creation-plan.md'] })
+    skills: ['orchestrate-workflow#references/creation-method.md'] })
   expect(begin).toHaveBeenCalledTimes(1)
-  expect(prepared.taskSkills).toMatchObject([{ skill: 'orchestrate-courseware', path: 'references/creation-plan.md', result: { kind: 'read' } }])
+  expect(prepared.taskSkills).toMatchObject([{ skill: 'orchestrate-workflow', path: 'references/creation-method.md', result: { kind: 'read' } }])
   const client = await f.connect()
   expect(begin).toHaveBeenCalledTimes(1) // Initialize attaches to the already-prepared owner.
   const frozen = await client.list()
@@ -289,7 +289,7 @@ it('keeps one original confirmation for outside writes and cancels preparation b
   const entered = deferred(), release = deferred(), original = f.host.tools.prepareTaskSkills.bind(f.host.tools)
   vi.spyOn(f.host.tools, 'prepareTaskSkills').mockImplementationOnce(async runId => { entered.resolve(); await release.promise; return original(runId) })
   const begin = vi.spyOn(f.host.tools, 'beginRun')
-  const pending = f.service.prepareManagedTask({ documents: [], skills: ['orchestrate-courseware#references/creation-plan.md'] })
+  const pending = f.service.prepareManagedTask({ documents: [], skills: ['orchestrate-workflow#references/creation-method.md'] })
   const rejected = expect(pending).rejects.toThrow(/停止/)
   await entered.promise
   await f.service.revokeManaged()

@@ -73,7 +73,6 @@ async function createSkill(
 }
 
 async function createCurrentSources(): Promise<void> {
-  await createSkill(sourceRoot, 'orchestrate-courseware', '# Orchestrate current\n')
   await createSkill(sourceRoot, 'build-courseware-project', '# Build current\n')
   await createSkill(sourceRoot, 'edit-content', '# Edit current\n')
   await createSkill(sourceRoot, 'office-content', '# Office current\n')
@@ -185,8 +184,9 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
   it('explicitly uninstalls only unchanged managed copies while retaining user edits and unrelated Skills', async () => {
     await createSkill(destinationRoot, 'edit-content', '# User-owned same-name Skill\n')
     await createSkill(destinationRoot, 'my-writing', '# Unrelated custom Skill\n')
+    const lesson = await createSkill(destinationRoot, 'orchestrate-courseware', '# User-installed lesson workflow\n')
     await runInstaller()
-    const modified = path.join(destinationRoot, 'orchestrate-courseware', 'user-notes.md')
+    const modified = path.join(destinationRoot, 'orchestrate-workflow', 'user-notes.md')
     await writeFile(modified, '# Preserve my changes\n', 'utf8')
 
     const result = await runInstaller({ uninstall: true })
@@ -195,9 +195,10 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     expect(await readFile(modified, 'utf8')).toBe('# Preserve my changes\n')
     expect(await readFile(path.join(destinationRoot, 'edit-content', 'SKILL.md'), 'utf8')).toContain('User-owned same-name Skill')
     expect(await exists(path.join(destinationRoot, 'my-writing', 'SKILL.md'))).toBe(true)
+    expect(await readFile(path.join(lesson, 'SKILL.md'), 'utf8')).toContain('User-installed lesson workflow')
     const manifest = await readManifest()
     expect(manifest.skills).toEqual({})
-    expect(manifest.retiredSkills['orchestrate-courseware']?.status).toBe('preserved-modified')
+    expect(manifest.retiredSkills['orchestrate-workflow']?.status).toBe('preserved-modified')
     expect(manifest.retiredSkills['edit-content']?.status).toBe('preserved-unmanaged')
     expect(manifest.retiredSkills['build-courseware-project']?.status).toBe('removed')
     expect(await exists(path.join(sourceRoot, 'build-courseware-project', 'SKILL.md'))).toBe(true)
@@ -215,7 +216,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     for (const name of Object.keys(manifest.skills)) {
       expect(await treeSignature(path.join(destinationRoot, name))).toBe(manifest.skills[name]!.installedTreeSignature)
     }
-    expect(Object.keys(manifest.skills)).toHaveLength(8)
+    expect(Object.keys(manifest.skills)).toHaveLength(7)
   })
 
   it('publishes complete references while preserving a local root stamp across managed updates', async () => {
@@ -243,7 +244,8 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
 
   it('installs the current Skills with manifest v2 signatures and is idempotent', async () => {
     const first = await runInstaller()
-    expect(first.stdout).toContain('Installed/updated: orchestrate-courseware, build-courseware-project, edit-content')
+    expect(first.stdout).toContain('Installed/updated: build-courseware-project, edit-content')
+    expect(await exists(path.join(destinationRoot, 'orchestrate-courseware'))).toBe(false)
 
     const manifestPath = path.join(destinationRoot, manifestName)
     const firstManifestText = await readFile(manifestPath, 'utf8')
@@ -252,7 +254,6 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     expect(manifest.schemaVersion).toBe(2)
     expect(manifest.source).toBe('ittoedu-courseware-editor')
     expect(Object.keys(manifest.skills)).toEqual([
-      'orchestrate-courseware',
       'build-courseware-project',
       'edit-content',
       'office-content',
@@ -261,8 +262,6 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
       'workbench-usage',
       'orchestrate-workflow',
     ])
-    expect(manifest.skills['orchestrate-courseware']?.installedTreeSignature)
-      .toBe(await treeSignature(path.join(sourceRoot, 'orchestrate-courseware')))
     expect(manifest.skills['build-courseware-project']?.installedTreeSignature)
       .toBe(await treeSignature(path.join(sourceRoot, 'build-courseware-project')))
     expect(manifest.skills['edit-content']?.installedTreeSignature)
@@ -273,13 +272,13 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50))
     const second = await runInstaller()
-    expect(second.stdout).toContain('Already current: orchestrate-courseware, build-courseware-project, edit-content')
+    expect(second.stdout).toContain('Already current: build-courseware-project, edit-content')
     expect(await readFile(manifestPath, 'utf8')).toBe(firstManifestText)
     expect((await stat(manifestPath)).mtimeMs).toBe(firstManifestStat.mtimeMs)
   })
 
   it('excludes transient Python caches from signatures and installed Skill trees', async () => {
-    const sourceSkill = path.join(sourceRoot, 'orchestrate-courseware')
+    const sourceSkill = path.join(sourceRoot, 'build-courseware-project')
     await mkdir(path.join(sourceSkill, 'scripts', '__pycache__'), { recursive: true })
     await writeFile(
       path.join(sourceSkill, 'scripts', '__pycache__', 'helper.cpython-313.pyc'),
@@ -291,7 +290,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     )
 
     await runInstaller()
-    const installedSkill = path.join(destinationRoot, 'orchestrate-courseware')
+    const installedSkill = path.join(destinationRoot, 'build-courseware-project')
     expect(await exists(path.join(
       installedSkill,
       'scripts',
@@ -300,7 +299,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     ))).toBe(false)
     expect(await exists(path.join(installedSkill, 'scripts', 'helper.pyo')))
       .toBe(false)
-    expect((await readManifest()).skills['orchestrate-courseware']?.installedTreeSignature)
+    expect((await readManifest()).skills['build-courseware-project']?.installedTreeSignature)
       .toBe(await treeSignature(sourceSkill))
 
     await mkdir(path.join(installedSkill, 'scripts', '__pycache__'), { recursive: true })
@@ -309,58 +308,58 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
       Buffer.from([0x99]),
     )
     const rerun = await runInstaller()
-    expect(rerun.stdout).toContain('Already current: orchestrate-courseware')
-    expect((await readManifest()).skills).toHaveProperty('orchestrate-courseware')
+    expect(rerun.stdout).toContain('Already current: build-courseware-project')
+    expect((await readManifest()).skills).toHaveProperty('build-courseware-project')
   })
 
   it('updates a v2 managed Skill only while its installed bytes still match', async () => {
     await runInstaller()
     await writeFile(
-      path.join(sourceRoot, 'orchestrate-courseware', 'SKILL.md'),
-      '---\nname: orchestrate-courseware\ndescription: Updated source.\n---\n\n# Updated\n',
+      path.join(sourceRoot, 'build-courseware-project', 'SKILL.md'),
+      '---\nname: build-courseware-project\ndescription: Updated source.\n---\n\n# Updated\n',
       'utf8',
     )
 
     const result = await runInstaller()
-    expect(result.stdout).toContain('Installed/updated: orchestrate-courseware')
+    expect(result.stdout).toContain('Installed/updated: build-courseware-project')
     expect(await readFile(
-      path.join(destinationRoot, 'orchestrate-courseware', 'SKILL.md'),
+      path.join(destinationRoot, 'build-courseware-project', 'SKILL.md'),
       'utf8',
     )).toContain('# Updated')
-    expect((await readManifest()).skills['orchestrate-courseware']?.installedTreeSignature)
-      .toBe(await treeSignature(path.join(sourceRoot, 'orchestrate-courseware')))
+    expect((await readManifest()).skills['build-courseware-project']?.installedTreeSignature)
+      .toBe(await treeSignature(path.join(sourceRoot, 'build-courseware-project')))
 
     await writeFile(
-      path.join(destinationRoot, 'orchestrate-courseware', 'user-note.md'),
+      path.join(destinationRoot, 'build-courseware-project', 'user-note.md'),
       '# Preserve my change\n',
       'utf8',
     )
     await writeFile(
-      path.join(sourceRoot, 'orchestrate-courseware', 'SKILL.md'),
-      '---\nname: orchestrate-courseware\ndescription: Newer source.\n---\n\n# Newer\n',
+      path.join(sourceRoot, 'build-courseware-project', 'SKILL.md'),
+      '---\nname: build-courseware-project\ndescription: Newer source.\n---\n\n# Newer\n',
       'utf8',
     )
     const preserved = await runInstaller()
     expect(`${preserved.stdout}\n${preserved.stderr}`).toContain('modified managed copy')
     expect(await exists(path.join(
       destinationRoot,
-      'orchestrate-courseware',
+      'build-courseware-project',
       'user-note.md',
     ))).toBe(true)
-    expect((await readManifest()).skills).not.toHaveProperty('orchestrate-courseware')
+    expect((await readManifest()).skills).not.toHaveProperty('build-courseware-project')
   })
 
   it('preserves an unmanaged same-name current Skill for explicit resolution', async () => {
-    await createSkill(destinationRoot, 'orchestrate-courseware', '# User custom copy\n')
+    await createSkill(destinationRoot, 'orchestrate-workflow', '# User custom copy\n')
 
     const result = await runInstaller()
     expect(result.stdout).toContain('unmanaged same-name copy')
     expect(await readFile(
-      path.join(destinationRoot, 'orchestrate-courseware', 'SKILL.md'),
+      path.join(destinationRoot, 'orchestrate-workflow', 'SKILL.md'),
       'utf8',
     )).toContain('# User custom copy')
     expect(await exists(path.join(destinationRoot, 'build-courseware-project', 'SKILL.md'))).toBe(true)
-    expect((await readManifest()).skills).not.toHaveProperty('orchestrate-courseware')
+    expect((await readManifest()).skills).not.toHaveProperty('orchestrate-workflow')
   })
 
   it('retires an unmodified v1-managed V7 copy whose bytes match a known signature', async () => {
@@ -492,7 +491,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     const result = await runInstaller({ expectFailure: true })
     expect(`${result.stdout}\n${result.stderr}`).toContain('Managed Skill manifest is invalid')
     expect(await readFile(manifestPath, 'utf8')).toBe('{ definitely-not-json')
-    expect(await exists(path.join(destinationRoot, 'orchestrate-courseware'))).toBe(false)
+    expect(await exists(path.join(destinationRoot, 'orchestrate-workflow'))).toBe(false)
     expect(await exists(path.join(destinationRoot, 'build-courseware-project'))).toBe(false)
   })
 
@@ -507,15 +506,15 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     expect(`${interrupted.stdout}\n${interrupted.stderr}`)
       .toContain('Simulated installer interruption')
     expect(await exists(path.join(destinationRoot, manifestName))).toBe(false)
-    expect(await exists(path.join(destinationRoot, 'orchestrate-courseware'))).toBe(true)
+    expect(await exists(path.join(destinationRoot, 'build-courseware-project'))).toBe(true)
 
     const recovered = await runInstaller()
     expect(recovered.stdout).toContain('Rolled back an interrupted installer transaction')
-    expect(recovered.stdout).toContain('Installed/updated: orchestrate-courseware, build-courseware-project, edit-content')
+    expect(recovered.stdout).toContain('Installed/updated: build-courseware-project, edit-content')
     const manifest = await readManifest()
     expect(manifest.schemaVersion).toBe(2)
-    expect(await treeSignature(path.join(destinationRoot, 'orchestrate-courseware')))
-      .toBe(manifest.skills['orchestrate-courseware']?.installedTreeSignature)
+    expect(await treeSignature(path.join(destinationRoot, 'build-courseware-project')))
+      .toBe(manifest.skills['build-courseware-project']?.installedTreeSignature)
 
     const transactionEntries = await readdir(path.join(temporaryRoot, 'user-scope'))
     const transactionRootName = transactionEntries.find((name) => (

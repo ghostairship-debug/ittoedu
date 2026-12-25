@@ -14,21 +14,17 @@ const examples = [
 ] as const
 const authoringMethods = [
   'SKILL.md',
-  'references/creation-plan.md',
-  'references/presentation-script.md',
-  'references/production.md',
-  'references/visual-design.md',
-  'references/interaction-design.md',
-  'references/teaching-design-quality.md',
+  'references/creation-method.md',
+  'references/native-scene-interaction.md',
   'references/teacher-controller.md',
   'references/material-assembly.md',
 ] as const
 it('packages current method and runnable HTML examples and reads them through ordinary file.read', async () => {
   const generated = await generateBundledSkillArtifacts(path.resolve(__dirname, '../..'))
   const bundle = JSON.parse(generated.bundle)
-  const entry = generated.manifest.skills.find(skill => skill.name === 'orchestrate-courseware')!
-  expect(entry.references).toContain('skills/orchestrate-courseware/references/examples/text-evidence.html')
-  expect(entry.references).toContain('skills/orchestrate-courseware/references/examples/variable-relation.html')
+  const entry = generated.manifest.skills.find(skill => skill.name === 'orchestrate-workflow')!
+  expect(entry.references).toContain('skills/orchestrate-workflow/references/examples/text-evidence.html')
+  expect(entry.references).toContain('skills/orchestrate-workflow/references/examples/variable-relation.html')
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'skill-html-gateway-'))
   const host = new DocumentHostService(path.join(directory, 'journals'))
   const service = new ScopedSkillService(new BundledSkillService(bundle), async () => [])
@@ -36,14 +32,14 @@ it('packages current method and runnable HTML examples and reads them through or
   await host.tools.beginRun({ runId: 'bundled-html', actor: 'agent', documents: [] })
   try {
     for (const [resource, marker] of examples) {
-      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
+      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-workflow', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource, content: expect.stringContaining(marker), truncated: false } })
     }
     for (const resource of authoringMethods) {
-      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
+      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-workflow', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: {
         status: 'read', path: resource,
-        content: await fs.readFile(path.resolve(__dirname, '../../.agents/skills/orchestrate-courseware', resource), 'utf8'),
+        content: await fs.readFile(path.resolve(__dirname, '../../.agents/skills/orchestrate-workflow', resource), 'utf8'),
         truncated: false,
       } })
     }

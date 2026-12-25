@@ -14,7 +14,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
-it('keeps the presentation handoff with the requested skill and leaves ordinary requests free of production stages', async () => {
+it('loads the requested workflow method and keeps optional creative guidance out of ordinary requests', async () => {
   const projectRoot = path.resolve(__dirname, '../..')
   // Generate in memory: the integration owner publishes the shared bundles separately.
   const generated = await generateBundledSkillArtifacts(projectRoot)
@@ -37,31 +37,31 @@ it('keeps the presentation handoff with the requested skill and leaves ordinary 
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }),
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments in disclosure fixture') } }, serializePayload: serializeModelPayload }) })
   try {
-    const rootText = await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware/SKILL.md'), 'utf8')
-    const version = `sha256:${createHash('sha256').update('skills/orchestrate-courseware/SKILL.md').update(rootText).digest('hex')}`
+    const rootText = await readFile(path.join(projectRoot, '.agents/skills/orchestrate-workflow/SKILL.md'), 'utf8')
+    const version = `sha256:${createHash('sha256').update('skills/orchestrate-workflow/SKILL.md').update(rootText).digest('hex')}`
     const ordinary = '根据给定材料创作一场可继续编辑的分页讲演。'
     const run = await engine.start({ conversationId: 'planning', taskId: 'planning', instruction: ordinary,
-      selection, documents: [], workspaceRoot: directory, permission: 'workspace', capabilityProfile: 'glx', skills: ['orchestrate-courseware'] })
+      selection, documents: [], workspaceRoot: directory, permission: 'workspace', capabilityProfile: 'glx', skills: ['orchestrate-workflow'] })
     await sending
     const methods = requests[0]!.messages.filter(message => typeof message.content === 'string' && message.content.startsWith('本任务明确指定的 Skill（'))
     expect(methods).toHaveLength(1)
     const content = String(methods[0]!.content)
-    expect(JSON.parse(content.slice(content.indexOf('\n') + 1))).toEqual({ skill: 'orchestrate-courseware', result: { kind: 'read', data: {
-      status: 'read', skill: 'orchestrate-courseware', path: 'SKILL.md', version, content: rootText, truncated: false } } })
+    expect(JSON.parse(content.slice(content.indexOf('\n') + 1))).toEqual({ skill: 'orchestrate-workflow', result: { kind: 'read', data: {
+      status: 'read', skill: 'orchestrate-workflow', path: 'SKILL.md', version, content: rootText, truncated: false } } })
     expect((await engine.read(run.runId))?.initialPayload?.automaticContext).toEqual(expect.arrayContaining([
-      expect.objectContaining({ provenance: expect.objectContaining({ id: `task-skill:orchestrate-courseware:SKILL.md@${version}` }) }),
+      expect.objectContaining({ provenance: expect.objectContaining({ id: `task-skill:orchestrate-workflow:SKILL.md@${version}` }) }),
     ]))
-    for (const resource of ['references/creation-method.md', 'references/creation-plan.md', 'references/presentation-script.md', 'references/production.md']) {
-      const result = await host.tools.executeOrdinary(run.runId, `planning:${resource}`, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
+    for (const resource of ['references/creation-method.md']) {
+      const result = await host.tools.executeOrdinary(run.runId, `planning:${resource}`, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-workflow', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource,
-        content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware', resource), 'utf8'), truncated: false } })
+        content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-workflow', resource), 'utf8'), truncated: false } })
     }
     release(); await engine.wait(run.runId)
     const instructions = [ordinary, ordinary + '可以自动推进到制作和保存。', ordinary + '请先让我审阅内容策划。', '只查一下制作参考。']
     for (const [index, instruction] of instructions.slice(1).entries()) {
       const next = await engine.start({ conversationId: `creation-${index}`, taskId: `creation-${index}`, instruction,
         selection, documents: [], workspaceRoot: directory, permission: 'workspace', ...(index === 1 && { capabilityProfile: 'glx' as const }),
-        ...(index === 2 && { skills: ['orchestrate-courseware#references/production.md'] }) })
+        ...(index === 2 && { skills: ['orchestrate-workflow#references/creation-method.md'] }) })
       await engine.wait(next.runId)
     }
     expect(requests).toHaveLength(instructions.length)
@@ -71,22 +71,13 @@ it('keeps the presentation handoff with the requested skill and leaves ordinary 
       const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
       if (index > 0) {
         expect(JSON.stringify(request.tools)).not.toContain('默认审阅策划')
-        expect(system).not.toMatch(/默认审阅策划|orchestrate-courseware|output\.slides|每幕用一个 html/)
+        expect(system).not.toMatch(/默认审阅策划|orchestrate-workflow|output\.slides|每幕用一个 html/)
         const selected = request.messages.filter(m => String(m.content).startsWith('本任务明确指定的 Skill（'))
         expect(selected).toHaveLength(index === 3 ? 1 : 0)
-        if (index === 3) expect(String(selected[0].content)).toContain('references/production.md')
+        if (index === 3) expect(String(selected[0].content)).toContain('references/creation-method.md')
         continue
       }
-      const guidance = JSON.parse(content.slice(content.indexOf('\n') + 1)).result.data.content as string
-      expect(guidance).toContain('明确自动推进授权')
-      expect(guidance).toContain('默认先交付内容策划')
-      expect(guidance).toContain('ask_user')
-      expect(guidance).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
-      expect(guidance).toContain('默认交付 GLX v2')
-      for (const meaning of [/呈现作者.{0,12}task/i, /每幕.{0,30}标题/, /屏幕正文.{0,15}自由构图.{0,15}反馈/,
-        /讲者.{0,15}围栏外/, /共用样式.{0,10}css.{0,6}围栏/i, /素材.{0,28}已观察到的裁切/,
-        /已授权自动制作.{0,8}保存.{0,15}output/, /slides:\{create:.{0,20}\.glx.{0,6}save:\s*true/,
-        /宿主保存.{0,15}Markdown.{0,18}下一轮的版本/]) expect(guidance).toMatch(meaning)
+      expect(system).not.toMatch(/默认先交付内容策划|默认确认后|orchestrate-courseware/)
     }
   } finally {
     release(); await engine.shutdown()

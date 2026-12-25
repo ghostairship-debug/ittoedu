@@ -44,7 +44,7 @@ const svgTask = {
   changed: JSON.stringify([svgRows[0], { ...svgRows[1], name: '江湾&<河>' }, svgRows[2]]),
 }
 
-async function run(spec: typeof svgTask | (Omit<typeof pageTask, 'call'> & {
+async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.call & { embed?: object } }) | (Omit<typeof pageTask, 'call'> & {
   call: { method: string; targetFile: string; embed: 'all' | object; plan?: Record<string, string> }
 }) = pageTask, editDuringAuthoring = false) {
   const { rows, call, instruction, fragment, changed } = spec
@@ -101,7 +101,7 @@ async function run(spec: typeof svgTask | (Omit<typeof pageTask, 'call'> & {
   expect(JSON.stringify(requests[0].tools?.find(t => t.name === 'workflow'))).toContain(call.method)
   expect(requests[1]?.tools ?? []).toHaveLength(0)
   const task = JSON.stringify(requests[1]?.messages)
-  if (call.method === svgTask.call.method) {
+  if (call.method === svgTask.call.method && !('embed' in call)) {
     expect(task).toContain(rows[0].name)
     expect(task).toContain(rows[2].name)
     expect(task).not.toContain('江湾')
@@ -170,6 +170,21 @@ it('uses one tool-free SVG author and restores every station name as editable XM
   expect(Array.from(doc.getElementsByTagNameNS(ns, 'text'), t => t.textContent)).toEqual(svgRows.map(r => r.name))
   expect(xml).toMatch(/&(?:amp|#38|#x26);/)
   expect(xml).not.toContain('<桥>')
+}, 25_000)
+
+it('filters rows and columns before computing SVG author samples and expanding the artwork', async () => {
+  const { requests, workspaceRoot } = await run({ ...svgTask,
+    instruction: '只发布公开站点的名称，不附内部数量。',
+    rows: svgRows.map((row, i) => ({ ...row, publish: i !== 1 })),
+    call: { ...svgTask.call, embed: { where: { publish: true }, fields: ['name'] } },
+  })
+  expect(requests).toHaveLength(2)
+  const xml = await readFile(join(workspaceRoot, svgTask.call.targetFile), 'utf8')
+  const doc = new DOMParser().parseFromString(xml, 'image/svg+xml')
+  expect(Array.from(doc.getElementsByTagName('text'), t => t.textContent)).toEqual([svgRows[0].name, svgRows[2].name])
+  for (const source of [xml, JSON.stringify(requests[1].messages)]) {
+    expect(source).not.toMatch(/江湾|436|715|“count”|"count"|publish/)
+  }
 }, 25_000)
 
 it('does not publish the SVG after an unsampled name changes in the open draft', async () => {

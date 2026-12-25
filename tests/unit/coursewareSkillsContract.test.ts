@@ -14,13 +14,13 @@ import { compileDelivery } from '@/core/delivery'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 const repoRoot = process.cwd()
 const read = (name: string) => readFile(path.join(repoRoot, name), 'utf8')
-const coursewareStageReferences = [
-  'references/creation-plan.md',
-  'references/presentation-script.md',
-  'references/production.md',
+const authoringReferences = [
+  'references/creation-method.md',
+  'references/teacher-controller.md',
+  'references/material-assembly.md',
 ] as const
 
-describe('courseware skill contracts: staged project authoring and external import', () => {
+describe('courseware skill contracts: optional authoring references and external import', () => {
   it('distributes the HTML import method without requiring a local editor checkout or retired tool', async () => {
     const { files } = JSON.parse(await read('src/shared/generated/bundledSkills.json')) as { files: Record<string, string> }
     const resources = Object.entries(files).filter(([location]) => location.startsWith('skills/build-courseware-project/'))
@@ -59,25 +59,27 @@ describe('courseware skill contracts: staged project authoring and external impo
     expect(resources).toContain('skills/build-courseware-project/references/html-draft-contract.md')
     for (const { name } of courseAgentMethodSkills)
       expect(await read(`artifacts/ai-capabilities/skills/${name}/SKILL.md`)).toBe(await read(`.agents/skills/${name}/SKILL.md`))
-    const assemblyPath = 'skills/orchestrate-courseware/scripts/assemble-html.mjs'
+    const assemblyPath = 'skills/orchestrate-workflow/scripts/assemble-html.mjs'
     expect(resources).toContain(assemblyPath)
     const service = new BundledSkillService(bundled)
-    expect(await service.read({ skill: 'orchestrate-courseware', path: 'scripts/assemble-html.mjs', offset: 0, limit: 64_000 }))
-      .toMatchObject({ status: 'read', content: await read('.agents/skills/orchestrate-courseware/scripts/assemble-html.mjs'), truncated: false })
+    expect(await service.read({ skill: 'orchestrate-workflow', path: 'scripts/assemble-html.mjs', offset: 0, limit: 64_000 }))
+      .toMatchObject({ status: 'read', content: await read('.agents/skills/orchestrate-workflow/scripts/assemble-html.mjs'), truncated: false })
     expect(await service.read({ skill: 'office-content', path: 'SKILL.md', offset: 0, limit: 64_000 }))
       .toMatchObject({ status: 'read', content: await read('.agents/skills/office-content/SKILL.md'), truncated: false })
-    for (const old of ['courseware-session', 'course-design', 'course-build', 'qa-repair', 'style-remix', 'pro-editing', 'visual-craft', 'interaction-craft']) expect(resources).not.toContain(`skills/${old}/SKILL.md`)
+    for (const old of ['orchestrate-courseware', 'courseware-session', 'course-design', 'course-build', 'qa-repair', 'style-remix', 'pro-editing', 'visual-craft', 'interaction-craft']) expect(resources).not.toContain(`skills/${old}/SKILL.md`)
   })
-  it('distributes each courseware authoring stage as an independently readable bundled resource', async () => {
+  it('keeps selected authoring references independently readable without the old courseware workflow', async () => {
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
     const resources = JSON.parse(await read('artifacts/ai-capabilities/discovery-data.json')).resourcePaths as string[]
     const service = new BundledSkillService(bundle)
-    for (const reference of coursewareStageReferences) {
-      const resourcePath = `skills/orchestrate-courseware/${reference}`
+    expect(await service.read({ skill: 'orchestrate-courseware', path: 'references/production.md', offset: 0, limit: 100 }))
+      .toEqual({ status: 'unknown-skill', skill: 'orchestrate-courseware' })
+    for (const reference of authoringReferences) {
+      const resourcePath = `skills/orchestrate-workflow/${reference}`
       const source = await read(`.agents/${resourcePath}`)
       expect(resources).toContain(resourcePath)
       expect(await read(`artifacts/ai-capabilities/${resourcePath}`)).toBe(source)
-      expect(await service.read({ skill: 'orchestrate-courseware', path: reference, offset: 0, limit: 64_000 }))
+      expect(await service.read({ skill: 'orchestrate-workflow', path: reference, offset: 0, limit: 64_000 }))
         .toMatchObject({ status: 'read', content: source, truncated: false })
     }
   })
@@ -128,17 +130,15 @@ describe('courseware skill contracts: staged project authoring and external impo
         expect(await service.read({ skill: 'user/workbench-usage', path: resource, offset: 0, limit: 64_000 }, 'isolated-install'))
           .toMatchObject({ status: 'read', content: await read(`.agents/skills/workbench-usage/${resource}`), truncated: false })
       }
-      for (const resource of ['SKILL.md', ...coursewareStageReferences, 'references/visual-design.md',
-        'references/interaction-design.md', 'references/teaching-design-quality.md', 'references/teacher-controller.md',
-        'references/material-assembly.md']) {
-        expect(await service.read({ skill: 'user/orchestrate-courseware', path: resource, offset: 0, limit: 64_000 }, 'isolated-install'))
-          .toMatchObject({ status: 'read', content: await read(`.agents/skills/orchestrate-courseware/${resource}`), truncated: false })
+      for (const resource of ['SKILL.md', ...authoringReferences]) {
+        expect(await service.read({ skill: 'user/orchestrate-workflow', path: resource, offset: 0, limit: 64_000 }, 'isolated-install'))
+          .toMatchObject({ status: 'read', content: await read(`.agents/skills/orchestrate-workflow/${resource}`), truncated: false })
       }
     } finally { await rm(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) }
   })
   it('runs the documented state-gated jump on actual GLX pages and allows a stateless destination', async () => {
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
-    const guide: string = bundle.files['skills/orchestrate-courseware/references/teacher-controller.md']
+    const guide: string = bundle.files['skills/orchestrate-workflow/references/teacher-controller.md']
     const state = guide.match(/<button data-state="detail">[^<]+<\/button>/)?.[0]
     const jump = guide.match(/<button data-jump="repair" data-state="bench">[^<]+<\/button>/)?.[0]
     const when = guide.match(/data-jump-when='\["detail"\]'/)?.[0]

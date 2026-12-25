@@ -52,7 +52,6 @@ export type ToolSupportContext = Partial<Record<'componentContent' | 'images' | 
   imageRoles?: ImageRoleAvailabilitySnapshot
   workspaceImages?: boolean
   fileAccess?: 'read' | 'write'
-  courseAuthoring?: boolean
   /** The existing built-in actor/file grant for workbench service tools. */
   workbenchServices?: boolean
 }

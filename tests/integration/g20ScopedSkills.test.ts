@@ -12,7 +12,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 const directories: string[] = []
 afterEach(async () => { for (const dir of directories.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
 
-it('loads project.edit from the selected production reference only under a real GLX write grant', async ({ onTestFinished }) => {
+it('keeps project editing independent of old production references and subject to a real GLX write grant', async ({ onTestFinished }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-course-method-'))
   onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const host = new DocumentHostService(path.join(root, 'journals'))
@@ -60,7 +60,9 @@ it('loads project.edit from the selected production reference only under a real 
       expect(await select(reference)).not.toContain('project.edit')
       expect(host.tools.runCapabilitySelection(runId).capabilityProfile).toBe('general')
     }
-    const names = await select('production.md')
+    expect(await select('production.md')).not.toContain('project.edit')
+    await host.tools.loadToolFamilies(runId, [], ['project.edit'])
+    const names = (await host.tools.describeRun(runId)).map(tool => tool.name)
     expect(names.includes('project.edit')).toBe(writable)
     for (const name of ['project.list', 'project.read', 'project.apply', 'html.import']) expect(names).not.toContain(name)
     expect(names.some(name => name.startsWith('build.'))).toBe(false)
@@ -108,12 +110,13 @@ it('filters workspace professional metadata by explicit catalog declarations whi
     await fs.writeFile(path.join(directory, 'SKILL.md'), `---\n${metadata}\n---\nLocal body kept out of metadata\n`)
   }
   const general = await h.service.list('skills-run', true, { capabilityProfile: 'general' })
-  expect(general.entries.map(entry => entry.name)).toEqual(['prepare-table', 'workspace/prepare-table'])
+  // An unclassified local copy stays discoverable like any other user method.
+  expect(general.entries.map(entry => entry.name).sort()).toEqual(['prepare-table', 'workspace/orchestrate-courseware', 'workspace/prepare-table'])
   const professional = await h.service.list('skills-run', false, { capabilityProfile: 'glx' })
   expect(professional.entries.map(entry => entry.name)).toEqual(expect.arrayContaining(['workspace/orchestrate-courseware', 'workspace/custom-canvas']))
   const explicit = await h.service.list('skills-run', false, { capabilityProfile: 'general', skills: ['workspace/custom-canvas'] })
   expect(explicit.entries.map(entry => entry.name)).toContain('workspace/custom-canvas')
-  expect(explicit.entries.map(entry => entry.name)).not.toContain('workspace/orchestrate-courseware')
+  expect(explicit.entries.map(entry => entry.name)).toContain('workspace/orchestrate-courseware')
   expect(JSON.stringify(professional)).not.toContain('Local body')
   expect(await h.service.read({ skill: 'workspace/orchestrate-courseware', path: 'SKILL.md', offset: 0, limit: 1000 }, 'skills-run'))
     .toMatchObject({ status: 'read', content: expect.stringContaining('Local body') })

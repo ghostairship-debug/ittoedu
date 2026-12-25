@@ -3,6 +3,24 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { inspectPptx } from '../../src/main/workbench/office/pptxContent'
 
+it('moves the native table independently of the accent rule when a slide has speaker notes', async () => {
+  const { bytes } = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides: [{
+    title: '今日投放', notes: '按每场余位决定', body: ['仅投放纸灯'],
+    table: { rows: [['场次', '余位'], ['蓝染', '5'], ['纸灯', '7']] },
+  }] })
+  const [page] = inspectPptx(new OfficePackage(bytes)).slides
+  const table = page.shapes.find(shape => shape.kind === 'table')!
+  const accent = page.shapes.find(shape => shape.name === 'accent')!
+  expect(new Set(page.shapes.map(shape => shape.shapeId)).size).toBe(page.shapes.length)
+  const x = table.frame!.x + 3
+  const { bytes: edited } = await applyOfficeContent(bytes, { format: 'pptx', operation: 'edit', edits: [
+    { type: 'transform', slide: 0, part: page.part, partVersion: page.partVersion, shapeId: table.shapeId, x },
+  ] })
+  const [reopened] = inspectPptx(new OfficePackage(edited)).slides
+  expect(reopened.shapes.find(shape => shape.kind === 'table')?.frame?.x).toBeCloseTo(x)
+  expect(reopened.shapes.find(shape => shape.name === 'accent')?.frame).toEqual(accent.frame)
+})
+
 it('preserves a positioned native table, multiline cell styling and sibling data through a cell edit', async () => {
   const rows = [
     ['完成 / 到场', '自由场', '跟滑场'],

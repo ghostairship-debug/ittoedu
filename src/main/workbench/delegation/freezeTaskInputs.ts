@@ -6,13 +6,11 @@ import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import { serializeProjectDocuments } from '../../../core/v2/guolingProject'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
-import { coursewarePlanningStage, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 
 /** Supply short author manuscripts with their frozen references on the first turn.
  * Long documents keep the normal file reader and its complete paging contract. */
-export function creationManuscripts(selection: TaskCapabilitySelection, sources: readonly PreparedTaskSource[]): Map<string, string> {
+export function creationManuscripts(sources: readonly PreparedTaskSource[], includeManuscripts: boolean): Map<string, string> {
   const texts = new Map<string, string>()
-  const includeManuscripts = coursewarePlanningStage(selection) || selection.skills?.includes('orchestrate-courseware#references/production.md')
   let remaining = MODEL_DELIVERY_BYTES
   const decoder = new TextDecoder('utf-8', { fatal: true })
   for (const source of sources) {

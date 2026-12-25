@@ -39,7 +39,7 @@ import { childTargets, containsTarget, mapMarkdownRange, readTarget, readSemanti
 import { formatMarkdownSource } from './textFormatting'
 import { equalComponentValue } from '../../shared/componentValue'
 import { skillReadInputSchema } from './SkillTools'
-import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
+import { profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { htmlAuthorReadForEditing, htmlAuthorReadHint } from './htmlAuthorRead'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
@@ -81,7 +81,6 @@ interface Run {
   initialToolProfile?: InitialToolProfile
   taskCapabilities?: TaskCapabilitySelection
   loadedSkills?: Set<string>
-  courseAuthoring?: boolean
   currentCourseDocumentId?: string
   currentHtmlDocumentId?: string
   currentObservationCarrier?: 'html' | 'course'
@@ -443,10 +442,6 @@ export class DocumentToolGateway implements ToolGateway {
   setInitialToolProfile(runId: string, profile: InitialToolProfile, selection?: TaskCapabilitySelection): void {
     const run = this.run(runId)
     const taskCapabilities = selection ? taskCapabilitySelectionSchema.parse(selection) : undefined
-    if (taskCapabilities && coursewarePlanningStage(taskCapabilities)) {
-      profile = 'general'
-      taskCapabilities.capabilityProfile = 'general'
-    }
     if (run.initialToolProfile === profile && JSON.stringify(run.taskCapabilities) === JSON.stringify(taskCapabilities)) return
     run.initialToolProfile = profile
     run.taskCapabilities = taskCapabilities
@@ -485,18 +480,11 @@ export class DocumentToolGateway implements ToolGateway {
     const result = await this.hostTools.readSkill(runId, input)
     signal?.throwIfAborted()
     const parsed = skillReadInputSchema.safeParse(input)
-    const production = parsed.success && parsed.data.skill === 'orchestrate-courseware' && parsed.data.path === 'references/production.md'
-    if (result.kind === 'read' && parsed.success && (parsed.data.path === 'SKILL.md' || production)) {
+    if (result.kind === 'read' && parsed.success && parsed.data.path === 'SKILL.md') {
       if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未继续披露 Skill 能力')
       run.loadedSkills ??= new Set()
       run.loadedSkills.add(parsed.data.skill)
       if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
-      if (production && run.initialToolProfile !== 'glx-page') run.loadedNames.add('project.edit')
-      if (production || parsed.data.skill === 'edit-content') {
-        run.courseAuthoring = production
-      } else if (parsed.data.skill === 'build-courseware-project') {
-        run.courseAuthoring = false
-      }
       this.catalogChanged(runId)
     }
     return result
@@ -566,7 +554,7 @@ export class DocumentToolGateway implements ToolGateway {
       ...this.hostTools.supportContext(),
       imageRoles: this.hostTools.describeImages(runId),
       htmlElement: run.grant.contentOutput?.htmlElement === true,
-      courseAuthoring: run.courseAuthoring, workbenchServices: !!run.grant.fileAccess,
+      workbenchServices: !!run.grant.fileAccess,
       fileAccess: run.grant.fileAccess?.permission === 'read-only' ? 'read' as const : 'write' as const,
     }
     // Readiness and the current document shape select the initial disclosure only.
@@ -583,10 +571,8 @@ export class DocumentToolGateway implements ToolGateway {
     if (messageOnly) allowed.push('delegate.agent')
     run.toolScopes = scopes
     const profile = run.initialToolProfile ?? (scopes.some(scope => scope.glxV2) ? 'glx' : 'general')
-    const planning = !!run.taskCapabilities && !!coursewarePlanningStage(run.taskCapabilities)
     const discoverable = selectRunToolNames(scopes, { standaloneImage }, support)
-    const initial = new Set(visibleRunToolNames(discoverable, new Set(), profile).filter(name =>
-      !planning || !['jobs', 'external'].includes(familyOfTool(name) ?? '') || name === 'web.search' || name === 'web.open'))
+    const initial = new Set(visibleRunToolNames(discoverable, new Set(), profile))
     const names = visibleRunToolNames(allowed, run.loadedFamilies, profile, run.loadedNames)
       .filter(name => initial.has(name) || run.loadedNames.has(name)
         || !!familyOfTool(name) && run.loadedFamilies.has(familyOfTool(name)!))
@@ -700,8 +686,6 @@ export class DocumentToolGateway implements ToolGateway {
       return available
     }
   }
-
-  usesProjectFileAuthoring(runId: string): boolean { return !!this.run(runId).courseAuthoring }
 
   subscribeCatalogChanges(listener: (runId: string) => void): () => void {
     this.catalogListeners.add(listener)

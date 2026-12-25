@@ -89,7 +89,12 @@ describe('single workflow tool input boundary', () => {
 })
 
 describe('short reusable workflow presets', () => {
-  it.each(workflowPresetIds)('%s starts with an isolated three-stage graph and preserves preset data on model revision', preset => {
+  it('allows the creation preset to finish without mandatory intermediate manuscripts', () => {
+    const creation = resolveWorkflowDefinition({ action: 'start', preset: 'create' })!
+    expect(creation.nodes).toEqual([expect.objectContaining({ kind: 'agent', task: expect.stringContaining('实际使用动作') })])
+  })
+
+  it.each(workflowPresetIds.filter(id => id !== 'create'))('%s preserves dependencies and preset data on model revision', preset => {
     const first = resolveWorkflowDefinition({ action: 'start', preset })!
     expect(first.nodes).toHaveLength(3)
     expect(first.nodes.every(node => node.kind === 'agent')).toBe(true)

@@ -16,6 +16,7 @@
 .studio-tool-popover {
   --menu-width: 248px;
   position: fixed;
+  position-anchor: auto;
   inset: auto;
   top: calc(anchor(bottom) + 5px);
   left: clamp(8px, anchor(left), 100vw - var(--menu-width) - 8px);

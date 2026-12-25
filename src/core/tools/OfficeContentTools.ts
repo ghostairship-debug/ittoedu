@@ -111,6 +111,17 @@ const ordinaryOfficeTools: ModelToolDefinition[] = [
   { name: 'office.edit', description: '按最近读取或新建回执局部修改，保留手改。用 content.edits 或 field。深编仅限已打开草稿，先用 office.inspect 读对象或部件，再传 content={format,target,native}（PPT 对象用 edit 代替 native）或 {format,packagePart:{part},native}，native={path:[{name,index}],xml}。保存状态以 saved 为准。需要保存草稿时用 file.save，target 可指定刚修改的 path，destination 另存副本。',
     inputSchema: z.toJSONSchema(officeContentSchemas['office.edit'], { io: 'input' }) as ModelJsonObject },
 ]
+// The handler still validates the full content with officeContentSchemas.
+export const ordinaryOfficeCreate: ModelToolDefinition = {
+  name: 'office.create',
+  description: '新建并保存原生 Office 文件。name 传文件名，path 可指定目录。content 按 format 给出内容。'
+    + 'pptx 用 slides:[{title,body:["正文"],notes,table:{rows:[["列名"],["值"]]}}]，表格可选，首行为表头，单元格用文字。'
+    + 'docx 用 blocks:[{type:"paragraph",text}]，xlsx 用 sheets:[{name,rows}]。已有文件用 office.edit。',
+  inputSchema: z.toJSONSchema(officeContentSchemas['office.create'].extend({
+    content: z.looseObject({ format: officeFormatSchema }),
+  }), { io: 'input' }) as ModelJsonObject,
+}
+
 export function withOfficeTools(core: ModelToolDefinition[], writable: boolean) {
   return [...core, ...ordinaryOfficeTools.slice(0, writable ? 2 : 1)]
 }

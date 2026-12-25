@@ -78,8 +78,8 @@ async function briefWorkbook(visits: number) {
   return new Uint8Array(await book.xlsx.writeBuffer())
 }
 
-function reply(request: ModelRequest, text: string, input?: object): ModelEvent {
-  const calls = input ? [{ id: request.requestId + '-workflow', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
+function reply(request: ModelRequest, text: string, input?: object, name = 'workflow'): ModelEvent {
+  const calls = input ? [{ id: request.requestId + '-' + name, name, argumentsText: JSON.stringify(input) }] : []
   return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId,
     actualModel: selection.model, finishReason: input ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls: calls,
     assistant: { role: 'assistant', content: text, ...(input && { tool_calls: calls.map(call => ({ id: call.id,
@@ -88,15 +88,16 @@ function reply(request: ModelRequest, text: string, input?: object): ModelEvent 
 
 type Mode = 'create' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
   | 'plan' | 'stale-plan' | 'pair-plan'
-  | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range'
+  | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range' | 'brief-xlsx-mixed'
 
-async function run(mode: Mode) {
+async function run(mode: Mode, wordSource = documentSource) {
   const paired = mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
   const inline = mode === 'plan' || mode === 'stale-plan'
   const brief = mode.startsWith('brief')
   const workbook = mode.startsWith('brief-xlsx')
   const ask = mode === 'brief' || mode === 'brief-stale' || workbook
-  const instruction = brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
+  const instruction = mode === 'brief-xlsx-mixed' ? '按当前稿更新来访网站的数字，另存简报.pptx 和核对.md。'
+    : brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
     : paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
     : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
@@ -105,7 +106,8 @@ async function run(mode: Mode) {
   const workspaceRoot = join(root, 'workspace')
   await mkdir(workspaceRoot)
   const original = join(workspaceRoot, workbook ? '到馆.xlsx' : file)
-  await writeFile(original, workbook ? await briefWorkbook(5) : brief ? briefSource(5) : mode === 'document' || paired ? documentSource : source)
+  await writeFile(original, workbook ? await briefWorkbook(5) : brief ? briefSource(5) : mode === 'document' || paired ? wordSource : source)
+  if (mode === 'brief-xlsx-mixed') await writeFile(join(workspaceRoot, 'visits.js'), 'const count = 5')
   const host = new DocumentHostService(join(root, 'documents'))
   const officeDraft = workbook ? openOfficeDraft(host.artifacts, await host.artifacts.bind(original)) : undefined
   if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17), true)
@@ -142,7 +144,20 @@ async function run(mode: Mode) {
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
-      if (mode === 'brief-xlsx-range') yield reply(request, '只处理所选区域。')
+      if (mode === 'brief-xlsx-mixed') {
+        const calls = [
+          ['tools.load', {}],
+          ['file.read', { path: 'visits.js' }],
+          ['file.patch', { path: 'visits.js', oldText: 'count = 5', newText: 'count = 17' }],
+          ['office.create', { name: briefFile, content: { format: 'pptx', slides: [
+            { title: '一月来访', table: { rows: [['人次'], ['17']] } },
+          ] } }],
+          ['file.write', { mode: 'create', path: '核对.md', content: '一月来访 17 人次' }],
+        ] as const
+        const call = calls[requests.length - 1]
+        if (call) yield reply(request, '', call[1], call[0])
+        else yield reply(request, '三件已保存。')
+      } else if (mode === 'brief-xlsx-range') yield reply(request, '只处理所选区域。')
       else if (brief) {
         const slides = workbook || mode === 'brief-invalid' ? [briefSlides[0], { ...briefSlides[1], table: '提示' }] : briefSlides
         if (requests.length === 1) yield reply(request, '', { targetFile: briefFile, slides })
@@ -280,6 +295,12 @@ it('retains the companion file when the first call already contains the Excel pl
   const { ended, requests, reports, workspaceRoot } = await run('pair-plan')
   expect(requests).toHaveLength(2)
   expect(requests[1].tools ?? []).toHaveLength(0)
+  const brief = requests[1].messages.flatMap(m => Array.isArray(m.content)
+    ? m.content.map(part => part && typeof part === 'object' && 'text' in part ? part.text : '') : m.content).join('\n')
+  expect(brief).toContain('["编号","数量","备注","合计"]')
+  expect(brief).toContain('["0007",3,"A&B <西仓> “暂存”",36]')
+  expect(brief).toContain('📦",0]')
+  expect(brief).not.toMatch(/columnWidths|fileVersion|numberFormat|自行核算/)
   expect(ended.status).toBe('completed')
   expect(reports).toHaveLength(1)
   for (const file of [output, documentFile]) expect(reports[0]).toContain(file)
@@ -287,6 +308,14 @@ it('retains the companion file when the first call already contains the Excel pl
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile(join(workspaceRoot, output))
   expect(book.getWorksheet('清单')!.getCell('D3').formula).toBe('B3*12')
+}, 25_000)
+
+it('keeps the whole calculated table tool-free even when the generic brief has to be shortened', async () => {
+  const { ended, requests } = await run('pair-plan', documentSource.replace('暂存', '字'.repeat(4600) + '原表末尾'))
+  expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[1].messages)).toContain('原表末尾')
 }, 25_000)
 
 it('uses separate Excel and Word authors for the same records and reports both saved files once', async () => {
@@ -481,6 +510,21 @@ it.each(['brief', 'brief-dirty', 'brief-xlsx'] as const)('creates a native chart
   const table = detail.shapes.find(s => s.kind === 'table')
   expect(table?.editable).toContain('tableCell')
   expect(table?.cells).toEqual(mode === 'brief-xlsx' ? notesTable : [['月', '人次'], ['一月', String(visits)], ['二月', '0']])
+}, 25_000)
+
+it('lets a general conversation update the original site and create a native deck and checklist from a workbook', async () => {
+  const { requests, ended, approvals, officeDraft, workspaceRoot } = await run('brief-xlsx-mixed')
+  expect(requests[0].tools?.map(t => t.name)).toEqual(['workflow', 'tools.load'])
+  expect(requests[1].tools?.map(t => t.name)).toContain('office.create')
+  expect(JSON.stringify(requests[0].messages)).not.toContain('SECRET_')
+  expect(ended.status, JSON.stringify(ended.failure ?? ended.tools.map(t => t.result))).toBe('completed')
+  expect(approvals).toHaveLength(1)
+  expect(officeDraft?.dirty).toBe(true)
+  expect(await readFile(join(workspaceRoot, 'visits.js'), 'utf8')).toBe('const count = 17')
+  expect(await readFile(join(workspaceRoot, '核对.md'), 'utf8')).toContain('17')
+  const deck = inspectOfficeContent(await readFile(join(workspaceRoot, briefFile)), 'pptx')
+  if (deck.format !== 'pptx') throw new Error('Expected PowerPoint')
+  expect(deck.slides[0].shapes.find(s => s.kind === 'table')?.cells).toEqual([['人次'], ['17']])
 }, 25_000)
 
 it('keeps a pinned range on the ordinary path without exposing other sheets', async () => {

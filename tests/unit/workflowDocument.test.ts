@@ -8,6 +8,14 @@ function reopen(bytes: Uint8Array) {
   return view
 }
 
+it('accepts numeric cells from the author without rounding identifiers or changing the layout', async () => {
+  const request = prepareWorkflowDocument().create('{"blocks":[{"type":"table","columnWeights":[2,1,1],'
+    + '"rows":[["编号","金额","差额"],[12345678901234567890,19.00,-2],["007",0,41]]}]}')
+  expect(request.blocks[0]).toMatchObject({ columnWeights: [2, 1, 1] })
+  const view = reopen((await applyOfficeContent(undefined, request)).bytes)
+  expect(view.tables[0].slice(1)).toEqual([['12345678901234567890', '19.00', '-2'], ['007', '0', '41']])
+})
+
 it('preserves table order, original number spellings, editable paragraphs and independently editable cells', async () => {
   const document = prepareWorkflowDocument('{"转运":[["编号","重量"],["001",12.300],["002",0]],'
     + '"档案":[{"标识":12345678901234567890,"公开":false},{"标识":"0001","备注":"=A1"}],"辅助":[["分类"],["东区"]]}')

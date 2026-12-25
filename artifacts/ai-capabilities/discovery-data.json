@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "12a8b72153e6a2c3409031b29ad06c9785fba5d2f89cccc92452e68ff4703c8a",
+  "semanticVersion": "139e5270ac2e0035e8792ad33bc3425321ba6934146498fd8a016b5b72c93fd5",
   "entries": [
     {
       "id": "ask_user",
@@ -286,7 +286,7 @@
         "html",
         "markdown"
       ],
-      "summary": "列工作区文件，可传 path、query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。"
+      "summary": "列工作区根目录用 {}，省略 path。子目录用相对 path。可传 query（名称）、limit、cursor。refresh 仅用于工程，pages、representation 用于 source=material。"
     },
     {
       "id": "file.mkdir",
@@ -390,7 +390,7 @@
         "html",
         "markdown"
       ],
-      "summary": "读当前稿含未存修改。工作区文本和 Office 直接传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。"
+      "summary": "读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。"
     },
     {
       "id": "file.rename",
@@ -1525,10 +1525,10 @@
       "keywords": "# Excel · 挂钩够不够用\r ## 同一算法写一次\r ## 比较一组数\r"
     },
     {
-      "id": "reference:orchestrate-courseware/creation-method",
+      "id": "reference:orchestrate-workflow/creation-method",
       "kind": "reference",
-      "label": "创作方法与质量判断",
-      "path": "skills/orchestrate-courseware/references/creation-method.md",
+      "label": "从内容到体验",
+      "path": "skills/orchestrate-workflow/references/creation-method.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -1547,40 +1547,14 @@
         "html",
         "markdown"
       ],
-      "summary": "创作方法与质量判断",
-      "keywords": "# 创作方法与质量判断 ## 从目标和材料找表达 ## 连贯性与局部自主 ## 素材和参考 ## 协作与实际判断 ## 设计目标与投入分开"
+      "summary": "从内容到体验",
+      "keywords": "# 从内容到体验"
     },
     {
-      "id": "reference:orchestrate-courseware/creation-plan",
-      "kind": "reference",
-      "label": "内容策划：先让作品成立",
-      "path": "skills/orchestrate-courseware/references/creation-plan.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "内容策划：先让作品成立",
-      "keywords": "# 内容策划：先让作品成立 ## 从实际内容出发 ## 把主线写成实质内容 ## 交付可继续创作的正文"
-    },
-    {
-      "id": "reference:orchestrate-courseware/creative-reference",
+      "id": "reference:orchestrate-workflow/creative-reference",
       "kind": "reference",
       "label": "随附创作参考库",
-      "path": "skills/orchestrate-courseware/references/creative-reference.md",
+      "path": "skills/orchestrate-workflow/references/creative-reference.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -1603,88 +1577,10 @@
       "keywords": "# 随附创作参考库"
     },
     {
-      "id": "reference:orchestrate-courseware/interaction-design",
-      "kind": "reference",
-      "label": "让行为产生有意义的体验与反馈",
-      "path": "skills/orchestrate-courseware/references/interaction-design.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "让行为产生有意义的体验与反馈",
-      "keywords": "# 让行为产生有意义的体验与反馈 ## 行为与体验共同设计 ## 先确定互动带来什么 ## 按任务选择操作 ## 在正式片段兑现选择 ## 参考来源与适配边界"
-    },
-    {
-      "id": "reference:orchestrate-courseware/learning-progress",
-      "kind": "reference",
-      "label": "学习进度和恢复",
-      "path": "skills/orchestrate-courseware/references/learning-progress.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "学习进度和恢复",
-      "keywords": "# 学习进度和恢复 ## 保存哪些事实 ## 选择可用方式 ## 按已承诺的路径验收"
-    },
-    {
-      "id": "reference:orchestrate-courseware/main-progression",
-      "kind": "reference",
-      "label": "推进与使用路径",
-      "path": "skills/orchestrate-courseware/references/main-progression.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "推进与使用路径",
-      "keywords": "# 推进与使用路径"
-    },
-    {
-      "id": "reference:orchestrate-courseware/material-assembly",
+      "id": "reference:orchestrate-workflow/material-assembly",
       "kind": "reference",
       "label": "原件、画布与数据联动",
-      "path": "skills/orchestrate-courseware/references/material-assembly.md",
+      "path": "skills/orchestrate-workflow/references/material-assembly.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -1707,10 +1603,10 @@
       "keywords": "# 原件、画布与数据联动 ## 文件与素材 ## 页面与画布块 ## 共享程序与独立内容 ## Excel、Word、PPT 与网页"
     },
     {
-      "id": "reference:orchestrate-courseware/native-scene-interaction",
+      "id": "reference:orchestrate-workflow/native-scene-interaction",
       "kind": "reference",
       "label": "正式场景、状态和互动示例",
-      "path": "skills/orchestrate-courseware/references/native-scene-interaction.md",
+      "path": "skills/orchestrate-workflow/references/native-scene-interaction.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -1733,62 +1629,10 @@
       "keywords": "# 正式场景、状态和互动示例 ## 组合原件和命名状态 ## 接到下一场 ## 素材和动作"
     },
     {
-      "id": "reference:orchestrate-courseware/presentation-script",
-      "kind": "reference",
-      "label": "呈现脚本：把内容变成观众经历",
-      "path": "skills/orchestrate-courseware/references/presentation-script.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "呈现脚本：把内容变成观众经历",
-      "keywords": "# 呈现脚本：把内容变成观众经历 ## 让表达服务这部作品 ## 写出实际呈现 ## 选定页内落点与连续过程 ## 传递决定，也保留判断空间 ## 按需要深化与收口"
-    },
-    {
-      "id": "reference:orchestrate-courseware/production",
-      "kind": "reference",
-      "label": "制作与交付",
-      "path": "skills/orchestrate-courseware/references/production.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "制作与交付",
-      "keywords": "# 制作与交付 ## 选择制作方式 ## 直接进入当前工程 ## 使用已有工作流 ## 检查与交回 ## 按问题取用方法"
-    },
-    {
-      "id": "reference:orchestrate-courseware/script-assemble-html",
+      "id": "reference:orchestrate-workflow/script-assemble-html",
       "kind": "reference",
       "label": "scripts/assemble-html.mjs",
-      "path": "skills/orchestrate-courseware/scripts/assemble-html.mjs",
+      "path": "skills/orchestrate-workflow/scripts/assemble-html.mjs",
       "scopes": [
         "page:project",
         "page:page",
@@ -1811,10 +1655,10 @@
       "keywords": ""
     },
     {
-      "id": "reference:orchestrate-courseware/teacher-controller",
+      "id": "reference:orchestrate-workflow/teacher-controller",
       "kind": "reference",
       "label": "内容导航、镜头与现场控制",
-      "path": "skills/orchestrate-courseware/references/teacher-controller.md",
+      "path": "skills/orchestrate-workflow/references/teacher-controller.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -1837,36 +1681,10 @@
       "keywords": "# 内容导航、镜头与现场控制 ## 读当前工程 ## 写在正式页面里的入口 ## 编辑顺序、目录与镜头 ## 现场核对"
     },
     {
-      "id": "reference:orchestrate-courseware/teaching-design-quality",
-      "kind": "reference",
-      "label": "教学设计质量判断",
-      "path": "skills/orchestrate-courseware/references/teaching-design-quality.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "教学设计质量判断",
-      "keywords": "# 教学设计质量判断 ## 从学习结果反推教学过程 ## 保证知识真正被教过 ## 证据与表征说的是同一件事 ## 互动必须承担认知作用 ## 教师与学生都要有可执行路径 ## 场景稿的成品密度例子 ## 必须拒绝的退化形态 ## 提交确认前的整体复核"
-    },
-    {
-      "id": "reference:orchestrate-courseware/text-evidence",
+      "id": "reference:orchestrate-workflow/text-evidence",
       "kind": "reference",
       "label": "references/examples/text-evidence.html",
-      "path": "skills/orchestrate-courseware/references/examples/text-evidence.html",
+      "path": "skills/orchestrate-workflow/references/examples/text-evidence.html",
       "scopes": [
         "page:project",
         "page:page",
@@ -1889,10 +1707,10 @@
       "keywords": ""
     },
     {
-      "id": "reference:orchestrate-courseware/variable-relation",
+      "id": "reference:orchestrate-workflow/variable-relation",
       "kind": "reference",
       "label": "references/examples/variable-relation.html",
-      "path": "skills/orchestrate-courseware/references/examples/variable-relation.html",
+      "path": "skills/orchestrate-workflow/references/examples/variable-relation.html",
       "scopes": [
         "page:project",
         "page:page",
@@ -1915,36 +1733,10 @@
       "keywords": ""
     },
     {
-      "id": "reference:orchestrate-courseware/visual-design",
-      "kind": "reference",
-      "label": "视觉、声音与主要画面",
-      "path": "skills/orchestrate-courseware/references/visual-design.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "视觉、声音与主要画面",
-      "keywords": "# 视觉、声音与主要画面 ## 让艺术方向落到可感知的选择 ## 从内容关系选择画面 ## 背景与独立内容 ## 素材承担内容与体验 ## 用编辑器完成分素材构图 ## 在真实画面上判断"
-    },
-    {
-      "id": "reference:orchestrate-courseware/web-composition-examples",
+      "id": "reference:orchestrate-workflow/web-composition-examples",
       "kind": "reference",
       "label": "局部排版与互动",
-      "path": "skills/orchestrate-courseware/references/web-composition-examples.md",
+      "path": "skills/orchestrate-workflow/references/web-composition-examples.md",
       "scopes": [
         "page:project",
         "page:page",
@@ -2253,32 +2045,6 @@
       "keywords": "# 交付可继续改的 Office 文件 ## Word · [给手留地方](references/docx.md) ## Excel · [让一个输入改变判断](references/xlsx.md) ## PowerPoint · [让观众先判断，再读图](references/pptx.md)"
     },
     {
-      "id": "skill:orchestrate-courseware",
-      "kind": "skill",
-      "label": "从内容策划到正式作品",
-      "path": "skills/orchestrate-courseware/SKILL.md",
-      "scopes": [
-        "page:project",
-        "page:page",
-        "page:block",
-        "canvas:project",
-        "canvas:page",
-        "canvas:block",
-        "source:project",
-        "source:page",
-        "source:block"
-      ],
-      "carriers": [
-        "glx-v2",
-        "workspace",
-        "office",
-        "html",
-        "markdown"
-      ],
-      "summary": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。成熟资料直接复用，局部编辑与外来 HTML 导入走对应入口，制作能力按阶段读取。",
-      "keywords": "# 从内容策划到正式作品 ## 保持每一轮的注意力 ## 确认、续作与收口"
-    },
-    {
       "id": "skill:orchestrate-workflow",
       "kind": "skill",
       "label": "按任务需要组织 Workflow",
@@ -2302,7 +2068,7 @@
         "markdown"
       ],
       "summary": "用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。",
-      "keywords": "# 按任务需要组织 Workflow ## 选择任务与阶段 ## 已有入口或当前工程 ## 正式作品的制作编排 ## 继续、修订与收口"
+      "keywords": "# 按任务需要组织 Workflow ## 选择任务与材料 ## 已有入口或当前工程 ## 正式作品的制作编排 ## 继续、修订与收口"
     },
     {
       "id": "skill:research-and-report",
@@ -2562,7 +2328,7 @@
         "html",
         "markdown"
       ],
-      "summary": "新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
+      "summary": "新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design只需写本次制作共用的决定。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [
@@ -2591,25 +2357,16 @@
     "skills/office-content/references/pptx.md",
     "skills/office-content/references/source-review.md",
     "skills/office-content/references/xlsx.md",
-    "skills/orchestrate-courseware/SKILL.md",
-    "skills/orchestrate-courseware/references/creation-method.md",
-    "skills/orchestrate-courseware/references/creation-plan.md",
-    "skills/orchestrate-courseware/references/creative-reference.md",
-    "skills/orchestrate-courseware/references/examples/text-evidence.html",
-    "skills/orchestrate-courseware/references/examples/variable-relation.html",
-    "skills/orchestrate-courseware/references/interaction-design.md",
-    "skills/orchestrate-courseware/references/learning-progress.md",
-    "skills/orchestrate-courseware/references/main-progression.md",
-    "skills/orchestrate-courseware/references/material-assembly.md",
-    "skills/orchestrate-courseware/references/native-scene-interaction.md",
-    "skills/orchestrate-courseware/references/presentation-script.md",
-    "skills/orchestrate-courseware/references/production.md",
-    "skills/orchestrate-courseware/references/teacher-controller.md",
-    "skills/orchestrate-courseware/references/teaching-design-quality.md",
-    "skills/orchestrate-courseware/references/visual-design.md",
-    "skills/orchestrate-courseware/references/web-composition-examples.md",
-    "skills/orchestrate-courseware/scripts/assemble-html.mjs",
     "skills/orchestrate-workflow/SKILL.md",
+    "skills/orchestrate-workflow/references/creation-method.md",
+    "skills/orchestrate-workflow/references/creative-reference.md",
+    "skills/orchestrate-workflow/references/examples/text-evidence.html",
+    "skills/orchestrate-workflow/references/examples/variable-relation.html",
+    "skills/orchestrate-workflow/references/material-assembly.md",
+    "skills/orchestrate-workflow/references/native-scene-interaction.md",
+    "skills/orchestrate-workflow/references/teacher-controller.md",
+    "skills/orchestrate-workflow/references/web-composition-examples.md",
+    "skills/orchestrate-workflow/scripts/assemble-html.mjs",
     "skills/research-and-report/SKILL.md",
     "skills/workbench-usage/SKILL.md",
     "skills/workbench-usage/references/discovery.md",

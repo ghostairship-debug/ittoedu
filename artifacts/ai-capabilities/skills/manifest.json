@@ -4,33 +4,18 @@
       "description": "用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。",
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
-      "references": [],
-      "version": "5755a4cb7134cad6aee252a030244ab972e71514b56fdc82030423ec73af240c"
-    },
-    {
-      "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
-      "name": "orchestrate-courseware",
-      "path": "skills/orchestrate-courseware/SKILL.md",
       "references": [
-        "skills/orchestrate-courseware/references/creation-method.md",
-        "skills/orchestrate-courseware/references/creation-plan.md",
-        "skills/orchestrate-courseware/references/creative-reference.md",
-        "skills/orchestrate-courseware/references/examples/text-evidence.html",
-        "skills/orchestrate-courseware/references/examples/variable-relation.html",
-        "skills/orchestrate-courseware/references/interaction-design.md",
-        "skills/orchestrate-courseware/references/learning-progress.md",
-        "skills/orchestrate-courseware/references/main-progression.md",
-        "skills/orchestrate-courseware/references/material-assembly.md",
-        "skills/orchestrate-courseware/references/native-scene-interaction.md",
-        "skills/orchestrate-courseware/references/presentation-script.md",
-        "skills/orchestrate-courseware/references/production.md",
-        "skills/orchestrate-courseware/references/teacher-controller.md",
-        "skills/orchestrate-courseware/references/teaching-design-quality.md",
-        "skills/orchestrate-courseware/references/visual-design.md",
-        "skills/orchestrate-courseware/references/web-composition-examples.md",
-        "skills/orchestrate-courseware/scripts/assemble-html.mjs"
+        "skills/orchestrate-workflow/references/creation-method.md",
+        "skills/orchestrate-workflow/references/creative-reference.md",
+        "skills/orchestrate-workflow/references/examples/text-evidence.html",
+        "skills/orchestrate-workflow/references/examples/variable-relation.html",
+        "skills/orchestrate-workflow/references/material-assembly.md",
+        "skills/orchestrate-workflow/references/native-scene-interaction.md",
+        "skills/orchestrate-workflow/references/teacher-controller.md",
+        "skills/orchestrate-workflow/references/web-composition-examples.md",
+        "skills/orchestrate-workflow/scripts/assemble-html.mjs"
       ],
-      "version": "0d2b299aaf836d305dc1a5302f891eddc910cfe58f6f923c31daed48bafa7f54"
+      "version": "e7b626a87b8c4c50bac8f6f7e11d2d31fb142854c5c34a40e834b88357a6ea3b"
     },
     {
       "description": "将用户指定的已有 HTML 或多文件网页导入可编辑的果铃工程，保留原稿、布局与交互。",
@@ -47,14 +32,14 @@
         "skills/build-courseware-project/references/representation-capabilities.md",
         "skills/build-courseware-project/references/validation-boundaries.md"
       ],
-      "version": "c29f48336cd949c2047940ab1799b4f39e4425c5ee08cd578fb3fb3ea19ba74c"
+      "version": "3dff1c5ee329d6d317d6473ebacee1ccc1a0d4c37ff546823e84c29227c63d89"
     },
     {
       "description": "修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。",
       "name": "edit-content",
       "path": "skills/edit-content/SKILL.md",
       "references": [],
-      "version": "d097e6a5577320819916ce524449458dfb12ce2aa75f4838ca22797b034c25df"
+      "version": "17178ff9976cb8355413aea7baa52984e2bb934faff591de2a0d604f3012ae52"
     },
     {
       "description": "新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。",

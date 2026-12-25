@@ -257,7 +257,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     profile = prior?.profile ?? join(directory, 'profile'), evidence = join(directory, 'evidence.json')
   mkdirSync(workspace, { recursive: true })
   const filename = prior?.filename ?? join(workspace, creationCase.outputName), html = prior?.html ?? join(workspace, creationCase.htmlName)
-  const entryPath = join(runtimeRoot, '.agents/skills/orchestrate-courseware/SKILL.md')
+  const entryPath = join(runtimeRoot, '.agents/skills/orchestrate-workflow/SKILL.md')
   const entry = readFileSync(entryPath, 'utf8')
   const prompt = model ? (mode === 'repair' ? repair : creationCase.prompt) : null
   const facts: any = { mode, status: 'preparing', directory, workspace, profile, filename, html, runtimeRoot,
@@ -267,7 +267,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     acceptanceConfiguration: { ...selection, nativeConcurrency, delegationPolicy: acceptance ? 'root-fixed-children-own-frozen-selection' : 'same-model-and-effort',
       compression: { model: 'gpt-6-luna', effort: 'low' } },
     startedAt: Date.now(), submittedPrompts: 0, automaticModelRetry: false, runs: [], jobs: [], events: [], screenshots: [],
-    skillEntry: { path: '.agents/skills/orchestrate-courseware/SKILL.md', absolutePath: entryPath, sha256: sha(entry), source: entry },
+    skillEntry: { path: '.agents/skills/orchestrate-workflow/SKILL.md', absolutePath: entryPath, sha256: sha(entry), source: entry },
     phases: {}, independentVisualAcceptance: 'pending actual screenshot review',
     acceptanceBoundary: 'Model terminal state, saved files, authored path and independent visual quality are distinct facts.' }
   const persist = () => json(evidence, facts)
@@ -310,7 +310,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
       selection: safeSelection(run.input.selection), visionSelection: safeSelection(run.input.visionSelection),
       compressionSelection: safeSelection(run.input.compressionSelection) } }))
     for (const run of facts.runs) json(join(directory, 'run-' + run.runId + '.json'), run)
-    const reads = facts.runs.flatMap((run: any) => run.tools.filter((tool: any) => tool.call.name === 'skills.read')
+    const reads = facts.runs.flatMap((run: any) => run.tools.filter((tool: any) => tool.call.name === 'file.read' && tool.call.input?.source === 'skill')
       .map((tool: any) => ({ runId: run.runId, callId: tool.callId, receiptTime: tool.receiptTime, input: tool.call.input, result: tool.result })))
     facts.skillConsumption = { reads, exactCurrentEntryReturned: reads.some((read: any) =>
       stringLeaves(read.result).some(value => value.replace(/\r\n/g, '\n').includes(entry.trim().replace(/\r\n/g, '\n')))) }

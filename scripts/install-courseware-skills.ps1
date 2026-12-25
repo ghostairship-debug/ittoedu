@@ -26,7 +26,6 @@ if ([string]::IsNullOrWhiteSpace($DestinationRoot)) {
 }
 
 $currentSkillNames = @(
-  'orchestrate-courseware',
   'build-courseware-project',
   'edit-content',
   'office-content',
@@ -42,6 +41,9 @@ $retiredSkillNames = @(
 # Reuse the existing signed, transactional retirement path for explicit cleanup.
 # Normal startup never invokes this script; explicit installation remains supported.
 $managedSkillNames = @($currentSkillNames) + @($retiredSkillNames)
+# An interrupted older transaction can still be rolled back. Leave installed
+# courseware copies alone during subsequent installs and explicit cleanup.
+$recoverableSkillNames = $managedSkillNames + @('orchestrate-courseware')
 if ($Uninstall) {
   $retiredSkillNames = $managedSkillNames
   $currentSkillNames = @()
@@ -57,9 +59,6 @@ $sourceId = 'ittoedu-courseware-editor'
 # relative paths ordinally, then joins "path<TAB>bytes<TAB>lowercase-file-sha"
 # records with LF before applying SHA-256.
 $knownLegacyTreeSignatures = @{
-  'orchestrate-courseware' = @(
-    'b3cd58b6a1956eea58a9806dd5651096caf5dc6ee7e24c7f4ead322c98d70a88'
-  )
   'build-project-v7-courseware' = @(
     '975b1127475df849f558d3f9e1b434f5948592c0ccd7fbe97931feb72e3f122d'
   )
@@ -361,8 +360,7 @@ function Assert-TransactionOperationPaths {
     [Parameter(Mandatory = $true)][string]$TransactionRoot
   )
 
-  $allowedNames = @($currentSkillNames) + @($retiredSkillNames)
-  if ($allowedNames -notcontains [string]$Operation.name) {
+  if ($recoverableSkillNames -notcontains [string]$Operation.name) {
     throw "Transaction contains an unexpected Skill name: $($Operation.name)"
   }
   $targetPath = Get-NormalizedPath -Path ([string]$Operation.targetPath)
@@ -418,7 +416,7 @@ function Assert-ValidTransactionJournal {
       }
     } elseif ($kind -eq 'retire') {
       # Recovery may follow an interrupted explicit cleanup with a normal install.
-      if ($managedSkillNames -notcontains $name -or -not (Test-ValidTreeSignature -Value $oldSignature)) {
+      if (-not (Test-ValidTreeSignature -Value $oldSignature)) {
         throw "Retire transaction has an invalid Skill or tree signature: $name"
       }
     } else {

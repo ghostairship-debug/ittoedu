@@ -672,7 +672,7 @@ export class DelegationJobService {
       return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, textDelivery ? [] : task.expectedArtifacts)
     }, (active, onEvent, actual) => {
       const skills = requirementsContext?.skills ?? input.intent.skills
-      const manuscripts = creationManuscripts({ skills }, sources)
+      const manuscripts = creationManuscripts(sources, textDelivery && !!requirementsContext?.textProduct)
       return this.acpRunner.run({ runId: input.runId, jobId: input.jobId, taskId: input.taskId,
         goal: input.intent.goal, copyRoot: actual, permission: input.permission, executor: input.intent.executor,
         delivery: input.intent.delivery, sharedBrief: input.intent.sharedBrief ?? requirementsContext?.sharedBrief, materials: task.materials,

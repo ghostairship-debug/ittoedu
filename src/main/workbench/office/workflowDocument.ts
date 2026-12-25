@@ -12,11 +12,22 @@ function parse(text: string, source = false): unknown {
   const label = source ? '文稿附件' : 'Word 创建方案'
   const invalidXml = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u
   try {
-    return JSON.parse(text.trim(), (key, value, context?: { source?: string }) => {
+    const literals = new WeakMap<unknown[], Map<string, string>>()
+    return JSON.parse(text.trim(), function (this: unknown, key, value, context?: { source?: string }) {
       if (invalidXml.test(key) || typeof value === 'string' && invalidXml.test(value))
         throw new Error(label + '中有无法无损写入 Word 的字符。')
       // Preserve the JSON spelling of decimal quantities and long IDs in Word text.
       if (source && typeof value === 'number') return context?.source ?? String(value)
+      // A numeric cell is Word text. Keep its spelling without coercing layout
+      // arrays such as columnWeights or the styles of rich text cells.
+      if (!source && Array.isArray(this) && typeof value === 'number') {
+        const row = literals.get(this) ?? new Map<string, string>()
+        row.set(key, context?.source ?? String(value))
+        literals.set(this, row)
+      }
+      if (!source && key === 'rows' && Array.isArray(value)) for (const row of value) {
+        if (Array.isArray(row)) literals.get(row)?.forEach((raw, column) => { row[Number(column)] = raw })
+      }
       return value
     })
   } catch (error) {

@@ -8,11 +8,11 @@ import { afterEach, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AI_CAPABILITY_INDEX_RECOMMENDED_BYTES, checkAiCapabilityArtifacts, generateAiCapabilityArtifacts, indexSizeWarning, writeAiCapabilityArtifacts } from '../../scripts/generate-ai-capabilities'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
-import { describeExtensionTools } from '../../src/core/tools/ToolCatalog'
+import { describeExtensionTools, describeInput } from '../../src/core/tools/ToolCatalog'
 import { loadToolsDefinition } from '../../src/core/tools/ToolRegistration'
 import { workflowTool } from '../../src/core/tools/WorkflowTools'
 import { projectDocumentSchemas } from '../../src/core/v2/guolingProject'
-import { projectEditJSONSchema } from '../../src/core/v2/projectEdit'
+import { projectEditInputSchema } from '../../src/core/v2/projectEdit'
 import { queryCourseAgentCapabilities, type CourseAgentCapabilityData } from '../../src/shared/courseAgentCapabilities'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { ScopedSkillService } from '../../src/main/workbench/skills/ScopedSkillService'
@@ -48,7 +48,7 @@ it('publishes all 12 ordinary tools, active extensions and the four GLX document
     expect(entry.path).toBe(`tools/${tool.name}.json`)
     expect(read(entry.path)).toMatchObject({ ...tool, catalog: entry.catalog })
   }
-  expect(read('tools/project.edit.json')).toMatchObject({ inputSchema: projectEditJSONSchema })
+  expect(read('tools/project.edit.json')).toMatchObject({ inputSchema: describeInput(projectEditInputSchema) })
   expect(read('tools/ask_user.json')).toMatchObject({ invocation: expect.stringContaining('内置会话') })
   expect(discovery.protocols.map(protocol => protocol.id).sort()).toEqual(['glx-v2-bindings', 'glx-v2-canvas', 'glx-v2-deck', 'glx-v2-manifest'])
   for (const [name, schema] of Object.entries(projectDocumentSchemas)) {
@@ -124,15 +124,15 @@ it('keeps persisted discovery and bundled GUI/Agent Skill consumers aligned with
   expect(await service.catalogForRoots([])).toEqual({ entries: catalog, warnings: [] })
   expect(await executeSkillList(service, 's1-consumer-check', {})).toMatchObject({ kind: 'read', data: { entries: catalog, warnings: [] } })
   for (const resource of ['SKILL.md', 'references/creation-method.md']) {
-    expect(await executeSkillRead(service, { skill: 'orchestrate-courseware', path: resource, limit: 64_000 }, 's1-consumer-check'))
-      .toMatchObject({ kind: 'read', data: { status: 'read', content: await fs.readFile(`.agents/skills/orchestrate-courseware/${resource}`, 'utf8'), truncated: false } })
+    expect(await executeSkillRead(service, { skill: 'orchestrate-workflow', path: resource, limit: 64_000 }, 's1-consumer-check'))
+      .toMatchObject({ kind: 'read', data: { status: 'read', content: await fs.readFile(`.agents/skills/orchestrate-workflow/${resource}`, 'utf8'), truncated: false } })
   }
   const persisted = JSON.parse(capabilitySource) as CourseAgentCapabilityData
   const card = (id: string) => queryCourseAgentCapabilities(persisted, { ids: [id], detail: 'full' }).cards![0]!.content
   expect(() => card('skills.read')).toThrow('未知能力 ID')
   expect(card('file.read')).toMatchObject({ ...ordinaryTools.find(tool => tool.name === 'file.read'), catalog: 'core' })
   expect(() => card('course.createFromHtml')).toThrow('未知能力 ID')
-  expect(card('project.edit')).toMatchObject({ catalog: 'extension', inputSchema: projectEditJSONSchema })
+  expect(card('project.edit')).toMatchObject({ catalog: 'extension', inputSchema: describeInput(projectEditInputSchema) })
   const pptx = describeExtensionTools().find(tool => tool.name === 'office.importPptx')!
   expect(card(pptx.name)).toMatchObject({ catalog: 'extension', description: pptx.description, inputSchema: pptx.schema })
 })

@@ -139,13 +139,14 @@ export function studioDeliveryReport(state: WorkflowState, sources: ReadonlyMap<
       continue
     }
     const file = plannedWorkflowProduct(definition, node)?.file
-    if (!file && consumed.has(node.id)) continue
     const result = workflowOutputValue(state, node.id, sources) as {
       kind?: string; data?: { status?: string; text?: string; nextOffset?: number; truncated?: boolean
         snapshot?: { candidateComplete?: boolean; artifacts?: { name: string }[] } }
     } | undefined
-    if (result?.kind !== 'read') return
     const table = savedTable(node, result)
+    // A workbook can be both a requested deliverable and the basis for the document.
+    if (!file && !table && consumed.has(node.id)) continue
+    if (result?.kind !== 'read') return
     const pdf = savedPdf(state, node, result)
     const image = savedImageExport(node, result)
     if (table) lines.push('已保存 ' + table.name, ...table.issues)

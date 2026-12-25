@@ -17,6 +17,7 @@ import { prepareExistingGlxSlides, prepareGlxWorkflowCreation, resolveGlxWorkflo
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
 import { isolatedMaterials } from './materialHandoff'
+import { tableAuthorInput } from './tableWorkflow'
 
 type WorkflowCall = ExecutionToolRecord['call']
 type WorkflowSources = ReadonlyMap<string, ExecutionRunRecord>
@@ -317,17 +318,18 @@ const searchEvidence = z.object({
   }),
 })
 
-function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, explicit = false): unknown {
+function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, recipient?: string): unknown {
   const value = workflowOutputValue(state, id, sources)
   const node = state.definition.nodes.find(candidate => candidate.id === id)
   if (node?.kind !== 'tool' || value === undefined) return value
+  if (recipient && node.call.name === 'office.create') return tableAuthorInput(recipient, node, value)
   if (node.call.name === 'web.search') {
     const parsed = searchEvidence.safeParse(value)
     if (!parsed.success) throw new Error('上游网页检索回执缺少可核实的来源，未向下游传递原始服务数据。')
     return parsed.data
   }
   // task.note includes the ambient parent goal. Keep it only for an explicit selector.
-  if (explicit || node.call.name !== 'task.note' || !value || typeof value !== 'object'
+  if (!recipient || node.call.name !== 'task.note' || !value || typeof value !== 'object'
     || !('kind' in value) || value.kind !== 'read' || !('data' in value) || !value.data || typeof value.data !== 'object')
     return value
   const data = value.data
@@ -345,13 +347,13 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
   const materialHandoff = isolatedMaterials(record, definition)
   const dependencies = Object.fromEntries((definition.needs ?? []).map(id => [id, {
     status: state.nodes[id].status, sourceId: workflowOutputSource(state.nodes[id]),
-    output: isolatedDependencyOutput(state, id, sources),
+    output: isolatedDependencyOutput(state, id, sources, definition.id),
   }]))
   return { name: state.definition.name, revision: state.revision,
     current: { id: definition.id, kind: 'worker' as const, task: definition.task, ...(textProduct ? { textProduct } : {}),
       ...(definition.singlePass && materialHandoff?.allowed !== false ? { singlePass: true as const } : {}),
       inputs: { dependencies, ...(materialHandoff ? { materialHandoff } : {}), ...(definition.inputs === undefined ? {} : {
-        provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources, true)),
+        provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources)),
       }) } },
     context: { mode: 'isolated' as const, ...(definition.shared ? { shared: definition.shared } : {}),
       capabilityProfile: definition.capabilityProfile ?? 'general', skills: definition.skills ?? [] } }

@@ -5,7 +5,6 @@ import type { ExecutionEvent } from '../../../shared/workbench/executionEvents'
 import type { NativeDelegationIntent, NativeDocumentGrant, PreparedTaskSource, FrozenReviewGrant, FrozenReviewIdentity } from '../../../shared/workbench/toolPorts'
 import { modelAcceptsImages, type ModelChatMessage, type ModelJson, type ModelSelection, type ModelUsage } from '../../../shared/workbench/modelProvider'
 import { parseGeneratedImageReference } from '../../../shared/workbench/images'
-import { coursewarePlanningStage } from '../../../shared/workbench/taskCapabilities'
 import { DEFAULT_PERMISSION_MODE } from '../../../shared/workbench/executionPermission'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity, NativeWorkflowHandoffSelector, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
 import { delegationJobProducer, executionCompletionIssues, executionFinalReply, textDeliveryBody } from '../execution/executionOutcome'
@@ -158,12 +157,12 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
     dependencies: Record<string, { output?: { kind?: string; data?: { source?: string; text?: string; nextOffset?: number } } }>
     provided?: unknown
   } } } | undefined
-  const inputs = workflow?.current?.inputs
+  let inputs = workflow?.current?.inputs
   const html = task.textProduct && /\.html?$/i.test(task.textProduct)
   const svg = task.textProduct && /\.svg$/i.test(task.textProduct)
   // The generic tool brief may have been shortened. The host still has the
   // complete, already projected public rows for this specific library node.
-  const frozen = (html || svg) && workflow?.modelDelivery && request.requirements ? frozenWorkflowInputs(request.requirements) : inputs
+  const frozen = workflow?.modelDelivery && request.requirements ? frozenWorkflowInputs(request.requirements) : inputs
   const slots = (html || svg) && frozen?.dependencies && !Object.keys(frozen.dependencies).length && libraryPageSlots(frozen.provided)
   if (slots && slots.length === 1 && slots[0].slot === 'table:page' && slots[0].id === 'table:page'
     && typeof slots[0].fields?.json === 'string' && !request.intent.sources?.length) {
@@ -181,10 +180,19 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
         + '同名按钮在 target 加 within 指定分组文字，输入用 action="input" 和 value。只写关键步骤，不确定时省略 expect。',
     ].filter(Boolean).join('\n') }
   }
-  if (!inputs || workflow?.modelDelivery) return
+  if (workflow?.modelDelivery) {
+    // A paired document receives only the host's projection of its own saved
+    // workbook. Other shortened tool results still require a paged reader.
+    const full = frozen as typeof inputs
+    const dependencies = Object.values(full?.dependencies ?? {})
+    if (full?.provided !== undefined || dependencies.length !== 1 || dependencies[0].output?.kind !== 'saved-table') return
+    inputs = full
+  }
+  if (!inputs) return
   const included = new Set([task.source])
   const materials: unknown[] = Object.values(inputs.dependencies).map(({ output }) => {
     const data = output?.data
+    if (output?.kind === 'saved-table') return data
     if (output?.kind !== 'read' || !data?.source || typeof data.text !== 'string' || data.nextOffset !== undefined) return output
     included.add(data.source)
     return data.text
@@ -408,7 +416,9 @@ export class NativeTaskRunner {
       const target = context.target as { container?: { kind?: string } }
       return target?.container?.kind === 'page' ? [context.currentPath ?? context.path] : []
     })
-    const manuscripts = creationManuscripts(capabilities, request.sources)
+    const manuscript = !!isolated?.textProduct && !isolated.singlePass && request.intent.delivery === 'text'
+    const manuscripts = creationManuscripts(request.sources, manuscript
+      || request.intent.delivery === 'document' && request.intent.role === 'producer')
     const workflow = isolated?.advisory?.workflow
     const inlineRequirements = !isolated?.singlePass && (request.intent.delivery === 'files' || isolated?.textProduct)
       && !(workflow && typeof workflow === 'object' && 'modelDelivery' in workflow) ? isolated : undefined
@@ -495,7 +505,7 @@ export class NativeTaskRunner {
     const material = request.materialAuthor
     const author = !material && isolated ? await singlePassAuthor(request, isolated) : undefined
     return { input, material, singlePass: material?.instruction ?? author?.instruction, assemblePage: author?.assemble,
-      selectedPreviews: author?.previews }
+      selectedPreviews: author?.previews, manuscript }
   }
 
   private settled(result: DelegationExecutionResult, record: ExecutionRunRecord, stopped: boolean,
@@ -556,7 +566,7 @@ export class NativeTaskRunner {
       return { ...result, status: 'verified', candidateComplete: complete, reason: complete
         ? delivery === 'document' ? '正式页面子任务已结束；实际事务回执另列，无需父模型再装配，保存与整体验收未据此宣称完成'
           : '原生子任务已结束；声明文件仍须由作业 owner 回读封存，父任务审阅后采用'
-        : '原生子任务已保留不完整候选；待完成工作仍以子运行记录为准，不能作为完整交付' }
+        : record.remainingGoal?.join('、') || '原生子任务已保留不完整候选；待完成工作仍以子运行记录为准，不能作为完整交付' }
     }
     return { ...result, status: record.failure?.outcome === 'unknown' ? 'unknown' : 'failed', candidateComplete: false,
       reason: record.failure?.message ?? '原生子任务没有完成；原运行和候选目录已保留' }
@@ -645,16 +655,15 @@ export class NativeTaskRunner {
         const view = await this.prepareMaterials({ ...request, requirements: request.requirements }, parent)
         request = { ...request, sources: view.sources, requirements: view.requirements, materialAuthor: view.author }
       }
-      const { input, singlePass, material, assemblePage, selectedPreviews } = await this.input(parent, request, previous ?? undefined)
+      const { input, singlePass, material, assemblePage, selectedPreviews, manuscript } = await this.input(parent, request, previous ?? undefined)
       if (material && !material.receipt.allowed) result.materialReceipt = material.receipt
       const inherited = previous?.input.selection ?? parent.input.selection
       if (request.intent.model && !this.options.resolveSelection) throw new Error('指定子模型的配置解析尚未接入，未改用父模型')
       input.selection = this.options.resolveSelection
         ? await this.options.resolveSelection(request.intent.model, inherited) : structuredClone(inherited)
       options.signal?.throwIfAborted()
-      const presentation = request.intent.delivery === 'text' && coursewarePlanningStage(input) === 'presentation'
       const webpage = request.intent.outputs?.some(output => /\.html?$/i.test(output)) ?? false
-      if (!previous && !material?.instruction && (presentation || webpage || selectedPreviews?.size)
+      if (!previous && !material?.instruction && (manuscript || webpage || selectedPreviews?.size)
         && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
         const previews = await sourcePreviews(request, webpage, options.signal, !!material || !!selectedPreviews, selectedPreviews)
         options.signal?.throwIfAborted()

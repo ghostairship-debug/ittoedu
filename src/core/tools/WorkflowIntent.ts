@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { documentDigest } from '../documents/documentDigest'
-import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
+import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 import { workflowSaveNode, type WorkflowArtifactReference, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
 import { acpExternalAgentIds, type AcpWorkerExecutor } from '../../shared/workbench/acp'
 import { fileSaveInputSchema } from './DocumentDeliveryTools'
@@ -208,7 +208,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     if (output?.requiredKeys?.length && format !== 'json') throw new WorkflowIntentError('requiredKeys requires a JSON output')
     const product: WorkflowProductContract | undefined = file ? { file, ...(format ? { format } : {}),
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
-    const manuscript = !program && product?.format === 'text' && (slides !== undefined || coursewarePlanningStage(task) !== undefined)
+    const manuscript = !program && product?.format === 'text' && slides !== undefined
     const contract = manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
       : product && program ? '\n将完整互动源码写入 ' + product.file + '，素材按实际相对路径引用。宿主从同组文件装配 GLX。'
       : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')

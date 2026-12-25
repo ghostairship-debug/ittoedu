@@ -29,7 +29,7 @@ it('compiles explicit design and formal independent page production through the 
   const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
   expect(workers).toHaveLength(2)
   expect(workers.map(node => node.task)).toEqual(input.pages!.map(page => page.task))
-  expect(workers.every(node => node.skills?.length === 1 && node.skills[0] === 'orchestrate-courseware#references/production.md')).toBe(true)
+  expect(workers.every(node => node.capabilityProfile === 'glx' && !node.skills?.length)).toBe(true)
   expect(workers[0]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![0]!.path }, sources: ['data.csv'] })
   expect(workers[1]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![1]!.path } })
   expect(workers.every(node => node.shared?.includes(input.design.summary) && !node.shared.includes(input.project))).toBe(true)
