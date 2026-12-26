@@ -1,10 +1,10 @@
 # 果铃工作台桌面体验与发布准备专项
 
-**待启动 · 约 10 小时 · Windows 桌面版**
+**执行中 · 2026-12-27 00:08:46 至 10:08:46（北京时间）· Windows 桌面版**
 
 目标是让第一次使用的人能开工，让每天使用的人能顺畅改稿，也让遇到保存失败或 AI 中断的人知道已留下什么、下一步怎么办。结束时交付一个可在本机试用的版本，并给出有依据的发布建议。
 
-工作树 `D:\Guoling-Development\ux-release-1227`，分支 `codex/ux-release-1227`。方案基线 `d5a172656`，产品代码同 `67dd4fc2c`。本次只写方案。收到执行委托后开始计时，独立于[交互创作提速与模型对照](INTERACTIVE_CREATION_LONG_RUN.md)，两项任务不互相启动。
+工作树 `D:\Guoling-Development\ux-release-1227`，分支 `codex/ux-release-1227`。开工版本 `b6729e258`，产品代码同 `67dd4fc2c`。按用户追加要求并行探索、实施和实操，单一集成者管理共享文件。计时按实际经过时间，独立于[交互创作提速与模型对照](INTERACTIVE_CREATION_LONG_RUN.md)。[本轮实操记录](file:///D:/Guoling-Acceptance/ux-release-1227/run-0008/)在本机保留。
 
 ## 一、按用户能否完成工作排优先级
 
