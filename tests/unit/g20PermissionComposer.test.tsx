@@ -368,6 +368,30 @@ it('sends a fixed GLX object with the active Office page and freezes both during
 const queued: ExecutionSubmissionRecord = { submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'c1', state: 'queued', mode: 'queue',
   text: '排队的修改', documents: [], attachments: [], permission: 'ask', model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1, position: 1 }
 
+it('names each pinned source from the queued submission without labeling automatic context', async () => {
+  const pending: ExecutionSubmissionRecord = { ...queued,
+    documents: [
+      { documentId: 'a', epoch: 'one', revision: 0, writable: [], pinned: true, displayLabel: '所选文字',
+        selection: [{ kind: 'markdown-range', from: 11, to: 17 }] },
+      { documentId: 'b', epoch: 'two', revision: 0, writable: [], pinned: false, displayLabel: '文档' },
+    ],
+    fileContext: {
+      openFiles: [
+        { path: 'C:\\workspace\\甲组\\观测.md', documentId: 'a', format: 'markdown', active: false },
+        { path: 'C:\\workspace\\乙组\\观测.md', documentId: 'b', format: 'markdown', active: true },
+      ],
+      references: [{ path: 'C:/workspace/材料/统计.xlsx', scope: 'range', focus: { sheet: '记录', range: 'B3' }, pinned: true }],
+    },
+  }
+  render(<ExecutionAssistant root="C:/workspace" api={api([], { submissions: async () => [pending] })} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const card = await screen.findByRole('article', { name: '待处理消息' })
+  expect(card).toHaveTextContent('甲组 / 观测.md · 所选文字')
+  expect(card).toHaveTextContent('材料 / 统计.xlsx · 记录!B3')
+  expect(card).not.toHaveTextContent(/乙组|workspace/)
+  expect(within(card).getByRole('button', { name: '删除排队消息' })).toBeEnabled()
+})
+
 it('updates the remaining queue position after removal while keeping the next draft', async () => {
   const next = { ...queued, submissionId: '22222222-2222-4222-8222-222222222222', position: 2, text: '剩余任务' }
   let waiting = [queued, next]

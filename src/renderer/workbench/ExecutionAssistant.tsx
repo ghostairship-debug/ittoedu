@@ -165,6 +165,25 @@ function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], con
   }, [submissions, conversationId, names])
   return names
 }
+function queuedReferenceSummary(item: ExecutionSubmissionRecord, root: string | null) {
+  // Resolve pins from this submission. The editor can already be showing another file.
+  const prefix = root && focusPathKey(root).replace(/\/+$/, '') + '/'
+  const label = (path: string | undefined, scope: string) => {
+    const name = path && prefix && focusPathKey(path).startsWith(prefix)
+      ? path.slice(prefix.length).split(/[\\/]/).join(' / ') : path?.split(/[\\/]/).at(-1)
+    return [name, scope].filter(Boolean).join(' · ')
+  }
+  const references = item.documents.filter(doc => doc.pinned).map(doc => {
+    const file = item.fileContext?.openFiles.find(value => value.documentId === doc.documentId)
+    return label(file?.path, doc.displayLabel || (doc.selection?.length ? '所选内容' : '整个文档'))
+  })
+  for (const file of item.fileContext?.references ?? []) {
+    if (file.pinned) references.push(label(file.path, fileReferenceLabel(file)))
+  }
+  return references.length ? <p><small style={{ display: 'block', maxHeight: '5lh', overflow: 'auto' }}>
+    {references.map(name => '引用 ' + name).join('\n')}
+  </small></p> : null
+}
 function restoreAttachmentSummary(item: ExecutionSubmissionRecord, names: ReadonlyMap<string, string>) {
   const refs = new Map(item.attachments.map(ref => [ref.attachmentId, ref]))
   if (!refs.size) return null
@@ -2764,6 +2783,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
             <small>{item.model.provider} · {item.model.model}</small></header>
           <p>{canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
+          {item.state === 'queued' && queuedReferenceSummary(item, root)}
           {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
           {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
             <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
