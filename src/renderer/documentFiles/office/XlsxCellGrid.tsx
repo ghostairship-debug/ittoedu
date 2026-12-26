@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type InputEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent, type InputEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { DataGrid, type Column, type ColumnWidths, type DataGridHandle } from 'react-data-grid'
 import { placeQuickBar, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { cellName, columnName, parsedMergedRanges, position, rangeBetween, rangeContains, type CellRange } from './xlsxGridModel'
@@ -60,7 +60,8 @@ function borderCss(edge?: { style: string; color?: string }): string | undefined
 /** RDG owns viewport, focus traversal and resizing. Drafts and durable history stay with the file owner. */
 export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxCellGrid(props, ref) {
   const grid = useRef<DataGridHandle>(null), extensionTarget = useRef<string | null>(null)
-  const navigationPending = useRef(false), composing = useRef(false), mounted = useRef(true)
+  const navigationPending = useRef(false), mounted = useRef(true)
+  const composing = useRef<'replace' | 'insert' | null>(null)
   const pendingMove = useRef<{ target: string } | null>(null)
   const gesture = useRef<GridGesture | null>(null)
   const pan = useRef<{ pointer: number; x: number; y: number } | null>(null)
@@ -199,6 +200,12 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     pendingMove.current = null
     navigationPending.current = false
     select(cell, false, false)
+  }
+  function selectForReplacement(cell: string, field: CellField) {
+    // First input replaces the formatted display. F2 and drafts keep their native caret.
+    if (rawCell === cell || props.cell(cell).draft || field.readOnly) return false
+    field.select()
+    return true
   }
   function typeInCell(cell: string, field: CellField) {
     if (field.readOnly || field.disabled) return
@@ -376,7 +383,19 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
           // Handle every input once, including an unchanged display, and keep change-only edits.
           onInput={(event: InputEvent<CellField>) => typeInCell(cell, event.currentTarget)}
           onChange={(event: ChangeEvent<CellField>) => { if (event.nativeEvent.type === 'change') typeInCell(cell, event.currentTarget) }}
-          onCompositionStart={() => { if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return } cancelGesture(undefined, false); startInput(cell); composing.current = true; setRawCell(cell); props.onComposition(true) }} onCompositionEnd={() => { composing.current = false; props.onComposition(false) }} />
+          onCompositionStart={(event: CompositionEvent<CellField>) => {
+            if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return }
+            cancelGesture(undefined, false); startInput(cell)
+            // Keep the displayed value selected until the first input supplies the draft.
+            composing.current = selectForReplacement(cell, event.currentTarget) ? 'replace' : 'insert'
+            props.onComposition(true)
+          }}
+          onCompositionEnd={(event: CompositionEvent<CellField>) => {
+            // Chromium can delete the entire replacement before reporting cancellation.
+            const cancelled = composing.current === 'replace' && event.data === '' && !event.currentTarget.value
+            composing.current = null; props.onComposition(false)
+            if (cancelled) { props.onCancelEdit?.(cell); setRawCell(null) }
+          }} />
           {engaged && !rawCell && !props.busy && !dragPreview && !subordinate && !nonContiguous && cell === cellName(range.last) && <button type="button" className="office-xlsx-fill-handle" aria-label="拖拽填充内容与公式" title="向下或向右拖动；至少两个数值种子可延伸等差序列，公式按相对引用填充，保留目标格式" tabIndex={-1} onMouseDown={startFill} onClick={event => { event.preventDefault(); event.stopPropagation() }} />}
         </>
       },
@@ -487,9 +506,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if (field && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventGridDefault(); return }
         if ((!props.busy || cell === props.nextInput) && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
           if (field) {
-            // In selection mode the input contains a formatted display (e.g. 75%).
-            // Replace it with the first keystroke, leaving native caret editing to F2 and drafts.
-            if (rawCell !== cell && !props.cell(cell).draft && !field.readOnly) field.select()
+            selectForReplacement(cell, field)
             event.preventGridDefault()
             return
           }
