@@ -136,6 +136,48 @@ it('focuses an explicitly opened history search and returns Escape to its trigge
   expect(search).not.toHaveBeenCalled()
 })
 
+it('surfaces the current edit once and separates later unsaved changes from the earlier file receipt', () => {
+  const locate = vi.fn(), open = vi.fn(), name = '清晨观察.html'
+  const tab = { kind: 'document' as const, id: 'a', documentId: 'a', path: 'D:/作品/' + name, name, dirty: true, lesson: null }
+  const edit = (index: number) => item(index, 'tool', { toolName: 'file.patch', status: 'draft-applied',
+    documentId: 'a', applicationStatus: 'applied', revision: index + 1, error: '已应用到当前编辑稿，尚未写盘' })
+  const receipt = item(3, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved',
+    documentId: 'a', revision: 2, documentName: name, targetLabel: name })
+  const items = [edit(0), edit(1)], saved = [...items, item(2), receipt]
+  const view = (entries: ExecutionItem[], current?: typeof tab) =>
+    <WorkspaceMediaSourceProvider directory="D:/作品" workbookTabs={{
+      tabs: [{ ...tab, id: 'b', documentId: 'b', path: 'D:/作品/同名/' + name }, ...(current ? [current] : [])],
+      prepareOfficeFiles: async () => true,
+    }}><ExecutionTimeline projection={{ conversationId: 'existing', cursor: entries.length, items: entries }}
+      onLocateDocument={locate} onOpenSavedFile={open} /></WorkspaceMediaSourceProvider>
+  const { rerender } = render(view(items, tab))
+  fireEvent.click(screen.getByRole('button', { name: '回到编辑稿：清晨观察.html' }))
+  expect(locate).toHaveBeenCalledExactlyOnceWith('a')
+  expect(screen.getByText('当前稿有未保存的修改。')).toBeVisible()
+  const group = expand(screen.getByRole('article', { name: '工具组' }))
+  const card = within(group).getAllByRole('article', { name: '工具执行' })[0]!
+  expect(expand(card)).not.toHaveTextContent(/错误详情|draft-applied/)
+  expect(card).toHaveTextContent('已应用到当前编辑稿，尚未写盘')
+  rerender(view(saved, { ...tab, dirty: false }))
+  expect(screen.queryByText(/当前稿有未保存/)).toBeNull()
+  rerender(view(saved, tab))
+  expect(screen.getByText('本次保存已完成，当前稿另有未保存的修改。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^回到编辑稿/ })).toBeNull()
+  rerender(view(saved, { ...tab, path: 'D:/作品/校订/' + name }))
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：清晨观察.html' }))
+  fireEvent.click(screen.getByRole('button', { name: '回到编辑稿：校订 / 清晨观察.html' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', receipt.itemId)
+  expect(locate.mock.calls).toEqual([['a'], ['a']])
+  rerender(view(saved))
+  expect(screen.queryByRole('button', { name: /^回到编辑稿/ })).toBeNull()
+  expect(screen.queryByText(/当前稿.*未保存/)).toBeNull()
+  const created = item(4, 'tool', { toolName: 'file.write', status: 'draft-applied', applicationStatus: 'applied', documentId: 'a' })
+  const cardReceipt = { ...item(5, 'document.commit', { applicationStatus: 'applied', documentId: 'a', documentName: '未命名.html' }),
+    itemId: HTML_DRAFT_COMMIT_ITEM_ID + ':' + created.itemId }
+  rerender(view([created, cardReceipt], tab))
+  expect(screen.getAllByRole('button', { name: /^(打开草稿|回到编辑稿)/ })).toHaveLength(1)
+})
+
 it('distinguishes same-name draft receipts by their page titles and opens the original IDs in reverse order', () => {
   const draft = (index: number, id: string, title: string) => ({
     ...item(index, 'document.commit', { applicationStatus: 'applied', documentId: id, documentName: '未命名.html', targetLabel: title }),

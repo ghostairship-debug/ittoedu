@@ -100,7 +100,7 @@ const statusLabel = (status?: string) => ({
   failed: '失败', interrupted: '已中断', pending: '等待中', executing: '执行中', returned: '已返回', committed: '已提交', rejected: '已拒绝',
   preparing: '准备中', ready: '已生成', unapplied: '未应用', unknown: '结果未知', 'not-started': '未执行',
   waiting: '等待你选择', answered: '已回答', cancelled: '未回答', approval: '等待你批准', approved: '已允许', denied: '已拒绝',
-  saved: '已保存', written: '已写入', generated: '已生成',
+  saved: '已保存', written: '已写入', generated: '已生成', applied: '已应用', 'draft-applied': '已应用到编辑稿',
 }[status ?? ''] ?? status ?? '')
 
 type CopyResult = 'idle' | 'copied' | 'failed'
@@ -253,19 +253,47 @@ function QuestionRecord({ item, ended }: { item: DisplayItem; ended: boolean }) 
 function OpenDraftButton({ documentId, item, subtitle, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & {
   documentId: string; item: DisplayItem; subtitle?: string
 }) {
-  const surface = useWorkbenchSurface()
   const tab = useDraftTab(documentId)
   const file = item.itemId === HTML_DRAFT_COMMIT_ITEM_ID ? item.data.targetLabel : undefined
-  // Save As can keep the complete old relative path under a new parent folder.
-  const root = useWorkspaceMediaSource().directory?.replace(/\\/g, '/').replace(/\/$/, '')
   const bound = file && tab?.path?.replace(/\\/g, '/')
-  const relative = root && bound?.startsWith(root + '/') ? bound.slice(root.length + 1) : undefined
+  const relative = useWorkspacePath(bound)
   const location = relative || bound || file
   const title = !file && !tab?.path ? subtitle || item.data.targetLabel : undefined
   const name = tab?.name ?? item.data.documentName
   const label = file && location !== file
     ? relative && name === item.data.documentName ? relative.replace(/\//g, ' / ') : name
     : subtitle && (file || !tab?.path) ? subtitle + ' / ' + name : name
+  return <EditorLink documentId={documentId} file={!!file} label={label} location={location} title={title} onLocateDocument={onLocateDocument} />
+}
+
+// A Save As can keep the complete old relative path under a new parent folder.
+function useWorkspacePath(bound?: string) {
+  const root = useWorkspaceMediaSource().directory?.replace(/\\/g, '/').replace(/\/$/, '')
+  return root && bound?.startsWith(root + '/') ? bound.slice(root.length + 1) : undefined
+}
+
+function CurrentDocumentResult({ item, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & { item: DisplayItem }) {
+  const documentId = item.data.documentId!
+  const tab = useDraftTab(documentId)
+  const bound = tab?.path?.replace(/\\/g, '/')
+  const relative = useWorkspacePath(bound)
+  if (!tab || !bound || tab.glx) return null
+  const saved = item.data.saveStatus === 'saved'
+  if (saved && relative && relative === item.data.targetLabel)
+    return tab.dirty ? <p>本次保存已完成，当前稿另有未保存的修改。</p> : null
+  return <>
+    <div className="execution-timeline__group-files">
+      <EditorLink documentId={documentId} file label={relative?.replace(/\//g, ' / ') || tab.name}
+        location={relative || bound} onLocateDocument={onLocateDocument} />
+    </div>
+    {tab.dirty && <p>当前稿有未保存的修改。</p>}
+  </>
+}
+
+function EditorLink({ documentId, file, label, location, title, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & {
+  documentId: string; file: boolean; label?: string; location?: string; title?: string
+}) {
+  const surface = useWorkbenchSurface()
   const [failed, setFailed] = useState(false)
   return <>
     <button type="button" className="execution-timeline__file-result" title={location || label} disabled={!onLocateDocument} onClick={async () => {
@@ -344,7 +372,11 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       if (nativeImage && field === 'output') return null
       const text = item.data[field], ref = item.data[`${field}Ref`]
       if (text === undefined && !ref) return null
-      return <section className="execution-timeline__detail" key={field} aria-label={detailLabels[field]}><h4>{detailLabels[field]} <small>敏感值已隐藏</small></h4>
+      const draftNote = field === 'error' && item.data.status === 'draft-applied'
+      if (draftNote && text && !ref && readBody && 'body' in item
+        && item.body.parts.some(part => part.kind === 'text' && part.text === text)) return null
+      const label = draftNote ? '修改说明' : detailLabels[field]
+      return <section className="execution-timeline__detail" key={field} aria-label={label}><h4>{label} <small>敏感值已隐藏</small></h4>
         {ref ? <BlobContent key={ref.id} content={{ kind: 'blob', ref }} readBlob={readBlob} /> : <TextContent text={text!} />}
       </section>
     })}
@@ -528,6 +560,37 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     const cached = entry.kind === 'tools' ? groupPages.get(entry.key) : undefined
     return cached?.page.cursor === page.cursor && cached.epoch === groupEpoch ? cached.page : entry
   }), [page, groupPages, groupEpoch])
+  // A live tab describes today’s draft, not the historical tool result. Surface
+  // it once at the latest visible edit or save for that exact document.
+  const liveResults = useMemo(() => {
+    const latest = new Map<string, { key: string; item: DisplayItem }>()
+    for (const group of visibleEntries) {
+      if (group.kind !== 'tools' || group.source !== 'builtin') continue
+      for (const item of group.items) {
+        const data = item.data
+        if (item.type === 'tool' && data.status === 'draft-applied' && data.applicationStatus === 'applied'
+          && (data.toolName === 'file.patch' || data.toolName === 'file.write') && data.documentId)
+          latest.set(data.documentId, { key: group.key, item })
+      }
+      for (const item of group.files) {
+        const id = item.data.documentId
+        if (id && item.data.toolName === 'file.save' && (latest.get(id)?.item.sequence ?? -1) < item.sequence)
+          latest.set(id, { key: group.key, item })
+      }
+    }
+    // A creation card already provides its own editor link and current state.
+    for (const entry of visibleEntries) {
+      const id = entry.kind === 'item' && htmlDraftDocumentId(entry.item)
+      if (id && latest.get(id)?.item.data.toolName === 'file.write') latest.delete(id)
+    }
+    const grouped = new Map<string, DisplayItem[]>()
+    for (const { key, item } of latest.values()) {
+      const results = grouped.get(key) ?? []
+      results.push(item)
+      grouped.set(key, results)
+    }
+    return grouped
+  }, [visibleEntries])
   const draftLabels = useMemo(() => {
     const drafts = visibleEntries.flatMap(entry => {
       if (entry.kind !== 'item' || !htmlDraftDocumentId(entry.item)) return []
@@ -749,6 +812,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
           {entry.fileStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true, true)}>读取更早已保存文件</button>}
           {entry.fileEnd < entry.fileCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true)}>读取后续已保存文件（剩余 {entry.fileCount - entry.fileEnd} 个）</button>}
         </div>}
+        {onLocateDocument && liveResults.get(entry.key)?.map(item =>
+          <CurrentDocumentResult key={item.data.documentId} item={item} onLocateDocument={onLocateDocument} />)}
       </article>
     })}
     {preview && <ExecutionPreviewFacts key={preview.runId} run={preview} />}
