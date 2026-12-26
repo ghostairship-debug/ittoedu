@@ -85,6 +85,50 @@ async function ready(transport: FakeTransport, options: Omit<ConstructorParamete
 }
 
 describe('AcpAgentSession lifecycle', () => {
+  it('uses Codex v1 so a correlated MCP approval reaches the permission owner', async () => {
+    const transport = new FakeTransport(), requests: AcpPermissionRequest[] = [];
+    let decide!: (option: string) => void;
+    transport.intercept = message => {
+      if (message.method !== 'initialize') return false;
+      assert.equal(message.params?.protocolVersion, 1);
+      assert.deepEqual(message.params?.clientCapabilities, {
+        _meta: extensions('sessionFailure', 'sessionIndex'), session: { configOptions: { boolean: {} } },
+      });
+      transport.reply(message.id!, { protocolVersion: 1, agentInfo,
+        agentCapabilities: transport.capabilities, _meta: extensions('sessionFailure', 'sessionIndex') });
+      return true;
+    };
+    const session = new AcpAgentSession({ agentId: 'codex', transport,
+      permissionPolicy: request => { requests.push(request); return new Promise(resolve => { decide = resolve; }); } });
+    await session.initialize();
+    await session.open({ cwd: process.cwd(), mcpServers: [{ type: 'http', name: 'guoling', url: 'http://127.0.0.1:13084/mcp', headers: [] }] });
+    await session.configure({ modelId, effort: 'medium' });
+    const running = session.prompt(content);
+    transport.update({ sessionUpdate: 'tool_call', toolCallId: 'mcp-1', kind: 'execute', status: 'pending',
+      rawInput: { server: 'guoling', tool: 'file.read', arguments: { path: 'notes.txt' } } });
+    // Codex's correlated v1 permission may omit the title and input here.
+    transport.emit({ jsonrpc: '2.0', id: 701, method: 'session/request_permission', params: {
+      sessionId: 'session-1', toolCall: { toolCallId: 'mcp-1', kind: 'execute', status: 'pending' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'cancel', kind: 'reject_once' }],
+    } });
+    await tick();
+    assert.deepEqual(requests[0].mcp, { server: 'guoling', tool: 'file.read', path: 'notes.txt' });
+    assert.equal(session.snapshot.pendingPermissions, 1);
+    assert.equal(transport.sent.some(message => message.id === 701), false);
+    decide('allow'); await tick();
+    assert.deepEqual(transport.sent.find(message => message.id === 701)?.result, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    transport.reply(transport.promptId(), { stopReason: 'end_turn' });
+    assert.equal((await running).protocolVersion, 1);
+    await session.close();
+  });
+
+  it('continues to offer v2 to other agents', async () => {
+    const transport = preview(), session = new AcpAgentSession({ agentId: 'claude', transport });
+    assert.equal((await session.initialize()).protocolVersion, 2);
+    assert.equal(transport.sent[0].params?.protocolVersion, 2);
+    await session.close();
+  });
+
   it('offers v2 with v1 capabilities, reads native config IDs, names only new sessions and preserves stdio, login and resume', async () => {
     for (const restore of [false, true]) {
       const transport = preview(), session = new AcpAgentSession({ transport });
