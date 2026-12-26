@@ -155,7 +155,11 @@
 .html-preview-pane__more > div > span { padding: 2px 8px 6px; font-size: 12px; line-height: 1.5; }
 .html-preview-pane__more > div > [role=status] { padding-top: 7px; border-top: 1px solid var(--border); }
 
-.html-preview-pane__workspace { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
+.html-preview-pane__workspace {
+  display: flex; flex: 1 1 0; min-height: 0; min-width: 0;
+  /* Keep both the page and the last structure control above the floating composer. */
+  margin-bottom: var(--assistant-clearance, 0px);
+}
 .html-image-drop, .html-image-drop-guide { position: absolute; z-index: 25; }
 .html-image-drop-guide {
   pointer-events: none; box-sizing: border-box; background: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -165,8 +169,6 @@
   position: absolute; bottom: calc(100% + 5px); left: -4px; white-space: nowrap;
   font-size: 12px; border-radius: 4px; padding: 3px 7px; color: white; background: var(--accent);
 }
-/* Author controls can sit at any bottom edge of a responsive page. */
-.html-preview-pane__body { margin-bottom: var(--assistant-clearance, 0px); }
 .html-document-editor__source .cm-placeholder { color: var(--text-secondary); }
 .html-preview-pane__body .html-preview-empty {
   position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
@@ -248,7 +250,7 @@
   flex: none;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 12px 12px calc(12px + var(--assistant-clearance, 0px));
+  padding: 12px;
   border-left: 1px solid var(--border);
   background: var(--panel-bg);
   font-size: 13px;
