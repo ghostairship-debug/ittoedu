@@ -911,8 +911,14 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   useEffect(() => {
     // A current field owns selection; a late body revision must not republish its retained PM target.
     // Real text clicks and transactions still report through publishLayoutSelection.
-    if (latest.current.contextualCardSuppressed) return
-    if(mode==='layout' && layout.current && latest.current.active!==false){const selection=layout.current.readSelection();latest.current.onSelection?.(selection ? {...selection,revision:props.revision}:null)}
+    if (latest.current.contextualCardSuppressed || latest.current.active === false || mode !== 'layout' || !layout.current) return
+    const selection = layout.current.readSelection()
+    latest.current.onSelection?.(selection ? { ...selection, revision: props.revision } : null)
+  }, [props.revision])
+  useEffect(() => {
+    // An inactive editor may have received a replacement that collapsed its
+    // selection. Refresh only an outdated target when its tab becomes active.
+    if (props.active === false || latest.current.contextualCardSuppressed) return
     const current = contextualTargetRef.current
     if (!current || current.revision === props.revision) return
     // A committed edit such as formatting keeps the same selection: report it again at the new revision so the
@@ -920,7 +926,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     if (mode === 'layout' && layout.current) { const selection = layout.current.readSelection(); if (selection) { publishLayoutSelection(selection, false); return } }
     else if (mode === 'source' && source.current) { publishSourceSelection(source.current); return }
     publishContextualTarget(null)
-  }, [props.revision])
+  }, [props.revision, props.active])
   function clearDocumentSelection(targets?: readonly ExecutionSelectionTarget[]) {
     const raw = source.current
     if (raw && targets) {

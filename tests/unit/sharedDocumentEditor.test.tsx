@@ -335,6 +335,33 @@ describe('sharedDocumentEditor', () => {
 })
 
 
+it('refreshes an outdated selection after a background edit without taking focus from the next draft', () => {
+  const factory = vi.spyOn(editorSession, 'createLayoutEditor'), handle = createRef<SharedDocumentEditorHandle>()
+  const props = { target: 'file' as const, initialMode: 'layout' as const, onChange: vi.fn(), onDraft() {}, onUndo() {}, onRedo() {} }
+  const view = (active: boolean, text: string) => <><input aria-label="草稿" /><SharedDocumentEditor {...props}
+    ref={handle} active={active} revision={text} document={{ content: { blocks: [{ id: 'body', type: 'paragraph',
+      content: { inlines: [{ type: 'text', text }] } }] }, resources: emptyDocumentResources() }} /></>
+  try {
+    const ui = render(view(true, '先看鸟类。'))
+    const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof createLayoutEditor>
+    act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, 5, 1))))
+    const draft = ui.getByRole('textbox', { name: '草稿' })
+    draft.focus()
+    const selected = handle.current!.getContextualEditTarget()
+    expect(selected?.revision).toBe('先看鸟类。')
+    ui.rerender(view(false, '先看鸟类。'))
+    ui.rerender(view(true, '先看鸟类。'))
+    expect(handle.current!.getContextualEditTarget()).toEqual(selected)
+    ui.rerender(view(false, '先看鸟类。'))
+    ui.rerender(view(false, '记录水位。'))
+    expect(editor.view.state.selection.empty).toBe(true)
+    ui.rerender(view(true, '记录水位。'))
+    expect(handle.current!.getContextualEditTarget()).toBeNull()
+    expect(draft).toHaveFocus()
+    expect(props.onChange).not.toHaveBeenCalled()
+  } finally { cleanup(); factory.mockRestore() }
+})
+
 it.each([[2, 2], [1, 3]])('retains the current field owner through a late revision and lets the same PM selection %s:%s reclaim ownership', (from, to) => {
   const factory = vi.spyOn(editorSession, 'createLayoutEditor')
   const initial = { content: { blocks: [{ id: 'body', type: 'paragraph' as const,
