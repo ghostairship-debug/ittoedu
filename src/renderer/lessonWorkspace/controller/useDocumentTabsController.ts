@@ -61,7 +61,8 @@ export type LessonFileTab = {
   officeError?: string
   officeInputDirty?: boolean
   officeAutoSave?: boolean
-  officeClosePending?: boolean
+  /** Each close request should refocus the prompt, even after a failed save. */
+  officeClosePending?: number
   officeCloseLocked?: boolean
   officeWindowSuspended?: boolean
   dirty: boolean
@@ -405,7 +406,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       if (!current) return true
       if (current.dirty || officeMutations.current.has(tab.id)) {
         clearOfficeAutoSave(tab.id)
-        updateOfficeTab(tab.id, item => ({ ...item, officeClosePending: true }))
+        updateOfficeTab(tab.id, item => ({ ...item, officeClosePending: (item.officeClosePending ?? 0) + 1 }))
         setActiveTab(tab.id)
         return false
       }
@@ -804,7 +805,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (officeAutoSaveSuspended.current) return false
     if (choice === 'cancel') {
       if (officeCloseAttempts.current.has(id)) return false
-      updateOfficeTab(id, current => ({ ...current, officeClosePending: false }))
+      updateOfficeTab(id, current => ({ ...current, officeClosePending: undefined }))
       scheduleOfficeAutoSave(id)
       return false
     }

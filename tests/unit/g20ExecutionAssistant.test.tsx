@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -887,7 +888,18 @@ it('restoring an old failed message keeps a different new draft until an explici
   fireEvent.click(restore)
   const conflict = await screen.findByRole('alertdialog', { name: '输入框已有另一份草稿' })
   expect(input).toHaveValue('新要求要保留')
-  fireEvent.click(within(conflict).getByRole('button', { name: '保留当前输入' }))
+  const user = userEvent.setup()
+  const keep = within(conflict).getByRole('button', { name: '保留当前输入' })
+  expect(keep).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(within(conflict).getByRole('button', { name: '替换为这条消息' })).toHaveFocus()
+  await user.tab()
+  expect(keep).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('新要求要保留')
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
   expect(input).toHaveValue('新要求要保留')
   fireEvent.click(restore)
   fireEvent.click(await screen.findByRole('button', { name: '替换为这条消息' }))
