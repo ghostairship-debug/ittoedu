@@ -1305,6 +1305,20 @@ it.each(['workspace', 'read-only'] as const)('does not bind a path inside submit
   expect(JSON.stringify(requests[0].messages)).not.toContain('无关数据')
 })
 
+it('keeps an earlier write receipt across a tool-free discussion', async () => {
+  const { send, requests } = await fixture([
+    { name: 'file.write', input: { path: '通知.txt', content: '周日', mode: 'create' } },
+    '已保存。', '可以。', '已写过。'])
+  const first = await send('请把周日写进通知.txt。')
+  await send('我们先聊聊颜色。')
+  await send('前面做过哪些操作？')
+  const last = requests.at(-1)!
+  const history = JSON.stringify(last.messages)
+  expect(history).toContain(first.runId)
+  expect(history).toContain('file.write')
+  expect(toolsIn(last)).not.toContain(modelToolWireName('file.deliver'))
+})
+
 it('leaves a tool-free history usable after an unused workspace lookup was offered', async () => {
   const { send, workspace, requests } = await fixture(['春天的第一片叶子', 'The First Leaf of Spring'])
   await writeFile(join(workspace.rootPath, '标题.txt'), '未读取')
@@ -2007,6 +2021,26 @@ it.each(['observe', 'check', 'warning', 'explicit'] as const)('finishes a saved 
   expect(preview.mock.calls.map(call => call[2])).toEqual([mode === 'check' ? checkPage : { name: 'view.observe', input: { path, detail: 'state' } }])
   if (mode === 'check') expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' } } })
   expect(await readFile(path, 'utf8')).toBe(finishPage.input.content)
+})
+
+it('previews a staged page once its actual sibling files have arrived, with no workflow or interactive package', async () => {
+  const create = (path: string, content: string) => ({ name: 'file.write' as const, input: { path, mode: 'create', content } })
+  const { send, documents, workspace, service, requests } = await fixture([
+    [create('data.js', 'const n=7'), create('index.html',
+      '<!doctype html><link rel="stylesheet" href="a.css"><button>计数</button><script src="data.js"></script><script src="app.js"></script>')],
+    create('a.css', 'body { color: orange }'), create('app.js', 'document.title=String(n)'), '已写好。'])
+  const options = service.engine['options']
+  options.interactiveCreation = false
+  options.workflowLibrary = undefined
+  vi.spyOn(documents.tools, 'supportsPlanAuthors').mockReturnValue(false)
+  previewPage(documents, 'ok', workspace.rootPath)
+  const note = join(workspace.rootPath, 'brief.txt')
+  await writeFile(note, '七次计数')
+  const run = await send('按资料完成原件。', { fileContext: { openFiles: [], references: [{ path: note, scope: 'file', pinned: true }] } })
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.write', 'file.write', 'file.write', 'file.write', 'view.observe'])
+  expect(run.tools.at(-1)).toMatchObject({ origin: 'host', result: { kind: 'read', data: { readyState: 'complete' } } })
+  expect(requests).toHaveLength(4)
+  expect(JSON.stringify(requests[3].messages)).toContain('本批原件装配后的预览')
 })
 
 it.each(['ok', 'error', 'repair'] as const)('loads a directly delivered HTML page from two pinned originals in the same run (%s)', async mode => {

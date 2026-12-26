@@ -56,7 +56,7 @@ export async function retainCheckImages(result: ToolResult,
   read: (resourceId: string) => Promise<{ bytes: Uint8Array; mimeType: string }>, hostAction = false): Promise<ToolResult> {
   if (result.kind !== 'read' || !record(result.data)) return result
   const check = result.data.check as ViewCheckReceipt | undefined
-  if (!check?.steps.length || hostAction && !check.steps.some(step => step.action)) return result
+  if (!check?.steps.length) return result
   const delivered = record(result.data.image) ? result.data.image.resourceId : undefined
   const pixels = async (image: ObservationResult['image']) => {
     try {

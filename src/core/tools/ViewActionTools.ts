@@ -4,7 +4,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { ActionReceiptFacts, ObservationResult, ObservationViewport, ObservedControlState } from '../../shared/workbench/toolPorts'
 import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema, dragAction, holdKeyAction, viewGestureSchema,
   viewHandle as handle, viewInspectSchema,
-  type ViewGesture } from '../../shared/workbench/viewObservation'
+  viewActionFramesSchema, type ViewActionFrames, type ViewGesture } from '../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow'
 export type { ViewGesture } from '../../shared/workbench/viewObservation'
 
@@ -24,10 +24,11 @@ function wireSchema(schema: z.ZodType) {
 const detail = z.literal('state').optional()
 const stepTarget = z.union([z.strictObject({ handle }), namedTarget])
 const expected = z.union([...pageExpectations, z.strictObject({ locationId: label, stateId: label.nullable().optional() })])
-const actionFields = { handle, detail, expect: expected.optional() }
+const actionFields = { handle, detail, expect: expected.optional(), frames: viewActionFramesSchema.optional() }
 const stepFields = { target: stepTarget, expect: expected.optional() }
 const checkFields = {
   detail,
+  frames: actionFields.frames,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
   steps: steps(z.discriminatedUnion('action', [click.extend(stepFields), inputText.extend(stepFields),
@@ -44,6 +45,7 @@ function actionSteps(fields: { target: z.ZodType; expect: z.ZodType }) {
 }
 export const viewCheckSteps = actionSteps(stepFields)
 export const viewInspect = wireSchema(viewInspectSchema)
+export const viewActionFrames = wireSchema(viewActionFramesSchema)
 // A newly authored page has no previous handle or GLX navigation identity.
 export const pageCheckSteps = actionSteps({ target: namedTarget, expect: z.union(pageExpectations).optional() })
 export const viewCheckInputSchema = z.union([
@@ -252,13 +254,13 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
 
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
-  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture }) => Promise<ToolResult>,
+  act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture; frames?: ViewActionFrames }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
   sameControl?: (before: string, after: string) => boolean | undefined,
   currentHtmlScope?: (path?: string) => Promise<boolean>,
   reveal?: (input: HtmlActionRevealInput) => Promise<ToolResult | undefined>): Promise<ToolResult> {
-  const { steps, ...target } = input
+  const { steps, frames, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
   let receipt: ActionReceiptFacts | undefined
@@ -336,7 +338,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     const { target: _target, expect, ...action } = step
     const gesture = action.action === 'holdKey' || action.action === 'drag' ? action : undefined
-    const result = await act(index, tool, { handle, ...(input.detail ? { detail: input.detail } : {}),
+    const result = await act(index, tool, { handle, ...(frames && index === steps.length - 1 ? { frames } : input.detail ? { detail: input.detail } : {}),
       ...(expect && { expect }), ...(gesture && { gesture }),
       ...(step.action === 'input' ? { value: step.value } : {}) })
     const outcome = observationData(result)

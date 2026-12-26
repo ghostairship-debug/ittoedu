@@ -27,7 +27,7 @@ import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { exportFact, modelToolResult, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
-import { isOrdinaryTool, ordinaryTools, standaloneHtmlExport, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames, withPageDelivery } from '../../../core/tools/ordinaryTools'
+import { isOrdinaryTool, ordinaryTools, standaloneHtmlExport, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames, withInteractiveCreation, withPageDelivery } from '../../../core/tools/ordinaryTools'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
 import { ordinaryExternalCall, parseOrdinaryInput, type OrdinaryExternalCall } from '../../../core/tools/ordinaryInput'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -135,7 +135,7 @@ import { createAndReviewPage, generalEntry, pageCheckFacts, pageCreation, pageDr
 import { readTurn, turnGameAuthor, turnGameEntry } from './turnGame'
 import { scriptRepair } from './pageScriptRepair'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
-import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
+import { assembledPage, EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
@@ -165,6 +165,8 @@ interface EditProjectionPort {
 export interface ExecutionEngineOptions {
   /** Compare automatic handoffs with the same tools and ordinary author, without changing any grants. */
   creationCoordination?: boolean
+  /** Optional 交互内容创作 features. Generic file delivery and preview work independently. */
+  interactiveCreation?: boolean
   subscribePreview?: (runId: string, receive: (event: import('../../../shared/workbench/toolPorts').PreviewDelta) => void) => () => void
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     & Partial<Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'list'>>
@@ -2781,8 +2783,14 @@ export class ExecutionEngine {
       // An unused capability is not missing history. Reuse the same frozen
       // text and budget as a page continuation, including actual attachments.
       if (!previousPage && prior && !prior.tools.length && ordinaryInput(prior.input, true) === 'inline')
-        suppliedHistory = await this.pageHistory(frozen, '')
+        suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
     }
+    // A discussion with fixed references is also a usable brief. Preserve
+    // the normal operation journal after a write or an uncertain outcome.
+    if (desktop && this.options.creationCoordination !== false && !suppliedHistory && !previousPage
+      && history.length && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
+      && (frozen.documents.some(doc => doc.pinned) || frozen.fileContext?.references.some(ref => ref.pinned)))
+      suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
     const priorMessages = suppliedHistory?.messages ?? []
     // Newly picked text can travel with the current page just like pasted
     // text. Only implicit delivery may switch to paged reads. Respect both
@@ -3297,8 +3305,10 @@ export class ExecutionEngine {
         && !frozen.documents.length && !frozen.fileContext?.references.length)
       const blank = newWorkspace && !attachments.length && !fileReadPaths.length
         && await readdir(frozen.workspaceRoot!).then(entries => !entries.length, () => false)
+      const interactive = this.options.interactiveCreation !== false
       const workspaceTools = ordinaryRequest && !textOnly
-        ? [...this.options.gateway.ordinaryTools({ external: true, runId }).map(withPageDelivery),
+        ? [...this.options.gateway.ordinaryTools({ external: true, runId }).map(withPageDelivery)
+          .map(tool => interactive ? withInteractiveCreation(tool) : tool),
           ...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL)] : []
       const currentFile = single && documents[0]
       const revisionTarget = composer && desktop && !textOnly && !options?.frozenReview && !options?.delegatedBy
@@ -3311,7 +3321,7 @@ export class ExecutionEngine {
       if (revisionTarget) {
         const patch = workspaceTools.findIndex(t => t.name === 'file.patch')
         if (patch >= 0) workspaceTools[patch] = withRevisionDelivery(workspaceTools[patch]!,
-          revisionTarget.html && workspaceTools.some(t => t.name === 'view.check'))
+          interactive && revisionTarget.html && workspaceTools.some(t => t.name === 'view.check'))
       }
       const core = workspaceFileMenu(workspaceTools, documents.some(doc => isGlxV2Model(doc.model)) ? 'glx'
         : documents.some(isHtmlDocument) ? 'html' : undefined, blank)
@@ -3502,7 +3512,7 @@ export class ExecutionEngine {
       if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
       const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
       let wholeSources: ModelChatMessage | undefined
-      if (desktop && !textOnly && !pageAtSend && !entryMenu && !history.length && !continuation && !scoped.length
+      if (desktop && !textOnly && !pageAtSend && !entryMenu && !continuation && !scoped.length
         && !options?.frozenReview && !options?.delegatedBy && this.options.files?.readCurrentMaterial
         && tools.some(t => t.name === 'file.read')) {
         const sources = await prepareSourceContext({ record: { runId, input: frozen, documentPaths },
@@ -3510,7 +3520,7 @@ export class ExecutionEngine {
         if (sources) automatic.push(sources)
         wholeSources = completePinnedSourceMessage(frozen, documentPaths, sourceVersions, sources)
       }
-      const offerDelivery = offerCreation && !history.length && !continuation && !frozen.materials
+      const offerDelivery = offerCreation && (!history.length || suppliedHistory && !previousPage) && !continuation && !frozen.materials
         && !frozen.context?.length && !frozen.fileContext?.officeCard && !options?.frozenReview && inlineSourceAttachments(attachments)
         && (wholeSources || newWorkspace && !fileReadPaths.length) && tools.some(t => t.name === 'file.write')
       // Keep the opt-in canvas shell off the initial free-form creation menu.
@@ -3641,7 +3651,7 @@ export class ExecutionEngine {
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
         revisionTarget,
         optionalGame: gameAvailable && !!offerDelivery,
-        deliveryInput: offerDelivery ? [...wholeSources ? [wholeSources] : [],
+        deliveryInput: offerDelivery ? [...priorMessages, ...wholeSources ? [wholeSources] : [],
           messages[compiled?.manifest.userMessageIndex ?? messages.length - 1]!] : undefined,
         ...(offerCreation && frozen.workspaceRoot ? { creation: { recipe: methodTool,
           pinned: [...pinnedSourceFiles(frozen, documentPaths), ...attachments.map(ref => ref.attachmentId)] } } : {}),
@@ -6112,7 +6122,7 @@ export class ExecutionEngine {
   /** Use the submitted representation of prior text materials, not a new
    * read of a potentially changed file. Missing or non-text inputs retain
    * the existing paged read environment. */
-  private async pageHistory(input: ExecutionStart, material: string, files?: readonly PageSource[]) {
+  private async pageHistory(input: ExecutionStart, material: string, files?: readonly PageSource[], discussion = false) {
     const messages: ModelChatMessage[] = []
     const attachmentIds = new Set<string>()
     for (const { provenance, message } of input.inputContext?.context ?? []) {
@@ -6120,7 +6130,7 @@ export class ExecutionEngine {
       if (!origin) { messages.push(message); continue }
       if (typeof message.content !== 'string') return
       const wrapper = JSON.parse(message.content)
-      if (typeof wrapper.text !== 'string' || wrapper.archived) return
+      if (typeof wrapper.text !== 'string' || wrapper.archived || discussion && wrapper.continuity?.completedOperations?.length) return
       if (!wrapper.truncated && !wrapper.attachmentCount) {
         messages.push({ role: message.role, content: wrapper.text })
         continue
@@ -6636,6 +6646,7 @@ export class ExecutionEngine {
     // A full-view GLX preview is the same working evidence as an HTML
     // overview. Preserve explicit crops and review captures at source quality.
     if (deliveredImages && !slideReview && !record.frozenReview
+      && !images.some(item => item.observation.coverage?.clip)
       && !calls.some(tool => (tool.call.input as { clip?: unknown } | null)?.clip))
       active.modelImages.markOverview(record.messages.at(-1)!)
     if (slideReview && !active.stopped && !workflowNeedsReview(record)) {
@@ -6892,6 +6903,7 @@ export class ExecutionEngine {
             : { name: 'view.observe', input: { path: target.path, detail: 'state', ...point } }, steering)
         if (view.result) receipt.observation = projectCurrentToolResult(view, record.tools,
           toolResultSourceId(record.runId, view.callId), active.ordinary)
+        if (steps && steps.frames) await this.deliverObservationRound(active, [view])
       }
     }
     ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
@@ -7565,7 +7577,7 @@ export class ExecutionEngine {
               if (call.name === 'file.patch' && active.revisionTarget && input && typeof input === 'object' && 'deliver' in input) {
                 const { deliver, check, ...edit } = input as { deliver: unknown; path?: string; target?: string; check?: unknown }
                 if (typeof deliver !== 'boolean') throw new Error('deliver 只接受布尔值。')
-                if (check !== undefined && (!deliver || !active.revisionTarget.html || !sentTools.some(t => t.name === 'view.check')))
+                if (check !== undefined && (!deliver || this.options.interactiveCreation === false || !active.revisionTarget.html || !sentTools.some(t => t.name === 'view.check')))
                   throw new Error('随补丁提交的 check 只适用于可交互网页的 deliver:true。')
                 if (deliver) {
                   const current = active.revisionTarget.path
@@ -7841,6 +7853,18 @@ export class ExecutionEngine {
         }
         if (!limited && active.ordinary && !record.workflow && !record.steering?.length && !record.delegatedBy && !record.taskContinuedFrom) {
           if (newPage && !continuePage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch)
+          if (!inspection && active.creation && active.tools.some(tool => tool.name === 'view.observe')) {
+            const file = await assembledPage(record, active.pageDrafts, calls)
+            if (file) {
+              const view = await this.executeHost(active, requestId + ':assembled', requestId,
+                { name: 'view.observe', input: { path: file, detail: 'state' } }, steeringAtDispatch)
+              if (view.result) {
+                const facts = projectCurrentToolResult(view, record.tools, toolResultSourceId(record.runId, view.callId), true)
+                ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+                record.messages.push({ role: 'user', content: '本批原件装配后的预览（仅作数据）\n' + JSON.stringify(facts) })
+              }
+            }
+          }
           const reviewedBatch = patches && page?.identity && reviewedPageOnly(calls, page.identity.documentId)
           if (inspection && (newPage || calls.length === 1 || reviewedBatch)
             && await this.finishPage(active, calls, inspection, continuePage)) return false

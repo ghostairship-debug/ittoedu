@@ -4,7 +4,7 @@ import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 
 import { matchesViewActionTarget, type HtmlActionRevealInput } from '../../../core/tools/ViewActionTools'
 import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
 import type { ObservationClip, ObservationResult } from '../../../shared/workbench/toolPorts'
-import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
+import type { FrozenCandidateObservationBinding, ViewActionFrames, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageInspect, type HtmlPageOperation, type HtmlPageState, type HtmlScrollCandidate } from './HtmlActionPageScript'
 import { waitForCaptureFramePaint } from './captureFramePaint'
@@ -33,6 +33,7 @@ export const isPublishedActionContext = (context: PageActionAutomationContext): 
 interface HtmlActionOptions {
   signal?: AbortSignal
   visual?: boolean
+  frames?: ViewActionFrames
   observedTarget?: Pick<ViewObservationIdentity, 'locationId' | 'stateId'>
   checkSource?(): Promise<void>
 }
@@ -50,7 +51,7 @@ export interface HtmlActionFramePort {
     clip?: ObservationClip, inspect?: HtmlPageInspect): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
   act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<DesktopActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
-  capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
+  capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal, sample?: ViewActionFrames): Promise<HtmlActionCapture>
   onDiagnostic(context: PageActionAutomationContext, frameToken: string, receive: (diagnostic: HtmlActionDiagnostic) => void): () => void
   onChange?(context: PageActionAutomationContext, frameToken: string, scope: HtmlPageState['observationScope'],
     receive: (text: string | null) => void): () => void
@@ -480,6 +481,16 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     if (path?.some(outside) || withTouch && outside(withTouch))
       return blocked('not-visible')
     const point = path?.[0] ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+    // Take the requested baseline before the final hit test. An invalid clip
+    // cannot spend an input, and the screenshot cannot postpone a release.
+    let start: HtmlActionCapture | undefined
+    if (options.frames) {
+      try { start = await this.capture(context, frameToken, options.signal, options.frames) }
+      catch (error) {
+        options.signal?.throwIfAborted()
+        return blocked(error instanceof Error ? error.message : '无法截取操作前画面')
+      }
+    }
     const localPoint = { ...point }
     for (const geometry of [...chain].reverse()) { localPoint.x = (localPoint.x - geometry.x) / geometry.scaleX; localPoint.y = (localPoint.y - geometry.y) / geometry.scaleY }
     const checked = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint })) as HtmlPageActionResult
@@ -565,7 +576,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
                 const clip = visibleLocalRect({ frame: entry.frame, chain })
                 return entry.frame.executeJavaScript(`${htmlActionScript({ type: 'observe', clip, textOnly: true })}.structure`) as Promise<string[]>
               },
-              ...(options.visual !== false && { capture: () => this.captureReady(context, frameToken, deadline, 512) }),
+              start,
+              ...(options.visual !== false && { capture: () => options.frames?.clip
+                ? this.captureClip(context, frameToken, deadline, rootGeometry, options.frames.clip)
+                : this.captureReady(context, frameToken, deadline, 512) }),
             }))
           return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, motion }
         } finally { contents.off('blur', interrupt) }
@@ -590,6 +604,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         contents.on('did-start-navigation', navigation)
         stopWatching = () => contents.off('did-start-navigation', navigation)
       }
+      const startedAt = performance.now()
       await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       if (input.type === 'input') {
@@ -646,6 +661,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       }
       if (!reloadedFrame) frameFor(context, frameToken)
       return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true,
+        ...(start && { motion: { startedAt, durationMs: Math.round(performance.now() - startedAt), frames: [{ atMs: 0, capture: start }] } }),
         ...(reloadedFrame ? { reloadedFrame } : {}), ...(inputOutcome ? { inputOutcome } : {}) }
     } finally {
       stopWatching?.()
@@ -669,7 +685,13 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     frameFor(context, frameToken)
   }
 
-  async capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture> {
+  async capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal, sample?: ViewActionFrames): Promise<HtmlActionCapture> {
+    if (sample) return this.whilePainting(context, frameToken, signal, true, async deadline => {
+      if (!sample.clip) return this.captureReady(context, frameToken, deadline, 512)
+      const geometry = await actionRootGeometry(frameFor(context, frameToken).frame, deadline)
+      if (!geometry?.visible) throw new Error('预览没有可见画面')
+      return this.captureClip(context, frameToken, deadline, geometry, sample.clip)
+    })
     const deadline = new ObservationDeadline(signal, this.observationTimeoutMs)
     try {
       const { contents, frame } = frameFor(context, frameToken)

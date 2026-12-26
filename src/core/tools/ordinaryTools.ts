@@ -1,7 +1,7 @@
 import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../shared/workbench/tools'
 import { MAX_VIEW_CHECK_STEPS } from '../../shared/workbench/viewObservation'
-import { viewCheckSteps, viewInspect } from './ViewActionTools'
+import { viewActionFrames, viewCheckSteps, viewInspect } from './ViewActionTools'
 
 // Connection contract. Keep permissions, documents, history and capability data out of wire schemas.
 const text = { type: 'string' }, number = { type: 'integer' }, bool = { type: 'boolean' }
@@ -71,6 +71,14 @@ export const standaloneHtmlExport: ModelToolDefinition = {
     options: fields({ readerProfile: choice('safe', 'enhanced') }) }),
 }
 
+/** 交互内容创作 adds optional sampling to the same preview action. */
+export function withInteractiveCreation(tool: ModelToolDefinition): ModelToolDefinition {
+  if (tool.name !== 'view.check') return tool
+  return { ...tool, description: tool.description +
+    ' 末步可用 frames 指定松开后观察时长 durationMs 和可选裁剪 clip，取操作前、中、后画面。迟到反馈用 view.observe 补看，无需重复输入。',
+    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, frames: viewActionFrames }, 'steps') }
+}
+
 /** Only the built-in conversation can hand its final reply to the host. */
 export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
   // Only managed connections issue operation tickets and handoff sections.
@@ -81,7 +89,7 @@ export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition
         section: choice('deck', 'canvas', 'bindings') }) }
   }
   if (tool.name !== 'file.write') return tool
-  return { ...tool, description: '复制单文件当前稿用 create，传工作区相对源路径 from 和目标 path，省略 content，不覆盖。独立网页用 create 指定 path，软件保存和检查。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
+  return { ...tool, description: '复制单文件当前稿用 create，传工作区相对源路径 from 和目标 path，省略 content，不覆盖。多文件可同批或分次新建，先依赖后入口。独立网页用 create 指定 path，软件保存和检查。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.

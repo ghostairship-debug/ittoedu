@@ -13,6 +13,19 @@ function courseData(html: string) {
   return JSON.parse(html.slice(body.span.start, body.span.end))
 }
 
+it('projects embedded script sources without changing parser order or promoting inert and remote sources', () => {
+  const one = 'window.message = "第一盏灯 #1"'
+  const two = 'document.title = window.message'
+  const encoded = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(one)
+  const base64 = 'data:application/javascript;base64,' + Buffer.from(two).toString('base64')
+  const inert = `<script type="application/json" src="${encoded}"></script><script src="https://example.org/site.js"></script>`
+  const source = `<script defer src="${encoded}"></script><script defer src="${base64}"></script>${inert}`
+  const projected = projectCompiledHtmlPreviewAssets(source, id => '/lease/' + id)
+  const [first, second] = projected.assets.keys()
+  expect(projected.source).toBe(`<script defer src="/lease/${first}"></script><script defer src="/lease/${second}"></script>${inert}`)
+  expect([...projected.assets.values()].map(asset => Buffer.from(asset.bytes).toString())).toEqual([one, two])
+})
+
 it('projects only compiled asset addresses and serves the original bytes lazily under one deterministic duplicate identity', () => {
   const first = dataUrl('first image'), other = dataUrl('other image')
   const artifact = { format: 'compiled-course-v1', course: { schemaVersion: 3, assets: {

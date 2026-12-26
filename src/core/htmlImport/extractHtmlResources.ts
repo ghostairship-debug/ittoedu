@@ -43,6 +43,8 @@ export function htmlResourceSources(references: readonly RemoteReference[]): Htm
 type Context = ExtractedResourceOrigin['context']
 type Usage = Remote['usage']
 type Sink = {
+  /** Script-created image URLs are relative to their document, even in a linked script. */
+  documentBase?: string
   /** Only portable captures bind fetch. Its relative URLs use the document, even in external scripts. */
   fetchBase?: string
   workbookResponse?: boolean
@@ -261,6 +263,16 @@ function managedMediaType(type: string): boolean {
 
 /** Source-file capture shares the same admitted media types as HTML resource preparation. */
 export const isManagedHtmlMediaPath = (reference: string): boolean => managedMediaType(mediaTypeForPath(reference))
+export const isHtmlImagePath = (reference: string): boolean => mediaTypeForPath(reference).startsWith('image/')
+
+const jsString = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
+
+/** Like static resource lookup, resolve a local path without its query and
+ * carry the fragment onto the delivered URL. Leave an unknown URL intact. */
+export function dynamicImageResolver(urls: ReadonlyMap<string, string>, name = '') {
+  const cases = [...urls].map(([path, url]) => `case ${jsString(path)}:return ${jsString(url)}+fragment;`).join('')
+  return `function ${name}(url){if(typeof url!=="string")return url;const i=url.indexOf("#"),fragment=i<0?"":url.slice(i);switch(url.split(/[?#]/,1)[0]){${cases}default:return url;}}`
+}
 
 export function resolveRelative(baseDir: string, reference: string): string | null {
   let raw = reference.trim()
@@ -727,7 +739,6 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     edits.set(key, edit)
   }
   const handled = new Set<Node>()
-  const jsString = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
   const staticString = (value: Node): string | null => {
     if (value.type === 'Literal' && typeof value.value === 'string') return value.value
     if (value.type === 'TemplateLiteral' && (value.expressions as Node[]).length === 0)
@@ -916,8 +927,38 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     writeString(first, rewriteUrl(reference, 'URL', usage))
     return true
   }
+  const imageDirectory = (prefix: string) => {
+    const directory = resolveRelative(sink.documentBase ?? baseDir, prefix)
+    if (!directory) return false
+    let found = false
+    for (const [path, bytes] of siblings) {
+      if (!path.startsWith(directory + '/') || path.slice(directory.length + 1).includes('/')) continue
+      const mime = mediaTypeForPath(path)
+      if (!mime.startsWith('image/')) continue
+      found = true
+      const reference = prefix + path.slice(directory.length + 1)
+      siblingResource(sink, siblings, path)
+      dynamicUrls.set(reference, placeholder(addResource(sink, bytes, mime, { kind: 'relative', context: 'js-string', reference, path })))
+    }
+    if (!found || sink.closedDirectories && !sink.closedDirectories.has(directory))
+      addDiagnostic(sink, 'warning', 'missing-relative-directory', '动态图片引用的本地目录尚未闭合；原程序保留', directory)
+    return found
+  }
   const urlSink = (value: Node, name: string, usage: Usage = 'unknown') => {
     if (moduleMediaUrl(value)) return
+    const source = closureProof.imageSources.get(value)
+    if (source && 'directory' in source) {
+      if (imageDirectory(source.directory)) {
+        addEdit({ start: value.start, end: value.end, value: `${dynamicResolver}(${code.slice(value.start, value.end)})` })
+        handled.add(value)
+      }
+      return
+    }
+    if (source && resolveRelative('', source.reference)) {
+      const result = rewriteSingleUrl(source.reference, 'js-string', sink.documentBase ?? baseDir, sink, siblings, false, 'image')
+      if (result.changed) writeString(value, result.value)
+      return
+    }
     const url = literalValue(value) ?? (value.type === 'Identifier' ? constants.get(String(value.name)) ?? null : null)
     if (url === null) {
       const proof = closureProof.urlInput(value)
@@ -987,20 +1028,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
             const match = src && /^__cw_media_(\d+)__([^"'<>]*)$/.exec(src)
             if (match) {
               const index = Number(match[1]), expression = expressions[index]!, suffix = match[2]!, prefix = closureProof.localUrlPrefix(expression)
-              const directory = prefix && resolveRelative(baseDir, prefix)
-              if (directory && code.slice(quasis[index + 1]!.start, quasis[index + 1]!.start + suffix.length) === suffix) {
-                const media = [...siblings].filter(([name]) => name.startsWith(`${directory}/`) && !name.slice(directory.length + 1).includes('/') && mediaTypeForPath(name).startsWith('image/'))
-                if (!media.length || sink.closedDirectories && !sink.closedDirectories.has(directory))
-                  addDiagnostic(sink, 'warning', 'missing-relative-directory', '动态图片引用的本地目录尚未闭合；原程序保留', directory)
-                for (const [name, bytes] of media) {
-                  siblingResource(sink, siblings, name)
-                  dynamicUrls.set(prefix + name.slice(directory.length + 1), placeholder(addResource(sink, bytes, mediaTypeForPath(name),
-                    { kind: 'relative', context: 'js-string', reference: prefix + name.slice(directory.length + 1), path: name })))
-                }
-                if (media.length) {
-                  addEdit({ start: expression.start, end: expression.end, value: `${dynamicResolver}(${code.slice(expression.start, expression.end)}${suffix ? `+${JSON.stringify(suffix)}` : ''})` })
-                  if (suffix) addEdit({ start: quasis[index + 1]!.start, end: quasis[index + 1]!.start + suffix.length, value: '' })
-                }
+              if (prefix && code.slice(quasis[index + 1]!.start, quasis[index + 1]!.start + suffix.length) === suffix && imageDirectory(prefix)) {
+                addEdit({ start: expression.start, end: expression.end, value: `${dynamicResolver}(${code.slice(expression.start, expression.end)}${suffix ? `+${JSON.stringify(suffix)}` : ''})` })
+                if (suffix) addEdit({ start: quasis[index + 1]!.start, end: quasis[index + 1]!.start + suffix.length, value: '' })
               }
             }
           }
@@ -1148,8 +1178,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   if (closureProof.networkCalls.some(node => !capturedFetch.has(node))) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   if (dynamicUrls.size) {
     const insertion = (root.body as Node[]).find(statement => !statement.directive)?.start ?? code.length
-    addEdit({ start: insertion, end: insertion, value: `function ${dynamicResolver}(__cwUrl){switch(__cwUrl){${[...dynamicUrls]
-      .map(([before, after]) => `case ${jsString(before)}:return ${jsString(after)};`).join('')}default:return __cwUrl;}}\n` })
+    addEdit({ start: insertion, end: insertion, value: dynamicImageResolver(dynamicUrls, dynamicResolver) + '\n' })
   }
   if (edits.size === 0 || conflictingEdits) return code
   const ordered = [...edits.values()].sort((a, b) => b.start - a.start)
@@ -1349,6 +1378,8 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     break
   }
   const priorDom = sink.domElements, priorAliases = sink.moduleAliases, priorResponse = sink.workbookResponse
+  const priorBase = sink.documentBase
+  sink.documentBase = baseDir
   sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
@@ -1592,7 +1623,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     parts.push(tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, tag.selfClosing) : html.slice(tagStart, tag.end))
     i = tag.end
   }
-  sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase
+  sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase; sink.documentBase = priorBase
   sink.workbookResponse = priorResponse
   return parts.join('')
 }

@@ -24,6 +24,7 @@ export interface JavaScriptClosureProof {
   cssInput(node: JsNode): ClosureProof
   urlInput(node: JsNode): ClosureProof
   localUrlPrefix(node: JsNode): string | undefined
+  imageSources: Map<JsNode, { reference: string } | { directory: string }>
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
@@ -528,6 +529,54 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   const memberName = (node: JsNode): string | undefined => propertyName(node)
     ?? (node.type === 'MemberExpression' && node.computed ? staticKey(node.property as JsNode) : undefined)
+  const localUrlPrefix = (node: JsNode) => {
+    // Combine all fixed parts before the filename. A separator after an
+    // unknown value means the directory itself is dynamic: never take its parent.
+    let text = '', dynamic = false
+    const append = (part: string | undefined) => {
+      if (part === undefined) dynamic = true
+      else if (dynamic) return !/[/\\]/.test(part)
+      else text += part
+      return true
+    }
+    const collect = (part: JsNode): boolean => {
+      if (part.type === 'BinaryExpression' && part.operator === '+')
+        return collect(part.left as JsNode) && collect(part.right as JsNode)
+      if (part.type !== 'TemplateLiteral') return append(staticKey(part))
+      const expressions = part.expressions as JsNode[]
+      const quasis = part.quasis as Array<{ value: { cooked: string | null } }>
+      return quasis.every(({ value }, i) => append(value.cooked ?? undefined) && (i === expressions.length || collect(expressions[i])))
+    }
+    return collect(node) && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
+      && !/(?:^|\/)\.{1,2}\/$/.test(text) ? text : undefined
+  }
+  // Bind at the actual image URL consumer, including inside callbacks where
+  // another function can have a same-named local. Do not rewrite the original
+  // prefix, filenames, similarly named records, or a user-defined Image.
+  const imageSources: JavaScriptClosureProof['imageSources'] = new Map()
+  for (const write of writes) {
+    if (write.type !== 'AssignmentExpression' || write.operator !== '=' || inLibrary(write)) continue
+    const left = write.left as JsNode
+    if (left.type !== 'MemberExpression' || memberName(left) !== 'src') continue
+    const receiver = left.object as JsNode
+    const binding = bindingOf(receiver)
+    if (binding && (binding.duplicate || assignments.has(binding))) continue
+    const init = binding?.initial ?? receiver
+    const callee = init.callee as JsNode | undefined
+    if (!callee) continue
+    const object = callee.object as JsNode | undefined
+    const image = init.type === 'NewExpression' && callee.type === 'Identifier' && callee.name === 'Image' && !bindingOf(callee)
+      || init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
+        && memberName(callee) === 'createElement' && (init.arguments as JsNode[])[0]?.value === 'img'
+    if (!image) continue
+    const value = write.right as JsNode
+    const reference = staticKey(value)
+    if (reference !== undefined) imageSources.set(value, { reference })
+    else {
+      const directory = localUrlPrefix(value)
+      if (directory) imageSources.set(value, { directory })
+    }
+  }
   const styleBindings = new Set<Binding>()
   const styleReceiver = (node: JsNode): boolean => (node.type === 'MemberExpression' && memberName(node) === 'style')
     || (node.type === 'Identifier' && styleBindings.has(bindingOf(node)!))
@@ -1020,13 +1069,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     memberName,
     cssInput: node => cssProof(evaluate(node)),
     urlInput: node => resourceProof(evaluate(node)),
-    localUrlPrefix(node) {
-      const prefix = node.type === 'BinaryExpression' && node.operator === '+' ? evaluate(node.left as JsNode) : evaluate(node)
-      if (prefix.kind !== 'string') return undefined
-      const text = prefix.node.type === 'Literal' ? String(prefix.node.value)
-        : (prefix.node.quasis as Array<{ value: { cooked: string } }>)[0]!.value.cooked
-      return text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) ? text : undefined
-    },
+    localUrlPrefix,
+    imageSources,
     auditedNode: node => !!audited && !frameworkError && inLibrary(node),
     internalSink(node) {
       if (!audited || frameworkError) return UNKNOWN_PROOF

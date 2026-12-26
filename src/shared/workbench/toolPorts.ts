@@ -14,7 +14,7 @@
  * receipt, because Main re-validates authority at the service boundary.
  */
 import type { DocumentSnapshot } from './document'
-import type { ViewExpectation, ViewGesture } from './viewObservation'
+import type { ViewActionFrames, ViewExpectation, ViewGesture } from './viewObservation'
 import type { ModelChatMessage, ModelFailure, ModelUsage } from './modelProvider'
 import type { TaskFrame } from './taskTargetContext'
 import type { ToolTarget } from './tools'
@@ -265,8 +265,8 @@ export interface ObservationServicePort {
   }): Promise<PageObservationResult>
   /** Runtime-only input in the same isolated observation session, never an author edit. */
   actionIdentity?(runId: string): (ObservationResult['identity'] & { frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding }) | null
-  click?(input: { runId: string; operationId: string; handle: string; detail?: 'state'; gesture?: ViewGesture; expect?: ViewExpectation; signal?: AbortSignal }): Promise<PageObservationResult>
-  input?(input: { runId: string; operationId: string; handle: string; value: string; detail?: 'state'; expect?: ViewExpectation; signal?: AbortSignal }): Promise<PageObservationResult>
+  click?(input: { runId: string; operationId: string; handle: string; detail?: 'state'; gesture?: ViewGesture; frames?: ViewActionFrames; expect?: ViewExpectation; signal?: AbortSignal }): Promise<PageObservationResult>
+  input?(input: { runId: string; operationId: string; handle: string; value: string; detail?: 'state'; frames?: ViewActionFrames; expect?: ViewExpectation; signal?: AbortSignal }): Promise<PageObservationResult>
   stopRun?(runId: string): Promise<void> | void
   /** Load real bytes for a previously captured observation resource. */
   readResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }>

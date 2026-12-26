@@ -23,7 +23,7 @@ export function observationFrameMessage(text: string, input: {
     const captured = input.motion?.[index]
     return captured ? [{ type: 'image_url', image_url: { url: observationPng(image, captured.bytes), detail: 'low' } }] : []
   })
-  if (motion && parts.length) text += ` 持续输入 ${motion.durationMs}ms。画面按 ${motion.frames.map(frame => frame.atMs).join('、')}ms 排列，末张为松开后。`
+  if (motion && parts.length) text += ` 输入耗时 ${motion.durationMs}ms。画面按 ${motion.frames.map(frame => frame.atMs).join('、')}ms 排列，0 为输入前，末张为输入后。`
   return { role: 'user', content: [{ type: 'text', text }, ...parts,
     { type: 'image_url', image_url: { url: observationPng(image, input.bytes), detail: input.detail ?? 'auto' } }] }
 }

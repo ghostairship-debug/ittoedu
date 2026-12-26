@@ -17,10 +17,10 @@ export const fileDelivery: ModelToolDefinition = {
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean): ModelToolDefinition {
   if (tool.name !== 'file.patch') return tool
   const check = { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } },
-    viewport: { type: 'object' } }, required: ['steps'], additionalProperties: false }
+    viewport: { type: 'object' }, frames: { type: 'object' } }, required: ['steps'], additionalProperties: false }
   return { ...tool, description: tool.description +
     ' 当前原件要求保存时可单独提交一次补丁并设 deliver:true，果铃保存该版并回看网页。省略则保持原有编辑行为。' +
-    (interactive ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport，按 label 在保存版实测并返回状态。' : ''),
+    (interactive ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
     inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
       deliver: { type: 'boolean' }, ...(interactive && { check }) } } }
 }
@@ -28,8 +28,8 @@ export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boo
 /** A revision can change every handle. Only accept fresh named actions on
  * the saved entry, never a supplied project, target or previous capture. */
 export function revisionCheck(check: unknown, path: string) {
-  if (!check || typeof check !== 'object' || Object.keys(check).some(k => k !== 'steps' && k !== 'viewport')) return
-  const result = viewCheckInputSchema.safeParse({ ...check, path, detail: 'state' })
+  if (!check || typeof check !== 'object' || Object.keys(check).some(k => !['steps', 'viewport', 'frames'].includes(k))) return
+  const result = viewCheckInputSchema.safeParse({ ...check, path, ...(!('frames' in check) && { detail: 'state' }) })
   if (result.success && result.data.steps.every(step => 'label' in step.target)) return result.data
 }
 

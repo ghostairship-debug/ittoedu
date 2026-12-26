@@ -33,6 +33,8 @@ export const htmlObservationOptions = {
   clip: z.object({ x: z.number().finite(), y: z.number().finite(),
     width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional(),
 }
+export const viewActionFramesSchema = z.strictObject({ durationMs, clip: htmlObservationOptions.clip })
+export type ViewActionFrames = z.infer<typeof viewActionFramesSchema>
 const observeOptions = { ...htmlObservationOptions, detail: z.enum(['auto', 'low', 'high', 'state', 'errors']).optional() }
 export const viewObserveInputSchema = z.union([
   z.object({ target: identity, ...observeOptions }).strict(),

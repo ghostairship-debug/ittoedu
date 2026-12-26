@@ -6,7 +6,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
+import type { InputAttachmentReference, InputContext } from '../../src/shared/workbench/attachments'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
@@ -126,13 +126,13 @@ export async function creationWorkspace(
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
-    attachments: InputAttachmentReference[] = []) {
+    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = []) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection,
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
-      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments } },
+      inputContext: { id: 'new', capturedAt: 1, instruction, context, attachments } },
     undefined, async record => { runId = record.runId })
     return engine.wait(start.runId)
   }

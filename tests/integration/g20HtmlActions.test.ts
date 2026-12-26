@@ -139,6 +139,49 @@ describe('M28 HTML action sessions', () => {
     } finally { f.service.stopRun('clip') }
   })
 
+  it('captures clipped feedback on the final click and polls late text without repeating input', async () => {
+    const f = fixture(), run = 'frames', doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const clip = { x: 0, y: 0, width: 100, height: 32 }, frames = { durationMs: 10, clip }
+    const capture = { png: PNG, width: 100, height: 32, coverage: { width: 100, height: 32, clip } }
+    const { act, observe } = f.frames
+    const inputFrames: unknown[] = []
+    let mid = 0, reads = 0
+    f.frames.act = async (...args) => {
+      inputFrames.push(args[4]?.frames)
+      const result = await act(...args)
+      return !args[4]?.frames ? result : { ...result, motion: { durationMs: 0, startedAt: performance.now(),
+        frames: [{ atMs: 0, capture }] } }
+    }
+    f.frames.capture = async (_, __, ___, sample) => {
+      expect(sample).toEqual(frames)
+      mid++
+      return capture
+    }
+    f.frames.observe = async (...args) => {
+      const state = await observe(...args)
+      if (f.clicks() === 2 && ++reads >= 2) state.elements[0]!.text = '已完成'
+      return state
+    }
+    f.frames.observeAndCapture = async (context, token, signal, requested) => {
+      expect(requested).toEqual(clip)
+      return { state: await f.frames.observe(context, token, signal), capture }
+    }
+    try {
+      const result = await executeViewCheck({ detail: 'state', frames, steps: [
+        { action: 'click', target: { label: '展开' } },
+        { action: 'click', target: { label: '展开' }, expect: { text: '已完成' } },
+      ] }, async input => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc, { name: 'html.observe', input }) }),
+      async (index, _, input) => ({ kind: 'read', data: await f.service.executeDocumentAction(run, doc,
+        { name: 'html.click', operationId: String(index), input }) }), () => null)
+      expect(inputFrames).toEqual([undefined, frames])
+      expect(result).toMatchObject({ data: { generation: 3, coverage: { clip },
+        actionReceipt: { motion: { frames: [{ atMs: 0 }, {}, {}] } },
+        check: { steps: [{}, { expectation: { status: 'matched' } }] } } })
+      expect(mid).toBe(1)
+      expect(f.clicks()).toBe(2)
+    } finally { f.service.stopRun(run) }
+  })
+
   it.each([true, false])('samples after one click and advances the batch only on real evidence (settles: %s)', async settles => {
     const f = fixture(), read = f.frames.observe, doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
     let samples = 0

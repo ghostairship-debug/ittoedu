@@ -1,10 +1,11 @@
 import { readCompiledCourse } from '../../../shared/html/nativeFrameSource'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 
 export { readCompiledCourse }
 
 export interface CompiledHtmlPreviewAsset {
   readonly contentType: string
-  /** Decoded only when the lease's protocol actually serves this asset. */
+  /** Large passive assets are decoded only when the lease serves them. */
   readonly bytes: Uint8Array
 }
 
@@ -25,9 +26,49 @@ export function compiledPassiveAsset(original: string): CompiledHtmlPreviewAsset
   return { contentType, get bytes() { return bytes ??= new Uint8Array(Buffer.from(payload, 'base64')) } }
 }
 
+/** Offline pages can carry parser-ordered scripts in data URLs. Serve those
+ * bodies through the entry's own preview lease, keeping defer/async and the
+ * authored source intact. The sandbox still disallows arbitrary data: loads. */
+export function projectCompiledHtmlPreviewAssets(source: string,
+  assetUrl: (canonicalAssetId: string) => string): CompiledHtmlPreviewProjection {
+  const projection = projectCourseAssets(source, assetUrl)
+  const scriptUrl = /data:(?:text|application)\/(?:java|ecma)script[;,]/i
+  if (!scriptUrl.test(projection.source)) return projection
+  const assets = new Map(projection.assets)
+  const urls = new Map<string, string>()
+  const edits: { start: number; end: number; url: string }[] = []
+  for (const tag of scanHtmlSource(projection.source).tokens) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
+    const type = tag.attributes?.find(a => a.name === 'type')?.decodedValue?.trim()
+    if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue
+    const src = tag.attributes?.find(a => a.name === 'src')
+    const ref = src?.decodedValue?.trim()
+    if (!src?.valueSpan || !ref || ref.search(scriptUrl) !== 0) continue
+    let url = urls.get(ref)
+    if (!url) {
+      const comma = ref.indexOf(',')
+      if (comma < 0) continue
+      let bytes: Uint8Array
+      try {
+        const payload = decodeURIComponent(ref.slice(comma + 1).split('#', 1)[0]!)
+        bytes = /;base64$/i.test(ref.slice(0, comma)) ? Buffer.from(atob(payload), 'binary') : Buffer.from(payload)
+      } catch { continue }
+      let id = 'script-' + src.valueSpan.start
+      while (assets.has(id)) id += '-'
+      assets.set(id, { contentType: 'text/javascript; charset=utf-8', bytes })
+      url = assetUrl(id)
+      urls.set(ref, url)
+    }
+    edits.push({ ...src.valueSpan, url })
+  }
+  let body = projection.source
+  for (const { start, end, url } of edits.reverse()) body = body.slice(0, start) + url + body.slice(end)
+  return { source: body, assets }
+}
+
 /** Project the existing compiled export's passive asset addresses into its
  * preview lease. The source document and its embedded runtime stay authoritative. */
-export function projectCompiledHtmlPreviewAssets(source: string,
+function projectCourseAssets(source: string,
   assetUrl: (canonicalAssetId: string) => string): CompiledHtmlPreviewProjection {
   const unchanged = (): CompiledHtmlPreviewProjection => ({ source, assets: new Map() })
   const decoded = readCompiledCourse(source)

@@ -12,7 +12,7 @@ import type { HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesk
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import { frozenCandidateObservationBindingSchema, sameFrozenCandidateObservation, sameObservationIdentity,
   sameObservationTarget, type FrozenCandidateObservationBinding, type ViewObservationIdentity,
-  type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
+  type ViewActionFrames, type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageInspect, type HtmlPageInspection, type HtmlPageState } from './HtmlActionPageScript'
 import { htmlInspectionSources } from './htmlInspectionSource'
 import { ObservationDeadline } from './observationDeadline'
@@ -133,7 +133,7 @@ export interface PublishedActionObservation extends PublishedPageObservation {
   image: ObservationImageResource
 }
 type PublishedObservationInput = PublishedActionTarget & { detail?: 'state' }
-type PublishedClickInput = { operationId: string; handle: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture }
+type PublishedClickInput = { operationId: string; handle: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture; frames?: ViewActionFrames }
 type PublishedValueInput = PublishedClickInput & { value: string }
 type PageActionObservation = HtmlPageObservation | PublishedPageObservation
 type PreviousControls = { pageIndex: number; url: string; handles: Map<string, string> }
@@ -141,7 +141,7 @@ type ControlNode = Pick<HtmlPageElement, 'nodeId' | 'frameToken' | 'frameProcess
 const sameNode = (a: ControlNode, b: ControlNode) => !!a.nodeId && a.nodeId === b.nodeId
   && a.frameToken === b.frameToken && a.frameProcessId === b.frameProcessId
 type AfterInput = Pick<Awaited<ReturnType<HtmlActionFramePort['act']>>, 'reloadedFrame' | 'motion'>
-  & { previous?: PreviousControls; priorText?: string[]; clicked?: ControlNode; expect?: Expectation; receipt: ActionReceiptFacts }
+  & { previous?: PreviousControls; priorText?: string[]; clicked?: ControlNode; expect?: Expectation; receipt: ActionReceiptFacts; frames?: ViewActionFrames }
 const controlKey = (element: HtmlPageElement) => JSON.stringify([element.frameProcessId, element.frameToken, element.path, element.fingerprint])
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
@@ -345,7 +345,7 @@ export class HtmlActionService {
   ): Promise<HtmlPageObservation | HtmlErrorReport> {
     if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & {
-      index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture; openIfNeeded?: true }
+      index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture; frames?: ViewActionFrames; openIfNeeded?: true }
     const current = this.runs.get(runId)
     const changedDocument = current && (current.kind !== 'html' || current.identity.documentId !== document.documentId
       || current.identity.epoch !== document.epoch || document.binding && !matchesBinding(current.context, document.binding))
@@ -393,7 +393,7 @@ export class HtmlActionService {
     }
     if (!action.operationId) throw new Error('HTML 操作缺少宿主执行身份')
     return this.action(runId, action.operationId, input.handle!, action.name === 'html.click'
-      ? { type: 'click', gesture: input.gesture } : { type: 'input', value: input.value! }, input.detail, input.expect) as Promise<HtmlPageObservation>
+      ? { type: 'click', gesture: input.gesture } : { type: 'input', value: input.value! }, input.detail, input.expect, input.frames) as Promise<HtmlPageObservation>
   }
 
   async beginRun(runId: string, input: { leaseId: string; loadId: string; revision: number }): Promise<HtmlActionIdentity> {
@@ -572,7 +572,7 @@ export class HtmlActionService {
       await this.assertCurrent(session, deadline)
       const combined = pixels && frames.observeAndCapture
         ? await deadline.wait('dom-and-capture', () => frames.observeAndCapture!(session.context, session.frameToken, deadline.signal, clip, inspect)) : undefined
-      if (clip && !combined?.capture.coverage?.clip) throw new Error('此预览没有返回局部截图')
+      if (pixels && clip && !combined?.capture.coverage?.clip) throw new Error('此预览没有返回局部截图')
       const state = combined?.state ?? await deadline.wait('dom', () => frames.observe(session.context, session.frameToken, deadline.signal, inspect))
       const capture = !pixels ? undefined : combined?.capture ?? await deadline.wait('capture', () => frames.capture(session.context, session.frameToken, deadline.signal))
       await this.assertCurrent(session, deadline)
@@ -638,6 +638,21 @@ export class HtmlActionService {
       session.frameToken = await deadline.wait('reload', () => after.reloadedFrame!(deadline.signal))
     }
     const motion = after?.motion
+    if (after?.frames && motion) {
+      // Start the feedback window at release. Read only the compositor in the
+      // middle; DOM readiness and publishing handles belong to the last frame.
+      const released = motion.startedAt + motion.durationMs
+      const waitUntil = async (offset: number) => {
+        const remaining = Math.ceil(released + offset - performance.now())
+        if (remaining > 0) await deadline.wait('feedback', () => delay(remaining, undefined, { signal: deadline.signal }))
+      }
+      await waitUntil(after.frames.durationMs / 2)
+      await this.assertCurrent(session, deadline)
+      const frame = await deadline.wait('feedback-capture', () =>
+        this.options.frames.capture(session.context, session.frameToken, deadline.signal, after.frames))
+      motion.frames.push({ atMs: Math.round(performance.now() - motion.startedAt), capture: frame })
+      await waitUntil(after.frames.durationMs)
+    }
     const during = motion?.during
     const newlyVisible = during && [...new Set(during.text)].filter(value => value.length <= 160 && !after?.priorText?.includes(value))
     const requested = after?.expect && 'text' in after.expect && after.expect.text.replace(/\s+/gu, ' ').trim()
@@ -725,7 +740,7 @@ export class HtmlActionService {
       ...(runtime!.navigation ? { navigation: runtime!.navigation } : {}),
       structure: [...new Set([...runtime!.structure, ...common.structure])],
       diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])],
-      coverage: { width: capture?.width ?? common.viewport?.width ?? 0, height: capture?.height ?? common.viewport?.height ?? 0,
+      coverage: capture?.coverage ?? { width: capture?.width ?? common.viewport?.width ?? 0, height: capture?.height ?? common.viewport?.height ?? 0,
         ...(common.viewport ? { viewport: common.viewport } : {}) } }
     } catch (error) {
       for (const image of storedImages) void this.options.images.discard(session.runId, image.resourceId)
@@ -841,10 +856,10 @@ export class HtmlActionService {
 
   private action(runId: string, operationId: string, handle: string,
     input: { type: 'click'; gesture?: ViewGesture } | { type: 'input'; value: string }, detail?: HtmlObservationInput['detail'],
-    expect?: Expectation): Promise<PageActionObservation> {
+    expect?: Expectation, frames?: ViewActionFrames): Promise<PageActionObservation> {
     const session = this.require(runId)
     if (!operationId || operationId.length > 256) throw new Error('HTML 操作身份无效')
-    const digest = JSON.stringify({ handle, input, detail, expect })
+    const digest = JSON.stringify({ handle, input, detail, expect, frames })
     const prior = session.actionReceipts.get(operationId)
     if (prior) {
       if (prior.digest !== digest) throw new Error('HTML 操作身份冲突')
@@ -881,7 +896,7 @@ export class HtmlActionService {
         const result = await this.waitForRun(runId, signal => this.options.frames.act(session.context, session.frameToken,
           { ...input, path: target.path, fingerprint: target.fingerprint, ...(target.frameToken ? { frameToken: target.frameToken, frameProcessId: target.frameProcessId } : {}) },
           () => !session.stopped && this.runs.get(runId) === session && (session.kind !== 'html' || !session.context.resourcesChanged?.()),
-          { signal, visual: detail !== 'state', ...(session.kind === 'published' ? { checkSource: () => this.assertCurrent(session),
+          { signal, visual: detail !== 'state', frames, ...(session.kind === 'published' ? { checkSource: () => this.assertCurrent(session),
             observedTarget: { locationId: session.identity.locationId, stateId: session.identity.stateId } } : {}) }))
         facts.application = result.applied ? 'applied' : 'not_applied'
         if (result.trustedInputDispatched !== undefined) facts.trustedInputDispatched = result.trustedInputDispatched
@@ -909,10 +924,10 @@ export class HtmlActionService {
         // The trusted input port measures retention before returning its ACK.
         if (input.type === 'input') facts.goal = 'achieved'
         facts.observation = 'failed'
-        const observation = await this.observeCurrent(session, { detail }, undefined, {
+        const observation = await this.observeCurrent(session, { detail, clip: frames?.clip }, undefined, {
           previous: result.reloadedFrame ? undefined : previous, reloadedFrame: result.reloadedFrame,
           clicked: input.type === 'click' && !input.gesture && !target.disabled && !result.reloadedFrame ? target : undefined,
-          expect, priorText, motion: result.motion, receipt: facts,
+          expect, priorText, motion: result.motion, receipt: facts, frames,
         })
         const { nodeId, frameToken, frameProcessId } = target
         if (nodeId && !result.reloadedFrame) session.previousControl = { handle, nodeId, frameToken, frameProcessId }
@@ -1031,14 +1046,14 @@ export class HtmlActionService {
   clickPublished(runId: string, input: PublishedClickInput): Promise<PublishedPageObservation>
   clickPublished(runId: string, input: PublishedClickInput): Promise<PublishedPageObservation> {
     this.requirePublished(runId)
-    return this.action(runId, input.operationId, input.handle, { type: 'click', gesture: input.gesture }, input.detail, input.expect) as Promise<PublishedPageObservation>
+    return this.action(runId, input.operationId, input.handle, { type: 'click', gesture: input.gesture }, input.detail, input.expect, input.frames) as Promise<PublishedPageObservation>
   }
 
   inputPublished(runId: string, input: PublishedValueInput & { detail?: never }): Promise<PublishedActionObservation>
   inputPublished(runId: string, input: PublishedValueInput): Promise<PublishedPageObservation>
   inputPublished(runId: string, input: PublishedValueInput): Promise<PublishedPageObservation> {
     this.requirePublished(runId)
-    return this.action(runId, input.operationId, input.handle, { type: 'input', value: input.value }, input.detail, input.expect) as Promise<PublishedPageObservation>
+    return this.action(runId, input.operationId, input.handle, { type: 'input', value: input.value }, input.detail, input.expect, input.frames) as Promise<PublishedPageObservation>
   }
 
   stopRun(runId: string): void {

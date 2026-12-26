@@ -55,12 +55,14 @@ function wholeFilePins(input: PresetRead['record']['input'], documentPaths?: Pre
   return { paths: [...paths.values()].map(file => path.relative(root, file).split(path.sep).join('/')), complete }
 }
 
+function textSource(file: string) {
+  const kind = fileCapabilities(file).sourceKind
+  return kind === 'text' || kind === 'markdown'
+}
+
 /** The worker freezes whole pinned originals even if the parent's preview was omitted. */
 export function pinnedSourceFiles(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']): string[] {
-  return wholeFilePins(input, documentPaths).paths.filter(file => {
-    const kind = fileCapabilities(file).sourceKind
-    return kind === 'text' || kind === 'markdown'
-  })
+  return wholeFilePins(input, documentPaths).paths.filter(textSource)
 }
 
 /** Reuse exactly what the author saw. A partial preview still helps ordinary
@@ -113,24 +115,34 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const plain = !input.materials && inlineSourceAttachments(attachments)
   const mixed = paths.length > 1 || attachments.length > 0
   const parts: string[] = [], missing: string[] = []
+  const partial: { path: string; name: string; part: string; version: string }[] = []
   let remaining = sourceBudget
   for (const requested of paths) {
     if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(requested)
-      && !(plain && (/\.(?:txt|md|markdown|json)$/i.test(requested) || mixed && /\.(?:csv|tsv)$/i.test(requested)))) continue
+      && !(plain && textSource(requested) && (mixed || !/\.(?:csv|tsv)$/i.test(requested)))) continue
     if (remaining <= requested.length) { missing.push(requested); continue }
     try {
       const file = path.resolve(root, requested)
       const current = await readPresetMaterial(run, files, file)
       if (path.relative(file, current.path)) { missing.push(requested); continue }
       const name = path.relative(root, current.path).split(path.sep).join('/')
-      const source = new TextDecoder('utf-8', { fatal: true }).decode(current.bytes)
+      // Match file.read's UTF-16 offsets, including a leading BOM.
+      const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(current.bytes)
+      if (source.includes('\0')) { missing.push(name); continue }
       const excerpt = sourceExcerpt(name, source)
       const part = name + '\n' + excerpt
-      if (part.length > remaining) { missing.push(name); continue }
-      parts.push(part)
       // Disk material bindings carry the raw digest. Live documents already
       // carry the revision format used by ordinary file.read.
       const version = /^[\da-f]{64}$/i.test(current.version) ? 'sha256:' + current.version : current.version
+      if (part.length > remaining) {
+        // Keep the start of the raw original, never a position in a
+        // transformed sample. Give complete smaller pins first claim.
+        const offset = source.lastIndexOf('\n', 511) + 1
+        partial.push({ path: current.path, name, version, part: name + '（未能预读全文，共 ' + source.length
+          + '，续读用 file.read view=raw offset=' + offset + '，可用 file.grep 定位）\n' + source.slice(0, offset) })
+        continue
+      }
+      parts.push(part)
       versions.set(current.path, { version, sampled: excerpt !== source })
       remaining -= part.length
     } catch {
@@ -138,6 +150,12 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
       // An unavailable selection does not hide other selected source files.
       missing.push(requested)
     }
+  }
+  for (const item of partial) {
+    if (item.part.length > remaining) { missing.push(item.name); continue }
+    parts.push(item.part)
+    versions.set(item.path, { version: item.version, sampled: true })
+    remaining -= item.part.length
   }
   if (missing.length) {
     const names = JSON.stringify(missing)

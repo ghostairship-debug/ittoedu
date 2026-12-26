@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { saveFact } from '../../../core/tools/modelToolResult'
+import { saveFact, savedFilePath } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -109,6 +109,25 @@ async function missingFiles(root: ExecutionRunRecord['input']['workspaceRoot'], 
 
 export async function savedPageMissing(root: string, file: string, source: string) {
   return missingPageResources(source, await missingFiles(root, file, source))
+}
+
+/** A first write may have preceded its scripts. The old receipt describes
+ * that instant. A new observation belongs to the batch that supplied them. */
+export async function assembledPage(record: ExecutionRunRecord, drafts: EffectivePageDraftStore, batch: ExecutionToolRecord[]) {
+  const root = record.input.workspaceRoot
+  if (!root || batch.some(t => t.call.name !== 'file.write')) return
+  const saved = batch.flatMap(t => savedFilePath(t) ?? [])
+  if (!saved.length) return
+  for (let index = record.tools.length - 1; index >= 0; index--) {
+    const page = record.tools[index]
+    const draft = drafts.get(page.callId)
+    if (!draft || draft.status === 'stale' || page.call.name !== 'file.write'
+      || (page.call.input as { mode?: string })?.mode !== 'create') continue
+    const local = (name: string) => saved.some(file => !path.relative(file, path.resolve(path.dirname(draft.path), name)))
+    if (!draft.missing.some(local) && !(batch.includes(page) && saved.length > 1
+      && (await collectPageFiles(draft.source, [], undefined, false)).missing.some(local))) continue
+    if (!(await missingDiskReferences(root, draft.path, draft.missing)).length) return draft.path
+  }
 }
 
 /** Inspect the writer's final source, including any merged edits and inline images. */

@@ -22,6 +22,7 @@ function keyEvent(code: string) {
 export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSignal, port: {
   check(): void
   send(method: string, params: Record<string, unknown>): Promise<unknown>
+  start?: HtmlActionCapture
   capture?(): Promise<HtmlActionCapture>
   sample?(): Promise<string[]>
 }): Promise<GestureEvidence> {
@@ -51,7 +52,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const check = () => { signal.throwIfAborted(); port.check() }
   check()
   if (!key && !touch) await port.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-  const start = await port.capture?.().catch(() => undefined)
+  const start = port.start ?? await port.capture?.().catch(() => undefined)
   check()
   const startedAt = performance.now()
   if (start) frames.push({ atMs: 0, capture: start })

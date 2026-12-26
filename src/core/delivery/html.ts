@@ -7,7 +7,7 @@ import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
-import { sourceImports } from '../../shared/html/modules/sourceSyntax'
+import { parseSourceSyntax, sourceImports } from '../../shared/html/modules/sourceSyntax'
 import { markJsxRows } from '../../shared/html/modules/glxJsxRows'
 import { moduleSourceNames } from '../../shared/html/modules/modulePath'
 import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
@@ -22,6 +22,8 @@ import { assertSourcePath, sourceIndex, SourcePathError } from '../v2/projectPat
 import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
 import { publicReadings } from './workbook'
+import { analyzeJavaScriptClosure } from '../htmlImport/javascriptClosureProof'
+import { dynamicImageResolver, isHtmlImagePath, resolveRelative } from '../htmlImport/extractHtmlResources'
 
 export const safeTransformOptions = Object.freeze({
   target: browserCompatibilityTarget,
@@ -115,7 +117,7 @@ export function mediaSource(path: string, resolve?: ResolveMedia) {
   return { ...media, url: media.url.split('/').map(encodeURIComponent).join('/') }
 }
 
-const inlineAsset = /\.(?:jpe?g|gif|png|webp|avif|svg|ico|woff2?|otf|ttf|vtt)$/i
+const inlineAsset = /\.(?:jpe?g|gif|png|webp|avif|svg|ico|bmp|apng|woff2?|otf|ttf|vtt)$/i
 const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
 type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
@@ -201,6 +203,44 @@ export class ReaderSources {
     }
   }
 
+  // GLX retains editable scripts and their image files separately. Resolve
+  // only actual image assignments, using the same lexical facts as import.
+  // A data URL keeps a Canvas readable in the isolated preview as well.
+  scriptImages(code: string, owner: string) {
+    if (!code.includes('src') || !(code.includes('Image') || code.includes('createElement'))) return code
+    const root = parseSourceSyntax(code)
+    if (!root) return code
+    const { imageSources } = analyzeJavaScriptClosure(root)
+    const edits: { start: number; end: number; value: string }[] = []
+    const base = posix.dirname(owner)
+    for (const [node, source] of imageSources) {
+      if ('reference' in source) {
+        const ref = source.reference
+        if (!resolveRelative('', ref) || !isHtmlImagePath(ref)) continue
+        try { edits.push({ start: node.start, end: node.end, value: JSON.stringify(this.assetUrl(owner, ref)) }) }
+        catch (error) {
+          if (!(error instanceof SourcePathError) || error.reason !== 'missing-source') throw error
+          this.diagnostics.push('脚本图片未找到，保留原引用 ' + ref)
+        }
+        continue
+      }
+      const prefix = source.directory
+      const folder = resolveRelative(base, prefix)
+      if (!folder) continue
+      const urls = new Map<string, string>()
+      for (const path of Object.keys(this.project.files)) {
+        if (!path.startsWith(folder + '/') || path.slice(folder.length + 1).includes('/') || !isHtmlImagePath(path)) continue
+        urls.set(prefix + path.slice(folder.length + 1), this.asset(path))
+      }
+      if (urls.size) edits.push({ start: node.start, end: node.end, value:
+        `(${dynamicImageResolver(urls)})(${code.slice(node.start, node.end)})` })
+      else this.diagnostics.push('脚本图片目录中没有可用图片，保留原引用 ' + prefix)
+    }
+    for (const edit of edits.sort((a, b) => b.start - a.start))
+      code = code.slice(0, edit.start) + edit.value + code.slice(edit.end)
+    return code
+  }
+
   // The bundled script runs from a data URL. Resolve static asset URLs against
   // the original module before bundling, keeping URL objects and authored code intact.
   private moduleSource(path: string, code: string) {
@@ -226,7 +266,7 @@ export class ReaderSources {
 
   // One parser document owns one graph, even when it starts several scripts.
   // Keep each authored script slot; only the generated modules share chunks.
-  private async build(entries: Map<number, ReaderEntry>, map?: ReaderImportMap) {
+  private async build(entries: Map<number, ReaderEntry>, map?: ReaderImportMap, document?: string) {
     const { build } = await loadRuntimeEsbuild()
     const result = await build({
       ...safeTransformOptions, bundle: true, write: false, logLevel: 'silent', format: 'esm',
@@ -252,7 +292,7 @@ export class ReaderSources {
         })
         api.onLoad({ filter: /.*/, namespace: 'inline' }, args => {
           const { path, inline, loader } = entries.get(Number(args.path))!
-          return { contents: loader === 'js' ? this.moduleSource(path, inline!) : inline, loader }
+          return { contents: loader === 'js' ? this.moduleSource(path, this.scriptImages(inline!, document ?? path)) : inline, loader }
         })
         api.onLoad({ filter: /.*/, namespace: 'project' }, args => {
           if (inlineAsset.test(args.path)) return { contents: this.asset(args.path), loader: 'text' }
@@ -260,7 +300,7 @@ export class ReaderSources {
           if (!loader) throw new Error('不支持的导入 ' + args.path)
           const original = this.text(args.path)
           const body = this.markTextOrigins ? markJsxRows(args.path, original) : original
-          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, body), loader }
+          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, this.scriptImages(body, document ?? args.path)), loader }
         })
       } }],
     })
@@ -280,8 +320,8 @@ export class ReaderSources {
     return text
   }
 
-  async scripts(entries: Map<number, ReaderEntry>, map?: ReaderImportMap) {
-    const files = await this.build(entries, map)
+  async scripts(entries: Map<number, ReaderEntry>, map?: ReaderImportMap, document?: string) {
+    const files = await this.build(entries, map, document)
     const graph: WebModuleGraph = { entries: {}, modules: {} }
     const code = new Map<number, string>()
     for (const [id] of entries) graph.entries[id] = 'entry-' + id + '.js'
@@ -376,7 +416,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     t.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
   const bindings = hasMap ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
   const importMap = bindings && { document: owner, bindings }
-  const scripts = sources && entries.size ? await sources.scripts(entries, importMap) : undefined
+  const scripts = sources && entries.size ? await sources.scripts(entries, importMap, owner) : undefined
   let output = '', imageIndex = 0
   for (let i = 0; i < tokens.length; i++) {
     const { kind, name, attributes = [], span } = tokens[i]
@@ -454,7 +494,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
           const path = sources.path(owner, ref)
           if (sheet ? !/\.css$/i.test(path) : !/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
           const bundled = sheet ? await sources.stylesheet(sources.text(path), path) :
-            type === 'module' ? scripts!.code.get(i)! : await minify(sources.text(path))
+            type === 'module' ? scripts!.code.get(i)! : await minify(sources.scriptImages(sources.text(path), owner))
           const uri = 'data:text/' + (sheet ? 'css' : 'javascript') + ';charset=utf-8,' + encodeURIComponent(bundled)
           replacement = a.name + '="' + escapeHtml(uri) + '"'
         } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {
@@ -486,7 +526,8 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       tag = tag.replace(/^<img/i, match => match + ' data-guoling-source-image="' + imageIndex++ + '"')
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
-      const code = slice(++i)
+      const raw = slice(++i)
+      const code = sources && js && !scripts?.code.has(i - 1) ? sources.scriptImages(raw, owner) : raw
       // The local sheet carries per-view conditions next to each rule.
       // A CSS minifier discards those comments and changes the source that
       // a subsequent hot edit must match. Its writer never emits asset URLs.
