@@ -14,6 +14,8 @@ import { moduleImportReferences } from '../../shared/runtime/moduleImportReferen
 import { Marked } from 'marked'
 import { cssUrlReferences } from '../../shared/composition/projectReferences'
 import { renderReaderMath } from '../../shared/document/readerMath'
+import { tableHtml } from '../../shared/document/html'
+import { parseDocumentMarkdown } from '../../shared/document/markdown'
 import { renderDocumentMath } from '../../shared/document/render'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
@@ -39,7 +41,17 @@ export async function renderTextOriginal(source: string, path: string): Promise<
   let body = '<pre>' + escapeHtml(text) + '</pre>'
   if (/\.(?:md|markdown)$/i.test(path)) {
     const markdown = new Marked({
-      renderer: { html: token => escapeHtml(token.text) },
+      renderer: {
+        html: token => escapeHtml(token.text),
+        code(token) {
+          // A table with spans or a disabled header is saved as a document object.
+          if (token.lang !== 'cw-object-v1') return false
+          const parsed = parseDocumentMarkdown(token.raw, { target: 'file', createId: () => crypto.randomUUID() })
+          if (parsed.status !== 'valid') return false
+          const [block] = parsed.document.content.blocks
+          return block?.type === 'table' ? tableHtml(block, 'reader') : false
+        },
+      },
       extensions: [{
         name: 'formula', level: 'inline', start: value => value.indexOf('$'),
         tokenizer(value) {
