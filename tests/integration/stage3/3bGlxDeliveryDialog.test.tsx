@@ -44,13 +44,17 @@ it('keeps the ordered subset, entry and repair when locating the original, witho
     deliver={request => deliver(revision, glxDeliveryRequestSchema.parse(request))} />
   const ui = render(view(true, 7))
   choose('指定页面')
+  const actions = screen.getByRole('button', { name: '导出网页' }).closest('footer')!
+  expect(within(actions).getByRole('status')).toHaveTextContent('请勾选要交付的页面')
   for (const n of [4, 2]) fireEvent.click(screen.getByRole('checkbox', { name: '选择第 ' + n + ' 页' }))
+  expect(within(actions).getByRole('status')).toHaveTextContent('请处理范围外的跳转目标')
   expect(screen.getByLabelText('交付入口')).toHaveValue('p4')
   expect(screen.getByRole('button', { name: '导出网页' })).toBeDisabled()
   submit('第 2 页上移')
   expect(screen.getByLabelText('交付入口')).toHaveValue('p2')
   enter('交付入口', 'p4')
   enter('处理范围外目标 · 内部通知', 'page:p2')
+  expect(actions).toHaveTextContent('仅交付所选 2 页')
   submit('定位原稿')
   expect(onLocate).toHaveBeenCalledWith('p4', undefined)
   ui.rerender(view(false, 7))
@@ -129,6 +133,23 @@ it('exports a chosen slide shot, resets the crop for Word, and locates static an
   expect(onClose).toHaveBeenCalledOnce()
 })
 
+it('explains the active format when an earlier print crop is outside the selected pages', () => {
+  const project = orderedPages()
+  render(<GlxDeliveryDialog files={Object.keys(project.files)} project={project} protectedByPassword={false}
+    onClose={vi.fn()} deliver={vi.fn()} />)
+  choose('打印 / PDF')
+  enter('打印取景', 'detail')
+  choose('指定页面')
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择第 1 页' }))
+  expect(screen.getByRole('status')).toHaveTextContent('请重新选择取景')
+  choose('离线网页')
+  choose('增强档')
+  fireEvent.click(screen.getByRole('checkbox', { name: '限制文本选择和复制' }))
+  expect(screen.getByRole('status')).toHaveTextContent('请开启复制限制或填写一种水印')
+  enter('可见水印', '作者')
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+})
+
 it('only preloads all pages when requested by the author for a multi-page export', async () => {
   const project = orderedPages()
   const deliver = vi.fn().mockResolvedValue(null)
@@ -198,6 +219,21 @@ it('keeps an existing password-protected project protected by default and requir
   submit('另存工程')
   await waitFor(() => expect(screen.getByRole('button', { name: '另存工程' })).toBeEnabled())
   expect(deliver).toHaveBeenLastCalledWith({ type: 'project', passphrase: null })
+})
+
+it('shows the filename first and keeps distinct paths for same-named originals', async () => {
+  const deliver = vi.fn().mockResolvedValue(null)
+  const fullPath = '插图/封面.png'
+  render(<GlxDeliveryDialog files={['web/123/入口.html', '备选/封面.png', fullPath]} protectedByPassword={false}
+    onClose={vi.fn()} deliver={deliver} />)
+  choose('单个原件')
+  expect(screen.getByRole('option', { name: '入口.html' })).toHaveValue('web/123/入口.html')
+  expect(screen.getByRole('option', { name: '封面.png · 备选' })).toHaveValue('备选/封面.png')
+  expect(screen.getByRole('option', { name: '封面.png · 插图' })).toHaveValue(fullPath)
+  enter('选择原件', fullPath)
+  expect(screen.getByLabelText('选择原件')).toHaveAttribute('title', fullPath)
+  submit('导出原件')
+  await waitFor(() => expect(deliver).toHaveBeenCalledWith({ type: 'original', sourcePath: fullPath }))
 })
 
 it('passes only the selected original and keeps a failed delivery open', async () => {
