@@ -50,6 +50,10 @@
 .glx-find nav button[aria-pressed=true] { font-weight: 600; }
 .glx-find-scope, .glx-find footer { flex-wrap: wrap; gap: 12px; }
 .glx-find-scope span { margin-left: auto; color: var(--text-secondary); }
+.glx-find-page {
+  max-width: 13em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--accent); font-weight: 600;
+}
 .glx-find-scope details { position: relative; }
 .glx-find-scope details > div {
   position: absolute; z-index: 1; top: 100%; left: -62px; width: min(278px, 70vw);

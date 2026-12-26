@@ -1279,7 +1279,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       example={example.style} onClose={() => setExample(undefined)} />}
     {rename && <GlxRename name={project.manifest.title} onClose={() => setRename(false)}
       commit={projectTitle => onEdit([{ op: 'page.update', pageId, patch: {}, projectTitle }])} />}
-    <GlxSearch key={'search:' + documentId + ':' + snapshot.epoch} open={!!search} initialMode={search ?? 'search'} project={project} pageId={pageId} selectedPages={selectedPages}
+    <GlxSearch key={'search:' + documentId + ':' + snapshot.epoch} open={!!search} initialMode={search ?? 'search'} project={project}
+      pageId={focus?.ownerPageId ?? pageId} selectedPages={focus ? undefined : selectedPages}
+      activeSource={search && focus?.textSource ? editor.current?.activePath?.() ?? focus.path : undefined}
       previewRoot={root}
       revision={snapshot.revision} pausedPageId={pausedPage?.id} readOnly={blocked || preview}
       undoHead={snapshot.undoHead} drafts={search ? editor.current?.drafts?.() : undefined} commands={commands} onClose={() => setSearch(undefined)} onEdit={writeSources}
@@ -1304,6 +1306,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         if ((sourceRange || !item.pageId && !item.cell) && editor.current?.openSource?.(item.path, sourceRange)) return
         if (item.pageId && !sourceRange && !item.cell) locate(item.pageId, item.blockId)
         if (sourceRange || !item.pageId || item.cell) {
+          if (sourceRange && item.pageId && item.pageId !== pageId && !focus && !preview && !blocked) onPage(item.pageId)
           onOpen(item.path, item.cell ? { x: 0, y: 0, cell: item.cell, sheet: item.sheet } : undefined,
             item.blockId ?? (item.pageId ? null : undefined), sourceRange, item.pageId)
         }
