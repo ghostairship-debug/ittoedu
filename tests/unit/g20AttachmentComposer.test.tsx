@@ -83,6 +83,24 @@ it('clears only recovered HTML paste warnings after successful replacement image
   expect(screen.getByText('这张图片没有读取成功')).toBeVisible()
 })
 
+it('starts each text preview at the top when switching between same-name snapshots', async () => {
+  const { api, store } = await fixture()
+  const refs = await Promise.all(['甲组', '乙组'].map(async group => {
+    const snapshot = await store.receiveBytes({ name: '记录.txt', bytes: strToU8(group + '\n' + '观察记录\n'.repeat(100)), source: { kind: 'paste' } })
+    return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
+  }))
+  render(<AttachmentComposer api={api} value={refs} onChange={() => {}} />)
+  await waitFor(() => expect(screen.getAllByText('记录.txt')).toHaveLength(2))
+  const triggers = screen.getAllByText('记录.txt').map(label => label.closest('summary')!)
+  for (const [index, group] of ['甲组', '乙组'].entries()) {
+    fireEvent.click(triggers[index])
+    fireEvent.click(within(triggers[index].closest('details')!).getByRole('button', { name: '预览材料内容' }))
+    const text = await screen.findByText(new RegExp('^' + group), { selector: 'pre' })
+    if (index === 0) text.scrollTop = 450
+    else expect(text.scrollTop).toBe(0)
+  }
+})
+
 it('closes only the removed snapshot preview when attachments share a name', async () => {
   const { api } = await fixture()
   render(<Harness api={api} changed={() => {}} />)

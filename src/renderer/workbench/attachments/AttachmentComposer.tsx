@@ -106,7 +106,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const [imageModes, setImageModes] = useState<Record<string, 'auto' | 'all'>>({})
   const [extracting, setExtracting] = useState<{ name: string; loaded: number; total: number } | null>(null)
   const [previewSelection, setPreviewSelection] = useState<Record<string, string>>({})
-  const [preview, setPreview] = useState<{ id: string; name: string; text?: string; url?: string; mediaType?: string } | null>(null)
+  const [preview, setPreview] = useState<{ id: string; name: string; representationId?: string; text?: string; url?: string; mediaType?: string } | null>(null)
   const current = useRef(value), change = useRef(onChange), live = useRef(true), request = useRef<string | null>(null), composing = useRef(false)
   current.current = value; change.current = onChange
   useEffect(() => {
@@ -343,7 +343,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     const read = await api!.readRepresentation(snapshot.id, representation.id)
     if (!live.current || !current.current.some(ref => ref.attachmentId === snapshot.id)) return
     const url = representation.kind !== 'text' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
-    setPreview({ ...owner, ...(url ? { url, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
+    setPreview({ ...owner, representationId: representation.id, ...(url ? { url, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
   })
   const details = <AttachmentDetails value={value} snapshots={snapshots} workspaceDirectory={workspaceDirectory}>{(groups, folders) => <>
     {typeof children === 'function' ? busy && <div className="attachment-composer__status"><span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span></div>
@@ -432,7 +432,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     <DismissibleError message={error} onDismiss={() => setError('')} />
     {pasteIssue && <DismissibleError onDismiss={() => setPasteIssue(undefined)} message={pasteIssue.invalid
       ? `HTML 中有 ${pasteIssue.invalid} 张图片数据无效，请复制这些图片后重试` : 'HTML 图片不含可读取的本地字节，请复制图片本身或保存后添加附件'} />}
-    {preview && groups.has(preview.id) && <div role="dialog" aria-label={`附件预览：${preview.name}`} className="attachment-composer__preview">
+    {preview && groups.has(preview.id) && <div key={JSON.stringify([preview.id, preview.representationId])} role="dialog" aria-label={`附件预览：${preview.name}`} className="attachment-composer__preview">
       <div className="attachment-composer__options"><strong>{preview.name}{folders.has(preview.id) && ' · ' + folders.get(preview.id)}</strong><button type="button" onClick={() => setPreview(null)}>关闭预览</button></div>
       {preview.url && preview.mediaType?.startsWith('video/') ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />
         : preview.url && preview.mediaType?.startsWith('audio/') ? <audio controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%' }} />
