@@ -60,6 +60,11 @@ export function currentExecutionStatus(projection: ExecutionProjection): string 
       : item.data.label || ({ partial: '部分完成', failed: '已中断', interrupted: '已中断', stopped: '已停止', cancelled: '已停止' } as Record<string, string>)[item.data.status ?? ''] || '本轮已结束'
   }
   const phase = item.data.phase
+  // A generation snapshot can carry a short progress update. Unlike the
+  // shared phase label, its text is replaced on each run.state snapshot.
+  const progress = item.content[0]
+  if (phase === 'generating' && item.source === 'builtin' && item.data.status === 'running'
+    && progress?.kind === 'text' && progress.text) return progress.text
   const labels = { 'waiting-response': '等待模型响应', generating: '正在生成／思考', tool: '工具执行中', retry: '等待重试', user: '等待你的回答', context: '正在整理上下文', ended: '本轮已结束' }
   const label = phase ? labels[phase] : item.data.label || (item.data.status === 'waiting' ? '等待你的回答' : '等待模型响应')
   return phase === 'waiting-response' && item.data.lastReceivedAt !== undefined

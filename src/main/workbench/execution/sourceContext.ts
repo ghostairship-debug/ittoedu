@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
+import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
@@ -12,6 +13,13 @@ import { readPresetMaterial, type PresetRead } from './presetMaterial'
 // Keep this first-turn preview small. Larger sources remain available through ordinary tools.
 const sourceBudget = 8_000
 type SourcePreview = { version: string; sampled: boolean }
+
+/** After fitReferenceTexts, the compiler includes these originals in the
+ * user message. A source-only attachment still needs a material read. */
+export function inlineSourceAttachments(attachments: readonly InputAttachmentReference[]) {
+  return attachments.every(ref => ref.representationId === 'original-text' && ref.delivery !== 'source'
+    && ref.role !== 'target' && !ref.region)
+}
 
 /** An entire pinned source already reached the model without a file.read call.
  * Reuse its original identity for change notices, never advance the edit basis. */
@@ -61,7 +69,7 @@ export function completePinnedSourceMessage(input: PresetRead['record']['input']
   documentPaths: PresetRead['record']['documentPaths'], versions: ReadonlyMap<string, SourcePreview>,
   sources?: ModelChatMessage): ModelChatMessage | undefined {
   const root = input.workspaceRoot
-  if (!root || !sources || input.inputContext?.attachments.length || input.materials) return
+  if (!root || !sources || input.materials || !inlineSourceAttachments(input.inputContext?.attachments ?? [])) return
   const { paths, complete } = wholeFilePins(input, documentPaths)
   if (!complete || !paths.length || paths.length !== versions.size) return
   const seen = new Map([...versions].map(([file, preview]) => [normalizeWorkspacePath(file), preview]))
@@ -99,14 +107,16 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const root = input.workspaceRoot
   if (!root || run.permission === 'read-only') return
   const { paths } = wholeFilePins(input, documentPaths)
-  // A single table has its own entry. Mixed pins share the existing source
-  // budget, without duplicating an attachment or material handoff.
-  const plain = !input.inputContext?.attachments.length && !input.materials
+  // A lone table has its own entry. With other sources, preview just the
+  // pinned files here. The compiler already sends inline attachment text.
+  const attachments = input.inputContext?.attachments ?? []
+  const plain = !input.materials && inlineSourceAttachments(attachments)
+  const mixed = paths.length > 1 || attachments.length > 0
   const parts: string[] = [], missing: string[] = []
   let remaining = sourceBudget
   for (const requested of paths) {
     if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(requested)
-      && !(plain && (/\.(?:txt|md|markdown|json)$/i.test(requested) || paths.length > 1 && /\.(?:csv|tsv)$/i.test(requested)))) continue
+      && !(plain && (/\.(?:txt|md|markdown|json)$/i.test(requested) || mixed && /\.(?:csv|tsv)$/i.test(requested)))) continue
     if (remaining <= requested.length) { missing.push(requested); continue }
     try {
       const file = path.resolve(root, requested)

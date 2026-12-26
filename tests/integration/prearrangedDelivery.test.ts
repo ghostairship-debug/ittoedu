@@ -22,6 +22,42 @@ function checkAuthorTurn(requests: ModelRequest[], ...originals: string[]) {
   return JSON.stringify(author.messages)
 }
 
+it.each([false, true])('delivers an inline text attachment once per request (with a pinned note: %s)', async mixed => {
+  const { send, requests, materials, workspaceRoot } = await creationWorkspace(turn => turn === 1 ? deliver : code)
+  const schedule = '小熊剧场 22 分钟\n白兔剧场 25 分钟'
+  const attachment = await materials.receiveBytes({ name: '剧目.txt', source: { kind: 'file' }, bytes: Buffer.from(schedule) })
+  const note = '两场联演，不计转场时间。'
+  if (mixed) await writeFile(join(workspaceRoot, '说明.txt'), note)
+  const instruction = '根据附件新建 demo.js，导出联演时长。'
+  const end = await send(instruction, mixed ? ['说明.txt'] : [], [], [
+    { attachmentId: attachment.id, representationId: 'original-text', delivery: 'inline', role: 'reference' },
+  ])
+  expect(checkAuthorTurn(requests, schedule, ...(mixed ? [note] : []))).toContain(instruction)
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(end.requests.map(r => r.requestId)).toEqual(requests.map(r => r.requestId))
+  expect(await readFile(join(workspaceRoot, 'demo.js'), 'utf8')).toBe(code)
+})
+
+it('keeps a source-only text attachment available to file.read without offering direct delivery', async () => {
+  const { send, requests, materials, workspaceRoot } = await creationWorkspace(turn => turn === 1
+    ? { name: 'file.read', input: { source: 'material', sourceId: attachment.id } } : '四十七分钟。')
+  const text = '内部排演时长 47 分钟'
+  const attachment = await materials.receiveBytes({ name: '场次.txt', source: { kind: 'file' }, bytes: Buffer.from(text) })
+  const end = await send('查一下附件里的排演时长。', [], [], [
+    { attachmentId: attachment.id, representationId: 'original-text', delivery: 'source', role: 'reference' },
+  ])
+  expect(requests).toHaveLength(2)
+  const tools = requests[0].tools?.map(t => t.name)
+  expect(tools).not.toContain(deliver.name)
+  expect(tools).toContain('file.read')
+  expect(JSON.stringify(requests[0].messages)).toContain(attachment.id)
+  expect(JSON.stringify(requests[0].messages)).not.toContain(text)
+  expect(end.tools[0].result).toMatchObject({ kind: 'read',
+    data: { attachmentId: attachment.id, sections: [{ kind: 'text', text, truncated: false }] } })
+  expect(JSON.stringify(requests[1].messages)).toContain(text)
+  expect(await readdir(workspaceRoot)).toEqual([])
+})
+
 it('binds the second response to one new file in the same run and keeps the source out of chat', async () => {
   const { send, requests, runs, workspaceRoot } = await creationWorkspace(turn => turn === 1 ? deliver : code)
   const brief = '书屋课表\n只列公开场次', csv = '剧名,时长\n小熊,47'

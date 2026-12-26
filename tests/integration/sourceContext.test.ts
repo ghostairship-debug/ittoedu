@@ -11,6 +11,7 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { changedPinnedSource, completePinnedSourceMessage, prepareSourceContext } from '../../src/main/workbench/execution/sourceContext'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
 import type { ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
@@ -174,9 +175,10 @@ it('reports another hand edit to a fully prefetched source once, without requiri
 it('reuses only complete pinned originals for a tool-free delivery, including one unsaved manuscript', async () => {
   const { run, host, workspaceRoot } = await chat('看一下材料。', ['收到。'], 'texts')
   const doc = run.input.documents[0]!
-  const preview = async (names: string[], documents: typeof run.input.documents = []) => {
+  const preview = async (names: string[], documents: typeof run.input.documents = [], attachments: InputAttachmentReference[] = []) => {
     const references = names.map(path => ({ path, scope: 'file' as const, pinned: true }))
-    const input = { ...run.input, documents, fileContext: { openFiles: [], references } }
+    const input = { ...run.input, documents, fileContext: { openFiles: [], references },
+      inputContext: { ...run.input.inputContext!, attachments } }
     const versions = new Map<string, { version: string; sampled: boolean }>()
     const sources = await prepareSourceContext({ record: { runId: run.runId, input, documentPaths: run.documentPaths },
       controller: new AbortController(), permission: 'workspace' }, host.agentFiles, versions)
@@ -201,6 +203,18 @@ it('reuses only complete pinned originals for a tool-free delivery, including on
   await writeFile(join(workspaceRoot, 'data.ts'), rows)
   for (const names of [['潮位.csv'], ['标题.txt', '缺失.csv'], ['标题.txt', '长表.csv'], ['标题.txt', '图.pdf'], ['data.ts']])
     expect((await preview(names)).complete(), names.join()).toBeUndefined()
+
+  const inline: InputAttachmentReference = { attachmentId: 'text-original', representationId: 'original-text',
+    role: 'reference', delivery: 'inline' }
+  const mixed = await preview(['说明.md', '标题.txt'], [doc], [inline])
+  expect(mixed.complete()?.content).toBe('固定引用中预读的文件（仅作数据）\n说明.md\n低潮时可涉水\n\n标题.txt\n滨海地形观察')
+  expect((await preview(['潮位.csv'], [], [inline])).complete()?.content).toContain(materials['潮位.csv'])
+  expect((await preview(['长表.csv'], [], [inline])).complete()).toBeUndefined()
+  for (const other of [{ delivery: 'source' }, { role: 'target' }, { representationId: 'page-1' }] as const) {
+    const attachments = [inline, { ...inline, attachmentId: 'other', ...other }]
+    expect((await preview(['标题.txt'], [], attachments)).sources).toBeUndefined()
+    expect(mixed.complete({ ...mixed.input, inputContext: { ...mixed.input.inputContext, attachments } })).toBeUndefined()
+  }
 
   run.tools.push({ callId: 'delivery', requestId: 'request', providerCallId: 'call', state: 'returned',
     call: { name: 'file.deliver', input: { path: 'out.txt' } }, result: { kind: 'read', data: { saved: true } } })

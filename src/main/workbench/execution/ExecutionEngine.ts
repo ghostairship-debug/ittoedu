@@ -140,7 +140,7 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { changedPinnedSource, completePinnedSourceMessage, hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { changedPinnedSource, completePinnedSourceMessage, hasChangedSourcePreview, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
 import { creationEntry, creationPlan, deliveryTarget, fileDelivery, withCreationEntry } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
@@ -3497,7 +3497,7 @@ export class ExecutionEngine {
         wholeSources = completePinnedSourceMessage(frozen, documentPaths, sourceVersions, sources)
       }
       const offerDelivery = offerCreation && !history.length && !continuation && !frozen.materials
-        && !frozen.inputContext?.context.length && !frozen.fileContext?.officeCard && !options?.frozenReview
+        && !frozen.context?.length && !frozen.fileContext?.officeCard && !options?.frozenReview && inlineSourceAttachments(attachments)
         && (wholeSources || newWorkspace && !fileReadPaths.length) && tools.some(t => t.name === 'file.write')
       if (offerDelivery) {
         // Keep one-turn writes, local patches and write+check available without
@@ -4629,6 +4629,28 @@ export class ExecutionEngine {
     if (!await flush()) return undefined
     return { summary: summary ?? '该存档区间没有新的公开文本；原记录可按来源回读。', throughMessage: Math.min(until, record.messages.length) }
   }
+  private trackResponse(record: ExecutionRunRecord, request: ExecutionRunRecord['requests'][number],
+    event: ModelEvent, dispatchedAt: number) {
+    const { requestId } = request
+    if (event.requestId !== requestId) throw new Error('模型响应不属于当前请求')
+    // A local adapter failure (including missing credentials) is not a Provider event.
+    if (request.firstEventWaitMs === undefined && event.type !== 'response.failed' && event.type !== 'response.activity') {
+      request.firstEventWaitMs = Math.max(0, this.now() - dispatchedAt)
+      this.timing(record, `${record.runId}:${requestId}:first-event`, 'provider.first-event', { requestId,
+        detail: { eventType: event.type } })
+    }
+    if (request.firstContentWaitMs === undefined && (event.type === 'text.delta' && event.text.length > 0
+      || event.type === 'tool.delta' && event.argumentsDelta.length > 0
+      || event.type === 'response.completed' && (typeof event.assistant.content === 'string' && event.assistant.content.length > 0
+        || event.toolCalls.some(call => call.argumentsText.length > 0)))) {
+      request.firstContentWaitMs = Math.max(0, this.now() - dispatchedAt)
+      this.timing(record, `${record.runId}:${requestId}:first-content`, 'provider.first-content', { requestId,
+        detail: { contentKind: event.type === 'tool.delta' ? 'tool-arguments'
+          : event.type === 'response.completed' ? typeof event.assistant.content === 'string' && event.assistant.content.length > 0
+            ? 'assistant.final' : 'tool-arguments.final' : 'text' } })
+    }
+  }
+
   private async auxiliaryText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
     kind: 'context-summary' | 'page-repair' | 'game-author' | 'file-author', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
     const { record } = active
@@ -4639,16 +4661,39 @@ export class ExecutionEngine {
       selection: { connectionId: selection.connection.id, connectionRevision: selection.connection.revision,
         provider: selection.connection.provider, model: selection.model, billingKind: selection.connection.billing.kind } }
     record.requests.push(request); await this.checkpoint(record)
-    await this.event(record, 'run-state', 'run.state', { status: 'running', phase: summary ? 'context' : 'generating',
-      label: summary ? '正在整理上下文，保留目标和已有结论' : kind === 'file-author' ? '正在创作文件'
+    const author = kind === 'file-author'
+    await this.event(record, 'run-state', 'run.state', { status: 'running', requestId,
+      phase: summary ? 'context' : author ? 'waiting-response' : 'generating',
+      label: summary ? '正在整理上下文，保留目标和已有结论' : author ? '等待模型响应'
         : kind === 'game-author' ? '正在创作游戏规则和画面' : '正在修复网页运行错误' })
     try {
-      timing.adapterEnteredAt = this.now()
-      const stream = context.prepared ? context.prepared.stream(requestId, { signal: active.controller.signal })
+      const dispatchedAt = timing.adapterEnteredAt = this.now()
+      const streamOptions: ModelStreamOptions = { signal: active.controller.signal, onTiming: t => { timing.provider = { ...t } } }
+      const stream = context.prepared ? context.prepared.stream(requestId, streamOptions)
         : this.options.provider.stream({ requestId, selection, messages: context.messages, tools: [],
-          sessionAffinity: { key: `conversation:${active.affinityConversationId}:${kind}` } }, { signal: active.controller.signal })
+          sessionAffinity: { key: `conversation:${active.affinityConversationId}:${kind}` } }, streamOptions)
+      let characters = 0, lastProgress = 0
       for await (const event of stream) {
         if (active.stopped) break
+        this.trackResponse(record, request, event, dispatchedAt)
+        // Show receipt progress, never stream file contents into the chat.
+        if (author) {
+          if (event.type === 'response.started') {
+            request.actualModel = event.actualModel
+            request.responseId = event.responseId
+          }
+          const firstText = !characters && event.type === 'text.delta'
+          if (event.type === 'text.delta') characters += event.text.length
+          if (event.type === 'response.activity' || event.type === 'response.started' || firstText
+            || event.type === 'text.delta' && this.now() - lastProgress >= 1000) {
+            lastProgress = event.type === 'response.activity' ? event.receivedAt : this.now()
+            const generating = !!request.responseId || !!characters
+            await this.event(record, 'run-state', 'run.state', { status: 'running', requestId,
+              phase: generating ? 'generating' : 'waiting-response', lastReceivedAt: lastProgress,
+              receivedSource: event.type === 'response.activity' ? event.source : 'data',
+              ...(generating ? { text: characters ? '正在创作文件 · 已接收 ' + characters + ' 字符' : '正在创作文件' } : {}) })
+          }
+        }
         if (event.type === 'usage.reported') {
           request.usage = structuredClone(event.usage)
           request.inputTokens = event.usage.inputTokens; request.outputTokens = event.usage.outputTokens
@@ -6822,6 +6867,7 @@ export class ExecutionEngine {
     }
     await this.execute(active, tool, { kind: 'read', data: { path: saved, saved: true } })
     const inspection = /\.html?$/i.test(saved) ? await this.inspectWrittenPage(active, [write], steering) : undefined
+    if (inspection) active.entryMenu = pageFollowupTools(active.workspaceTools!)
     return { path: saved, inspection }
   }
 
@@ -7160,7 +7206,6 @@ export class ExecutionEngine {
         const workflowAtDispatch = workflowSignature()
         let completed: Extract<ModelEvent, { type: 'response.completed' }> | undefined
         let readableTextStarted = false
-        let firstProviderEvent = false, firstContent = false
         // This is adapter entry, not proof that fetch opened a connection or sent bytes.
         await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'waiting-response', requestId, label: '等待模型响应' })
         this.timing(record, `${record.runId}:${requestId}:dispatched`, 'request.dispatched', { requestId })
@@ -7178,25 +7223,7 @@ export class ExecutionEngine {
             // A stopped adapter may still report a trusted not-sent/unknown terminal fact.
             // Never process content or tool calls after stop.
             if (active.stopped && event.type !== 'response.failed') break
-            if (event.requestId !== requestId) throw new Error('模型响应不属于当前请求')
-            // A local adapter failure (including missing credentials) is not a Provider event.
-            if (!firstProviderEvent && event.type !== 'response.failed' && event.type !== 'response.activity') {
-              firstProviderEvent = true
-              request.firstEventWaitMs = Math.max(0, this.now() - dispatchedAt)
-              this.timing(record, `${record.runId}:${requestId}:first-event`, 'provider.first-event', { requestId,
-                detail: { eventType: event.type } })
-            }
-            if (!firstContent && (event.type === 'text.delta' && event.text.length > 0
-              || event.type === 'tool.delta' && event.argumentsDelta.length > 0
-              || event.type === 'response.completed' && (typeof event.assistant.content === 'string' && event.assistant.content.length > 0
-                || event.toolCalls.some(call => call.argumentsText.length > 0)))) {
-              firstContent = true
-              request.firstContentWaitMs = Math.max(0, this.now() - dispatchedAt)
-              this.timing(record, `${record.runId}:${requestId}:first-content`, 'provider.first-content', { requestId,
-                detail: { contentKind: event.type === 'tool.delta' ? 'tool-arguments'
-                  : event.type === 'response.completed' ? typeof event.assistant.content === 'string' && event.assistant.content.length > 0
-                    ? 'assistant.final' : 'tool-arguments.final' : 'text' } })
-            }
+            this.trackResponse(record, request, event, dispatchedAt)
             if (event.type === 'response.started') {
               request.actualModel = event.actualModel; request.responseId = event.responseId
               await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: '正在生成', lastReceivedAt: this.now(), receivedSource: 'data' })

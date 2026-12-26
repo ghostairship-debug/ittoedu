@@ -14,6 +14,7 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { readMaterialResource, readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
@@ -64,11 +65,22 @@ export async function creationWorkspace(
   })
   const delegation = new DelegationJobService({ directory: join(dir, 'jobs'), copyRootBase: join(dir, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  function fileContext(runId: string) {
+    const access = host.tools.runFileAccess(runId)!
+    return { runId, workspaceRoot: access.workspaceRoot!, permission: access.permission }
+  }
   host.tools.configureHostServices({
     jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }),
+    materials: {
+      admit: async (_, ids) => {
+        for (const id of ids) { await materials.readSnapshot(id); attachmentIds.add(id) }
+      },
+      read: (runId, name, raw) => readRunMaterial(materials, attachmentIds, runId, name, raw,
+        source => files.readCurrentMaterial(fileContext(runId), source)),
+      readResource: ({ resourceId, purpose }) => readMaterialResource(materials, attachmentIds, resourceId, undefined, purpose),
+    },
     taskInputs: { freeze: (runId, sources, options) => {
-      const access = host.tools.runFileAccess(runId)!
-      const context = { runId, workspaceRoot: access.workspaceRoot!, permission: access.permission }
+      const context = fileContext(runId)
       return freezeTaskInputs(sources, {
         assertActive: () => { host.tools.runFileAccess(runId) }, isMaterial: source => attachmentIds.has(source),
         material: async source => {
@@ -108,7 +120,7 @@ export async function creationWorkspace(
     yield reply(request, answer(requests.length, request))
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, creationCoordination,
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, materials, creationCoordination,
     events: new ExecutionEventStore({ directory: join(dir, 'events') }),
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })

@@ -2022,6 +2022,20 @@ const scriptFailure = { ...submitPage, input: { ...submitPage.input, content:
   submitPage.input.content.replace('</body>', '<p>不要回传整页</p><script>counter++;</script></body>') } }
 const fixScript = JSON.stringify({ 1: 'let counter = 1;' })
 
+it('uses no tools for both authoring and repairing a located script in a direct delivery', async () => {
+  const { send, documents, workspace, requests } = await fixture([
+    { name: 'file.deliver', input: { path: 'index.html' } }, scriptFailure.input.content, fixScript,
+  ])
+  previewPage(documents, 'missing-counter', workspace.rootPath)
+  const run = await send('创建能点击加一的计数网页。')
+  expect(run.requests.map(r => r.kind)).toEqual([undefined, 'file-author', 'page-repair'])
+  expect(requests.slice(1).map(toolsIn)).toEqual([[], []])
+  expect(JSON.stringify(requests[2].messages)).toContain('counter++;')
+  expect(JSON.stringify(requests[2].messages)).not.toContain('不要回传整页')
+  expect(run.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['file.deliver'])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content.replace('counter++;', 'let counter = 1;'))
+})
+
 it('repairs a located script once with no tools, a host patch, save and original steps', async () => {
   const { send, documents, workspace, requests } = await fixture([scriptFailure, fixScript])
   const clicked = vi.fn(async () => '1')

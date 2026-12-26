@@ -5,6 +5,30 @@ import { ExecutionTimelineReadModel, currentExecutionStatus, executionActivity, 
 const item = (data: ExecutionItem['data']): ExecutionItem => ({ runId: 'run', taskId: 'task', itemId: 'delegate', source: 'builtin', type: 'tool', time: 1, sequence: 1, data, content: [] })
 const receipt = { toolName: 'delegate.agent', label: '执行操作', status: 'pending', output: '{"kind":"read","data":{"status":"running","jobId":"child"}}' }
 
+it('shows file generation progress only for the current snapshot and keeps it out of chat', () => {
+  const projection = emptyExecutionProjection('conversation'), reader = new ExecutionTimelineReadModel(projection)
+  function snapshot(data: ExecutionEvent['data']) {
+    const sequence = projection.cursor + 1
+    const plan = prepareExecutionEvents(projection, [{ eventId: String(sequence), sequence, time: sequence,
+      conversationId: 'conversation', taskId: 'task', runId: 'run', itemId: 'run-state',
+      source: 'builtin', type: 'run.state', update: 'snapshot', data: { status: 'running', ...data } }])
+    applyExecutionProjectionOwned(projection, plan)
+    reader.apply(plan)
+    return reader.entryPage().status
+  }
+  const waiting = { phase: 'waiting-response', requestId: 'bind' } as const
+  expect(snapshot({ ...waiting, lastReceivedAt: 1, receivedSource: 'heartbeat' })).toBe('等待模型响应 · 最近收到服务心跳')
+  expect(snapshot(waiting)).toBe('等待模型响应 · 最近收到服务心跳')
+  expect(snapshot({ ...waiting, requestId: 'author' })).toBe('等待模型响应')
+  expect(projection.items[0].data.receivedSource).toBeUndefined()
+  for (const text of ['正在创作文件', '正在创作文件 · 已接收 123 字符']) {
+    expect(snapshot({ requestId: 'author', phase: 'generating', text })).toBe(text)
+    expect(currentExecutionStatus(projection)).toBe(text)
+  }
+  expect(snapshot({ requestId: 'other', phase: 'generating', label: '正在思考' })).toBe('正在生成／思考')
+  expect(reader.entryPage().entries).toEqual([])
+})
+
 it('shows an ordinary host edit and its commit once without attributing a tool call to the model', () => {
   const projection = emptyExecutionProjection('conversation')
   const reader = new ExecutionTimelineReadModel(projection)

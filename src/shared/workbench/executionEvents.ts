@@ -133,6 +133,12 @@ export function prepareExecutionEvents(previous: ExecutionProjection, events: re
       data: { ...current?.data, ...data },
       content: event.update === 'snapshot' ? content : appendExecutionContent(current?.content ?? [], content),
     }
+    // A run reuses its status item across requests. Receipt times and
+    // heartbeats describe only the request that produced them.
+    if (event.type === 'run.state' && data.requestId && data.requestId !== current?.data.requestId) {
+      if (data.lastReceivedAt === undefined) delete item.data.lastReceivedAt
+      if (data.receivedSource === undefined) delete item.data.receivedSource
+    }
     for (const field of executionDetailKeys) {
       if (event.data[field] !== undefined) delete item.data[`${field}Ref`]
       if (event.data[`${field}Ref`] !== undefined) delete item.data[field]
