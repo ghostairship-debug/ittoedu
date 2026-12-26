@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ImageResultCard } from '../../src/renderer/workbench/ImageResultCard'
+import { WorkspaceMediaSourceProvider, type WorkspaceMediaSource } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
 import type { ImageResultEvent, ImageResultView, ImageResultsDesktopAPI } from '../../src/shared/workbench/imageResultsDesktop'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -47,6 +48,31 @@ function readyView(documentId: string): ImageResultView {
       accountId: 'account', authKind: 'oauth', billing: { kind: 'subscription' }, references: [], querySupport: 'unavailable', charge: 'unknown', requestedImageModel: 'chosen-image' },
   } }
 }
+
+it('offers documents opened after an image card, without changing the chosen target or rereading every tab', async () => {
+  const snapshot: DocumentSnapshot = { documentId: 'project', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '新工程.glx' },
+    model: createGlxModel({ title: '新工程' }), dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const api: ImageResultsDesktopAPI = { read: async () => readyView('workspace:fixture'), list: vi.fn(), subscribe: () => () => {},
+    preview: vi.fn(), edit: vi.fn(), stop: vi.fn(), apply: vi.fn() }
+  const documents = { list: vi.fn(async () => []), read: vi.fn(async (id: string) => id === 'project' ? snapshot : {
+    ...snapshot, documentId: id, binding: { kind: 'untitled', suggestedName: '网页.htm' }, model: { kind: 'text', source: '', resources: {} },
+  }), subscribe: () => () => {} } as unknown as DocumentHostAPI
+  type Tabs = NonNullable<WorkspaceMediaSource['workbookTabs']>['tabs']
+  const renderCard = (tabs: Tabs) => <WorkspaceMediaSourceProvider directory="D:/备课" workbookTabs={{ tabs, prepareOfficeFiles: vi.fn() }}>
+    <ImageResultCard api={api} documents={documents} owner={owner} />
+  </WorkspaceMediaSourceProvider>
+  const { rerender } = render(renderCard([]))
+  const select = await screen.findByLabelText('应用到文档')
+  const project = { kind: 'document' as const, id: 'project', documentId: 'project', glx: true, name: '新工程.glx', path: '', dirty: false, lesson: null }
+  rerender(renderCard([project, { ...project, id: 'text', documentId: 'text', glx: false, name: '说明.txt' }]))
+  expect(await screen.findByRole('option', { name: '新工程.glx' })).toHaveValue('project')
+  fireEvent.change(select, { target: { value: 'project' } })
+  rerender(renderCard([{ ...project, dirty: true }, { ...project, id: 'web', documentId: 'web', glx: false, name: '网页.htm' }]))
+  expect(await screen.findByRole('option', { name: '网页.htm' })).toHaveValue('web')
+  expect(select).toHaveValue('project')
+  expect(documents.list).toHaveBeenCalledOnce()
+  expect(documents.read).toHaveBeenCalledTimes(2)
+})
 
 it('shows distinguishing folders first for identical GLX names and applies by the chosen document ID', async () => {
   const snapshots: DocumentSnapshot[] = ['甲班', '乙班'].map((folder, index) => ({

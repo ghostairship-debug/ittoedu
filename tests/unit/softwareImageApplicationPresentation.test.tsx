@@ -6,6 +6,23 @@ import type { ImageResultEvent, ImageResultView, ImageResultsDesktopAPI } from '
 
 afterEach(cleanup)
 
+it.each(['workspace:fixture', 'document'])('only offers image document navigation for an actual document (%s)', documentId => {
+  const projection = foldExecutionEvents(emptyExecutionProjection('conversation'), [{
+    eventId: 'event1', conversationId: 'conversation', runId: 'run', taskId: 'task', itemId: 'image', sequence: 1, time: 1,
+    source: 'builtin', type: 'image', update: 'snapshot', data: { jobId: 'image', documentId, status: 'ready', label: '生成图片' },
+  }])
+  const locate = vi.fn()
+  const { container } = render(<ExecutionTimeline projection={projection} onLocateDocument={locate} />)
+  const details = container.querySelector<HTMLDetailsElement>('.execution-timeline__card--image>details')!
+  act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
+  const button = screen.queryByRole('button', { name: '定位文档' })
+  if (documentId === 'workspace:fixture') expect(button).toBeNull()
+  else {
+    fireEvent.click(button!)
+    expect(locate).toHaveBeenCalledWith('document')
+  }
+})
+
 it('shows an automatic application after its commit even when image ready arrived first, without polling unrelated text', async () => {
   const owner = { workspaceId: 'workspace', conversationId: 'conversation', runId: 'run', jobId: 'job' }
   const candidate: ImageResultView = { ...owner, source: 'builtin', applications: [], job: {

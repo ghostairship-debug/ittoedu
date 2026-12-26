@@ -1,10 +1,12 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { suggestedImageFrame } from '../../core/v2/glxImage'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { blocksForPage } from '../../core/v2/guolingProject'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
+import { workspaceFormatMatches } from '../../shared/workbench/workspaceLinks'
 import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
@@ -28,6 +30,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [readError, setReadError] = useState(''), [reload, setReload] = useState(0)
   const [available, setAvailable] = useState<DocumentSnapshot[]>([])
+  const tabs = useWorkspaceMediaSource().workbookTabs?.tabs
+  const previousTabs = useRef(tabs)
+  const readOpenedTarget = useRef<((id: string) => void) | null>(null)
   const [destination, setDestination] = useState<{ documentId: string; epoch: string }>()
   const [pageId, setPageId] = useState(''), [blockId, setBlockId] = useState('')
   const [resourceId, setResourceId] = useState(''), [preview, setPreview] = useState<string>(), [prompt, setPrompt] = useState('')
@@ -70,6 +75,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         if (alive && readAgain.delete(id)) refresh(id)
       })
     }
+    readOpenedTarget.current = id => {
+      if (!available.has(id) && !reading.has(id)) refresh(id)
+    }
     void documents.list().then(values => { for (const value of values) accept(value) }).catch(() => {})
     const stop = documents.subscribe(event => {
       if (!alive) return
@@ -98,8 +106,19 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         catch { refresh(head.documentId) }
       }
     })
-    return () => { alive = false; stop() }
+    return () => { alive = false; readOpenedTarget.current = null; stop() }
   }, [documents])
+  // Opening an existing file attaches a session without emitting a document change.
+  useEffect(() => {
+    const previous = previousTabs.current
+    previousTabs.current = tabs
+    if (!tabs || tabs === previous) return
+    const known = new Set(previous?.map(tab => tab.documentId))
+    for (const tab of tabs) {
+      if (tab.kind === 'document' && tab.documentId && !known.has(tab.documentId)
+        && (tab.glx || workspaceFormatMatches(tab.name, 'html'))) readOpenedTarget.current?.(tab.documentId)
+    }
+  }, [tabs])
   useEffect(() => { ++previewGeneration.current; setPreview(undefined); return () => { ++previewGeneration.current } }, [resourceId])
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
   const documentNames = useMemo(() => distinguishTabNames(available.map(({ binding }) => binding.kind === 'file'

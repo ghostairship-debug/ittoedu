@@ -360,7 +360,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       {(facts.application !== undefined || item.type === 'document.commit') && <><dt>文档应用</dt><dd>{application}</dd></>}
       {(facts.save !== undefined || item.type === 'document.save') && <><dt>文件保存</dt><dd>{saving}</dd></>}
     </dl>}
-    {facts.documentId && <p><button type="button" disabled={!onLocateDocument} onClick={() => onLocateDocument?.(facts.documentId!)}>
+    {facts.documentId && !facts.documentId.startsWith('workspace:') && <p><button type="button" disabled={!onLocateDocument} onClick={() => onLocateDocument?.(facts.documentId!)}>
       定位文档{item.data.documentName ? `：${readableExecutionData(item.data.documentName)}` : ''}</button>{!onLocateDocument && <small> 当前视图未连接文档定位</small>}</p>}
     {item.data.approval && <p className="execution-timeline__approval">修改请求：{readableExecutionData(item.data.approval.summary)}
       {item.data.approval.documents.length ? ` · ${item.data.approval.documents.map(readableExecutionData).join('、')}` : ''} · {item.data.decision
