@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
-import { executionCompletionIssues, executionExitDecision, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
+import { executionCompletionIssues, executionExitDecision, runEndSummary, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
 
 const run = (...tools: ExecutionToolRecord[]): SettledExecutionRun => ({
   schemaVersion: 1, runId: 'r', version: 1, status: 'running', createdAt: 1, updatedAt: 1,
@@ -62,6 +62,34 @@ it('reports a rejected extra destination separately from the saved original', ()
   expect(executionCompletionIssues(run(save, extra))).toMatchObject([{
     callId: 'refused', message: '当前稿已保存到 source.html，另存目标 taken.html 被拒，未写入。',
   }])
+})
+
+it('reports the current draft saved in place after a rejected Save As only with a matching later receipt', () => {
+  const rejected = tool('file.save', 'refused', { destination: 'occupied.txt' }, null)
+  rejected.effectTargets = [{ ...source, target: { kind: 'document' } }]
+  rejected.result = { kind: 'error', code: 'delivery-rejected', message: '目标已存在',
+    data: { ...source, status: 'rejected', currentRevision: 2, dirty: true } }
+  const saved = (revision: number, input = {}, epoch = source.epoch) => tool('file.save', 'stored', input, {
+    ...source, epoch, path: 'C:/out/original.txt', status: 'saved', savedRevision: revision, currentRevision: revision, dirty: false,
+  })
+  const report = { callId: 'refused', status: 'unsaved',
+    message: '当前稿已保存到 C:/out/original.txt，另存目标 occupied.txt 被拒，未写入。' }
+  const record = run(rejected, saved(2))
+  expect(executionCompletionIssues(record)).toMatchObject([report])
+  record.status = 'partial'
+  expect(runEndSummary(record)).toBe('当前稿已保存到 C:/out/original.txt，另存目标 occupied.txt 被拒，未写入；剩余工作未完成。')
+  const other = tool('file.save', 'other', {}, { documentId: 'other', epoch: 'copy', path: 'C:/out/occupied.txt',
+    status: 'saved', savedRevision: 1, currentRevision: 1, dirty: false, fileVersion: 'different' })
+  expect(executionCompletionIssues(run(rejected, saved(2), other))[0]!.message).not.toContain('未写入')
+  for (const attempt of [run(saved(2), rejected), run(rejected, saved(3)), run(rejected, saved(2, {}, 'reopened')),
+    run(rejected, saved(2, { destination: 'original.txt' }))]) {
+    expect(executionCompletionIssues(attempt)).toMatchObject([{ status: 'unsaved' }])
+    expect(executionCompletionIssues(attempt)[0]!.message).not.toContain('当前稿已保存到')
+  }
+  record.currentDocuments = { lesson: { epoch: source.epoch, revision: 2, dirty: false, filePath: 'C:/out/other.txt' } }
+  expect(executionCompletionIssues(record)[0]!.message).not.toContain('当前稿已保存到')
+  record.currentDocuments = { lesson: { epoch: source.epoch, revision: 3, dirty: true } }
+  expect(executionCompletionIssues(record)[0]!.message).not.toContain('当前稿已保存到')
 })
 
 it('records an independent replacement at the same path without claiming a fresh export', () => {

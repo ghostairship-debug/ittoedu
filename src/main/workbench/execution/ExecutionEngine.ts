@@ -44,7 +44,7 @@ import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, delegationJobProducer, fileCreated, fileOpened, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
-  currentSourceDiagnostics, verifiableContentDiagnostics, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
+  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedSaveAs, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
 import { ExecutionRunStore } from './ExecutionRunStore'
@@ -2516,8 +2516,9 @@ export class ExecutionEngine {
       continuationDocumentIds: currentIds,
       currentDocuments: Object.fromEntries(snapshots.map(snapshot => [snapshot.documentId,
         { epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty,
-          ...(snapshot.binding.kind === 'file' && isHtmlDocument(snapshot)
-            ? { htmlPath: snapshot.binding.path, fileVersion: 'sha256:' + snapshot.binding.version } : {}) }])) }
+          ...(snapshot.binding.kind !== 'file' ? {} : isHtmlDocument(snapshot)
+            ? { htmlPath: snapshot.binding.path, fileVersion: 'sha256:' + snapshot.binding.version }
+            : { filePath: snapshot.binding.path }) }])) }
   }
 
   private async publishEnd(record: ExecutionRunRecord): Promise<void> {
@@ -5723,7 +5724,10 @@ export class ExecutionEngine {
     const root = record.input.workspaceRoot
     const targetLabel = savedPath && root && isInsideRoot(root, savedPath)
       ? safeDetailString(path.relative(root, savedPath).replace(/\\/g, '/')) : undefined
-    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName),
+    const refused = rejectedSaveAs(tool)?.destination
+    const label = refused ? '另存为 ' + safeDetailString(root && isInsideRoot(root, refused)
+      ? path.relative(root, refused).replace(/\\/g, '/') : refused) : timelineToolLabel(visibleToolName)
+    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label,
       status: stoppedAtApproval ? 'not-started' : serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message

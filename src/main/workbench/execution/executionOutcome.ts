@@ -539,7 +539,7 @@ export interface SettledExecutionRun extends ExecutionRunRecord {
   tools: SettledExecutionTool[]
   /** Proved by the saved GLX binding for settlement and advisory document binding. */
   continuationDocumentIds?: ReadonlyMap<string, string>
-  currentDocuments?: Record<string, { epoch: string; revision: number; dirty: boolean; htmlPath?: string; fileVersion?: string }>
+  currentDocuments?: Record<string, { epoch: string; revision: number; dirty: boolean; htmlPath?: string; filePath?: string; fileVersion?: string }>
 }
 function deliveryDocumentId(record: ExecutionRunRecord, documentId: string): string {
   return (record as SettledExecutionRun).continuationDocumentIds?.get(documentId) ?? documentId
@@ -642,22 +642,29 @@ function currentFileSave(record: SettledExecutionRun, request: SettledExecutionT
   if (!entry || entry.tool.call.name !== 'file.save' || entry.tool.origin === 'host'
     || entry.tool.sourceRunId !== request.sourceRunId) return
   const { fact } = entry, current = record.currentDocuments?.[fact.documentId]
+  const bound = current?.htmlPath ?? current?.filePath
   if (!fact.path || !fact.epoch || !currentSave(fact) || record.documentBindings?.[fact.documentId]
     || isNativeProjectFilename(fact.path) || fact.currentRevision < currentRevision(record, fact.documentId, fact.epoch)
     || current && (current.dirty || current.epoch !== fact.epoch || current.revision !== fact.currentRevision
-      || current.htmlPath && deliveryPath(record, current.htmlPath) !== deliveryPath(record, fact.path))) return
+      || bound && deliveryPath(record, bound) !== deliveryPath(record, fact.path))) return
   return fact
+}
+
+export function rejectedSaveAs(request: ExecutionToolRecord) {
+  if (request.origin === 'host' || request.call.name !== 'file.save' || request.result?.kind !== 'error'
+    || request.result.code !== 'delivery-rejected') return
+  const destination = deliveryInput(request)?.destination
+  const rejected = request.result.data as SaveReceipt | undefined
+  if (typeof destination === 'string' && destination && rejected?.status === 'rejected') return { destination, rejected }
 }
 
 /** Settle a refused Save As from actual file receipts. A later save by the
  * destination's own document proves the requested copy only at the same version. */
 function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTool, saves: RecordedSave[]) {
-  if (request.origin === 'host' || request.call.name !== 'file.save' || request.result?.kind !== 'error'
-    || request.result.code !== 'delivery-rejected' || request.sourceRunId && request.sourceRunId !== record.runId) return
-  const destination = deliveryInput(request)?.destination
-  const rejected = request.result.data as SaveReceipt | undefined
-  if (typeof destination !== 'string' || !destination || rejected?.status !== 'rejected' || rejected.dirty !== false
-    || !rejected.epoch || !Number.isSafeInteger(rejected.currentRevision)
+  const refusal = rejectedSaveAs(request)
+  if (!refusal || request.sourceRunId && request.sourceRunId !== record.runId) return
+  const { destination, rejected } = refusal
+  if (typeof rejected.dirty !== 'boolean' || !rejected.epoch || !Number.isSafeInteger(rejected.currentRevision)
     || rejected.documentId !== deliveryDocument(record, request)) return
 
   const index = record.tools.indexOf(request)
@@ -667,12 +674,19 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
   const kept = deliveryPath(record, saved.path), refused = deliveryPath(record, destination)
   if (kept === refused) return
   const target = saves.findLast(item => item.index > index && item.fact.path && deliveryPath(record, item.fact.path) === refused)
+  const savedInPlaceAfter = latest.index > index && !deliveryInput(latest.tool)?.destination
+  // Only a later in-place save of that exact dirty draft proves the fallback.
+  // A later write at the refused path rules out calling it unwritten.
+  if (rejected.dirty) {
+    if (target || !savedInPlaceAfter || saved.currentRevision !== rejected.currentRevision) return
+    return { saved, destination, settled: false }
+  }
   const copy = currentFileSave(record, request, target)
   if (copy && copy.documentId !== saved.documentId && saved.currentRevision === rejected.currentRevision
     && saved.fileVersion && saved.fileVersion === copy.fileVersion) return { saved, destination, settled: true }
 
   // Without a proved copy, only the same export's abandoned destination can be retired.
-  if (latest.index <= index || deliveryInput(latest.tool)?.destination) return { saved, destination, settled: false }
+  if (!savedInPlaceAfter) return { saved, destination, settled: false }
   const exports = record.tools.slice(0, index).filter(tool => tool.call.name === 'document.export'
     && tool.origin !== 'host' && tool.sourceRunId === request.sourceRunId)
   const output = exports.map(tool => exportFact(tool.call.name, tool.result))
@@ -1186,7 +1200,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   else if (record.failure?.message) parts.push(record.failure.message.replace(/。$/, ''))
   else if (record.status === 'partial') {
     const message = executionCompletionIssues(record).at(-1)?.message
-    if (message) parts.push(message)
+    if (message) parts.push(message.replace(/。$/, ''))
   }
   const directApplied = record.tools.filter(tool => tool.call.name !== 'build.import'
     && committedFact(tool.call.name, tool.result)?.status === 'applied').length
