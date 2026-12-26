@@ -1,6 +1,7 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { directPlacementCount } from '../../core/v2/glxSourceUsage'
-import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, GitFork, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, RotateCcw, Save, Search, Send, SquarePen, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Ellipsis, FilePlus2, FileUp, FolderSync, GitFork, History, ImagePlus, Link2, Paintbrush, PanelBottom, PanelRight, Play, Redo2, RotateCcw, Save, Search, Send, SquarePen, StepForward, Undo2 } from 'lucide-react'
+import { FitRow } from '../ui/FitRow'
 import { DismissibleError } from '../ui/DismissibleError'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
@@ -81,12 +82,30 @@ type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
 const scopeOf = ({ documentId, epoch, revision }: DocumentSnapshot): GlxDocumentScope => ({ documentId, epoch, baseRevision: revision })
 
+function GlxMoreCommands({ children }: { children: ReactNode }) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  return <>
+    <button ref={trigger} type="button" className="glx-more-trigger" popoverTarget={id}
+      aria-label="更多操作" title="更多操作"><Ellipsis />更多</button>
+    <div id={id} className="glx-more-commands" role="group" aria-label="更多操作" popover="auto"
+      onClickCapture={event => {
+        if (!(event.target instanceof Element) || !event.target.closest('button:enabled')) return
+        // Let the action itself take focus if it opens an editor or dialog.
+        event.currentTarget.hidePopover()
+        trigger.current?.focus({ preventScroll: true })
+      }}>
+      {children}
+    </div>
+  </>
+}
+
 function HtmlChangesButton({ source, undoDepth, path, disabled, onClick }: {
   source: string; undoDepth: number; path: string; disabled: boolean; onClick(): void
 }) {
   const changed = useMemo(() => hasHtmlChanges(source, undoDepth), [source, undoDepth])
-  return changed ? <button disabled={disabled} title={'查看本次修改，单独恢复文字或位置 · ' + path}
-    onClick={onClick}>本次修改</button> : null
+  return changed ? <button className="glx-tool-label" disabled={disabled} title={'查看本次修改，单独恢复文字或位置 · ' + path}
+    onClick={onClick}><History />本次修改</button> : null
 }
 
 function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: Frame, editing: boolean, enabled = true, project?: ProjectData) {
@@ -975,7 +994,39 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const originalControls = { onClose: closeEditor, onDirtyChange: setEditing, onSave: () => save(failedSaveAs),
     canUndo: snapshot.undoDepth > 0, canRedo: snapshot.redoDepth > 0,
     onUndo: () => history('undo', true), onRedo: () => history('redo', true) }
-  const editCurrent = <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
+  const editCurrent = <button className="glx-current-page" title="编辑本页" disabled={blocked}
+    onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
+  const pagesButton = !map && <button title="页面与章节" aria-pressed={rail} onClick={() => setRail(!rail)}>
+    <PanelBottom />{compact && '页面与章节'}
+  </button>
+  const secondarySave = failedSaveAs ? snapshot.binding.kind === 'file' && <button disabled={saveBusy}
+    title={'写回原件 · ' + snapshot.binding.path} onClick={() => void save()}>保存原件</button>
+    : <button disabled={saveBusy} onClick={() => void save(true)}>另存为</button>
+  const otherRuns = !map && <>
+    {pausedPage && <button className="glx-run-option" title={pausedPage.id === page.id ? '重新运行' : '从本页试运行'}
+      onClick={() => startRun(true)}><StepForward />{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
+    {(page.id !== entryPage(project).id || pausedPage) && <button className="glx-run-option" title="从头试运行" aria-label="从头试运行"
+      onClick={() => tryFrom(entryPage(project).id)}><RotateCcw />从头试运行</button>}
+  </>
+  const tools = !map && <>
+    <button className="glx-condense" title="插图" disabled={blocked} onClick={() => afterInputs(images.choose)}><ImagePlus />插图</button>
+    <button className="glx-condense" disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
+    <button className="glx-condense" disabled={blocked} title="导入网页为新页，自动拆分独立页面。保留连续排版可选「插入 → 整份网页」" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
+    {!compact && editCurrent}
+    <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => {
+      if (!hit) return openBindings(officePoint.seed(project, placementId, activeHolder()))
+      const seed = bindingAtPoint(project, hit.path, hit.hit)
+      openBindings(seed && { ...seed, pageId, blockId: hit.blockId })
+    }}><Link2 />数据联动</button>
+    <button className="glx-tool-label" disabled={blocked} title="取出工程、对照修改和合回"
+      onClick={() => openExternal(host.path)}><FolderSync />来源与外改</button>
+    {api.readOriginalHtml && typeof original === 'string' && /\.html?$/i.test(host.path) &&
+      <HtmlChangesButton source={original} undoDepth={snapshot.undoDepth} path={host.path} disabled={!!blocked}
+        onClick={() => afterInputs(() => setDialog({ path: host.path, pageId, blockId: placementId }))} />}
+    {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
+      <button className="glx-tool-label" title="示范样式"
+        onClick={() => setExample({ style: lastStyle, id: lastStyle.blockId })}><Paintbrush />示范样式</button>}
+  </>
   return <GlxAiDocument.Provider value={active && !suspended ? documentId : undefined}>
   <div className="glx-workspace" data-flow={!!map} ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
     data-compact={compact} data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
@@ -991,56 +1042,42 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button disabled={saveBusy} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存')}</button>
       </> : !preview ? <>
         {compact && !map && editCurrent}
-        <div className="glx-commands" onWheel={event => {
-          if (!event.ctrlKey && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY
-        }}>
-        {!map && <button title="页面与章节" aria-pressed={rail} onClick={() => setRail(!rail)}><PanelBottom /></button>}
-        <button title="撤销" disabled={blocked || !snapshot.undoDepth} onClick={() => void history('undo').catch(report)}><Undo2 /></button>
-        <button title="重做" disabled={blocked || !snapshot.redoDepth} onClick={() => void history('redo').catch(report)}><Redo2 /></button>
-        {map ? <span className="glx-crumb">{project.manifest.title}　/　<strong>编排</strong></span> : <>
-        <span className="glx-divider" />
-        <GlxInsertMenu point={insertPoint} onMaterials={openMaterials} disabled={blocked} page={page} project={project}
-          selected={ids} onEditText={item => { viewProps.onSelect([]); inline.selectObject(item, true) }}
-          onReveal={id => afterInputs(() => void onEdit([{ op: 'block.update', blockId: id, patch: { hidden: false } }])
-            .then(() => viewProps.onSelect([id])).catch(report))}
-          onBlankOffice={format => afterInputs(() => void insertGlx(async () => ({ blankOffice: format })).catch(report))}
-          onWholePage={() => afterInputs(() => void insert('whole').catch(report))}
-          onInsert={(path, source, block) => afterInputs(() => {
-            const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
-            const operations: ProjectEditInput['operations'] = [{ op: 'block.place', block }]
-            if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id, patch: { visibleBlockIds: [...shown.visibleBlockIds, block.id] } })
-            void writeSources([{ path, after: source }], latest.current!.snapshot.revision, operations)
-              .then(() => viewProps.onSelect([block.id])).catch(report)
-          })} />
-        <button className="glx-condense" title="插图" disabled={blocked} onClick={() => afterInputs(images.choose)}><ImagePlus />插图</button>
-        <button className="glx-condense" disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
-        <button className="glx-condense" disabled={blocked} title="导入网页为新页，自动拆分独立页面。保留连续排版可选「插入 → 整份网页」" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
-        {!compact && editCurrent}
-        <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => {
-          if (!hit) return openBindings(officePoint.seed(project, placementId, activeHolder()))
-          const seed = bindingAtPoint(project, hit.path, hit.hit)
-          openBindings(seed && { ...seed, pageId, blockId: hit.blockId })
-        }}><Link2 />数据联动</button>
-        <button disabled={blocked} title="取出工程、对照修改和合回" onClick={() => openExternal(host.path)}>来源与外改</button>
-        {api.readOriginalHtml && typeof original === 'string' && /\.html?$/i.test(host.path) &&
-          <HtmlChangesButton source={original} undoDepth={snapshot.undoDepth} path={host.path} disabled={!!blocked}
-            onClick={() => afterInputs(() => setDialog({ path: host.path, pageId, blockId: placementId }))} />}
-        {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
-          <button onClick={() => setExample({ style: lastStyle, id: lastStyle.blockId })}>示范样式</button>}
-        </>}
+        <FitRow outerClassName="glx-command-slot" className="glx-commands" minScale={0.85}>
+          {!compact && pagesButton}
+          <button title="撤销" disabled={blocked || !snapshot.undoDepth} onClick={() => void history('undo').catch(report)}><Undo2 /></button>
+          <button title="重做" disabled={blocked || !snapshot.redoDepth} onClick={() => void history('redo').catch(report)}><Redo2 /></button>
+          {map ? <span className="glx-crumb">{project.manifest.title}　/　<strong>编排</strong></span> : <>
+          <span className="glx-divider" />
+          <GlxInsertMenu point={insertPoint} onMaterials={openMaterials} disabled={blocked} page={page} project={project}
+            selected={ids} onEditText={item => { viewProps.onSelect([]); inline.selectObject(item, true) }}
+            onReveal={id => afterInputs(() => void onEdit([{ op: 'block.update', blockId: id, patch: { hidden: false } }])
+              .then(() => viewProps.onSelect([id])).catch(report))}
+            onBlankOffice={format => afterInputs(() => void insertGlx(async () => ({ blankOffice: format })).catch(report))}
+            onWholePage={() => afterInputs(() => void insert('whole').catch(report))}
+            onInsert={(path, source, block) => afterInputs(() => {
+              const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
+              const operations: ProjectEditInput['operations'] = [{ op: 'block.place', block }]
+              if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id, patch: { visibleBlockIds: [...shown.visibleBlockIds, block.id] } })
+              void writeSources([{ path, after: source }], latest.current!.snapshot.revision, operations)
+                .then(() => viewProps.onSelect([block.id])).catch(report)
+            })} />
+          {!compact && tools}
+          </>}
+        </FitRow>
+        {compact && !map && <GlxMoreCommands>
+          {pagesButton}
+          {tools}
+          {secondarySave}
+          {otherRuns}
+        </GlxMoreCommands>}
         <label className="glx-auto"><input type="checkbox" checked={autosave} disabled={snapshot.binding.kind !== 'file'}
           onChange={event => setAutosave(event.target.checked)} />自动保存</label>
-        </div>
         {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
         <button disabled={saveBusy} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
-        {failedSaveAs ? snapshot.binding.kind === 'file' && <button disabled={saveBusy}
-          title={'写回原件 · ' + snapshot.binding.path} onClick={() => void save()}>保存原件</button>
-          : <button disabled={saveBusy} onClick={() => void save(true)}>另存为</button>}
+        {(!compact || map) && secondarySave}
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
-        <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
-        {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
-        {(page.id !== entryPage(project).id || pausedPage) && <button className="glx-restart" title="从头试运行" aria-label="从头试运行"
-          onClick={() => tryFrom(entryPage(project).id)}>{compact && <RotateCcw />}从头试运行</button>}
+          <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
+          {!compact && otherRuns}
         </>}
         <button className="glx-primary" title="交付作品、提取原件与嵌入 Office 外链" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
           .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
