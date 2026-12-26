@@ -311,8 +311,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const { contents } = frameFor(context, frameToken)
     // A background workbench can report a visible frame even while the
     // owning window is hidden. The window owns the compositor.
+    // TaskHtmlPreview keeps its isolated surface active between observations.
+    // A second capturer would copy large images for a DOM-only operation.
     const hidden = isPublishedActionContext(context) ? capture
-      : context.source === 'isolated' || BrowserWindow.fromWebContents(contents)?.isVisible() === false
+      : context.source !== 'isolated' && BrowserWindow.fromWebContents(contents)?.isVisible() === false
     if (hidden) contents.beginFrameSubscription(true, () => {})
     const deadline = new ObservationDeadline(signal, this.observationTimeoutMs)
     try {

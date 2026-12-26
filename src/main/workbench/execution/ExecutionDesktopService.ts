@@ -110,6 +110,9 @@ function operationFailure(error: unknown, type: unknown): DesktopOperationError 
 }
 /** The space's session list leaves out the conversations behind element AI cards (M15). */
 function listed(records: ConversationRecord[]): ConversationRecord[] { return records.filter(record => !record.element) }
+const wholeSourcePin = (reference: ExecutionDocumentReference) => reference.pinned === true
+  && !reference.selection?.length && !reference.glxSelection && !reference.canvasPoint
+  && reference.writable.every(target => target.kind === 'document')
 /** An object or document block that still exists is the same target after other edits; a text range never is. */
 function targetStillExists(snapshot: DocumentSnapshot, target: ExecutionDocumentReference['writable'][number]): boolean {
   if (target.kind !== 'course-instance' && target.kind !== 'course-surface' && target.kind !== 'html-author-field' && target.kind !== 'source-asset') return false
@@ -669,9 +672,15 @@ export class ExecutionDesktopService {
     return { kind: home.kind, path: relative.split(path.sep).join('/') }
   }
   private refs(documents: ExecutionDocumentReference[]) {
-    return documents.map(document => ({ contextRefId: document.referenceId ?? document.documentId, documentId: document.documentId,
-      ...(document.referenceId ? { referenceId: document.referenceId } : {}), ...(document.pinned !== undefined ? { pinned: document.pinned } : {}),
-      ...(document.displayLabel ? { displayLabel: document.displayLabel } : {}), epoch: document.epoch, revision: document.revision, writeScope: document.writable, ...(document.selection?.length ? { selection: document.selection } : {}) }))
+    const { registry } = this.options.documents
+    return documents.map(document => {
+      const session = wholeSourcePin(document) && registry.has(document.documentId) ? registry.get(document.documentId) : undefined
+      const binding = session && !session.glx ? session.readIdentity().binding : undefined
+      return { contextRefId: document.referenceId ?? document.documentId, documentId: document.documentId,
+        ...(binding?.kind === 'file' && { pinnedPath: binding.path }),
+        ...(document.referenceId ? { referenceId: document.referenceId } : {}), ...(document.pinned !== undefined ? { pinned: document.pinned } : {}),
+        ...(document.displayLabel ? { displayLabel: document.displayLabel } : {}), epoch: document.epoch, revision: document.revision, writeScope: document.writable, ...(document.selection?.length ? { selection: document.selection } : {}) }
+    })
   }
   private samePinnedDraftReferences(current: ConversationRecord, documents: ExecutionDocumentReference[]): boolean {
     // Automatic references follow the current view; continuing still uses the original task's freeze.
@@ -723,8 +732,24 @@ export class ExecutionDesktopService {
     // unresolved effects from its journal after settlement.
     return { runId, facts: '' }
   }
-  private async prepareDocuments(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'>) {
-    await this.required(input.workspaceId, input.conversationId)
+  private async prepareDocuments(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'> & { restorePins?: boolean }) {
+    const conversation = await this.required(input.workspaceId, input.conversationId)
+    if (input.restorePins) {
+      const workspace = await this.conversations.readWorkspace(input.workspaceId)
+      if (!workspace || conversation.element) return input.documents
+      return Promise.all(input.documents.map(async reference => {
+        if (!wholeSourcePin(reference)) return reference
+        const pin = conversation.frozenContextRefs.find(item => item.pinned && item.documentId === reference.documentId
+          && item.epoch === reference.epoch && !item.selection?.length && !item.selectionId
+          && item.writeScope?.every(scope => scope.kind === 'document'))
+        if (!pin) return reference
+        // Preserve unresolved pins for the existing removal/reselection UI. A broken
+        // reference cannot prevent a second, valid pin from being restored.
+        const restored = await this.options.documents.restorePinnedSource(pin.documentId, workspace.rootPath, pin.pinnedPath)
+          .catch(() => undefined)
+        return restored ? { ...reference, epoch: restored.epoch, revision: restored.revision } : reference
+      }))
+    }
     return Promise.all(input.documents.map(async reference => {
       try {
         return await continueDocumentTargets(this.options.documents.registry.get(reference.documentId), reference, new Set(),

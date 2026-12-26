@@ -13,6 +13,7 @@ import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
 import { authorSourceAfterEdits, matchesOpenedDiskVersion, pendingRewriteSource } from './AgentFileText'
 import { applyTextPatches, matchTextPatches } from './textPatchMatch'
+import { correctFailedPatch, PatchMismatch } from '../../../core/tools/patchCorrection'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
 import { ESTIMATED_IMAGE_TOKENS, estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
 import { createHash, randomUUID } from 'node:crypto'
@@ -139,7 +140,7 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { changedPinnedSource, hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
 import { creationEntry, creationPlan, withCreationEntry } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
@@ -973,8 +974,12 @@ export class ExecutionEngine {
     const produced = !active.tools.some(t => t.name === 'file.patch') && record.tools.some(t =>
       savedFilePath(t) || fileCreated(t.call.name, t.result) || imageRequest(t.call)
       || t.call.name === 'compute.run' || t.call.name === 'local.run')
+    // A direct write after an author's handoff already proves an HTML target.
+    // Waiting for the first preview to expose export changes the tool prefix
+    // after the whole source has entered the conversation.
+    const afterHandoff = active.creation?.followUp && record.workflow?.status === 'completed'
     const exportable = documents.some(d => d.glx) ? 'glx'
-      : documents.some(d => /\.html?$/i.test('path' in d ? d.path : d.suggestedName)) || writtenPages(record).length ? 'html' : undefined
+      : documents.some(d => /\.html?$/i.test('path' in d ? d.path : d.suggestedName)) || writtenPages(record, afterHandoff).length ? 'html' : undefined
     this.extendWorkspaceTools(active, project, office, !!documents.length || produced || !!exportable, exportable)
     return documents
   }
@@ -1698,9 +1703,13 @@ export class ExecutionEngine {
       return { kind: 'read', data: { status: 'running', name: definition.name,
         ...('remaining' in match && match.remaining.length ? { gaps: match.remaining } : {}) } }
     }
-    const input = parseWorkflowControl(requestInput, record.workflow?.replacements)
+    // A further delivery extends the same graph. Finished nodes, outputs
+    // and permissions stay with their existing run and cannot be replayed.
+    const append = startPlan && record.workflow?.status === 'completed'
+    const input = parseWorkflowControl(append ? { action: 'revise', revision: record.workflow!.revision,
+      reason: '追加新交件', plan: requestInput.plan } : requestInput, record.workflow?.replacements)
     if (startPlan) {
-      if (active.permission === 'read-only' || record.workflow || active.stopped) throw new Error('当前不能启动新计划。')
+      if (active.permission === 'read-only' || record.workflow && !append || active.stopped) throw new Error('当前不能启动新计划。')
       active.professional ??= await createRunToolContext(this.options, record.runId, active.permission,
         record.input, 'general', false, active.controller.signal)
     }
@@ -1759,8 +1768,6 @@ export class ExecutionEngine {
         record.workflow = previousPhase ? reviseWorkflow(previousPhase,
           { ...definition, nodes: [...previousPhase.definition.nodes, ...definition.nodes] }, previousPhase.revision, '开始正式创作阶段')
           : createWorkflow(definition)
-        if (direct && active.creation && raw && typeof raw === 'object' && 'finish' in raw)
-          active.creation.followUp = raw.finish === false
         if (definition.schemaVersion === 2) record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
         if ('preset' in input && input.preset === 'creation' && tool.effectTargets?.length === 1)
           this.options.gateway.allowCreationCoedit(record.runId, tool.effectTargets[0]!.documentId)
@@ -1829,6 +1836,8 @@ export class ExecutionEngine {
       if (input.action === 'pause') record.workflow.status = 'paused'
       else if (record.workflow.status === 'paused') record.workflow.status = 'running'
     }
+    if (direct && active.creation && proposed && raw && typeof raw === 'object')
+      active.creation.followUp = !('finish' in raw && raw.finish === true)
     if (record.workflow && (proposed || repaired || input.action === 'resume'))
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: reviewedSteering }
     return { kind: 'read', data: record.workflow ? { ...workflowContextData(record, await this.workflowSources(record), true,
@@ -3472,6 +3481,7 @@ export class ExecutionEngine {
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
       const plans = canPlan && !board && this.options.gateway.supportsPlanAuthors()
       const offerCreation = plans && this.options.creationCoordination !== false && !entry && !pageAtSend
+        && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
         && !localEdits && !editingProgram && !frozen.skills?.length && !frozen.documents.some(doc =>
           doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
       if (plans) {
@@ -3484,7 +3494,7 @@ export class ExecutionEngine {
           tools = [primary, ...tools.filter(t => t !== methodTool)]
           if (entryMenu) entryMenu = [primary, ...entryMenu.filter(t => t !== methodTool)]
           automatic[0] = { role: 'system', content: automatic[0]!.content +
-            '\n新建材料齐备的文本原件，默认用 workflow 一次提交交件目标。你决定如何创作、是否拆分，也可直接写、按需操作或只回答。' }
+            '\n新建源代码或正文且材料齐备，默认用 workflow 一次提交交件目标。你决定如何创作、是否拆分，也可直接写、按需操作或只回答。' }
         }
       }
       if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
@@ -3606,7 +3616,7 @@ export class ExecutionEngine {
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
         ...(offerCreation && frozen.workspaceRoot ? { creation: { recipe: methodTool,
-          pinned: pinnedSourceFiles(frozen, documentPaths) } } : {}),
+          pinned: [...pinnedSourceFiles(frozen, documentPaths), ...attachments.map(ref => ref.attachmentId)] } } : {}),
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -4666,7 +4676,7 @@ export class ExecutionEngine {
     const delivered = active.creation?.followUp && record.workflow?.status === 'completed'
       ? studioDeliveryReport(record.workflow, sources) : undefined
     const workflowFacts = delivered ? undefined : workflowContextData(record, sources, true, settled)
-    const workflowMessage: ModelChatMessage | undefined = delivered ? { role: 'user', content: delivered }
+    const workflowMessage: ModelChatMessage | undefined = delivered ? { role: 'user', content: delivered + '\n请接手尚未完成的委托。' }
       : workflowFacts ? { role: 'user', content:
       (record.workflow?.status === 'exited' ? '已退出流程，保留以下实际成果与未决事实，按最新要求直接接手。\n'
       : record.workflow?.definition.schemaVersion === 2
@@ -5771,6 +5781,8 @@ export class ExecutionEngine {
               tool.result = { kind: 'error', code: 'material-read-failed', message: error instanceof Error ? error.message : String(error) }
             } else if (tool.call.name === LOAD_TOOLS) {
               tool.result = { kind: 'error', code: 'tool-load-failed', message: error instanceof Error ? error.message : String(error) }
+            } else if (error instanceof PatchMismatch) {
+              tool.result = error.receipt()
             } else if ((route !== 'gateway' && isAgentFileTool(tool.call.name) || isOfficeContentTool(tool.call.name)) && !(error instanceof AgentFileOutcomeUnknown)) {
               tool.result = { kind: 'error', code: isOfficeContentTool(tool.call.name) && error instanceof Error && 'code' in error && typeof error.code === 'string'
                 ? error.code : tool.call.name === 'file.reconcile' && (error instanceof RangeError || error instanceof TypeError)
@@ -6906,7 +6918,9 @@ export class ExecutionEngine {
     }) : undefined
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    const stale = await tableSourceChanged(active, id => this.options.registry.get(id).read(), this.options.files)
+    const snapshot = (id: string) => this.options.registry.get(id).read()
+    const stale = (active.creation && changedPinnedSource(record, active.creation.pinned, snapshot))
+      || await tableSourceChanged(active, snapshot, this.options.files)
       ? ['已按制作时的原稿保存，当前稿已变化或关闭，未确认最新内容。'] : []
     const remaining = [...checks?.remaining ?? [], ...stale]
     record.status = remaining.length ? 'partial' : 'completed'
@@ -7029,11 +7043,7 @@ export class ExecutionEngine {
         // The library entry starts a graph. Only coordination or recovery needs its full controls.
         if (active.ordinary && record.workflow && active.professional) {
           active.entryMenu = undefined
-          if (active.creation?.followUp && record.workflow.status === 'completed') {
-            // The author asked to keep working on the delivered files. Keep
-            // the normal desktop tools instead of expanding all graph controls.
-            active.tools = active.tools.filter(tool => tool.name !== 'workflow' && tool.name !== LOAD_TOOLS)
-          } else active.ordinary = false
+          if (!active.creation?.followUp || record.workflow.status !== 'completed') active.ordinary = false
         }
         return true
       }
@@ -7435,6 +7445,7 @@ export class ExecutionEngine {
                 input = parser.finish(call.argumentsText)
               }
               if (isOrdinaryTool(call.name)) {
+                if (active.ordinary && call.name === 'file.patch') input = correctFailedPatch(input, record.tools)
                 const current = { name: call.name, input }
                 bindToolDefaults(active, current)
                 // Bind the version the author saw, never the latest version at dispatch.
@@ -7500,7 +7511,7 @@ export class ExecutionEngine {
             if (tool.state === 'returned') { await this.execute(active, tool, tool.result); return }
             await active.steeringAcceptance?.catch(() => undefined)
             if (workflowSignature() !== workflowAtDispatch) {
-              if (active.creation && record.workflow) active.creation.followUp = true
+              if (active.creation?.followUp !== undefined && record.workflow) active.creation.followUp = true
               supersededRound = true; await this.cancelUnstartedForSteering(active, tool, 'workflow'); return
             }
             if (userSteeringCount(record) > steeringAtDispatch) supersededRound = true
@@ -7655,7 +7666,14 @@ export class ExecutionEngine {
           const documentId = page?.identity?.documentId
           const interruptedPatch = patches && !inspection && documentId && calls.some(t =>
             committedFact(t.call.name, t.result)?.documentId === documentId)
-          if (stale || interruptedPatch || patches && !inspection && page?.repairing && !continuePage) {
+          // The first rejected batch on this revision has not used the page repair.
+          // Deliver its receipt once. Mixed rounds and uncertain writes still stop.
+          const unfinishedRepair = patches && !inspection && page?.repairing && !continuePage
+          const version = unfinishedRepair && page.identity && sourceDocumentVersion(page.identity)
+          const correctable = version && calls.length === 1 && record.tools.find(t =>
+            t.call.name === 'file.patch' && !t.origin && t.result?.kind === 'error' && t.result.code === 'patch-mismatch'
+            && (t.result.data as { version?: string } | undefined)?.version === version) === calls[0]
+          if (stale || interruptedPatch || unfinishedRepair && !correctable) {
             record.status = 'partial'
             record.remainingGoal = [stale ? '当前稿已变，已保留你的修改。' : '未确认返修已保存并通过复验。']
             return false

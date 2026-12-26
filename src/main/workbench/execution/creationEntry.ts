@@ -15,7 +15,7 @@ const files = z.object({
 
 export const creationEntry: ModelToolDefinition = {
   name: 'workflow',
-  description: '新建一件或多件文本原件。每件给相对 path 和创作任务 task，不必写正文。自动传入本轮原话和固定的文本文件，materials 可改用指定路径（[] 不带文件），shared 补充共识，after 指定必需的上游路径。独立项并行，材料齐时每件一次无工具生成并保存。还要继续操作时设 finish:false。',
+  description: '新建一份或多份源码、文稿等文本文件。每份给相对 path 和创作任务 task，不必写正文。自动传入本轮原话、文本附件和固定文本文件，materials 可改用指定路径或附件 ID（[] 不带文件），shared 补充共识，after 指定必需的上游路径。独立项并行，材料齐时每份一次无工具生成并保存。保存后可检查、修改或追加文件。全部委托至此交齐且无需跟进时设 finish:true 直接结束。',
   inputSchema: z.toJSONSchema(files) as ModelToolDefinition['inputSchema'],
 }
 

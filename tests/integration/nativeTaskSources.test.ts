@@ -5,9 +5,10 @@ import { expect, it } from 'vitest'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
-it('delivers explicit relative materials and their sealed text dependency to the author in one request', async () => {
+it.each(['save', 'read'])('delivers relative materials and sealed text in one author request after %s', async action => {
+  const check = action === 'read' ? { name: 'file.read', input: { path: 'inputs/brief.txt', limit: 4 } } : undefined
   const plan = { materials: ['inputs/brief.txt', 'inputs/rows.csv'], tasks: [
-    { name: '摘录', task: '摘录要点', output: { path: 'work/notes.md', format: 'text' } },
+    { name: '摘录', task: '摘录要点', output: { path: 'work/notes.md', format: 'text' }, check },
     { name: '正文', task: '结合摘录和原始材料撰写正文', after: ['摘录'], output: { path: 'final.md', format: 'text' } },
   ] }
   const { workspaceRoot, requests, runs, send } = await creationWorkspace(turn => {
@@ -21,6 +22,9 @@ it('delivers explicit relative materials and their sealed text dependency to the
   await writeFile(join(workspaceRoot, 'inputs', 'rows.csv'), 'name,value\nCSV_TEXT,47')
   const end = await send('先读 inputs/brief.txt，再结合 inputs/rows.csv 交付 work/notes.md 和 final.md。')
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  if (check) expect(end.tools.find(tool => tool.call.name === 'file.read' && tool.origin === 'host'
+    && (tool.call.input as { path?: string }).path === check.input.path)?.result)
+    .toMatchObject({ kind: 'read', data: { text: 'BRIE', truncated: true } })
   const children = Object.values(end.workflow!.nodes).flatMap(node => node.childRunId ?? [])
   expect(children).toHaveLength(2)
   for (const id of children) {

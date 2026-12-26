@@ -51,6 +51,12 @@
       "oldText": {
         "type": "string"
       },
+      "omit": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
       "path": {
         "type": "string"
       },
@@ -72,6 +78,9 @@
           "to"
         ],
         "type": "object"
+      },
+      "retry": {
+        "type": "string"
       },
       "source": {
         "enum": [

@@ -115,9 +115,9 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     const window = new BrowserWindow({ show: false, skipTaskbar: true,
       width: Math.ceil(viewport?.width ?? 1280), height: Math.ceil(viewport?.height ?? 720),
       useContentSize: true, webPreferences: { session: partition, sandbox: true, contextIsolation: true,
-        // A hidden on-screen compositor drops rAF to 1 Hz between observations even
-        // when timer throttling is off. Keep this task's own surface animating.
-        nodeIntegration: false, backgroundThrottling: false, offscreen: true } })
+        // Electron's offscreen view can crash the main process when trusted
+        // input changes a numeric field on Windows. Use a normal hidden window.
+        nodeIntegration: false, backgroundThrottling: false } })
     // Windows constrains the initial bounds to the monitor work area. Apply
     // the same content size on first load as on a later viewport change.
     if (viewport) window.setContentSize(viewport.width, viewport.height)
@@ -163,6 +163,19 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     window.webContents.once('render-process-gone', () => this.close(owner, new Error('HTML 任务预览宿主异常退出')))
     owner.context = Promise.race([closed, (async () => {
       await window.loadURL(shell)
+      if (owner.closed) throw new Error('HTML 观察已停止')
+      // A hidden compositor drops rAF to 1 Hz even with timer throttling off.
+      // Keep only this surface active. Electron's frame subscription can copy
+      // the entire viewport on every change. Discard a 1px sample every 60
+      // frames locally instead. Trusted actions share the same debugger until
+      // the task closes its window. No samples enter the observation history.
+      const transport = window.webContents.debugger
+      transport.attach('1.3')
+      transport.on('message', (_event, method, params) => {
+        if (method === 'Page.screencastFrame' && !owner.closed)
+          void transport.sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {})
+      })
+      await transport.sendCommand('Page.startScreencast', { maxWidth: 1, maxHeight: 1, everyNthFrame: 60, quality: 1 })
       if (owner.closed) throw new Error('HTML 观察已停止')
       const frame = window.webContents.mainFrame
       policy.activateDocument({ processId: frame.processId, frameToken: frame.frameToken, documentToken: randomUUID() })

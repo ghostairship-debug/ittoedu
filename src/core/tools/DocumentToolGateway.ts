@@ -16,6 +16,7 @@ import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
 import { grepText, isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
 import { applyTextPatches, matchTextPatches, nativeFrameEdit, type LocatedEdit } from './textPatchMatch'
+import { planVersionedPatch } from './patchCorrection'
 import type { ToolTargetResolver } from './ToolRegistration'
 import type { HostImageInput, HostImageRunOptions, PrepareImageResourcePort } from './imageResource'
 import type { PrepareMediaResourcePort } from './mediaResource'
@@ -2461,7 +2462,7 @@ export class DocumentToolGateway implements ToolGateway {
           throw new ToolError('target-conflict', '原稿已不可用，请重新读取')
         basis = prior.model.source
       }
-      const edits = patch ? matchTextPatches(source, input, isHtmlDocument(snapshot), basis)
+      const edits = patch ? planVersionedPatch(operationId, sourceDocumentVersion(snapshot), source, input, isHtmlDocument(snapshot), basis)
         : [isHtmlDocument(snapshot) && nativeFrameEdit(source, basis, { mode: 'replace', content: input.content })
           || { from: 0, to: source.length, text: input.content }]
       if (isHtmlDocument(snapshot)) await this.inlinePageEdits(runId, source, edits)

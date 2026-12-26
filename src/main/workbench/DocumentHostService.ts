@@ -5,6 +5,7 @@ import { DocumentSaveFailure, type DocumentSaveFact, type DocumentSaveIdentity, 
 import type { SaveReceipt } from '../../shared/workbench/toolPorts'
 import { documentDigest, documentOperationDigest } from '../../core/documents/documentDigest'
 import { sourceFileKind } from '../../shared/workbench/sourceFileKind'
+import { isInsideRoot } from '../../shared/workbench/executionPermission'
 import { analyzeHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { randomUUID } from 'node:crypto'
@@ -563,6 +564,31 @@ export class DocumentHostService {
 
   open(filename: string, attachTab: boolean | string = false): Promise<DocumentSnapshot> {
     return this.fileCoordinator.withFileAccess(() => this.openFile(filename, attachTab === true, typeof attachTab === 'string' ? attachTab : undefined))
+  }
+
+  /** Window exit retains the active journal. An explicitly closed tab has no such state.
+   * Recover the same source and history, never open a disk substitute for a missing draft. */
+  restorePinnedSource(documentId: string, root: string, pinnedPath?: string) {
+    return this.fileCoordinator.withFileAccess(async () => {
+      const sameFile = (binding: DocumentSnapshot['binding']) => binding.kind === 'file'
+        && isInsideRoot(root, binding.path) && (pinnedPath ? canonicalKey(binding.path) === canonicalKey(pinnedPath)
+          : binding.bindingVersion === 1)
+      if (this.registry.has(documentId)) {
+        const session = this.registry.get(documentId), current = await session.drainIdentity()
+        return !session.glx && sameFile(current.binding) ? current : undefined
+      }
+      this.fileCoordinator.assertResolved([], [documentId])
+      const state = await this.journal.recover(documentId)
+      if (!state || state.model.resources.glx || state.binding.kind !== 'file' || !sameFile(state.binding)
+        || await this.inputs.hasStoredInput(documentId)) return
+      const { path: file, version } = state.binding
+      if (canonicalKey(await fs.realpath(file)) !== canonicalKey(file)
+        || await readDocumentFileVersion(file, state.model.kind) !== version) return
+      const session = await this.registry.restore(state)
+      const restored = this.attach(session)
+      if (restored.dirty) this.detachTab(documentId)
+      return session.readIdentity()
+    })
   }
   private async captureDiskModel(model: DocumentModel, binding: Extract<DocumentSnapshot['binding'], { kind: 'file' }>): Promise<{ model: DocumentModel; observation?: HtmlDiskObservation }> {
     if (!isSourceDocumentModel(model) || binding.version === null)

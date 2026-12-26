@@ -128,7 +128,8 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set-advancement-mode'), ...identity, advancementMode: executionAdvancementModeSchema }).strict(),
   z.object({ type: z.literal('conversation'), ...identity }).strict(),
   z.object({ type: z.literal('open-reply-html'), ...identity, runId: id, source: z.string().min(1) }).strict(),
-  z.object({ type: z.literal('prepare-documents'), ...identity, documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema.optional() }).strict(),
+  z.object({ type: z.literal('prepare-documents'), ...identity, documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema.optional(),
+    restorePins: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('draft'), ...identity, expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]) }).strict(),
   z.object({ type: z.literal('rename-conversation'), ...identity, expectedRevision: index, title: z.string().min(1) }).strict(),
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
@@ -282,7 +283,7 @@ export interface ExecutionDesktopAPI {
   draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode' | 'orchestration' | 'directOutput'>): Promise<ConversationRecord>
   renameConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number; title: string }): Promise<ConversationRecord>
   deleteConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number }): Promise<void>
-  prepareDocuments?(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'>): Promise<ExecutionDocumentReference[]>
+  prepareDocuments?(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'> & { restorePins?: boolean }): Promise<ExecutionDocumentReference[]>
   send(input: ExecutionSendInput): Promise<ExecutionSendResult>
   timing?(input: { workspaceId: string; conversationId: string; submissionId: string; stage: 'renderer.first-visible';
     stamp: RendererTimingStamp; itemId: string }): Promise<void>

@@ -513,6 +513,24 @@ function grepOverview(data: Record<string, unknown>) {
   return { ...data, version, view, offsetUnit, matches: locations, excerpts }
 }
 
+// A single successful write or copy can enumerate the same paths at three
+// levels. Keep the named paths and all other facts, including extra effects.
+function singleFileOperation(data: Record<string, unknown>) {
+  const operation = data.operation
+  if (!record(operation) || operation.status !== 'success' || !Array.isArray(operation.items) || operation.items.length !== 1) return
+  const item = operation.items[0]
+  if (!record(item) || item.status !== 'success' || typeof item.targetPath !== 'string') return
+  const paths = item.sourcePath === undefined ? [item.targetPath] : [item.sourcePath, item.targetPath]
+  const samePaths = (value: unknown) => Array.isArray(value) && value.length === paths.length
+    && paths.every((path, i) => path === value[i])
+  if (!samePaths(operation.affectedPaths) || !samePaths(item.affectedPaths)) return
+  const { affectedPaths: _paths, ...facts } = operation
+  const { affectedPaths: _itemPaths, ...entry } = item
+  if (entry.targetPath === data.path) delete entry.targetPath
+  if (entry.copied === data.copied) delete entry.copied
+  return { ...data, operation: { ...facts, items: [entry] } }
+}
+
 /** Compact only the copy for an agent. Keep the transaction, exact notices
  * and public MCP contract intact for other consumers. */
 export function agentFileReceipt(name: string, result: ToolResult, input?: unknown): ToolResult {
@@ -525,6 +543,10 @@ export function agentFileReceipt(name: string, result: ToolResult, input?: unkno
       const { content, ...metadata } = preview
       return { ...result, data: { ...result.data, [field]: { ...metadata, inputPrefixChars: content.length } } }
     }
+  }
+  if ((name === 'file.write' || name === 'file.copy') && !('modelDelivery' in result)) {
+    const data = singleFileOperation(result.data)
+    return data ? { ...result, data } : result
   }
   if (name === 'file.grep' && !('modelDelivery' in result)) {
     const data = grepOverview(result.data)

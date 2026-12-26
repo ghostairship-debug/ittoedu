@@ -152,6 +152,37 @@ it('suppresses only a known creation echo, leaving edits and cursors intact', ()
   }
 })
 
+it('names each successful file path once without changing the original operation, version or warnings', () => {
+  const path = '/draft/lesson.html', status = 'success', operationId = 'write'
+  const entry = { entryId: 'lesson', status, targetPath: path, affectedPaths: [path] }
+  const operation = { operationId, status, items: [entry], affectedPaths: [path] }
+  const facts = { path, saved: true, afterVersion: 'v2', missing: ['image.png'], pageInspection: { warnings: ['missing'] } }
+  const result = { kind: 'read' as const, data: { ...facts, operation } }
+  const original = structuredClone(result)
+  expect(agentFileReceipt('file.write', result)).toEqual({ kind: 'read', data: { ...facts,
+    operation: { operationId, status, items: [{ entryId: 'lesson', status }] } } })
+  expect(result).toEqual(original)
+})
+
+it('keeps copy provenance and does not collapse partial, multi-item or additional file effects', () => {
+  const sourcePath = '/source', targetPath = '/copy', affectedPaths = [sourcePath, targetPath]
+  const item = { status: 'success', sourcePath, targetPath, sourceEntryId: 'source', entryId: 'copy' }
+  const entry = { ...item, copied: 'current-draft', affectedPaths }
+  const operation = { operationId: 'copy', status: 'success', items: [entry], affectedPaths }
+  const result = { kind: 'read' as const, data: { operation, copied: entry.copied } }
+  const original = structuredClone(result)
+  expect(agentFileReceipt('file.copy', result)).toEqual({ kind: 'read', data: { copied: 'current-draft',
+    operation: { operationId: 'copy', status: 'success', items: [item] } } })
+  expect(result).toEqual(original)
+  expect(agentFileReceipt('file.move', result)).toBe(result)
+  for (const change of [{ status: 'partial' }, { items: [{ ...entry, status: 'failed', error: { message: 'missing' } }] },
+    { items: [entry, entry] }, { affectedPaths: [...affectedPaths, '/assets'] },
+    { items: [{ ...entry, affectedPaths: [...affectedPaths, '/assets'] }] }]) {
+    const other = { ...result, data: { ...result.data, operation: { ...operation, ...change } } }
+    expect(agentFileReceipt('file.copy', other)).toBe(other)
+  }
+})
+
 it('keeps the failed step and last observed step when a second click returns an oversized error', async () => {
   const { executeViewCheck } = await import('../../src/core/tools/ViewActionTools')
   const first = frame(2)

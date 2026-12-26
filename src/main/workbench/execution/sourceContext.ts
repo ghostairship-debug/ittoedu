@@ -1,10 +1,11 @@
 import path from 'node:path'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
+import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
-import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
+import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
 
@@ -47,6 +48,23 @@ export function pinnedSourceFiles(input: PresetRead['record']['input'], document
   return wholeFilePins(input, documentPaths).filter(file => {
     const kind = fileCapabilities(file).sourceKind
     return kind === 'text' || kind === 'markdown'
+  })
+}
+
+/** The worker receipt matched the submitted draft. A later edit can still
+ * arrive before delivery, including when the parent had no source preview. */
+export function changedPinnedSource(record: ExecutionRunRecord, pinned: readonly string[],
+  snapshot: (id: string) => DocumentSnapshot): boolean {
+  const root = record.input.workspaceRoot
+  if (!root || !pinned.length || !record.tools.some(({ call, result }) =>
+    call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
+    && 'files' in call.input && !('materials' in call.input))) return false
+  return record.input.documents.some(({ documentId, pinned: fixed, epoch, revision }) => {
+    const file = record.documentPaths?.[documentId]
+    if (!fixed || !epoch || revision === undefined || !file
+      || !pinned.some(name => sameWorkspacePath(name, path.relative(root, file)))) return false
+    try { return sourceDocumentVersion(snapshot(documentId)) !== sourceDocumentVersion({ documentId, epoch, revision }) }
+    catch { return true }
   })
 }
 

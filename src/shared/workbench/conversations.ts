@@ -45,6 +45,8 @@ export interface FrozenConversationContextRef {
   /** Draft reference identity and pin choice; neither changes authority. */
   referenceId?: string
   pinned?: boolean
+  /** Main's location for a whole source pin. It never grants access or opens a file on its own. */
+  pinnedPath?: string
   displayLabel?: string
 }
 

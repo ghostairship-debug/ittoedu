@@ -38,7 +38,8 @@ const definitions = [
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool, inlineImages: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:
-    fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, inlineImages: bool, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
+    fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, inlineImages: bool, ...edit, edits: array(fields(edit, 'oldText', 'newText')),
+      retry: text, omit: array(number) }) },
   { name: 'file.save', description: '用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
   { name: 'document.export', description: '导出读者版。独立 HTML 仅支持 html-offline。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:

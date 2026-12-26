@@ -244,8 +244,8 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
 }
 
 /** Only durable effects can deliver a work. A message has no destination. */
-export function writtenPages(record: ExecutionRunRecord): string[] {
-  if (record.input.directOutput || record.input.permission === 'read-only' || record.workflow
+export function writtenPages(record: ExecutionRunRecord, afterHandoff = false): string[] {
+  if (record.input.directOutput || record.input.permission === 'read-only' || (record.workflow && !afterHandoff)
     || record.delegatedBy || record.frozenReview) return []
   const paths = new Set<string>()
   for (const tool of record.tools) {

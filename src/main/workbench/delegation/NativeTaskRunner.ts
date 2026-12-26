@@ -221,7 +221,10 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
         const original = data.source ? frozen.get(data.source) : data.path && workspaceRoot && data.view !== 'author'
           ? files.find(file => sameWorkspacePath(data.path, path.resolve(workspaceRoot, file.source))) : undefined
         if (original) {
-          if (!data.version || original.version !== data.version) return
+          // Disk bindings store the raw digest. file.read prefixes it, while
+          // open-document revisions and sealed artifact versions match exactly.
+          const version = original.version
+          if (!version || data.version !== version && !(/^[\da-f]{64}$/i.test(version) && data.version === 'sha256:' + version)) return
           continue
         }
       }

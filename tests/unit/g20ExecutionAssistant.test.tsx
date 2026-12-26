@@ -746,6 +746,34 @@ it('restoring an old failed message keeps a different new draft until an explici
   expect(input).toHaveFocus()
 })
 
+it('resumes whole pinned sources before reading badges and sending the next message', async () => {
+  const recovered = { ...conversation('a', '课件', '继续制作'), frozenContextRefs: [
+    { contextRefId: 'doc:file', documentId: 'doc', epoch: 'old', revision: 0, writeScope: [], pinned: true },
+  ] }
+  const { api } = executionFixture([recovered])
+  let open = false
+  api.prepareDocuments = async input => {
+    if (!input.restorePins) return input.documents
+    open = true
+    return input.documents.map(document => ({ ...document, epoch: 'restored' }))
+  }
+  const readHead = vi.fn(async () => {
+    if (!open) throw Error('未打开')
+    return { documentId: 'doc', epoch: 'restored', revision: 0, binding: { kind: 'file', path: 'C:/workspace/值班条.txt' } }
+  })
+  vi.stubGlobal('desktopAPI', { documents: { readHead } })
+  const prepareSend = vi.fn(async () => true)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={prepareSend} />)
+  await screen.findByRole('button', { name: /移除引用 值班条.txt/ })
+  expect(screen.queryByText(/原文档尚未打开/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const pins = [expect.objectContaining({ documentId: 'doc', epoch: 'restored', pinned: true, writable: [] })]
+  expect(prepareSend).toHaveBeenCalledWith(pins, [])
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toEqual(pins)
+})
+
 it('labels a recovered stale document reference and only refreshes it after explicit reselection', async () => {
   const recovered: ConversationRecord = { ...conversation('a', '恢复的草稿', '继续改这段文字'), frozenContextRefs: [{ contextRefId: 'old', documentId: 'doc', epoch: 'old-epoch', revision: 1, writeScope: [{ kind: 'document' }] }] }
   const { api } = executionFixture([recovered])

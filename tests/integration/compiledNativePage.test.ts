@@ -3,6 +3,8 @@ import { expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readHtmlTextOverrides, writeHtmlTextOverrides } from '../../src/shared/html/liveEdit'
 import { applyTextPatches, matchTextPatches } from '../../src/core/tools/textPatchMatch'
+import { agentFileSchemas } from '../../src/core/tools/AgentFileTools'
+import { correctFailedPatch, PatchMismatch, planVersionedPatch } from '../../src/core/tools/patchCorrection'
 import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { importGlxOriginal } from '../../src/main/workbench/glx/GlxInsert'
@@ -44,6 +46,46 @@ function wrap(data: ReturnType<typeof example>, extra = '') {
   return '<!doctype html><main id="course-root"></main><script type="application/json" id="course-data">' +
     JSON.stringify(data).replaceAll('<', '\\u003c') + '</script>' + extra
 }
+
+it('keeps a corrected batch on the chosen native document or its outer file', () => {
+  const data = example(), native = data.webPrograms.content[0].program.nativeData
+  native.html = native.html.replace('<p>', '<p class="label">')
+  const root = '<main id="course-root" class="label">'
+  const source = wrap(data).replace('<main id="course-root">', root)
+  expect(nativeFrameSource(source)?.html).toBe(native.html)
+  const first = { oldText: 'class="label"', newText: 'class="heading"' }
+  const second = { oldText: '观察', newText: '查看' }
+  const from = source.indexOf(second.oldText)
+  const raw = { ...second, range: { from, to: from + second.oldText.length } }
+  const inner = { oldText: '<button>观察</button>', newText: '<button>查看</button>' }
+  type Edit = typeof first & { range?: { from: number; to: number } }
+  function correction(bad: Edit) {
+    const input = { path: 'page.html', edits: [first, bad] }
+    try { planVersionedPatch('original', 'same', source, input, true) }
+    catch (error) {
+      if (!(error instanceof PatchMismatch)) throw error
+      if (!bad.range) expect(error.message).toContain('唯一的 oldText，勿用外层 range')
+      const tool = { callId: 'a', providerCallId: 'a', requestId: 'r', state: 'returned' as const,
+        call: { name: 'file.patch', input }, result: error.receipt() }
+      return (fixed: Edit) => {
+        const expanded = correctFailedPatch({ retry: 'original', omit: [2], edits: [fixed] }, [tool])
+        const patch = agentFileSchemas['file.patch'].parse(expanded)
+        return applyTextPatches(source, planVersionedPatch('fix', 'same', source, patch, true))
+      }
+    }
+    throw new Error('预期整组未提交')
+  }
+  const original = correction(second)
+  expect(() => original(raw)).toThrow('原件')
+  expect(() => original({ oldText: source, newText: '外层' })).toThrow('原件')
+  const updated = original(inner)
+  expect(updated).toContain(root)
+  expect(nativeFrameSource(updated)?.html).toContain('<p class="heading">叶片</p>')
+  expect(nativeFrameSource(updated)?.html).toContain('<button>查看</button>')
+  const outer = correction({ ...raw, oldText: '不存在' })
+  expect(() => outer(inner)).toThrow('外层')
+  expect(outer(raw)).toContain('<main id="course-root" class="heading">')
+})
 
 it('writes only the single nested HTML field when editing the original player file', () => {
   const data = example()

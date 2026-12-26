@@ -1,13 +1,27 @@
 // @vitest-environment node
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { standaloneHtmlExport } from '../../src/core/tools/ordinaryTools'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+
+it('passes original text attachments by admitted identity even without a workspace path', async () => {
+  const { workspaceRoot, send, materials, requests } = await creationWorkspace(turn => turn === 1
+    ? { name: 'workflow', input: { files: [{ path: 'intro.md', task: '写简介' }], finish: true } } : '新简介')
+  const attachment = await materials.receiveBytes({ name: '版本.txt', source: { kind: 'file' },
+    bytes: new TextEncoder().encode('第三版在周二发布') })
+  const end = await send('请整合这份附件。', [], [], [{ attachmentId: attachment.id, representationId: 'original-text' }])
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[1].messages).split('第三版在周二发布')).toHaveLength(2)
+  expect(await readFile(join(workspaceRoot, 'intro.md'), 'utf8')).toBe('新简介')
+})
 
 it('offers new files in ordinary chat without discovery, preserving the brief and both pinned sources', async () => {
   const files = [{ path: 'test.js', task: '写逻辑' }, { path: 'guide.md', task: '写使用说明' }]
   const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) =>
-    turn === 1 ? { name: 'workflow', input: { files } } : request.tools?.length ? '已收到' :
+    turn === 1 ? { name: 'workflow', input: { files, finish: true } } : request.tools?.length ? '已收到' :
       JSON.stringify(request.messages).includes('写逻辑') ? 'export const n = 14' : '本周有十四名。')
   await writeFile(join(workspaceRoot, 'notes.txt'), '计划在星期五发布')
   await writeFile(join(workspaceRoot, 'data.csv'), '班级,人数\n丙,14')
@@ -41,15 +55,47 @@ it('leaves the author in charge of checking the actual delivery when requested',
   expect(JSON.stringify(requests[2].messages)).not.toContain('needsReview=true')
 })
 
+it('exposes export on the first request after a direct page write following a partial delivery', async () => {
+  const { send, requests, host } = await creationWorkspace(n => {
+    if (n === 1) return { name: 'workflow', input: { files: [{ path: 'guide.md', task: '写说明' }] } }
+    if (n === 2) return '操作说明'
+    if (n === 3) return { name: 'file.write', input: { mode: 'create', path: 'demo.html', content: '<!doctype html><p>演示</p>' } }
+    return '已保存'
+  })
+  const tools = host.tools.ordinaryTools.bind(host.tools)
+  vi.spyOn(host.tools, 'ordinaryTools').mockImplementation(options => [...tools(options), standaloneHtmlExport])
+  const end = await send('做一个带说明的演示。')
+  expect(end.status).toBe('completed')
+  expect(requests[3].tools?.map(t => t.name)).toContain('document.export')
+})
+
 it('returns a skipped same-batch follow-up to the author without replaying it', async () => {
   const { send, requests } = await creationWorkspace(turn => turn === 1
-    ? [{ name: 'workflow', input: { files: [{ path: 'notes.md', task: '写介绍' }] } },
+    ? [{ name: 'workflow', input: { files: [{ path: 'notes.md', task: '写介绍' }], finish: true } },
       { name: 'file.read', input: { path: 'notes.md' } }]
     : turn === 2 ? '正文' : '收到')
   const end = await send('写一份介绍并查看。')
   expect(end.tools.find(t => t.call.name === 'file.read')?.notInvokedReason).toBe('workflow')
   expect(requests).toHaveLength(3)
   expect(requests[2].tools?.map(t => t.name)).toContain('file.read')
+})
+
+it('returns a partial delivery to the author who can add a dependent file without repeating the first', async () => {
+  const { send, workspaceRoot, requests } = await creationWorkspace(n => {
+    if (n === 1) return { name: 'workflow', input: { files: [{ path: 'guide.md', task: '写说明' }] } }
+    if (n === 2) return '示例共十步'
+    if (n === 3) return { name: 'workflow', input: { files: [{ path: 'demo.html', task: '做演示', after: ['guide.md'] }], finish: true } }
+    if (n === 4) return '<!doctype html><p>示例</p>'
+    return '收到'
+  })
+  const end = await send('请制作可运行的演示并附使用说明。')
+  expect(requests[2].tools?.map(t => t.name)).toEqual(expect.arrayContaining(['workflow', 'file.patch', 'file.write']))
+  expect(JSON.stringify(requests[2].messages)).toContain('已保存 guide.md')
+  expect(end.workflow?.status, JSON.stringify(end.tools.map(t => t.result?.kind === 'error' && t.result.message))).toBe('completed')
+  expect(requests).toHaveLength(4)
+  expect(requests[3].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[3].messages)).toContain('示例共十步')
+  expect(await readFile(join(workspaceRoot, 'demo.html'), 'utf8')).toContain('<p>示例</p>')
 })
 
 it('keeps discovery available on the baseline and never converts chat prose to a write', async () => {

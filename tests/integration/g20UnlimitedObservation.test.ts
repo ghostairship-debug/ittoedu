@@ -19,6 +19,7 @@ vi.mock('electron', async () => {
   class Window extends EventEmitter {
     destroyed = false
     webContents = Object.assign(new EventEmitter(), { id: 1, setWindowOpenHandler() {}, beginFrameSubscription() {}, endFrameSubscription() {}, isDestroyed: () => this.destroyed,
+      debugger: Object.assign(new EventEmitter(), { attach: vi.fn(), sendCommand: vi.fn(async () => ({})) }),
       executeJavaScript: (source: string) => state.execute(source),
       mainFrame: { detached: false, processId: 1, frameToken: 'frame', frames: [],
         executeJavaScript: (source: string) => state.execute(source),
@@ -26,7 +27,7 @@ vi.mock('electron', async () => {
       capturePage: async () => ({ getSize: () => ({ width: 1280, height: 720 }), isEmpty: () => false,
         toPNG: () => state.png }),
     })
-    constructor() { super(); state.windows.push(this) }
+    constructor(readonly options: unknown) { super(); state.windows.push(this) }
     setContentSize = vi.fn()
     loadURL() { return state.load() }
     isDestroyed() { return this.destroyed }
@@ -132,18 +133,30 @@ it.each(['closed', 'render-process-gone'])('ends pending observation on actual %
   expect(state.windows[0].destroyed).toBe(true)
 })
 
-it('wakes a reused hidden preview once on resize without replacing its loaded document', async () => {
+it('keeps one hidden input-capable preview clock across resizes without retaining full frames', async () => {
   const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
     binding: { kind: 'file', bindingVersion: 1, version: null, path: 'index.html' } }), agentBundlePath: 'fixture' })
   try {
     const request = { ...identity, runId: 'resize' }
     const original = await preview.automationContextForDocument(request)
-    const capture = vi.spyOn(state.windows[0].webContents, 'capturePage')
+    const { options, webContents } = state.windows[0]
+    expect(options.show).toBe(false)
+    expect(options.webPreferences.offscreen).not.toBe(true)
+    const capture = vi.spyOn(webContents, 'capturePage')
+    const transport = webContents.debugger
     const resized = { ...request, viewport: { width: 1050, height: 810 } }
     expect(await preview.automationContextForDocument(resized)).toBe(original)
     expect(await preview.automationContextForDocument(resized)).toBe(original)
-    expect(capture).toHaveBeenCalledTimes(1)
-    expect(capture).toHaveBeenCalledWith({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true })
+    expect(capture).not.toHaveBeenCalled()
+    expect(transport.attach).toHaveBeenCalledOnce()
+    expect(transport.sendCommand).toHaveBeenCalledOnce()
+    expect(transport.sendCommand).toHaveBeenCalledWith('Page.startScreencast', expect.objectContaining({ maxWidth: 1, maxHeight: 1 }))
+    transport.emit('message', {}, 'Page.screencastFrame', { sessionId: 1 })
+    expect(transport.sendCommand).toHaveBeenLastCalledWith('Page.screencastFrameAck', { sessionId: 1 })
+    preview.releaseRun('resize')
+    expect(state.windows[0].destroyed).toBe(true)
+    transport.emit('message', {}, 'Page.screencastFrame', { sessionId: 2 })
+    expect(transport.sendCommand).toHaveBeenCalledTimes(2)
   } finally { preview.dispose() }
 })
 

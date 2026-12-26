@@ -1,6 +1,7 @@
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { mapAcknowledgedRange, type SourceSplice } from '../../../core/tools/ToolReadCoverage'
-import { applyTextPatches, matchTextPatches, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { applyTextPatches, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { planVersionedPatch } from '../../../core/tools/patchCorrection'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -306,7 +307,7 @@ export class AgentFileText {
       if (approved && !samePath(approved.path, filename)) throw new Error('文件位置在批准前后已改变，请重新核对。')
       const base = resolved || !current.snapshot && expectedVersion ? undefined
         : this.authorSource(context, filename, current, true) ?? approved?.source
-      const edits = matchTextPatches(current.source, patch, /\.html?$/i.test(filename), base)
+      const edits = planVersionedPatch(operationId, current.version, current.source, patch, /\.html?$/i.test(filename), base)
       if (/\.html?$/i.test(filename)) await this.host.tools.inlinePageEdits(context.runId, current.source, edits)
       const next = applyTextPatches(current.source, edits)
       this.assertText(filename, next)

@@ -5,6 +5,8 @@ import { onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
@@ -47,6 +49,8 @@ export async function creationWorkspace(
   const workspaceRoot = join(dir, 'workspace')
   await mkdir(workspaceRoot)
   const host = new DocumentHostService(join(dir, 'documents')), files = new AgentFileService(host)
+  const materials = new AttachmentService({ directory: join(dir, 'attachments') })
+  const attachmentIds = new Set<string>()
   let engine: ExecutionEngine
   onTestFinished(async () => {
     await engine?.shutdown()
@@ -61,8 +65,11 @@ export async function creationWorkspace(
       const access = host.tools.runFileAccess(runId)!
       const context = { runId, workspaceRoot: access.workspaceRoot!, permission: access.permission }
       return freezeTaskInputs(sources, {
-        assertActive: () => { host.tools.runFileAccess(runId) }, isMaterial: () => false,
-        material: async () => { throw Error('Unexpected attachment') },
+        assertActive: () => { host.tools.runFileAccess(runId) }, isMaterial: source => attachmentIds.has(source),
+        material: async source => {
+          const { snapshot, bytes } = await materials.readOriginal(source)
+          return { name: snapshot.name, bytes, mimeType: snapshot.mediaType, version: snapshot.digest }
+        },
         authorize: path => files.authorizeTaskInput(context, path),
         directory: (path, signal) => files.taskInputDirectory(context, path, signal),
         opened: path => host.readOpenedTaskInput(path), disk: path => files.readAuthorizedFile(context, path),
@@ -99,15 +106,16 @@ export async function creationWorkspace(
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, creationCoordination,
     events: new ExecutionEventStore({ directory: join(dir, 'events') }),
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw Error('Unexpected attachment') } },
-      serializePayload: serializeModelPayload }) })
-  async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = []) {
+    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
+    attachments: InputAttachmentReference[] = []) {
+    for (const a of attachments) attachmentIds.add(a.attachmentId)
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection,
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
-      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] } })
+      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments } })
     return engine.wait(start.runId)
   }
-  return { host, runs, requests, workspaceRoot, send }
+  return { host, runs, requests, workspaceRoot, send, materials }
 }

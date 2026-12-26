@@ -490,7 +490,17 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (popup) popupRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true })
   }, [popup])
 
-  const applyConversation = (conversation: ConversationRecord) => {
+  const applyConversation = async (conversation: ConversationRecord) => {
+    const remembered = documentsByConversation.current.get(conversation.conversationId)
+    let restored = remembered ?? restoredDocuments(conversation)
+    // Only the selected conversation needs its pinned sessions. Resolve them
+    // before badges and the send barrier read the current session identity.
+    if (!remembered && api?.prepareDocuments && restored.some(ref => ref.pinned && !ref.selection?.length)) {
+      const ticket = generation.current
+      restored = await api.prepareDocuments({ workspaceId: conversation.workspaceId,
+        conversationId: conversation.conversationId, documents: restored, restorePins: true }).catch(() => restored)
+      if (ticket !== generation.current) return
+    }
     setLatestRequest(undefined)
     setHistorySearchOpen(false)
     setPendingRestore(null)
@@ -506,8 +516,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setDraft(text); draftRef.current = text
     setAttachments(pictures); attachmentsRef.current = pictures
     setRun(null); setSubmissions([]); setProjection(emptyExecutionProjection(conversation.conversationId)); setTimelinePage(null); timelinePageRef.current = null; setError('')
-    const remembered = documentsByConversation.current.get(conversation.conversationId)
-    const restored = remembered ?? restoredDocuments(conversation)
     documentsByConversation.current.set(conversation.conversationId, restored)
     const frozen = restored.some(reference => reference.pinned)
     frozenByConversation.current.set(conversation.conversationId, frozen)
@@ -541,7 +549,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (!selected) selected = await api.createConversation(value.workspace.workspaceId)
       if (ticket !== generation.current) return
       setConversations(list => list.some(item => item.conversationId === selected!.conversationId) ? list : [...list, selected!])
-      applyConversation(selected)
+      await applyConversation(selected)
     }).catch(() => { if (ticket === generation.current) setError('会话空间暂不可读取，请稍后重试。') })
       .finally(() => { if (ticket === generation.current) setBusy(false) })
     return () => { ++generation.current }
@@ -752,7 +760,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference),
           details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
-      } catch { return { id: reference.documentId, name: documentNames[reference.documentId] ?? '原文档', identity: referenceIdentity(reference), issue: '原文档尚未打开' } }
+      } catch {
+        const path = activeRef.current?.frozenContextRefs.find(item => item.documentId === reference.documentId)?.pinnedPath
+        return { id: reference.documentId, path, name: documentNames[reference.documentId] ?? path?.split(/[\\/]/).at(-1) ?? '原文档',
+          identity: referenceIdentity(reference), issue: '原文档尚未打开' }
+      }
     })).then(entries => { if (!disposed) {
       for (const entry of entries) if (!latestMetadata.has(entry.id)) latestMetadata.set(entry.id, entry)
       const current = entries.map(value => latestMetadata.get(value.id) ?? value)
@@ -1050,7 +1062,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       setConversations(value => value.some(item => item.conversationId === result.conversation.conversationId)
         ? updateConversation(value, result.conversation) : [...value, result.conversation])
       setSessionSearch('')
-      applyConversation(result.conversation)
+      await applyConversation(result.conversation)
       setForkAdvisory({ conversationId: result.conversation.conversationId, remaining: result.fork.advisoryRemaining })
     } catch (reason) { setError(reason instanceof Error ? reason.message : '无法从检查点新建会话') }
     finally { setBusy(false) }
@@ -1365,7 +1377,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const latest = await api?.conversation(conversation.workspaceId, conversation.conversationId)
       if (ticket !== generation.current) return
-      applyConversation(latest ?? conversation)
+      await applyConversation(latest ?? conversation)
     } catch { if (ticket === generation.current) setError('草稿未保存，已留在当前会话，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1380,7 +1392,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const created = await api.createConversation(workspaceId)
       if (ticket !== generation.current) return
-      setConversations(value => [...value, created]); setSessionSearch(''); applyConversation(created)
+      setConversations(value => [...value, created]); setSessionSearch(''); await applyConversation(created)
     } catch { if (ticket === generation.current) setError('新会话暂未创建。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1424,7 +1436,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (remaining.length === 0) remaining = [await api.createConversation(workspaceId)]
       if (ticket !== generation.current) return
       setConversations(remaining)
-      if (activeRef.current?.conversationId === conversation.conversationId) applyConversation(remaining[0]!)
+      if (activeRef.current?.conversationId === conversation.conversationId) await applyConversation(remaining[0]!)
       setRenamingId(null); setSessionMenuId(null)
     } catch { if (ticket === generation.current) setError('会话未删除；关联文件没有改变。') }
     finally { if (ticket === generation.current) setBusy(false) }

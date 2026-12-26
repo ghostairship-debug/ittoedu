@@ -1852,6 +1852,42 @@ it.each(['html.create', 'file.write', 'cosmetic'] as const)('rechecks one author
   if (!fixed) expect(run.remainingGoal?.join(' ')).toMatch(/第\s*1\s*步|计数/)
 })
 
+it.each(['fixed', 'still unmatched', 'hand edited'])('offers one same-version correction for an uncommitted page repair (%s)', async mode => {
+  const content = finishPage.input.content.replace('textContent=1', 'textContent=0')
+  const steps = [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }]
+  const keep = { oldText: '<body>', newText: '<body lang="zh">' }
+  const mistake = { oldText: 'textContent=-1', newText: 'textContent=1' }
+  const correction = { retry: '', omit: [2], edits: [{ ...mistake, oldText: mode === 'still unmatched' ? 'textContent=2' : 'textContent=0' }] }
+  const { send, documents, workspace, requests } = await fixture([
+    { name: 'html.create', input: { content, steps } },
+    { name: 'file.patch', input: { edits: [keep, mistake] } },
+    { name: 'file.patch', input: correction },
+  ], 'supported', async turn => {
+    if (turn !== 3) return
+    const receipt = JSON.parse(String(requests[2].messages.findLast(m => m.role === 'tool')?.content))
+    expect(receipt).toMatchObject({ code: 'patch-mismatch', data: { retry: expect.any(String) } })
+    correction.retry = receipt.data.retry
+    expect(await readFile(path, 'utf8')).toBe(content)
+    if (mode === 'hand edited') {
+      const { documentId, epoch, revision } = await documents.open(path)
+      await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: content.replace('计数', '我的计数器') } } })
+    }
+  })
+  const path = join(workspace.rootPath, 'index.html')
+  previewPage(documents, 'ok', workspace.rootPath, async () => (await readFile(path, 'utf8')).includes('textContent=1') ? '1' : '0')
+  const fixed = mode === 'fixed'
+  const run = await send('创建能点击加一的计数网页。', {}, fixed ? 'completed' : 'partial')
+  expect(requests).toHaveLength(3)
+  expect(requests[2].tools?.find(t => t.function.name === modelToolWireName('file.patch'))?.function)
+    .toMatchObject({ parameters: { properties: { retry: { type: 'string' }, omit: { type: 'array' } } } })
+  expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(fixed ? 1 : 0)
+  expect(run.tools.filter(t => t.call.name === 'view.check')).toHaveLength(fixed ? 2 : 1)
+  expect(await readFile(path, 'utf8')).toBe(fixed ? finishPage.input.content.replace(keep.oldText, keep.newText) : content)
+  if (mode === 'hand edited')
+    expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: content.replace('计数', '我的计数器') } }])
+})
+
 it('keeps the original failure and saved edit in an explicitly continued repair', async () => {
   const content = finishPage.input.content.replace('textContent=1', 'textContent=0')
   const steps = [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }]

@@ -10,6 +10,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { projectEditToolDefinition } from '../../src/core/tools/ProjectFileTools'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { committedFact } from '../../src/core/tools/modelToolResult'
+import { correctFailedPatch } from '../../src/core/tools/patchCorrection'
 import { ordinaryTools, type OrdinaryToolName, standaloneHtmlExport, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -1112,6 +1113,48 @@ it.each(['draft', 'file', 'open'])('appends the changed lines once, then deliver
   expect(delta).not.toContain('附录')
   const read = reread.slice(edited.length).find(m => m.role === 'tool')!
   expect(JSON.parse(String(read.content)).data.text).toBe(source.replace('第二场', '第二场·加场'))
+})
+
+it.each(['path', 'target', 'changed'])('corrects one failed batch explicitly on its original version (%s)', async mode => {
+  const path = '排期.txt', source = '甲场 八点 乙场'
+  const keep = { oldText: '甲场', newText: '开场' }, replace = { oldText: '八点', newText: '九点' }
+  const edits = [keep, { oldText: '八时', newText: '九点' }]
+  const receipt = (body: Body) => JSON.parse(String(body.messages.findLast(message => message.role === 'tool')!.content))
+  const h = await desktop(async (body, i) => {
+    if (!i) return { name: 'file.read', input: { path, ...(mode === 'target' && { detail: 'object' }) } }
+    if (i === 1) return { name: 'file.patch', input: { ...(mode === 'target' ? { target: receipt(body).data.target } : { path }), edits } }
+    if (i === 2) {
+      expect(await readFile(file, 'utf8')).toBe(source)
+      const { data, code } = receipt(body)
+      expect(code).toBe('patch-mismatch')
+      if (mode === 'changed') await writeFile(file, source + ' 手改')
+      return { name: 'file.patch', input: { retry: data.retry, omit: [2], edits: [replace] } }
+    }
+    return '已核对。'
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, source)
+  const run = await h.send('更改排期。', {}, mode === 'changed' ? 'partial' : 'completed')
+  const failed = run.tools[1]!, fixed = run.tools[2]!
+  expect(failed.call.input).toMatchObject({ edits })
+  expect(fixed.call.input).toMatchObject({ edits: [keep, replace], expectedVersion: expect.any(String) })
+  if (mode === 'path') {
+    const retry = (failed.result as { data: { retry: string } }).data.retry
+    const request = { retry, omit: [2] }
+    expect(correctFailedPatch({ retry, omit: [2, 1], edits: [replace, keep] }, [failed])).toMatchObject({ edits: [keep, replace] })
+    expect(correctFailedPatch(request, [failed])).toMatchObject({ edits: [keep] })
+    expect(() => correctFailedPatch(request, [])).toThrow('本次运行')
+    expect(() => correctFailedPatch({ ...request, path: '别处.txt' }, [failed])).toThrow()
+    expect(() => correctFailedPatch(request, [{ ...failed, result: { kind: 'error', code: 'tool-outcome-unknown',
+      message: '结果未知', data: { retry, version: 'v1' } } }])).toThrow('本次运行')
+  }
+  if (mode === 'changed') {
+    expect(fixed.result).toMatchObject({ kind: 'error', message: expect.stringContaining('版本已改变') })
+    expect(await readFile(file, 'utf8')).toBe(source + ' 手改')
+  } else if (mode === 'target') {
+    expect(h.documents.registry.list()).toMatchObject([{ undoDepth: 1, dirty: true, model: { source: '开场 九点 乙场' } }])
+    expect(await readFile(file, 'utf8')).toBe(source)
+  } else expect(await readFile(file, 'utf8')).toBe('开场 九点 乙场')
 })
 
 it('applies an untitled group once even when the old literals survive prefix and suffix insertions', async () => {

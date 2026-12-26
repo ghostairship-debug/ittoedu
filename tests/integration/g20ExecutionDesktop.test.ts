@@ -26,6 +26,7 @@ import type { ConversationRecord } from '../../src/shared/workbench/conversation
 import type { AcpSessionSegment } from '../../src/shared/workbench/acp'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
+import { prepareSendDocuments } from '../../src/renderer/app/prepareSendDocuments'
 
 const roots: string[] = [], servers: Server[] = []
 afterEach(async () => {
@@ -573,6 +574,50 @@ describe('G20 execution desktop integration', () => {
       submissionId: '41111111-1111-4111-8111-111111111111', expectedRevision: drafted.revision, text: '不能发送', documents: [reference(document)] })).rejects.toThrow('尚未配置可用的对话与规划模型')
     expect(await service.operate({ type: 'conversation', workspaceId: first.workspace.workspaceId, conversationId: conversation.conversationId }))
       .toMatchObject({ inputDraft: '保留的输入', frozenContextRefs: [{ documentId: document.documentId, revision: 0 }] })
+  })
+
+  it('resumes whole pinned sources after restart without replacing unsaved work or extending selected ranges', async () => {
+    const f = await fixture()
+    const { workspace } = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId }) as ConversationRecord
+    const chat = { workspaceId: workspace.workspaceId, conversationId: conversation.conversationId }
+    const open = async (name: string) => {
+      const file = path.join(f.workspace, name)
+      await fs.writeFile(file, '磁盘内容')
+      return f.documents.open(file)
+    }
+    const notes = await open('值班条.txt'), selected = await open('选区.md'), closed = await open('关闭.md')
+    const moved = await open('原位置.md')
+    const refs = [reference(f.document), reference(notes, []), {
+      ...reference(selected, []), selection: [{ kind: 'markdown-range', from: 0, to: 2 }],
+    }, reference(closed), reference(moved)].map(ref => ({ ...ref, pinned: true }))
+    await f.service.operate({ type: 'draft', ...chat, expectedRevision: conversation.revision, text: '继续写课件', documents: refs })
+    await f.documents.internalAPI.dispatch({ documentId: notes.documentId, epoch: notes.epoch, baseRevision: notes.revision,
+      actor: 'human', operationId: 'hand-edit', mutation: { type: 'command', command: { type: 'markdown.replace', source: '未保存的新内容' } } })
+    await f.documents.operate({ type: 'close', documentId: closed.documentId })
+    await f.documents.saveToPath(moved.documentId, path.join(f.workspace, '改动后另存.md'))
+    await f.service.shutdown()
+    const documents = new DocumentHostService(path.join(f.root, 'journals'))
+    const cold = new ExecutionDesktopService({ directory: path.join(f.root, 'desktop'), documents, settings: f.settings,
+      authorizeWorkspaceRoot: f.authorizeWorkspaceRoot, delegation: f.delegation })
+    try {
+      await cold.operate({ type: 'workspace', root: f.workspace })
+      const restored = await cold.operate({ type: 'prepare-documents', ...chat, documents: refs, restorePins: true }) as ExecutionSendInput['documents']
+      expect(restored[0].epoch).not.toBe(f.document.epoch)
+      expect(restored[1]).toMatchObject({ documentId: notes.documentId, writable: [], revision: 1 })
+      expect(await documents.internalAPI.read(notes.documentId)).toMatchObject({ dirty: true, model: { source: '未保存的新内容' } })
+      expect(await fs.readFile(path.join(f.workspace, '值班条.txt'), 'utf8')).toBe('磁盘内容')
+      expect(restored.slice(2)).toEqual(refs.slice(2))
+      expect(documents.registry.has(selected.documentId)).toBe(false)
+      expect(documents.registry.has(closed.documentId)).toBe(false)
+      expect(documents.registry.has(moved.documentId)).toBe(false)
+      const pins = restored.slice(0, 2)
+      expect(await prepareSendDocuments(pins, { read: id => documents.internalAPI.read(id), drainDocuments: async () => true })).toBe(true)
+      expect(await cold.operate({ type: 'prepare-documents', ...chat, documents: pins })).toEqual(pins)
+    } finally {
+      await cold.shutdown()
+      await closeTestDocuments(documents)
+    }
   })
 
   it('rejects a closed frozen document with a specific error and preserves its unsent draft', async () => {

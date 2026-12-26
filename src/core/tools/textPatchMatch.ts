@@ -9,9 +9,17 @@ import { mapMarkdownRange } from './ToolTargets'
 export const filePatchEdit = z.strictObject({ oldText: z.string().min(1), newText: z.string(),
   range: z.strictObject({ from: z.number().int().min(0), to: z.number().int().min(0) },
     { error: 'range 需要 {from, to} 对象。oldText 唯一时可省略 range，不能传 null。' }).optional() })
-export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1) })
+export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1),
+  expectedFrame: z.enum(['original', 'container']).optional() })
 export type FilePatch = (z.infer<typeof filePatchEdit> | z.infer<typeof filePatchEdits>) & { expectedVersion?: string }
 export type LocatedEdit = { from: number; to: number; text: string }
+
+/** Matching precedes every mutation. A later commit error must never offer this correction. */
+export class UnmatchedPatchEdit extends Error {
+  constructor(readonly entry: number, reason: string) {
+    super(`第 ${entry} 处补丁未匹配，整组未提交。${reason}`)
+  }
+}
 
 const normalize = (text: string) => text.replace(/\r\n/g, '\n')
 
@@ -73,6 +81,11 @@ export function matchHtmlTextPatch(source: string, oldText: string, newText: str
   return matchTextPatch(source, oldText, newText, range)
 }
 
+export function patchFrame(input: FilePatch, base: string) {
+  return ('edits' in input ? input.edits : [input]).some(edit => edit.range || edit.oldText === base)
+    ? 'container' as const : 'original' as const
+}
+
 /** A standalone compiled course can expose one editable native document.
  * Resolve all its literals on the decoded draft and return only the changed
  * span of its JSON string. Explicit raw ranges still address the container. */
@@ -80,7 +93,14 @@ export function nativeFrameEdit(source: string, base: string, input: FilePatch |
   if (!source.includes('course-data') && !base.includes('course-data')) return
   if ('mode' in input) {
     if (input.mode !== 'replace' || input.content === undefined || readCompiledCourse(input.content)) return
-  } else if (('edits' in input ? input.edits : [input]).some(edit => edit.range || edit.oldText === base)) return
+  } else {
+    const frame = patchFrame(input, base)
+    if ('edits' in input && input.expectedFrame && input.expectedFrame !== frame)
+      throw new Error(input.expectedFrame === 'original'
+        ? '原组修改网页内的原件。请补足唯一的 oldText 更正，不能混用外层文件的 range 或全文。'
+        : '原组修改外层文件。请保留外层 range 更正，或按原件内容另提一组修改。')
+    if (frame === 'container') return
+  }
   const current = nativeFrameSource(source)
   const prior = source === base ? current : nativeFrameSource(base)
   if (!current && !prior) return
@@ -125,7 +145,7 @@ export function matchTextPatches(source: string, patch: FilePatch, html: boolean
       return matchTextPatch(source, oldText, newText, target)
     } catch (error) {
       if (edits.length === 1) throw error
-      throw new Error(`第 ${index + 1} 处补丁未匹配，整组未提交。${error instanceof Error ? error.message : String(error)}`)
+      throw new UnmatchedPatchEdit(index + 1, error instanceof Error ? error.message : String(error))
     }
   })
   const ordered = [...matches].sort((a, b) => a.from - b.from)

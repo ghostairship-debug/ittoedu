@@ -491,6 +491,13 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
       const frozen = result?.kind === 'read' ? (result.data?.snapshot ?? result.data)?.inputs : undefined
       for (const item of frozen ?? []) {
         if (!item.version || !delegation.sources.includes(item.source)) continue
+        const context = record.input.inputContext
+        if (context?.attachments.length && record.initialPayload?.explicitAttachments.some(ref =>
+          ref.attachmentId === item.source && ref.originalDigest === item.version && ref.representationId === 'original-text')) {
+          const attachments = context.attachments.filter(ref => ref.attachmentId !== item.source)
+          record = { ...record, input: { ...record.input, inputContext: { ...context, attachments } } }
+          continue
+        }
         const absolute = path.resolve(record.input.workspaceRoot!, item.source)
         const seen = previews.get(absolute)
         if (seen && seen.version !== item.version && seen.version !== 'sha256:' + item.version) return false
