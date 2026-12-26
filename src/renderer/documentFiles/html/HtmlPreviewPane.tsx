@@ -669,7 +669,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     // A current-draft service owns a frozen entry. Reopening it cannot apply newer source.
     if (!active) {
       instance?.updateCommitted(committed, analysis)
-      if (!lease.development?.currentDraft && source !== latestSource.current) setStale(true)
+      // On return the normal reconciliation below compares the loaded source
+      // with the latest draft. Marking it stale here would reload even after
+      // a successful local patch and discard the page's running state.
+      if ((!frameReady || lease.development?.running) && !lease.development?.currentDraft && source !== latestSource.current) setStale(true)
       return
     }
     if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }

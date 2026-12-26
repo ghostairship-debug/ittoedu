@@ -1,5 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../PlainTextDocumentEditor'
@@ -54,16 +54,18 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     const local = previewLease?.openScripts?.filter(s => s.dirty && !modules.has(s.documentId)) ?? []
     return [...local, ...modules.values()]
   }, [previewLease?.openScripts, modules])
-  const publishScripts = useCallback(() => onPendingScriptsChange?.(pendingScripts().map(s => s.name)),
-    [onPendingScriptsChange, pendingScripts])
-  useEffect(publishScripts, [publishScripts])
+  // Save events can refresh the lease before saveScripts resolves. Publish
+  // from the current render only, never from the lease captured before await.
+  const [moduleVersion, modulesChanged] = useReducer((version: number) => version + 1, 0)
+  useEffect(() => onPendingScriptsChange?.(pendingScripts().map(s => s.name)),
+    [onPendingScriptsChange, pendingScripts, moduleVersion])
   useEffect(() => {
     return (documents ?? window.desktopAPI?.documents)?.subscribe?.(event => {
       const head = event.type === 'closed' ? event : event.type === 'changed' ? event.snapshot : event.head
       const edited = modules.get(head.documentId)
       if (edited?.epoch === head.epoch && (!('dirty' in head) || !head.dirty && !head.saving && !head.saveError && head.revision >= edited.revision)) {
         modules.delete(head.documentId)
-        publishScripts()
+        modulesChanged()
       }
       if (!('dirty' in head) || head.dirty || head.saving || head.saveError) return
       const saved = previewLease?.openScripts?.find(script => script.documentId === head.documentId
@@ -72,7 +74,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         ? { ...existing, openScripts: existing.openScripts.map(script => script === saved ? { ...script, dirty: false } : script) }
         : existing)
     })
-  }, [documents, previewLease?.openScripts, modules, publishScripts])
+  }, [documents, previewLease?.openScripts, modules])
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
@@ -82,12 +84,30 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const composing = useRef(false)
   const latestRevision = useRef(committed.revision); latestRevision.current = committed.revision
   const [target, setTarget] = useState<HtmlEditingTarget | null>(null)
+  const pendingSourceRange = useRef<{ text: string; address: NonNullable<HtmlEditingTarget['source']> } | null>(null)
   const selectTarget = (value: HtmlEditingTarget | null) => {
+    pendingSourceRange.current = null
     setTarget(value)
     onTargetSource?.(value?.source && source === committedSource && value.revision === committed.revision
       ? { revision: value.revision, from: value.source.from, to: value.source.to } : null)
   }
+  // CodeMirror reports the new caret in the same update as onDraft, before
+  // the document session publishes that revision. Never use it on older text.
+  const selectSourceRange = (range: HtmlSourceSelection | null) => {
+    const text = sourceEditor.current?.flush().source
+    if (!range || text === undefined) return selectTarget(null)
+    const address = { kind: 'text' as const, from: range.from, to: range.to }
+    if (text === source && source === committedSource) return selectTarget({ revision: range.revision, source: address })
+    selectTarget(null)
+    pendingSourceRange.current = { text, address }
+  }
   useEffect(() => { selectTarget(null) }, [committed.documentId, committed.epoch])
+  useEffect(() => {
+    const pending = pendingSourceRange.current
+    if (!pending) return
+    if (pending.text !== source) pendingSourceRange.current = null
+    else if (source === committedSource) selectTarget({ revision: committed.revision, source: pending.address })
+  }, [source, committedSource, committed.revision])
   const textDrafts = useMemo(() => new HtmlTextDrafts(), [committed.documentId, committed.epoch])
   const inputOwner = useRef({ documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts })
   inputOwner.current = { documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts }
@@ -154,9 +174,11 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
           if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
         }
-        if (modules.get(script.documentId) === script) modules.delete(script.documentId)
+        if (modules.get(script.documentId) === script) {
+          modules.delete(script.documentId)
+          modulesChanged()
+        }
       }
-      publishScripts()
       return true
     } catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)); return false }
   }, clearSelection: () => { sourceEditor.current?.clearSelection(); window.getSelection()?.removeAllRanges(); selectTarget(null) },
@@ -166,7 +188,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       setMode('source')
       sourceEditor.current?.revealRange(range)
       return true
-    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents, pendingScripts, modules, publishScripts])
+    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents, pendingScripts, modules])
 
   const binding = committed.binding
   const documentId = committed.documentId
@@ -328,9 +350,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
-        documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
+        documents={documents} target={target} onTargetChange={mode === 'preview' ? selectTarget : undefined}
+        onInlineDraftChange={setInlineDraftId} programInput={programInput}
         sourceOpen={active && mode === 'source'}
-        onModuleEdit={edited => { modules.set(edited.documentId, edited); publishScripts() }}
+        onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
@@ -344,7 +367,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     {mode === 'source' && <div className="html-document-editor__source">
       {target?.authorKey && !sourceAddress && <p role="status">当前作者字段在这版源码中没有唯一的静态位置；可继续修改实现源码。</p>}
       <PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={committed.documentId} active={active} ref={sourceEditor} source={source} revision={revision} onDraft={onDraft} onUndo={onUndo} onRedo={onRedo}
-        onSelectionRange={range => selectTarget(range && source === committedSource ? { revision: range.revision, source: { kind: 'text', from: range.from, to: range.to } } : null)} />
+        onSelectionRange={selectSourceRange} />
     </div>}
   </div>
 })
