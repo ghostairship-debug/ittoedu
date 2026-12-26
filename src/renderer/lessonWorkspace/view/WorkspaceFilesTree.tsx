@@ -104,8 +104,9 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   if (root) flatten(root.rootEntryId)
   // The tab marks a visible file. Tree actions still follow keyboard focus and explicit selection.
   const prefix = root?.resolvedPath.replace(/[\\/]+$/, '')
+  const isCurrentFile = (path: string) => Boolean(root && sameWorkspacePath(currentFilePath, `${prefix}/${path}`))
   const currentId = currentFilePath && root && rows.find(({ entry, path }) =>
-    entry.kind === 'file' && sameWorkspacePath(currentFilePath, `${prefix}/${path}`))?.entry.entryId
+    entry.kind === 'file' && isCurrentFile(path))?.entry.entryId
   const selected = rows.filter(row => selection.has(row.entry.entryId)), single = selected.length === 1 ? selected[0].entry : undefined
   const targetDirectory = parentId ?? root?.rootEntryId
   const load = useCallback((id: string, current: RegisteredWorkspaceRoot, generation = epoch.current, refresh = false): Promise<WorkspaceListItem[]> => {
@@ -723,7 +724,8 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       <input type="search" ref={searchInput} placeholder="搜索文件或路径" aria-label="搜索工作空间文件" value={query}
         onChange={event => setQuery(event.target.value)} onKeyDown={searchKeyboard} />
     </div>
-    {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term, searchVersion, refreshVersion])}
+    {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term])}
+      revision={`${searchVersion}:${refreshVersion}`} isCurrentFile={isCurrentFile} searchInput={searchInput}
       root={root} files={files} term={term} onKeyDown={searchKeyboard} select={hit => {
         if (hit.kind === 'folder') setQuery('')
         void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' }, hit.kind === 'folder')

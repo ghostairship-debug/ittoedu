@@ -131,6 +131,44 @@ it('lets keyboard users open the second same-name search match or escape back to
   expect(screen.getByRole('button', { name: '名单.txt' })).toHaveAttribute('aria-pressed', 'true')
 })
 
+it('keeps a focused nested hit across refreshes, while its current marker follows the exact open path', async () => {
+  let groups = ['甲班', '乙班']
+  const files = Object.assign(async (request: WorkspaceFilesRequest): Promise<unknown> => {
+    if (request.type === 'root') return { workspaceId: 'w', rootEntryId: 'root', resolvedPath: '/test' }
+    if (request.type === 'watch' || request.type === 'unwatch') return { watching: request.type === 'watch' }
+    if (request.type === 'list') {
+      const id = request.directoryEntryId
+      if (id === 'root') return { entries: groups.map(group => entry(group, 'directory')) }
+      if (groups.includes(id)) return { entries: [entry('共用资料', 'directory', id + '/共用资料')] }
+      return { entries: [entry('名单.txt', 'file', id + '/名单.txt')] }
+    }
+    throw new Error('unexpected ' + request.type)
+  }, { subscribe: () => () => {} }) as WorkspaceFilesAPI
+  const tree = (version: number, group: string) => <WorkspaceFilesTree directory="/test" files={files}
+    currentFilePath={'/test/' + group + '/共用资料/名单.txt'} refreshVersion={version} onFile={vi.fn()} onDirectory={vi.fn()} />
+  const { rerender } = render(tree(0, '乙班'))
+  await screen.findByRole('button', { name: '甲班' })
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '名单' } })
+  const selected = await screen.findByTitle('甲班/共用资料/名单.txt')
+  const current = screen.getByTitle('乙班/共用资料/名单.txt')
+  expect(within(selected).getByText('甲班')).toBeVisible()
+  expect(within(current).getByText('乙班')).toBeVisible()
+  expect(current).toHaveAttribute('aria-current', 'page')
+  selected.focus()
+  groups = [...groups, '丙班']
+  rerender(tree(1, '甲班'))
+  await screen.findByTitle('丙班/共用资料/名单.txt')
+  expect(selected).toHaveFocus()
+  expect(selected).toHaveAttribute('aria-current', 'page')
+  expect(current).not.toHaveAttribute('aria-current')
+  groups = groups.slice(1)
+  rerender(tree(2, '乙班'))
+  await waitFor(() => expect(selected).not.toBeInTheDocument())
+  expect(search).toHaveFocus()
+  expect(search).toHaveValue('名单')
+})
+
 it('opens a folder result in the keyboard tree and returns from both new menus and dialogs to the trigger', async () => {
   showTree()
   const folder = await screen.findByRole('button', { name: '甲班' })

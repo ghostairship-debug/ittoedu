@@ -1,7 +1,8 @@
-import { useEffect, useState, type KeyboardEventHandler } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEventHandler, type RefObject } from 'react'
 import { Braces, File, FileCode2, FileText, Folder, FolderOpen, Image, Layers, Palette, Presentation, Table2, type LucideIcon } from 'lucide-react'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
+import { distinguishFileFolders } from './workspaceFileLabels'
 
 type Hit = { name: string; path: string; kind: 'folder' | 'file' }
 type Page = { id: string; prefix: string; cursor?: string }
@@ -40,19 +41,25 @@ export function WorkspaceEntryName({ name, folder }: { name: string; folder: boo
 
 /** Walk registered folders only on demand. Paged search doesn't expand the
  * tree, change its save target, or retain whole unopened directory listings. */
-export function WorkspaceFileResults({ root, files, term, select, onKeyDown }: {
+export function WorkspaceFileResults({ root, files, term, revision, isCurrentFile, searchInput, select, onKeyDown }: {
   root: RegisteredWorkspaceRoot; files: WorkspaceFilesAPI; term: string
+  revision: string
+  isCurrentFile(path: string): boolean
+  searchInput: RefObject<HTMLInputElement | null>
   select(hit: Hit): void
   onKeyDown: KeyboardEventHandler<HTMLDivElement>
 }) {
   const [hits, setHits] = useState<Hit[]>([])
+  const folders = useMemo(() => distinguishFileFolders(hits, '工作空间根目录'), [hits])
+  const list = useRef<HTMLDivElement>(null)
   const [loading, setLoading] = useState(true)
   const [skipped, setSkipped] = useState(0)
   const [more, setMore] = useState<() => void>()
   useEffect(() => {
-    let cancelled = false
+    let cancelled = false, firstPage = true
     const pending: Page[] = [{ id: root.rootEntryId, prefix: '' }]
     const next = async () => {
+      if (cancelled) return
       setLoading(true)
       setMore(undefined)
       const batch: Hit[] = []
@@ -77,22 +84,40 @@ export function WorkspaceFileResults({ root, files, term, select, onKeyDown }: {
           failures++
         }
       }
-      setSkipped(count => count + failures)
-      setHits(previous => previous.concat(batch))
+      if (firstPage) {
+        // A watcher refresh must not unmount a focused match that still exists.
+        const focused = list.current?.querySelector<HTMLButtonElement>('button:focus')
+        if (focused && !batch.some(hit => hit.path === focused.title)) searchInput.current?.focus({ preventScroll: true })
+        setSkipped(failures)
+        setHits(batch)
+        firstPage = false
+      } else {
+        setSkipped(count => count + failures)
+        setHits(previous => previous.concat(batch))
+      }
       setLoading(false)
       if (pending.length) setMore(() => next)
     }
     const timer = window.setTimeout(next, 150)
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [root, files, term])
-  return <div className="workspace-file-results-list" role="group" aria-label="文件搜索结果" onKeyDown={onKeyDown}>
-    {hits.map(hit => {
+  }, [root, files, term, revision, searchInput])
+  return <div ref={list} className="workspace-file-results-list" role="group" aria-label="文件搜索结果" onKeyDown={onKeyDown}>
+    {hits.map((hit, index) => {
       const parent = hit.path.slice(0, -hit.name.length) || '工作空间根目录'
-      return <button key={hit.path} type="button" title={hit.path} aria-label={hit.name + ' ' + parent} onClick={() => select(hit)}>
+      const current = hit.kind === 'file' && isCurrentFile(hit.path)
+      const folder = folders[index]!, split = folder.indexOf(' / ')
+      return <button key={hit.path} type="button" title={hit.path} aria-label={hit.name + ' ' + parent}
+        aria-current={current ? 'page' : undefined} onClick={() => select(hit)}>
         <WorkspaceEntryIcon name={hit.name} folder={hit.kind === 'folder'} />
         <span className="workspace-file-match">
-          <WorkspaceEntryName name={hit.name} folder={hit.kind === 'folder'} />
-          <small dir="rtl"><bdi dir="ltr">{parent}</bdi></small>
+          <span className="workspace-file-match-title">
+            <WorkspaceEntryName name={hit.name} folder={hit.kind === 'folder'} />
+            {current && <span className="workspace-tree-current" aria-hidden="true">当前</span>}
+          </span>
+          {folder ? <small className="workspace-file-match-folders">
+            <WorkspaceEntryName name={split < 0 ? folder : folder.slice(0, split)} folder />
+            {split >= 0 && <span dir="rtl"><bdi dir="ltr">{folder.slice(split + 1)}</bdi></span>}
+          </small> : <small dir="rtl"><bdi dir="ltr">{parent}</bdi></small>}
         </span>
       </button>
     })}

@@ -8,6 +8,7 @@ import type { LessonFileTab } from '../controller/useDocumentTabsController'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { documentTabCommands } from './documentTabCommands'
 import { WorkspaceEntryName } from './WorkspaceFileResults'
+import { distinguishTabNames } from './workspaceFileLabels'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
 import { dispatchRevealInExplorer } from '../../workbench/revealInExplorer'
@@ -347,35 +348,6 @@ function TabButton({
     </span>
   );
 }
-
-/** Give colliding basenames the shortest directory suffix that identifies each tab. */
-export function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
-  const labels = tabs.map(tab => tab.name)
-  const groups = new Map<string, number[]>()
-  tabs.forEach((tab, index) => {
-    const key = tab.name.toLocaleLowerCase()
-    groups.set(key, [...(groups.get(key) ?? []), index])
-  })
-  for (const indexes of groups.values()) {
-    if (indexes.length < 2) continue
-    const directories = indexes.map(index => tabs[index]!.path.replace(/\\/g, '/').split('/').filter(Boolean).slice(0, -1))
-    const maximum = Math.max(1, ...directories.map(parts => parts.length))
-    let suffixes: string[] = []
-    for (let depth = 1; depth <= maximum; depth++) {
-      suffixes = directories.map(parts => parts.slice(-depth).join(' / ') || '未保存')
-      if (new Set(suffixes.map(value => value.toLocaleLowerCase())).size === indexes.length) break
-    }
-    const totals = new Map<string, number>(), used = new Map<string, number>()
-    suffixes.forEach(value => totals.set(value.toLocaleLowerCase(), (totals.get(value.toLocaleLowerCase()) ?? 0) + 1))
-    indexes.forEach((index, offset) => {
-      const suffix = suffixes[offset]!, key = suffix.toLocaleLowerCase()
-      const ordinal = (used.get(key) ?? 0) + 1; used.set(key, ordinal)
-      labels[index] = `${suffix}${(totals.get(key) ?? 0) > 1 ? ` (${ordinal})` : ''} / ${tabs[index]!.name}`
-    })
-  }
-  return labels
-}
-
 
 export function TabIcon({ tab }: { tab: LessonFileTab }) {
   const Icon = tab.kind === 'presentation' ? Presentation

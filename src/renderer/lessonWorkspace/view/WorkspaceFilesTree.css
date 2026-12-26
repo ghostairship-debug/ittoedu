@@ -21,10 +21,15 @@
 .workspace-file-results-list > button:is(:hover,:focus-visible) { background: var(--accent-soft); }
 .workspace-file-results-list .workspace-entry-icon { margin-top: 2px; }
 .workspace-file-match { flex: 1; min-width: 0; }
+.workspace-file-match-title { display: flex; align-items: center; gap: 6px; }
+.workspace-file-results-list > [aria-current=page] .workspace-entry-name:first-child { color: var(--green-deep); }
 .workspace-file-match small {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
   font-size: 12px; color: var(--text-secondary); margin-top: 1px;
 }
+.workspace-file-match .workspace-file-match-folders { display: flex; gap: 4px; }
+.workspace-file-match-folders .workspace-entry-name:not(:only-child) { flex: 0 0 auto; max-width: 68%; }
+.workspace-file-match-folders [dir=rtl] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .workspace-file-results-list p { font-size: 12px; color: var(--text-secondary); padding-inline: 6px; }
 .workspace-entry-name { display: block; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-entry-name:has(> span) { display: flex; }
