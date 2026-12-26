@@ -39,8 +39,9 @@ describe('workspace send input owners', () => {
   it('does not accept a closed target or a changed epoch after input preparation', async () => {
     const host = await hostFixture()
     const course = await host.createGlx(createGlxModel({ title: '演示稿' }))
-    const read = vi.fn(async () => course)
-    read.mockResolvedValueOnce(course).mockResolvedValueOnce({ ...course, epoch: 'reopened-epoch' })
+    const head = { documentId: course.documentId, epoch: course.epoch, revision: course.revision }
+    const read = vi.fn(async () => head)
+    read.mockResolvedValueOnce(head).mockResolvedValueOnce({ ...head, epoch: 'reopened-epoch' })
     const ports = { read, drainDocuments: async () => true }
     await expect(prepareSendDocuments([course], ports)).rejects.toThrow('关闭或重开')
     const drainDocuments = vi.fn(async () => true)

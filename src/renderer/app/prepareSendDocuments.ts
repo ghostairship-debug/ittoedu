@@ -5,7 +5,7 @@ import type { ExecutionDocumentReference } from '../../shared/workbench/executio
 export async function prepareSendDocuments(
   references: readonly Pick<ExecutionDocumentReference, 'documentId' | 'epoch'>[],
   ports: {
-    read(documentId: string): Promise<DocumentSnapshot>
+    read(documentId: string): Promise<Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'>>
     drainDocuments(documentIds: readonly string[]): Promise<boolean>
     reportFailure?(error: unknown, context: { operation: 'send-prepare'; phase: string; documentId?: string; epoch?: string; revision?: number; documentKind?: string }): Promise<unknown>
   },
