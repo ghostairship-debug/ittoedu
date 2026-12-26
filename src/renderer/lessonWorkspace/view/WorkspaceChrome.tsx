@@ -255,7 +255,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     <summary aria-label={active?.glx ? '搜索与替换' : '搜索已打开的文件和命令'}
       title={active?.glx ? '搜索与替换 (Ctrl+K)' : '搜索已打开的文件和命令 (Ctrl+K)'} aria-keyshortcuts="Control+k Meta+k"
       onClick={event => { if (openGlxSearch()) event.preventDefault() }}>
-      <Search size={16} aria-hidden="true" />{active?.glx && <span>搜索与替换</span>}<kbd>Ctrl K</kbd>
+      <Search size={16} aria-hidden="true" /><span>{active?.glx ? '搜索与替换' : '搜索'}</span><kbd>Ctrl K</kbd>
     </summary>
     <div className="workspace-quick-search__panel">
       <input ref={input} type="search" placeholder="输入文件名、路径或命令" aria-label="搜索文件名、路径或命令"

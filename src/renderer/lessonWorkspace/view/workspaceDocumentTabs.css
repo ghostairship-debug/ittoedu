@@ -79,8 +79,10 @@
 .workspace-document-tabs > [role=tablist] > button[role=tab] {
   box-sizing: border-box;
   flex: 0 1 auto;
-  min-width: min(150px, 100%);
-  max-width: min(230px, 100%);
+  /* Percentage minimums disappear during the tab strip's intrinsic
+     sizing pass. Reserve the actual caption width before it can scroll. */
+  min-width: 114px;
+  max-width: 230px;
   height: 100%;
   padding: 0;
   border: 0;
@@ -91,8 +93,8 @@
   box-shadow: none;
 }
 .workspace-document-tabs > [role=tablist] > button[role=tab] { min-width: auto; padding-inline: 12px; }
-.workspace-document-tabs .lesson-workbench-tab[data-selected]:not(:has(.workspace-tab-caption)) {
-  min-width: min(108px, 100%);
+.workspace-document-tabs .lesson-workbench-tab[data-selected]:has(.workspace-tab-caption small) {
+  min-width: 150px;
 }
 .lesson-workspace-shell .workspace-document-tabs .lesson-workbench-tab[data-selected=true],
 .workspace-document-tabs > [role=tablist] > button[role=tab][aria-selected=true] {
@@ -161,8 +163,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   margin: 2px 3px 0 0;
   border: 0;
@@ -186,8 +188,11 @@
 .workspace-tab-search__panel button .workspace-tab-caption { line-height: 19px; }
 .workspace-tab-search__panel button .workspace-tab-caption small { font-size: 12px; line-height: 17px; }
 .workspace-tab-search__panel button:focus-visible { outline-offset: -2px; }
-@media (max-width: 780px) {
+@media (max-width: 1100px) {
+  .workspace-document-tabs .lesson-workbench-tab[data-selected] { max-width: min(230px, 100%); }
+}
+@media (max-width: 860px) {
   .lesson-workspace-shell .workspace-document-tabs.workspace-document-tabs { gap: 2px; }
   .workspace-document-tabs .lesson-workbench-tab button[role=tab][aria-selected] { padding-inline-start: 4px; gap: 4px; }
-  .workspace-document-tabs .lesson-workbench-tab[data-selected] { min-width: min(136px, 100%); }
+  .workspace-document-tabs .lesson-workbench-tab[data-selected]:has(.workspace-tab-caption small) { min-width: 136px; }
 }

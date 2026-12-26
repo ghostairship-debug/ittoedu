@@ -158,7 +158,12 @@
 .workspace-quick-search kbd {
   color: var(--text-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 17px;
+  padding-inline: 5px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }
 .workspace-window-tools .workspace-quick-search__panel {
   width: min(365px, calc(100vw - 24px));
@@ -236,7 +241,7 @@
   }
   .lesson-workspace-toolbar .workspace-window-tools .lesson-workspace-toolbar-actions { gap: 3px; padding-inline-start: 12px; }
 }
-@media (max-width: 780px) {
+@media (max-width: 860px) {
   .workspace-window-start .toolbar__brand strong,
   .workspace-window-start .toolbar__brand::after,
   .workspace-window-start .lesson-workspace-switcher > summary > :not(.workspace-switcher-icon) { display: none; }
