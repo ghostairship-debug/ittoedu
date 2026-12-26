@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
-import { LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import { DEFAULT_PREFS, LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { ApprovalHostContext, useWorkbenchSurface } from './WorkbenchSurface'
 
 function ConversationHandle({ expanded, layout }: { expanded: boolean; layout: WorkbenchLayoutController }) {
@@ -121,6 +121,9 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  }, [drawer, cancelDrawer])
  const canvasWidth = width - nav - chat - (navSplitter ? 5 : 0) - (chatSplitter ? 5 : 0)
  const spare = Math.max(0, canvasWidth - sizes.editorWidth)
+ // resolveWorkbenchWidths gives spare room back to the right pane first. Moving the
+ // left divider back must be able to reclaim that room down to the right pane minimum.
+ const navRoom = spare + Math.max(0, chat - LAYOUT_LIMITS.chat.min)
  const pinned = Boolean(surface?.inspectorVisible && canvasWidth >= 510 + 255)
  const inspectorWidth = pinned ? 255 : 0
  const tracks = [nav + 'px', navSplitter ? '5px' : '0px', 'minmax(0,1fr)', ...(pinned ? [inspectorWidth + 'px'] : []), chatSplitter ? '5px' : '0px', chat + 'px']
@@ -132,18 +135,20 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
      onMouseDown={event => event.preventDefault()} onClick={cancelDrawer} />}
    <div className="workspace-region workspace-region--resources">{resources}</div>
    <div className="workspace-grid-splitter workspace-grid-splitter--resources" hidden={!navSplitter}>
-     <WorkbenchSplitter label="调整资源区宽度" orientation="vertical" value={nav}
-       min={LAYOUT_LIMITS.nav.min} max={Math.min(LAYOUT_LIMITS.nav.max, nav + spare)}
+     {navSplitter && <WorkbenchSplitter label="调整资源区宽度" orientation="vertical" value={nav}
+       min={LAYOUT_LIMITS.nav.min} max={Math.min(LAYOUT_LIMITS.nav.max, nav + navRoom)}
+       onReset={() => layout.setNavWidth(DEFAULT_PREFS.navWidth)}
        onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
-       onResizeDelta={delta => layout.setNavWidth(nav + delta)} />
+       onResizeDelta={delta => layout.setNavWidth(nav + delta)} />}
    </div>
    <div className="workspace-inspectors" hidden={!surface?.inspectorVisible} inert={drawer}>{inspectors}</div>
    <div className="workspace-region workspace-region--content" inert={drawer}>{content}</div>
    <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter} inert={drawer}>
-     <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" direction={-1} value={chat}
+     {chatSplitter && <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" direction={-1} value={chat}
        min={LAYOUT_LIMITS.chat.min} max={Math.min(LAYOUT_LIMITS.chat.max, chat + spare)}
+       onReset={() => layout.setChatWidth(DEFAULT_PREFS.chatWidth)}
        onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
-       onResizeDelta={delta => layout.setChatWidth(chat + delta)} />
+       onResizeDelta={delta => layout.setChatWidth(chat + delta)} />}
    </div>
    <div className="workspace-region workspace-region--assistant" inert={drawer} data-dock={home ? 'home' : right ? 'right' : 'bottom'}
      data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? layout.prefs.assistantHeight : undefined }}
