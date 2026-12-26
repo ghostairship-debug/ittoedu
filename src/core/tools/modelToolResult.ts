@@ -192,9 +192,13 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   const { fullObservation: _full, ...data } = projected.data
   if (record(data.check) && Array.isArray(data.check.steps) && data.check.steps.length > 1) {
     const { steps, ...check } = data.check
+    // Preserve the original zero-based indexes even when an intermediate
+    // frame is folded. Applying input and matching an assertion are distinct.
+    const appliedSteps = steps.filter(step => step.actionReceipt?.application === 'applied').map(step => step.index)
+    const matchedSteps = steps.filter(step => step.expectation?.status === 'matched').map(step => step.index)
     const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors
       || step.controlChange || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
-    data.check = { ...check, stepCount: steps.length, steps: problems }
+    data.check = { ...check, stepCount: steps.length, appliedSteps, matchedSteps, steps: problems }
   }
   const sourceId = typeof read.input.sourceId === 'string' ? read.input.sourceId : undefined
   const nodes = record(raw.fullObservation) && Array.isArray(raw.fullObservation.elements)
@@ -268,6 +272,10 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
   const text = previousLines ? lines.filter(line => !previousLines.has(line)) : lines
   const currentHandles = new Set(all.map(item => item.handle))
   const removed = before?.filter(item => !currentHandles.has(item.handle)).map(item => item.handle)
+  // If a full capture invalidated the entire previous list, a sample of
+  // obsolete handles can displace the actual outcome and imply others survive.
+  const invalidatedAll = before && before.length > 8 && removed?.length === before.length
+    && record(snapshot) && Array.isArray(snapshot.elements)
   const currentLines = new Set(lines)
   const removedText = previousLines ? Array.from(previousLines).filter(line => !currentLines.has(line)) : []
   const frames = record(observationScope) && Array.isArray(observationScope.frames) ? observationScope.frames : []
@@ -279,7 +287,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     ...(issues.length && { incompleteFrames: issues }), ...(Array.isArray(runtimeDiagnostics) && runtimeDiagnostics.length && { runtimeDiagnostics }),
     ...(navigation ? { navigation } : {}), structure: excerpts, elements: selected,
     window: { total, ...(before && { since: previous!.generation, changed: controls.length,
-      removed: removed?.length, invalidated: removed?.slice(0, 8) }), partial: true } } }
+      removed: removed?.length, ...(invalidatedAll ? { invalidatedAll } : { invalidated: removed?.slice(0, 8) }) }), partial: true } } }
   // Only the final step can share the top-level hit. Keep all distinct outcomes.
   if (record(check) && Array.isArray(check.steps) && record(actionReceipt) && actionReceipt.operationId) {
     const last = check.steps.at(-1)
@@ -295,6 +303,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
       status: batch.status, fault: batch.fault, observationStep: batch.observationStep, stepCount: batch.stepCount,
+      appliedSteps: batch.appliedSteps, matchedSteps: batch.matchedSteps,
       steps: batch.steps.map(({ index, tool, action, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
         index, tool, action, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
         ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
@@ -362,7 +371,11 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
         if (!put(step, 'changes', { appeared: appeared.slice(0, 2), disappeared: disappeared.slice(0, 2) }))
           put(step, 'changes', { appeared: appeared.slice(0, 1), disappeared: disappeared.slice(0, 1) })
       }
-      sample('availableTargets', data.availableTargets, 3)
+      // A target menu cannot explain an absent or pre-existing text result
+      // after a confirmed hit. Keep the menu for unresolved controls.
+      if (!record(hit) || hit.application !== 'applied' || last?.code
+        || !['already-matched', 'text-not-observed'].includes(last?.expectation?.reason))
+        sample('availableTargets', data.availableTargets, 3)
       return envelope
     }
     const preview = capacity >= 1024 && boundedModelValue(rest, { maxBytes: capacity, prioritizeScalars: true }).value

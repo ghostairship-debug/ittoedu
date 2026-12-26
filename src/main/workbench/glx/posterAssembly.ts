@@ -284,8 +284,9 @@ export async function inspectPosterPage(locators: PageCheck | RenderCheck, expec
   function hidden(style: CSSStyleDeclaration) {
     return style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0
   }
-  function clips(overflow: string) {
-    return overflow === 'hidden' || overflow === 'clip'
+  function clips(overflow: string, svg = false) {
+    // An inline SVG can paint outside its viewport when overflow is visible.
+    return svg ? overflow !== 'visible' : overflow === 'hidden' || overflow === 'clip'
   }
   function visible(node: Element, whole = true, rect = node.getBoundingClientRect(), clipSelf = false) {
     if (!(rect.width > 0 && rect.height > 0) || node.closest(definitions)) return false
@@ -302,8 +303,8 @@ export async function inspectPosterPage(locators: PageCheck | RenderCheck, expec
       // A text range can overflow its own box as well as its ancestors.
       if (parent === node && !clipSelf) continue
       const svg = parent instanceof SVGSVGElement
-      const clipX = svg || clips(style.overflowX)
-      const clipY = svg || clips(style.overflowY)
+      const clipX = clips(style.overflowX, svg)
+      const clipY = clips(style.overflowY, svg)
       if (!clipX && !clipY) continue
       const box = parent.getBoundingClientRect()
       // DOMRects are in viewport coordinates. Client metrics are untransformed layout pixels.

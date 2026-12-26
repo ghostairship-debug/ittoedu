@@ -80,6 +80,31 @@ it('retains the final hit, a prior issue and an exact failure while omitting suc
   expect(check.steps[0]!.result).toBe(first)
 })
 
+it.each(['text-not-observed', 'already-matched', 'label-not-observed'])(
+  'distinguishes applied input from matched assertions in an oversized batch ending in %s', reason => {
+    const steps = [frame(2), frame(3), frame(4)].map(({ data }, index) => ({
+      index, tool: 'view.click', result: { kind: 'read', data: { ...data, actionReceipt } },
+      expectation: [undefined, { status: 'matched' }, { status: 'unverified', reason }][index],
+    }))
+    const check = { status: 'unverified', initial: frame(1), observationStep: 2, steps }
+    const data = { ...steps[2]!.result.data, check, observationIssues: [{ kind: 'clipped-control', target: 'x'.repeat(5000) }] }
+    const sent = projectObservationResult('view.check', { kind: 'read', data }, { read })
+    expect(bytes(sent)).toBeLessThanOrEqual(3072)
+    expect(sent).toMatchObject({ data: { partial: true, check: { status: 'unverified', stepCount: 3,
+      appliedSteps: [0, 1, 2], matchedSteps: [1], steps: [{ index: 2, expectation: { status: 'unverified', reason } }] } } })
+    if (reason === 'label-not-observed') expect(sent).toHaveProperty('data.availableTargets.0.label')
+    else expect(sent).not.toHaveProperty('data.availableTargets')
+    expect(check.steps).toHaveLength(3)
+  })
+
+it('marks a complete change of handles without filling the result with obsolete examples', () => {
+  const previous = frame(1), current = frame(2)
+  for (const control of current.data.elements) control.handle += '-new'
+  const sent = projectObservationResult('view.check', { ...current, data: { ...current.data, actionReceipt } }, { previous, read })
+  expect(sent).toMatchObject({ data: { window: { since: 1, removed: 140, invalidatedAll: true } } })
+  expect(sent).not.toHaveProperty('data.window.invalidated')
+})
+
 it('keeps unknown outcomes and their read source when diagnostics alone exceed the budget', () => {
   const current = frame(2)
   const result = { ...current, data: { ...current.data, errors: ['完整日志'.repeat(4000)],
@@ -199,7 +224,7 @@ it('keeps the failed step and last observed step when a second click returns an 
   const sent = projectObservationResult('view.check', result, { read, detail: 'state' })
   expect(bytes(sent)).toBeLessThanOrEqual(3072)
   expect(sent).toMatchObject({ data: { actionReceipt: blocked, fullObservationSource: { sourceId: read.input.sourceId },
-    check: { status: 'failed', observationStep: 0, stepCount: 2,
+    check: { status: 'failed', observationStep: 0, stepCount: 2, appliedSteps: [0], matchedSteps: [0],
       steps: expect.arrayContaining([expect.objectContaining({ index: 1, tool: 'view.click', code: 'preview-action-failed' })]) } } })
   expect(result).toHaveProperty('data.check.steps.1.result.message', message)
 })

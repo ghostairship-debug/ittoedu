@@ -166,7 +166,8 @@ it('keeps both host workflow writes and needs no model review for clean pages', 
 
 it('uses measured SVG rectangles even without local x/y and ignores decorative copies', async () => {
   const { JSDOM } = await import('jsdom')
-  const { window } = new JSDOM('<style>* { opacity:1; visibility:visible }</style>' +
+  // JSDOM omits Chromium's default clipping of inline SVG viewports.
+  const { window } = new JSDOM('<style>* { opacity:1; visibility:visible } svg { overflow-x:hidden; overflow-y:hidden }</style>' +
     svg('<g transform="translate(30 60)"><text id="date">2027-01-16</text></g>'
       + '<g><text y="222">报名时间</text></g><g><text y="226">读书沙龙</text></g><text aria-hidden="true">装饰</text>') +
       '<img src="data:image/png;base64,AAAA">', { runScripts: 'outside-only' })
@@ -314,15 +315,19 @@ it('applies explicit patch and replace overrides only to the addressed file', as
   expect(await read('b.html')).toContain('data:image/png;base64,')
 })
 
-it('checks visible CSS backgrounds, cross-group SVG overlap, self-clipping and inactive tabs in Chromium', async () => {
+it('checks CSS backgrounds, SVG overlap and overflow, self-clipping and inactive tabs in Chromium', async () => {
   await useChromiumReader()
+  const title = (overflow: string, text: string) => '<svg width="180" height="60" style="overflow:' + overflow
+    + '"><text x="20" y="66" transform="rotate(5 20 50)" font-size="32">' + text + '</text></svg>'
   const { writes, read } = await run(frozenBrief('制作海报。'), [
     page('background.html', bg + '<section style="display:none"><time>下一页</time></section>', { inlineImages: true }),
     page('overlap.html', bg + svg('<g><text x="20" y="45">活动日期</text></g><g><text x="20" y="45">报名时间</text></g>'), { inlineImages: true }),
     page('date.html', bg + '<div id="date" style="width:12px;overflow:hidden;white-space:nowrap;text-indent:50px">日期</div>'
       + '<div id="remaining" style="height:4px;overflow:clip">倒计时</div>', { inlineImages: true }),
     page('svg.html', bg + '<svg width="200" height="100" viewBox="0 0 200 100"><text y="25" opacity="0">透明</text>'
-      + '<text y="130">越界</text></svg>', { inlineImages: true }),
+      + '<text y="130">越界</text></svg>'
+      + title('visible', '外延标题') + title('hidden', '内部裁切')
+      + '<div style="height:40px;overflow:hidden">' + title('visible', '外层裁切') + '</div>', { inlineImages: true }),
     page('hidden.html', svg('<g style="display:none"><text>下一页</text></g>'
       + '<g style="opacity:0"><text id="date" y="50">2027-01-16</text></g>')
       + '<div style="position:fixed;inset:0;transform:translateX(-100%);background-image:url(' + hero + ')"></div>', { inlineImages: true }),
@@ -330,7 +335,7 @@ it('checks visible CSS backgrounds, cross-group SVG overlap, self-clipping and i
   expect(await read('background.html')).toContain('data:image/png;base64,')
   const expected = [[], [{ kind: 'text-overlap', target: '报名时间', other: '活动日期' }],
     ['日期', '倒计时'].map(target => ({ kind: 'clipped-text', target })),
-    ['透明', '越界'].map(target => ({ kind: 'clipped-text', target }))]
+    ['透明', '越界', '内部裁切', '外层裁切'].map(target => ({ kind: 'clipped-text', target }))]
   for (const [i, issues] of expected.entries()) expect(writes[i].result).toMatchObject({ data: {
     pageInspection: { status: issues.length ? 'failed' : 'passed', visibleImages: 1, issues } } })
   expect(writes[4].result).toMatchObject({ data: { pageInspection: { status: 'failed', visibleImages: 0,

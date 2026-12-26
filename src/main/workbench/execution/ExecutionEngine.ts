@@ -307,6 +307,7 @@ interface ActiveRun {
   planLoaded?: boolean
   creation?: { pinned: string[]; recipe?: ModelToolDefinition; followUp?: boolean }
   deliveryInput?: ModelChatMessage[]
+  optionalGame?: boolean
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -3456,8 +3457,7 @@ export class ExecutionEngine {
         && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
         && tools.some(t => t.name === 'file.write')
         ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
-      if (pageMenu && canCompose && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
-        pageMenu.push(turnGameEntry)
+      const gameAvailable = !!(pageMenu && canCompose && blank && !continuation && !frozen.inputContext?.context.length && !frozen.materials)
       if (methodTool) pageMenu?.push(methodTool)
       // Workbook methods bind their own public columns. The stand-alone briefing
       // shortcut reads all visible cells, so don't run it before library selection.
@@ -3499,6 +3499,8 @@ export class ExecutionEngine {
       const offerDelivery = offerCreation && !history.length && !continuation && !frozen.materials
         && !frozen.context?.length && !frozen.fileContext?.officeCard && !options?.frozenReview && inlineSourceAttachments(attachments)
         && (wholeSources || newWorkspace && !fileReadPaths.length) && tools.some(t => t.name === 'file.write')
+      // Keep the opt-in canvas shell off the initial free-form creation menu.
+      if (gameAvailable && !offerDelivery) pageMenu!.push(turnGameEntry)
       if (offerDelivery) {
         // Keep one-turn writes, local patches and write+check available without
         // expanding the catalog. An unscoped workspace may require any tool.
@@ -3623,6 +3625,7 @@ export class ExecutionEngine {
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
+        optionalGame: gameAvailable && !!offerDelivery,
         deliveryInput: offerDelivery ? [...wholeSources ? [wholeSources] : [],
           messages[compiled?.manifest.userMessageIndex ?? messages.length - 1]!] : undefined,
         ...(offerCreation && frozen.workspaceRoot ? { creation: { recipe: methodTool,
@@ -7642,7 +7645,7 @@ export class ExecutionEngine {
                 // An explicit request for just the plan should not resend the whole desktop catalog.
                 // The ordinary menu is one tools.load({}) away if the author changes direction.
                 if (requested.length === 1) active.entryMenu = [workflow, generalEntry]
-              }
+              } else if (inputAtSend && active.optionalGame) active.entryMenu = [...active.tools, turnGameEntry]
               await this.execute(active, tool, { kind: 'read', data: { loaded: (active.entryMenu ?? active.tools).map(t => t.name) } })
               return
             }
