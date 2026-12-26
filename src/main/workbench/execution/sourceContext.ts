@@ -27,28 +27,51 @@ export function hasChangedSourcePreview(versions: ReadonlyMap<string, SourcePrev
 
 function wholeFilePins(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']) {
   const { fileContext: context, workspaceRoot: root } = input
-  if (!root || context?.officeCard || context?.storyboard) return []
+  if (!root || context?.officeCard || context?.storyboard) return { paths: [], complete: false }
   const paths = new Map<string, string>()
+  let complete = true
   const pin = (name: string) => {
     const file = path.resolve(root, name)
     if (isInsideRoot(root, file)) paths.set(normalizeWorkspacePath(file), file)
+    else complete = false
   }
   for (const doc of input.documents) {
     const file = documentPaths?.[doc.documentId]
-    if (file && doc.pinned && !doc.selection?.length && !doc.glxSelection && !doc.glxReferences?.length) pin(file)
+    if (file && doc.pinned && !doc.selection?.length && !doc.glxSelection && !doc.glxReferences?.length && !doc.canvasPoint) pin(file)
+    else complete = false
   }
   for (const ref of context?.references ?? []) {
     if (ref.pinned && !ref.focus && ref.scope === 'file') pin(ref.path)
+    else complete = false
   }
-  return [...paths.values()].map(file => path.relative(root, file).split(path.sep).join('/'))
+  return { paths: [...paths.values()].map(file => path.relative(root, file).split(path.sep).join('/')), complete }
 }
 
 /** The worker freezes whole pinned originals even if the parent's preview was omitted. */
 export function pinnedSourceFiles(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']): string[] {
-  return wholeFilePins(input, documentPaths).filter(file => {
+  return wholeFilePins(input, documentPaths).paths.filter(file => {
     const kind = fileCapabilities(file).sourceKind
     return kind === 'text' || kind === 'markdown'
   })
+}
+
+/** Reuse exactly what the author saw. A partial preview still helps ordinary
+ * tools, but cannot be the entire source for a tool-free delivery. */
+export function completePinnedSourceMessage(input: PresetRead['record']['input'],
+  documentPaths: PresetRead['record']['documentPaths'], versions: ReadonlyMap<string, SourcePreview>,
+  sources?: ModelChatMessage): ModelChatMessage | undefined {
+  const root = input.workspaceRoot
+  if (!root || !sources || input.inputContext?.attachments.length || input.materials) return
+  const { paths, complete } = wholeFilePins(input, documentPaths)
+  if (!complete || !paths.length || paths.length !== versions.size) return
+  const seen = new Map([...versions].map(([file, preview]) => [normalizeWorkspacePath(file), preview]))
+  if (paths.some(file => seen.get(normalizeWorkspacePath(path.resolve(root, file)))?.sampled !== false)) return
+  for (const { documentId, epoch, revision } of input.documents) {
+    const file = documentPaths?.[documentId]
+    if (!file || !epoch || revision === undefined || seen.get(normalizeWorkspacePath(path.resolve(root, file)))?.version
+      !== sourceDocumentVersion({ documentId, epoch, revision })) return
+  }
+  return sources
 }
 
 /** The worker receipt matched the submitted draft. A later edit can still
@@ -57,7 +80,7 @@ export function changedPinnedSource(record: ExecutionRunRecord, pinned: readonly
   snapshot: (id: string) => DocumentSnapshot): boolean {
   const root = record.input.workspaceRoot
   if (!root || !pinned.length || !record.tools.some(({ call, result }) =>
-    call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
+    call.name === 'file.deliver' || call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
     && 'files' in call.input && !('materials' in call.input))) return false
   return record.input.documents.some(({ documentId, pinned: fixed, epoch, revision }) => {
     const file = record.documentPaths?.[documentId]
@@ -75,15 +98,15 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const { input, documentPaths } = run.record
   const root = input.workspaceRoot
   if (!root || run.permission === 'read-only') return
-  const paths = wholeFilePins(input, documentPaths)
+  const { paths } = wholeFilePins(input, documentPaths)
   // A single table has its own entry. Mixed pins share the existing source
   // budget, without duplicating an attachment or material handoff.
-  const mixed = paths.length > 1 && !input.inputContext?.attachments.length && !input.materials
+  const plain = !input.inputContext?.attachments.length && !input.materials
   const parts: string[] = [], missing: string[] = []
   let remaining = sourceBudget
   for (const requested of paths) {
     if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(requested)
-      && !(mixed && /\.(?:txt|md|markdown|csv|tsv|json)$/i.test(requested))) continue
+      && !(plain && (/\.(?:txt|md|markdown|json)$/i.test(requested) || paths.length > 1 && /\.(?:csv|tsv)$/i.test(requested)))) continue
     if (remaining <= requested.length) { missing.push(requested); continue }
     try {
       const file = path.resolve(root, requested)

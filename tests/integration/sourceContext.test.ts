@@ -9,6 +9,7 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
+import { changedPinnedSource, completePinnedSourceMessage, prepareSourceContext } from '../../src/main/workbench/execution/sourceContext'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
@@ -114,7 +115,7 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   })
   const run = await engine.wait(runId)
   if (change === 'tabs') expect((await host.internalAPI.read(documents[2]!.documentId)).dirty).toBe(true)
-  return { run, requests, visible: visible.join(''), workspaceRoot, target }
+  return { run, requests, visible: visible.join(''), workspaceRoot, target, host }
 }
 
 it.each([undefined, 'tabs'] as const)('includes selected live sources on the first ordinary tool request (%s)', async change => {
@@ -168,6 +169,47 @@ it('reports another hand edit to a fully prefetched source once, without requiri
   expect(JSON.stringify(requests[1].messages)).toContain('新来宾')
   expect(JSON.stringify(requests[2].messages).match(/新来宾/g)).toHaveLength(1)
   expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(files['data.ts'])
+})
+
+it('reuses only complete pinned originals for a tool-free delivery, including one unsaved manuscript', async () => {
+  const { run, host, workspaceRoot } = await chat('看一下材料。', ['收到。'], 'texts')
+  const doc = run.input.documents[0]!
+  const preview = async (names: string[], documents: typeof run.input.documents = []) => {
+    const references = names.map(path => ({ path, scope: 'file' as const, pinned: true }))
+    const input = { ...run.input, documents, fileContext: { openFiles: [], references } }
+    const versions = new Map<string, { version: string; sampled: boolean }>()
+    const sources = await prepareSourceContext({ record: { runId: run.runId, input, documentPaths: run.documentPaths },
+      controller: new AbortController(), permission: 'workspace' }, host.agentFiles, versions)
+    const complete = (request: typeof run.input = input) => completePinnedSourceMessage(request, run.documentPaths, versions, sources)
+    return { input, complete, sources }
+  }
+  for (const [names, docs, expected] of [
+    [[], [doc], '说明.md\n低潮时可涉水'],
+    [['标题.txt'], [], materials['标题.txt']],
+    [['标注.json'], [], materials['标注.json']],
+    [['标题.txt', '潮位.csv'], [], '标题.txt\n滨海地形观察\n\n潮位.csv\n时刻,深度\n7,19.3'],
+  ] as const) {
+    const { complete, sources } = await preview([...names], docs)
+    expect(complete()?.content).toContain(expected)
+    expect(complete()).toBe(sources)
+  }
+  const { input, complete } = await preview([], [doc])
+  expect(complete({ ...input, documents: [{ ...doc, pinned: false }] })).toBeUndefined()
+  expect(complete({ ...input, documents: [{ ...doc, selection: [{ kind: 'document' }] }] })).toBeUndefined()
+  expect(complete({ ...input, documents: [{ ...doc, revision: 0 }] })).toBeUndefined()
+  expect(complete({ ...input, fileContext: { openFiles: [], references: [{ path: '说明.md', scope: 'file', pinned: false }] } })).toBeUndefined()
+  await writeFile(join(workspaceRoot, 'data.ts'), rows)
+  for (const names of [['潮位.csv'], ['标题.txt', '缺失.csv'], ['标题.txt', '长表.csv'], ['标题.txt', '图.pdf'], ['data.ts']])
+    expect((await preview(names)).complete(), names.join()).toBeUndefined()
+
+  run.tools.push({ callId: 'delivery', requestId: 'request', providerCallId: 'call', state: 'returned',
+    call: { name: 'file.deliver', input: { path: 'out.txt' } }, result: { kind: 'read', data: { saved: true } } })
+  const changed = () => changedPinnedSource(run, ['说明.md'], id => host.registry.get(id).read())
+  expect(changed()).toBe(false)
+  const { documentId, epoch, revision } = await host.internalAPI.read(doc.documentId)
+  await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: 'newer',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: '新潮汐' } } })
+  expect(changed()).toBe(true)
 })
 
 it('distinguishes an unavailable pin from the sources actually supplied', async () => {

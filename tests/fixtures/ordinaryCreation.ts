@@ -27,12 +27,17 @@ const selection: ModelSelection = { model: 'creation-fixture', connection: { id:
   auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
 
-type Reply = ModelToolCall | ModelToolCall[] | string
+type Reply = ModelToolCall | ModelToolCall[] | string | { content: string; finishReason: 'length' }
 function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
+  let finishReason = 'stop'
+  if (typeof answer === 'object' && 'finishReason' in answer) {
+    finishReason = answer.finishReason
+    answer = answer.content
+  }
   const toolCalls = (typeof answer === 'string' ? [] : Array.isArray(answer) ? answer : [answer])
     .map((call, i) => ({ id: requestId + '-tool-' + i, name: call.name, argumentsText: JSON.stringify(call.input) }))
   return { type: 'response.completed', requestId, sequence: 1, responseId: requestId, actualModel: selection.model,
-    finishReason: toolCalls.length ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls,
+    finishReason: toolCalls.length ? 'tool_calls' : finishReason, nativeResponse: {}, toolCalls,
     usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, raw: {} },
     assistant: { role: 'assistant', content: typeof answer === 'string' ? answer : '',
       ...(toolCalls.length && { tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const,
@@ -107,6 +112,7 @@ export async function creationWorkspace(
     events: new ExecutionEventStore({ directory: join(dir, 'events') }),
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
     attachments: InputAttachmentReference[] = []) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
@@ -114,8 +120,9 @@ export async function creationWorkspace(
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
-      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments } })
+      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments } },
+    undefined, async record => { runId = record.runId })
     return engine.wait(start.runId)
   }
-  return { host, runs, requests, workspaceRoot, send, materials }
+  return { host, runs, requests, workspaceRoot, send, materials, stop: () => engine.stop(runId) }
 }

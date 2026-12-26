@@ -35,7 +35,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'tools.load' | 'html.create' | 'game.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'game.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.deliver' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
@@ -1657,7 +1657,7 @@ it('hands off the checked page with both viewports and mapping evidence without 
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(1)
-  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['html.create', 'tools.load', 'game.create'].map(modelToolWireName))
+  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['file.deliver', 'html.create', 'tools.load', 'game.create'].map(modelToolWireName))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: {
@@ -1957,6 +1957,49 @@ it.each(['observe', 'check', 'warning', 'explicit'] as const)('finishes a saved 
   expect(preview.mock.calls.map(call => call[2])).toEqual([mode === 'check' ? checkPage : { name: 'view.observe', input: { path, detail: 'state' } }])
   if (mode === 'check') expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' } } })
   expect(await readFile(path, 'utf8')).toBe(finishPage.input.content)
+})
+
+it.each(['ok', 'error', 'repair'] as const)('loads a directly delivered HTML page from two pinned originals in the same run (%s)', async mode => {
+  const title = '滨江灯塔参观记录'
+  const row = '三班,37'
+  const instruction = '根据两份固定资料做一页到场记录，保存为 index.html。'
+  const patch = { oldText: 'counter.value', newText: '37' }
+  const source = '<!doctype html><html><body><h1>' + title + '</h1><p>三班到场 <span id="count"></span> 人</p>'
+    + '<script>document.getElementById("count").textContent=' + (mode === 'ok' ? patch.newText : patch.oldText) + ';</script></body></html>'
+  const { send, documents, workspace, requests } = await fixture([
+    { name: 'file.deliver', input: { path: 'index.html' } }, source,
+    mode === 'repair' ? { name: 'file.patch', input: patch } : '仅保存了原件，预览仍有运行错误。'])
+  const path = join(workspace.rootPath, 'index.html')
+  const note = join(workspace.rootPath, '题头.txt'), table = join(workspace.rootPath, '到场.csv')
+  await writeFile(note, title)
+  await writeFile(table, '班级,人数\n' + row)
+  previewPage(documents, mode === 'repair' ? 'initial-error' : mode, workspace.rootPath)
+  const run = await send(instruction, {
+    fileContext: { openFiles: [], references: [note, table].map(path => ({ path, scope: 'file' as const, pinned: true })) },
+  }, mode === 'error' ? 'partial' : 'completed')
+  expect(toolsIn(requests[0])).toContain(modelToolWireName('file.deliver'))
+  expect(toolsIn(requests[1])).toEqual([])
+  const author = JSON.stringify(requests[1].messages)
+  expect(author).toContain(instruction)
+  expect(author).toContain(title)
+  expect(author).toContain(row)
+  expect(author).toContain('index.html')
+  expect(run.requests).toHaveLength(requests.length)
+  expect(run.tools.slice(0, 3).map(t => [t.origin ?? 'model', t.call.name])).toEqual([
+    ['model', 'file.deliver'], ['host', 'file.write'], ['host', 'view.observe']])
+  expect(run.tools[2]?.call.input).toMatchObject({ path, detail: 'state' })
+  expect(await readFile(path, 'utf8')).toBe(mode === 'repair' ? source.replace(patch.oldText, patch.newText) : source)
+  if (mode === 'repair') {
+    expect(run.tools.slice(3).map(t => t.call.name)).toEqual(['file.patch', 'file.save', 'view.observe', 'view.observe'])
+    for (const view of run.tools.slice(-2)) expect(view).toMatchObject({
+      origin: 'host', result: { data: { identity: { revision: 1 }, errors: [] } },
+    })
+  } else expect(run.tools).toHaveLength(3)
+  if (mode === 'ok') expect(requests).toHaveLength(2)
+  else {
+    expect(requests.length).toBeLessThanOrEqual(3)
+    expect(JSON.stringify(requests[2]?.messages ?? run.remainingGoal)).toContain('counter is undefined')
+  }
 })
 
 it.each(['html.create', 'file.write'] as const)('hands over a text fragment match as unverified without a second request (%s)', async mode => {

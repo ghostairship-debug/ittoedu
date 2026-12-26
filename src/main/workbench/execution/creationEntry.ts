@@ -2,6 +2,15 @@ import { z } from 'zod'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 
+// Bind a destination, not a brief. The same conversation model receives the
+// original user message and complete sources without any tool definitions.
+export const deliveryTarget = z.object({ path: z.string().min(1) }).strict()
+export const fileDelivery: ModelToolDefinition = {
+  name: 'file.deliver',
+  description: '一次新建一份独立的源码或文稿。材料已齐且这一份即可交齐时，只给相对路径 path，下一次直接返回文件原文。果铃负责保存并试运行网页。单独调用。',
+  inputSchema: z.toJSONSchema(deliveryTarget) as ModelToolDefinition['inputSchema'],
+}
+
 // A projection of the existing plan for native text deliveries. Paths also
 // name dependencies. The graph compiler still owns paths, cycles and writes.
 const files = z.object({

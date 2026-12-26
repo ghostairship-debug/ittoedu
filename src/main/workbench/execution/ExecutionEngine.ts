@@ -140,8 +140,8 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { changedPinnedSource, hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
-import { creationEntry, creationPlan, withCreationEntry } from './creationEntry'
+import { changedPinnedSource, completePinnedSourceMessage, hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { creationEntry, creationPlan, deliveryTarget, fileDelivery, withCreationEntry } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -306,6 +306,7 @@ interface ActiveRun {
   entryMenu?: ModelToolDefinition[]
   planLoaded?: boolean
   creation?: { pinned: string[]; recipe?: ModelToolDefinition; followUp?: boolean }
+  deliveryInput?: ModelChatMessage[]
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -1649,7 +1650,7 @@ export class ExecutionEngine {
     if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
     const record = active.record
     const raw = tool.call.input
-    const direct = active.ordinary && active.creation && raw && typeof raw === 'object' && 'files' in raw
+    const direct = active.ordinary && active.planLoaded && active.creation && raw && typeof raw === 'object' && 'files' in raw
     const requestInput = direct ? creationPlan(raw, [record.input.instruction, ...record.steering?.filter(value =>
       !value.senderRunId && value.appliedAt !== undefined).map(value => value.text) ?? []], active.creation!.pinned) : raw
     const startPlan = active.ordinary && (direct || active.planLoaded) && requestInput && typeof requestInput === 'object'
@@ -3480,31 +3481,38 @@ export class ExecutionEngine {
       let entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
       const plans = canPlan && !board && this.options.gateway.supportsPlanAuthors()
-      const offerCreation = plans && this.options.creationCoordination !== false && !entry && !pageAtSend
+      const offerCreation = canPlan && !board && this.options.creationCoordination !== false && !entry && !pageAtSend
         && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
         && !localEdits && !editingProgram && !frozen.skills?.length && !frozen.documents.some(doc =>
           doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
-      if (plans) {
-        const discovery = offerCreation ? { ...planDiscovery, description: '完整任务编排、其它执行方式用 names:["workflow"] 展开。' } : planDiscovery
-        tools = [...tools, discovery]
-        entryMenu = entryMenu?.map(t => t.name === LOAD_TOOLS ? { ...discovery,
-          description: t.description + discovery.description, inputSchema: { ...discovery.inputSchema, required: [] } } : t)
-        if (offerCreation) {
-          const primary = withCreationEntry(creationEntry, methodTool)
-          tools = [primary, ...tools.filter(t => t !== methodTool)]
-          if (entryMenu) entryMenu = [primary, ...entryMenu.filter(t => t !== methodTool)]
-          automatic[0] = { role: 'system', content: automatic[0]!.content +
-            '\n新建源代码或正文且材料齐备，默认用 workflow 一次提交交件目标。你决定如何创作、是否拆分，也可直接写、按需操作或只回答。' }
-        }
-      }
       if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
       const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
+      let wholeSources: ModelChatMessage | undefined
       if (desktop && !textOnly && !pageAtSend && !entryMenu && !history.length && !continuation && !scoped.length
         && !options?.frozenReview && !options?.delegatedBy && this.options.files?.readCurrentMaterial
         && tools.some(t => t.name === 'file.read')) {
         const sources = await prepareSourceContext({ record: { runId, input: frozen, documentPaths },
           controller: { signal: preparationSignal }, permission, boundPaths: fileReadPaths, readOnlyRoots }, this.options.files, sourceVersions)
         if (sources) automatic.push(sources)
+        wholeSources = completePinnedSourceMessage(frozen, documentPaths, sourceVersions, sources)
+      }
+      const offerDelivery = offerCreation && !history.length && !continuation && !frozen.materials
+        && !frozen.inputContext?.context.length && !frozen.fileContext?.officeCard && !options?.frozenReview
+        && (wholeSources || newWorkspace && !fileReadPaths.length) && tools.some(t => t.name === 'file.write')
+      if (offerDelivery) {
+        // Keep one-turn writes, local patches and write+check available without
+        // expanding the catalog. An unscoped workspace may require any tool.
+        const initial = entryMenu ?? (wholeSources ? [
+          ...tools.filter(t => t.name.startsWith('file.') || t.name === 'view.check' || t === methodTool), generalEntry,
+        ] : [...tools, generalEntry])
+        entryMenu = [fileDelivery, ...initial]
+        automatic[0] = { role: 'system', content: automatic[0]!.content +
+          '\n材料齐备且只需新建一份源码或文稿时，优先用 file.deliver 只给路径。也可直接写、按需操作或只回答。' }
+      }
+      if (plans) {
+        tools = [...tools, planDiscovery]
+        entryMenu = entryMenu?.map(t => t.name === LOAD_TOOLS ? { ...planDiscovery,
+          description: t.description + planDiscovery.description, inputSchema: { ...planDiscovery.inputSchema, required: [] } } : t)
       }
       if (canCompose && library && !history.length && !continuation && !board && !frozen.skills?.length) {
         const hints = workflowHints(await canCompose.enabled(frozen.workspaceId!), frozen.instruction)
@@ -3615,6 +3623,8 @@ export class ExecutionEngine {
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
+        deliveryInput: offerDelivery ? [...wholeSources ? [wholeSources] : [],
+          messages[compiled?.manifest.userMessageIndex ?? messages.length - 1]!] : undefined,
         ...(offerCreation && frozen.workspaceRoot ? { creation: { recipe: methodTool,
           pinned: [...pinnedSourceFiles(frozen, documentPaths), ...attachments.map(ref => ref.attachmentId)] } } : {}),
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
@@ -3786,8 +3796,9 @@ export class ExecutionEngine {
       if (value.advancementMode) active.record.messages.push({ role: 'user', content: `用户已接受推进方式调整：${value.advancementMode}。该最新选择覆盖旧偏好，目标、权限和材料仍按原冻结事实。` })
       if (active.record.workingNote && !value.senderRunId) active.record.workingNote.userConstraints.push(value.text)
     }
-    if (pending.length && active.entryMenu?.includes(turnGameEntry))
-      active.entryMenu = active.entryMenu.filter(tool => tool !== turnGameEntry)
+    if (pending.length && active.deliveryInput) active.deliveryInput = undefined
+    if (pending.length && active.entryMenu?.some(t => t === turnGameEntry || t === fileDelivery))
+      active.entryMenu = active.entryMenu.filter(tool => tool !== turnGameEntry && tool !== fileDelivery)
     if (active.pageReview && pending.some(value => !value.senderRunId)) {
       // A changed brief ends automatic delivery of the old draft.
       active.pageReview = active.entryMenu = active.pageWindow = undefined
@@ -4619,7 +4630,7 @@ export class ExecutionEngine {
     return { summary: summary ?? '该存档区间没有新的公开文本；原记录可按来源回读。', throughMessage: Math.min(until, record.messages.length) }
   }
   private async auxiliaryText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
-    kind: 'context-summary' | 'page-repair' | 'game-author', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
+    kind: 'context-summary' | 'page-repair' | 'game-author' | 'file-author', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
     const summary = kind === 'context-summary'
@@ -4629,7 +4640,8 @@ export class ExecutionEngine {
         provider: selection.connection.provider, model: selection.model, billingKind: selection.connection.billing.kind } }
     record.requests.push(request); await this.checkpoint(record)
     await this.event(record, 'run-state', 'run.state', { status: 'running', phase: summary ? 'context' : 'generating',
-      label: summary ? '正在整理上下文，保留目标和已有结论' : kind === 'game-author' ? '正在创作游戏规则和画面' : '正在修复网页运行错误' })
+      label: summary ? '正在整理上下文，保留目标和已有结论' : kind === 'file-author' ? '正在创作文件'
+        : kind === 'game-author' ? '正在创作游戏规则和画面' : '正在修复网页运行错误' })
     try {
       timing.adapterEnteredAt = this.now()
       const stream = context.prepared ? context.prepared.stream(requestId, { signal: active.controller.signal })
@@ -4651,6 +4663,7 @@ export class ExecutionEngine {
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
+          if (kind === 'file-author') return textDeliveryBody(event.assistant) ?? undefined
           const text = (kind === 'game-author' ? textDeliveryBody(event.assistant) : event.assistant.content)?.trim()
           return (summary ? text?.slice(0, 6000) : text) || undefined
         }
@@ -4659,7 +4672,7 @@ export class ExecutionEngine {
     timing.completedAt = this.now()
     if (request.state === 'sending') { request.state = 'failed'; request.failure = { outcome: 'unknown', kind: active.stopped ? 'aborted' : 'protocol',
       code: kind + '-incomplete', message: summary ? '上下文笔记未完成；原记录、来源与已有工作笔记均保留'
-        : kind === 'game-author' ? '游戏创作未完成。' : '未收到完整的网页修复建议，已保留原稿。' } }
+        : kind === 'file-author' ? '没有收到完整文件。' : kind === 'game-author' ? '游戏创作未完成。' : '未收到完整的网页修复建议，已保留原稿。' } }
     await this.checkpoint(record)
     return undefined
   }
@@ -6779,6 +6792,39 @@ export class ExecutionEngine {
       || verifyEffectiveDraftIdentity(draft, await this.currentPage(page.path)) !== 'verified'
   }
 
+  private async deliverFile(active: ActiveRun, tool: ExecutionToolRecord, messages: ModelChatMessage[],
+    file: string, steering: number): Promise<{ path?: string; problem?: string; inspection?: PageInspection }> {
+    const { record } = active
+    const selection = record.input.selection, started = this.now(), requestId = this.id()
+    const context = this.preparePayload(selection, [
+      { role: 'system', content: '直接返回 ' + JSON.stringify(file) + ' 的完整文件原文。不要附加说明或包裹文件的代码围栏。' },
+      ...messages,
+    ], [], { key: 'conversation:' + active.affinityConversationId + ':file-author' })
+    const content = await this.auxiliaryText(active, selection, context, 'file-author', requestId, started)
+    await active.steeringAcceptance?.catch(() => undefined)
+    if (active.stopped || userSteeringCount(record) !== steering) {
+      await this.cancelUnstartedForSteering(active, tool)
+      return {}
+    }
+    const changed = active.creation && changedPinnedSource(record, active.creation.pinned, id => this.options.registry.get(id).read())
+    if (!content || changed) {
+      const problem = changed ? '固定原稿已变化，未按旧稿新建文件。' : '未收到完整文件，未写入。'
+      await this.execute(active, tool, { kind: 'error', code: 'delivery-incomplete', message: problem })
+      return { problem }
+    }
+    const write = await this.executeHost(active, tool.callId + ':write', requestId,
+      { name: 'file.write', input: { path: file, mode: 'create', content } }, steering)
+    const saved = savedFilePath(write)
+    if (!saved) {
+      const problem = write.result?.kind === 'error' ? write.result.message : '未确认文件已保存。'
+      await this.execute(active, tool, { kind: 'error', code: 'delivery-unsaved', message: problem })
+      return { problem }
+    }
+    await this.execute(active, tool, { kind: 'read', data: { path: saved, saved: true } })
+    const inspection = /\.html?$/i.test(saved) ? await this.inspectWrittenPage(active, [write], steering) : undefined
+    return { path: saved, inspection }
+  }
+
   private async gameDraft(active: ActiveRun, input: unknown) {
     const { record } = active
     const game = pageSubmission.pick({ path: true }).strict().safeParse(input)
@@ -6840,7 +6886,8 @@ export class ExecutionEngine {
       settleInspection(inspection, draft, verdict.status)
       page.repairing = verdict.detail
       active.pageReview = page
-      if (calls.length === 1 && (calls[0]?.call.name === pageCreation || calls[0]?.call.name === turnGameEntry.name) && verdict.issue?.kind === 'runtime-error') {
+      if (calls.length === 1 && (calls[0]?.call.name === pageCreation || calls[0]?.call.name === turnGameEntry.name
+        || calls[0]?.call.name === fileDelivery.name) && verdict.issue?.kind === 'runtime-error') {
         const done = await this.repairScript(active, inspection, verdict.issue.message)
         if (done !== undefined) return done
       }
@@ -7493,6 +7540,11 @@ export class ExecutionEngine {
       const executeBatch = async (batch: Batch) => {
         const { calls, requestId, newPage, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
         let inspection: PageInspection | undefined
+        let delivery: Awaited<ReturnType<ExecutionEngine['deliverFile']>> | undefined
+        const inputAtSend = active.deliveryInput
+        active.deliveryInput = undefined
+        if (inputAtSend && !calls.some(t => t.call.name === turnGameEntry.name || t.call.name === pageCreation))
+          active.entryMenu = undefined
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -7539,15 +7591,26 @@ export class ExecutionEngine {
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
+            if (active.ordinary && tool.call.name === fileDelivery.name) {
+              const target = deliveryTarget.safeParse(input)
+              const root = record.input.workspaceRoot
+              if (!inputAtSend || !target.success || !root || batch.limited || calls.length !== 1
+                || path.isAbsolute(target.data.path) || !isInsideRoot(root, path.resolve(root, target.data.path))) {
+                await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '仅支持单独新建一个工作区相对路径。' })
+                return
+              }
+              delivery = await this.deliverFile(active, tool, inputAtSend, target.data.path, steeringAtDispatch)
+              inspection = delivery.inspection
+              return
+            }
             if (active.ordinary && tool.call.name === LOAD_TOOLS) {
               const requested = input && typeof input === 'object' && 'names' in input ? input.names : undefined
               active.entryMenu = undefined
-              if ((active.creation || active.tools.includes(planDiscovery)) && Array.isArray(requested) && requested.includes('workflow')) {
+              if (active.tools.includes(planDiscovery) && Array.isArray(requested) && requested.includes('workflow')) {
                 // Keep an already offered recipe usable alongside the author's plan.
                 const previous = active.tools.find(t => t.name === planStartTool.name)
-                const workflow = withCreationEntry(planStartTool, active.creation ? active.creation.recipe : previous)
+                const workflow = withCreationEntry(planStartTool, active.creation ? withCreationEntry(creationEntry, active.creation.recipe) : previous)
                 active.tools = [...active.tools.filter(t => t.name !== LOAD_TOOLS && t !== previous), workflow]
-                active.creation = undefined
                 active.planLoaded = true
                 // An explicit request for just the plan should not resend the whole desktop catalog.
                 // The ordinary menu is one tools.load({}) away if the author changes direction.
@@ -7644,13 +7707,22 @@ export class ExecutionEngine {
             if (parallelReads.has(tool) && !tool.notInvokedReason) await this.execute(active, tool, outcome.value)
           },
         })
-        return { batch, inspection, patches, page, stale }
+        return { batch, inspection, patches, page, stale, delivery }
       }
 
-      const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>) => {
+      const observe = async ({ batch, inspection, patches, page, stale, delivery }: Awaited<ReturnType<typeof executeBatch>>) => {
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
         const { calls, requestId, steeringAtDispatch, limited, newPage, continuePage } = batch
+        if (delivery && !inspection && userSteeringCount(record) === steeringAtDispatch) {
+          active.steeringClosed = true
+          if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return true }
+          record.status = delivery.path ? 'completed' : 'partial'
+          if (delivery.problem) record.remainingGoal = [delivery.problem]
+          await this.event(record, requestId + ':delivered', 'text', { label: '文件交付',
+            text: delivery.problem ?? '已保存 ' + delivery.path + '。' })
+          return false
+        }
         if (active.pageReview && calls.some(t => t.call.name === 'file.patch')) {
           const review = await this.reviewPageRepair(active, active.pageReview, calls, requestId, steeringAtDispatch)
           if (review) inspection = review.inspection
