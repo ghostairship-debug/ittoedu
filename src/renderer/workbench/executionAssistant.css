@@ -493,7 +493,11 @@
   .execution-assistant__composer:focus-within { border-color: var(--accent-edge); }
   .execution-assistant__input-row > textarea { min-height: 44px; max-height: 86px; padding-inline: 0; }
   .execution-question { min-height: min(90px, 30%); max-height: 42%; margin-block: 4px; }
-  .execution-approval { max-height: calc(100% - 106px); }
+  /* Use the expanded dock's upper default while reviewing. A user-set height still wins. */
+  &[data-expanded=true]:has(.execution-approval) { height: 410px; }
+  .execution-approval { flex-shrink: 1; max-height: none; gap: 4px; padding-block: 6px; }
+  .execution-approval__details { min-height: 28px; }
+  .execution-approval ~ .execution-assistant__composer { flex-shrink: 0; }
   .execution-assistant__main:has(.execution-question, .acp-permission-requests) .execution-assistant__history { padding-block: 0; }
   .execution-assistant__references, .attachment-composer__references { max-height: 70px; }
 }
