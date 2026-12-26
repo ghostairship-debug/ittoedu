@@ -9,6 +9,52 @@ afterEach(cleanup)
 const item = (index: number, type: ExecutionItem['type'] = 'text', data: ExecutionItem['data'] = {}): ExecutionItem => ({ taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type, time: index, sequence: index + 1, data, content: [] })
 function expand(card: HTMLElement) { const details = card.querySelector('details')!; act(() => { details.open = true; fireEvent(details, new Event('toggle')) }); return details }
 
+it('keeps the newly opened tool group in view while new events arrive and offers each file once', () => {
+  const projection = { conversationId: 'review', cursor: 2, items: [
+    item(0, 'tool', { label: '读取文档', status: 'completed' }),
+    item(1, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved' as const, documentName: '观察记录.html' }),
+  ] }
+  const open = vi.fn()
+  const view = (source: ExecutionProjection) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={source} onOpenSavedFile={open} />
+  </div>
+  const { rerender } = render(view(projection))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => host.querySelector('.execution-timeline__group-details') ? 1000 : 500 },
+  })
+  host.scrollTop = 200; fireEvent.scroll(host)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  expect(host.scrollTop).toBe(200)
+  rerender(view({ ...projection, cursor: 3, items: [...projection.items, item(2)] }))
+  expect(host.scrollTop).toBe(200)
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：观察记录.html' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-1')
+  fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
+  expect(host.scrollTop).toBe(1000)
+})
+
+it('focuses an explicitly opened history search and returns Escape to its trigger after composition', () => {
+  const search = vi.fn(), close = vi.fn()
+  const view = (open: boolean) => <><button>搜索历史</button>
+    <ExecutionTimeline projection={emptyExecutionProjection('find')} searchEvents={search}
+      historySearchOpen={open} onHistorySearchClose={close} /></>
+  const { rerender } = render(view(false))
+  const trigger = screen.getByRole('button', { name: '搜索历史' })
+  trigger.focus()
+  rerender(view(true))
+  const input = screen.getByLabelText('历史关键词')
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(close).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  rerender(view(false))
+  expect(trigger).toHaveFocus()
+  expect(search).not.toHaveBeenCalled()
+})
+
 it('tracks the same live webpage through Save As and later edits without rewriting its creation receipt', () => {
   const receipt = '可继续编辑，尚未保存。 草稿已收录网页附件 图例.html'
   const draft = { ...item(0, 'document.commit', { applicationStatus: 'applied', documentId: 'draft', documentName: '未命名.html' }),

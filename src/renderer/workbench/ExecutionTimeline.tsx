@@ -1,6 +1,6 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
+import { ArrowDown, ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
 import { executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel, readableExecutionData, readableExecutionText } from './executionTimelineModel'
 import type { ExecutionTimelineBodyPage, ExecutionTimelineBodyRequest, ExecutionTimelineBodyWindow, ExecutionTimelineGroupPage,
@@ -337,6 +337,18 @@ type ReadingState = ExecutionTimelineReadingState
 function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimelineProps, 'searchEvents' | 'readBlob'> & { onClose(): void }) {
   const [query, setQuery] = useState(''), [page, setPage] = useState<ExecutionEventSearchPage | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const ticket = useRef(0)
+  const field = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    const trigger = document.activeElement
+    const panel = field.current?.closest('section')
+    field.current?.focus({ preventScroll: true })
+    return () => {
+      if (panel?.contains(document.activeElement) && trigger instanceof HTMLButtonElement) {
+        const target = trigger.closest('details:not([open])')?.querySelector('summary') ?? trigger
+        target.focus({ preventScroll: true })
+      }
+    }
+  }, [])
   useEffect(() => () => { ticket.current++ }, [])
   if (!searchEvents) return null
   const search = async (after = 0) => {
@@ -345,17 +357,20 @@ function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimeli
     catch { if (current === ticket.current) setError('历史暂不可搜索，请重试。') }
     finally { if (current === ticket.current) setBusy(false) }
   }
-  return <section className="execution-timeline__search" aria-label="搜索全部历史">
+  return <section className="execution-timeline__search" aria-label="搜索全部历史" onKeyDown={event => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+    event.preventDefault(); event.stopPropagation(); onClose()
+  }}>
     <header><strong>搜索会话历史</strong><button type="button" onClick={onClose}>关闭搜索</button></header>
-    <form onSubmit={event => { event.preventDefault(); void search() }}><input aria-label="历史关键词" value={query} maxLength={500} onChange={event => { ticket.current++; setBusy(false); setPage(null); setQuery(event.target.value) }} />
+    <form onSubmit={event => { event.preventDefault(); void search() }}><input ref={field} aria-label="历史关键词" placeholder="输入关键词" value={query} maxLength={500} onChange={event => { ticket.current++; setBusy(false); setPage(null); setQuery(event.target.value) }} />
       <button type="submit" disabled={!query.trim() || busy}>{busy ? '搜索中…' : '搜索全部历史'}</button></form>
     <DismissibleError message={error} onDismiss={() => setError('')} />
-    {page && <><p role="status">本页找到 {page.hits.length} 条历史事件{page.hasMore ? '，后面仍有记录可搜索' : '，已搜索到末尾'}。历史快照可能已被后续更新替换。</p>
+    {page && <div className="execution-timeline__hits"><p role="status">本页找到 {page.hits.length} 条历史事件{page.hasMore ? '，后面仍有记录可搜索' : '，已搜索到末尾'}。历史快照可能已被后续更新替换。</p>
       {page.hits.map(({ event, excerpt }) => <details key={event.eventId}><summary><MessageTime time={event.time} /> {titles[event.type]} · 历史事件 {event.sequence} · {readableExecutionData(excerpt)}</summary>
         {(['text', ...executionDetailKeys] as const).map(field => { const ref = event.data[`${field}Ref`], text = event.data[field], reply = field === 'text' && event.type === 'text'; return ref ? <BlobContent key={field} content={{ kind: 'blob', ref }} readBlob={readBlob} reply={reply} /> : text !== undefined ? <TextContent key={field} text={text} reply={reply} /> : null })}
       </details>)}
       {page.hasMore && <button type="button" disabled={busy} onClick={() => void search(page.cursor)}>继续搜索更后记录</button>}
-    </>}
+    </div>}
   </section>
 }
 /** Adapt a complete local projection to the same explicit windows used by the host. */
@@ -393,7 +408,20 @@ function useLayoutVersion(values: readonly unknown[]): object {
   return current.current.version
 }
 function timelineItems(node: HTMLElement): HTMLElement[] {
-  return [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].filter(item => item.closest('.execution-timeline') === node)
+  // Only direct rows participate in this grid. A group can contain hundreds of
+  // descendants, including other timelines with their own scroll positions.
+  return [...node.children].filter((item): item is HTMLElement => item.hasAttribute('data-execution-item'))
+}
+function readingAnchor(node: HTMLElement, viewportTop: number) {
+  const rows = timelineItems(node)
+  let start = 0, end = rows.length
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    if (rows[middle].getBoundingClientRect().bottom <= viewportTop) start = middle + 1
+    else end = middle
+  }
+  const first = rows[start]
+  return first ? { key: first.dataset.executionItem!, offset: first.getBoundingClientRect().top - viewportTop } : null
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
@@ -486,22 +514,25 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     } catch { if (current === ticket.current) setError('工具组暂不可读取，可以重试。') }
     finally { if (current === ticket.current) setBusy(false) }
   }
-  const toggle = (key: string, open: boolean) => setExpanded(value => { const next = new Set(value); if (open) next.add(key); else next.delete(key); return next })
+  const toggled = useRef(false)
+  const toggle = (key: string, open: boolean) => {
+    toggled.current = true
+    setExpanded(value => { const next = new Set(value); if (open) next.add(key); else next.delete(key); return next })
+  }
+  const observe = () => {
+    const host = scroller.current, node = region.current
+    if (!host?.clientHeight || !node) return
+    top.current = host.scrollTop
+    follow.current = pageRef.current.end >= pageRef.current.total && host.scrollHeight - host.scrollTop - host.clientHeight < 40
+    setFollowing(follow.current)
+    probeVisibility.current()
+    if (follow.current) { anchor.current = null; return }
+    anchor.current = readingAnchor(node, host.getBoundingClientRect().top)
+  }
   useEffect(() => {
     const node = region.current, host = node?.closest<HTMLElement>('.execution-assistant__history') ?? node?.parentElement
     scroller.current = host ?? null
     if (!node || !host) return
-    const observe = () => {
-      if (!host.clientHeight) return
-      top.current = host.scrollTop
-      follow.current = pageRef.current.end >= pageRef.current.total && host.scrollHeight - host.scrollTop - host.clientHeight < 40
-      setFollowing(follow.current)
-      probeVisibility.current()
-      if (follow.current) { anchor.current = null; return }
-      const bounds = host.getBoundingClientRect()
-      const first = timelineItems(node).find(item => item.getBoundingClientRect().bottom > bounds.top)
-      anchor.current = first ? { key: first.dataset.executionItem!, offset: first.getBoundingClientRect().top - bounds.top } : null
-    }
     host.scrollTop = follow.current ? host.scrollHeight : saved?.top ?? 0
     host.addEventListener('scroll', observe, { passive: true })
     return () => { host.removeEventListener('scroll', observe); scroller.current = null }
@@ -517,20 +548,24 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   }
   useLayoutEffect(() => {
     const host = scroller.current
+    // Expanding a receipt is a reading action. Measure the new distance to the end
+    // before auto-follow can move the selected heading out of the viewport.
+    if (toggled.current) { toggled.current = false; observe(); return }
     if (host && prepend.current) { host.scrollTop = prepend.current.top + host.scrollHeight - prepend.current.height; prepend.current = null }
     else maintainReadingPosition()
   }, [layoutVersion])
   // Reflow after moving the assistant or reopening its transcript must retain
   // the reader's anchor, including replies received while the card was closed.
   useEffect(() => {
-    const host = scroller.current
-    if (!host || typeof ResizeObserver === 'undefined' || !region.current) return
-    const resize = new ResizeObserver(() => {
+    const host = scroller.current, timeline = region.current
+    if (!host || typeof ResizeObserver === 'undefined' || !timeline) return
+    const resize = new ResizeObserver(entries => {
       if (!host.clientHeight) return
+      if (entries.some(entry => entry.target === host)) timeline.style.setProperty('--timeline-viewport', `${host.clientHeight}px`)
       maintainReadingPosition()
       probeVisibility.current()
     })
-    resize.observe(region.current)
+    resize.observe(timeline)
     resize.observe(host)
     return () => resize.disconnect()
   }, [])
@@ -572,7 +607,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     }
   }, [layoutVersion, Boolean(onFirstVisible)])
   const draftRuns = new Set(visibleEntries.flatMap(entry => entry.kind === 'item' && htmlDraftDocumentId(entry.item) ? [entry.item.runId] : []))
-  const card = (item: ExecutionTimelineWindowItem) => {
+  const card = (item: ExecutionTimelineWindowItem, listedFiles?: Set<string>) => {
     const key = `${item.runId}:${item.itemId}`, fact = facts.get(JSON.stringify([item.runId, item.itemId]))!
     const answer = item.type === 'text' && item.source === 'builtin' && fact.endStatus === 'completed'
       && !item.parentItemId && !draftRuns.has(item.runId)
@@ -580,7 +615,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       && (!item.data.status || item.data.status === 'completed')
     return <TimelineItemCard key={key} item={item} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
-      readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={onOpenSavedFile}
+      readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={listedFiles?.has(item.itemId) ? undefined : onOpenSavedFile}
       onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}
       imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
       delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
@@ -595,18 +630,25 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     }}>读取更早记录（前面还有 {page.start} 条）</button>}
     {page.total === 0 && !preview && <p className="execution-timeline__empty">当前会话暂无消息</p>}
     {visibleEntries.map(entry => {
-      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}>
+      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}
+        data-execution-item={`message:${entry.message.messageId}`}>
         <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}<MessageTime time={entry.message.createdAt} /></article>
       if (entry.kind === 'item') return card(entry.item)
+      // Tools and saved files page independently. Keep one action per visible receipt.
+      const listedFiles = expanded.has(entry.key) && entry.files.length ? new Set(entry.files.map(file => file.itemId)) : undefined
       return <article key={entry.key} className="execution-timeline__tool-group" data-execution-item={`${entry.runId}:${entry.firstItemId}`} aria-label="工具组">
         <details open={expanded.has(entry.key)} onToggle={event => { if (event.currentTarget.open !== expanded.has(entry.key)) toggle(entry.key, event.currentTarget.open) }}>
           <summary>{entry.summary}{entry.source === 'external-mcp' && <small>外部 MCP</small>}{entry.runEnd && <RunTime {...entry.runEnd} />}</summary>
-          {expanded.has(entry.key) && <div className="execution-timeline__group-details">{entry.items.map(card)}
+          {expanded.has(entry.key) && <div className="execution-timeline__group-details">{entry.items.map(item => card(item, listedFiles))}
             {entry.itemStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, false, true)}>读取组内更早记录</button>}
             {entry.itemEnd < entry.itemCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry)}>读取组内后续记录（剩余 {entry.itemCount - entry.itemEnd} 条）</button>}
           </div>}
         </details>
-        {entry.files.length > 0 && onOpenSavedFile && <div className="execution-timeline__group-files">{entry.files.map(item => <button type="button" key={item.itemId} onClick={() => onOpenSavedFile(item.runId, item.itemId)}>打开文件：{item.data.documentName || '已保存文件'}</button>)}
+        {entry.files.length > 0 && onOpenSavedFile && <div className="execution-timeline__group-files">{entry.files.map(item =>
+          <button type="button" className="execution-timeline__file-result" key={item.itemId} onClick={() => onOpenSavedFile(item.runId, item.itemId)}>
+            {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}打开文件：{item.data.documentName || '已保存文件'}
+            {entry.fileCount === 1 && <ArrowRight size={14} aria-hidden="true" />}
+          </button>)}
           {entry.fileStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true, true)}>读取更早已保存文件</button>}
           {entry.fileEnd < entry.fileCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true)}>读取后续已保存文件（剩余 {entry.fileCount - entry.fileEnd} 个）</button>}
         </div>}
@@ -617,7 +659,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       {page.activityStartedAt && page.activity.activeRuns + page.activity.waitingRuns <= 1
         ? <LiveRunTime key={page.activityStartedAt} startedAt={page.activityStartedAt} /> : null}</p>}
     {page.end < page.total && <button type="button" disabled={busy} onClick={() => { follow.current = false; setFollowing(false); void requestPage({ start: page.end, limit: PAGE_SIZE }) }}>读取更后记录</button>}
-    {!following && <button type="button" className="execution-timeline__latest" onClick={latest}>回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}</button>}
+    {!following && <button type="button" className="execution-timeline__latest" onClick={latest}><ArrowDown size={14} aria-hidden="true" />回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}</button>}
   </section>
 }
 
