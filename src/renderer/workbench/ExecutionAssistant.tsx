@@ -146,6 +146,36 @@ const draftPins = (references: readonly ExecutionDocumentReference[]) => canonic
 const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => sameDocuments(
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
+const canRestoreDraft = (item: ExecutionSubmissionRecord) => item.state === 'failed' || item.state === 'starting' && !!item.failure
+function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], conversationId?: string) {
+  const [names, setNames] = useState(new Map<string, string>())
+  useEffect(() => {
+    const service = window.desktopAPI?.attachments
+    if (!service?.snapshot) return
+    const ids = new Set(submissions.flatMap(item => item.conversationId === conversationId && canRestoreDraft(item)
+      ? item.attachments.map(ref => ref.attachmentId) : []))
+    if (names.size === ids.size && [...ids].every(id => names.has(id))) return
+    let current = true
+    // One metadata lookup per snapshot, shared by the card and its confirmation.
+    void Promise.all([...ids].map(async id => {
+      const name = names.get(id) ?? await service.snapshot(id).then(snapshot => snapshot.name, () => '')
+      return [id, name] as const
+    })).then(entries => { if (current) setNames(new Map(entries)) })
+    return () => { current = false }
+  }, [submissions, conversationId, names])
+  return names
+}
+function restoreAttachmentSummary(item: ExecutionSubmissionRecord, names: ReadonlyMap<string, string>) {
+  const refs = new Map(item.attachments.map(ref => [ref.attachmentId, ref]))
+  if (!refs.size) return null
+  return <small style={{ display: 'block', maxHeight: '5lh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+    附件 {refs.size} 个
+    {[...refs.values()].map(ref => <span key={ref.attachmentId} style={{ display: 'block' }}>
+      {ref.role === 'target' ? '待处理附件' : '参考资料'}
+      {names.has(ref.attachmentId) && ' · ' + (names.get(ref.attachmentId) || '名称不可用')}
+    </span>)}
+  </small>
+}
 const incompleteResponse = (run: ExecutionRunRecord) => isIncompleteModelResponse(run.requests.at(-1)?.failure)
 const missingConversationModel = (run: ExecutionRunRecord) => {
   const request = run.requests.at(-1)
@@ -341,6 +371,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
+  const restoreAttachmentNames = useRestoreAttachmentNames(submissions, active?.conversationId)
   const refreshQueue = useRef<(() => void) | null>(null)
   const builtinSelected = !api?.acp || (acpState?.selectedAgentId === 'builtin' && acpState.phase === 'idle')
   const mergeSubmissions = useCallback((updates: ExecutionSubmissionRecord | ExecutionSubmissionRecord[]) => {
@@ -2732,7 +2763,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         {submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled').map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
           <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
             <small>{item.model.provider} · {item.model.model}</small></header>
-          <p>{item.text || `附件 ${item.attachments.length} 个`}</p>
+          <p>{canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
           {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
           {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
             <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
@@ -2741,7 +2772,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
             {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
             {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
-            {(item.state === 'failed' || item.state === 'starting' && item.failure) && <button type="button" onClick={() => restoreSubmission(item)} disabled={busy}>恢复到输入框</button>}
+            {canRestoreDraft(item) && <button type="button" onClick={() => restoreSubmission(item)} disabled={busy}>恢复到输入框</button>}
           </div>
         </article>)}
       </div>
@@ -2979,7 +3010,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })} onSaved={setSettings} />
     <ConfirmDialog open={pendingRestore !== null} title="输入框已有另一份草稿" message="恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。"
       confirmLabel="替换为这条消息" cancelLabel="保留当前输入"
-      details={pendingRestore && <pre className="execution-assistant__restore-preview">{pendingRestore.text || `附件 ${pendingRestore.attachments.length} 个`}</pre>}
+      details={pendingRestore && <pre className="execution-assistant__restore-preview">{restoreAttachmentSummary(pendingRestore, restoreAttachmentNames)}{pendingRestore.text}</pre>}
       onCancel={cancelRestore}
       onConfirm={() => { if (pendingRestore) applyRestoredSubmission(pendingRestore) }} />
     {externalAPI && <ExternalMcpPanel open={externalOpen} onClose={() => setExternalOpen(false)} api={externalAPI} />}

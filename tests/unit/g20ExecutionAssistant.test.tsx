@@ -1027,6 +1027,39 @@ const queuedSubmission = (submissionId: string): ExecutionSubmissionRecord => ({
   model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' },
 })
 
+it('identifies restorable attachments in both the failed card and confirmation, without reading their bodies', async () => {
+  const { api } = executionFixture([conversation('a', '旧稿恢复', '核对集合时间')])
+  const snapshot = vi.fn(async (id: string) => {
+    if (id === 'missing-id') throw new Error('unavailable')
+    return { id, name: '北门集合表.txt' }
+  })
+  const readRepresentation = vi.fn()
+  vi.stubGlobal('desktopAPI', { attachments: { snapshot, readRepresentation } })
+  const old = { attachmentId: 'old-id', representationId: 'page-one' }
+  vi.mocked(api.submissions).mockResolvedValue([
+    { ...queuedSubmission('old'), text: '核对集合时间', state: 'failed', attachments: [
+      old, { ...old, representationId: 'page-two' }, { attachmentId: 'missing-id', representationId: 'source', role: 'target' },
+    ] },
+    { ...queuedSubmission('accepted'), state: 'accepted', attachments: [{ ...old, attachmentId: 'accepted-id' }] },
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const restore = await screen.findByRole('button', { name: '恢复到输入框' })
+  const card = restore.closest('article')!
+  await waitFor(() => expect(card).toHaveTextContent('北门集合表.txt'))
+  fireEvent.click(restore)
+  const dialog = await screen.findByRole('alertdialog', { name: '输入框已有另一份草稿' })
+  for (const node of [card, dialog]) {
+    expect(node).toHaveTextContent('核对集合时间')
+    expect(node).toHaveTextContent('附件 2 个')
+    expect(node).toHaveTextContent('北门集合表.txt')
+    expect(node).toHaveTextContent('待处理附件')
+    expect(node).not.toHaveTextContent('missing-id')
+  }
+  expect(snapshot.mock.calls.map(([id]) => id).sort()).toEqual(['missing-id', 'old-id'])
+  expect(readRepresentation).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it.each(['send', 'submissions'] as const)('does not restore a queued card from a late %s after the same submission started', async late => {
   const original = conversation('a', '续作', '已接收的要求')
   const { api, emit } = executionFixture([original])
