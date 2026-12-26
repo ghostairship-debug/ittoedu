@@ -672,12 +672,12 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
     && saved.fileVersion && saved.fileVersion === copy.fileVersion) return { saved, destination, settled: true }
 
   // Without a proved copy, only the same export's abandoned destination can be retired.
-  if (latest.index <= index || deliveryInput(latest.tool)?.destination) return
+  if (latest.index <= index || deliveryInput(latest.tool)?.destination) return { saved, destination, settled: false }
   const exports = record.tools.slice(0, index).filter(tool => tool.call.name === 'document.export'
     && tool.origin !== 'host' && tool.sourceRunId === request.sourceRunId)
   const output = exports.map(tool => exportFact(tool.call.name, tool.result))
     .findLast(fact => fact?.path && deliveryPath(record, fact.path) === kept)
-  if (!output || !currentExport(output)) return
+  if (!output || !currentExport(output)) return { saved, destination, settled: false }
   const sameOutput = exports.some(tool => {
     const target = deliveryInput(tool)?.destination
     if (typeof target !== 'string' || deliveryPath(record, target) !== refused
@@ -691,6 +691,36 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
     ...record.steering?.filter(item => !item.senderRunId).map(item => item.text) ?? []]
     .some(text => text && pathKey(text).includes(relative))
   return { saved, destination, settled: sameOutput && !named }
+}
+
+// An author can replace a generated HTML page with an independently written
+// page. Its own live binding and save prove the new delivery, never a re-export.
+function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecutionTool) {
+  if (tool.call.name !== 'document.export' || tool.origin === 'host' || record.workflow
+    || tool.sourceRunId && tool.sourceRunId !== record.runId) return
+  const exported = exportFact(tool.call.name, tool.result)
+  if (!exported?.path || exported.format !== 'html-offline' || exported.status !== 'written'
+    || exported.files?.length || currentDocumentExport(record, exported)) return
+  const source = record.currentDocuments?.[exported.documentId]
+  if (!source || source.dirty || source.epoch !== exported.epoch) return
+  const target = deliveryPath(record, exported.path)
+  const later = record.tools.slice(record.tools.indexOf(tool) + 1)
+  const save = later.findLast(t => {
+    const fact = saveFact(t.call.name, t.result)
+    return fact?.path && deliveryPath(record, fact.path) === target
+  })
+  if (!save || save.call.name !== 'file.save' || save.origin === 'host' || save.sourceRunId !== tool.sourceRunId) return
+  const saved = saveFact(save.call.name, save.result)
+  if (!saved?.fileVersion || !currentSave(saved) || saved.documentId === exported.documentId) return
+  const live = record.currentDocuments?.[saved.documentId]
+  if (!live?.htmlPath || live.dirty || live.epoch !== saved.epoch || deliveryPath(record, live.htmlPath) !== target
+    || live.fileVersion !== 'sha256:' + saved.fileVersion) return
+  const replaced = later.slice(0, later.indexOf(save)).some(t => {
+    if (t.call.name !== 'file.write' || t.origin === 'host' || t.sourceRunId !== tool.sourceRunId) return false
+    const edit = committedFact(t.call.name, t.result)
+    return edit?.documentId === saved.documentId && edit.status === 'applied' && edit.revision <= saved.savedRevision!
+  })
+  if (replaced) return exported
 }
 
 /** Delivery obligations use the final typed intent and actual save/export facts,
@@ -775,6 +805,7 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
       && deliveryDocumentId(record, fact.documentId) === documentId && fact.format === format
       && (!target || exportPaths(fact).some(filename => deliveryPath(record, filename) === target)))?.exported
     if (actual && currentDocumentExport(record, actual)) continue
+    if (directHtmlReplacement(record, tool)) continue
     const output = destination ? format + ' ' + destination : format
     issues.push({name:'task.delivery',status:'unverified',...(documentId?{documentId}:{}),
       callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message:output+' 尚未确认真实写入目标路径并匹配当前文档版本'})
@@ -872,6 +903,11 @@ export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompl
       name:tool.call.name,status:'failed',callId:tool.callId,requestId:tool.requestId,receiptCallId:tool.callId,
       message:tool.observationFailure?.message??(tool.result?.kind==='error'?tool.result.message:serviceToolOutcome(tool.call.name,tool.result)?.message??'中间操作未成功；原回执保留')
     }))
+  for (const tool of record.tools) {
+    const prior = directHtmlReplacement(record, tool)
+    if (prior) warnings.push({ name: tool.call.name, status: 'unverified', callId: tool.callId, requestId: tool.requestId,
+      receiptCallId: tool.callId, message: `${prior.path} 已直接改写并保存。原导出仅对应源稿版本 ${prior.exportedRevision}，未确认按当前源稿重新导出。` })
+  }
   for (const tool of record.tools) for (const message of currentSourceDiagnostics(tool))
     warnings.push({ name: tool.call.name, status: 'unverified', callId: tool.callId, requestId: tool.requestId, receiptCallId: tool.callId, message })
   for (const tool of record.tools) if (serviceToolOutcome(tool.call.name, tool.result)?.status === 'applied-with-diagnostics')

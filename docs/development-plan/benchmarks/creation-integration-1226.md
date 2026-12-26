@@ -40,6 +40,8 @@
 2. 四次多步操作中，标题或读数实际可见，却被焦点容器 `main tabindex="-1"` 并入长段，导致后续动作提早停下。按段落与控件自身读取后，[四条原路径](file:///D:/Guoling-Acceptance/creation-integrated-1226/preview/readings/README.md)由 0/4 到 4/4 正确匹配。仍保留行内否定和完整文字要求，不以任意子串判定成功。只回放到故障点。
 3. Sol 游戏真实回执中连续倒计时每游戏秒约 11 秒。隐藏窗口即使已关闭计时器节流，动画仍可能只有 1–2 帧/秒。[对照复现](file:///D:/Guoling-Acceptance/creation-integrated-1226/preview/pace/README.md)后仅对隔离任务预览使用离屏渲染，移除旧的缩放唤醒。又发现每帧重写相同文字会让观察一直等待，现只按真实文本变化重新计时。[合入版实测](file:///D:/Guoling-Acceptance/creation-integrated-1226/preview/pace/timer2/next.json)可信点击一次，调整视口前后均约 60 帧/秒，模拟时钟走速分别为墙钟的 100% 和 99.99%，收到秒数和一次迟到的完成消息，截图 680×420，结束时已回收。此项首次在满载下启动超过 52 秒，释放资源后复核通过。该帧率仅代表这一样例。
 
+4. 游戏初交与改版暴露两种交付歧义。其一，源稿已存，另存到已存在的目标被拒，另交不同路径的副本不能替代该目标。现在分列实际已存路径和未写入的另存目标。其二，旧 HTML 导出过期后，作者在同一路径独立改写并保存了当前成品。现在按当前绑定和保存事实承认直接交件，同时明确仍未按新源稿重新导出。没有把不同路径、脏稿或版本不符当成完成。见[判定与反例](../../../tests/integration/creationDeliveryTargets.test.ts)。原对照保留 `partial` 记录，另列可操作结果。
+
 ## 真实原件与跨载体
 
 - [雨洪课件工程](file:///D:/Guoling-Acceptance/creation-integrated-1226/course/雨洪实测32.glx)手改题头后同稿更新资料与 JS，保存、冷开并[离线运行](file:///D:/Guoling-Acceptance/creation-integrated-1226/course/雨洪实测32.html)。[两批记录](file:///D:/Guoling-Acceptance/creation-integrated-1226/course/README.md)保留 40 和 32 mm 各自的讲评，改造减量分别为 44 和 35.2 m³。
