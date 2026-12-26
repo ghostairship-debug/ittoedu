@@ -12,7 +12,28 @@ import { readPresetMaterial, type PresetRead } from './presetMaterial'
 
 // Keep this first-turn preview small. Larger sources remain available through ordinary tools.
 const sourceBudget = 8_000
-type SourcePreview = { version: string; sampled: boolean }
+export type SourcePreview = {
+  version: string; sampled: boolean
+  /** Reference for new work only. It never advances the original rewrite basis. */
+  referenceVersion?: string
+  notice?: { version: string; body: string }
+}
+
+const sourceVersion = (value: string) => /^[\da-f]{64}$/i.test(value) ? 'sha256:' + value : value
+
+/** Check the material actually supplied, including unsaved editor input. */
+export async function changedCreationSource(run: PresetRead & { sourceVersions?: ReadonlyMap<string, SourcePreview> },
+  files: AgentFileService | undefined): Promise<string | undefined> {
+  for (const [file, preview] of run.sourceVersions ?? []) {
+    if (preview.sampled) continue
+    const writable = run.record.input.documents.some(doc => doc.writable?.length && run.record.documentPaths?.[doc.documentId] === file)
+    if (writable) continue
+    const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
+    run.controller.signal.throwIfAborted()
+    if (!latest || sourceVersion(latest.version) !== (preview.referenceVersion ?? preview.version))
+      return path.relative(run.record.input.workspaceRoot!, file)
+  }
+}
 
 /** After fitReferenceTexts, the compiler includes these originals in the
  * user message. A source-only attachment still needs a material read. */
@@ -132,7 +153,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
       const part = name + '\n' + excerpt
       // Disk material bindings carry the raw digest. Live documents already
       // carry the revision format used by ordinary file.read.
-      const version = /^[\da-f]{64}$/i.test(current.version) ? 'sha256:' + current.version : current.version
+      const version = sourceVersion(current.version)
       if (part.length > remaining) {
         // Keep the start of the raw original, never a position in a
         // transformed sample. Give complete smaller pins first claim.

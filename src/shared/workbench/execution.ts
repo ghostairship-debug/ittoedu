@@ -159,6 +159,8 @@ export interface ExecutionToolRecord {
   hostCreatedCourse?: Pick<SavedCourseIdentity, 'fileVersion' | 'projectId' | 'savedRevision'>
   /** A host creation gate's captured version, kept outside the public model tool arguments. */
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
+  /** Validated delivery intent removed from file.patch before gateway dispatch. */
+  revisionDelivery?: { documentId: string; path: string; destination?: string; check?: unknown }
   /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */
   hostTaskTargets?: Array<{ path: string; documentId: string; epoch: string; target: unknown }>
   /** Host capture/vision delivery failure after an observation receipt was returned. */

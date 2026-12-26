@@ -1508,7 +1508,7 @@ it.each(['clean', 'refreshed', 'late-refresh', 'dirty', 'human', 'saved-draft', 
     previewPage(documents, 'ok', workspace.rootPath, async () => '1')
     const run = await send('只改样式和配套脚本，保留手改，导出 alone.html 并实测计数。',
       { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] },
-      duringExport ? 'partial' : 'completed')
+      ['clean', 'refreshed', 'late-refresh', 'dirty'].includes(mode) ? 'completed' : 'partial')
     expect(run.tools.filter(t => t.call.name === 'file.patch').map(t => t.result?.kind)).toEqual(['read', 'read'])
     if (mode === 'clean' || mode === 'refreshed' || mode === 'late-refresh' || mode === 'dirty') {
       expect(run.tools.map(t => t.call.name)).toEqual(['file.patch', 'file.patch', 'file.save', 'document.export', 'view.check'])
@@ -1589,7 +1589,8 @@ it.each(['open-patched-clean', 'open-patched-watcher', 'open-patched-dirty',
     })
     previewPage(documents, 'ok', workspace.rootPath, async () => '1')
     const run = await send('只改配套数据，保留手改，保存原件并导出 alone.html，实测计数。',
-      { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] })
+      { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] },
+      mode.startsWith('open-patched-') ? 'completed' : 'partial')
     expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { saved: false, documentResult: { documentId: member.documentId } } })
     const host = run.tools.filter(t => t.origin === 'host')
     if (mode.startsWith('open-patched-')) {
@@ -1606,6 +1607,7 @@ it.each(['open-patched-clean', 'open-patched-watcher', 'open-patched-dirty',
       return
     }
     expect(JSON.stringify(requests[1].messages)).toContain('skipped')
+    expect(run.remainingGoal?.join(' ')).toContain('导出 alone.html')
     expect(host.map(t => t.call.name)).toEqual(mode === 'entry-after-save' ? ['file.save'] : [])
     await expect(readFile(file('alone.html'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(entry, 'utf8')).toBe(html)
@@ -1616,6 +1618,92 @@ it.each(['open-patched-clean', 'open-patched-watcher', 'open-patched-dirty',
     if (mode.startsWith('entry-'))
       expect(session.read()).toMatchObject({ dirty: true, model: { source: draft } })
   })
+
+it.each(['stop', 'recover', 'during-preview', 'after-style'] as const)('checks the pinned source throughout direct creation (%s)', async mode => {
+  const create = (minutes: number): ToolReply => ({ name: 'file.write', input: {
+    mode: 'create', path: 'index.html', content: '<!doctype html><html><body>剧目 ' + minutes + ' 分钟</body></html>',
+  } })
+  const prior: ToolReply[] = mode === 'after-style'
+    ? [{ name: 'file.write', input: { mode: 'create', path: 'style.css', content: 'body{color:red}' } }] : []
+  const { send, documents, workspace, requests } = await fixture([...prior, create(47), mode === 'recover' ? create(59) : '已收到回执。'],
+    'supported', async turn => {
+      if (turn === prior.length + 1 && mode !== 'during-preview') await edit()
+    })
+  const note = join(workspace.rootPath, '剧目.md'), page = join(workspace.rootPath, 'index.html')
+  await writeFile(note, '剧目 47 分钟')
+  const { documentId, epoch, revision } = await documents.open(note)
+  const session = documents.registry.get(documentId)
+  const edit = () => session.execute({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: randomUUID(),
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: '剧目 59 分钟' } } })
+  previewPage(documents, 'ok', workspace.rootPath)
+  if (mode === 'during-preview') {
+    const execute = documents.agentFiles.execute.bind(documents.agentFiles)
+    vi.spyOn(documents.agentFiles, 'execute').mockImplementation(async (...args) => {
+      const result = await execute(...args)
+      if (args[1] === 'file.write') await edit()
+      return result
+    })
+  }
+  const run = await send('根据固定剧目新建 index.html 展示时长。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+  }, mode === 'recover' ? 'completed' : 'partial')
+  expect(JSON.stringify(requests[0].messages)).toContain('剧目 47 分钟')
+  expect(session.read()).toMatchObject({ dirty: true, model: { source: '剧目 59 分钟' } })
+  expect(await readFile(note, 'utf8')).toBe('剧目 47 分钟')
+  if (mode === 'during-preview') {
+    expect(run.remainingGoal?.join(' ')).toContain('剧目.md')
+    expect(await readFile(page, 'utf8')).toContain('47 分钟')
+    return
+  }
+  expect(run.tools[prior.length].result).toMatchObject({ kind: 'error', code: 'pinned-source-changed' })
+  expect(JSON.stringify(requests[prior.length + 1].messages)).toContain('剧目 59 分钟')
+  if (mode === 'recover') expect(await readFile(page, 'utf8')).toContain('59 分钟')
+  else {
+    if (prior.length) expect(await readFile(join(workspace.rootPath, 'style.css'), 'utf8')).toContain('color:red')
+    expect(run.remainingGoal?.join(' ')).toContain('index.html')
+    await expect(readFile(page)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+})
+
+it.each(['closed', 'open', 'dirty', 'edit-between'] as const)('settles successive dependency deliveries (%s)', async mode => {
+  const { send, documents, workspace } = await fixture([
+    { name: 'file.patch', input: { path: 'data.js', oldText: 'limit=6', newText: 'limit=7',
+      deliver: true, check: { steps: checkPage.input.steps } } },
+    { name: 'file.patch', input: { path: 'app.js', oldText: 'limit+1', newText: 'limit+2',
+      deliver: true, destination: 'alone.html', check: { steps: checkPage.input.steps } } },
+    '已核对回执',
+  ], 'supported', async turn => {
+    if (turn === 2 && mode === 'edit-between') await edit()
+  })
+  const file = (name: string) => join(workspace.rootPath, name)
+  const source = '<!doctype html><html><body><h1>清单</h1><button>计数</button><script src="data.js"></script><script src="app.js"></script></body></html>'
+  await writeFile(file('index.html'), source)
+  await writeFile(file('data.js'), 'const limit=6')
+  await writeFile(file('app.js'), 'window.value=limit+1')
+  const { documentId, epoch } = await documents.open(file('index.html'))
+  if (mode !== 'closed') await documents.open(file('data.js'))
+  const session = documents.registry.get(documentId)
+  const edit = () => session.execute({ documentId, epoch, baseRevision: session.readIdentity().revision,
+    actor: 'human', operationId: randomUUID(), mutation: { type: 'command',
+      command: { type: 'markdown.replace', source: source.replace('清单', '手改清单') } } })
+  if (mode === 'dirty') await edit()
+  previewPage(documents, 'ok', workspace.rootPath, async () => '1')
+  const run = await send('改数据后保存检查，然后再改逻辑并导出 alone.html，实测计数。',
+    { documents: [{ documentId, epoch, revision: session.readIdentity().revision, writable: [{ kind: 'document' }] }] },
+    mode === 'edit-between' ? 'partial' : 'completed')
+  expect(await readFile(file('data.js'), 'utf8')).toBe('const limit=7')
+  expect(await readFile(file('app.js'), 'utf8')).toBe('window.value=limit+2')
+  if (mode === 'edit-between') {
+    expect(run.remainingGoal?.join(' ')).toContain('导出 alone.html')
+    expect(session.read()).toMatchObject({ dirty: true, model: { source: expect.stringContaining('手改清单') } })
+    await expect(readFile(file('alone.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+    return
+  }
+  const out = await readFile(file('alone.html'), 'utf8')
+  for (const value of ['limit=7','limit+2',mode === 'dirty' ? '手改清单' : '清单']) expect(out).toContain(value)
+  expect(run.tools.filter(t => t.call.name === 'view.check')).toHaveLength(2)
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
+})
 
 it.each(['deliver', 'conflict', 'draft', 'open', 'other-dirty', 'prior'] as const)('patches linked sources and preserves the editable entry (%s)', async mode => {
   const html = '<!doctype html><html><body><h1>馆藏</h1><button>计数</button><script src="data.js"></script><script src="app.js"></script></body></html>'
@@ -1650,7 +1738,7 @@ it.each(['deliver', 'conflict', 'draft', 'open', 'other-dirty', 'prior'] as cons
   previewPage(documents, 'ok', workspace.rootPath, async () => '1')
   const run = await send('改数据规则和显示。' + (mode === 'draft' ? '不要交付。' : '保存并导出 reader.html，实测计数。'),
     { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] },
-    'completed')
+    mode === 'conflict' || mode === 'other-dirty' ? 'partial' : 'completed')
   if (mode === 'conflict') {
     expect(run.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('已改变') })
     expect(JSON.stringify(requests[1].messages)).toContain('未追加保存')
@@ -1688,6 +1776,24 @@ it.each(['deliver', 'conflict', 'draft', 'open', 'other-dirty', 'prior'] as cons
   }
 })
 
+it.each(['1', '2'])('settles skipped revision checks only after the requested outcome (%s)', async expected => {
+  const { send, documents, workspace } = await fixture([
+    { name: 'file.patch', input: { path: 'index.html', oldText: '旧名', newText: '新名', deliver: true,
+      check: { steps: [{ action: 'click', target: { handle: 'spent' }, expect: { text: expected } }] } } },
+    { name: 'view.check', input: { steps: checkPage.input.steps } }, '已核对回执。',
+  ])
+  const path = join(workspace.rootPath, 'index.html')
+  await writeFile(path, '<!doctype html><html><body><h1>旧名</h1><button>计数</button></body></html>')
+  const { documentId, epoch, revision } = await documents.open(path)
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('改名，保存后实测计数。', { documents: [
+    { documentId, epoch, revision, writable: [{ kind: 'document' }] },
+  ] }, expected === '1' ? 'completed' : 'partial')
+  expect(run.tools.filter(t => t.call.name === 'view.check')).toHaveLength(1)
+  expect(run.tools.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
+  if (expected !== '1') expect(run.remainingGoal?.join(' ')).toContain('实测')
+})
+
 it.each(['save', 'stale', 'draft', 'check', 'old-handle'] as const)('ordinary HTML patch delivery preserves the open manuscript (%s)', async mode => {
   const disk = finishPage.input.content.replace('<body>', '<body><h1>晨跑</h1><p>12 席</p>')
   const local = disk.replace('<body>', '<body style="padding:28px">').replace('晨跑', '湖畔晨跑').replace('12 席', '20 席')
@@ -1708,7 +1814,8 @@ it.each(['save', 'stale', 'draft', 'check', 'old-handle'] as const)('ordinary HT
   const before = session.read().revision
   previewPage(documents, 'ok', workspace.rootPath)
   const run = await send(mode === 'draft' ? '将名额改为 24 席，先不保存。' : '将名额改为 24 席，保存并回看。',
-    { documents: [{ documentId, epoch, revision: before, writable: [{ kind: 'document' }] }] }, mode === 'stale' ? 'partial' : 'completed')
+    { documents: [{ documentId, epoch, revision: before, writable: [{ kind: 'document' }] }] },
+    mode === 'stale' || mode === 'old-handle' ? 'partial' : 'completed')
   expect(requests).toHaveLength(2)
   expect(requests[0].tools?.find(t => t.function.name === modelToolWireName('file.patch'))?.function)
     .toMatchObject({ parameters: { properties: { deliver: { type: 'boolean' } } } })

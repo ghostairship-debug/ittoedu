@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第三批](INTERACTIVE_CREATION_PLAN.md#batch3)暂停等待用户最终联合审查。试用入口为 `output/interactive-1226-final/启动果铃工作台.cmd`，前两批保留。复核[报告](file:///D:/Guoling-Acceptance/batch3-final-1226/report.md)中的入口收敛、真实并发和中断处理。首轮观察已供给，模型仍展开工具。实发三位作者重叠，样式作者第 5 发结果未知，未交齐。禁止重发《南栀窑·釉色试片架》或续跑其依赖。不自动开发、实发或发布。
+2026-12-26 [第四批](INTERACTIVE_CREATION_PLAN.md#batch4)交付后暂停，先讨论用户试用反馈。试用入口为 `output/interactive-1226-batch4-trial/启动果铃工作台.cmd`，前三批保留。四项修复见[离线验收记录](file:///D:/Guoling-Acceptance/batch4-1226/report.md)。第三批《南栀窑·釉色试片架》第 5 发结果未知，禁止重发或续跑其依赖。不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 

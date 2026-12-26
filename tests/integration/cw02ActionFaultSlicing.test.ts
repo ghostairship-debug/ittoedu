@@ -147,6 +147,43 @@ it.each(['input', 'click'] as const)('does not credit an unchecked submit for a 
   expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
 })
 
+it.each([
+  { role: 'spinbutton', value: '10', final: '0', same: true, passed: false },
+  { role: 'textbox', value: '010', final: '10', same: true, passed: false },
+  { role: 'slider', value: '10.0', final: '10', same: true, passed: true },
+  { role: 'textbox', value: '10', final: '0', same: false, passed: true },
+])('checks the final $role value after a successful input ACK (same node $same)', async ({ role, value, final, same, passed }) => {
+  const field = { ...item('before', 'input', '数量', role), editable: true, value: '0' }
+  const ack = { ...receipt, goal: 'achieved' }
+  const act = vi.fn(async (i: number) => i === 0 ? frame({ elements: [field], actionReceipt: receipt })
+    : frame({ elements: [{ ...field, handle: 'after', value: final }], actionReceipt: ack }))
+  const checked = await executeViewCheck({ steps: [
+    { action: 'click', target: { label: '展开' } },
+    { action: 'input', target: { label: '数量' }, value },
+  ] }, async () => frame({ elements: [item('open', 'button', '展开')] }), act, () => null, undefined,
+  (a, b) => same && a === 'before' && b === 'after')
+  expect(act).toHaveBeenCalledTimes(2)
+  expect(checked).toMatchObject({ data: { actionReceipt: ack, check: { appliedSteps: [0, 1],
+    status: passed ? 'passed' : 'unverified', matchedSteps: passed ? [1] : [] } } })
+  if (!passed) {
+    expect(checked).toHaveProperty('data.check.steps.1.expectation', { status: 'unverified', actual: final })
+    expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', fault: 'dispatched_unverified' })
+    expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
+  }
+})
+
+it('does not submit a value contradicted by the input frame', async () => {
+  const field = { ...item('n', 'input', '数量', 'spinbutton'), editable: true, value: '0' }
+  const act = vi.fn(async () => frame({ elements: [field, item('s', 'button', '提交')],
+    actionReceipt: { ...receipt, goal: 'achieved' } }))
+  const result = await executeViewCheck({ steps: [
+    { action: 'input', target: { label: '数量' }, value: '10' },
+    { action: 'click', target: { label: '提交' }, expect: { text: '已提交' } },
+  ] }, async () => frame({ elements: [field] }), act, () => null)
+  expect(act).toHaveBeenCalledTimes(1)
+  expect(result).toMatchObject({ data: { check: { status: 'unverified', expectedSteps: [0, 1], matchedSteps: [], appliedSteps: [0] } } })
+})
+
 it('keeps a later incomplete observation unverified even when all expectations matched', async () => {
   const click = { action: 'click' as const, target: { label: '红布' } }
   const checked = await executeViewCheck({ steps: [{ ...click, expect: { text: '通过' } }, click] },

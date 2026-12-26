@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**[第三批](INTERACTIVE_CREATION_PLAN.md#batch3)工程验证完成，唯一实发中断，等待最终联合审查。** 本机双击 `output/interactive-1226-final/启动果铃工作台.cmd`。同供预览观察与检查，退出单件直返专用路径，保留直接写入、同版修订与可选通用编排。三套类型检查和能力清单通过，聚焦回归合计 676 项通过，含首轮超时后复核的 3 项，另 1 项素材回放未启用。受控 3+1 峰值 3。未发布。
+**[第四批](INTERACTIVE_CREATION_PLAN.md#batch4)已修复联审发现的四项问题，等待真人试用反馈。** 双击 [启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch4-trial/启动果铃工作台.cmd)。连续返修、缺交结算、固定稿手改与末帧检查见[离线验收记录](file:///D:/Guoling-Acceptance/batch4-1226/report.md)。本批未实发、未发布。
+
+[第三批](INTERACTIVE_CREATION_PLAN.md#batch3)保留于 `output/interactive-1226-final`。当时聚焦回归合计 676 项通过，含首轮超时后复核的 3 项，另 1 项素材回放未启用。受控 3+1 峰值 3。
 
 [实发与断网报告](file:///D:/Guoling-Acceptance/batch3-final-1226/report.md)记录首轮仍展开工具，随后自选 3 作者并行。第 5 发传输中断，只有入口和数据落盘，桌面与竖屏均不可玩，未导出。禁止重发。
 

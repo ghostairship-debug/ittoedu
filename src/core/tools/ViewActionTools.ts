@@ -308,6 +308,17 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
     : { status: element.value === expect.value ? 'matched' : 'mismatch', actual: element.value }
 }
 
+// The input ACK precedes the final capture. Only a native control exposes its
+// full value there (contenteditable exposes sampled text). A changed value can
+// be intentional, so withdraw the implicit match without rejecting the action.
+function implicitInputResult(requested: string, after?: ObservedElement): NonNullable<ViewCheckStepResult['expectation']> {
+  if (after?.value !== undefined && /^(input|textarea|select)$/.test(after.tag)) {
+    const retained = after.role === 'slider' ? Number(after.value) === Number(requested) : after.value === requested
+    if (!retained) return { status: 'unverified', actual: after.value }
+  }
+  return { status: 'matched' }
+}
+
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
   act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture; frames?: ViewActionFrames }) => Promise<ToolResult>,
@@ -323,9 +334,9 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   const finish = (completed = false): ToolResult => {
     const { actionReceipt: _prior, ...data } = observationData(current) ?? {}
     // Include declared expectations even when a batch stopped before them.
-    // A verified input value is also a confirmed goal without a separate expect.
+    // An acknowledged input can still be contradicted by its own final frame.
     const expectedSteps = steps.flatMap((step, index) =>
-      step.expect || check.steps[index]?.expectation?.status === 'matched' ? [index] : [])
+      step.expect || check.steps[index]?.expectation ? [index] : [])
     const matchedSteps = expectedSteps.filter(index => check.steps[index]?.expectation?.status === 'matched')
     const appliedSteps = check.steps.filter(step => observationData(step.result)?.actionReceipt?.application === 'applied').map(step => step.index)
     // A verified prerequisite (e.g. entering a value) cannot verify a later submit.
@@ -436,7 +447,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
     let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl,
       step.action === 'click' ? selected?.label : undefined)
-      : step.action === 'input' && receipt.goal === 'achieved' ? { status: 'matched' as const } : undefined
+      : step.action === 'input' && receipt.goal === 'achieved'
+        ? implicitInputResult(step.value, visibleElements(outcome).find(sameTarget)) : undefined
     // Only a changed numeric readout on the clicked control can contradict a missing count.
     if (checked?.reason === 'label-not-observed' && step.action === 'click' && selected && interactive(selected)
       && step.expect && 'label' in step.expect && step.expect.value === undefined) {
@@ -459,7 +471,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       check.status = 'failed'
       return finish()
     }
-    if (step.expect && checked?.status === 'unverified') return finish()
+    if (checked?.status === 'unverified') return finish()
   }
   // The loop only completes when every action applied with a complete observation.
   return finish(true)

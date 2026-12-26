@@ -133,7 +133,7 @@ import { assembledPage, EffectivePageDraftStore, pageTimingEvents, receiptStage,
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
-import { changedPinnedSource, hasChangedSourcePreview } from './sourceContext'
+import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, type SourcePreview } from './sourceContext'
 import { revisionReceipts, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationPlan, revisionCheck } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
@@ -258,7 +258,7 @@ interface ActiveRun {
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
    * deliberately omitted from the model's author view. */
-  sourceVersions?: Map<string, { version: string; sampled: boolean }>
+  sourceVersions?: Map<string, SourcePreview>
   submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
     rewriteSource?: string; files?: PageSource[]; versions?: Map<string, string> }
   htmlTarget?: string
@@ -462,18 +462,31 @@ const TASK_FINISH = 'task.finish'
 // The tool journal can contain the entire source while the actual request
 // contains only an excerpt. Keep only the identities of whole reads seen.
 function rememberFileReads(active: ActiveRun, messages: readonly ModelChatMessage[]) {
+  for (const preview of active.sourceVersions?.values() ?? []) {
+    const notice = preview.notice
+    if (!notice) continue
+    const field = '"currentSource":' + JSON.stringify(notice.body)
+    if (messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(field))) {
+      preview.referenceVersion = notice.version
+      delete preview.notice
+    }
+  }
   const tools = active.record.tools
   const previous = tools.at(-1)?.requestId
   for (let i = tools.length - 1; i >= 0 && tools[i]!.requestId === previous; i--) {
     const tool = tools[i]!
     if (tool.call.name !== 'file.read' || tool.result?.kind !== 'read' || active.deliveredFileReads.has(tool.callId)) continue
-    const data = tool.result.data as { version?: string; text?: string; offset?: number; truncated?: boolean }
+    const data = tool.result.data as { path?: string; version?: string; text?: string; offset?: number; truncated?: boolean }
     if (typeof data?.version !== 'string' || data.offset !== 0 || data.truncated !== false || typeof data.text !== 'string') continue
     const content = messages.findLast(m => m.role === 'tool' && m.tool_call_id === tool.providerCallId)?.content
     if (typeof content !== 'string') continue
     try {
       const sent = JSON.parse(content)?.data
-      if (sent?.version === data.version && sent.text === data.text) active.deliveredFileReads.add(tool.callId)
+      if (sent?.version === data.version && sent.text === data.text) {
+        active.deliveredFileReads.add(tool.callId)
+        const preview = data.path && active.sourceVersions?.get(data.path)
+        if (preview) preview.referenceVersion = data.version
+      }
     } catch { /* A summary cannot advance the version. */ }
   }
 }
@@ -593,7 +606,7 @@ const SELECTION_PREVIEW_CHARS = 4000
 /** Author offsets only. Never use an excerpt to grant an edit or advance a
  * merge base. Actual reads of this revision can already cover the change. */
 function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current: Pick<DocumentSnapshot, 'epoch' | 'revision'>,
-  record: ExecutionRunRecord, previous?: ReturnType<typeof documentSnapshotFacts>) {
+  record: ExecutionRunRecord, previous?: ReturnType<typeof documentSnapshotFacts>, preview?: SourcePreview) {
   const snapshot = session.readRevision(current.revision)
   if (!snapshot || snapshot.epoch !== current.epoch || !isSourceDocumentModel(snapshot.model)) return
   const html = isHtmlDocument(snapshot)
@@ -630,8 +643,10 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
         && data.text?.slice(from - data.offset, to - data.offset) === text) return data.authoring ? undefined : edits || undefined
     } catch { /* A non-JSON tool result gives no evidence of a supplied read. */ }
   }
-  return edits + (html ? '当前网页创作源码' : '当前正文') + '（数据），修订 ' + current.revision
+  const body = edits + (html ? '当前网页创作源码' : '当前正文') + '（数据），修订 ' + current.revision
     + (text.length < source.length ? '，节选 ' + from + '–' + to + ' / ' + source.length : '') + '\n' + text
+  if (preview && text.length === source.length) preview.notice = { version, body }
+  return body
 }
 
 function officePreflightFailure(error: unknown, call: ModelToolCall) {
@@ -4524,7 +4539,8 @@ export class ExecutionEngine {
               : typeof data.text === 'string' && data.offset === 0 && data.truncated === false)
         })
       if (!revised) return doc
-      const currentSource = revisedPageSource(session, doc, record, previous)
+      const currentSource = revisedPageSource(session, doc, record, previous,
+        changedPreview && 'path' in doc ? active.sourceVersions?.get(doc.path) : undefined)
       return { ...doc, currentSource }
     })
     const removedDocuments = [...active.currentDocumentFacts?.keys() ?? []].filter(id => !currentDocuments.some(document => document.documentId === id))
@@ -6568,6 +6584,7 @@ export class ExecutionEngine {
       receipt[isEntry ? 'save' : 'save:' + id.documentId] = save.result && modelToolResult(save.call.name, save.result)
       if (!fact || !currentSave(fact) || fact.documentId !== id.documentId || fact.savedRevision !== id.revision
         || fact.epoch !== id.epoch || !isEntry && !plan.memberSaved(fact)) return report('未确认保存同一版，已停止后续交付。')
+      if (isEntry) plan.savedEntry(fact)
     }
     if (target.html && live()) {
       if (!await membersCurrent()) return report('保存后关联文件已变。')
@@ -6643,9 +6660,11 @@ export class ExecutionEngine {
     const pageIssues = await remainingPageProblems(record, active.pageDrafts)
     active.steeringClosed = true
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    const stale = changed || await this.pageChanged(active, page)
+    const material = await changedCreationSource(active, this.options.files)
+    const stale = !!material || changed || await this.pageChanged(active, page)
     settleInspection(inspection, draft, stale ? 'stale' : verdict.status)
-    const detail = stale ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
+    const detail = material ? '固定材料 ' + material + ' 已变化，网页已保留，尚未按新稿核实。'
+      : stale ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
     const passed = !stale && verdict.status === 'passed' && !pageIssues.length
     record.status = passed ? 'completed' : 'partial'
     if (!passed) record.remainingGoal = [...new Set([stale || verdict.status !== 'passed' ? detail : '', ...pageIssues,
@@ -7147,7 +7166,8 @@ export class ExecutionEngine {
           const partial = pageIssues.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
-          const missingFiles = decision.remaining.filter(item => item.code === 'workflow-file-pending').map(item => item.message)
+          const missingFiles = decision.remaining.filter(item => item.code === 'workflow-file-pending'
+            || item.code === 'revision-delivery-pending' || item.code === 'source-write-pending').map(item => item.message)
           if (pageIssues.length || missingFiles.length)
             record.remainingGoal = [...record.remainingGoal ?? [], ...pageIssues, ...missingFiles]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
@@ -7264,6 +7284,10 @@ export class ExecutionEngine {
             tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
           else bindToolDefaults(active, tool.call)
         }
+        if (deliveryRequest && active.revisionTarget) {
+          const { documentId, path } = active.revisionTarget
+          calls.at(-1)!.revisionDelivery = { documentId, path, ...deliveryRequest }
+        }
         record.tools.push(...calls); await this.checkpoint(record)
         return { calls, limited, requestId, request, selection, newPage, continuePage, deliveryRequest,
           steeringAtDispatch, workflowAtDispatch, workflowSignature }
@@ -7309,6 +7333,14 @@ export class ExecutionEngine {
             // A replacement starts a new edit. Adjacent patches can finish
             // that edit, just as they can finish an earlier patch.
             const input = tool.call.input
+            if (tool.call.name === 'file.write' && (input as { mode?: string } | null)?.mode === 'create') {
+              const material = await changedCreationSource(active, this.options.files)
+              if (material) {
+                await this.execute(active, tool, { kind: 'error', code: 'pinned-source-changed',
+                  message: '固定材料 ' + material + ' 已变化或不可读取，未按旧稿新建文件。请依据最新正文继续，未收到全文时可用 file.read 读取。' })
+                return
+              }
+            }
             if (newPage && index === 1 && tool.call.name === 'view.check') {
               const file = savedFilePath(calls[0]!)
               if (!file) {

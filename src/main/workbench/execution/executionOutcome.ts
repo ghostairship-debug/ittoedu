@@ -723,10 +723,104 @@ function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecuti
   if (replaced) return exported
 }
 
+// A previous successful sibling (e.g. a stylesheet) says nothing about a
+// specific output refused because its reference changed during generation.
+function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+  const pending = new Map<string, ExecutionCompletionIssue>()
+  for (const tool of record.tools) {
+    if (tool.result?.kind === 'error' && tool.result.code === 'pinned-source-changed') {
+      const file = (tool.call.input as { path?: string }).path
+      if (file) pending.set(deliveryPath(record, file), { name: 'file.write', status: 'unsaved',
+        code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,
+        message: file + ' 未创建，固定材料已变化或不可读取。' })
+    } else if (pending.size) {
+      const file = persistedFilePath(tool)
+      if (file) pending.delete(deliveryPath(record, file))
+    }
+  }
+  return [...pending.values()]
+}
+
+// Handles expire on save. A fresh named action can replace a stale handle,
+// but a different value, explicit assertion or viewport cannot settle it.
+function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt) {
+  const wanted = request as Partial<ViewCheckInput> | null
+  const same = (a: unknown, b: unknown) => JSON.stringify(stable(a)) === JSON.stringify(stable(b))
+  if (!Array.isArray(wanted?.steps) || wanted.steps.length !== action.steps.length
+    || wanted.viewport && !same(wanted.viewport, action.viewport)
+    || wanted.frames && !same(wanted.frames, action.frames)) return false
+  return wanted.steps.every((step, i) => {
+    if (!step?.target || typeof step.target !== 'object') return false
+    const { target, expect, ...operation } = step
+    const { target: actual, expect: observed, ...performed } = action.steps[i]!
+    if (!same(operation, performed) || expect && !same(expect, observed)) return false
+    if ('handle' in target || same(target, actual)) return true
+    const selected = receipt.steps[i]?.target
+    return selected?.label === target.label && (!target.role || target.role === selected.role)
+      && (!target.within || target.within === selected.within)
+  })
+}
+
+// A patch may have been applied even when its requested follow-up was never
+// dispatched. Only later receipts can settle that intent, never a chat reply.
+function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+  const pending = new Map<string, ExecutionCompletionIssue>()
+  for (const [index, patch] of record.tools.entries()) {
+    const intent = patch.revisionDelivery
+    if (!intent || patch.notInvokedReason) continue
+    const documentId = deliveryDocumentId(record, intent.documentId)
+    const target = deliveryPath(record, intent.destination ?? intent.path)
+    const later = record.tools.slice(index + 1)
+    const missing: string[] = []
+    const required = new Set([documentId])
+    for (const sibling of record.tools) {
+      if (sibling.requestId !== patch.requestId || sibling.call.name !== 'file.patch') continue
+      const edit = committedFact(sibling.call.name, sibling.result)
+      if (edit) required.add(deliveryDocumentId(record, edit.documentId))
+    }
+    let exported = !intent.destination, checked = intent.check === undefined
+    for (const tool of later) {
+      const saved = saveFact(tool.call.name, tool.result)
+      if (saved && currentSave(saved) && matchesSaveBinding(record, saved)) {
+        const id = deliveryDocumentId(record, saved.documentId)
+        const live = (record as SettledExecutionRun).currentDocuments?.[id]
+        if ((!live || !live.dirty && live.epoch === saved.epoch) && saved.savedRevision! >= currentRevision(record, id, saved.epoch))
+          required.delete(id)
+      }
+      const output = exportFact(tool.call.name, tool.result)
+      if (output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
+        && currentDocumentExport(record, output) && exportPaths(output).some(file => deliveryPath(record, file) === target))
+        exported = true
+      const check = viewCheckReceipt(tool)
+      if (checked || !exported || check?.status !== 'passed') continue
+      // Its own successful review remains a fact about this delivery, even
+      // after a later edit starts a different review on the next revision.
+      if (tool.origin === 'host' && tool.callId === patch.callId + ':revisit') { checked = true; continue }
+      if (required.size) continue
+      const action = tool.call.input as ViewCheckInput
+      const before = check.steps[0]?.before
+      if (intent.destination) {
+        if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
+      } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
+        || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
+      checked = coversRevisionCheck(intent.check, action, check)
+    }
+    if (required.size) missing.push('保存本批原件')
+    if (!exported) missing.push('导出 ' + intent.destination)
+    if (!checked) missing.push('实测 ' + (intent.destination ?? intent.path))
+    if (missing.length) pending.set(JSON.stringify([documentId, target, missing]), {
+      name: 'file.patch', status: 'unverified', code: 'revision-delivery-pending', documentId,
+      callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
+      message: '局改后尚未确认完成' + missing.join('、') + '。',
+    })
+  }
+  return [...pending.values()]
+}
+
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
 function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
-  const issues:ExecutionCompletionIssue[]=[]
+  const issues = [...pendingSourceWrites(record), ...revisionDeliveryIssues(record)]
   // The publication owner supplies a concrete destination and immutable source
   // version. This is an output obligation, independently of intermediate calls.
   const publications=new Map<string,{tool:ExecutionToolRecord;status:string;path:string}>()

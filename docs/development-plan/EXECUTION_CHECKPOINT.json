@@ -7081,7 +7081,8 @@
     "INTERACTIVE-CREATION-BATCH1-1226": {"id":"INTERACTIVE-CREATION-BATCH1-1226","status":"verified","goalRefs":["G27"],"archiveRef":11017},
     "INTERACTIVE-CREATION-BATCH2-1226": {"id":"INTERACTIVE-CREATION-BATCH2-1226","status":"verified","goalRefs":["G27"],"archiveRef":11042},
     "INTERACTIVE-CREATION-BATCH2-REVIEW1-1226": {"id":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"verified","goalRefs":["G27"],"archiveRef":11052},
-    "INTERACTIVE-CREATION-BATCH3-1226": {"id":"INTERACTIVE-CREATION-BATCH3-1226","status":"verified","goalRefs":["G27"],"archiveRef":11059}
+    "INTERACTIVE-CREATION-BATCH3-1226": {"id":"INTERACTIVE-CREATION-BATCH3-1226","status":"verified","goalRefs":["G27"],"archiveRef":11059},
+    "INTERACTIVE-CREATION-BATCH4-1226": {"id":"INTERACTIVE-CREATION-BATCH4-1226","status":"verified","goalRefs":["G27"],"archiveRef":11060}
   },
   "runs": {
     "1797344684330-afd1222a": {"taskId":"CONSOLIDATE-1215","status":"passed","archiveRef":1791},
@@ -10956,54 +10957,34 @@
     "1798287769640-dfb9ce81": {"taskId":"INTERACTIVE-CREATION-BATCH3-1226","status":"failed","archiveRef":11058}
   },
   "lastSuccessfulOperation": {
-    "taskId": "INTERACTIVE-CREATION-BATCH3-1226",
+    "taskId": "INTERACTIVE-CREATION-BATCH4-1226",
     "status": "verified",
-    "at": "2026-12-26T12:25:58.939Z",
+    "at": "2026-12-26T13:53:51.082Z",
     "evidence": [
-      "output/execution-checkpoints/1798286725343-e5db256d/command.log",
-      "output/execution-checkpoints/1798286928327-723e7c6a/command.log",
-      "output/execution-checkpoints/1798286945729-b1b7a872/command.log",
-      "output/execution-checkpoints/1798286968575-0d5a081f/command.log",
-      "output/execution-checkpoints/1798286996271-b2a8ac43/command.log",
-      "output/execution-checkpoints/1798287769640-dfb9ce81/command.log",
       "docs/development-plan/INTERACTIVE_CREATION_PLAN.md",
-      "tests/integration/creationEntry.test.ts",
-      "tests/integration/prearrangedDelivery.test.ts",
-      "output/interactive-1226-final/启动果铃工作台.cmd"
+      "tests/integration/ordinaryReply.test.ts",
+      "tests/integration/cw02ActionFaultSlicing.test.ts",
+      "output/interactive-1226-batch4-trial/启动果铃工作台.cmd"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-26T12:25:58.836Z",
-    "head": "7aa6a26f6208a93763c951bab98189ae4aa9e825",
+    "checkedAt": "2026-12-26T13:53:50.979Z",
+    "head": "39e1a9047fa101b3016e8557fafa8270465bbde0",
     "status": [
-      " M artifacts/ai-capabilities/discovery-data.json",
-      " M artifacts/ai-capabilities/discovery.json",
-      " M artifacts/ai-capabilities/index.json",
-      " M artifacts/ai-capabilities/tools/workflow.json",
       " M docs/development-plan/CURRENT_STATUS.md",
-      " M docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl",
-      " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/INTERACTIVE_CREATION_PLAN.md",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M scripts/generate-ai-capabilities.ts",
-      " M src/core/tools/ordinaryTools.ts",
+      " M src/core/tools/ViewActionTools.ts",
       " M src/main/workbench/execution/ExecutionEngine.ts",
-      " M src/main/workbench/execution/creationEntry.ts",
-      " M src/main/workbench/execution/ordinaryEntry.ts",
+      " M src/main/workbench/execution/executionOutcome.ts",
+      " M src/main/workbench/execution/revisionDelivery.ts",
       " M src/main/workbench/execution/sourceContext.ts",
-      " M src/shared/generated/courseAgentCapabilities.json",
       " M src/shared/workbench/execution.ts",
-      " M tests/fixtures/ordinaryCreation.ts",
-      " M tests/integration/creationEntry.test.ts",
-      " M tests/integration/interactiveMaterials.test.ts",
-      " M tests/integration/ordinaryReply.test.ts",
-      " M tests/integration/ordinaryToolSupply.test.ts",
-      " M tests/integration/prearrangedDelivery.test.ts",
-      " M tests/integration/sourceContext.test.ts",
-      " M tests/unit/aiCapabilities.test.ts"
+      " M tests/integration/cw02ActionFaultSlicing.test.ts",
+      " M tests/integration/ordinaryReply.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-26T12:25:58.939Z",
+  "lastSavedAt": "2026-12-26T13:53:51.082Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -24443,7 +24424,7 @@
   "archive": "archive/integrated-20261215:docs/development-plan/EXECUTION_CHECKPOINT.json",
   "cold": {
     "file": "EXECUTION_CHECKPOINT.archive.jsonl",
-    "rows": 11060,
-    "sha256": "3d6c3f1609f5df747de9c453fc45de5b150ccc41faca4277965b4ae701d247b2"
+    "rows": 11061,
+    "sha256": "9b48cad90e6164ce457c227af70333b97ad9eec44d302de95057abe8bcfb39eb"
   }
 }

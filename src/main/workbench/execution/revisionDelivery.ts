@@ -10,7 +10,10 @@ import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
-export type RevisionTarget = Version & { path: string; html: boolean; basis: DocumentSnapshot }
+export type RevisionTarget = Version & {
+  path: string; html: boolean; basis: DocumentSnapshot
+  savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number }
+}
 export type DeliveryRequest = { check?: unknown; destination?: string }
 
 // Delivery belongs to the model's last patch, never to the text of a reply.
@@ -76,7 +79,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[]) {
   const entry = { documentId: target.documentId, epoch: target.epoch, revision: target.revision }
   const pending = new Map<string, { expected: Version; file: string; beforeDiskVersion: string }>()
-  const versions = new Map(members)
+  const versions = new Map(target.savedMembers?.versions ?? members)
   const writes = new Map<string, string[]>()
   // Document revisions identify editor drafts. Only persisted byte versions
   // can explain a refresh of the entry's on-disk dependencies.
@@ -103,7 +106,8 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   }
   // An earlier patch may already have advanced the frozen page. Follow only
   // receipted edits that connect to that exact basis, never adopt a newer read.
-  for (const call of history) {
+  for (let i = target.savedMembers?.historyStart ?? 0; i < history.length; i++) {
+    const call = history[i]!
     if (call === calls[0]) break
     if (call.call.name !== 'file.patch' || call.result?.kind !== 'read') continue
     const edit = committedFact(call.call.name, call.result)
@@ -173,5 +177,18 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     }
     return true
   }
-  return { entry, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent }
+  // A confirmed entry save settles its dependency refreshes too. Advance the
+  // delivery basis and its history cursor together, leaving the author's read
+  // basis intact. Never absorb an edit that raced the save receipt.
+  function savedEntry(fact: SaveReceipt) {
+    if (!target.html || !versions.size || fact.path !== target.path || !fact.fileVersion) return
+    const saved = registry.findOpenFile(target.path)?.read()
+    if (!saved || saved.dirty || sourceDocumentVersion(saved) !== sourceDocumentVersion(entry)
+      || saved.binding.kind !== 'file' || saved.binding.version !== fact.fileVersion
+      || basis.binding.kind !== 'file' || saved.binding.bindingVersion !== basis.binding.bindingVersion) return
+    target.basis = saved
+    target.revision = saved.revision
+    target.savedMembers = { versions, historyStart: history.length }
+  }
+  return { entry, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
 }
