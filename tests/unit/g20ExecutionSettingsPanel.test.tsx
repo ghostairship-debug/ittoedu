@@ -52,6 +52,18 @@ function setup() {
   return { api, state }
 }
 
+it('opens the failed request connection even when the main model changed afterwards', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('new'), connected('failed')]
+  state.profile.roles.conversation = { connectionId: 'new', model: 'new-model' }
+  render(<ExecutionSettingsPanel open initialConnectionId="failed" api={api} onClose={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText('选择连接')).toHaveValue('failed'))
+  expect(screen.getByLabelText('API 地址')).toHaveValue('https://failed.invalid/v1')
+  expect(screen.getByLabelText('API Key')).toHaveValue('')
+  expect(screen.getByLabelText('API Key').closest('details')).toHaveAttribute('open')
+  expect(api.saveConnection).not.toHaveBeenCalled()
+})
+
 it('restores the keyboard save action after a disabled settings fieldset moves focus to the dialog', async () => {
   const { api, state } = setup()
   let finish!: () => void

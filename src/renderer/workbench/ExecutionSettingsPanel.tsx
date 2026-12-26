@@ -24,6 +24,7 @@ export interface ExecutionSettingsPanelProps {
   readDiagnostics?(): Promise<{ recoveryIssues?: string[]; archivedDrafts?: number }>
   open: boolean
   entry?: 'default' | 'chatgpt-oauth'
+  initialConnectionId?: string
   onClose(): void
   api?: ExecutionSettingsAPI
   onSaved?(settings: ExecutionSettingsView): void
@@ -186,7 +187,7 @@ function RecoveryDiagnostics({ read }: { read?: ExecutionSettingsPanelProps['rea
 }
 
 /** Only edits next-task settings. Saving a connection never claims that a model has been verified. */
-export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
+export function ExecutionSettingsPanel({ open, entry = 'default', initialConnectionId, onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
   const actionFocus = useRef<HTMLButtonElement | null>(null), concurrencyInput = useRef<HTMLInputElement>(null)
@@ -261,7 +262,11 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       if (generate && edit && generate.connectionId === edit.connectionId && generate.model === edit.model) {
         setImageConnectionId(generate.connectionId); setImageModel(generate.model)
       }
-      if (entry === 'chatgpt-oauth') {
+      if (initialConnectionId) {
+        const existing = value.connections.find(item => item.connection.id === initialConnectionId && !item.revoked)
+        if (existing) choose(existing)
+        else setError('这次请求的连接已删除或撤销。请重新选择可用的连接。')
+      } else if (entry === 'chatgpt-oauth') {
         const accounts = value.connections.filter(item => isOAuthImageConnection(item) && !item.revoked)
         const existing = accounts.find(item => item.hasCredential && item.connection.id === value.profile.roles.conversation?.connectionId)
           ?? accounts.find(item => item.hasCredential) ?? accounts[0]
@@ -275,7 +280,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     }).catch(() => { if (generation.current === ticket) setError('连接设置暂不可读取，原配置未改变。') })
       .finally(() => { if (generation.current === ticket) setBusy(false) })
     return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; switchFrom.current = undefined; setLoginId(''); priorFocus?.focus() }
-  }, [open, api, entry])
+  }, [open, api, entry, initialConnectionId])
   // A disabled fieldset drops focus. Return to the action unless the user moved on.
   useEffect(() => {
     const panel = dialog.current, button = actionFocus.current
@@ -366,6 +371,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     return () => window.removeEventListener('focus', refresh)
   }, [open, api, settings, roles.conversation.connectionId, roles.vision.connectionId,
     roles.imageGenerate.connectionId, roles.imageEdit.connectionId, roles.compression.connectionId, imageConnectionId, acceptCatalog])
+  const inspectKey = !!initialConnectionId && open && selectedId === initialConnectionId && connection.authKind === 'api-key'
+  useEffect(() => {
+    if (!inspectKey) return
+    jumpTo('connections')
+    const input = dialog.current?.querySelector<HTMLInputElement>('input[aria-label="API Key"]')
+    input?.scrollIntoView?.({ block: 'center' })
+    input?.focus({ preventScroll: true })
+  }, [inspectKey])
   if (!open) return null
 
   const close = () => { if (!busy) { setApiKey(''); onClose() } }

@@ -373,7 +373,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })
     }).catch(() => { /* A background refresh must not interrupt the active conversation. */ })
   }
-  const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth'>('default')
+  const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth' | { connectionId: string }>('default')
   const [externalOpen, setExternalOpen] = useState(false)
   const [historySearchOpen, setHistorySearchOpen] = useState(false)
   const [reviewRunId, setReviewRunId] = useState<string | null>(null)
@@ -419,6 +419,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     })
   }, [])
   const requestFailure = run?.requests.at(-1)?.failure
+  const authConnection = run && requestFailure?.kind === 'auth' && !missingConversationModel(run)
+    ? run.requests.at(-1)?.selection?.connectionId ?? run.input.selection.connection.id : undefined
   const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted'
     && (!requestFailure || requestFailure.code === 'interrupted-request')
   const failureNotice = interrupted ? null : connectionFailure(run)
@@ -2819,6 +2821,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             <p>切换账号仅影响后续任务，不会自动重发。</p>
             {accountButtons.length ? accountButtons : <button type="button" disabled={busy} onClick={openChatGPTAccounts}>添加 ChatGPT 账号…</button>}
           </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
+          {!acpExternal && authConnection && <button type="button" disabled={busy} onClick={() => {
+            setPopup(null); setSettingsEntry({ connectionId: authConnection }); setSettingsOpen(true)
+          }}>检查连接</button>}
           {!acpExternal && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
             {interrupted ? '继续中断的任务' : failureNotice?.action}
@@ -3070,7 +3075,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       </footer>
       {homeWelcome && surface.welcomeActions}
     </div>
-    <ExecutionSettingsPanel open={settingsOpen} entry={settingsEntry} onClose={() => setSettingsOpen(false)} api={settingsAPI}
+    <ExecutionSettingsPanel open={settingsOpen} entry={typeof settingsEntry === 'string' ? settingsEntry : 'default'}
+      initialConnectionId={typeof settingsEntry === 'string' ? undefined : settingsEntry.connectionId} onClose={() => setSettingsOpen(false)} api={settingsAPI}
       readDiagnostics={api && (async () => {
         // Query after a complete pass. Taking the in-progress list at startup exposed partial counts.
         await window.desktopAPI?.documents?.recoverySummaries?.()
