@@ -85,7 +85,8 @@ it('scopes 本页 to the active source tab and retains the opening page for shar
     p.title = '观察'
     project.files[p.path] = '<p>东岸 <span>已记录</span></p><p>北岸 <span>已记录</span></p>'
   }
-  const search = (path: string) => <GlxSearch open project={project} revision={1} pageId="A" activeSource={path}
+  project.files['shared.html'] = '<p>共用状态 <span>已记录</span></p>'
+  const search = (path: string, owner = 'A') => <GlxSearch open project={project} revision={1} pageId={owner} activeSource={path}
     onClose={() => {}} onEdit={edit} onLocate={() => {}} />
   const { rerender } = render(search('B.html'))
   fireEvent.click(screen.getByRole('button', { name: '正文' }))
@@ -103,10 +104,16 @@ it('scopes 本页 to the active source tab and retains the opening page for shar
     after: '<p>东岸 <span>已记录</span></p><p>北岸 <span>复核</span></p>' }])
   await screen.findByText(/已修改 1 份原件/)
   fireEvent.click(north)
-  rerender(search('theme.css'))
+  rerender(search('shared.html'))
   expect(screen.getByText('第 1 页 · 观察')).toBeVisible()
   expect(screen.getAllByLabelText(/选择 A.html/)).toHaveLength(2)
   expect(screen.queryByLabelText(/选择 B.html/)).toBeNull()
+  rerender(search('shared.html', 'B'))
+  expect(screen.getByText('第 2 页 · 观察')).toBeVisible()
+  expect(screen.queryByLabelText(/选择 A.html/)).toBeNull()
+  const shared = screen.getByLabelText(/选择 shared.html/)
+  expect(shared).toBeDisabled()
+  expect(shared.closest('article')).toHaveTextContent('共用 2 处 · 另影响范围外 1 处')
   rerender(search('B.html'))
   expect(screen.getAllByLabelText(/选择 B.html/)[1]).not.toBeChecked()
 })
