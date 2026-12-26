@@ -407,7 +407,15 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
     'nav button:disabled{cursor:default;color:#778}' : '') +
     (menus ? 'details>:nth-child(2){position:absolute;bottom:100%;right:0;margin:0 0 6px;max-height:70vh;overflow:auto;background:white;color:#132037;padding:12px;border-radius:8px;box-shadow:0 2px 12px #0003}' +
       'details button:not([hidden]){display:block;margin:4px 0}details button[aria-pressed=true]{background:#132037;color:white}' : '') +
-    (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '')
+    (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '') +
+    // Before fit() scales a new page it can inflate the fixed bar's containing
+    // block. Keep its line wrapping tied to the viewport when measuring it.
+    (buttons && loading !== 'print' ? '@media screen and (pointer:coarse){' +
+      'nav{max-width:calc(100vw - 16px)}nav button,nav summary{box-sizing:border-box;min-width:44px;min-height:44px}' +
+      (menus ? 'nav summary{line-height:32px}nav details>:nth-child(2){max-height:min(70vh,calc(100vh - 100% - 46px))}' : '') +
+      (present || mix ? 'nav details label{display:flex;align-items:center;gap:6px;min-height:44px;margin:0}' +
+        'nav select,nav input[type=range]{min-width:44px;min-height:44px}' : '') +
+      '}' + (menus ? '@media screen and (pointer:coarse) and (max-height:420px){nav>button,nav summary{padding-inline:3px}}' : '') : '')
 
   const entry = pages.indexOf(entryPage(project))
   const runtime = `
