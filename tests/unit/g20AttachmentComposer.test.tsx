@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AttachmentComposer, type AttachmentActions } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { attachmentDraftChange } from '../../src/renderer/workbench/attachments/attachmentDraftChange'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
@@ -377,6 +378,17 @@ it('keeps page reselection after actual Office extraction and preserves the curr
   expect(f.api.cancel).toHaveBeenCalled()
 })
 
+it('replaces extracted pages once in the current order while keeping concurrent edits and removals', () => {
+  const file = () => ({ attachmentId: randomUUID(), representationId: 'original-text' })
+  const first = file(), middle = file(), last = file(), added = file()
+  const oldPage = { ...file(), representationId: 'page-1' }, oldImage = { ...oldPage, representationId: 'image-1' }
+  const page = { ...file(), representationId: 'page-2' }, image = { ...page, representationId: 'image-2' }
+  const previous = [first, middle, oldPage, oldImage, last], next = [first, middle, page, image, last]
+  const edited = { ...middle, role: 'target' as const }
+  expect(attachmentDraftChange([edited, oldPage, oldImage, last, added], previous, next)).toEqual([edited, page, image, last, added])
+  expect(attachmentDraftChange([edited, last, added], previous, next)).toEqual([edited, last, added])
+})
+
 it('applies the PDF image mode before and after extraction without losing a blank selection source', async () => {
   const inputs: { images?: 'auto' | 'all'; pages?: { from: number; to: number } }[] = []
   const f = await fixture({ extract: async input => {
@@ -389,11 +401,15 @@ it('applies the PDF image mode before and after extraction without losing a blan
   render(<Harness api={f.api} changed={value => { refs = value }} />)
   fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [new File(['%PDF-1.7'], 'notes.pdf')], getData: () => '' } })
   await waitFor(() => expect(refs).toHaveLength(1))
+  fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [new File(['补充说明'], 'extra.txt')], getData: () => '' } })
+  await waitFor(() => expect(refs).toHaveLength(2))
+  const extra = refs[1]
   fireEvent.click(screen.getByText('notes.pdf').closest('summary')!)
   fireEvent.change(screen.getByLabelText('notes.pdf页范围'), { target: { value: '1-1' } })
   fireEvent.change(screen.getByLabelText('notes.pdf图片提取方式'), { target: { value: 'all' } })
   fireEvent.click(screen.getByRole('button', { name: '提取内容' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '重新提取' })).not.toBeDisabled())
+  expect(refs.at(-1)).toEqual(extra)
   expect(inputs[0]).toMatchObject({ images: 'all', pages: { from: 1, to: 1 } })
   expect(screen.getByLabelText('notes.pdf图片提取方式')).toHaveValue('all')
   fireEvent.change(screen.getByLabelText('notes.pdf图片提取方式'), { target: { value: 'auto' } })
@@ -401,6 +417,7 @@ it('applies the PDF image mode before and after extraction without losing a blan
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))
   await waitFor(() => expect(inputs[1]).toMatchObject({ images: 'auto', pages: { from: 2, to: 2 } }))
   await waitFor(() => expect(screen.getByRole('button', { name: '重新提取' })).not.toBeDisabled())
+  expect(refs.at(-1)).toEqual(extra)
   const prior = [...refs]
   fireEvent.change(screen.getByLabelText('notes.pdf页范围'), { target: { value: '3-3' } })
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))

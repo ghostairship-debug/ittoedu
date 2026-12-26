@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
+import { attachmentDraftChange } from './attachmentDraftChange'
 import { AttachmentThumbnail } from './AttachmentThumbnail'
 import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
 import type { AttachmentIntakeFile, AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
@@ -354,7 +355,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (!derived.representations.length) { setError('所选页面没有可提取的文字或图片；原有材料仍保留，可调整页范围。'); return }
     const selected = current.current.filter(ref => ref.attachmentId === snapshot.id), role = selected[0]?.role
     const delivery: 'source' | 'inline' = selected.every(ref => ref.delivery === 'source') ? 'source' : 'inline'
-    apply([...current.current.filter(ref => ref.attachmentId !== snapshot.id), ...references(derived).map(ref => ({ ...ref, delivery, ...(role ? { role } : {}) }))])
+    const replacement = references(derived).map(ref => ({ ...ref, delivery, ...(role ? { role } : {}) }))
+    apply(attachmentDraftChange(current.current, selected, replacement))
   })
   const cancelExtraction = () => {
     const requestId = request.current
