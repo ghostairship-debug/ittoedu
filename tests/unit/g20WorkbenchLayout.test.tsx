@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { act, fireEvent, render, screen, cleanup } from '@testing-library/react'
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PREFS, STORAGE_KEY, parseLayoutPrefs, resolveWorkbenchWidths, useWorkbenchLayoutPrefs, type WorkbenchLayoutController } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import { WorkspaceDocumentTabs } from '../../src/renderer/lessonWorkspace/view/WorkspaceDocumentTabs'
@@ -79,6 +79,28 @@ describe('2.0 stable workspace layout', () => {
    expect(assistant).toHaveValue('ongoing task prompt')
    expect(mounts.editor).toHaveBeenCalledTimes(1)
    expect(mounts.assistant).toHaveBeenCalledTimes(1)
+ })
+ it('moves typing into the narrow drawer and restores a selected draft on Escape', async () => {
+   let current!: WorkbenchLayoutController
+   function Harness() {
+     current = useWorkbenchLayoutPrefs()
+     return <WorkspaceGrid layout={current} mobilePane="workbench" selectPane={vi.fn()}
+       resources={<><div hidden><input aria-label="closed" /></div><input aria-label="search" /></>}
+       content={<div />} assistant={<textarea defaultValue="本周三观察" aria-label="draft" />} />
+   }
+   render(<Harness />)
+   act(() => current.setAvailableWidth(650))
+   const draft = screen.getByLabelText<HTMLTextAreaElement>('draft')
+   draft.focus()
+   draft.setSelectionRange(1, 3, 'backward')
+   act(() => current.toggleNav())
+   const search = screen.getByLabelText('search')
+   expect(search).toHaveFocus()
+   fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 })
+   expect(current.navVisible).toBe(true)
+   fireEvent.keyDown(search, { key: 'Escape' })
+   await waitFor(() => expect(draft).toHaveFocus())
+   expect([draft.selectionStart, draft.selectionEnd, draft.selectionDirection]).toEqual([1, 3, 'backward'])
  })
  it('renders only actual document tabs and uses document identity to select and close them', () => {
    const setActiveTab = vi.fn(); const closeTab = vi.fn(async () => true)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -89,16 +89,36 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  const drawer = sizes.drawer && navVisible
  const navSplitter = nav > 0 && (sizes.content || visible)
  const chatSplitter = right && sizes.content
- useEffect(() => {
+ const beforeDrawer = useRef<HTMLElement | null>(null)
+ const cancelDrawer = useCallback(() => {
+   const previous = beforeDrawer.current
+   const leaving = document.activeElement
+   dismissDrawer()
+   // The covered composer is no longer inert after commit. Chromium can still
+   // report the hidden search field as active until it lays out this frame.
+   requestAnimationFrame(() => {
+     if (document.activeElement === leaving || document.activeElement === document.body) previous?.focus({ preventScroll: true })
+   })
+ }, [dismissDrawer])
+ useLayoutEffect(() => {
    if (!drawer) return
+   const panel = host.current?.querySelector<HTMLElement>('.workspace-region--resources')
+   const previous = document.activeElement
+   beforeDrawer.current = previous instanceof HTMLElement ? previous : null
+   if (panel && !panel.contains(previous)) {
+     const search = panel.querySelector<HTMLElement>('input:enabled:not([hidden] *)')
+     const target = search ?? panel.querySelector<HTMLElement>('button:enabled:not([hidden] *)')
+     target?.focus({ preventScroll: true })
+   }
    const escape = (event: KeyboardEvent) => {
-     if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+     if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented ||
          document.querySelector('[aria-modal=true]:not([hidden]), details[open] [role=menu]')) return
-     dismissDrawer()
+     event.preventDefault()
+     cancelDrawer()
    }
    window.addEventListener('keydown', escape)
    return () => window.removeEventListener('keydown', escape)
- }, [drawer, dismissDrawer])
+ }, [drawer, cancelDrawer])
  const canvasWidth = width - nav - chat - (navSplitter ? 5 : 0) - (chatSplitter ? 5 : 0)
  const spare = Math.max(0, canvasWidth - sizes.editorWidth)
  const pinned = Boolean(surface?.inspectorVisible && canvasWidth >= 510 + 255)
@@ -109,7 +129,7 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
    data-drawer={drawer} data-nav-collapsed={!navVisible} data-content-closed={!sizes.content} data-chat-closed={!visible}
    data-pinned={pinned} style={{ gridTemplateColumns: tracks.join(' ') }}>
    {drawer && <button type="button" className="workspace-sidebar-backdrop" aria-label="收起侧边栏"
-     onMouseDown={event => event.preventDefault()} onClick={dismissDrawer} />}
+     onMouseDown={event => event.preventDefault()} onClick={cancelDrawer} />}
    <div className="workspace-region workspace-region--resources">{resources}</div>
    <div className="workspace-grid-splitter workspace-grid-splitter--resources" hidden={!navSplitter}>
      <WorkbenchSplitter label="调整资源区宽度" orientation="vertical" value={nav}
@@ -117,15 +137,15 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
        onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
        onResizeDelta={delta => layout.setNavWidth(nav + delta)} />
    </div>
-   <div className="workspace-inspectors" hidden={!surface?.inspectorVisible}>{inspectors}</div>
-   <div className="workspace-region workspace-region--content">{content}</div>
-   <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter}>
+   <div className="workspace-inspectors" hidden={!surface?.inspectorVisible} inert={drawer}>{inspectors}</div>
+   <div className="workspace-region workspace-region--content" inert={drawer}>{content}</div>
+   <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter} inert={drawer}>
      <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" direction={-1} value={chat}
        min={LAYOUT_LIMITS.chat.min} max={Math.min(LAYOUT_LIMITS.chat.max, chat + spare)}
        onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
        onResizeDelta={delta => layout.setChatWidth(chat + delta)} />
    </div>
-   <div className="workspace-region workspace-region--assistant" data-dock={home ? 'home' : right ? 'right' : 'bottom'}
+   <div className="workspace-region workspace-region--assistant" inert={drawer} data-dock={home ? 'home' : right ? 'right' : 'bottom'}
      data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? layout.prefs.assistantHeight : undefined }}
      onKeyDown={event => {
        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented && !event.nativeEvent.isComposing && bottom && expanded

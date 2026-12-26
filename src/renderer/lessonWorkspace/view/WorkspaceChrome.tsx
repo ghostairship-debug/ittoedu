@@ -318,7 +318,9 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
             <WorkspaceSwitcher props={props} />
             <button type="button" className="workspace-nav-toggle"
               aria-label="侧边栏" title={layout.navVisible ? '收起侧边栏' : '展开侧边栏'}
-              aria-pressed={layout.navVisible} onMouseDown={event => event.preventDefault()} onClick={layout.toggleNav}>
+              aria-pressed={layout.navVisible} onMouseDown={event => {
+                if (!layout.sizes.drawer || !layout.navVisible) event.preventDefault()
+              }} onClick={layout.toggleNav}>
               <PanelLeft size={17} aria-hidden="true" />
             </button>
           </div>

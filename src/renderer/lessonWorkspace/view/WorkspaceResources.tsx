@@ -70,7 +70,7 @@ export function WorkspaceResources({ props, layout }: {
            else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
          })} />
        </WorkspaceFileToolsHost.Provider>
-     </div> : <div className="lesson-pane-body workspace-empty-files" hidden={!explorerOpen}><p>打开文件夹后可管理文件。</p>
+     </div> : <div className="lesson-pane-body workspace-empty-files" hidden={!explorerOpen}>
        <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}><FolderOpen size={16} aria-hidden="true" />打开文件夹</button>
      </div>}
    </section>
