@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Annotation, Command, END, START, StateGraph, interrupt, type StateSnapshot } from '@langchain/langgraph'
+import { Annotation, Command, END, START, StateGraph, interrupt, type StateSnapshot } from './langGraphRuntime'
 import type { WorkflowNode, WorkflowState } from '../../../shared/workbench/workflow'
 import type { ExecutionRunStore } from './ExecutionRunStore'
 import { RunStoreCheckpointSaver } from './RunStoreCheckpointSaver'

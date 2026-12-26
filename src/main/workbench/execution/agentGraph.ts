@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
+import { Annotation, END, START, StateGraph } from './langGraphRuntime'
 
 /** RunStore owns durable state and receipts. The graph only routes control.
  * A ready workflow can run to completion without entering the model loop. */

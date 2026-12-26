@@ -2,7 +2,7 @@ import {
   BaseCheckpointSaver, WRITES_IDX_MAP, compareWritesSortKeys, writesSortKey,
   type Checkpoint, type CheckpointListOptions, type CheckpointMetadata, type CheckpointTuple,
   type ChannelVersions, type PendingWrite,
-} from '@langchain/langgraph-checkpoint'
+} from './langGraphRuntime'
 import type { ExecutionRunStore } from './ExecutionRunStore'
 
 type Config = Parameters<BaseCheckpointSaver['getTuple']>[0]

@@ -1,4 +1,4 @@
-import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
+import { Annotation, END, START, StateGraph } from './langGraphRuntime'
 
 type Step = () => Promise<boolean>
 
