@@ -340,14 +340,21 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
  const toggleExplorer = () => layout.setExplorerOpen(!explorerVisible)
  const toggleConversations = () => layout.setConversationsOpen(!conversationsVisible)
  const toggleAssistant = () => layout.toggleChatClosed();
+ const closeLayout = () => {
+   const menu = layoutMenu.current
+   if (menu?.contains(document.activeElement)) menu.querySelector('summary')?.focus({ preventScroll: true })
+   setLayoutMenuOpen(false)
+ }
  const applyLayout = (preset: LayoutPreset | 'reset') => {
    if (preset === 'reset') layout.resetLayout()
    else layout.applyPreset(preset)
    if (surface?.mode === 'document' && preset !== 'content-ai') {
      props.tabs.activeDocumentTarget?.()?.getEditor()?.applyGlxLayout?.(preset === 'reset' ? 'standard' : preset)
    }
-   setLayoutMenuOpen(false)
+   closeLayout()
  }
+ const contentAi = layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'
+ const narrowDockHint = layout.sizes?.canDockRight === false ? '右侧对话暂放底部，拉宽窗口后恢复' : undefined
  const focused = layout.prefs.navCollapsed && !layout.prefs.contentClosed && layout.prefs.chatClosed
  const { setExplorerOpen } = layout;
  useEffect(() => {
@@ -409,21 +416,24 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
                 <div className="lesson-layout-presets" role="group" aria-label="常用布局">
                   <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'bottom' && layout.prefs.explorerOpen && layout.prefs.conversationsOpen && !surface?.inspectorVisible} onClick={() => applyLayout('standard')}><LayoutPresetPreview preset="standard" /><span>标准工作台</span></button>
                   <button type="button" aria-pressed={focused} onClick={() => applyLayout('content')}><LayoutPresetPreview preset="content" /><span>专注内容</span></button>
-                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right' && layout.prefs.explorerOpen && !layout.prefs.conversationsOpen} onClick={() => applyLayout('developer')}><LayoutPresetPreview preset="developer" /><span>开发布局</span></button>
-                  {layout.sizes?.canDockRight && <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'} onClick={() => applyLayout('content-ai')}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>}
+                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right' && layout.prefs.explorerOpen && !layout.prefs.conversationsOpen}
+                    aria-description={narrowDockHint} onClick={() => applyLayout('developer')}><LayoutPresetPreview preset="developer" /><span>开发布局</span></button>
+                  {(layout.sizes?.canDockRight || contentAi) && <button type="button" aria-pressed={contentAi}
+                    aria-description={narrowDockHint} onClick={() => applyLayout('content-ai')}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>}
+                  {narrowDockHint && <small className="lesson-layout-dock-note">{narrowDockHint}</small>}
                 </div>
-                <button type="button" onClick={() => { toggleExplorer(); setLayoutMenuOpen(false) }}>
+                <button type="button" onClick={() => { toggleExplorer(); closeLayout() }}>
                   {explorerVisible ? "收起" : "展开"}资源管理器
                 </button>
-                <button type="button" onClick={() => { toggleConversations(); setLayoutMenuOpen(false) }}>
+                <button type="button" onClick={() => { toggleConversations(); closeLayout() }}>
                   {conversationsVisible ? "收起" : "展开"}会话列表
                 </button>
-                {contentOpen && <button type="button" onClick={() => { toggleAssistant(); setLayoutMenuOpen(false) }}>
+                {contentOpen && <button type="button" onClick={() => { toggleAssistant(); closeLayout() }}>
                   {assistantVisible ? "收起" : "展开"}果铃AI
                 </button>}
                 {hasContent && <button
                   type="button"
-                  onClick={() => { if (surface && contentOpen) surface.showChat(); else layout.toggleContentClosed(); setLayoutMenuOpen(false) }}
+                  onClick={() => { if (surface && contentOpen) surface.showChat(); else layout.toggleContentClosed(); closeLayout() }}
                 >
                   {contentOpen ? "收起" : "展开"}内容区
                 </button>}

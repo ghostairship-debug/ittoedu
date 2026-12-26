@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceChrome } from '../../src/renderer/lessonWorkspace/view/WorkspaceChrome'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
-import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
+import { STORAGE_KEY, useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
 
 afterEach(() => {
@@ -48,6 +48,21 @@ function renderWorkspace(workspace: string | null = '/workspace') {
 }
 
 describe('persistent workbench navigation', () => {
+  it('keeps the chosen right-side preset visible in a narrow window and returns keyboard focus after reset', () => {
+    vi.stubGlobal('innerWidth', 658)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ navCollapsed: true, assistantDock: 'right' }))
+    renderWorkspace()
+    const trigger = screen.getByLabelText('布局')
+    fireEvent.click(trigger)
+    const selected = screen.getByRole('button', { name: '内容＋果铃AI' })
+    expect(selected).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('右侧对话暂放底部，拉宽窗口后恢复')).toBeVisible()
+    const reset = screen.getByRole('button', { name: '恢复默认布局' })
+    reset.focus(); fireEvent.click(reset)
+    expect(trigger).toHaveFocus()
+    expect(selected).not.toBeInTheDocument()
+  })
+
   it('routes header and Ctrl+K to the active GLX with live workbench actions', () => {
     const openGlxSearch = vi.fn(), select = vi.fn(), searchFiles = vi.fn(), applyGlxLayout = vi.fn()
     const saveTab = vi.fn(async () => true)

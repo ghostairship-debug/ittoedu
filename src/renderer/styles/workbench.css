@@ -91,6 +91,8 @@
 }
 .lesson-workspace-toolbar .lesson-layout-presets > button { min-height: 40px; padding: 6px 8px; }
 .lesson-layout-presets .lesson-layout-preview { width: 42px; height: 28px; }
+.lesson-layout-presets:has(.lesson-layout-dock-note) { gap: 3px; padding-bottom: 6px; margin-bottom: 4px; }
+.lesson-layout-dock-note { padding-left: 9px; color: var(--text-secondary); font-size: 12px; line-height: 18px; }
 .lesson-workspace-toolbar .lesson-layout-popover button[aria-pressed=true] {
   background: var(--accent-soft);
   color: var(--green-deep);
