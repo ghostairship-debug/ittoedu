@@ -25,6 +25,30 @@ interface WorkspaceEntry { entryId: string; name: string; kind: 'file' | 'direct
 interface Directory { id: string; name: string }
 interface Choice { id: string; label: string; detail?: string; group: string; icon: typeof FileText; select(): void }
 
+// Chromium keeps the old scroll offset when a multiline draft shrinks to one
+// unwrapped line. Reveal the active end without changing selection or focus.
+function revealCompactSelection(input: HTMLTextAreaElement) {
+  if (input !== document.activeElement || !input.closest('.workspace-region--assistant[data-dock=bottom][data-expanded=false]')) return
+  const { value, selectionStart, selectionEnd, selectionDirection, clientHeight, clientWidth } = input
+  const backward = selectionDirection === 'backward'
+  const caret = backward ? selectionStart : selectionEnd
+  const before = value.slice(0, caret)
+  if (input.scrollHeight > clientHeight) input.scrollTop = (before.match(/\n/g)?.length ?? 0) * clientHeight
+  if (input.scrollWidth <= clientWidth) return
+  const context = document.createElement('canvas').getContext('2d')
+  if (!context) return
+  const style = getComputedStyle(input)
+  context.font = style.font
+  const width = clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  const start = before.lastIndexOf('\n') + 1, end = value.indexOf('\n', caret)
+  const left = context.measureText(value.slice(start, Math.max(start, selectionStart))).width
+  const right = context.measureText(value.slice(start, end < 0 ? selectionEnd : Math.min(end, selectionEnd))).width
+  if (left < input.scrollLeft || right > input.scrollLeft + width) {
+    const center = right - left < width ? (left + right) / 2 : backward ? left : right
+    input.scrollLeft = center - width / 2
+  }
+}
+
 /** Only transient candidate UI; draft, references and intake stay with their existing owners. */
 export function ConversationInput(props: Props) {
   const surface = useWorkbenchSurface()
@@ -41,6 +65,13 @@ export function ConversationInput(props: Props) {
   const popup = useRef<HTMLDivElement>(null), live = useRef(true), generation = useRef(0)
   const menuId = useId()
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current++ } }, [])
+  useLayoutEffect(() => {
+    const input = props.inputRef.current
+    if (!input || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => revealCompactSelection(input))
+    observer.observe(input)
+    return () => observer.disconnect()
+  }, [props.inputRef])
   const pickerOpen = Boolean(trigger)
   useLayoutEffect(() => {
     const input = props.inputRef.current

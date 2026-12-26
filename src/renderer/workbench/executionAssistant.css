@@ -562,7 +562,7 @@
   .execution-assistant__composer::after { display: none; }
   .execution-assistant__composer :is(.execution-assistant__plus, .execution-assistant__actions, .execution-assistant__config, .execution-assistant__reference-summary) { position: static; }
   .execution-assistant__input-row > textarea {
-    flex: 1; order: 3; field-sizing: fixed; min-height: 32px; height: 32px; padding: 5px 3px; font-size: 15px;
+    flex: 1; order: 3; field-sizing: fixed; min-height: 32px; height: 32px; padding: 0 3px; border-block: 5px solid transparent; font-size: 15px;
     line-height: 22px; overflow: auto; white-space: pre; scrollbar-width: none;
   }
   .execution-assistant__input-row > textarea::placeholder { color: var(--text-secondary); }
