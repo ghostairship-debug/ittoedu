@@ -6,9 +6,20 @@ import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { chartTableField } from '../../src/renderer/glx/GlxBindingsHtml'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
-import { insertTableFigure, refreshTableCells, sourceTables } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
+import { insertTableFigure, prepareTableFigure, refreshTableCells, sourceTables } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
 
 const options = { category: 0, value: 1, headers: 1, reading: 2 }
+
+it('locates the newly inserted figure beside the chosen table after adding cell ids', () => {
+  const table = '<table><thead><tr><th>站点</th><th>数量</th></tr></thead>' +
+    '<tbody><tr><td>甲</td><td>11</td></tr><tr><td>乙</td><td>37</td></tr></tbody></table>'
+  const analysis = new HtmlSourceAnalysis('<body><figure>前图</figure>' + table + table + '<figure>后图</figure></body>')
+  const { source, figureStart } = prepareTableFigure(analysis, sourceTables(analysis)[1], options)
+  const figures = new HtmlSourceAnalysis(source).nodes.filter(node => node.name === 'figure')
+  expect(figures).toHaveLength(3)
+  expect(figures[1].address?.from).toBe(figureStart)
+  expect(source.slice(0, figureStart).trimEnd()).toMatch(/<\/table>$/)
+})
 
 it('keeps the physical Excel column when a different column is hidden in a headerless selection', () => {
   const origin = { label: '原表', id: 'sheet', options: { ...options, headers: 0, reading: 1 },

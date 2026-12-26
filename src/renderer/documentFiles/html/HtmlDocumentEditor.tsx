@@ -227,6 +227,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     })
   }, [documentId, epoch, tabId])
   const viewPosition = useMemo(() => ({ current: { index: 0, scroll: 0 } }), [documentId, epoch])
+  const [insertedFigure, setInsertedFigure] = useState<{ revision: number; from: number }>()
   useEffect(() => {
     const files = window.desktopAPI?.workspaceFiles
     if (!files) { setLease(null); setPreviewError('HTML 预览服务尚未就绪，可切换到源码继续编辑。'); return }
@@ -323,7 +324,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </>}
     <div className="html-document-editor__utilities">
       <div className="html-document-editor__insert" role="group" aria-label="网页工具">
-        <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
+        <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents}
+          onInserted={mode === 'preview' ? setInsertedFigure : undefined} />
         {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
             aria-label={playback ? '移除播放条' : '添加播放条'}
             title={playback ? '移除播放条，保留网页原有动画' : '添加播放条，控制开场 CSS 动画的暂停、拖看与倒放。只有循环动画时可拖看完整一轮。'}>
@@ -356,7 +358,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
-        documents={documents} target={target} onTargetChange={mode === 'preview' ? selectTarget : undefined}
+        documents={documents} target={target} insertedFigure={insertedFigure} onTargetChange={mode === 'preview' ? selectTarget : undefined}
         onInlineDraftChange={setInlineDraftId} programInput={programInput}
         sourceOpen={active && mode === 'source'}
         onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}

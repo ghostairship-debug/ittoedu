@@ -98,6 +98,7 @@ export interface HtmlPreviewPaneProps {
   analysis?: HtmlSourceAnalysis
   tabId: string
   viewPosition?: { current: { index: number; scroll: number } }
+  insertedFigure?: { revision: number; from: number }
   textDrafts: HtmlTextDrafts
   onInlineDraftChange?(id: number | undefined): void
   programInput?: { current: (() => Promise<boolean>) | null }
@@ -122,7 +123,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
@@ -781,6 +782,22 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   useEffect(() => {
     controller.current?.setVisibility(active)
   }, [active, frameReady, lease.leaseId, lease.loadId])
+  // Reveal this insertion in its own loaded revision once, without turning
+  // the generated figure into a source selection or overriding a later jump.
+  const shownFigure = useRef<typeof insertedFigure>(undefined)
+  useEffect(() => {
+    if (!insertedFigure || shownFigure.current === insertedFigure) return
+    const { revision, from } = insertedFigure
+    if (!active || committed.revision > revision || target?.revision === revision) {
+      shownFigure.current = insertedFigure
+      return
+    }
+    if (!frameReady || lease.revision !== revision || committed.revision !== revision) return
+    shownFigure.current = insertedFigure
+    const figure = analysis.nodes.find(node => node.name === 'figure' && node.address?.from === from)
+    const path = figure && htmlNodePath(analysis.structure.roots, figure.key)
+    if (path) controller.current?.selectSource(path, null)
+  }, [active, frameReady, lease.revision, committed.revision, analysis, insertedFigure, target])
   useEffect(() => {
     const instance = controller.current
     if (sameOrigin && target && keepInspector) {

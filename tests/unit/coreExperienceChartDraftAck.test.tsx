@@ -34,12 +34,17 @@ it('preserves a pending chart draft after a rejected submission and applies it o
       await retry
       return api.dispatch(operation)
     })
-    render(<HtmlTableChart analysis={new HtmlSourceAnalysis(source)} committed={committed} documents={{ ...api, dispatch }} />)
+    const onInserted = vi.fn()
+    render(<HtmlTableChart analysis={new HtmlSourceAnalysis(source)} committed={committed} documents={{ ...api, dispatch }} onInserted={onInserted} />)
     fireEvent.click(screen.getByRole('button', { name: '表格作图' }))
     const dialog = screen.getByRole('dialog', { name: '表格作图' })
     const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '粘贴表格选区' })
     const draft = '分类\t系列一\n甲\t42\n乙\t35'
+    fireEvent.change(input, { target: { value: '分类\t系列一\t系列二\n甲\t42\t19' } })
+    const valueColumn = screen.getByRole('combobox', { name: '数值列' })
+    fireEvent.change(valueColumn, { target: { value: '2' } })
     fireEvent.change(input, { target: { value: draft } })
+    expect(valueColumn).toHaveValue('1')
     const controls = [input, screen.getByRole('checkbox', { name: '首行是表头' }),
       ...['分类列', '数值列', '重点读数'].map(name => screen.getByRole('combobox', { name }))]
     const apply = screen.getByRole('button', { name: '插入图表和读数' })
@@ -59,6 +64,7 @@ it('preserves a pending chart draft after a rejected submission and applies it o
       await ack
     })
     expect(screen.getByRole('alert')).toHaveTextContent('图表正式提交被拒绝')
+    expect(onInserted).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox', { name: '粘贴表格选区' })).toBe(input)
     expect(input).toHaveValue(draft)
     expect(apply).toBeEnabled()
@@ -79,6 +85,7 @@ it('preserves a pending chart draft after a rejected submission and applies it o
     if (applied.model.kind !== 'text') throw new Error('Expected an HTML source document')
     const html = new DOMParser().parseFromString(applied.model.source, 'text/html')
     expect(html.querySelectorAll('figure')).toHaveLength(1)
+    expect(onInserted).toHaveBeenCalledExactlyOnceWith({ revision: applied.revision, from: applied.model.source.indexOf('<figure') })
     expect(html.querySelector('figcaption strong')?.textContent).toBe('系列一')
     expect(html.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe(lastVisibleValue)
     expect(Array.from(html.querySelectorAll('tbody td'), cell => cell.textContent)).toEqual(['甲', '42', '乙', '35'])

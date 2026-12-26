@@ -10,7 +10,7 @@ import { commitHtmlSource } from './commitHtmlSource'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { parseTsv } from '../office/xlsxGridModel'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
-import { insertTableFigure, refreshTableCells, sourceTables, type DataTable, type ExcelTableSource } from './htmlTableFigureSource'
+import { prepareTableFigure, refreshTableCells, sourceTables, type DataTable, type ExcelTableSource } from './htmlTableFigureSource'
 import { useXlsxChartSources } from './useXlsxChartSources'
 import { HtmlTableLinks, useTableLinks, type TableLinks } from '../../workbench/xlsxTableLinks'
 import { refreshTrialFigure } from './refreshTrialFigure'
@@ -20,9 +20,10 @@ interface Props {
   committed: DocumentSnapshot
   analysis: HtmlSourceAnalysis
   documents?: DocumentHostAPI
+  onInserted?(position: { revision: number; from: number }): void
 }
 
-function ChartDialog({ committed, analysis, documents, close, excel, origins }: Props & {
+function ChartDialog({ committed, analysis, documents, onInserted, close: dismiss, excel, origins }: Props & {
   close(): void
   excel: ReturnType<typeof useXlsxChartSources>
   origins: TableLinks<ExcelTableSource>
@@ -30,8 +31,10 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
   const tables = useMemo(() => sourceTables(analysis), [analysis])
   const [selection, select] = useState(tables.length ? '0' : excel.sources[0]?.id ?? 'paste')
   const [pasted, paste] = useState('')
-  const [category, setCategory] = useState(0)
-  const [value, setValue] = useState(1)
+  const [selectedCategory, setCategory] = useState(0)
+  const [selectedValue, setValue] = useState(1)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const close = () => { dialog.current?.close?.(); dismiss() }
   const [reading, setReading] = useState<number>()
   const [asHeader, setAsHeader] = useState<boolean>()
   const [error, setError] = useState('')
@@ -84,6 +87,10 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
   const headers = asHeader === undefined ? table.headers : Number(asHeader)
   const line = reading ?? rows.length - 1
   const columns = (rows[0] ?? []).map((_, i) => <option key={i} value={i}>{headers && rows[headers - 1]?.[i] || '第 ' + (i + 1) + ' 列'}</option>)
+  // A new paste can have fewer columns. Keep valid choices and use the
+  // same fallback in the controls, reading preview and submitted chart.
+  const category = selectedCategory < columns.length ? selectedCategory : selectedValue === 0 ? 1 : 0
+  const value = selectedValue < columns.length ? selectedValue : category === 1 ? 0 : 1
   const issue = table.issue || (rows.length && (rows.length <= headers || columns.length < 2) ? '至少需要两列和一行数据。' : '')
   async function insert(refreshId?: string) {
     setBusy(true)
@@ -101,7 +108,6 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
       const update = next && origin ? series
         ? refreshTrialFigure(analysis, table, origin, { ...next, headers: origin.options.headers }, series)
         : refreshTableCells(analysis, table, origin, next.rows, next.coordinates) : undefined
-      const source = update?.source ?? insertTableFigure(analysis, table, options, importedId, series)
       const preserved = update?.conflicts.length ? '以下内容未同步，请核对网页和原表。' + update.conflicts.join('、') + '。' : ''
       if (update && !update.changes) {
         if (!preserved && origin && tableId && next && refreshId && refreshId !== origin.id) {
@@ -110,7 +116,12 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
         } else setNotice(preserved || '原选区没有新的变化。')
         return
       }
-      await commitHtmlSource(committed, update ? reconcileHtmlRewrite(analysis.source, source).source : source, documents)
+      if (update) await commitHtmlSource(committed, reconcileHtmlRewrite(analysis.source, update.source).source, documents)
+      else {
+        const { source, figureStart } = prepareTableFigure(analysis, table, options, importedId, series)
+        const revision = await commitHtmlSource(committed, source, documents)
+        onInserted?.({ revision, from: figureStart })
+      }
       if (importedId) origins.remember(documentId, epoch, importedId,
         { id: selection, label: table.label, rows, options, coordinates: table.coordinates, trial: series })
       if (origin && next && update && tableId && refreshId) origins.remember(documentId, epoch, tableId,
@@ -120,7 +131,7 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy(false) }
   }
-  return <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal() }} className="html-table-chart" aria-label="表格作图"
+  return <dialog ref={element => { dialog.current = element; if (element && !element.open) element.showModal() }} className="html-table-chart" aria-label="表格作图"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <form onChange={() => { setError(''); setNotice('') }} onSubmit={event => { event.preventDefault(); void insert() }}>
       <header><strong>表格作图</strong><button type="button" disabled={busy} className="icon-button" aria-label="关闭作图" onClick={close}><X size={16} /></button></header>
