@@ -79,6 +79,7 @@ it('M21 gives each file tab one right-click menu whose unavailable items say why
   await waitFor(() => expect(openTabs()).toEqual(['教学稿.md', 'a.md']))
   const bound = (await canonical.documents.list()).find(value => value.binding.kind === 'file' && value.binding.path === '/workspace/a.md')!
   menu = tabMenu(/a\.md/)
+  expect(item('保存到原文件')).not.toHaveAttribute('aria-disabled', 'true')
   expect(item('关闭其他')).not.toHaveAttribute('aria-disabled')
   fireEvent.click(item('在资源管理器中显示'))
   await waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith(bound.documentId))
