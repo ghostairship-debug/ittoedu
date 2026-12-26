@@ -2588,6 +2588,31 @@ it.each([false, true])('keeps GLX focus when drafting and can explicitly replace
   }])
 })
 
+it.each([false, true])('removing the last GLX reference leaves this message unbound after a focus refresh (switched: %s)', async switched => {
+  const { api } = executionFixture([conversation('glx-remove', '移除引用')])
+  let documentId = 'book'
+  const capture = async () => [{ documentId, epoch: 'e', revision: 4, writable: [{ kind: 'document' as const }],
+    glxSelection: { pageId: 'A', blockIds: [] } }]
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={capture} prepareSend={async () => true} />)
+  const remove = await screen.findByRole('button', { name: /移除引用.*当前页面/ })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '只讨论这条消息' } })
+  if (switched) {
+    documentId = 'other'
+    await act(async () => workbenchSelection.glxFocusChanged())
+    await screen.findByRole('button', { name: '改用当前选择' })
+  }
+  fireEvent.click(remove)
+  await waitFor(() => expect(api.draft).toHaveBeenCalled())
+  expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toEqual([])
+  await act(async () => workbenchSelection.glxFocusChanged())
+  expect(screen.queryByRole('button', { name: /移除引用.*当前页面/ })).toBeNull()
+  expect(input).toHaveValue('只讨论这条消息')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toEqual([])
+})
+
 it('uses GLX whole-work reference, independently appends pages and resumes following without changing permission', async () => {
   const { api } = executionFixture([conversation('glx-refs', '引用')])
   const focus = { pageId: 'A', blockIds: [] as string[] }

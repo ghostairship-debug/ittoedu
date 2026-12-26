@@ -1972,17 +1972,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const removed = referenceId ? documentsRef.current.filter(value => referenceIdentity(value) === referenceId
         || clicked?.pinned === false && !glxFocusLabel(clicked) && value.pinned === false && value.documentId === clicked.documentId &&
           (!page || page.kind === 'course-surface' && value.selection?.some(item => item.kind === 'course-instance' && item.surfaceId === page.surfaceId))) : documentsRef.current
-      for (const reference of removed) {
-        removedAutomatic.current.add(referenceIdentity(reference))
-        // Removing a composer chip does not deselect the editor or disable later automatic focus.
-      }
       const removedIds = new Set(removed.map(referenceIdentity))
-      let remaining = documentsRef.current.filter(value => !removedIds.has(referenceIdentity(value)))
+      const remaining = documentsRef.current.filter(value => !removedIds.has(referenceIdentity(value)))
       if (!remaining.length && removed.some(isGlxReference)) {
-        removedAutomatic.current.clear()
-        remaining = automaticComposerReferences(currentDocuments)
+        // A GLX draft can still refer to A while B is open. Removing A must
+        // not attach B on the next refresh of that same editor focus.
+        for (const reference of currentContext) removedIds.add(referenceIdentity(reference))
       }
       await persist(remaining)
+      for (const id of removedIds) removedAutomatic.current.add(id)
       documentsByConversation.current.set(selected.conversationId, remaining)
       frozenByConversation.current.set(selected.conversationId, true)
       setDocuments(remaining); documentsRef.current = remaining
