@@ -28,14 +28,17 @@ interface Choice { id: string; label: string; detail?: string; group: string; ic
 /** Only transient candidate UI; draft, references and intake stay with their existing owners. */
 export function ConversationInput(props: Props) {
   const surface = useWorkbenchSurface()
-  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
+  const [pickerTarget, setTrigger] = useState<ComposerTrigger | null>(null)
+  const [composing, setComposing] = useState(false)
+  // Hide candidates during IME preedit without leaving the selected directory.
+  const trigger = composing ? null : pickerTarget
   const [active, setActive] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
   const [workspaceId, setWorkspaceId] = useState(''), [directories, setDirectories] = useState<Directory[]>([]), [entries, setEntries] = useState<WorkspaceEntry[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
   const [position, setPosition] = useState<CSSProperties>()
-  const popup = useRef<HTMLDivElement>(null), live = useRef(true), composing = useRef(false), generation = useRef(0)
+  const popup = useRef<HTMLDivElement>(null), live = useRef(true), generation = useRef(0)
   const menuId = useId()
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current++ } }, [])
   const pickerOpen = Boolean(trigger)
@@ -98,12 +101,12 @@ export function ConversationInput(props: Props) {
     }
   }
   useEffect(() => {
-    if (!trigger) return
-    setActive(0); void refresh(trigger.kind)
+    if (!pickerTarget) return
+    setActive(0); void refresh(pickerTarget.kind)
     // A query filters already loaded metadata; it does not re-scan on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { generation.current++ }
-  }, [trigger?.kind, props.workspaceDirectory, props.allowAttachments])
+  }, [pickerTarget?.kind, pickerTarget?.from, props.workspaceDirectory, props.allowAttachments])
   useEffect(() => { if (props.disabled || props.readOnly) setTrigger(null) }, [props.disabled, props.readOnly])
   useEffect(() => {
     if (!trigger) return
@@ -171,7 +174,7 @@ export function ConversationInput(props: Props) {
   const selected = Math.min(active, Math.max(0, filtered.length - 1))
   useEffect(() => { popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [selected, query])
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     // Holding Enter to confirm a candidate must not submit when the picker closes.
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) { event.preventDefault(); return }
     const command = parseExecutionCommand(props.value)
@@ -195,11 +198,11 @@ export function ConversationInput(props: Props) {
       aria-activedescendant={trigger && filtered[selected] ? `${menuId}-${selected}` : undefined} data-attachment-paste-target value={props.value} disabled={props.disabled} readOnly={props.readOnly}
       placeholder={props.placeholder ?? '问果铃 AI，或 @ 引用项目文件…'} title="按 / 选择操作，按 @ 引用文件与选区"
       onFocus={props.onFocus} onBlur={props.onBlur} onKeyDown={keyDown}
-      onCompositionStart={() => { composing.current = true; setTrigger(null); props.onCompositionStart() }}
-      onCompositionEnd={event => { composing.current = false; props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
-      onChange={event => { props.onChange(event.target.value); if (!composing.current) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) } }}
+      onCompositionStart={() => { setComposing(true); props.onCompositionStart() }}
+      onCompositionEnd={event => { setComposing(false); setActive(0); props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
+      onChange={event => { props.onChange(event.target.value); if (!composing) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) } }}
       onSelect={event => {
-        if (!trigger || composing.current) return
+        if (!trigger) return
         const { value, selectionStart: caret } = event.currentTarget
         // A click in the picker can report textarea selection on mouseup,
         // before the option's click. Button-opened pickers have no typed @.
@@ -211,7 +214,7 @@ export function ConversationInput(props: Props) {
       disabled={props.disabled || props.readOnly} aria-haspopup="listbox" aria-expanded={trigger?.kind === '@'}
       onMouseDown={event => event.preventDefault()} onClick={() => {
         const input = props.inputRef.current
-        if (!input || composing.current) return
+        if (!input || composing) return
         input.focus()
         // The picker button has no typed token to remove from the draft.
         const caret = input.selectionStart

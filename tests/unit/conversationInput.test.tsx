@@ -107,6 +107,43 @@ it('searches each opened directory without leaking the previous query, results, 
   expect(input).toHaveValue('保留  后文')
 })
 
+it.each([
+  { action: 'commit', value: '参考 @样本 后文', caret: 6, entry: 'new' },
+  { action: 'cancel', value: '参考 @ 后文', caret: 4, entry: 'new' },
+  { action: 'move to another @', value: '改为参考 @样本 后文', caret: 8, entry: 'old' },
+  { action: 'clear', value: '', caret: 0, entry: null },
+])('scopes workspace references to the active @ after IME $action', async ({ value, caret, entry }) => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type, directoryEntryId }: { type: string; directoryEntryId?: string }) => {
+    if (type === 'root') return { workspaceId: 'space', rootEntryId: 'root' }
+    if (directoryEntryId === 'root') return { entries: [
+      { status: 'accessible', entryId: 'dir', name: '北岸小组', kind: 'directory' },
+      { status: 'accessible', entryId: 'old', name: '样本.txt', kind: 'file' },
+    ] }
+    return { entries: [{ status: 'accessible', entryId: 'new', name: '样本.txt', kind: 'file' }] }
+  } })
+  const { input, sendKey, referenceEntries } = fixture()
+  fireEvent.change(input, { target: { value: '参考 @ 后文', selectionStart: 4 } })
+  fireEvent.click(await screen.findByRole('option', { name: /北岸小组/ }))
+  await screen.findByRole('option', { name: /样本.*北岸小组/ })
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '参考 @yang 后文', selectionStart: 8 } })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  expect(sendKey).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value, selectionStart: caret } })
+  fireEvent.compositionEnd(input)
+  if (!entry) {
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(referenceEntries).not.toHaveBeenCalled()
+    return
+  }
+  await screen.findByRole('option', { name: entry === 'new' ? /样本.*北岸小组/ : /样本.*工作空间$/ })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(referenceEntries).toHaveBeenCalledWith('space', [entry])
+  expect(input).toHaveValue(value.replace(/@样本|@/, ''))
+  expect(sendKey).not.toHaveBeenCalled()
+})
+
 it('matches workspace files by visible text without exposing opaque entry IDs in search', async () => {
   vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
     ? { workspaceId: 'space', rootEntryId: 'root' }
