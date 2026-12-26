@@ -5,9 +5,9 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第六批](INTERACTIVE_CREATION_PLAN.md#batch6)完成[同题对照](benchmarks/interactive-comparison-batch6-1226.md)后暂停。试用入口为 `output/interactive-1226-batch6/启动果铃工作台.cmd`，前五批保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。不自动开发、实发或发布。
+2026-12-27 [长程开发](INTERACTIVE_CREATION_LONG_RUN.md)已完成[逐层验收、候选打包和同题对照](benchmarks/interactive-longrun-1227.md)。当前入口为[本机 Windows x64 便携版](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)。本轮未发布或替换日常安装。此处暂停，新的发行、部署或开发任务以用户后续委托为准。
 
-2026-12-27 [长程开发计划](INTERACTIVE_CREATION_LONG_RUN.md)优先交付可发布的产品，待明确启动。启动后按通用框架、领域包、细分专有能力逐层开发，同层尽可能高并发。本层核心动作通过就前进，硬性缺陷未解不越层。主力 Luna Max，部分较难任务用 Sol High，综合题对照适度用 Astra High，现有订阅内不人为限制用量。沿用[核心用户动作](INTERACTIVE_CREATION_PLAN.md#usable)，本轮开发顺序、资源和验收以长程计划为准。旧实验排期不再执行。
+前六批入口和证据保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。此次《潮池观察窗》和《露珠剧场》均已结，不重发。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。保留用户手改、先前回执和未变化的验收结果。
 
@@ -34,10 +34,10 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-**[复制以发布可用性为目标的长程开发启动提示词](INTERACTIVE_CREATION_LONG_RUN.md#start)**。仅在用户明确发出启动词或等效委托后执行。当前保持暂停。候选版在本机打包验收，不对外发布。
+[本次长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)留档，既有委托已完成。当前保持暂停。
 
 其他具体委托可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch6 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/CURRENT_STATUS.md 的接手现场与已结请求，按需看 benchmarks/interactive-longrun-1227.md。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

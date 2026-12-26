@@ -1,8 +1,14 @@
 # 开发状态
 
-2026-12-26 · [本轮方案](INTERACTIVE_CREATION_PLAN.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [新会话启动提示词](NEXT_EXECUTION.md#launch)
+2026-12-27 · [长程计划](INTERACTIVE_CREATION_LONG_RUN.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [交接说明](NEXT_EXECUTION.md#launch)
 
 ## 接手现场
+
+**[Windows x64 本地候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)通过本轮核心验收，尚未对外发布。** 版本 0.0.1，产品源 `a6a4a3271be0`。普通材料首创、未存稿接力、冷开再改、GLX 接手与独立离线交付均有[逐层实操和发布判断](benchmarks/interactive-longrun-1227.md)。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
+
+本次首创、停止、续改与对照均已结。Astra High《露珠剧场》两组同等达标，果铃作者耗时多 6.4%，含准备及独验的有效工作时间多 10.3%，同费率估算积分少 6.4%。本轮已收口，不自动续发或发行。
+
+### 前批记录
 
 **[第六批](INTERACTIVE_CREATION_PLAN.md#batch6)已构建，[启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch6/启动果铃工作台.cmd)。** [无生成总时限的同题对照](benchmarks/interactive-comparison-batch6-1226.md)中，两组均交齐两题。果铃《照花窗》作者耗时多 29.6%，估算积分高 2.9%。《渔歌鲜集》作者耗时少 26.6%，积分低 21.8%。本轮果铃 32 次响应全部收齐，实际协商到 HTTP/2。首创作者仍选择串行，导出后的自检与收尾花了 153.84 秒。两题不代表稳定故障率或整体收益。未发布。
 
