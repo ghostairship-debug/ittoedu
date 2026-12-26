@@ -3624,9 +3624,15 @@ export class ExecutionEngine {
     for (const call of active.streams.values()) if (call.editing) this.options.edits?.abort(call.callId, reason)
   }
   private async clearStreams(active: ActiveRun) {
-    // Only an admitted call will replace its live preparation card with a tool receipt.
     for (const stream of active.streams.values()) {
-      if (!stream.progressCount || active.record.tools.findLast(tool => tool.callId === stream.callId)) continue
+      if (!stream.progressCount) continue
+      const tool = active.record.tools.findLast(tool => tool.callId === stream.callId)
+      if (tool) {
+        // A stopped serial batch can leave later calls queued. Only pending proves no dispatch.
+        if (active.stopped && tool.state === 'pending') await this.event(active.record, tool.callId, 'tool', {
+          toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'not-started', text: '任务已停止，此项操作未执行。' })
+        continue
+      }
       await this.event(active.record, stream.callId, 'tool', { toolName: stream.name,
         phase: 'generating', status: 'interrupted', text: '准备操作时中断，此次操作未执行。' })
     }
@@ -5492,14 +5498,19 @@ export class ExecutionEngine {
                 assertActive: assertDispatchActive },
               name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                 this.options.gateway.operationIdentity(record.runId, tool.callId))
-              if (outcome.opened) {
-                const openedPath = (outcome.data as { path?: unknown }).path
-                const known = active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
-                  ? rewriteBasis(active, tool.requestId, openedPath) : undefined
-                const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
-                  { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
-                    authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
-                    htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
+              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
+              const openedPath = data?.path
+              const known = outcome.opened && active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
+                ? rewriteBasis(active, tool.requestId, openedPath) : undefined
+              const opened = outcome.opened && await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
+                { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
+                  authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
+                  htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined }).catch(error => {
+                // Stop revokes new targets, but a confirmed file write already took effect.
+                if (active.stopped && data?.saved === true) return undefined
+                throw error
+              })
+              if (outcome.opened && opened) {
                 if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
                 active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
                 const continuedImages = active.priorImages.length
@@ -5528,9 +5539,9 @@ export class ExecutionEngine {
                   if (!active.boundPaths.includes(path)) active.boundPaths.push(path)
                   this.extendWorkspaceTools(active, false, writable ? 'write' : 'read')
                 }
-                tool.result = { kind: 'read', data: outcome.data }
+                tool.result = { kind: 'read', data: outcome.opened
+                  ? { ...data, openError: '文件已保存，任务已停止，未取得新的编辑目标。' } : outcome.data }
               }
-              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
               if (data?.saved || data?.status === 'applied' || data?.status === 'unchanged') delivery?.committed()
               const source = outcome.savedHtml ?? delivery?.source
               if (data?.saved && data.path && /\.html?$/i.test(data.path) && source !== undefined) {

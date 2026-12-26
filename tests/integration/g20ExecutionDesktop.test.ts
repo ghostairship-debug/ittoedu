@@ -463,6 +463,45 @@ async function configureConversation(settings: ExecutionSettingsStore, baseURL: 
 }
 
 describe('G20 execution desktop integration', () => {
+  it('keeps an already saved file visible and settles the undispatched preparation when stopped during target binding', async () => {
+    const names = ['甲组.md', '乙组.md']
+    const fetch = vi.fn(async () => {
+      const delta = { role: 'assistant', tool_calls: names.map((name, index) => ({
+        index, type: 'function', id: 'write-' + index, function: { name: modelToolWireName('file.write'),
+          arguments: JSON.stringify({ mode: 'create', kind: 'markdown', name, content: '观察记录' }) },
+      })) }
+      const chunk = { id: 'pair', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: 'tool_calls' }] }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const { service, documents, workspace, settings } = await fixture(fetch)
+    try {
+      await configureConversation(settings, 'http://127.0.0.1:1/v1')
+      const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+      const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+      const bind = documents.tools.completeOpenedDocument.bind(documents.tools)
+      let stopping: Promise<ExecutionRunRecord | null> | undefined
+      vi.spyOn(documents.tools, 'completeOpenedDocument').mockImplementationOnce((...args) => {
+        const pending = bind(...args)
+        stopping = service.engine.stop(args[0])
+        return pending
+      })
+      const sent = await service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(),
+        permission: 'workspace', expectedRevision: revision, text: '新建甲乙两组的观察记录。', documents: [] }) as ExecutionSendResult
+      const run = await service.engine.wait(sent.run!.runId)
+      await stopping
+      expect(run.status).toBe('stopped')
+      expect(fetch).toHaveBeenCalledOnce()
+      const first = path.join(workspace, names[0]!)
+      expect(await fs.readFile(first, 'utf8')).toBe('观察记录')
+      await expect(fs.stat(path.join(workspace, names[1]!))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { saved: true, path: first } })
+      const { items } = await service.events.snapshot(conversationId)
+      expect(items.filter(item => item.type === 'tool').map(item => item.data)).toMatchObject([
+        { documentName: names[0], saveStatus: 'saved' }, { status: 'not-started' },
+      ])
+    } finally { await service.shutdown() }
+  })
+
   it('uses the chosen conversation model for image input when vision is unconfigured and capability is unknown', async () => {
     const requests: Array<{ url: string; model: string; content: unknown }> = []
     const server = createHttpServer(async (request, response) => {
