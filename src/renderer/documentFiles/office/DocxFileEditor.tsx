@@ -106,7 +106,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const [, update] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
   const [selection, setSelection] = useState<SelectionSummary | null>(null)
   const [engaged, setEngaged] = useState(false)
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  const [outlineOpen, setOutlineOpen] = useState(() => {
+    const { inspection } = snapshot
+    return inspection.format === 'docx' && (!!inspection.outline?.length || (inspection.sections?.length ?? 0) > 1)
+  })
   const [copiedFormat, setCopiedFormat] = useState<WordCopiedFormat | null>(null)
   const [pageSectionIndex, setPageSectionIndex] = useState(0), [storyVariant, setStoryVariant] = useState<DocxSectionStory['variant']>('default'), [storyVisibility, setStoryVisibility] = useState<boolean>()
   const [imageSelection, setImageSelection] = useState<OfficeSelection | null>(null), [zoom, setZoom] = useState<number | 'fit'>('fit'), [fitZoom, setFitZoom] = useState(100), [pageGuides, setPageGuides] = useState(true)
@@ -706,7 +709,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     </div></div></div>
     <nav className="office-word-page-navigation" aria-label="Word 编辑页导航" aria-busy={!!paginationPending}>
       <FitRow className="office-leaf-toolbar office-word-page-tools">
-      <RibbonButton icon={PanelLeft} label="文档大纲" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)} />
+      <button type="button" className="office-word-outline-toggle" aria-label="文档大纲" title="文档大纲"
+        aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)}><PanelLeft size={16} aria-hidden="true" />大纲</button>
       <select aria-label="页面缩放" value={zoom} onChange={event => setZoom(event.target.value === 'fit' ? 'fit' : Number(event.target.value))}><option value="fit">适合宽度</option>{[50, 75, 100, 125, 150, 200].map(value => <option key={value} value={value}>{value}%</option>)}</select>
       <label className="office-word-page-guide-toggle"><input type="checkbox" checked={pageGuides} disabled={busy || composing.current} onChange={event => setPageGuides(event.target.checked)} />分页编辑</label>
       <RibbonButton icon={ChevronUp} label="上一编辑页" disabled={!paginated || paginationPending || currentPage === 0} onClick={() => navigatePage(currentPage - 1)} />

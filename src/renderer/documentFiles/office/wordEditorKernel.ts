@@ -130,8 +130,9 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
     focusParagraph(index: number, offset = 0) {
       const paragraph = wordParagraphs(view.state.doc).find(paragraph => paragraph.index === index)
       if (!paragraph) return
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))).scrollIntoView())
+      // ProseMirror skips scrolling while the browser selection belongs to the outline.
       view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))).scrollIntoView())
     },
     focusImage(index: number) {
       const position = wordImagePosition(view.state, index)
