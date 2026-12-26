@@ -65,6 +65,48 @@ async function workspace(model:ReturnType<typeof createGlxModel>) {
   return { page, current, command, at, pick, errors, counts:()=>({loads,previews}) }
 }
 
+it('试运行只在当前网页未消费 Esc 时返回编辑，输入、弹窗和页面快捷键优先', async () => {
+  const doc = `<!doctype html><input><button id="open">展开</button><dialog><button>留在这里</button></dialog>
+    <button id="handle">页面快捷键</button><button id="count">计数</button>
+    <script>
+    document.querySelector('#open').onclick = () => document.querySelector('dialog').showModal()
+    document.querySelector('#count').onclick = e => e.currentTarget.textContent = '计数已变'
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && e.target.id === 'handle') {
+        e.preventDefault()
+        e.target.textContent = '页面已处理'
+      }
+    })
+    </script>`
+  const { page, current, command, errors } = await workspace(createGlxModel({
+    title:'课堂', files:{'index.html':Buffer.from(doc)},
+  }))
+  await command('试运行')
+  const trial = page.locator('.glx-workspace[data-preview=true]')
+  const escapeInPage = async () => {
+    await page.keyboard.press('Escape')
+    await current.locator('body').evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    expect(await trial.count()).toBe(1)
+  }
+  await current.locator('input').fill('本次记录')
+  await escapeInPage()
+  await current.locator('#open').press('Enter')
+  await current.locator('dialog[open]').waitFor()
+  await escapeInPage()
+  await current.locator('dialog').waitFor({state:'hidden'})
+  await current.locator('#handle').focus()
+  await escapeInPage()
+  expect(await current.locator('#handle').textContent()).toBe('页面已处理')
+  await current.locator('#count').focus()
+  await page.keyboard.press('Escape')
+  await page.locator('.glx-workspace[data-preview=false]').waitFor()
+  expect(await page.locator('.glx-surface-viewport:focus').count()).toBe(1)
+  await page.keyboard.press('Enter')
+  expect(await current.locator('#count').textContent()).toBe('计数')
+  expect(await current.locator('input').inputValue()).toBe('本次记录')
+  expect(errors).toEqual([])
+}, 40_000)
+
 it('共享网页只装入一次，页带、试运行和混排往返保留输入，被原网页拒绝时仍选中实际页', async () => {
   const doc = `<!doctype html><nav role="tablist">
     <button role="tab" aria-selected="true">近景</button>

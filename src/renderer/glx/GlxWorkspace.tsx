@@ -617,7 +617,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     if (active && !suspended && pageId) workbenchSelection.glxFocusChanged()
   }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, selectedPages, focus, picked])
   const trial = useGlxTrial({ root, paused: !!paused && paused.pageId === pageId, active: active && !suspended && preview, revision: snapshot?.revision,
-    project, pageId, stateId, cameraId, onPage, camera, scene, report:reportNavigation, setPreviewRun })
+    project, pageId, stateId, cameraId, onPage, onPause: dialog || search || focus ? undefined : pauseRun,
+    camera, scene, report:reportNavigation, setPreviewRun })
   const turnPage = useCallback((id: string, relative?: 1 | -1) => {
     if (trial.canVisit(id)) onPage(id, { relative })
   }, [onPage, trial.canVisit])
@@ -1097,7 +1098,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <span className="glx-spacer" />
         {trial.feedback && <span className="glx-trial-feedback" role="status" title={trial.feedback}>{trial.feedback}</span>}
         {!presenter.controls && <button className="glx-replay" title="重新运行" aria-label="重新运行" onClick={() => startRun(true)}><Play />重新运行</button>}
-        <button className="glx-primary" onClick={pauseRun}><Check />返回编辑</button>
+        <button className="glx-primary" title="返回编辑（Esc）" onClick={pauseRun}><Check />返回编辑</button>
       </>}
     </header>
     {!error && !saveFailure && <DismissibleError className="glx-banner" message={retainedNotice} />}
