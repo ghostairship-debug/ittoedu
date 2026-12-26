@@ -98,6 +98,44 @@ it('writes only the single nested HTML field when editing the original player fi
   expect(nativeFrameSource(wrap(data))).toBeUndefined()
 })
 
+it('edits the native token when the title uses another spelling of the same HTML', () => {
+  const data = example()
+  const html = data.webPrograms.content[0].program.nativeData.html
+  const encode = (value: string) => JSON.stringify(value).replaceAll('<', '\\u003c')
+  const token = encode(html).replaceAll('\\u003c', '\\u003C')
+  const withTitle = { ...data, title: html }
+  const source = wrap(withTitle).replace(encode(html), token)
+  const next = html.replace('叶片', '叶脉 “</script>” \\')
+  const edited = nativeFrameSource(source)!.replace(next)
+  expect(edited).toBe(source.replace(token, encode(next)))
+  expect(nativeFrameSource(edited)?.html).toBe(next)
+  expect(nativeFrameSource(edited + '\n')?.html).toBe(next)
+  // Encoding the old text again now makes the two tokens identical.
+  const duplicate = nativeFrameSource(edited)!.replace(html)
+  expect(nativeFrameSource(duplicate)).toBeUndefined()
+})
+
+it('keeps an unrelated resource pool editable without redirecting pooled HTML edits to the title', () => {
+  const data = example(), native = data.webPrograms.content[0].program.nativeData
+  function pool(path: Array<string | number>, content: string, offset = 0) {
+    const entry = { version: 1, content: [content], strings: [{ path, insertions: [[offset, 0]] }] }
+    return '<script type="application/json" id="course-resource-pool">' + JSON.stringify(entry) + '</script>'
+  }
+  const resource = pool(['course', 'assets', 'pic', 'url'], data.course.assets.pic.url)
+  data.course.assets.pic.url = ''
+  const source = wrap(data, resource)
+  const next = native.html.replace('叶片', '叶脉')
+  const edited = nativeFrameSource(source)!.replace(next)
+  expect(edited).toBe(source.replace('叶片', '叶脉'))
+  expect(nativeFrameSource(edited)?.html).toBe(next)
+
+  const title = native.html
+  const fragment = pool(['webPrograms', 'content', 0, 'program', 'nativeData', 'html'], '叶片', title.indexOf('叶片'))
+  native.html = title.replace('叶片', '')
+  const withTitle = { ...data, title }
+  expect(nativeFrameSource(wrap(withTitle, fragment))).toBeUndefined()
+})
+
 it('saves a per-row display edit in the inner document and reopens it independently of the player', () => {
   const data = example()
   const initial = '<html><body><main></main><script>const rows=[{id:"a"},{id:"b"}];' +
