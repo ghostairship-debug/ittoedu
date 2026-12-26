@@ -666,17 +666,18 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       setStale(true)
       return
     }
-    // A current-draft service owns a frozen entry. Reopening it cannot apply newer source.
-    if (!active) {
-      instance?.updateCommitted(committed, analysis)
-      // On return the normal reconciliation below compares the loaded source
-      // with the latest draft. Marking it stale here would reload even after
-      // a successful local patch and discard the page's running state.
-      if ((!frameReady || lease.development?.running) && !lease.development?.currentDraft && source !== latestSource.current) setStale(true)
+    const previous = latestSource.current
+    if (!instance || source === previous) { instance?.updateCommitted(committed, analysis); return }
+    // Switching to source blurs the inline editor. Its patch reaches the frame
+    // even while hidden, so consume that snapshot on either side of the receipt.
+    // Leave subsequent source edits for reconciliation when the preview returns.
+    const submitting = pendingEdit.current?.beforeSource === previous ? pendingEdit.current : null
+    const pending = history.current.find(item => item.revision === committed.revision && item.beforeSource === previous && !item.afterSource)
+    if (!active && !submitting && !pending) {
+      instance.updateCommitted(committed, analysis)
+      if ((!frameReady || lease.development?.running) && !lease.development?.currentDraft) setStale(true)
       return
     }
-    if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }
-    const previous = latestSource.current
     const prior = latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)
     if (prior.authoring.source === analysis.authoring.source) {
       latestSource.current = source
@@ -684,15 +685,14 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       instance.updateCommitted(committed, analysis)
       return
     }
-    if (pendingEdit.current) {
-      pendingEdit.current.observedSource = source
-      pendingEdit.current.observedRevision = committed.revision
+    if (submitting) {
+      submitting.observedSource = source
+      submitting.observedRevision = committed.revision
       latestSource.current = source
       latestAnalysis.current = analysis
       instance.updateCommitted(committed, analysis)
       return
     }
-    const pending = history.current.find(item => item.revision === committed.revision && item.beforeSource === previous && !item.afterSource)
     let patchedText = false
     if (pending) pending.afterSource = source
     else {
