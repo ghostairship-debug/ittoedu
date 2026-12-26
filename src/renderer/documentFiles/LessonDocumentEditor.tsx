@@ -31,7 +31,7 @@ import { buildNativeChartSvg } from '../../shared/nativeChartSvg'
 export interface LessonDocumentEditorHandle {
   session: DocumentFileSession
   getContextualEditTarget(): ContextualEditTarget | null
-  flush(): Promise<boolean>
+  flush(action?: 'shortcut'): Promise<boolean>
   saveAs(): Promise<boolean>
   close(): Promise<boolean>
   preserveDraft(mode?: 'save' | 'preserve'): Promise<boolean>
@@ -302,7 +302,11 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     container.append(element)
     return () => URL.revokeObjectURL(url)
   }
-  useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null), flush, saveAs, preserveDraft, close: async () => {
+  const retryCopy = state.saveAsFailure
+  // Only the explicit “保存网页和脚本” action can also save other open files.
+  const primarySave = (includeScripts = false) => retryCopy ? saveAs() : flush(includeScripts)
+  useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null),
+    flush: action => action === 'shortcut' ? primarySave() : flush(), saveAs, preserveDraft, close: async () => {
     if (!port.documents?.setInputOwner) {
       const current = await activeDraft()
       if (current && !current.ready) return false
@@ -318,8 +322,8 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     <button type="button" aria-label="撤销" title="撤销" disabled={!committed?.undoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.undo() }}><Undo2 size={16} aria-hidden="true" /></button>
     <button type="button" aria-label="重做" title="重做" disabled={!committed?.redoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.redo() }}><Redo2 size={16} aria-hidden="true" /></button>
     <span className="file-save-pair">
-      <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={pendingScripts.length ? '保存当前网页和 ' + pendingScripts.join('、') : undefined}
-        onClick={() => { void flush(true) }}>{pendingScripts.length ? '保存网页和脚本' : '保存'}</button>
+      <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={retryCopy ? '重新选择另存位置 · Ctrl+S' : pendingScripts.length ? '保存当前网页和 ' + pendingScripts.join('、') : '保存 · Ctrl+S'}
+        onClick={() => { void primarySave(true) }}>{retryCopy ? '重试另存' : pendingScripts.length ? '保存网页和脚本' : '保存'}</button>
       <button type="button" disabled={!committed || state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void saveAs() }}>另存为</button>
     </span>
     <label><input type="checkbox" role="switch" checked={state.autoSave} disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} onChange={event => session.setAutoSave(event.target.checked)} />自动保存</label>
@@ -331,7 +335,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   </>
   return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : 'lesson-document-editor--text'} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
     const shortcut = editorShortcut(event.nativeEvent)
-    if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : flush(true)) }
+    if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : primarySave()) }
   }}>
     {!isHtml && <header className="lesson-document-editor__header">
       <FitRow className="document-toolbar lesson-document-editor__actions">
@@ -343,13 +347,14 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
         <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />
       </FitRow>}
     </header>}
-    <DismissibleError message={error ?? (committed?.saveError && state.error === committed.saveError
+    <DismissibleError key={retryCopy?.attempt} message={error ?? (retryCopy && state.error === retryCopy.message
+      ? '另存失败。当前稿仍保留，请重新选择保存位置。' : committed?.saveError && state.error === committed.saveError
       ? saveFailureMessage(committed.saveError) + '当前稿仍保留。' : state.error)} onDismiss={() => setError(null)}>
-      {!error && committed?.saveError && state.error === committed.saveError &&
+      {!error && committed?.saveError && (state.error === committed.saveError || state.error === retryCopy?.message) &&
         <details><summary>技术详情</summary>{committed.saveError}</details>}
-      {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError) && <>
-        <button type="button" disabled={state.saving || state.composing} onClick={() => { void flush(true) }}>重试保存</button>
-        <button type="button" disabled={state.saving || state.composing} onClick={() => { void saveAs() }}>另存当前稿</button>
+      {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError || retryCopy) && <>
+        <button type="button" disabled={state.saving || state.composing} onClick={() => { void primarySave(true) }}>{retryCopy ? '重试另存' : '重试保存'}</button>
+        {!retryCopy && <button type="button" disabled={state.saving || state.composing} onClick={() => { void saveAs() }}>另存当前稿</button>}
       </>}
       {onClosed && <>
         <button type="button" onClick={() => { void preserveAndClose().then(closed => { if (closed) onClosed() }) }}>保留恢复稿后关闭</button>

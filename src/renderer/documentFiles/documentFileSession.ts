@@ -41,6 +41,8 @@ export interface RecoverableDocumentFilePort extends DocumentFilePort {
 export interface DocumentFileSessionState {
   source: string; disk: OpenDocumentResult | null; dirty: boolean; saving: boolean; composing: boolean
   autoSave: boolean
+  /** Keep the user's choice of Save As across a cancelled retry, without storing a writable path. */
+  saveAsFailure?: { attempt: number; message: string }
   closeSuspended: boolean
   error: string | null; conflict: OpenDocumentResult | 'deleted' | null; recovery: boolean
   conflictHunks: DocumentConflictHunk[]
@@ -434,7 +436,7 @@ export class DocumentFileSession {
   }
   private schedule() {
     clearTimeout(this.timer)
-    if (this.disposed || this.closeSuspended || this.pending || this.state.saving || this.state.error || !this.state.autoSave) return
+    if (this.disposed || this.closeSuspended || this.pending || this.state.saving || this.state.error || this.state.saveAsFailure || !this.state.autoSave) return
     if (!this.savingAs && this.committedDocument?.binding.kind === 'file' && this.state.dirty && !this.state.composing && !this.state.conflict && !this.state.recovery) this.timer = setTimeout(() => { if (this.state.autoSave && !this.closeSuspended && this.committedDocument?.binding.kind === 'file') void this.flush() }, 800)
   }
   setAutoSave(autoSave: boolean) {
@@ -507,7 +509,7 @@ export class DocumentFileSession {
       if (priorWatch) await priorWatch
       if (!await this.drain()) return false
       if (!this.state.dirty) return true
-      this.update({ saving: true, error: null })
+      this.update({ saving: true, error: null, saveAsFailure: undefined })
       try {
         this.saveCapture = undefined
         const current = this.committedDocument!
@@ -554,7 +556,11 @@ export class DocumentFileSession {
       if (this.pending) await this.pending
       if (this.disposed || !await this.preserveDraft()) return false
       this.saveCapture = undefined
-      const saved = await this.documents.saveWithDialog(this.projection!.documentId, true)
+      const saved = await this.documents.saveWithDialog(this.projection!.documentId, true).catch(error => {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!this.disposed) this.update({ error: message, saveAsFailure: { attempt: (this.state.saveAsFailure?.attempt ?? 0) + 1, message } })
+        return null
+      })
       if (!saved) return false
       this.receiveSavedSource(saved)
       this.conflictPlan = null
@@ -617,6 +623,7 @@ export class DocumentFileSession {
   redo() { return this.navigateHistory('redo') }
   private receiveSavedSource(saved: DocumentSnapshot) {
     if (!isSourceDocumentModel(saved.model)) return
+    if (this.state.saveAsFailure) this.update({ saveAsFailure: undefined, error: this.state.error === this.state.saveAsFailure.message ? null : this.state.error })
     const capture = this.saveCapture
     if (!saved.dirty) this.diskSource = saved.model.source
     else if (capture?.documentId === saved.documentId && capture.epoch === saved.epoch) this.diskSource = capture.source

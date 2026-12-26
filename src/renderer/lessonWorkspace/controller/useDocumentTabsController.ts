@@ -217,12 +217,17 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (!editor) return
     return asCopy ? editor.saveAs() : editor.flush()
   }
+  // Ctrl+S preserves a pending Save As retry for this document only.
+  // Explicit tab menu and lifecycle saves still use their own save choice.
+  function savePrimary(tab: LessonFileTab) {
+    return tab.kind === 'document' ? documents.current.get(tab.id)?.flush('shortcut') : saveTab(tab.id)
+  }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
     if (!documentVisible.current) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'material') return 'none'
-    const saved = await saveTab(tab.id)
+    const saved = await savePrimary(tab)
     if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
     if (!saved && isOfficeTab(tab)) throw new Error('当前 Office 修改尚未保存，请处理编辑区提示')
     return 'document'
@@ -901,7 +906,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       else if (key === 's' && tab.kind !== 'material') {
         event.preventDefault()
         event.stopPropagation()
-        void saveTab(tab.id, event.shiftKey)
+        void (event.shiftKey ? saveTab(tab.id, true) : savePrimary(tab))
       }
     }
     window.addEventListener('keydown', keydown, true)
