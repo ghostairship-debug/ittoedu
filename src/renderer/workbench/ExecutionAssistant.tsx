@@ -45,7 +45,7 @@ import { GlxTurnUndo } from './GlxTurnUndo'
 import { createExecutionDelegationInteraction, type ExecutionDelegationInteraction, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
 import { ExecutionChangeReview, type ExecutionChangeReviewProps } from './ExecutionChangeReview'
 import type { UserCheckpointIndex } from '../../shared/workbench/executionReview'
-import { ExecutionQuestionCard } from './ExecutionQuestionCard'
+import { ExecutionQuestionCard, type QuestionDraft } from './ExecutionQuestionCard'
 import { ExecutionApprovalCard } from './ExecutionApprovalCard'
 import { htmlDraftDocumentId, pendingApproval, pendingQuestion } from './executionTimelineModel'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionModes, permissionDescriptions, permissionLabels, permissionShortLabels, type ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
@@ -1086,6 +1086,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const timelineWindow = useMemo<ExecutionTimelineWindowControl | undefined>(() => selectedTimelinePage && timelineReaders.current
     ? { page: selectedTimelinePage, ...timelineReaders.current } : undefined, [selectedTimelinePage])
   const openQuestion = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingQuestion : pendingQuestion(projection), [projection, selectedTimelinePage])
+  // Keep unfinished answers in this assistant only. An empty projection while
+  // switching conversations is not confirmation that the question has closed.
+  const questionDrafts = useRef(new Map<string, { key: string; draft: QuestionDraft }>())
+  const questionOwner = selectedTimelinePage?.conversationId ?? projection.conversationId
+  const questionKey = openQuestion ? `${openQuestion.runId}:${openQuestion.callId}` : ''
+  const savedAnswer = questionDrafts.current.get(questionOwner)
+  const questionLoaded = Boolean(selectedTimelinePage || projection.items.length)
+  useEffect(() => {
+    if (questionLoaded && questionDrafts.current.get(questionOwner)?.key !== questionKey) questionDrafts.current.delete(questionOwner)
+  }, [questionLoaded, questionOwner, questionKey])
   const openApproval = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingApproval : pendingApproval(projection), [projection, selectedTimelinePage])
   const reviewAPI = api
   const reviewLoader = useMemo(() => reviewAPI?.changeReview && active
@@ -2694,10 +2704,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </div>
         </article>)}
       </div>
-      {openQuestion && <ExecutionQuestionCard key={`${openQuestion.runId}:${openQuestion.callId}`} pending={openQuestion}
+      {openQuestion && <ExecutionQuestionCard key={questionKey} pending={openQuestion}
+        draft={savedAnswer?.key === questionKey ? savedAnswer.draft : undefined}
+        onDraft={draft => questionDrafts.current.set(questionOwner, { key: questionKey, draft })}
         onAnswer={api?.answer ? async answer => {
           const currentDraft = openQuestion.question.currentDraft ? await workbenchSelection.prepareQuestion(openQuestion.question) : undefined
           const record = await api.answer!({ runId: openQuestion.runId, callId: openQuestion.callId, answer, ...(currentDraft ? { currentDraft } : {}) })
+          if (questionDrafts.current.get(questionOwner)?.key === questionKey) questionDrafts.current.delete(questionOwner)
           if (runRef.current?.runId === record.runId) { setRun(record); runRef.current = record }
         } : undefined} />}
       {openApproval && <ExecutionApprovalCard key={`${openApproval.runId}:${openApproval.callId}`} pending={openApproval} readBlob={readTimelineBlob}

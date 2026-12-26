@@ -1,23 +1,35 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { answerProblem, type UserAnswer } from '../../shared/workbench/userQuestion'
 import { readableExecutionData, type PendingQuestion } from './executionTimelineModel'
 
+export interface QuestionDraft { chosen: number[]; other: string; scrollTop: number }
+
 export interface ExecutionQuestionCardProps {
   pending: PendingQuestion
+  draft?: QuestionDraft
+  onDraft?(draft: QuestionDraft): void
   /** Resolves once Main accepted the answer; a rejection keeps the card open with its reason. */
   onAnswer?(answer: UserAnswer): Promise<void>
 }
 
 /** A question pauses the run until this explicit answer is accepted. It never takes focus or answers by itself. */
-export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCardProps) {
+export function ExecutionQuestionCard({ pending, draft, onDraft, onAnswer }: ExecutionQuestionCardProps) {
   const { question } = pending
+  const panel = useRef<HTMLElement>(null)
   const [chosen, setChosen] = useState<number[]>([]), [other, setOther] = useState('')
   const [busy, setBusy] = useState(false), [submitted, setSubmitted] = useState(false), [error, setError] = useState('')
   const questionKey = `${pending.runId}:${pending.callId}`
   const currentQuestion = useRef(questionKey)
   currentQuestion.current = questionKey
-  useEffect(() => { setChosen([]); setOther(''); setBusy(false); setSubmitted(false); setError('') }, [questionKey])
+  useLayoutEffect(() => {
+    setChosen(draft?.chosen ?? []); setOther(draft?.other ?? ''); setBusy(false); setSubmitted(false); setError('')
+    if (panel.current) panel.current.scrollTop = draft?.scrollTop ?? 0
+  }, [questionKey])
+  const edit = (choices: number[], text: string) => {
+    setChosen(choices); setOther(text)
+    onDraft?.({ chosen: choices, other: text, scrollTop: panel.current?.scrollTop ?? 0 })
+  }
   const kind = question.responseKind ?? 'choice'
   const send = async (answer: UserAnswer) => {
     const problem = answerProblem(question, answer)
@@ -45,7 +57,8 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
     </div>
     <DismissibleError className="execution-question__error" message={error} onDismiss={() => setError('')} />
   </section>
-  return <section className="execution-question" aria-label="AI 的提问">
+  return <section ref={panel} className="execution-question" aria-label="AI 的提问"
+    onScroll={event => { if (!locked) onDraft?.({ chosen, other, scrollTop: event.currentTarget.scrollTop }) }}>
     <header><strong>{pending.delegation ? '子任务需要你的回答' : question.options.length ? 'AI 需要你的回答' : 'AI 需要你的文字回答'}</strong>
       <small>{question.options.length ? question.multiple ? '可多选，也可独立提交文字' : '点选一项或直接填写文字'
         : '填写后提交，任务会继续'}</small></header>
@@ -54,7 +67,7 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
       {question.options.map((option, index) => <button type="button" key={index} disabled={locked}
         className="execution-question__option" aria-pressed={question.multiple ? chosen.includes(index) : undefined}
         onClick={() => question.multiple
-          ? setChosen(value => value.includes(index) ? value.filter(item => item !== index) : [...value, index].sort((a, b) => a - b))
+          ? edit(chosen.includes(index) ? chosen.filter(item => item !== index) : [...chosen, index].sort((a, b) => a - b), other)
           : void send({ choices: [index] })}>
         <span>{readableExecutionData(option.label)}</span>
         {option.description && <small>{readableExecutionData(option.description)}</small>}
@@ -64,7 +77,7 @@ export function ExecutionQuestionCard({ pending, onAnswer }: ExecutionQuestionCa
       onClick={() => void send({ choices: chosen })}>提交选择</button>}
     <form className="execution-question__other" onSubmit={event => { event.preventDefault(); void send({ choices: [], other: note }) }}>
       <label>其他想法<textarea value={other} disabled={locked} rows={kind === 'free-text' ? 4 : 2}
-        onChange={event => setOther(event.target.value)} placeholder="直接填写你的想法，提交后同一任务继续" /></label>
+        onChange={event => edit(chosen, event.target.value)} placeholder="直接填写你的想法，提交后同一任务继续" /></label>
       <button type="submit" disabled={locked || !note}>提交文字回答</button>
     </form>
     <p className="execution-question__note" role={submitted ? 'status' : undefined}>{submitted ? '已提交回答，任务继续中…' : onAnswer

@@ -116,6 +116,38 @@ it('answers with free text, supports multiple choice, and keeps the card open wi
   await waitFor(() => expect(answer).toHaveBeenLastCalledWith({ runId: 'run', callId: 'request:0', answer: { choices: [0, 2] } }))
 })
 
+it('restores an unsent answer only for its own conversation and resumes the original question', async () => {
+  const answer = vi.fn<NonNullable<ExecutionDesktopAPI['answer']>>()
+    .mockResolvedValue({ runId: 'run' } as Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['answer']>>>)
+  const service = api(events({ ...single, multiple: true }), answer)
+  const other = { ...conversation, conversationId: 'c2', title: '另一个讨论' }
+  service.workspace = async () => ({ workspace, conversations: [conversation, other] })
+  service.conversations = async () => [conversation, other]
+  service.conversation = async (_workspace, id) => id === other.conversationId ? other : conversation
+  service.timeline = async id => foldExecutionEvents(emptyExecutionProjection(id),
+    events({ ...single, multiple: true }).map(event => ({ ...event, conversationId: id, runId: id === 'c1' ? 'run' : 'other' })))
+  mount(service)
+  const chat = async (title: string) => fireEvent.click(await screen.findByRole('button', { name: title }))
+  const question = () => screen.findByRole('region', { name: 'AI 的提问' })
+  const first = await question()
+  fireEvent.click(within(first).getByRole('button', { name: '简洁版' }))
+  fireEvent.change(within(first).getByLabelText('其他想法'), { target: { value: '先写一段' } })
+  fireEvent.scroll(first, { target: { scrollTop: 137 } })
+  await chat(other.title)
+  await waitFor(() => expect(first).not.toBeInTheDocument())
+  const second = await question()
+  expect(within(second).getByLabelText('其他想法')).toHaveValue('')
+  await chat(conversation.title)
+  await waitFor(() => expect(second).not.toBeInTheDocument())
+  const restored = await question()
+  expect(within(restored).getByLabelText('其他想法')).toHaveValue('先写一段')
+  expect(within(restored).getByRole('button', { name: '简洁版' })).toHaveAttribute('aria-pressed', 'true')
+  expect(restored.scrollTop).toBe(137)
+  expect(answer).not.toHaveBeenCalled()
+  fireEvent.click(within(restored).getByRole('button', { name: '提交文字回答' }))
+  expect(answer).toHaveBeenCalledExactlyOnceWith({ runId: 'run', callId: 'request:0', answer: { choices: [], other: '先写一段' } })
+})
+
 it('M30 takes a real free-text answer without inventing choice options', async () => {
   const answer = vi.fn<NonNullable<ExecutionDesktopAPI['answer']>>(async () => ({ runId: 'run' }) as Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['answer']>>> )
   const question: UserQuestionView = { text: '请用一句话说明本课目标。', responseKind: 'free-text', multiple: false, options: [] }
