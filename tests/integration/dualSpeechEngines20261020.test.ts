@@ -56,7 +56,7 @@ async function fixture(fetchImpl?: typeof fetch, localImpl?: LocalSpeechSynthesi
 
 it('discovers two independent engines and keeps an omitted engine local even when only a remote connection is configured', async () => {
   const f = await fixture()
-  const available = f.service.discover('author').filter(row => row.kind === 'speech' && row.status === 'available')
+  const available = (await f.service.discover('author')).filter(row => row.kind === 'speech' && row.status === 'available')
   expect(available).toEqual(expect.arrayContaining([
     expect.objectContaining({ engine: 'local', route: 'windows-local', model: 'Windows.SystemSpeech', billing: 'local', availabilityBasis: 'installed-voices' }),
     expect.objectContaining({ engine: 'remote', route: 'remote', model: 'fixture-narration-v2', billing: 'metered', speech: remote.speech, availabilityBasis: 'configuration' }),

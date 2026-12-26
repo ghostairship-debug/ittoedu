@@ -21,7 +21,7 @@ describe('M27-M29 host service wiring', () => {
       web: { search: vi.fn(async () => ({ status: 'not-configured' })), open: webOpen },
       mcp: { discover: vi.fn(async () => ({ status: 'not-configured' })), invoke: vi.fn(async () => ({ status: 'rejected' })),
         readResource: vi.fn(() => ({ mimeType: 'image/png', bytes: new Uint8Array(0) })), lookup: vi.fn(async () => ({ status: 'unknown' })) },
-      media: { discover: vi.fn(() => [{ kind: 'speech', status: 'not-configured' }]), start: vi.fn(async () => ({ status: 'not-configured' })) },
+      media: { discover: vi.fn(async () => [{ kind: 'speech', status: 'not-configured' }]), start: vi.fn(async () => ({ status: 'not-configured' })) },
     }
     const host = coordinator(services)
     await host.beginRun(grant())
@@ -29,7 +29,7 @@ describe('M27-M29 host service wiring', () => {
     expect(status).toHaveBeenCalledWith({ runId: 'host-run', kind: 'image', jobId: 'image-1' })
     expect(await host.webOpen('host-run', { url: 'https://example.org/' })).toMatchObject({ kind: 'read', data: { status: 'opened' } })
     expect(webOpen).toHaveBeenCalledWith({ runId: 'host-run', url: 'https://example.org/', signal: undefined })
-    expect(host.mediaDiscover('host-run')).toMatchObject({ kind: 'read', data: [{ status: 'not-configured' }] })
+    expect(await host.mediaDiscover('host-run')).toMatchObject({ kind: 'read', data: [{ status: 'not-configured' }] })
     expect(await host.mediaStart('host-run', { kind: 'speech', prompt: 'hello' })).toMatchObject({ kind: 'read', data: { status: 'not-configured' } })
     expect(await host.mcpDiscover('host-run')).toMatchObject({ kind: 'read', data: { status: 'not-configured' } })
     expect(await host.runCompute('host-run', 'no-backend', { language: 'python', code: 'print(1)' })).toMatchObject({

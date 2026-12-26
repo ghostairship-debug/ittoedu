@@ -99,6 +99,7 @@ interface RunState {
   stopped: boolean
   writable: boolean
   capabilities: ReadonlyMap<CapabilityKey, MediaCapability>
+  prepareLocalSpeech?: () => Promise<void>
   unavailableReasons?: Partial<Record<CapabilityKey, string>>
   controllers: Set<AbortController>
 }
@@ -144,7 +145,8 @@ export class MediaCapabilityService {
   }
 
   /** The caller has already resolved the real Connection and frozen run scope. */
-  beginRun(runId: string, input: { writable: boolean; capabilities?: readonly MediaCapability[]; unavailableReasons?: Partial<Record<CapabilityKey, string>> }): void {
+  beginRun(runId: string, input: { writable: boolean; capabilities?: readonly MediaCapability[]; unavailableReasons?: Partial<Record<CapabilityKey, string>>
+    loadLocalSpeech?: () => Promise<{ capability?: MediaLocalSpeechCapability; reason?: string }> }): void {
     if (this.runs.has(runId)) throw new Error('媒体任务已开始')
     const capabilities = new Map<CapabilityKey, MediaCapability>()
     for (const capability of input.capabilities ?? []) {
@@ -152,13 +154,25 @@ export class MediaCapabilityService {
       if (!kinds.includes(capability.kind) || capabilities.has(key)) throw new Error('媒体连接能力重复或无效')
       capabilities.set(key, structuredClone(capability))
     }
-    this.runs.set(runId, { stopped: false, writable: input.writable, capabilities, unavailableReasons: structuredClone(input.unavailableReasons), controllers: new Set() })
+    const run: RunState = { stopped: false, writable: input.writable, capabilities, unavailableReasons: structuredClone(input.unavailableReasons), controllers: new Set() }
+    const load = input.loadLocalSpeech
+    if (load && !capabilities.has('speech:local')) {
+      // Enumerating installed voices starts a Windows helper. Only a media request needs those facts.
+      let pending: Promise<void> | undefined
+      run.prepareLocalSpeech = () => pending ??= load().then(({ capability, reason }) => {
+        if (capability) capabilities.set('speech:local', structuredClone(capability))
+        else if (reason) (run.unavailableReasons ??= {})['speech:local'] = reason
+      })
+    }
+    this.runs.set(runId, run)
   }
 
-  discover(runId: string): readonly { kind: GeneratedMediaKind; status: 'available' | 'not-configured'; reason?: string;
+  async discover(runId: string): Promise<readonly { kind: GeneratedMediaKind; status: 'available' | 'not-configured'; reason?: string;
     engine?: SpeechEngine; model?: string; route?: 'remote' | 'windows-local'; billing?: MediaCapability['billing']; speech?: SpeechCapability;
-    availabilityBasis?: 'installed-voices' | 'configuration' }[] {
+    availabilityBasis?: 'installed-voices' | 'configuration' }[]> {
     const run = this.requireRun(runId)
+    if (!run.stopped) await run.prepareLocalSpeech?.()
+    if (run.stopped || this.runs.get(runId) !== run) throw new Error('任务已停止')
     const entries = [{ kind: 'speech' as const, engine: 'local' as const }, { kind: 'speech' as const, engine: 'remote' as const },
       { kind: 'video' as const, engine: undefined }, { kind: 'music' as const, engine: undefined }]
     return entries.map(({ kind, engine }) => {
@@ -179,7 +193,12 @@ export class MediaCapabilityService {
     if (bad) return { status: 'rejected', kind: input.kind, reason: bad }
     if (run.stopped || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
     if (!run.writable) return { status: 'rejected', kind: input.kind, reason: '当前任务没有媒体生成授权' }
-    const key = capabilityKey(input.kind, input.engine), capability = run.capabilities.get(key), adapter = this.adapters.get(input.kind)
+    const key = capabilityKey(input.kind, input.engine)
+    if (key === 'speech:local' && run.prepareLocalSpeech) {
+      await run.prepareLocalSpeech()
+      if (run.stopped || this.runs.get(runId) !== run || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
+    }
+    const capability = run.capabilities.get(key), adapter = this.adapters.get(input.kind)
     const diagnostic = (!capability ? run.unavailableReasons?.[key] ?? (input.engine !== 'remote' ? run.unavailableReasons?.[input.kind] : undefined) : undefined) ?? capabilityDiagnostic(capability)
     if (diagnostic || !capability || !adapter) return { status: 'not-configured', kind: input.kind, reason: diagnostic ?? '当前连接没有已验证可用的媒体生成通道' }
     const controller = new AbortController()

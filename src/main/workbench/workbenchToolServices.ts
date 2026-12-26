@@ -573,13 +573,11 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         openImages.beginRun(grant.runId)
         await mcp.beginRun(grant.runId, managedBrowserGrantForRun(grant))
         approvals.beginRun(grant.runId, input => !controller.signal.aborted && browserTaskActionWithinGrant(grant, input))
-        const localSpeech = await speech.discoverLocal()
         const remoteSpeech = speechConnectionCapability(speechSelection)
         controller.signal.throwIfAborted()
         media.beginRun(grant.runId, { writable: grant.actor === 'agent' && !!grant.fileAccess && grant.fileAccess.permission !== 'read-only',
-          capabilities: [...(localSpeech.capability ? [localSpeech.capability] : []), ...(remoteSpeech ? [remoteSpeech] : [])],
-          unavailableReasons: { ...(localSpeech.reason ? { 'speech:local': localSpeech.reason } : {}),
-            ...(!remoteSpeech ? { 'speech:remote': speechSelection.unavailableReason ?? '本次任务未配置远程语音 API。' } : {}) } })
+          capabilities: remoteSpeech ? [remoteSpeech] : [], loadLocalSpeech: () => speech.discoverLocal(),
+          unavailableReasons: remoteSpeech ? {} : { 'speech:remote': speechSelection.unavailableReason ?? '本次任务未配置远程语音 API。' } })
       } catch (error) {
         controller.abort(); deliverySignals.delete(grant.runId)
         runGrants.delete(grant.runId); speechSelections.delete(grant.runId); materialIds.delete(grant.runId)

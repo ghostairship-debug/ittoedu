@@ -1297,9 +1297,9 @@ export class HostToolCoordinator {
   async lookupMcp(runId: string, operationId: string): Promise<unknown | null> {
     return this.mcpResultSources(await this.services.mcp?.lookup(runId, operationId) ?? null)
   }
-  mediaDiscover(runId: string): ToolResult {
+  async mediaDiscover(runId: string): Promise<ToolResult> {
     this.builtInRun(runId)
-    return this.services.media ? { kind: 'read', data: this.services.media.discover(runId) }
+    return this.services.media ? { kind: 'read', data: await this.services.media.discover(runId) }
       : this.serviceUnavailable('媒体生成服务尚未配置')
   }
   async mediaStart(runId: string, input: { kind: 'speech' | 'video' | 'music'; prompt: string; durationSeconds?: number; language?: string;
