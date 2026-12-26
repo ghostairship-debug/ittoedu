@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { MoreHorizontal, Sparkles } from 'lucide-react'
 import { ColorSwatchPanel, type ColorSwatchVariant } from '../color/ColorSwatchPanel'
 import { CommandMenuItems, moveMenuFocus, type MenuCommand } from '../commands/CommandMenu'
-import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from './placeQuickBar'
+import { placeQuickBar, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from './placeQuickBar'
 import './quickBar.css'
 
 interface QuickBarState {
@@ -24,7 +24,7 @@ const keepSelection = (event: SyntheticEvent) => event.preventDefault()
 
 export interface SelectionQuickBarProps {
   /** Client rectangle of the selection (for several objects, their union). */
-  anchor: QuickBarRect | null
+  anchor: QuickBarAnchor | null
   /** Visible client area the bar stays inside. */
   bounds: QuickBarBounds | null
   /** Prefer clearing the whole text area, falling back to the selection if it fills the viewport. */

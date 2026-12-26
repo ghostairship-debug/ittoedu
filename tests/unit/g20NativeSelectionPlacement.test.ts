@@ -11,6 +11,23 @@ function expectInsideCanvas(position: ReturnType<typeof placeQuickBar>, size = b
   expect(position.top + size.height).toBeLessThanOrEqual(canvas.bottom)
 }
 
+it('places the bar beside actual text and clears an adjacent line within its height', () => {
+  const current = { left: 360, top: 141, width: 150, height: 17 }
+  const next = { left: 360, top: 164, width: 255, height: 17 }
+  const anchor = { ...current, width: 820, textRows: [current, next] }
+  const position = placeQuickBar(anchor, canvas, bar)
+  expect(position).toEqual({ left: 623, top: 132.5, placement: 'beside' })
+  expectInsideCanvas(position)
+})
+
+it('keeps the vertical fallback when there is no room at the end of a text line', () => {
+  const text = { left: 320, top: 132, width: 682, height: 20 }
+  const anchor = { ...text, width: 75, textRows: [text] }
+  const position = placeQuickBar(anchor, canvas, bar)
+  expect(position).toEqual({ left: 320, top: 160, placement: 'below' })
+  expectInsideCanvas(position)
+})
+
 it('M21 puts the quick bar above the selection, left-aligned, like the text editing toolbar', () => {
   const anchor = { left: 500, top: 400, width: 200, height: 100 }
   const position = placeQuickBar(anchor, canvas, bar)

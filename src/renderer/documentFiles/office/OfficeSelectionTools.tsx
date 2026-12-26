@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import type { ExecutionFileContext, ExecutionFileReference } from '../../../shared/workbench/fileContext'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import { QuickBarButton, SelectionQuickBar, type SelectionQuickBarProps } from '../../editing/quickbar/SelectionQuickBar'
-import { visibleBounds, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
+import { textBarAnchor, visibleBounds, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { usePointerGesture } from '../../editing/quickbar/usePointerGesture'
 import { ElementAiCard } from '../../workbench/elementCards/ElementAiCard'
 import { elementCards, useElementCard } from '../../workbench/elementCards/elementCardController'
@@ -35,7 +35,7 @@ export interface OfficeSelection {
 
 function useSelectionPlace(active: boolean, view: () => HTMLElement | null, measure: () => QuickBarRect | null, identity: string, placementKey?: string | number) {
   const latest = useRef({ view, measure }); latest.current = { view, measure }
-  const [place, setPlace] = useState<{ identity: string; anchor: QuickBarRect; bounds: QuickBarBounds } | null>(null)
+  const [place, setPlace] = useState<{ identity: string; anchor: QuickBarAnchor; bounds: QuickBarBounds } | null>(null)
   useLayoutEffect(() => {
     if (!active) { setPlace(null); return }
     let frame = 0
@@ -78,7 +78,10 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   const host = useContext(OfficeSelectionHost)
   const latestHost = useRef(host); latestHost.current = host
   const visible = active && !host?.closing
-  const place = useSelectionPlace(visible, viewport, measure, selectionKey, placementKey)
+  const place = useSelectionPlace(visible, viewport, () => {
+    const anchor = measure(), editor = selection?.scope === 'paragraph' && viewport()
+    return anchor && editor ? textBarAnchor(anchor, editor, '[data-paragraph-index]') : anchor
+  }, selectionKey, placementKey)
   const pointerGesture = usePointerGesture(visible ? viewport() : null)
   const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean } | null>(null)
   const opened = useRef(opening); opened.current = opening

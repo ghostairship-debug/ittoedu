@@ -6,7 +6,7 @@ import { capturePlainTextSelection, workbenchSelection } from '../workbench/Sele
 import { TextAiButton } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit } from '../document/documentSelectionCommands'
 import { SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
-import { visibleBounds } from '../editing/quickbar/placeQuickBar'
+import { textBarAnchor, visibleBounds, type QuickBarAnchor } from '../editing/quickbar/placeQuickBar'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { sourcePreviewEffect, sourcePreviewExtensions } from '../document/editPreviewWidgets'
 import { Compartment, EditorState, type ChangeSet, type Text as EditorText } from '@codemirror/state'
@@ -175,13 +175,14 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     })
   }, [props.documentId, props.active])
   const selected = selection?.ranges?.[0]
-  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: ReturnType<typeof visibleBounds> } | null>(null)
+  const [placement, setPlacement] = useState<{ anchor: QuickBarAnchor; bounds: ReturnType<typeof visibleBounds> } | null>(null)
   useEffect(() => {
     const editor = view.current
     if (!selected || !editor || props.active === false) { setPlacement(null); return }
     const update = () => {
       const anchor = rangeRect(editor, draft.current, selected), bounds = visibleBounds(editor.scrollDOM)
-      setPlacement(anchor && anchor.top < bounds.bottom && anchor.bottom > bounds.top ? { anchor, bounds } : null)
+      setPlacement(anchor && anchor.top < bounds.bottom && anchor.bottom > bounds.top
+        ? { anchor: textBarAnchor(anchor, editor.contentDOM, '.cm-line'), bounds } : null)
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
