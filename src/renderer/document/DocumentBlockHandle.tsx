@@ -7,17 +7,17 @@ export const DOCUMENT_BLOCK_DRAG_MIME = 'application/x-guoling-document-block'
 export interface DocumentBlockHandleProps {
   blockId: string | null
   rect: { left: number; top: number; height: number } | null
-  commands: readonly MenuCommand[]
+  commands(blockId: string): readonly MenuCommand[]
   disabledReason?: string | null
   onDragStart?(blockId: string): void
 }
 
-/** The host supplies the active caret block, its visible rect and already-bound commands. */
+/** Keep the handle positioned while typing. Only an open menu needs the block commands. */
 export function DocumentBlockHandle({ blockId, rect, commands, disabledReason, onDragStart }: DocumentBlockHandleProps) {
   const [menu, setMenu] = useState(false)
   useEffect(() => setMenu(false), [blockId])
   if (!blockId || !rect || rect.height <= 0) return null
-  const blocked = commands.map(command => ({ ...command, disabledReason: disabledReason ?? command.disabledReason }))
+  const blocked = menu ? commands(blockId).map(command => ({ ...command, disabledReason: disabledReason ?? command.disabledReason })) : []
   const at = { x: Math.max(4, rect.left - 30), y: rect.top + Math.min(rect.height, 28) }
   return createPortal(<div className="document-block-handle" data-block-id={blockId} style={{ position: 'fixed', left: at.x, top: rect.top, zIndex: 20 }}>
     <button type="button" aria-label="段落操作" draggable={!disabledReason}
