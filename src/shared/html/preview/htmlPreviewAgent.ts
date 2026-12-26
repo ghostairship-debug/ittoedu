@@ -94,7 +94,7 @@ type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKe
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
-type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
+type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[]; previewKey?: string }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
 type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
 type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles | InnerAction
@@ -661,11 +661,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   let markers: HTMLDivElement | null = null
   let markerContent: ShadowRoot | null = null
   const markerByHandle = new Map<string, HTMLDivElement>()
-  const drawMarkers = () => {
+  const drawMarkers = (resizing?: MessagePort) => {
     if (!visible) { tracking.withoutTracking(() => markers?.remove()); return }
     const measurements = readAuthoring(() => {
       cardReports()
       if (!editMode || !visible) return []
+      if (resizing && selected) {
+        const node = nodes.get(selected)
+        const measured = isPreviewNode(node) && authoring.geometry(node)
+        if (measured) resizing.postMessage({ frame: measured.frame, parentToInstance: measured.parentToInstance })
+      }
       const documents = authoring.documents()
       return [...candidates].flatMap(handle => {
         if (handle === selected) return [] // The host draws the selection and its handles.
@@ -1247,6 +1252,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   win.addEventListener('pointerdown', dragImage)
   win.addEventListener('pointerup', endImageDrag)
   win.addEventListener('pointercancel', endImageDrag)
+  const previewGeometry = (key: string, geometry: ComponentAuthorGeometry | null) => {
+    if (elementPreview.preview(key, geometry)) return false
+    tracking.withoutTracking(() => authoring.previewGeometry(key, geometry, previewMoves))
+    frameBridge.previewGeometry(key, geometry)
+    return true
+  }
   const onMessage = (event: MessageEvent<Command>) => tracking.previewRead(() => {
     if (event.source !== win.parent || !event.data || typeof event.data !== 'object') return
     const message = event.data
@@ -1313,6 +1324,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.styles') {
+      // Restore the exact pre-gesture style for comparison and apply the
+      // committed style in this same task, with no intermediate paint.
+      if (typeof message.previewKey === 'string') previewGeometry(message.previewKey, null)
       const updates = new Map<HTMLStyleElement, string>()
       const sheets = Array.from(doc.querySelectorAll<HTMLStyleElement>('style'))
       const reject = () => event.ports[0]?.postMessage(false)
@@ -1443,10 +1457,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.authoring-preview') {
       if (typeof message.authorKey !== 'string' || message.geometry !== null && !previewGeometrySchema.safeParse(message.geometry).success) return
-      if (elementPreview.preview(message.authorKey, message.geometry)) return
-      tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry, previewMoves))
-      frameBridge.previewGeometry(message.authorKey, message.geometry)
-      drawMarkers()
+      if (previewGeometry(message.authorKey, message.geometry)) drawMarkers(event.ports[0])
       return
     }
     if (message.type === 'html-preview.authoring-records') {

@@ -5,12 +5,12 @@ import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
 export async function applyStyles(frame: HTMLIFrameElement, loadId: string, styles: NonNullable<HtmlDevelopmentStatus['styles']>,
-  inline: HtmlPreviewStylePatch[]) {
+  inline: HtmlPreviewStylePatch[], previewKey?: string) {
   const channel = new MessageChannel()
   const applied = await new Promise<boolean>(resolve => {
     const timeout = setTimeout(() => resolve(false), 3000)
     channel.port1.onmessage = event => { clearTimeout(timeout); resolve(event.data === true) }
-    frame.contentWindow?.postMessage({ type: 'html-preview.styles', loadId, styles, inline }, '*', [channel.port2])
+    frame.contentWindow?.postMessage({ type: 'html-preview.styles', loadId, styles, inline, ...(previewKey && { previewKey }) }, '*', [channel.port2])
   }).finally(() => channel.port1.close())
   if (!applied) throw new Error('未能确认页面中的原样式，当前画面已保留。请刷新当前稿。')
 }

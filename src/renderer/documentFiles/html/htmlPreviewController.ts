@@ -9,11 +9,12 @@ import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringReco
 import { htmlRunSpan, isTextRunStyle } from '../../../shared/html/htmlTextRunStyle'
 import { textBlockAddress } from '../../../shared/html/preview/authoringDom'
 import { equalComponentValue } from '../../../shared/componentValue'
-import type { HtmlWriterPatch, HtmlWriterRequest } from '../../../shared/html/preview/contracts'
+import { componentAuthorGeometryObservationSchema, type HtmlWriterPatch, type HtmlWriterRequest } from '../../../shared/html/preview/contracts'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
+const measuredFrame = componentAuthorGeometryObservationSchema.pick({ frame: true, parentToInstance: true })
 type PendingSelection = {
   handle: string
   selection?: HtmlTargetReport['selection']
@@ -89,6 +90,7 @@ export class HtmlPreviewController {
   private contentEditing = false
   private writing = 0
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
+  private geometryCommit?: { operationId: string; authorKey: string; baseRevision: number }
   private resolvingSelection: PendingSelection | null = null
   private requestSerial = 0
   private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
@@ -113,6 +115,9 @@ export class HtmlPreviewController {
 
   updateCommitted(snapshot: DocumentSnapshot, analysis?: HtmlSourceAnalysis, patchedText = false): void {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
+    // A reload or another edit can supersede the inline style handoff.
+    if (this.geometryCommit && snapshot.revision > this.geometryCommit.baseRevision)
+      this.previewGeometry(this.geometryCommit.authorKey, null)
     this.bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
     const changed = snapshot.revision > this.revision
     if (changed) {
@@ -512,11 +517,43 @@ export class HtmlPreviewController {
   }
   async editGeometry(geometry: NonNullable<NonNullable<HtmlTargetReport['authoring']>['record']['overrides']['geometry']>, target?: HtmlSelectedTarget,
     frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
-    return this.edit({ kind: 'geometry', geometry }, target, frame)
+    const authorKey = target?.report.authoring?.authorKey
+    if (!authorKey || target?.report.scriptCreated || this.lease.development?.running) {
+      if (authorKey) this.previewGeometry(authorKey, null)
+      return this.edit({ kind: 'geometry', geometry }, target, frame)
+    }
+    // The snapshot and the IPC receipt can arrive in either order. Keep the
+    // preview painted until the matching source patch takes ownership.
+    if (this.geometryCommit) this.previewGeometry(this.geometryCommit.authorKey, null)
+    const pending = { operationId: crypto.randomUUID(), authorKey, baseRevision: this.revision }
+    this.geometryCommit = pending
+    let result: HtmlPreviewEditOutcome | undefined
+    try {
+      result = await this.edit({ kind: 'geometry', geometry }, target, frame, pending.operationId)
+      return result
+    } finally {
+      if (result?.status !== 'applied' && this.geometryCommit === pending) this.previewGeometry(authorKey, null)
+    }
   }
-  previewGeometry(authorKey: string, geometry: NonNullable<NonNullable<HtmlTargetReport['authoring']>['record']['overrides']['geometry']> | null): void {
+  takeGeometryPreview(operationId?: string) {
+    if (!this.geometryCommit || this.geometryCommit.operationId !== operationId) return
+    const { authorKey } = this.geometryCommit
+    this.geometryCommit = undefined
+    return authorKey
+  }
+  previewGeometry(authorKey: string, geometry: NonNullable<NonNullable<HtmlTargetReport['authoring']>['record']['overrides']['geometry']> | null,
+    onLayout?: (value: z.infer<typeof measuredFrame>) => void): void {
     if (!this.active) return
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-preview', loadId: this.lease.loadId, authorKey, geometry }, '*')
+    if (this.geometryCommit?.authorKey === authorKey) this.geometryCommit = undefined
+    const message = { type: 'html-preview.authoring-preview', loadId: this.lease.loadId, authorKey, geometry }
+    if (!onLayout) return this.iframe.contentWindow?.postMessage(message, '*')
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = ({ data }) => {
+      port1.close()
+      const parsed = measuredFrame.safeParse(data)
+      if (this.active && parsed.success) onLayout(parsed.data)
+    }
+    this.iframe.contentWindow?.postMessage(message, '*', [port2])
   }
   async editImage(image: { name: string; mimeType: string; bytes: Uint8Array }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'image', ...image }, target)
@@ -531,12 +568,13 @@ export class HtmlPreviewController {
     return this.edit({ kind: 'inline-image', ...image }, { report, resolved })
   }
 
-  private async edit(change: HtmlEditIntent, captured?: HtmlSelectedTarget, frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
+  private async edit(change: HtmlEditIntent, captured?: HtmlSelectedTarget, frame?: NonNullable<HtmlTargetReport['geometry']>['frame'],
+    operationId = crypto.randomUUID()): Promise<HtmlPreviewEditOutcome> {
     const target = captured ?? this.selected
     if (!target || !this.active || target.resolved.status !== 'editable'
       || target.resolved.locator.revision !== this.revision) return { status: 'rejected', reason: 'stale-revision' }
     const request: Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }> = { type: 'html-preview.edit',
-      operationId: crypto.randomUUID(), documentId: this.lease.documentId, epoch: this.lease.epoch,
+      operationId, documentId: this.lease.documentId, epoch: this.lease.epoch,
       baseRevision: this.revision, bindingVersion: this.bindingVersion,
       leaseId: this.lease.leaseId, loadId: this.lease.loadId, target: target.report.handle,
       change: change.kind === 'image' ? { ...change, bytes: Uint8Array.from(change.bytes) } : change }

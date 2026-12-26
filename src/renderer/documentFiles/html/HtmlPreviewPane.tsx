@@ -342,7 +342,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     [source, committed.undoDepth, analysis])
   const pendingChanges = pendingSourceDraft || !!retainedDrafts.length || contentEditing || committed.humanEditingBlocked
   const [structureMounted, setStructureMounted] = useState(false)
-  const [gestureFrame, setGestureFrame] = useState<HtmlFrame | null>(null)
+  const [gestureFrame, setGestureFrame] = useState<(HtmlFrame & { parentToInstance?: HtmlFrame['transform'] }) | null>(null)
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
     keyboard?: { x: number; y: number }
     target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: HtmlFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
@@ -411,7 +411,13 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     current.geometry = result.geometry
     current.frame = result.frame
     setGestureFrame(result.frame)
-    current.broker.previewGeometry(current.authorKey, result.geometry)
+    // Changing a box size can reflow its grid/flex parent. Only use the
+    // measured frame for the overlay, never as the basis of the next delta.
+    const reflow = current.gesture.mode === 'resize' && (result.geometry.width || result.geometry.height)
+    current.broker.previewGeometry(current.authorKey, result.geometry, reflow ? measured => {
+      setGestureFrame(previous => previous === result.frame
+        ? { ...measured.frame, parentToInstance: measured.parentToInstance } : previous)
+    } : undefined)
   }
   const updateTransform = (event: ReactPointerEvent) => {
     if (!transform.current || event.pointerId !== transform.current.pointerId) return
@@ -433,13 +439,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     transform.current = null
     try {
       if (current.geometry && Object.keys(current.geometry).length) {
-        // Restore the exact pre-drag style before the source patch checks it.
-        current.broker.previewGeometry(current.authorKey, null)
         const result = await current.broker.editGeometry(current.geometry, current.target, current.frame ?? undefined)
         if (result?.status === 'rejected') setIssue('对象已变化，位置未应用；请重新选择。')
-      }
+      } else current.broker.previewGeometry(current.authorKey, null)
     } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
-    finally { current.broker.previewGeometry(current.authorKey, null); setGestureFrame(null) }
+    finally { if (!transform.current) setGestureFrame(null) }
   }
   const finishTransform = async (event: ReactPointerEvent) => {
     if (!transform.current || event.pointerId !== transform.current.pointerId) return
@@ -466,7 +470,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
         width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
     }
-    const local = gestureFrame ?? geometry.frame, matrix = frameToSpaceMatrix(local, geometry.parentToInstance)
+    const local = gestureFrame ?? geometry.frame
+    const matrix = frameToSpaceMatrix(local, gestureFrame?.parentToInstance ?? geometry.parentToInstance)
     const points = [{ x: 0, y: 0 }, { x: local.width, y: 0 }, { x: local.width, y: local.height }, { x: 0, y: local.height }].map(point => transformPoint(matrix, point))
     const xs = points.map(point => canvas.left + point.x * canvas.scale)
     const ys = points.map(point => canvas.top + point.y * canvas.scale)
@@ -745,7 +750,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             setStale(true)
           }
           if (inline && frame.current) {
-            if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline).catch(reload)
+            if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline,
+              instance.takeGeometryPreview(committed.undoHead?.operationId)).catch(reload)
           } else {
             const patch = canPatch && observedTextPatch(prior.authoring.source, analysis.authoring.source)
             if (patch) {
