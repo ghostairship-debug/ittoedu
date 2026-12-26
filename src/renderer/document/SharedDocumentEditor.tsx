@@ -28,7 +28,8 @@ import { markdown } from '@codemirror/lang-markdown'
 import { foldGutter, foldEffect } from '@codemirror/language'
 import { parseDocumentMarkdown, serializeDocumentMarkdown, type MarkdownDocument, type MarkdownOptions } from '../../shared/document/markdown'
 import type { DocumentDiagnostic, DocumentSelection, DocumentContextSelection, DocumentPoint } from '../../shared/document/ports'
-import { mapDocumentSelectionToSource, type MarkdownSourceMap } from '../../shared/document/markdownSourceMap'
+import { mapDocumentSelectionToSource, slotKey, type MarkdownSourceMap } from '../../shared/document/markdownSourceMap'
+import { editorOffset, sourceOffset } from '../documentFiles/plainTextSourceMapping'
 import type { TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { buildFlowTextStyleCss } from '../../shared/flowRichText'
 import { Plugin, PluginKey } from 'prosemirror-state'
@@ -298,6 +299,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const flowDrag=useRef<{sourceId:string;rects:Map<string,DOMRect>;wrap:'none'|'left'|'right'|'both';widthPercent?:number;height:number;commit:Promise<((drop:FlowObjectDrop)=>Promise<void>)|null>;preview:FlowObjectDropPreview|null}|null>(null)
   const objectPreviewPlugin=useMemo(()=>flowObjectDropPreviewPlugin(),[])
   const documentScope = (props.contentScope ?? 'document') === 'document'
+  const markdownFile = props.target === 'file' && !props.lightTextFormatting
   const [format, setFormat] = useState<ReturnType<typeof readDocumentFormatting>>({ color: undefined, highlightColor: undefined, paragraphType: '', fontFamily: undefined, fontSize: undefined, flags: { bold: false, italic: false, underline: false, strike: false, emphasis: false } })
   const [mode, setMode] = useState<'layout' | 'source'>(documentScope ? props.initialMode ?? (props.sourceDraft === undefined ? 'layout' : 'source') : 'layout')
   const [diagnostics, setDiagnostics] = useState<DocumentDiagnostic[]>(() => [...(props.sourceDiagnostics ?? props.projectionDiagnostics ?? [])])
@@ -774,8 +776,20 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (restoreSourceSelection.current && sourceSelection.current) {
         restoreSourceSelection.current = false
         const selected = sourceSelection.current
-        const range = layoutPreviewRange(editor.view.state.doc, { editId: 'mode-selection', target: { kind: 'markdown-range', from: Math.min(selected.anchor, selected.head), to: Math.max(selected.anchor, selected.head) }, value: '', cancel() {} }, mapRef.current)
-        if (range) editor.view.updateState(editor.view.state.apply(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, selected.anchor <= selected.head ? range.from : range.to, selected.anchor <= selected.head ? range.to : range.from))))
+        const { state } = editor.view
+        // A caret at a formatting boundary may have a mapped glyph on only one side.
+        // Resolve that glyph, then collapse to the same edge in the rendered paragraph.
+        const caret = markdownFile && selected.anchor === selected.head ? sourceOffset(draft.current, selected.head) : undefined
+        const unit = caret === undefined ? undefined : mapRef.current.blocks.find(block => block.from <= caret && block.to >= caret)
+          ?.slots.flatMap(slot => slot.units).find(unit => unit.from === caret || unit.to === caret)
+        const from = unit?.from ?? caret ?? Math.min(selected.anchor, selected.head)
+        const to = unit?.to ?? caret ?? Math.max(selected.anchor, selected.head)
+        const range = layoutPreviewRange(state.doc, { editId: 'mode-selection', target: { kind: 'markdown-range', from, to }, value: '', cancel() {} }, mapRef.current)
+        if (range) {
+          const selection = unit ? TextSelection.create(state.doc, caret === unit.from ? range.from : range.to)
+            : TextSelection.create(state.doc, selected.anchor <= selected.head ? range.from : range.to, selected.anchor <= selected.head ? range.to : range.from)
+          editor.view.updateState(state.apply(state.tr.setSelection(selection)))
+        }
       } else if (layoutSelection.current) {
         try { editor.view.updateState(editor.view.state.apply(editor.view.state.tr.setSelection(Selection.fromJSON(editor.view.state.doc, layoutSelection.current)))) } catch { /* The owner may have replaced the selected block. */ }
       }
@@ -1114,7 +1128,15 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (!layout.current?.flush()) return
       if (deferredLayoutSource) materializeSource(true)
       const state = layout.current.view.state, anchor = editorPositionToPoint(state.doc, state.selection.anchor), head = editorPositionToPoint(state.doc, state.selection.head)
-      if (anchor && head) {
+      if (markdownFile && state.selection.empty && anchor) {
+        // A caret has no writable text range. Map the insertion edge separately
+        // so the selection used for AI edits continues to require visible text.
+        const units = mapRef.current.blocks.find(block => block.blockId === anchor.blockId)
+          ?.slots.find(slot => slot.key === slotKey(anchor.slot))?.units
+        const raw = units?.[anchor.offset - 1]?.to ?? units?.[anchor.offset]?.from
+        const position = raw === undefined ? null : editorOffset(draft.current, raw)
+        sourceSelection.current = position === null ? null : { anchor: position, head: position }
+      } else if (anchor && head) {
         const mapped = mapDocumentSelectionToSource(draft.current, mapRef.current, { kind: 'text', revision: latest.current.revision, anchor, head })
         if (mapped.status === 'mapped' && mapped.ranges.length) { const from = mapped.ranges[0].from, to = mapped.ranges.at(-1)!.to; sourceSelection.current = state.selection.anchor <= state.selection.head ? { anchor: from, head: to } : { anchor: to, head: from } }
       }
