@@ -1,15 +1,48 @@
-import { useEffect, useState } from 'react'
-import { File, Folder } from 'lucide-react'
+import { useEffect, useState, type KeyboardEventHandler } from 'react'
+import { Braces, File, FileCode2, FileText, Folder, FolderOpen, Image, Layers, Palette, Presentation, Table2, type LucideIcon } from 'lucide-react'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
+import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 
 type Hit = { name: string; path: string; kind: 'folder' | 'file' }
 type Page = { id: string; prefix: string; cursor?: string }
 
+function fileIcon(name: string): [LucideIcon, string] {
+  switch (fileCapabilities(name).openKind) {
+    case 'project': return [Layers, 'accent']
+    case 'presentation': return [Presentation, 'apricot']
+    case 'spreadsheet': return [Table2, 'success']
+    case 'word': return [FileText, 'info']
+    case 'media': return /\.pdf$/i.test(name) ? [FileText, 'apricot'] : [Image, 'violet']
+  }
+  if (/\.html?$/i.test(name)) return [FileCode2, 'violet']
+  if (/\.(m?js|cjs|ts|jsx|tsx|json)$/i.test(name)) return [Braces, 'info']
+  if (/\.css$/i.test(name)) return [Palette, 'violet']
+  return /\.(txt|md|markdown)$/i.test(name) ? [FileText, 'text-secondary'] : [File, 'text-secondary']
+}
+
+export function WorkspaceEntryIcon({ name, folder, expanded }: { name: string; folder: boolean; expanded?: boolean }) {
+  const [Icon, tone]: [LucideIcon, string] = folder ? [expanded ? FolderOpen : Folder, 'accent'] : fileIcon(name)
+  return <Icon aria-hidden="true" className="workspace-entry-icon" size={16} strokeWidth={1.75}
+    color={`var(--${tone})`} fill={folder ? 'var(--accent-soft)' : 'none'} />
+}
+
+/** Keep the edition suffix and extension visible when adjacent files have the same long prefix. */
+export function WorkspaceEntryName({ name, folder }: { name: string; folder: boolean }) {
+  const dot = folder ? -1 : name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const tail = name.length > 8 ? Array.from(stem).slice(-3).join('') : ''
+  const split = stem.length - tail.length
+  return <span className="workspace-entry-name">
+    {tail && split ? <><span>{name.slice(0, split)}</span><span>{name.slice(split)}</span></> : name}
+  </span>
+}
+
 /** Walk registered folders only on demand. Paged search doesn't expand the
  * tree, change its save target, or retain whole unopened directory listings. */
-export function WorkspaceFileResults({ root, files, term, select }: {
+export function WorkspaceFileResults({ root, files, term, select, onKeyDown }: {
   root: RegisteredWorkspaceRoot; files: WorkspaceFilesAPI; term: string
   select(hit: Hit): void
+  onKeyDown: KeyboardEventHandler<HTMLDivElement>
 }) {
   const [hits, setHits] = useState<Hit[]>([])
   const [loading, setLoading] = useState(true)
@@ -51,11 +84,17 @@ export function WorkspaceFileResults({ root, files, term, select }: {
     const timer = window.setTimeout(next, 150)
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [root, files, term])
-  return <div className="workspace-file-results-list" role="group" aria-label="文件搜索结果">
-    {hits.map(hit => <button key={hit.path} type="button" title={hit.path} onClick={() => select(hit)}>
-      {hit.kind === 'file' ? <File size={15} /> : <Folder size={15} />}
-      <span>{hit.name}<small>{hit.path.slice(0, -hit.name.length) || '/'}</small></span>
-    </button>)}
+  return <div className="workspace-file-results-list" role="group" aria-label="文件搜索结果" onKeyDown={onKeyDown}>
+    {hits.map(hit => {
+      const parent = hit.path.slice(0, -hit.name.length) || '工作空间根目录'
+      return <button key={hit.path} type="button" title={hit.path} aria-label={hit.name + ' ' + parent} onClick={() => select(hit)}>
+        <WorkspaceEntryIcon name={hit.name} folder={hit.kind === 'folder'} />
+        <span className="workspace-file-match">
+          <WorkspaceEntryName name={hit.name} folder={hit.kind === 'folder'} />
+          <small dir="rtl"><bdi dir="ltr">{parent}</bdi></small>
+        </span>
+      </button>
+    })}
     {loading && <p role="status">正在搜索…</p>}
     {!loading && !hits.length && !more && <p role="status">没有匹配的文件</p>}
     {skipped > 0 && <p role="status">有 {skipped} 个目录未能读取</p>}

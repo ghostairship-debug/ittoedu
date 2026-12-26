@@ -1,10 +1,9 @@
-import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { canImportGlx } from '../../../shared/workbench/glxDesktop'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, File, FileCode2, FileText, Folder, FolderOpen, History, Plus, Presentation, RotateCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, File, Folder, History, Plus, RotateCw, Search } from 'lucide-react'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import { type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesRequest, type WorkspaceListItem, type WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
@@ -20,7 +19,7 @@ import type { WorkspaceLinkTarget } from '../../../shared/workbench/workspaceLin
 import { useWorkspaceMediaSource } from '../workspaceMediaSourceContext'
 import { WorkspaceVersionsDialog, type WorkspaceVersionTarget } from './WorkspaceVersionsDialog'
 import { WorkspaceLinksDialog } from './WorkspaceLinksDialog'
-import { WorkspaceFileResults } from './WorkspaceFileResults'
+import { WorkspaceEntryIcon, WorkspaceEntryName, WorkspaceFileResults } from './WorkspaceFileResults'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 
 /** The header stays fixed as the file tree scrolls. Its controls still belong to this tree. */
@@ -40,7 +39,6 @@ function sameEntries(left: readonly WorkspaceListItem[] | undefined, right: read
       : next.status === 'blocked' && entry.reason === next.reason)
   }))
 }
-function icon(name: string) { return /\.(md|markdown)$/i.test(name) ? <FileText size={16} /> : isNativeProjectFilename(name) ? <Presentation size={16} /> : /\.html?$/i.test(name) ? <FileCode2 size={16} /> : <File size={16} /> }
 export function WorkspaceFilesTree({ directory, files, operation, refreshVersion = 0, onFile, onDirectory, onOpenFolder, onScope, onSaveDirectoryChange, onImportGlx }: {
   directory: string; files: WorkspaceFilesAPI; operation?(request: LessonDesktopRequest): Promise<LessonDesktopResult>; refreshVersion?: number
   onFile(entry: LessonDirectoryEntry, target?: WorkspaceFileTarget): void
@@ -77,7 +75,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const [results, setResults] = useState<WorkspaceOperationResult>(), [retry, setRetry] = useState<WorkspaceFilesRequest>()
   const [clipboard, setClipboard] = useState<{ workspaceId: string; ids: string[]; type: 'copy' | 'move' }>()
   const [copyVersion, setCopyVersion] = useState<'disk' | 'current'>('disk')
-  const [menu, setMenu] = useState<{ x: number; y: number; sourceEntryId?: string; sourceName?: string }>(), [dropTarget, setDropTarget] = useState<string>()
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger?: HTMLElement; sourceEntryId?: string; sourceName?: string }>(), [dropTarget, setDropTarget] = useState<string>()
   const active = useRef<RegisteredWorkspaceRoot | undefined>(undefined), epoch = useRef(0), lock = useRef<number | null>(null)
   const scopeTicket = useRef(0)
   const saveDirectoryListener = useRef(onSaveDirectoryChange); saveDirectoryListener.current = onSaveDirectoryChange
@@ -385,15 +383,15 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     if (pending) void revealItem(pending)
   }, [root, revealItem])
 
-  const begin = async (type: Dialog) => {
-    if (type === 'trash') { if (root && selected.length) await run({ type: 'trash', operationId: crypto.randomUUID(), workspaceId: root.workspaceId, entryIds: selected.map(row => row.entry.entryId) }); return }
+  const begin = async (type: Dialog, targets = selected) => {
+    if (type === 'trash') { if (root && targets.length) await run({ type: 'trash', operationId: crypto.randomUUID(), workspaceId: root.workspaceId, entryIds: targets.map(row => row.entry.entryId) }); return }
     dialogReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     dialogTarget.current = root ? { workspaceId: root.workspaceId, generation: epoch.current,
-      sourceEntryIds: selected.map(row => row.entry.entryId), directoryEntryId: targetDirectory } : null
+      sourceEntryIds: targets.map(row => row.entry.entryId), directoryEntryId: targetDirectory } : null
     const target = dialogTarget.current, generation = epoch.current
     setMenu(undefined); setError(''); setResults(undefined); setRetry(undefined)
     if (type === 'rename') {
-      setName(single?.name ?? '')
+      setName(targets[0]?.entry.name ?? '')
       setDialog(type)
     } else if (type === 'create-markdown' || type === 'create-course' || type === 'create-text' || type === 'create-html' || type === 'mkdir') {
       const targetDir = targetDirectory
@@ -469,21 +467,99 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     else if (dialog === 'copy' || dialog === 'move') void run({ type: dialog, ...common(), sourceEntryIds: captured.sourceEntryIds, targetDirectoryId: destination ?? root.rootEntryId, ...(dialog === 'copy' ? { sourceVersion: copyVersion } : {}) })
     else if (dialog === 'trash') void run({ type: 'trash', ...common(), entryIds: captured.sourceEntryIds })
   }
-  const copy = (type: 'copy' | 'move') => { if (!root || !selected.length) return; setClipboard({ workspaceId: root.workspaceId, ids: selected.map(row => row.entry.entryId), type }); setMenu(undefined); setNotice(type === 'copy' ? `已复制 ${selected.length} 项，请选择目标文件夹后粘贴` : `已剪切 ${selected.length} 项，粘贴成功前原件保持不变`) }
-  const paste = () => { if (root && clipboard?.ids.length && clipboard.workspaceId === root.workspaceId && targetDirectory) void run({ type: clipboard.type, ...common(), sourceEntryIds: clipboard.ids, targetDirectoryId: targetDirectory }) }
+  const copy = (type: 'copy' | 'move', targets = selected) => {
+    if (!root || !targets.length) return
+    setClipboard({ workspaceId: root.workspaceId, ids: targets.map(row => row.entry.entryId), type })
+    setMenu(undefined)
+    setNotice(type === 'copy' ? `已复制 ${targets.length} 项，请选择目标文件夹后粘贴` : `已剪切 ${targets.length} 项，粘贴成功前原件保持不变`)
+  }
+  const paste = (id = targetDirectory) => {
+    if (root && clipboard?.ids.length && clipboard.workspaceId === root.workspaceId && id)
+      void run({ type: clipboard.type, ...common(), sourceEntryIds: clipboard.ids, targetDirectoryId: id })
+  }
   const copyPath = async () => { if (!root || !selected.length) return; const entries = await Promise.all(selected.map(row => files({ type: 'resolve', workspaceId: root.workspaceId, entryId: row.entry.entryId }))); await navigator.clipboard.writeText(entries.map(entry => entry.resolvedPath).join('\n')); setNotice('已复制文件路径'); setMenu(undefined) }
+  const toggleFolder = (id: string) => {
+    const opening = !expanded.has(id)
+    setExpanded(value => {
+      const next = new Set(value)
+      if (opening) next.add(id)
+      else next.delete(id)
+      return next
+    })
+    if (opening && active.current) void load(id, active.current).catch(reason => setError(message(reason)))
+  }
   const keyboard = (event: KeyboardEvent) => {
-    if (busy || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]')) return
+    const target = event.target as HTMLElement
+    if (busy || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || target.closest('input,textarea,select,[contenteditable=true]')) return
     const ctrl = event.ctrlKey || event.metaKey, key = event.key.toLowerCase()
-    if (event.key === 'Escape') { setMenu(undefined); event.stopPropagation(); return }
-    if (event.key === 'F2' && single) { event.preventDefault(); event.stopPropagation(); void begin('rename'); return }
-    if (event.key === 'Delete' && selected.length) { event.preventDefault(); event.stopPropagation(); void begin('trash'); return }
-    if (ctrl && ['c', 'x', 'v', 'a'].includes(key)) { event.preventDefault(); event.stopPropagation(); if (key === 'v') paste(); else if (key === 'a') setSelection(new Set(rows.map(row => row.entry.entryId))); else copy(key === 'x' ? 'move' : 'copy'); return }
-    if (event.key === 'Enter' && single) { event.preventDefault(); event.stopPropagation(); void open(single).catch(reason => setError(message(reason))); return }
-    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && rows.length) {
-      event.preventDefault(); event.stopPropagation(); const current = rows.findIndex(row => row.entry.entryId === document.activeElement?.getAttribute('data-entry-id'))
-      const row = rows[Math.max(0, Math.min(rows.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1)))]; choose(row, event); buttons.current.get(row.entry.entryId)?.focus()
+    const entryId = target.closest('.workspace-tree-row')?.querySelector<HTMLElement>('[data-entry-id]')?.dataset.entryId
+    const index = rows.findIndex(row => row.entry.entryId === entryId)
+    const current = rows[index]
+    const consume = () => { event.preventDefault(); event.stopPropagation() }
+    const focus = (row?: Row) => {
+      if (!row) return
+      choose(row, event)
+      buttons.current.get(row.entry.entryId)?.focus()
     }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && rows.length) {
+      consume()
+      const to = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : index + (event.key === 'ArrowDown' ? 1 : -1)
+      focus(rows[Math.max(0, Math.min(rows.length - 1, to))])
+      return
+    }
+    if (current && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      consume()
+      const right = event.key === 'ArrowRight', id = current.entry.entryId
+      if (current.entry.kind === 'directory' && expanded.has(id) !== right) toggleFolder(id)
+      else if (!right) focus(rows.find(row => row.entry.entryId === current.parentId))
+      else if (rows[index + 1]?.parentId === id) focus(rows[index + 1])
+      return
+    }
+    if (ctrl && key === 'a') {
+      consume()
+      setSelection(new Set(rows.map(row => row.entry.entryId)))
+      return
+    }
+    if (!current) {
+      if (ctrl && key === 'v' && target.closest('.workspace-tree-root')) { consume(); paste(root?.rootEntryId) }
+      return
+    }
+    // Tabbing moves focus independently of selection. Never act on a different
+    // row just because it was the last one clicked. Keep explicit groups intact.
+    const targets = selection.has(current.entry.entryId) ? selected : [current]
+    const selectForAction = () => {
+      consume()
+      if (!selection.has(current.entry.entryId)) choose(current)
+    }
+    if (event.key === 'F2' && targets.length === 1) { selectForAction(); void begin('rename', targets) }
+    else if (event.key === 'Delete') { selectForAction(); void begin('trash', targets) }
+    else if (ctrl && (key === 'c' || key === 'x')) { selectForAction(); copy(key === 'x' ? 'move' : 'copy', targets) }
+    else if (ctrl && key === 'v') { selectForAction(); paste(current.entry.kind === 'directory' ? current.entry.entryId : current.parentId) }
+    else if (event.key === 'Enter' && target.hasAttribute('data-entry-id')) {
+      selectForAction()
+      void open(current.entry).catch(reason => setError(message(reason)))
+    }
+  }
+  const searchKeyboard = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    const input = searchInput.current
+    if (!input || !query) return
+    if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); setQuery(''); input.focus()
+      return
+    }
+    if (!term || !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return
+    const hits = [...input.closest('.workspace-files-tree')!.querySelectorAll<HTMLButtonElement>('.workspace-file-results-list > button')]
+    if (!hits.length) return
+    if (event.key === 'Enter') {
+      if (event.target === input) { event.preventDefault(); hits[0].click() }
+      return
+    }
+    event.preventDefault(); event.stopPropagation()
+    const index = hits.indexOf(event.target as HTMLButtonElement)
+    if (event.key === 'ArrowDown') hits[Math.min(hits.length - 1, index + 1)].focus()
+    else if (index === 0) input.focus()
+    else hits[index < 0 ? hits.length - 1 : index - 1].focus()
   }
   const drop = async (event: DragEvent, id: string) => {
     event.preventDefault(); event.stopPropagation(); setDropTarget(undefined)
@@ -546,18 +622,27 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     reveal: () => { if (single && root) void run({ type: 'reveal', ...common(), entryId: single.entryId }) },
   }
   const renderEntries = (id: string): React.ReactNode => <ul role="group" className="lesson-directory-tree">{(pages[id] ?? []).map(entry => entry.status === 'blocked' ? <li className="workspace-tree-blocked" key={`blocked:${entry.name}`}><File size={16} aria-hidden="true" /><span title={`${entry.name}（无法访问）`}>{entry.name}（无法访问）</span></li> : <li role="treeitem" aria-selected={selection.has(entry.entryId)} aria-expanded={entry.kind === 'directory' ? expanded.has(entry.entryId) : undefined} key={entry.entryId} data-kind={entry.kind} data-open={expanded.has(entry.entryId)}>
-    <div className="workspace-tree-row" data-drop={dropTarget === entry.entryId} {...(entry.kind === 'directory' ? droppable(entry.entryId) : {})}>
-      {entry.kind === 'directory' && <button type="button" className="workspace-tree-toggle" aria-label={`${expanded.has(entry.entryId) ? '折叠' : '展开'} ${entry.name}`} onClick={() => {
-        const opening = !expanded.has(entry.entryId)
-        setExpanded(value => { const next = new Set(value); if (opening) next.add(entry.entryId); else next.delete(entry.entryId); return next })
-        if (opening && active.current) void load(entry.entryId, active.current).catch(reason => setError(message(reason)))
-      }}><ChevronRight size={14} /></button>}
-      <button type="button" className="lesson-tree-row" data-entry-id={entry.entryId} aria-pressed={selection.has(entry.entryId)} ref={element => { if (element) buttons.current.set(entry.entryId, element); else buttons.current.delete(entry.entryId) }} draggable={!busy} onDragStart={event => { writeWorkspaceEntryDrag(event.dataTransfer, root!.workspaceId, selection.has(entry.entryId) ? selected.map(row => row.entry) : [entry]) }} onClick={event => choose({ entry, parentId: id }, event)} onDoubleClick={() => { void open(entry).catch(reason => setError(message(reason))) }} onContextMenu={event => { event.preventDefault(); if (!selection.has(entry.entryId)) choose({ entry, parentId: id }); setMenu({ x: event.clientX, y: event.clientY, ...(entry.kind === 'file' ? { sourceEntryId: entry.entryId, sourceName: entry.name } : {}) }) }}>
-        {entry.kind === 'directory' ? expanded.has(entry.entryId) ? <FolderOpen size={16} /> : <Folder size={16} /> : icon(entry.name)}<span title={entry.name}>{entry.name}</span>
+    <div className="workspace-tree-row" data-drop={dropTarget === entry.entryId} {...(entry.kind === 'directory' ? droppable(entry.entryId) : {})}
+      onContextMenu={event => {
+        event.preventDefault(); event.stopPropagation()
+        if (!selection.has(entry.entryId)) choose({ entry, parentId: id })
+        setMenu({ x: event.clientX, y: event.clientY, trigger: buttons.current.get(entry.entryId),
+          ...(entry.kind === 'file' ? { sourceEntryId: entry.entryId, sourceName: entry.name } : {}) })
+      }}>
+      {entry.kind === 'directory' && <button type="button" className="workspace-tree-toggle"
+        aria-label={`${expanded.has(entry.entryId) ? '折叠' : '展开'} ${entry.name}`}
+        onClick={() => toggleFolder(entry.entryId)}><ChevronRight size={14} /></button>}
+      <button type="button" className="lesson-tree-row" data-entry-id={entry.entryId} title={entry.name} aria-label={entry.name} aria-pressed={selection.has(entry.entryId)}
+        ref={element => { if (element) buttons.current.set(entry.entryId, element); else buttons.current.delete(entry.entryId) }} draggable={!busy}
+        onDragStart={event => writeWorkspaceEntryDrag(event.dataTransfer, root!.workspaceId, selection.has(entry.entryId) ? selected.map(row => row.entry) : [entry])}
+        onClick={event => choose({ entry, parentId: id }, event)} onDoubleClick={() => { void open(entry).catch(reason => setError(message(reason))) }}>
+        <WorkspaceEntryIcon name={entry.name} folder={entry.kind === 'directory'} expanded={expanded.has(entry.entryId)} />
+        <WorkspaceEntryName name={entry.name} folder={entry.kind === 'directory'} />
       </button>
     </div>{entry.kind === 'directory' && expanded.has(entry.entryId) && renderEntries(entry.entryId)}
   </li>)}</ul>
-  const rootButton = root && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" aria-pressed={selection.size === 0 && targetDirectory === root.rootEntryId} title={root.resolvedPath} onKeyDown={toolsHost ? keyboard : undefined} data-drop={dropTarget === root.rootEntryId} {...droppable(root.rootEntryId)} onClick={() => { ++scopeTicket.current; onScope?.(root.resolvedPath, 'folder', root.workspaceId); setSelection(new Set()); setParentId(root.rootEntryId); onSaveDirectoryChange?.({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId }); setMenu(undefined) }} onContextMenu={event => { event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY }) }}>{!toolsHost && <Folder size={16} aria-hidden="true" />}<span>{toolsHost ? '工作空间文件' : root.resolvedPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.resolvedPath}</span></button>
+  const rootButton = root && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" aria-pressed={selection.size === 0 && targetDirectory === root.rootEntryId} title={root.resolvedPath} onKeyDown={toolsHost ? keyboard : undefined} data-drop={dropTarget === root.rootEntryId} {...droppable(root.rootEntryId)} onClick={() => { ++scopeTicket.current; onScope?.(root.resolvedPath, 'folder', root.workspaceId); setSelection(new Set()); setParentId(root.rootEntryId); onSaveDirectoryChange?.({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId }); setMenu(undefined) }}
+    onContextMenu={event => { event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget }) }}>{!toolsHost && <Folder size={16} aria-hidden="true" />}<span>{toolsHost ? '工作空间文件' : root.resolvedPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.resolvedPath}</span></button>
   const fileActions = (
     <div role="toolbar" aria-label="文件管理" className="workspace-files-primary-actions">
       <details ref={createMenu} className="workspace-files-create-menu">
@@ -589,18 +674,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       {fileActions}
     </>, toolsHost) : fileActions}
     <div className="workspace-file-search">
+      <Search size={14} aria-hidden="true" />
       <input type="search" ref={searchInput} placeholder="搜索文件或路径" aria-label="搜索工作空间文件" value={query}
-        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') }
-          if (event.key === 'Enter' && term) {
-            event.preventDefault()
-            event.currentTarget.closest('.workspace-files-tree')?.querySelector<HTMLButtonElement>('.workspace-file-results-list button')?.click()
-          }
-        }} />
+        onChange={event => setQuery(event.target.value)} onKeyDown={searchKeyboard} />
     </div>
     {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term, searchVersion, refreshVersion])}
-      root={root} files={files} term={term} select={hit => {
+      root={root} files={files} term={term} onKeyDown={searchKeyboard} select={hit => {
         if (hit.kind === 'folder') setQuery('')
         void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' })
       }} />}
@@ -627,9 +706,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       }} />}
     <div role="tree" aria-label="工作空间文件" hidden={!!term} aria-multiselectable="true" onKeyDown={keyboard} onContextMenu={event => { if (!root || (event.target instanceof Element && event.target.closest('.lesson-tree-row, .workspace-tree-root'))) return; event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY }) }}>
       {!toolsHost && rootButton}
+      {root && pages[root.rootEntryId]?.length === 0 && <p className="workspace-folder-empty" role="status">
+        文件夹为空，点“＋”新建
+      </p>}
       {root && renderEntries(root.rootEntryId)}
     </div>
-    {menu && <ContextMenu at={menu} label="文件菜单" onClose={() => setMenu(undefined)}
+    {menu && <ContextMenu at={menu} label="文件菜单" onClose={() => { setMenu(undefined); menu.trigger?.focus({ preventScroll: true }) }}
       items={explorerContextCommands({ blocked, selected: selected.length, externalFile: Boolean(menu.sourceEntryId), externalBlocked: !operation ? '当前界面不能调用系统应用' : menu.sourceName && !fileCapabilities(menu.sourceName).externalOpenAllowed ? '不能从果铃运行可执行文件或系统快捷方式' : null, clipboard: clipboard?.ids.length ?? 0 }, commandPorts)} />}
     {dialog && <section ref={dialogRef} className="workspace-file-dialog" role="dialog" aria-modal="true" aria-label="文件操作" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !busy) { event.preventDefault(); close() } else if (event.key === 'Tab') { const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)') ?? [])]; const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !busy && !retry && (dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && name.trim()) { event.preventDefault(); submit() } }}>
       {dialog === 'create-course' && <label>画布尺寸<select aria-label="画布尺寸" value={canvasPreset} onChange={event => setCanvasPreset(event.target.value)}>
