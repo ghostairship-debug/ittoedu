@@ -609,10 +609,24 @@ export function writtenCompanion(record: ExecutionRunRecord, tool: ExecutionTool
 }
 export { savedSelection }
 
-/** A clean save of an exported document proves that file, never a second copy.
- * Only the same export's superseded destination may be retired. Named deliveries,
- * host actions and unknown effects keep their own obligations. */
-function alternateExportSave(record: SettledExecutionRun, request: SettledExecutionTool) {
+type RecordedSave = { tool: SettledExecutionTool; index: number; fact: SaveReceipt }
+
+/** An ordinary file save proves its current bound file. A project or a host-selected
+ * save retains its own delivery contract, even if its bytes match another file. */
+function currentFileSave(record: SettledExecutionRun, request: SettledExecutionTool, entry?: RecordedSave) {
+  if (!entry || entry.tool.call.name !== 'file.save' || entry.tool.origin === 'host'
+    || entry.tool.sourceRunId !== request.sourceRunId) return
+  const { fact } = entry, current = record.currentDocuments?.[fact.documentId]
+  if (!fact.path || !fact.epoch || !currentSave(fact) || record.documentBindings?.[fact.documentId]
+    || isNativeProjectFilename(fact.path) || fact.currentRevision < currentRevision(record, fact.documentId, fact.epoch)
+    || current && (current.dirty || current.epoch !== fact.epoch || current.revision !== fact.currentRevision
+      || current.htmlPath && deliveryPath(record, current.htmlPath) !== deliveryPath(record, fact.path))) return
+  return fact
+}
+
+/** Settle a refused Save As from actual file receipts. A later save by the
+ * destination's own document proves the requested copy only at the same version. */
+function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTool, saves: RecordedSave[]) {
   if (request.origin === 'host' || request.call.name !== 'file.save' || request.result?.kind !== 'error'
     || request.result.code !== 'delivery-rejected' || request.sourceRunId && request.sourceRunId !== record.runId) return
   const destination = deliveryInput(request)?.destination
@@ -622,17 +636,18 @@ function alternateExportSave(record: SettledExecutionRun, request: SettledExecut
     || rejected.documentId !== deliveryDocument(record, request)) return
 
   const index = record.tools.indexOf(request)
-  const latest = record.tools.slice(index + 1).findLast(tool => tool.call.name === 'file.save'
-    && saveFact(tool.call.name, tool.result)?.documentId === rejected.documentId)
-  if (!latest || latest.origin === 'host' || latest.sourceRunId !== request.sourceRunId || deliveryInput(latest)?.destination) return
-  const saved = saveFact(latest.call.name, latest.result)
-  const current = record.currentDocuments?.[rejected.documentId]
-  if (!saved?.path || saved.epoch !== rejected.epoch || !currentSave(saved) || !matchesSaveBinding(record, saved)
-    || saved.currentRevision < Math.max(rejected.currentRevision, currentRevision(record, saved.documentId, saved.epoch))
-    || current && (current.dirty || current.epoch !== saved.epoch || current.revision !== saved.currentRevision)) return
+  const latest = saves.findLast(item => item.fact.documentId === rejected.documentId)
+  const saved = currentFileSave(record, request, latest)
+  if (!latest || !saved?.path || saved.epoch !== rejected.epoch || saved.currentRevision < rejected.currentRevision) return
   const kept = deliveryPath(record, saved.path), refused = deliveryPath(record, destination)
-  if (kept === refused || current?.htmlPath && deliveryPath(record, current.htmlPath) !== kept) return
+  if (kept === refused) return
+  const target = saves.findLast(item => item.index > index && item.fact.path && deliveryPath(record, item.fact.path) === refused)
+  const copy = currentFileSave(record, request, target)
+  if (copy && copy.documentId !== saved.documentId && saved.currentRevision === rejected.currentRevision
+    && saved.fileVersion && saved.fileVersion === copy.fileVersion) return { saved, destination, settled: true }
 
+  // Without a proved copy, only the same export's abandoned destination can be retired.
+  if (latest.index <= index || deliveryInput(latest.tool)?.destination) return
   const exports = record.tools.slice(0, index).filter(tool => tool.call.name === 'document.export'
     && tool.origin !== 'host' && tool.sourceRunId === request.sourceRunId)
   const output = exports.map(tool => exportFact(tool.call.name, tool.result))
@@ -650,7 +665,7 @@ function alternateExportSave(record: SettledExecutionRun, request: SettledExecut
   const named = [record.input.instruction, record.input.originalInstruction,
     ...record.steering?.filter(item => !item.senderRunId).map(item => item.text) ?? []]
     .some(text => text && pathKey(text).includes(relative))
-  return { saved, destination, superseded: sameOutput && !named }
+  return { saved, destination, settled: sameOutput && !named }
 }
 
 /** Delivery obligations use the final typed intent and actual save/export facts,
@@ -675,23 +690,23 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
       requestId:publication.tool.requestId,message:publication.path+' 的指定来源版本尚未确认实际写入'})
   const saveRequests=record.tools.filter(tool=>['file.save','project.save'].includes(tool.call.name)&&!artifactSave(tool)&&!currentSave(saveFact(tool.call.name,tool.result))&&!savedSelection(tool)
     ||['task.delivery','task.finish'].includes(tool.call.name)&&deliveryInput(tool)!==null&&!deliveryInput(tool)?.format)
-  const saves=record.tools.flatMap(tool=>{
+  const saves=record.tools.flatMap((tool,index)=>{
     const fact=saveFact(tool.call.name,tool.result)
-    return fact?[fact]:[]
+    return fact?[{tool,index,fact}]:[]
   })
   const requiredSaves=new Map<string|undefined,ExecutionToolRecord>()
   for(const request of saveRequests) {
-    const alternate = alternateExportSave(record, request)
+    const alternate = resolvedSaveAs(record, request, saves)
     if (!alternate) requiredSaves.set(deliveryDocument(record,request),request)
-    else if (!alternate.superseded) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
+    else if (!alternate.settled) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
       callId: request.callId, receiptCallId: request.callId, requestId: request.requestId,
       message: `当前稿已保存到 ${alternate.saved.path}，另存目标 ${alternate.destination} 被拒，未写入。` })
   }
   for(const [documentId,request] of requiredSaves){
     const input=deliveryInput(request)
     const target=typeof input?.destination==='string'?deliveryPath(record,input.destination):undefined
-    const actual=saves.slice().reverse().find(fact=>documentId!==undefined&&deliveryDocumentId(record,fact.documentId)===documentId
-      &&(!target||typeof fact.path==='string'&&deliveryPath(record,fact.path)===target))
+    const actual=saves.findLast(({fact})=>documentId!==undefined&&deliveryDocumentId(record,fact.documentId)===documentId
+      &&(!target||typeof fact.path==='string'&&deliveryPath(record,fact.path)===target))?.fact
     const current=documentId?(record as SettledExecutionRun).currentDocuments?.[documentId]:undefined
     if (['file.save', 'project.save'].includes(request.call.name) && record.tools.slice(record.tools.indexOf(request) + 1).some(tool => {
       const adopted = adoptedDiskFact(tool)

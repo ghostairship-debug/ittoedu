@@ -522,6 +522,38 @@ it('recovers a requested project save only after a current save of that document
     epoch: 'lesson-epoch', savedRevision: 0, fileVersion: null } }
   expect(hasUnresolvedToolFailure(wrongBinding)).toBe(true)
 })
+it('recognizes the requested copy saved by its own document only at the confirmed source version', () => {
+  const destination = 'offline/index.html', source = { documentId: 'source', epoch: 'editing', currentRevision: 2, dirty: false }
+  const output = { documentId: 'copy', epoch: 'reader', currentRevision: 10, dirty: false }
+  const save = (doc: typeof source, path: string, fileVersion: string, index: number) => tool('file.save', {}, {
+    kind: 'read', data: { ...doc, path, status: 'saved', savedRevision: doc.currentRevision, fileVersion, warnings: [] },
+  }, index)
+  const original = save(source, 'C:/fixture/source/game.html', 'current', 1)
+  const rejected = tool('file.save', { destination }, {
+    ...error('delivery-rejected'), data: { ...source, status: 'rejected', warnings: [] },
+  }, 2)
+  rejected.effectTargets = [{ documentId: source.documentId, epoch: source.epoch, target: { kind: 'document' } }]
+  const copy = save(output, 'C:\\fixture\\offline\\index.html', 'current', 3)
+  const record = { ...run(original, rejected, copy), currentDocuments: {
+    source: { epoch: source.epoch, revision: 2, dirty: false }, copy: { epoch: output.epoch, revision: 10, dirty: false },
+  } }
+  record.input.workspaceRoot = 'C:/fixture'
+  record.input.instruction = '把副本保存到 offline/index.html'
+  expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [], warnings: [{ callId: rejected.callId }] })
+  const missing = expect.objectContaining({ name: 'project.save', status: 'unsaved', documentId: 'source' })
+  for (const tools of [
+    [original, copy, rejected],
+    [original, rejected, save(output, destination, 'other', 3)],
+    [original, rejected, save(output, 'other/index.html', 'current', 3)],
+    [save(source, 'source.html', '', 1), rejected, save(output, destination, '', 3)],
+    [save(source, 'source.glx', 'current', 1), rejected, copy],
+  ]) expect(executionCompletionIssues({ ...record, tools })).toContainEqual(missing)
+  record.currentDocuments.copy.dirty = true
+  expect(executionCompletionIssues(record)).toContainEqual(missing)
+  record.currentDocuments.copy.dirty = false
+  record.currentDocuments.source.revision++
+  expect(executionCompletionIssues(record)).toContainEqual(missing)
+})
 it('settles a repeated rejected Save As only after saving the current alternate export in place', () => {
   const occupied = 'old/index.html', alternate = 'new/index.html'
   const source = { documentId: 'source', epoch: 'author', format: 'html-offline', currentRevision: 0, warnings: [] }
