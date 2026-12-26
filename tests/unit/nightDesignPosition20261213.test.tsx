@@ -21,6 +21,21 @@ async function open(board: DesignBoard) {
 }
 const savedLayers = () => vi.mocked(saveDesign).mock.calls.at(-1)![2].boards[0].layers
 
+it('cancels an unfinished canvas size on Escape without saving it when moving to the next field', async () => {
+  await open({ ...newDesign(), width: 480, height: 720 })
+  const width = screen.getByLabelText('画布宽'), height = screen.getByLabelText('画布高')
+  width.focus()
+  fireEvent.change(width, { target: { value: '48' } })
+  fireEvent.keyDown(width, { key: 'Escape' })
+  height.focus()
+  expect(screen.getByLabelText('画布宽')).toHaveValue(480)
+  expect(saveDesign).not.toHaveBeenCalled()
+  fireEvent.change(height, { target: { value: '760' } })
+  await act(async () => { fireEvent.keyDown(height, { key: 'Enter' }) })
+  expect(saveDesign).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(saveDesign).mock.calls[0][2].boards[0]).toMatchObject({ width: 480, height: 760 })
+})
+
 it('edits the new text immediately when layers were collapsed, including Backspace', async () => {
   const user = userEvent.setup()
   const click = await open(newDesign())

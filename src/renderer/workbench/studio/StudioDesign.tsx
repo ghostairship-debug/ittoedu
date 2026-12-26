@@ -71,7 +71,14 @@ function Numeric({ label, value, min = -64000, max = 64000, set }: {
 }) {
   const rounded = Math.round(value * 10) / 10
   return <label>{label}<input key={rounded} type="number" min={min} max={max} defaultValue={rounded} aria-label={label}
-    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+      if (e.key === 'Enter') e.currentTarget.blur()
+      if (e.key !== 'Escape' || e.currentTarget.value === String(rounded)) return
+      e.preventDefault(); e.stopPropagation()
+      e.currentTarget.value = String(rounded)
+      e.currentTarget.select()
+    }}
     onBlur={e => {
       const input = e.currentTarget
       if (!input.value || !Number.isFinite(input.valueAsNumber)) { input.value = String(rounded); return }
