@@ -35,6 +35,53 @@ it('keeps the newly opened tool group in view while new events arrive and offers
   expect(host.scrollTop).toBe(1000)
 })
 
+it('pauses on a single line of upward scrolling and follows again at the fractional bottom', () => {
+  const view = (cursor: number) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'live', cursor, items: Array.from({ length: cursor }, (_, index) => item(index)) }} />
+  </div>
+  const { rerender } = render(view(1))
+  const host = screen.getByTestId('transcript')
+  let height = 1000
+  Object.defineProperties(host, { clientHeight: { value: 300 }, scrollHeight: { get: () => height } })
+  host.scrollTop = 676
+  fireEvent.scroll(host)
+  height += 120
+  rerender(view(2))
+  expect(host.scrollTop).toBe(676)
+  expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+  host.scrollTop = height - host.clientHeight - .5
+  fireEvent.scroll(host)
+  expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
+  height += 120
+  rerender(view(3))
+  expect(host.scrollTop).toBe(height)
+})
+
+it('keeps the same part of a long reply visible when the final answer heading appears', () => {
+  const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '分段观察记录' }] }
+  const view = (done: boolean) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'live', cursor: done ? 2 : 1, items: [
+      done ? { ...draft, data: { status: 'completed', label: '最终回答' } } : draft,
+    ] }} />
+  </div>
+  const { rerender } = render(view(false))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } })
+  const card = screen.getByRole('article', { name: '回复' })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (!card.contains(this)) return new DOMRect()
+    const heading = this !== card && card.querySelector('header') ? 22.5 : 0
+    return new DOMRect(0, heading - host.scrollTop, 300, 1000)
+  })
+  try {
+    host.scrollTop = 420
+    fireEvent.scroll(host)
+    rerender(view(true))
+    expect(screen.getByText('最终回答')).toBeVisible()
+    expect(host.scrollTop).toBe(442.5)
+  } finally { rect.mockRestore() }
+})
+
 it('focuses an explicitly opened history search and returns Escape to its trigger after composition', () => {
   const search = vi.fn(), close = vi.fn()
   const view = (open: boolean) => <><button>搜索历史</button>

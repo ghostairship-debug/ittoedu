@@ -90,8 +90,14 @@
 .workspace-region--assistant[data-dock=bottom] .execution-timeline__activity { padding-block: 0; }
 .execution-timeline__empty{margin:20px 0;color:var(--muted-text,#68756f);font-size:12px;text-align:center}
 .execution-timeline__page{justify-self:start}
-.execution-timeline .execution-timeline__latest {
-  position: sticky; bottom: 8px; justify-self: end; z-index: 2; display: flex; align-items: center; gap: 5px;
+/* Keep the jump action out of the message grid. Showing it must not move
+   the scroll boundary or intercept clicks elsewhere on the same line. */
+.execution-timeline__navigation {
+  position: sticky; bottom: 8px; height: 0; z-index: 2; display: flex;
+  align-items: flex-end; justify-content: flex-end; pointer-events: none;
+}
+.execution-timeline__navigation > .execution-timeline__latest {
+  display: flex; align-items: center; gap: 5px; pointer-events: auto;
   padding: 6px 11px; border-radius: 16px; color: var(--accent); background: var(--panel-bg);
   border: 1px solid var(--accent-edge); box-shadow: var(--shadow-sm); font-size: 12px;
 }

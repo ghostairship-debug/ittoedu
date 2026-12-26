@@ -415,6 +415,13 @@ function timelineItems(node: HTMLElement): HTMLElement[] {
   // descendants, including other timelines with their own scroll positions.
   return [...node.children].filter((item): item is HTMLElement => item.hasAttribute('data-execution-item'))
 }
+function readingTop(row: HTMLElement) {
+  // Completion and interruption can insert a heading above a long reply.
+  // Keep the text under the reader's eyes in place when that happens.
+  const body = row.classList.contains('execution-timeline__card--text')
+    ? row.querySelector(':scope > .execution-timeline__content') : null
+  return (body ?? row).getBoundingClientRect().top
+}
 function readingAnchor(node: HTMLElement, viewportTop: number) {
   const rows = timelineItems(node)
   let start = 0, end = rows.length
@@ -424,7 +431,7 @@ function readingAnchor(node: HTMLElement, viewportTop: number) {
     else end = middle
   }
   const first = rows[start]
-  return first ? { key: first.dataset.executionItem!, offset: first.getBoundingClientRect().top - viewportTop } : null
+  return first ? { key: first.dataset.executionItem!, offset: readingTop(first) - viewportTop } : null
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
@@ -526,7 +533,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     const host = scroller.current, node = region.current
     if (!host?.clientHeight || !node) return
     top.current = host.scrollTop
-    follow.current = pageRef.current.end >= pageRef.current.total && host.scrollHeight - host.scrollTop - host.clientHeight < 40
+    // scrollTop may be fractional, but the heights are rounded to CSS pixels.
+    // Even one line of intentional upward scrolling should pause the stream.
+    follow.current = pageRef.current.end >= pageRef.current.total && host.scrollHeight - host.scrollTop - host.clientHeight <= 1
     setFollowing(follow.current)
     probeVisibility.current()
     if (follow.current) { anchor.current = null; return }
@@ -546,7 +555,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     if (follow.current) host.scrollTop = host.scrollHeight
     else if (anchor.current) {
       const item = timelineItems(timeline).find(node => node.dataset.executionItem === anchor.current!.key)
-      if (item) host.scrollTop += item.getBoundingClientRect().top - host.getBoundingClientRect().top - anchor.current.offset
+      if (item) host.scrollTop += readingTop(item) - host.getBoundingClientRect().top - anchor.current.offset
     }
   }
   useLayoutEffect(() => {
@@ -626,7 +635,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
       delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
   }
-  return <section ref={region} className="execution-timeline" aria-label="任务过程" aria-busy={page.activity.busy || busy || control.busy}>
+  return <><section ref={region} className="execution-timeline" aria-label="任务过程" aria-busy={page.activity.busy || busy || control.busy}>
     {searchEvents && historySearchOpen === undefined && !localSearchOpen && <button type="button" onClick={() => setLocalSearchOpen(true)}>搜索历史</button>}
     {searchEvents && (historySearchOpen ?? localSearchOpen) && <HistorySearch searchEvents={searchEvents} readBlob={readBlob} onClose={historySearchOpen === undefined ? () => setLocalSearchOpen(false) : onHistorySearchClose ?? (() => {})} />}
     <DismissibleError message={error} onDismiss={() => setError('')} />
@@ -667,8 +676,13 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       {page.activityStartedAt && page.activity.activeRuns + page.activity.waitingRuns <= 1
         ? <LiveRunTime key={page.activityStartedAt} startedAt={page.activityStartedAt} /> : null}</p>}
     {page.end < page.total && <button type="button" disabled={busy} onClick={() => { follow.current = false; setFollowing(false); void requestPage({ start: page.end, limit: PAGE_SIZE }) }}>读取更后记录</button>}
-    {!following && <button type="button" className="execution-timeline__latest" onClick={latest}><ArrowDown size={14} aria-hidden="true" />回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}</button>}
   </section>
+    {!following && <div className="execution-timeline__navigation">
+      <button type="button" className="execution-timeline__latest" onClick={latest}>
+        <ArrowDown size={14} aria-hidden="true" />回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}
+      </button>
+    </div>}
+  </>
 }
 
 /** A read-only view. Pagination, expansion and scrolling never replay a tool or focus the composer. */
