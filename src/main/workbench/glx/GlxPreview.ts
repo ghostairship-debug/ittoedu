@@ -11,6 +11,7 @@ import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
+import { exercisePreviewScript } from '../../../shared/html/v2/glxExercise'
 import { sharedPageBridge } from '../../../shared/html/v2/sharedPageBridge'
 import { observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
 import { markGlxStaticText } from '../../../shared/html/v2/glxStaticText'
@@ -133,6 +134,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
       workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content, !!painted, src => {
         try { return sources.text(sources.path(path,src)) } catch { return undefined }
       }, preview => { content = preview }, shared?.routes) : '') +
+      (html && typeof original === 'string' ? exercisePreviewScript(original) : '') +
       (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
       (clickable && !html ? previewPlacement(false, nested) : '')
     // The host's own bridge is already executable by the embedded browser.
