@@ -144,6 +144,17 @@
 .execution-assistant__main > .execution-question { align-self: center; width: min(var(--conversation-width), 100% - 24px); }
 .execution-assistant__notice, .execution-assistant__main > .execution-assistant__submission-note, .execution-assistant__error { flex: none; max-height: 24%; overflow: auto; margin: 6px 0 0; padding: 7px 10px; border-radius: var(--radius-sm); overflow-wrap: anywhere; background: var(--apricot-soft); color: var(--apricot); }
 .execution-assistant__error { background: var(--danger-soft); color: var(--danger); user-select: text; }
+.execution-assistant__error.execution-assistant__connect {
+  background: var(--apricot-soft); color: var(--text-primary); align-items: center; max-height: 96px;
+}
+.execution-assistant__connect .dismissible-error__body {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.execution-assistant__connect .dismissible-error__body button {
+  flex: none; color: var(--green-deep); border: 1px solid var(--accent-edge);
+  background: var(--panel-bg); border-radius: var(--radius-sm); padding: 5px 8px;
+}
+.execution-assistant__connect .dismissible-error__body button:hover { background: var(--accent-soft); }
 .execution-assistant__notice summary { cursor: pointer; }
 .execution-assistant__submission-note p { margin: 0; }
 .execution-assistant__submission-note[role=alert], .attachment-composer [role=alert] { color: var(--danger); }

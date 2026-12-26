@@ -377,7 +377,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
   const [browserViewportReady, setBrowserViewportReady] = useState(false)
   const browserObservation = useRef(0)
-  const [busy, setBusy] = useState(false), [attachmentBusy, setAttachmentBusy] = useState(false), [error, setError] = useState('')
+  const [busy, setBusy] = useState(false), [attachmentBusy, setAttachmentBusy] = useState(false)
+  const [error, setError] = useState<string | { kind: 'assistant-not-ready' }>('')
   const generation = useRef(0), capturePromise = useRef<Promise<ExecutionDocumentReference[]> | null>(null)
   const fileOpenTicket = useRef(0)
   const locateDocumentRef = useRef(onLocateDocument); locateDocumentRef.current = onLocateDocument
@@ -1618,8 +1619,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('请先切回果铃内置助手再进行此操作。'); return }
       await submitAcp(); return
     }
-    if (api.acp && !acpState) { setError('正在确认所选 Agent，请稍后再发送。'); return }
-    if (!configured && mode !== 'adjust') { setError('尚未配置可用的对话模型。请先在模型设置中选择连接、模型和账号。'); return }
+    if ((api.acp && !acpState) || (!configured && mode !== 'adjust')) {
+      setError({ kind: 'assistant-not-ready' })
+      return
+    }
     submittingRef.current = true; setBusy(true); setError('')
     let request: ExecutionSendInput | undefined
     const fileCapture = captureFiles()
@@ -2256,6 +2259,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const suggestion = board && permission !== 'read-only' && run?.input.conversationId === active?.conversationId
     ? proposedStoryboard(run) : undefined
   const queueExecutionDisabled = busy || !builtinSelected
+  // A first Enter can arrive before the desktop has read the active assistant.
+  // Reflect the current result without ever replaying the attempted submission.
+  const checkingAssistant = Boolean(api?.acp && !acpState)
+  const needsModel = typeof error !== 'string' && !checkingAssistant && !acpExternal && !configured
+  const notice = typeof error === 'string' ? error : checkingAssistant ? '正在确认助手，消息尚未发送。'
+    : needsModel ? '尚未配置可用的对话模型。消息未发送，草稿已保留。' : '刚才的消息未发送，请核对草稿后再发送。'
   const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || bridgePending || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
@@ -2552,13 +2561,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         <p>已从检查点创建新会话。先检查并修改下方目标草稿；发送时会重新读取当前文件，原任务操作不会自动重做。</p>
         {forkAdvisory.remaining.length > 0 && <><strong>原计划提示（请核对）</strong><ul>{forkAdvisory.remaining.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
       </section>}
-      <DismissibleError className="execution-assistant__error" message={error} onDismiss={() => setError('')} />
+      <DismissibleError className={needsModel ? 'execution-assistant__error execution-assistant__connect' : 'execution-assistant__error'}
+        message={notice} onDismiss={() => setError('')}>
+        {needsModel && <button type="button" onClick={() => {
+          composerRef.current?.focus({ preventScroll: true })
+          setError('')
+          setSettingsEntry('default')
+          setSettingsOpen(true)
+        }}>打开模型设置</button>}
+      </DismissibleError>
       <div className="execution-assistant__history">
         {showWelcome ? <section className="execution-assistant__welcome" aria-label="开始创作">
           {!homeWelcome && <span className="execution-assistant__welcome-mark" aria-hidden="true"><Sparkles size={32} /></span>}
           <h2>{homeWelcome && <NutChimeMark size={45} />}今天想做点什么？</h2>
           {!homeWelcome && <p>说说你的想法，或打开文件继续创作。</p>}
-          {!configured && !acpExternal && <div className="execution-assistant__welcome-connect"><p>{homeWelcome ? '编辑文件无需连接模型' : '连接模型后即可开始对话。'}</p>
+          {!configured && !acpExternal && !needsModel && <div className="execution-assistant__welcome-connect"><p>{homeWelcome ? '编辑文件无需连接模型' : '连接模型后即可开始对话。'}</p>
             <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button></div>}
           {surface?.mode !== 'home' && <div className="execution-assistant__welcome-examples" aria-label="试试这些任务">
             {['帮我整理材料，提炼重点并给出清晰的结构。', '帮我制作一份演示，先和我确认主题与内容。'].map((text, index) => <button type="button" key={text} disabled={!active || busy}
