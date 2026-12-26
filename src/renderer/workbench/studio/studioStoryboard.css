@@ -48,6 +48,15 @@
   padding: 30px 24px; max-width: 520px; box-sizing: border-box; border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md); background: var(--panel-bg);
 }
+/* The Studio host already reserves the collapsed composer. Only the empty
+   preview needs a shorter scroll area above the expanded panel and its grip. */
+.workspace-grid[data-floating=true][data-chat-expanded=true] .workspace-studio-host .story-preview:has(> .story-empty) {
+  margin-bottom: max(0px, var(--assistant-panel-height) + 32px - var(--assistant-clearance, 0px));
+  place-items: safe center;
+}
+.workspace-grid[data-floating=true][data-chat-expanded=true] .workspace-studio-host .story-empty {
+  margin: 8px; padding: 14px 16px; gap: 8px;
+}
 .story-empty > svg { color: var(--accent); margin-bottom: 4px; }
 .story-empty > strong { font-size: 16px; font-weight: 600; }
 .story-empty > span, .story-inspector > p, .story-inspector span { color: var(--text-muted); font-size: 12px; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { DEFAULT_PREFS, LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -84,6 +84,7 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  const right = visible && !home && sizes.dock === 'right'
  const bottom = visible && !home && !right
  const expanded = right || home || Boolean(surface?.expanded)
+ const panelHeight = bottom && expanded ? layout.prefs.assistantHeight : undefined
  const { nav } = sizes
  const chat = right ? sizes.chat : 0
  const drawer = sizes.drawer && navVisible
@@ -128,9 +129,10 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  const inspectorWidth = pinned ? 255 : 0
  const tracks = [nav + 'px', navSplitter ? '5px' : '0px', 'minmax(0,1fr)', ...(pinned ? [inspectorWidth + 'px'] : []), chatSplitter ? '5px' : '0px', chat + 'px']
  return <div ref={host} className="lesson-workspace-columns workspace-grid" data-active-pane={mobilePane}
-   data-floating={bottom}
+   data-floating={bottom} data-chat-expanded={bottom && expanded}
    data-drawer={drawer} data-nav-collapsed={!navVisible} data-content-closed={!sizes.content} data-chat-closed={!visible}
-   data-pinned={pinned} style={{ gridTemplateColumns: tracks.join(' ') }}>
+   data-pinned={pinned} style={{ gridTemplateColumns: tracks.join(' '),
+     '--assistant-panel-height': panelHeight && panelHeight + 'px' } as CSSProperties}>
    {drawer && <button type="button" className="workspace-sidebar-backdrop" aria-label="收起侧边栏"
      onMouseDown={event => event.preventDefault()} onClick={cancelDrawer} />}
    <div className="workspace-region workspace-region--resources">{resources}</div>
@@ -151,7 +153,7 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
        onResizeDelta={delta => layout.setChatWidth(chat + delta)} />}
    </div>
    <div className="workspace-region workspace-region--assistant" inert={drawer} data-dock={home ? 'home' : right ? 'right' : 'bottom'}
-     data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? layout.prefs.assistantHeight : undefined }}
+     data-expanded={expanded} hidden={!visible} style={{ height: panelHeight }}
      onKeyDown={event => {
        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented && !event.nativeEvent.isComposing && bottom && expanded
           && !(event.target as HTMLElement).closest('[role="dialog"],[role="menu"],[aria-expanded="true"]:not(.assistant-grip)')) {

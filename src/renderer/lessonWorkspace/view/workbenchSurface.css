@@ -6,7 +6,10 @@
   background: var(--panel-bg);
   --assistant-clearance: 0px;
 }
-.workspace-grid[data-floating=true] { --assistant-clearance: 70px; }
+.workspace-grid[data-floating=true] {
+  --assistant-clearance: 70px;
+  --assistant-panel-height: clamp(288px, 40vh, 410px);
+}
 .workspace-opening-file {
   position: fixed; z-index: 23; inset: auto 0 88px; margin: auto;
   display: flex; align-items: center; gap: 9px; padding: 6px 7px 6px 14px;
@@ -66,7 +69,7 @@
 }
 .workspace-region--assistant[data-dock=bottom]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 18px #0a3e451c; }
 .workspace-region--assistant[data-dock=bottom] .lesson-workspace-chat { background: transparent; border-radius: inherit; }
-.workspace-region--assistant[data-dock=bottom][data-expanded=true] { height: clamp(288px, 40vh, 410px); }
+.workspace-region--assistant[data-dock=bottom][data-expanded=true] { height: var(--assistant-panel-height); }
 /* The short flat top joins the long base through two sloping shoulders.
    Leave the hit area taller than the visible tab, away from the text caret. */
 .workspace-region--assistant .assistant-grip {
