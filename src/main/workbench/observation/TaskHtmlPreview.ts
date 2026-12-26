@@ -67,7 +67,8 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       ? taskTargetViewport(await this.options.taskTargetContext(input.runId)) : undefined
     if (this.disposed || input.runId && this.stopped.has(input.runId)) throw new Error('HTML 观察已停止')
     const existing = input.runId ? this.owned.get(input.runId) : undefined
-    const key = JSON.stringify([input.documentId, input.epoch, input.revision])
+    const file = input.binding?.kind === 'file' ? input.binding : undefined
+    const key = JSON.stringify([input.documentId, input.epoch, input.revision, file?.bindingVersion, file?.path])
     let viewport = input.viewport ?? (existing?.documentId === input.documentId && existing.epoch === input.epoch
       ? existing.viewport : undefined) ?? targetViewport
     // Preserve this task's interaction state even if a live tab opens in the meantime.
@@ -172,7 +173,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       if (snapshot.epoch !== input.epoch || snapshot.revision !== input.revision)
         throw new Error('HTML 观察来源已变化，请重新读取')
       const lease = await preview.open({ type: 'html-preview.open', documentId: input.documentId, epoch: input.epoch,
-        expectedBindingVersion: htmlPreviewBindingVersion(snapshot.binding), tabId: `task-html:${input.runId}` })
+        expectedBindingVersion: htmlPreviewBindingVersion(input.binding ?? snapshot.binding), tabId: `task-html:${input.runId}` })
       if (owner.closed) throw new Error('HTML 观察已停止')
       owner.leaseId = lease.leaseId; this.byLease.set(lease.leaseId, owner)
       owner.stopDiagnostics = listenHtmlDiagnostics(window.webContents, undefined, entry => recordHtmlDiagnostic(owner.loadDiagnostics, entry))

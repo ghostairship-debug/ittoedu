@@ -9,6 +9,7 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { DocumentBinding } from '../../src/shared/workbench/document'
 import { HtmlActionService, type HtmlActionObservation, type PublishedActionPreviewPort } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import type { HtmlPageElement } from '../../src/main/workbench/observation/HtmlActionPageScript'
@@ -20,11 +21,13 @@ const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC
 const opened: HtmlActionService[] = []
 afterEach(() => { for (const service of opened.splice(0)) service.dispose() })
 
-function fixture(rootCount = 260, childCount = 2, doc = { documentId: 'doc', epoch: 'epoch', revision: 1 }) {
+function fixture(rootCount = 260, childCount = 2,
+  doc: { documentId: string; epoch: string; revision: number; binding?: DocumentBinding } = { documentId: 'doc', epoch: 'epoch', revision: 1 }) {
   let revision = doc.revision, observes = 0, captures = 0, actions = 0, frameToken = 'root', failAction = false
-  const context = (): HtmlPreviewAutomationContext => ({ webContentsId: 1, tabId: 'preview', bindingPath: 'D:\\lesson\\demo.html',
+  const context = (): HtmlPreviewAutomationContext => ({ webContentsId: 1, tabId: 'preview',
+    bindingPath: doc.binding?.kind === 'file' ? doc.binding.path : 'D:\\lesson\\demo.html',
     lease: { leaseId: `lease-${revision}`, loadId: `load-${revision}`, documentId: doc.documentId, epoch: doc.epoch, revision,
-      bindingVersion: 1, url: 'courseware-preview://preview.app/file/demo.html' } })
+      bindingVersion: doc.binding?.kind === 'file' ? doc.binding.bindingVersion : 1, url: 'courseware-preview://preview.app/file/demo.html' } })
   const elements: HtmlPageElement[] = Array.from({ length: rootCount }, (_, index) => ({ path: [index], fingerprint: `root-${index}`,
     tag: index === rootCount - 1 ? 'input' : 'button', role: index === 17 ? 'RoleOnlyMarker' : '',
     label: index % 50 === 0 ? `Needle ${index}` : `Root item ${index}`,
@@ -162,6 +165,34 @@ it('compares the first handle click with its complete capture and continues only
   expect(await check('unavailable')).toMatchObject({ data: { check: { observationStep: 0,
     steps: [{ expectation: { status: 'unverified', reason: 'missing-before' } }] } } })
   expect(f.counts()).toEqual({ observes: 7, captures: 0, actions: 4 })
+})
+
+it.each(['current', 'stale'])('checks the %s HTML binding against the authorized page after Save As', async mode => {
+  const root = await mkdtemp(join(tmpdir(), 'html-rebind-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  await writeFile(join(root, 'source.html'), '<button>Needle 0</button>')
+  const source = await host.open(join(root, 'source.html')), f = fixture(3, 0, source)
+  host.tools.configureHostServices({ htmlActions: {
+    execute: (run, doc, action) => f.service.executeDocumentAction(run, doc, action),
+    readResource: (run, id) => f.service.readResource(run, id),
+  } })
+  await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  onTestFinished(async () => { await host.tools.stop('run'); await rm(root, { recursive: true, force: true }) })
+  const observe = (path: string) => host.tools.executeOrdinary('run', path, { name: 'view.observe', input: { path, detail: 'state', limit: 1 } })
+  const first = await observe('source.html')
+  if (first.kind !== 'read') throw new Error('Expected preview')
+  const old = first.data as HtmlActionObservation
+  const saved = await host.saveToPath(source.documentId, join(root, 'offline.html'))
+  expect(saved).toMatchObject({ documentId: source.documentId, epoch: source.epoch, revision: source.revision, dirty: false })
+  if (saved.binding.kind !== 'file') throw new Error('Expected saved binding')
+  if (mode === 'current') f.setDocument(saved)
+  const result = await observe('offline.html')
+  if (mode === 'stale') expect(result).toMatchObject({ kind: 'error', message: expect.stringContaining('绑定') })
+  else expect(result).toMatchObject({ kind: 'read', data: {
+    generation: old.generation + 1, identity: { documentId: source.documentId, bindingVersion: saved.binding.bindingVersion },
+  } })
+  expect(f.service.viewActionElements('run', old.elements[0]!.handle)).toBeUndefined()
+  expect(f.counts()).toEqual({ observes: mode === 'current' ? 2 : 1, captures: 0, actions: 0 })
 })
 
 it('opens the named page for HTML errors and never reuses the prior page log or controls', async () => {

@@ -42,13 +42,15 @@ import { validateWorkflowProduct, workflowProductFormat } from './WorkflowIntent
 export type WorkflowArtifactAssembler = ((text: string) => Promise<Uint8Array>)
   | { callId: string; create(): Promise<Uint8Array> }
 
+type HtmlActionDocument = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'binding'>
+
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
 export interface HostToolServices {
   /** The document owner proves a saved source and an opened document share identity; this grants no access. */
   matchesSavedDocument?(sourceDocumentId: string, currentDocumentId: string): Promise<boolean>
   htmlActions?: {
     reveal?(runId: string, input: HtmlActionRevealInput): Promise<unknown>
-    execute(runId: string, document: { documentId: string; epoch: string; revision: number },
+    execute(runId: string, document: HtmlActionDocument,
       action: { name: HtmlActionToolName; input: unknown; operationId: string }): Promise<unknown>
     readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }>
   }
@@ -604,7 +606,7 @@ export class HostToolCoordinator {
     if (!this.services.observations) return Promise.reject(new Error('画面观察服务尚未就绪'))
     return this.services.observations.readResource(input)
   }
-  async executeHtmlAction(runId: string, document: { documentId: string; epoch: string; revision: number },
+  async executeHtmlAction(runId: string, document: HtmlActionDocument,
     action: { name: HtmlActionToolName; input: unknown; operationId: string }): Promise<ToolResult> {
     const run = this.serviceRun(runId)
     if ((action.name === 'html.click' || action.name === 'html.input') && run.grant.fileAccess?.permission === 'read-only')

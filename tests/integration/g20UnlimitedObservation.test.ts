@@ -147,6 +147,20 @@ it('wakes a reused hidden preview once on resize without replacing its loaded do
   } finally { preview.dispose() }
 })
 
+it('replaces the isolated HTML preview after Save As without a source revision change', async () => {
+  let binding = { kind: 'file' as const, bindingVersion: 1, version: null, path: 'source.html' }
+  const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity, binding }), agentBundlePath: 'fixture' })
+  try {
+    const request = () => preview.automationContextForDocument({ ...identity, binding, runId: 'save-as' })
+    const first = await request()
+    binding = { ...binding, bindingVersion: 2, path: 'offline.html' }
+    const current = await request()
+    expect(current).not.toBe(first)
+    expect(state.windows[0].destroyed).toBe(true)
+    expect(await request()).toBe(current)
+  } finally { preview.dispose() }
+})
+
 it('reports a failed TSX request in an isolated preview even when the console stays silent', async () => {
   const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
     binding: { kind: 'file', bindingVersion: 1, version: null, path: 'index.html' } }), agentBundlePath: 'fixture' })

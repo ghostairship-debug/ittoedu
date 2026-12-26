@@ -4,6 +4,8 @@ import { hasExpectedState, htmlActionToolSchemas, matchesViewActionTarget, type 
   type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
 import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
+import type { DocumentBinding } from '../../../shared/workbench/document'
+import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
 import { ObservationImageStore } from './ObservationImageStore'
 import type { HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
@@ -44,9 +46,16 @@ function assertViewport(requested?: ObservationViewport, actual?: ObservationVie
 
 export type { ActionReceiptFacts } from '../../../shared/workbench/toolPorts'
 
+type HtmlDocument = { documentId: string; epoch: string; revision: number; tabId?: string; binding?: DocumentBinding }
+type HtmlPreviewRequest = HtmlDocument & { viewport?: ObservationViewport }
+function matchesBinding(context: HtmlPreviewAutomationContext, binding: DocumentBinding) {
+  return context.lease.bindingVersion === htmlPreviewBindingVersion(binding)
+    && context.bindingPath === (binding.kind === 'file' ? binding.path : '')
+}
+
 export interface HtmlActionPreviewPort {
   automationContext(leaseId: string, loadId: string, revision: number): Promise<HtmlPreviewAutomationContext>
-  automationContextForDocument(input: { documentId: string; epoch: string; revision: number; tabId?: string; runId?: string; viewport?: ObservationViewport }): Promise<HtmlPreviewAutomationContext>
+  automationContextForDocument(input: HtmlPreviewRequest & { runId?: string }): Promise<HtmlPreviewAutomationContext>
   releaseRun?(runId: string): void
 }
 
@@ -205,28 +214,27 @@ export class HtmlActionService {
 
   /** Both Engine and Gateway bind the document and action ID before calling
    * this same service. Input actions always require a current observation. */
-  executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
+  executeDocumentAction(runId: string, document: HtmlDocument,
     action: { name: 'html.observe'; input: VisualObservationInput; operationId?: string }): Promise<HtmlActionObservation>
-  executeDocumentAction(runId: string, document: { documentId: string; epoch: string; revision: number; tabId?: string },
+  executeDocumentAction(runId: string, document: HtmlDocument,
     action: { name: HtmlActionToolName; input: unknown; operationId?: string }): Promise<HtmlPageObservation | HtmlErrorReport>
   async executeDocumentAction(runId: string,
-    document: { documentId: string; epoch: string; revision: number; tabId?: string },
+    document: HtmlDocument,
     action: { name: HtmlActionToolName; input: unknown; operationId?: string },
   ): Promise<HtmlPageObservation | HtmlErrorReport> {
     if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & {
       index?: number; handle?: string; value?: string; expect?: Expectation; gesture?: ViewGesture; openIfNeeded?: true }
     const current = this.runs.get(runId)
+    const changedDocument = current && (current.kind !== 'html' || current.identity.documentId !== document.documentId
+      || current.identity.epoch !== document.epoch || document.binding && !matchesBinding(current.context, document.binding))
     if (action.name === 'html.observe' && input.cursor) {
       if (input.viewport) throw new Error('改变观察尺寸需要新捕获，请省略 cursor')
       const query = current?.cursors.get(input.cursor)?.query ?? input.query ?? ''
-      if (current?.kind !== 'html' || current.identity.documentId !== document.documentId
-        || current.identity.epoch !== document.epoch || current.identity.revision !== document.revision)
+      if (!current || changedDocument || current.identity.revision !== document.revision)
         throw this.cursorExpired(query)
       return this.observe(runId, input)
     }
-    const changedDocument = current && (current.kind !== 'html' || current.identity.documentId !== document.documentId
-      || current.identity.epoch !== document.epoch)
     const openForErrors = action.name === 'html.errors' && input.openIfNeeded
       && (!current || changedDocument || current.identity.revision !== document.revision)
     const observing = action.name === 'html.observe' || openForErrors
@@ -273,23 +281,30 @@ export class HtmlActionService {
     return this.beginFromContext(runId, () => this.options.preview.automationContext(input.leaseId, input.loadId, input.revision))
   }
 
-  async beginDocumentRun(runId: string, input: { documentId: string; epoch: string; revision: number;
-    tabId?: string; viewport?: ObservationViewport }): Promise<HtmlActionIdentity> {
+  private async documentContext(runId: string, input: HtmlPreviewRequest) {
+    const context = await this.options.preview.automationContextForDocument({ ...input, runId })
+    if (input.binding && !matchesBinding(context, input.binding)) throw new Error('HTML 文档绑定与本次观察不一致')
+    return context
+  }
+
+  async beginDocumentRun(runId: string, input: HtmlPreviewRequest): Promise<HtmlActionIdentity> {
     if (!runId || !input.documentId || !input.epoch || !Number.isSafeInteger(input.revision) || input.revision < 0)
       throw new Error('HTML 文档观察身份无效')
-    const identity = await this.beginFromContext(runId, () => this.options.preview.automationContextForDocument({ ...input, runId }))
+    const identity = await this.beginFromContext(runId, () => this.documentContext(runId, input))
     this.requireHtml(runId).previewViewport = input.viewport
     return identity
   }
 
   /** Explicit observation captures the current authorized document or revision.
    * Old handles retire; action identities remain spent and Stop stays irreversible. */
-  async restartDocumentRun(runId: string, input: { documentId: string; epoch: string; revision: number;
-    tabId?: string; viewport?: ObservationViewport }): Promise<HtmlActionIdentity> {
+  async restartDocumentRun(runId: string, input: HtmlPreviewRequest): Promise<HtmlActionIdentity> {
     const old = this.requireHtml(runId)
     if (old.busy || this.opening.has(runId)) throw new Error('HTML 操作尚未完成，不能重开观察')
     const sameDocument = input.documentId === old.identity.documentId && input.epoch === old.identity.epoch
-    const invalidateHandles = !sameViewport(input.viewport, old.previewViewport) || old.context.resourcesChanged?.()
+    // Save As can change the page's origin without editing the source. Only a
+    // fresh, authorized snapshot can replace the previous binding.
+    const invalidateHandles = sameDocument && input.binding && !matchesBinding(old.context, input.binding)
+      || !sameViewport(input.viewport, old.previewViewport) || old.context.resourcesChanged?.()
     if (!input.documentId || !input.epoch || !Number.isSafeInteger(input.revision) || input.revision < 0
       || sameDocument && input.revision === old.identity.revision && !invalidateHandles) throw new Error('HTML 重开需要当前文档的新观察')
     this.opening.add(runId)
@@ -297,14 +312,14 @@ export class HtmlActionService {
     // handles even if the new observation later fails; action IDs remain spent.
     if (invalidateHandles) { old.handles.clear(); old.cursors.clear(); old.lastObservation = undefined }
     try {
-      const context = await this.waitForRun(runId, () => this.options.preview.automationContextForDocument({ ...input, runId }),
+      const context = await this.waitForRun(runId, () => this.documentContext(runId, input),
         () => this.options.preview.releaseRun?.(runId))
       const frameToken = await this.waitForRun(runId, () => this.options.frames.frameToken(context))
       if (this.stoppedRuns.has(runId)
         || this.runs.get(runId) !== old || old.stopped) throw new Error('HTML 观察已停止')
       if (context.lease.documentId !== input.documentId || context.lease.epoch !== input.epoch
         || context.lease.revision !== input.revision
-        || sameDocument && (context.lease.bindingVersion !== old.identity.bindingVersion
+        || sameDocument && !input.binding && (context.lease.bindingVersion !== old.identity.bindingVersion
           || context.bindingPath !== old.context.bindingPath)) throw new Error('HTML 文档绑定与本次观察不一致')
       const previous = { generation: old.generation, cursors: new Map(old.cursors) }
       this.retire(old)
