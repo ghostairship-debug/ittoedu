@@ -1,4 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
+import { LocateDocumentButton } from './LocateDocumentButton'
 import { createContext, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
 import { HTML_DRAFT_COMMIT_ITEM_ID, executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
@@ -360,8 +361,10 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       {(facts.application !== undefined || item.type === 'document.commit') && <><dt>文档应用</dt><dd>{application}</dd></>}
       {(facts.save !== undefined || item.type === 'document.save') && <><dt>文件保存</dt><dd>{saving}</dd></>}
     </dl>}
-    {facts.documentId && !facts.documentId.startsWith('workspace:') && <p><button type="button" disabled={!onLocateDocument} onClick={() => onLocateDocument?.(facts.documentId!)}>
-      定位文档{item.data.documentName ? `：${readableExecutionData(item.data.documentName)}` : ''}</button>{!onLocateDocument && <small> 当前视图未连接文档定位</small>}</p>}
+    {facts.documentId && !facts.documentId.startsWith('workspace:') && <div>
+      <LocateDocumentButton key={facts.documentId} documentId={facts.documentId} onLocateDocument={onLocateDocument}
+        documentName={item.data.documentName && readableExecutionData(item.data.documentName)} />
+    </div>}
     {item.data.approval && <p className="execution-timeline__approval">修改请求：{readableExecutionData(item.data.approval.summary)}
       {item.data.approval.documents.length ? ` · ${item.data.approval.documents.map(readableExecutionData).join('、')}` : ''} · {item.data.decision
         ? item.data.decision === 'allow-all' && item.data.delegationRef ? '你允许了本子任务的全部修改'

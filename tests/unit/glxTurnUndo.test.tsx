@@ -92,6 +92,20 @@ it('keeps a refused undo visible if the original tracker disappears and never at
   expect(screen.queryByText(message, { exact: false })).toBeNull()
 })
 
+it('keeps a rejected document lookup dismissible in change review without starting a rollback', async () => {
+  const rollback = vi.fn(), locate = vi.fn(async () => { throw new Error('closed') })
+  render(<ExecutionChangeReview runId="run" rollback={rollback} onLocateDocument={locate} loadPage={async () => ({
+    total: 1, files: [{ path: 'a.html', entryIds: ['1'] }], entries: [{ source: 'host-document', name: 'file.patch',
+      runId: 'run', callId: '1', entryId: '1', path: 'a.html', documentId: 'original', status: 'applied', availability: 'ready' }],
+  })} />)
+  fireEvent.click(await screen.findByRole('button', { name: '定位文档' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法定位')
+  expect(locate).toHaveBeenCalledWith('original')
+  fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(rollback).not.toHaveBeenCalled()
+})
+
 it('renders a conflict as inert human and proposal text without offering rollback', async () => {
   const { container } = render(<ExecutionChangeReview runId="run" rollback={vi.fn()} loadPage={async () => ({
     total: 1, files: [{ path: 'a.html', entryIds: ['1'] }], entries: [{ source: 'host-document', name: 'file.write',

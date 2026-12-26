@@ -9,6 +9,25 @@ afterEach(cleanup)
 const item = (index: number, type: ExecutionItem['type'] = 'text', data: ExecutionItem['data'] = {}): ExecutionItem => ({ taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type, time: index, sequence: index + 1, data, content: [] })
 function expand(card: HTMLElement) { const details = card.querySelector('details')!; act(() => { details.open = true; fireEvent(details, new Event('toggle')) }); return details }
 
+it('reports a failed document lookup inside a saved receipt and retries by the original document identity', async () => {
+  const saved = item(0, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved', documentName: '观察记录.html', documentId: 'original' })
+  const openFile = vi.fn(), locate = vi.fn(async (_id: string) => {}).mockRejectedValueOnce(new Error('C:/private/session'))
+  render(<ExecutionTimeline projection={{ conversationId: 'saved', cursor: 1, items: [saved] }}
+    onOpenSavedFile={openFile} onLocateDocument={locate} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  const card = screen.getByRole('article', { name: '工具执行' })
+  expand(card)
+  const button = within(card).getByRole('button', { name: '定位文档：观察记录.html' })
+  fireEvent.click(button)
+  const alert = await within(card).findByRole('alert')
+  expect(alert).toHaveTextContent('无法定位')
+  expect(alert).not.toHaveTextContent('C:/private')
+  fireEvent.click(button)
+  expect(within(card).queryByRole('alert')).toBeNull()
+  expect(locate.mock.calls).toEqual([['original'], ['original']])
+  expect(openFile).not.toHaveBeenCalled()
+})
+
 it('labels a failed run once and keeps its reason available in the details', () => {
   const failure = { ...item(0, 'run.end', { label: '执行失败', status: 'failed' }),
     content: [{ kind: 'text' as const, text: '模型连接认证失败（HTTP 401）。' }] }

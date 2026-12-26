@@ -1,4 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
+import { LocateDocumentButton } from './LocateDocumentButton'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { sequenceSourceEditRanges } from '../../shared/document/sourceMerge'
 import { distinguishFileFolders } from '../lessonWorkspace/view/workspaceFileLabels'
@@ -136,7 +137,7 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
             <header style={{ overflowWrap: 'anywhere' }}><strong title={file.path}>{folders[index] && folders[index] + ' / '}{file.name}</strong>
               {' · '}{reverted ? '已回退' : `${statusLabel[entry.status]} · ${availabilityLabel[entry.availability]}`}</header>
             {entry.reason && !reverted && entry.reason !== outcome?.message && <p>{entry.reason}</p>}
-            {entry.documentId && onLocateDocument && <button type="button" onClick={() => onLocateDocument(entry.documentId!)}>定位文档</button>}
+            {entry.documentId && onLocateDocument && <LocateDocumentButton documentId={entry.documentId} onLocateDocument={onLocateDocument} />}
             {entry.preview && (entry.status === 'failed' && entry.availability === 'conflict' ? <details open>
               <summary>对照冲突内容</summary>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
