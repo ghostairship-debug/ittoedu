@@ -24,6 +24,7 @@ describe('workspace switcher with long recent history', () => {
     vi.stubGlobal('desktopAPI', { glx })
     try {
       render(<WorkbenchSurfaceContext.Provider value={surface}>
+        <button type="button" onClick={() => recentProjectsRef.current?.()}>首页最近工程</button>
         <WorkspaceChrome props={props} layout={{ prefs: DEFAULT_PREFS } as WorkbenchLayoutController} />
       </WorkbenchSurfaceContext.Provider>)
       expect(glx).not.toHaveBeenCalled()
@@ -44,7 +45,14 @@ describe('workspace switcher with long recent history', () => {
       await act(async () => { fireEvent.click(first) })
       expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path: files[0].path }))
       expect(showDocument).not.toHaveBeenCalled()
-      act(() => recentProjectsRef.current?.())
+      const home = screen.getByRole('button', { name: '首页最近工程' })
+      home.focus()
+      fireEvent.click(home)
+      const item = await screen.findByRole('button', { name: /课堂.glx.*乙班/ })
+      expect(within(item).getByText('乙班')).toBeVisible()
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(home).toHaveFocus()
+      fireEvent.click(home)
       fireEvent.click(await screen.findByRole('button', { name: /课堂.glx.*乙班/ }))
       expect(showDocument).toHaveBeenCalledTimes(1)
     } finally { vi.unstubAllGlobals() }
@@ -82,8 +90,16 @@ describe('workspace switcher with long recent history', () => {
       await screen.findByText(files[0].path)
       expect(screen.getAllByText('课堂.glx')).toHaveLength(2)
       const input = screen.getByRole('searchbox', { name: '搜索最近工程' })
-      fireEvent.change(input, { target: { value: '乙' } })
+      fireEvent.change(input, { target: { value: '乙\\课堂.glx' } })
       expect(screen.queryByText(files[0].path)).toBeNull()
+      expect(screen.getByText(files[1].path)).toBeVisible()
+      fireEvent.change(input, { target: { value: '' } })
+      const remove = screen.getByRole('button', { name: '移除最近工程 ' + files[0].path })
+      remove.focus()
+      fireEvent.click(remove)
+      await screen.findByText(files[1].path)
+      expect(screen.queryByText(files[0].path)).toBeNull()
+      expect(input).toHaveFocus()
       fireEvent.keyDown(input, { key: 'Enter' })
       expect(openFile).toHaveBeenCalledExactlyOnceWith({ kind: 'file', name: '课堂.glx', path: files[1].path })
     } finally { vi.unstubAllGlobals() }

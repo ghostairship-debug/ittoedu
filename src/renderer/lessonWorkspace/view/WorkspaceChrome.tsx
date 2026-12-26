@@ -28,6 +28,7 @@ function WorkspaceSwitcher({ props }: {
   const { state, actions } = props
   const surface = useWorkbenchSurface()
   const switcherMenu = useRef<HTMLDetailsElement>(null)
+  const projectOrigin = useRef<HTMLElement | null>(null)
   const previousInput = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
@@ -37,12 +38,15 @@ function WorkspaceSwitcher({ props }: {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const fileAccess = window.desktopAPI?.glx
-  const matches = (path: string) => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  const term = query.trim().replace(/\\/g, '/').toLocaleLowerCase()
+  const matches = (path: string) => path.replace(/\\/g, '/').toLocaleLowerCase().includes(term)
   const directories = state.recent.filter(matches)
-  const files = recentFiles.filter(file => matches(file.path))
+  const labels = distinguishTabNames(recentFiles)
+  const files = recentFiles.flatMap((file, i) => matches(file.path) ? [{ file, label: labels[i]! }] : [])
   const active = props.tabs?.tabs.find(tab => tab.glx && tab.id === props.tabs.activeTab)
   async function listProjects(forget?: string) {
     if (!fileAccess || loading) return
+    if (forget) input.current?.focus({ preventScroll: true })
     setLoading(true); setError('')
     try { setRecentFiles(await fileAccess({ type: 'recent-projects', forget })) }
     catch (e) { setError(e instanceof Error ? e.message : '未能读取最近工程。') }
@@ -51,6 +55,7 @@ function WorkspaceSwitcher({ props }: {
   useDismissableDetails(switcherMenu)
   useImperativeHandle(surface?.recentProjectsRef, () => () => {
     if (!fileAccess || !switcherMenu.current) return
+    projectOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     showProjects(true)
     setQuery('')
     switcherMenu.current.open = true
@@ -79,14 +84,19 @@ function WorkspaceSwitcher({ props }: {
     })
   }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
-    onToggle={event => setOpen(event.currentTarget.open)}
+    onToggle={event => {
+      setOpen(event.currentTarget.open)
+      if (!event.currentTarget.open) projectOrigin.current = null
+    }}
     onFocus={event => {
       const previous = event.relatedTarget
       if (event.currentTarget.contains(previous)) return
       previousInput.current = previous instanceof HTMLElement && previous.matches('textarea, input, [contenteditable=true]') ? previous : null
     }}
     onKeyDown={event => {
-      if (!event.currentTarget.open || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Escape' && event.defaultPrevented && !event.currentTarget.open) projectOrigin.current?.focus({ preventScroll: true })
+      if (!event.currentTarget.open) return
       if (event.key === 'Enter' && event.target === input.current) {
         event.preventDefault()
         event.currentTarget.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
@@ -117,8 +127,8 @@ function WorkspaceSwitcher({ props }: {
         <DismissibleError message={error} onDismiss={() => setError('')} />
         {loading ? <p role="status">正在读取最近工程…</p> : !error && !files.length &&
           <p role="status">{query ? '没有匹配的工程' : '最近打开或保存的 GLX 工程会显示在这里。'}</p>}
-        {!loading && files.map(file => <div className="lesson-workspace-switcher-row" key={file.path}>
-          <button type="button" className="lesson-workspace-switcher-select" title={file.path}
+        {!loading && files.map(({ file, label }) => <div className="lesson-workspace-switcher-row" key={file.path}>
+          <button type="button" className="lesson-workspace-switcher-select" title={file.path} aria-label={file.name + ' ' + file.path}
             aria-current={surface?.mode === 'document' && active && sameWorkspacePath(active.path, file.path) ? 'page' : undefined}
             onClick={() => {
               close()
@@ -127,7 +137,8 @@ function WorkspaceSwitcher({ props }: {
               if (active && sameWorkspacePath(active.path, file.path)) surface?.showDocument()
               void actions.openFile({ kind: 'file', path: file.path, name: file.name })
             }}>
-            <strong>{file.name}</strong><small dir="rtl"><bdi dir="ltr">{file.path}</bdi></small>
+            <TabName name={file.name} label={label} />
+            <small dir="rtl"><bdi dir="ltr">{file.path}</bdi></small>
           </button>
           <button type="button" className="lesson-workspace-switcher-remove" title="从列表移除，保留本地文件"
             aria-label={'移除最近工程 ' + file.path} onClick={() => void listProjects(file.path)}>移除</button>

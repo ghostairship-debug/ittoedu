@@ -12,6 +12,22 @@
   color: var(--text-secondary);
   text-align: left;
 }
+.lesson-workspace-switcher .workspace-tab-caption {
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.lesson-workspace-switcher .workspace-tab-caption small {
+  width: auto;
+  max-width: 56%;
+  line-height: inherit;
+  color: var(--green-deep);
+}
+/* The second line already shows the end of the path. */
+.lesson-workspace-switcher .workspace-tab-folder-end { display: none; }
 .lesson-workspace-switcher .lesson-workspace-switcher-select[aria-current=page] {
   color: var(--green-deep);
   background: var(--accent-soft);

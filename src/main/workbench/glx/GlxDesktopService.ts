@@ -1,5 +1,6 @@
 import { dialog, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { access } from 'node:fs/promises'
 import { forgetRecentProject, listRecentProjects, rememberRecentProject } from '../../projectPersistence'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
@@ -117,6 +118,11 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   }
   if (input.type === 'open' || input.type === 'new' || input.type === 'restore') {
     if (input.type === 'open' && !await isGlxV2(input.path)) {
+      // The format probe also returns false when a recent file has been moved.
+      await access(input.path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        throw new UserFacingError('无法打开工程', '在原位置找不到工程文件。', '如果文件已移动或重命名，请用“打开文件”重新选择。')
+      })
       throw new UserFacingError('无法打开工程', '文件不是可识别的 GLX v2 工程。', '请检查文件版本和完整性。')
     }
     try {
