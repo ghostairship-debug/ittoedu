@@ -78,6 +78,21 @@ function attachTextRendererHost(port: RecoverableDocumentFilePort, fixedRef: Doc
 
 afterEach(cleanup)
 describe('LessonDocumentEditor mounted shared core', () => {
+  it.each(['text', 'markdown'] as const)('focuses a new blank %s once without taking focus on later tab switches', async kind => {
+    const ref = { kind: 'file' as const, path: kind === 'text' ? '笔记.txt' : '笔记.md' }
+    const port: RecoverableDocumentFilePort = { openDocument: vi.fn(), watchDocument: () => () => {}, saveDocument: vi.fn() }
+    const documents = kind === 'text' ? attachTextRendererHost(port, ref) : attachMarkdownRendererHost(port, ref).documents
+    const draft = await documents.create({ kind, source: '', resources: { assets: {}, components: {} } }, ref.path)
+    const view = (active: boolean) => <><input aria-label="消息" />
+      <LessonDocumentEditor documentRef={ref} documentId={draft.documentId} port={port} active={active} />
+    </>
+    const ui = render(view(true))
+    expect(await screen.findByRole('textbox', { name: kind === 'text' ? '纯文本编辑' : '正文编辑' })).toHaveFocus()
+    const chat = screen.getByLabelText('消息')
+    act(() => chat.focus())
+    ui.rerender(view(false)); ui.rerender(view(true))
+    expect(chat).toHaveFocus()
+  })
   it('uses canonical Markdown resource keys for a lesson subdirectory image', async () => {
     const ref = { kind: 'lesson' as const, lessonId: 'lesson', lessonDirectory: '/lesson', relativePath: 'sub/plan.md' }
     const port: RecoverableDocumentFilePort = {

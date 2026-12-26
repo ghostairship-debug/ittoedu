@@ -188,6 +188,7 @@ export interface SharedDocumentEditorProps {
   projectionDiagnostics?: readonly DocumentDiagnostic[]
   sourceMap?: MarkdownSourceMap
   initialMode?: 'layout' | 'source'
+  focusOnMount?: boolean
   /** Main Flow owns semantic drafts; materialize source only at an actual source boundary. */
   deferLayoutSource?: boolean
   readOnly?: boolean
@@ -396,7 +397,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const syncingSource = useRef(false)
   const layoutSelection = useRef<ReturnType<Selection['toJSON']> | null>(null)
   const sourceSelection = useRef<{ anchor: number; head: number } | null>(null)
-  const focusAfterSwitch = useRef(false)
+  const focusAfterSwitch = useRef(Boolean(props.focusOnMount && props.active !== false))
   const sourceGroup = useRef({ id: crypto.randomUUID(), time: 0 })
   const contextualTargetRef = useRef<DocumentContextSelection | null>(null)
   const projection = useRef(suppliedProjection), receivedProjection = useRef(suppliedProjection)
