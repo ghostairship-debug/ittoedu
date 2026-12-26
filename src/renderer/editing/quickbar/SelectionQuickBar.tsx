@@ -87,9 +87,13 @@ function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, sel
   }, [open])
   if (!anchor || !bounds) return null
   const measured = size ?? { width: 0, height: 34 }
+  // A body portal does not inherit the canvas width. Let the real row wrap
+  // within the same edges used for placement, including when a panel opens.
+  const gap = 8
+  const maxWidth = Math.max(0, bounds.right - bounds.left - 2 * gap)
   const offset = typeof aboveOffset === 'function' ? aboveOffset(anchor, bounds, measured) : aboveOffset
-  const outside = avoid && placeQuickBar(avoid, bounds, measured)
-  const position = outside && outside.placement !== 'inside' ? outside : placeQuickBar(anchor, bounds, measured, 8, offset)
+  const outside = avoid && placeQuickBar(avoid, bounds, measured, gap)
+  const position = outside && outside.placement !== 'inside' ? outside : placeQuickBar(anchor, bounds, measured, gap, offset)
   // Popovers may leave the selection's editor; only the window limits them.
   const spaceAbove = position.top - 8, spaceBelow = window.innerHeight - position.top - measured.height - 8
   const direction = spaceBelow >= spaceAbove ? 'down' : 'up'
@@ -97,7 +101,7 @@ function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, sel
   const hidden = suspended || !size
   return createPortal(<QuickBarContext.Provider value={{ open, setOpen, direction, maxHeight }}>
     <div ref={container} className="selection-quick-bar" data-selection-quick-bar="true" data-placement={position.placement}
-      data-suspended={suspended || undefined} style={{ left: position.left, top: position.top, visibility: hidden ? 'hidden' : undefined, pointerEvents: hidden ? 'none' : undefined }}
+      data-suspended={suspended || undefined} style={{ left: position.left, top: position.top, maxWidth, visibility: hidden ? 'hidden' : undefined, pointerEvents: hidden ? 'none' : undefined }}
       onPointerDown={stop} onMouseDown={stop} onMouseUp={stop} onClick={stop} onDoubleClick={stop}
       onTouchStart={stop} onTouchEnd={stop} onTouchCancel={stop} onContextMenu={stop} onWheel={stop}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(null) } }}>

@@ -1,6 +1,11 @@
 /* Same look as .text-edit-toolbar (globals.css): dark bar, 27px icon buttons, floating next to the selection. */
-.selection-quick-bar { position: fixed; z-index: 60; box-sizing: border-box; }
-.selection-quick-bar__row { display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 34px; padding: 3px; border: 1px solid #4b5361; border-radius: 7px; background: rgba(28, 31, 38, 0.97); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); color: #d7dce4; font-size: 12px; white-space: nowrap; }
+.selection-quick-bar { position: fixed; z-index: 60; box-sizing: border-box; width: max-content; }
+.selection-quick-bar__row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px;
+  box-sizing: border-box; min-height: 34px; padding: 2px 3px;
+  border: 1px solid #4b5361; border-radius: 7px; background: rgba(28, 31, 38, 0.97);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); color: #d7dce4; font-size: 12px; white-space: nowrap;
+}
 .selection-quick-bar__anchor { display: inline-flex; }
 .selection-quick-bar .selection-quick-bar__button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 27px; height: 27px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #c9ced6; font: inherit; cursor: pointer; }
 .selection-quick-bar .selection-quick-bar__button--text { padding: 0 7px; }
@@ -10,7 +15,7 @@
 .selection-quick-bar .selection-quick-bar__button:disabled { opacity: 0.45; cursor: default; }
 .selection-quick-bar .selection-quick-bar__button--danger { color: #fca5a5; }
 .selection-quick-bar__separator { flex: none; width: 1px; height: 18px; margin: 0 3px; background: rgba(255, 255, 255, 0.16); }
-.selection-quick-bar__label { padding: 0 6px; color: #aeb5c0; font-size: 11px; }
+.selection-quick-bar__label { padding: 0 6px; color: #aeb5c0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .selection-quick-bar__notice { max-width: 220px; overflow: hidden; padding: 0 6px; color: #fca5a5; font-size: 11px; text-overflow: ellipsis; }
 .selection-quick-bar__color-icon { position: relative; display: inline-grid; place-items: center; width: 16px; height: 18px; }
 .selection-quick-bar__color-bar { position: absolute; right: 1px; bottom: 0; left: 1px; height: 3px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); }
