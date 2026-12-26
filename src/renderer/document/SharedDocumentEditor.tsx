@@ -9,8 +9,8 @@ import { workbenchSelection } from '../workbench/SelectionContextController'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { projectDocumentRanges } from '../../shared/document/textInteraction'
 import { pinnedSelectionKey, pinnedSelectionPlugin, sourcePinnedSelectionEffect, sourcePinnedSelectionField } from './selectionDecorations'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useMemo, type ReactNode } from 'react'
-import { Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser, X } from 'lucide-react'
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useMemo, type ReactNode } from 'react'
+import { ArrowRight, ChevronDown, TriangleAlert, Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser, X } from 'lucide-react'
 import { stepFontSize } from '../../shared/fontSizeStep'
 import { LatexFormulaAuthoringEditor } from '../ui/LatexFormulaAuthoringEditor'
 import { TextFormatControls } from '../editing/quickbar/TextFormatControls'
@@ -54,7 +54,37 @@ import { insertDocumentBlocks, documentInsertionBlockId, DocumentInsertionTarget
 import { createChartData } from '../../shared/nativeChartData'
 import type { DocumentClipboardResourcePort } from './documentClipboard'
 import './sharedDocumentEditor.css'
+import './sourceDiagnostics.css'
 import { layoutPreviewClipboard, layoutPreviewKey, layoutPreviewPlugin, layoutPreviewRange, layoutPreviewRanges, sourcePreviewRanges, sourcePreviewEffect, sourcePreviewExtensions, sourcePreviewField, type DocumentEditPreview } from './editPreviewWidgets'
+
+function SourceDiagnostics({ issues, onLocate }: { issues: DocumentDiagnostic[]; onLocate(issue: DocumentDiagnostic): boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const listId = useId()
+  const first = issues[0]
+  const count = `${issues.length} 处源文问题`
+  const action = expanded ? '收起' : '展开'
+  const locationButton = (issue: DocumentDiagnostic) =>
+    <button type="button" className="document-source-issues__location" title="定位到源码"
+      onMouseDown={event => event.preventDefault()} onClick={() => { if (onLocate(issue)) setExpanded(false) }}>
+      <span>第 {issue.line} 行，第 {issue.column} 列</span>
+      <span>{issue.message}</span>
+      <ArrowRight size={14} aria-hidden="true" />
+    </button>
+  return <div className="document-source-issues" role="alert" aria-label="源文问题">
+    {issues.length === 1 ? locationButton(first) : <>
+      <button type="button" className="document-source-issues__summary" aria-expanded={expanded} aria-controls={listId}
+        aria-label={`${action} ${count}`} onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(!expanded)}>
+        <TriangleAlert size={15} aria-hidden="true" />
+        <strong>{count}</strong>
+        <span className="document-source-issues__preview">{expanded ? '选择一项定位到源码' : `第 ${first.line} 行起 · ${first.message}`}</span>
+        {action}<ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <ul id={listId} hidden={!expanded}>
+        {expanded && issues.map((issue, index) => <li key={index}>{locationButton(issue)}</li>)}
+      </ul>
+    </>}
+  </div>
+}
 
 const FORMAT_FLAGS = ['bold', 'italic', 'underline', 'strike', 'emphasis'] as const
 
@@ -1196,11 +1226,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     }
   }
   function locateDiagnostic(diagnostic: DocumentDiagnostic) {
-    if (sourceComposing.current || layout.current && !layout.current.flush()) return
+    if (sourceComposing.current || layout.current && !layout.current.flush()) return false
     const anchor = visiblePosition(diagnostic.offset), head = visiblePosition(Math.max(diagnostic.offset, diagnostic.endOffset))
     sourceSelection.current = { anchor, head }; publishContextualTarget(null)
     if (source.current) { source.current.dispatch({ selection: { anchor, head }, effects: SourceView.scrollIntoView(anchor) }); source.current.focus() }
     else { focusAfterSwitch.current = true; setMode('source') }
+    return true
   }
   function style(patch: TextRunStyle | ((effective: TextRunStyle) => TextRunStyle)) {
     const editor = layout.current
@@ -1881,7 +1912,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && handleBlock && <DocumentBlockHandle blockId={handleBlock.id} rect={handleBlock.rect} commands={activeBlockMenu} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(handleBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
      {props.active !== false && allPreviews.length > 0 && <div className="document-generation-status" role="status">{allPreviews.length} 处正文正在生成，生成部分尚未保存。{allPreviews.map((preview, index) => <button key={preview.editId} type="button" aria-label={`停止生成第 ${index + 1} 处`} onClick={preview.cancel}>停止生成 {index + 1}</button>)}<DismissibleError message={commandError} onDismiss={() => setCommandError('')} /></div>}
     <DismissibleError message={operationError} onDismiss={() => setOperationError('')} />
-    {diagnostics.length > 0 && <ul role="alert" aria-label="源文问题">{diagnostics.map((diagnostic, index) => <li key={index}><button type="button" onMouseDown={event => event.preventDefault()} onClick={() => locateDiagnostic(diagnostic)}>第 {diagnostic.line} 行，第 {diagnostic.column} 列：{diagnostic.message}</button></li>)}</ul>}
+    {diagnostics.length > 0 && <SourceDiagnostics issues={diagnostics} onLocate={locateDiagnostic} />}
      {mode === 'layout' ? <div ref={layoutHost} /> : <div ref={sourceHost} />}
   </div>
 })

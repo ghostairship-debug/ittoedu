@@ -108,6 +108,28 @@ function replaceBodyText(editor: ReturnType<typeof sessions.createLayoutEditor>,
   act(() => editor.view.dispatch(editor.view.state.tr.insertText(replacement, from, from + text.length)))
 }
 
+it('keeps repeated source issues compact and locates the last block without changing the CRLF manuscript', async () => {
+  const blocks = ['测量', '比较', '分享'].map(label => '<div>教师提示 · ' + label + '</div>')
+  const source = ['# 观察课', ...blocks].join('\r\n\r\n') + '\r\n'
+  const ui = renderEditor(source)
+  const toggle = screen.getByRole('button', { name: '展开 3 处源文问题' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('button', { name: /第 7 行，第 1 列/ })).toBeNull()
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '收起 3 处源文问题' }))
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByRole('button', { name: /第 7 行，第 1 列/ }))
+  const cm = SourceView.findFromDOM(ui.container.querySelector('.cm-content')!)!
+  const { from, to } = cm.state.selection.main
+  expect(cm.state.sliceDoc(from, to).trim()).toBe(blocks[2])
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  const current = await ui.handle.current!.drainSource()
+  expect(current.source).toBe(source)
+  expect(current.diagnostics).toHaveLength(3)
+})
+
 it('switches between body and source with diagnostics, selects the full issue range and repairs a raw block in body', async () => {
   const source = '# Good heading\n\nBefore normal.\n\n<div>Keep RAW</div>\n\nAfter normal.\n'
   const ui = renderEditor(source)
