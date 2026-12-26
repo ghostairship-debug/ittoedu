@@ -112,6 +112,39 @@ it('M21 closes the tabs to the right and the other tabs from a tab menu', async 
   expect(close.mock.calls.map(([id]) => id)).toEqual(['three', 'one'])
 })
 
+it('moves focus with the selected tab and keeps the nearest neighbour on close', async () => {
+  const { handle, canonical } = mount()
+  canonical.documents.closeWithDialog = async id => {
+    await canonical.documents.close(id, false)
+    return true
+  }
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  await newDocument('教案')
+  await newDocument('活动')
+  const [first, middle, last] = within(screen.getByRole('tablist', { name: '打开的文件' })).getAllByRole('tab')
+  last!.focus()
+  fireEvent.keyDown(last!, { key: 'ArrowLeft', keyCode: 229 })
+  expect(last).toHaveFocus()
+  fireEvent.keyDown(last!, { key: 'ArrowLeft' })
+  expect(middle).toHaveFocus()
+  expect(middle).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(middle!, { key: 'Home' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first!, { key: 'F10', shiftKey: true })
+  expect(screen.getByRole('menu', { name: /标签菜单$/ })).toBeVisible()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(first).toHaveFocus()
+  const close = screen.getByRole('button', { name: '关闭 a.md' })
+  close.focus()
+  fireEvent.click(close)
+  await waitFor(() => expect(middle).toHaveAttribute('aria-selected', 'true'))
+  expect(middle).toHaveFocus()
+  expect(last).toHaveAttribute('tabindex', '-1')
+  fireEvent.keyDown(middle!, { key: 'End' })
+  expect(last).toHaveFocus()
+  expect(last).toHaveAttribute('aria-selected', 'true')
+})
+
 it('switches existing tabs by path or file name without recreating the session or accepting an IME Enter', async () => {
   const { handle, canonical } = mount()
   await act(async () => { await handle.current!.openFile('/workspace/a.md') })
@@ -132,5 +165,6 @@ it('switches existing tabs by path or file name without recreating the session o
   fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(screen.getByRole('tab', { name: 'a.md' })).toHaveAttribute('aria-selected', 'true'))
   expect(toggle.closest('details')).not.toHaveAttribute('open')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'a.md' })).toHaveFocus())
   expect((await canonical.documents.list()).map(item => item.documentId)).toEqual(initial)
 })

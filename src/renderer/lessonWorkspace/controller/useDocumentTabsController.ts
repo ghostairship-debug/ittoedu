@@ -420,9 +420,10 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     mediaEditors.current.delete(id); officeEditors.current.delete(id); officeEditorRefs.current.delete(id)
     editorRefs.current.delete(id); mediaEditorRefs.current.delete(id)
     documents.current.delete(id); subscriptions.current.get(id)?.(); subscriptions.current.delete(id)
+    const index = tabsRef.current.findIndex(item => item.id === id)
     const remaining = tabsRef.current.filter(item => item.id !== id)
     tabsRef.current = remaining; setTabs(remaining)
-    if (activeTabRef.current === id) setActiveTab(remaining.at(-1)?.id ?? '')
+    if (activeTabRef.current === id) setActiveTab((remaining[index] ?? remaining.at(-1))?.id ?? '')
   }
   function registerEditor(id: string, editor: LessonDocumentEditorHandle | null) {
     subscriptions.current.get(id)?.(); subscriptions.current.delete(id)

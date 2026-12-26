@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from
 import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare, MessagesSquare, Minimize2, PanelLeft, PanelsTopLeft, Save, SaveAll, Search } from 'lucide-react'
 import { AppearancePicker } from './AppearancePicker'
 import { WorkspaceCreateMenu } from './OfficeCreateMenu'
-import { TabIcon, WorkspaceDocumentTabs, distinguishTabNames } from './WorkspaceDocumentTabs'
+import { TabIcon, WorkspaceDocumentTabs, distinguishTabNames, selectWorkspaceTab } from './WorkspaceDocumentTabs'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
 import { NutChimeMark } from '../../ui/NutChimeMark'
@@ -140,18 +140,11 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   const term = query.trim().toLocaleLowerCase()
   const active = surface?.mode === 'document' ? tabs?.tabs.find(tab => tab.id === tabs.activeTab) : undefined
   const labels = (open || active?.glx) && tabs ? distinguishTabNames(tabs.tabs) : []
-  const selectTab = (id: string) => {
-    // Closing <details> can leave its hidden input focused until the next layout.
-    const from = document.activeElement
-    if (from instanceof HTMLElement && menu.current && !menu.current.open && menu.current.contains(from)) from.blur()
+  const selectTab = (id: string) => selectWorkspaceTab(menu.current, () => {
     tabs.setActiveTab(id)
     if (surface) surface.showDocument()
     else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-    requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return
-      document.querySelector<HTMLElement>('[role=tablist][aria-label="打开的文件"] [role=tab][aria-selected=true]')?.focus({ preventScroll: true })
-    })
-  }
+  })
   const fileSearch = props.workspaceFiles && props.state.workspace && surface?.fileSearch ? {
     label: '搜索工作空间文件', Icon: Search, run: (text?: string) => {
       layout.setExplorerOpen(true)
