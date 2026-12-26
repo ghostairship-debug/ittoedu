@@ -200,14 +200,52 @@ it('keeps saved files and marks a missing tool receipt as unconfirmed after app 
 
 it('counts interrupted preparations separately from calls with unknown outcomes', () => {
   const items = [
-    item(0, 'tool', { phase: 'generating', status: 'interrupted' }),
-    item(1, 'tool', { phase: 'tool', status: 'unknown', transportDelivery: 'unknown' }),
-    item(2, 'run.end', { status: 'partial' }),
+    item(0, 'tool', { toolName: 'file.write', status: 'completed', saveStatus: 'saved', documentName: '甲组练习.md' }),
+    ...Array.from({ length: 5 }, (_, i) => item(i + 1, 'tool', { toolName: 'file.write', phase: 'generating', status: 'interrupted' })),
+    item(6, 'tool', { phase: 'tool', status: 'unknown', transportDelivery: 'unknown' }),
+    item(7, 'run.end', { status: 'partial' }),
   ]
-  render(<ExecutionTimeline projection={{ conversationId: 'outcomes', cursor: 3, items }} />)
+  render(<ExecutionTimeline projection={{ conversationId: 'outcomes', cursor: items.length, items }} />)
   const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
-  expect(summary).toHaveTextContent('1 次工具调用 · 1 项未执行')
+  expect(summary).toHaveTextContent('2 次工具调用 · 准备中断 5 次，未执行')
+  expect(summary).not.toHaveTextContent('5 项未执行')
   expect(summary).toHaveTextContent('部分完成')
+  const details = expand(screen.getByRole('article', { name: '工具组' }))
+  const steps = [...details.querySelectorAll('article summary')]
+  const preparations = steps.filter(step => step.textContent?.includes('准备中断，未执行'))
+  expect(preparations).toHaveLength(5)
+  expect(steps.some(step => step.textContent?.includes('结果未知'))).toBe(true)
+  const preparation = expand(preparations[0]!.closest('article')!)
+  expect(preparation.querySelector('dd')).toHaveTextContent('准备中断，未执行')
+})
+
+it('counts explicitly unstarted actions separately from preparation attempts and actual calls', () => {
+  const items = [
+    item(0, 'tool', { toolName: 'file.write', status: 'not-started' }),
+    item(1, 'tool', { toolName: 'file.write', phase: 'generating', status: 'interrupted' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'unstarted', cursor: items.length, items }} />)
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('准备中断 1 次，未执行')
+  expect(summary).toHaveTextContent('1 项未执行')
+  expect(summary).not.toHaveTextContent(/工具调用|执行记录/)
+})
+
+it('keeps an approval stop on the individual card without counting it as an executed call', () => {
+  const request: ExecutionEvent = {
+    conversationId: 'stop', taskId: 'task', runId: 'run', itemId: 'write', source: 'builtin', type: 'tool',
+    eventId: 'ask', time: 1, sequence: 1, update: 'snapshot',
+    data: { toolName: 'file.write', label: '写入文件', status: 'approval', approval: { reason: 'ask', documents: ['补充材料.md'], summary: '新增补充材料' } },
+  }
+  const projection = foldExecutionEvents(emptyExecutionProjection('stop'), [
+    request, { ...request, eventId: 'skip', time: 2, sequence: 2, data: { status: 'not-started' } },
+    { ...request, eventId: 'end', time: 3, sequence: 3, itemId: 'end', type: 'run.end', data: { status: 'stopped' } },
+  ])
+  render(<ExecutionTimeline projection={projection} />)
+  expect(screen.getByText('写入文件').closest('summary')).toHaveTextContent('未执行')
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('已停止')
+  expect(summary).not.toHaveTextContent(/工具调用|准备中断|项未执行/)
 })
 
 it('keeps reply text free of terminal badges and retains the run result in expandable process details', () => {

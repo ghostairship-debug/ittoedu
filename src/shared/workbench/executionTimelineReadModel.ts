@@ -300,6 +300,10 @@ export function collapseInterruptedAttempts(items: readonly ExecutionItem[]): Ex
 const displayKey = (item: Pick<ExecutionItem, 'runId' | 'itemId'>) => JSON.stringify([item.runId, item.itemId])
 export const savedFile = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool' && item.source === 'builtin'
   && item.data.saveStatus === 'saved' && ['file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? '')
+/** Only preparation stopped before admission. A dispatched call can have an unknown outcome. */
+export const isInterruptedPreparation = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool'
+  && item.source === 'builtin' && item.data.origin !== 'host' && item.data.phase === 'generating'
+  && item.data.status === 'interrupted' && !item.data.transportDelivery
 const entryKey = (entry: TimelineEntry) => entry.kind === 'message' ? entry.message.messageId : entry.kind === 'tools' ? entry.key : `${entry.item.runId}:${entry.item.itemId}`
 type ReaderIndex = ReturnType<typeof buildIndex>
 type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: string; files: ExecutionItem[]; facts: ToolGroupFacts }
@@ -320,6 +324,7 @@ class ToolGroupFacts {
   private activePosition = -1
   private calls = 0
   private failures = 0
+  private interruptedPreparations = 0
   private unstarted = 0
   private unconfirmed = 0
   private hostActions = 0
@@ -346,13 +351,14 @@ class ToolGroupFacts {
         if (this.interrupted && value.source === 'builtin' && activeTool(value)) {
           // A cold restart can leave a preparation or dispatch without its final receipt.
           this.unconfirmed += direction
+        } else if (isInterruptedPreparation(value)) {
+          // The same action may have several incomplete attempts before a retry succeeds.
+          this.interruptedPreparations += direction
+        } else if (value.source === 'builtin' && value.data.status === 'not-started') {
+          this.unstarted += direction
         } else if (value.data.origin === 'host') {
           this.hostActions += direction
           if (value.data.status === 'failed') this.hostFailures += direction
-        } else if (value.source === 'builtin' && value.data.phase === 'generating'
-          && value.data.status === 'interrupted' && !value.data.transportDelivery) {
-          // Only the local preparation stopped before admission. A dispatched call can have an unknown outcome.
-          this.unstarted += direction
         } else {
           this.calls += direction
           if (value.data.status === 'failed') this.failures += direction
@@ -383,8 +389,9 @@ class ToolGroupFacts {
     return [
       this.calls ? `${this.calls} 次工具调用` : '',
       this.hostActions ? `${this.hostActions} 次工作台操作` : '',
-      !this.calls && !this.hostActions && !this.unstarted && !this.unconfirmed ? '执行记录' : '',
+      !this.calls && !this.hostActions && !this.interruptedPreparations && !this.unstarted && !this.unconfirmed ? '执行记录' : '',
       this.modifications.size ? `${this.modifications.size} 项修改` : '',
+      this.interruptedPreparations ? `准备中断 ${this.interruptedPreparations} 次，未执行` : '',
       this.unstarted ? `${this.unstarted} 项未执行` : '',
       this.unconfirmed ? `${this.unconfirmed} 项结果未确认` : '',
       active?.source === 'external-mcp' && active.data.status === 'pending' ? '外部工具等待中'

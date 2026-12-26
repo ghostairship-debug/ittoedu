@@ -16,7 +16,7 @@ import { captureRendererTiming, type RendererTimingStamp } from '../../shared/wo
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
 import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
-import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
+import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, isInterruptedPreparation, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 import { distinguishFileFolders } from '../lessonWorkspace/view/workspaceFileLabels'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -252,8 +252,9 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
     {draftId && <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />}
   </article>
+  const toolStatus = isInterruptedPreparation(item) ? '准备中断，未执行' : statusLabel(item.data.status)
   const displayedStatus = item.type === 'text' ? '' : ['run.state', 'run.end'].includes(item.type) && (endStatus ?? item.data.status) === 'completed' ? '本轮已结束'
-    : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : statusLabel(item.data.status)
+    : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : toolStatus
   const operationItem = item.type === 'tool' || item.type === 'document.commit' || item.type === 'document.save'
   const application = ({ applied: '已应用', unchanged: '内容未变化', conflict: '应用冲突', denied: '未获应用授权', cancelled: '未应用（已取消）', failed: '应用失败' } as Record<string, string>)[facts.application ?? ''] ?? '未确认应用'
   const saving = ({ saved: '已保存', saving: '保存中', failed: '保存失败' } as Record<string, string>)[facts.save ?? ''] ?? '保存未确认'
@@ -272,7 +273,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     {item.data.webSources?.length ? <ul aria-label="搜索来源">{item.data.webSources.map(source =>
       <li key={source.url}><ReplyLink href={source.url}>{source.title || source.url}</ReplyLink></li>)}</ul> : null}
     {operationItem && <dl className="execution-timeline__facts">
-      {item.type === 'tool' && <><dt>工具执行</dt><dd>{['completed', 'returned'].includes(item.data.status ?? '') ? '已运行' : item.data.status === 'failed' ? '执行失败' : incompleteAfterEnd ? '结果未确认（任务已结束）' : statusLabel(item.data.status) || '状态未确认'}</dd></>}
+      {item.type === 'tool' && <><dt>工具执行</dt><dd>{['completed', 'returned'].includes(item.data.status ?? '') ? '已运行' : item.data.status === 'failed' ? '执行失败' : incompleteAfterEnd ? '结果未确认（任务已结束）' : toolStatus || '状态未确认'}</dd></>}
       {(facts.application !== undefined || item.type === 'document.commit') && <><dt>文档应用</dt><dd>{application}</dd></>}
       {(facts.save !== undefined || item.type === 'document.save') && <><dt>文件保存</dt><dd>{saving}</dd></>}
     </dl>}
