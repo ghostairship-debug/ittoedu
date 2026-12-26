@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionDocumentReference } from '../../src/shared/workbench/executionDesktop'
@@ -30,6 +31,26 @@ describe('current automatic context and independent pins', () => {
     expect(away[0]?.canvasPoint).toEqual(point)
     const back = mergeAutomaticReferences(away, splitComposerReferences([{ ...reference('A'), canvasPoint: { ...point, x: 230 } }]))
     expect(back[0]?.canvasPoint).toEqual(point)
+  })
+  it('leads a canvas quote with its text or object name while preserving the captured address', () => {
+    const path = 'web/b1d3a21d-6faa-47cd-ae22-2f5c6c398c32/lesson.html'
+    const files = { [path]: Buffer.from('<h2>交朋友</h2>'), 'card.html': Buffer.from('<p>朋友</p>'),
+      '.guoling/canvas.json': Buffer.from(JSON.stringify({ cameras: [], states: [], blocks: [
+        { id: 'card', name: '问答卡', path: 'card.html', pageId: 'start', frame: { x: 10, y: 20, w: 180, h: 50, z: 1 } },
+      ] })) }
+    const snapshot: DocumentSnapshot = { documentId: 'project', epoch: 'epoch', revision: 2,
+      model: createGlxModel({ title: '总结', files }), binding: { kind: 'untitled', suggestedName: '课件.glx' },
+      dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+    const rendered = path + ' · 交朋友 · 第一步\nmain.js · UTF-16 [27,36)'
+    const point = { surfaceId: 'start', stateId: null, revision: 2, epoch: 'epoch', x: 40, y: 30, rendered }
+    const pin = { ...reference('start'), canvasPoint: point, pinned: true }
+    const captured = structuredClone(pin)
+    expect(documentReferenceLocation(pin, snapshot)).toBe('交朋友 · 第一步 · 总结 · ' + path)
+    expect(pin).toEqual(captured)
+    const card = { ...reference('start', ['card']), canvasPoint: { ...point, rendered: 'card.html' } }
+    expect(documentReferenceLocation(card, snapshot)).toBe('问答卡 · 总结 · card.html')
+    card.canvasPoint.rendered = '手选对象 · 第二组'
+    expect(documentReferenceLocation(card, snapshot)).toBe('手选对象 · 第二组')
   })
   it('labels the original position of a pinned multiline text range after unsaved edits shift it', () => {
     const text = '青蓝🌊\r\n\r\n温度：  15℃'
