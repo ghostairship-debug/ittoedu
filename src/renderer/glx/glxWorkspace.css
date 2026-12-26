@@ -207,7 +207,7 @@
 .glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-tools {
   container-type: inline-size;
 }
-.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-controls {
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface {
   --glx-controls-width: calc(100% - var(--glx-overlay-width));
 }
 .glx-workspace[data-compact=true] .glx-command-slot { width: max-content; flex: 0 1 auto; }

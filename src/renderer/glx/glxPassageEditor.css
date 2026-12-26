@@ -80,6 +80,20 @@
   min-height: 34px;
   flex-wrap: wrap;
 }
+.selection-quick-bar__row[aria-label="正文编辑"] > select {
+  min-width: 0;
+  flex-basis: min(132px, 35%);
+}
+/* A third row covers the caret in a short canvas with the inspector open. */
+@media (max-height: 540px) {
+  .selection-quick-bar__row[aria-label="正文编辑"] { column-gap: 0; }
+  .selection-quick-bar__row[aria-label="正文编辑"] > select { flex-basis: 106px; }
+  .selection-quick-bar__row[aria-label="正文编辑"] .selection-quick-bar__button {
+    min-width: 24px;
+    padding-inline: 0;
+    gap: 1px;
+  }
+}
 .selection-quick-bar__row[aria-label="正文编辑"] :is(input[type=number],select) {
   color-scheme: dark;
   font-size: 12px;

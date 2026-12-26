@@ -10,6 +10,7 @@
   background: var(--canvas-workspace);
   color: var(--text-secondary);
   --glx-focus: #0b9685;
+  --glx-controls-width: 100%;
 }
 .glx-surface-viewport {
   position: relative;
@@ -161,7 +162,7 @@
 .glx-surface-marquee {
   background: color-mix(in srgb, var(--glx-focus) 14%, transparent);
 }
-.glx-surface-controls { display: contents; --glx-controls-width: 100% }
+.glx-surface-controls { display: contents }
 .glx-surface-floating, .glx-surface-overlap {
   position: absolute;
   z-index: 3;

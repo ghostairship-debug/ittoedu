@@ -10,6 +10,18 @@ import { canPickRecord, effectiveTextField, type InlinePlacement } from './glxIn
 import { programArea } from './glxProgramPoint'
 import { programMedia } from './glxProgramMedia'
 
+// Both text editors render their bars into document.body. The inspector
+// narrows the tools without resizing the artwork underneath it.
+export function watchGlxToolBounds(viewport: Element, resize: ResizeObserver) {
+  const tools = viewport.parentElement?.querySelector(':scope > .glx-surface-controls > .glx-surface-tools')
+  resize.observe(viewport)
+  if (tools) resize.observe(tools)
+  return (): QuickBarBounds => {
+    const { left, top, right, bottom } = viewport.getBoundingClientRect()
+    return { left, top, bottom, right: tools ? Math.min(right, tools.getBoundingClientRect().right) : right }
+  }
+}
+
 export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
   anchor: RefObject<HTMLElement | null>; label: string; hit: EditorHit; children: ReactNode; suspended?: boolean
 }) {
@@ -18,8 +30,6 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
     const node = anchor.current, viewport = node?.closest<HTMLElement>('.glx-surface-viewport')
     if (!node || !viewport) return
     const host = node.closest('.glx-live-host')
-    // The inspector narrows the tools without resizing the artwork.
-    const tools = viewport.parentElement?.querySelector(':scope > .glx-surface-controls > .glx-surface-tools')
     const sheet = viewport.closest('.glx-sheet')
     const panel = sheet?.querySelector<HTMLElement>(':scope > .glx-behavior-host')
     const measure = () => {
@@ -37,13 +47,11 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
       // clearance as the handles of the path under this selection.
       const points = host?.querySelectorAll(':scope > .glx-time-path circle:is([data-point], [data-percent])')
       const avoid = points?.length ? unionBoxes([anchor, ...Array.from(points, p => p.getBoundingClientRect())]) : undefined
-      const { left, top, right, bottom } = viewport.getBoundingClientRect()
-      const bounds = { left, top, bottom, right: tools ? Math.min(right, tools.getBoundingClientRect().right) : right }
-      setBox({ anchor, bounds, avoid: avoid ? { ...avoid, left: anchor.left } : undefined })
+      setBox({ anchor, bounds: readBounds(), avoid: avoid ? { ...avoid, left: anchor.left } : undefined })
     }
     const resize = new ResizeObserver(measure), move = new MutationObserver(measure)
-    resize.observe(node); resize.observe(viewport)
-    if (tools) resize.observe(tools)
+    const readBounds = watchGlxToolBounds(viewport, resize)
+    resize.observe(node)
     if (panel) resize.observe(panel)
     for (let element = node.parentElement; element && element !== viewport; element = element.parentElement)
       move.observe(element, element === host
