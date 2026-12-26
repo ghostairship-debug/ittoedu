@@ -44,6 +44,19 @@ function append(getKernel: ReturnType<typeof captureKernel>, text: string, index
 }
 
 describe('Word leaf editor lifecycle', () => {
+  it('starts an empty document in its first paragraph without claiming another live input', () => {
+    const kernel = captureKernel()
+    const blank = <DocxFileEditor snapshot={snapshot('')} name="笔记.docx" onEdit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} />
+    const first = render(blank)
+    expect(kernel().view.dom).toHaveFocus()
+    expect(kernel().view.state.selection.head).toBe(1)
+    first.unmount()
+    const other = render(<textarea aria-label="对话输入" />).getByLabelText('对话输入')
+    other.focus()
+    render(blank)
+    expect(other).toHaveFocus()
+  })
+
   it('keeps native typing enabled while Ctrl+S is waiting for the file owner', async () => {
     let complete!: (value: OfficeDocumentSnapshot) => void
     const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise<OfficeDocumentSnapshot>(resolve => { complete = resolve }))

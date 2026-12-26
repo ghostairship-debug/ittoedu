@@ -74,6 +74,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [sheetName, setSheetName] = useState(embedded?.sheet ?? ''), [selectedCell, setSelectedCell] = useState(embedded?.cell ?? 'A1'), [addressInput, setAddressInput] = useState(embedded?.cell ?? 'A1')
   const [sheetAction, setSheetAction] = useState<'add' | 'rename' | null>(null), [sheetInput, setSheetInput] = useState('')
   const [selectedRanges, setSelectedRanges] = useState<readonly string[] | null>(null)
+  const [awaitingInput, setAwaitingInput] = useState(false)
   const selectedRange = selectedRanges?.length === 1 ? selectedRanges[0] : null, multipleRanges = (selectedRanges?.length ?? 0) > 1
   const singleCellSelected = !!selectedRange && !selectedRange.includes(':')
   const [cutMarker, setCutMarker] = useState<{ sheet: string; range: string } | null>(null), [clipboardStatus, setClipboardStatus] = useState('')
@@ -250,21 +251,27 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     target?.focus({ preventScroll: true })
   }, [busy, active, selectedCell])
   useLayoutEffect(() => {
-    if (!embedded || !active) return
-    const entry = embedded.openingInput
+    if (!active) return
+    if (!embedded && (revealCell || snapshot.draftDirty || snapshot.history.undoDepth || snapshot.history.redoDepth ||
+      sheets.length !== 1 || !sheet || sheet.cells.length || sheet.state || index.hidden.has(1) ||
+      sheet.hiddenColumns?.some(range => range.min <= 1 && range.max >= 1))) return
+    const openingCell = embedded?.cell ?? 'A1'
+    const entry = embedded?.openingInput
     // An opening edit belongs to the exact displayed address, even if an
     // outside click has already moved the caret and requested a flush.
-    const acceptsEntry = sheet?.name === embedded.sheet && !sheet.state && !selectedSubordinate &&
+    const acceptsEntry = embedded && sheet?.name === embedded.sheet && !sheet.state && !selectedSubordinate &&
       !index.hidden.has(selected.row) && !sheet.hiddenColumns?.some(range => range.min <= selected.column && selected.column <= range.max)
-    if (entry && acceptsEntry) setDraft(embedded.cell, entry.text)
+    if (entry && acceptsEntry) setDraft(openingCell, entry.text)
     const enter = () => {
       const viewport = grid.current?.viewport()
       if (!viewport) return false
       // Hand off only from this opening panel. Never reclaim a formula bar or document caret.
-      if (document.activeElement !== document.body && document.activeElement !== viewport.closest('.embedded-workbook')) return
-      grid.current?.jump(embedded.cell)
-      const field = viewport.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-cell="${embedded.cell}"]`)
+      if (document.activeElement !== document.body && (!embedded || document.activeElement !== viewport.closest('.embedded-workbook'))) return
+      grid.current?.jump(openingCell)
+      const field = viewport.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-cell="${openingCell}"]`)
       if (!field) return false
+      // Keyboard readiness alone should not put floating tools over A2.
+      if (!embedded) setAwaitingInput(true)
       field.focus({ preventScroll: true })
     }
     const ready = enter()
@@ -586,7 +593,9 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     void commit([{ type: 'conditionalFormat', sheet: sheet.name, range: rangeRef, rule: rule.data }])
   }
 
-  return <section className="office-leaf-editor office-sheet-editor" tabIndex={-1} aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown}>
+  const beginInput = awaitingInput ? () => setAwaitingInput(false) : undefined
+  return <section className="office-leaf-editor office-sheet-editor" tabIndex={-1} aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active}
+    onKeyDown={keydown} onPointerDownCapture={beginInput} onKeyDownCapture={beginInput}>
     {embedded && <EmbeddedDraft flush={() => commit()} port={{
       hasDirty: () => drafts.current.size > 0 || columnDrafts.current.size > 0,
       inFlight: () => inFlight.current,
@@ -812,7 +821,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       </select>
       {statistics && <span className="office-xlsx-stats" aria-label="选区统计" title={statistics}>{statistics}</span>}
     </nav>
-    <OfficeSelectionTools active={active} selectionKey={`${sheet?.name ?? ''}:${JSON.stringify(selectedRanges)}`}
+    <OfficeSelectionTools active={active && !awaitingInput} selectionKey={`${sheet?.name ?? ''}:${JSON.stringify(selectedRanges)}`}
       viewport={() => grid.current?.viewport() ?? null} measure={measureSelection} placementKey={`${snapshot.binding.bindingVersion}:${editVersion.current}`}
       aboveOffset={singleCellSelected ? (anchor, bounds, size) => grid.current?.barAboveOffset(anchor, bounds, size, editorText) : undefined}
       suspended={busy} selection={sheet && selectedRanges?.length ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },

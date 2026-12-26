@@ -191,6 +191,14 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     })
     selectionChanged(kernel.current.view.state)
     if (initialParagraph !== undefined && !revealField) kernel.current.focusParagraph(initialParagraph)
+    else if (active && !revealField && document.activeElement === document.body && !snapshot.draftDirty &&
+      !snapshot.history.undoDepth && !snapshot.history.redoDepth) {
+      const { paragraphs, tables } = source.current.inspection
+      if (paragraphs.length === 1 && !tables.length && !paragraphs[0].text && !paragraphs[0].images?.length && paragraphs[0].editable) {
+        kernel.current.focusParagraph(paragraphs[0].index)
+        setEngaged(false)
+      }
+    }
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
   }, [])
   useLayoutEffect(() => {
@@ -688,7 +696,9 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
       <article ref={paper} className={`office-word-paper${paginated ? ' office-word-paper--paged' : ''}`} aria-label="Word 正文" data-word-pagination={paginated ? 'paginated' : pageLayout.status}
         style={{ ...(page ? { width: '100%', minHeight: paginated ? pageLayout.pages.length * pageLayout.geometry!.height + Math.max(0, pageLayout.pages.length - 1) * pageLayout.geometry!.gap : `${page.height}mm`, maxWidth: 'none', paddingTop: `${page.margins.top}mm`, paddingBottom: `${page.margins.bottom}mm`, paddingLeft: `${page.margins.left}mm`, paddingRight: `${page.margins.right}mm` } : {}) }}>
       {paginated && <div className="office-word-page-shells" aria-hidden="true">{pageLayout.pages.map(value => <div key={value.index} className="office-word-page-shell" data-word-editing-page={value.index + 1} style={{ top: value.top, height: pageLayout.geometry!.height }}><span>第 {value.index + 1} 页 · 编辑视图</span></div>)}</div>}
-      <div ref={host} className="office-word-pagination-host" onFocusCapture={() => setEngaged(true)} onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
+      <div ref={host} className="office-word-pagination-host" onFocusCapture={() => setEngaged(true)}
+        onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}
+        onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
       {!selection && <button type="button" disabled={busy} onClick={() => void insert()}>添加第一段</button>}
       </article>
       {showStories && page?.stories?.filter(story => story.kind === 'footer' && story.variant === storyVariant).map(story => <WordPageStoryField key={`${page.index}:${story.kind}:${story.variant}`} section={page.index} story={story} draft={storyDrafts.current.get(storyKey(page.index, story))} busy={busy}

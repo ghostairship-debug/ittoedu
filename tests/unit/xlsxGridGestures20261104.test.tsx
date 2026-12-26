@@ -77,6 +77,22 @@ describe('Excel mouse selection and fill gestures', () => {
     expect(onEdit).toHaveBeenCalledWith(initial.binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'F1', value: 0.8 }] })
   })
 
+  it('starts a blank workbook at A1 without stealing a live input or immediately saving', async () => {
+    const initial = snapshot(), onEdit = vi.fn()
+    if (initial.inspection.format !== 'xlsx') throw new Error('Expected workbook')
+    initial.inspection.sheets[0].cells = []
+    const first = render(<Harness onEdit={onEdit} initial={initial} />)
+    await nextFrame()
+    expect(cell('A1')).toHaveFocus()
+    expect(onEdit).not.toHaveBeenCalled()
+    first.unmount()
+    const other = render(<textarea aria-label="对话输入" />).getByLabelText('对话输入')
+    other.focus()
+    render(<Harness onEdit={onEdit} initial={initial} />)
+    await nextFrame()
+    expect(other).toHaveFocus()
+  })
+
   it('retains a formula draft focused before the embedded grid opens and continues editing in the cell', async () => {
     const user = userEvent.setup(), onEdit = vi.fn()
     render(<XlsxFileEditor name="报名.xlsx" snapshot={snapshot()} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()}
