@@ -6046,40 +6046,49 @@ export class ExecutionEngine {
     match: { from: number; to: number; text: string }, original: string, index: number) {
     const { record } = active, { runId } = record, { gateway } = this.options
     const range = { kind: 'markdown-range' as const, from: match.from, to: match.to }
-    let target = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
+    const literal = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
+    let target = literal
     const text = match.text
+    // Repeating an insertion can match the old literal inside its replacement.
+    // Locate the complete acknowledged span first, even when that literal was
+    // hand-edited. A batch may have submitted only its still-missing members.
+    if (text.length > original.length && text.includes(original)) {
+      let current: Awaited<ReturnType<typeof gateway.prepareQuestionDraft>> | undefined
+      for (let n = record.tools.length - 1; n >= 0 && target === literal; n--) {
+        const previous = record.tools[n]!, receipt = previous.result
+        if (previous.call.name !== 'file.patch' || receipt?.kind !== 'document-operation'
+          || receipt.result.status !== 'applied' || receipt.result.documentId !== basis.documentId) continue
+        const patch = previous.call.input as { edits?: { oldText: string; newText: string }[]; oldText?: string; newText?: string }
+        const edits = patch.edits ?? [patch]
+        if (edits.length !== receipt.affected.length) continue
+        for (const [i, edit] of edits.entries()) {
+          const handle = receipt.affected[i]
+          if (!handle || edit.newText !== text) continue
+          current ??= await gateway.prepareQuestionDraft(runId, literal)
+          const prior = await gateway.prepareQuestionDraft(runId, handle).catch(() => undefined)
+          if (prior?.revision !== current.revision || prior.target.kind !== 'markdown-range' || current.target.kind !== 'markdown-range'
+            || prior.target.from > current.target.from || prior.target.to < current.target.to) continue
+          // Accepting a suggestion records the actual hand-edited oldText.
+          // Only expanding a new conflict needs the original literal to agree.
+          if (prior.content === text) return { kept: text, alreadyPresent: true }
+          if (edit.oldText !== original) continue
+          target = handle
+          break
+        }
+      }
+    }
     for (let attempt = 1; ; attempt++) {
       try {
         const resolved = await gateway.resolveEditTarget(runId, target)
         if (resolved.target.kind !== 'markdown-range' || resolved.model.kind !== 'text') throw new Error('请重新读取当前网页')
         const { from, to } = resolved.target
-        // A prefix or suffix insertion can leave the old literal inside
-        // its replacement. Only the acknowledged span identifies a repeat.
-        if (text.length > original.length && text.includes(original)) {
-          const previous = record.tools.findLast(item => {
-            const receipt = item.result?.kind === 'document-operation' && item.result.result
-            return receipt && receipt.status === 'applied' && receipt.documentId === resolved.documentId
-              && receipt.revision === resolved.revision && item.call.name === 'file.patch'
-          })
-          if (previous?.result?.kind === 'document-operation') {
-            const patch = previous.call.input as { edits?: { newText: string }[]; newText?: string }
-            for (const [i, edit] of (patch.edits ?? [patch]).entries()) {
-              if (edit.newText !== text) continue
-              const handle = previous.result.affected[i]
-              const prior = handle && await gateway.resolveEditTarget(runId, handle).catch(() => undefined)
-              if (prior && prior.revision === resolved.revision && prior.target.kind === 'markdown-range'
-                && prior.target.from <= from && prior.target.to >= to
-                && resolved.model.source.slice(prior.target.from, prior.target.to) === text)
-                return { kept: text, alreadyPresent: true }
-            }
-          }
-        }
-        return { text, range: { from, to }, current: resolved.model.source.slice(from, to),
-          version: sourceDocumentVersion(resolved) }
+        const current = resolved.model.source.slice(from, to)
+        if (target !== literal && current === text) return { kept: text, alreadyPresent: true }
+        return { text, range: { from, to }, current, version: sourceDocumentVersion(resolved) }
       } catch (error) {
         if (!(error instanceof ToolError) || error.code !== 'target-conflict') throw error
         const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)
-        if (!draft || !draft.content || draft.content === original) throw error
+        if (!draft || !draft.content || draft.content === original && target === literal) throw error
         if (draft.content === text) return { kept: draft.content, alreadyPresent: true }
         const choice = await this.compareText(active, tool.requestId, `${tool.callId}:compare-text-${index}-${attempt}`, original, draft.content, text)
         if (!choice || active.stopped) throw new Error('未确认修改，当前稿已保留。')
