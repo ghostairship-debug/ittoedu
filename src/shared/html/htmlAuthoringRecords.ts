@@ -110,7 +110,10 @@ export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => reado
   HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[]
     legacyData(keep?: ReadonlySet<string>): { start: number; end: number; text: string } | undefined } {
   const regions = readableRegions(source, tokens)
-  const omitted = [...regions.map(r => r.full), ...textOriginRegions(source)].sort((a, b) => a.start - b.start)
+  // Only a legacy record block owns text markers. Reuse the tag check above
+  // so an example string neither claims user comments nor triggers a full scan.
+  const origins = regions.some(region => region.id === HTML_AUTHORING_DATA_ID) ? textOriginRegions(source) : []
+  const omitted = [...regions.map(r => r.full), ...origins].sort((a, b) => a.start - b.start)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }

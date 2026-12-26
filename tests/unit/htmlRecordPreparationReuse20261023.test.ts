@@ -50,6 +50,30 @@ it('reuses caller-owned lexical facts and retains exact source changes and unrel
   } finally { scan.mockRestore() }
 })
 
+it('removes text origin stamps only with legacy author records and retains lookalike user content', () => {
+  const stamp = '<!--cw-text:t0-' + 'a'.repeat(64) + '-0-->'
+  const original = '<html><head></head><body><p>Original</p></body></html>'
+  const marked = original.replace('Original', 'Original' + stamp)
+  const old = legacyHtml(marked, { field: record })
+  const recovered = analyzeHtmlAuthoringRecords(old, () => scanner.scanHtmlSource(old).tokens)
+  expect(recovered.source).toBe(original)
+  expect(recovered.authoringRecords.field?.overrides.text).toBe('Changed')
+  expect(refreshHtmlAuthoringConsumer(old)).toBe(original.replace('Original', 'Changed'))
+
+  for (const example of [
+    '<script>const demo = "cw-html-authoring-records"</script>',
+    '<script type="application/json" id="cw-html-authoring-records">{"example":true}</script>',
+  ]) {
+    const source = marked.replace('</head>', example + '</head>')
+    const tokens = scanner.scanHtmlSource(source).tokens
+    const analysis = analyzeHtmlAuthoringRecords(source, () => tokens)
+    expect(analysis.source).toBe(source)
+    expect(analysis.authoringRecords).toEqual({})
+    expect(patchHtmlAuthoringRecords(source, { field: record }, { tokens: () => tokens }))
+      .toBe(source.replace('Original', 'Changed'))
+  }
+})
+
 it('recovers frame sources from an old document before a record-only update strips the wrapper', () => {
   const source = '<html><head></head><body><p>Original</p></body></html>'
   const sources = { 'child.html': { html: '<p>Child</p>', base: 'child.html' } }
