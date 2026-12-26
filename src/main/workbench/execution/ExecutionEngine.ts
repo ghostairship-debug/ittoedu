@@ -2945,6 +2945,7 @@ export class ExecutionEngine {
         ...(projectOfficeCard && { projectOfficeCard }),
         ...(ordinaryProgram && frozen.permission !== 'read-only' && { coeditProgram: true }),
         speechSelection: structuredClone(frozen.speechSelection),
+        ...(frozen.toolSelections && { toolSelections: frozen.toolSelections }),
         ...(options?.delegatedBy ? { delegatedBy: structuredClone(options.delegatedBy) } : {}),
         ...(options?.documentGrant ? { delegatedDocument: structuredClone(options.documentGrant) } : {}),
         ...(options?.frozenReview ? { frozenReview: structuredClone(options.frozenReview) } : {}),

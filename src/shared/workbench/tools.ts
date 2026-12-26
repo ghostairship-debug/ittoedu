@@ -47,6 +47,7 @@ export interface ToolRunGrant {
   searchSelection?: ModelSelection
   /** The accepted task's speech route; missing historical configuration stays unavailable. */
   speechSelection?: SpeechSelectionSnapshot
+  toolSelections?: import('./execution').FrozenToolSelections
   /** Main-frozen file scope for built-in task delivery tools; external MCP grants use their bound documents. */
   fileAccess?: { permission: ExecutionPermissionMode; workspaceRoot?: string; conversationHomeRoot?: string; conversationHome?: ConversationHome; boundPaths?: Record<string, string>;
     /** Main-owned current-run assembly root; never supplied by model tool arguments. */

@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { modelCapabilityRecord } from '../../../shared/workbench/modelCapabilities'
 import type { ExecutionSettingsView, ExecutionRoleSelection } from '../../../shared/workbench/executionSettings'
 import type { ModelSelection } from '../../../shared/workbench/modelProvider'
-import { defaultSearchSettings, supportsOpenAISearch, type SearchSettings } from '../../../shared/workbench/searchSettings'
+import { defaultSearchSettings, supportsOpenAISearch, type FrozenSearchSelection } from '../../../shared/workbench/searchSettings'
 import type { SearchProviderPage } from '../../../shared/workbench/webSearch'
 import { nativeSearchSelection } from './DeepSeekSearchProvider'
 import { WebSearchProviderError, searchFailure } from './SearchProviderError'
 import type { SearchProviderPort } from './WebResearchService'
-export interface FrozenSearchSelection { settings: SearchSettings; profileRevision: number; openai: ModelSelection | null; deepseek: ModelSelection | null; diagnostic?: string }
+export type { FrozenSearchSelection } from '../../../shared/workbench/searchSettings'
 export function freezeSearchSelection(view: ExecutionSettingsView, mainSelection?: ModelSelection): FrozenSearchSelection {
   const settings = structuredClone(view.profile.search ?? defaultSearchSettings())
   const select = (role: ExecutionRoleSelection | null, accepts: (selection: ModelSelection) => boolean): ModelSelection | null => {

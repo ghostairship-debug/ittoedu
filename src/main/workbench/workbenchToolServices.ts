@@ -548,17 +548,19 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       readPreview: (runId, resourceId) => openImages.readPreview(runId, resourceId), fetch: input => openImages.fetch(input) },
     beginRun: async grant => {
       const parentRunId = grant.delegatedBy?.runId
-      if (!parentRunId && grant.disclosedSettings && (await (await executionSettingsStore()).read()).profile.revision !== grant.disclosedSettings.profileRevision)
+      // Older submissions lack a snapshot and must still verify the current profile.
+      if (!parentRunId && !grant.toolSelections && grant.disclosedSettings
+        && (await (await executionSettingsStore()).read()).profile.revision !== grant.disclosedSettings.profileRevision)
         throw new Error('模型或服务配置在发送时已变化；本次未请求模型，请核对后重新发送。')
       const speechSelection = grant.speechSelection ?? (parentRunId
         ? { unavailableReason: '父任务未冻结远程语音 API 配置；本机语音仍可独立使用。' }
         : freezeSpeechSelection(await (await executionSettingsStore()).read()))
-      await roles.beginRun(grant.runId, grant.disclosedSettings, parentRunId)
+      await roles.beginRun(grant.runId, grant.disclosedSettings, parentRunId, grant.toolSelections?.images)
       const parentSearch = parentRunId ? search.selection(parentRunId) : undefined
       search.beginRun(grant.runId, parentRunId ? parentSearch ?? { settings: { ...defaultSearchSettings(), mode: 'off' },
         profileRevision: grant.disclosedSettings?.profileRevision ?? 0, openai: null, deepseek: null,
         diagnostic: '原父任务冻结的搜索配置未保留；当前子任务仍可继续，重新启用搜索需要新主任务配置。' }
-        : freezeSearchSelection(await (await executionSettingsStore()).read(), grant.searchSelection))
+        : grant.toolSelections?.search ?? freezeSearchSelection(await (await executionSettingsStore()).read(), grant.searchSelection))
       frozenSkillRoots.set(grant.runId, workbenchSkillRootsForGrant(grant))
       const controller = new AbortController()
       deliverySignals.set(grant.runId, controller)

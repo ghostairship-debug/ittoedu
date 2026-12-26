@@ -20,7 +20,7 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import type { ElementChangeView, ExecutionSendInput, ExecutionSendResult } from '../../src/shared/workbench/executionDesktop'
+import { disclosedExecutionSettings, type ElementChangeView, type ExecutionSendInput, type ExecutionSendResult } from '../../src/shared/workbench/executionDesktop'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { AcpSessionSegment } from '../../src/shared/workbench/acp'
@@ -904,6 +904,61 @@ it.each(['pdf', 'pptx', 'png'])('keeps a material-home conversation from implici
 })
 
 
+it('keeps direct submissions tool-free and rejects a late change to the disclosed visual fallback', async () => {
+  const { service, settings, workspace } = await fixture(async () => { throw new Error('Unexpected model request') })
+  await configureConversation(settings, 'http://127.0.0.1:1/v1')
+  const { profile } = await settings.read()
+  const vision = { connectionId: profile.roles.conversation!.connectionId, model: 'original-vision' }
+  await settings.saveProfile({ roles: { ...profile.roles, vision } })
+  const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+  const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+  const identity = { workspaceId, conversationId }
+  await service.operate({ type: 'pause-queue', ...identity })
+  const input = { type: 'send', ...identity, documents: [], disclosedSettings: disclosedExecutionSettings(await settings.read()) }
+  const snapshot = settings.snapshot.bind(settings)
+  vi.spyOn(settings, 'snapshot').mockImplementation(async role => {
+    if (role === 'vision') await settings.saveProfile({ roles: { ...profile.roles, vision: { ...vision, model: 'changed-vision' } } })
+    return snapshot(role)
+  })
+  const id = randomUUID()
+  const direct = await service.operate({ ...input, submissionId: id, expectedRevision: revision, text: '制作网页', directOutput: 'html' }) as ExecutionSendResult
+  expect((await service.submissions.read(id))?.start.toolSelections).toMatchObject({
+    search: { settings: { mode: 'off' }, openai: null, deepseek: null },
+    images: { imageGenerate: null, imageEdit: null },
+  })
+  await expect(service.operate({ ...input, submissionId: randomUUID(), expectedRevision: direct.conversation.revision,
+    text: '聊聊上次的作品' })).rejects.toThrow('模型或服务配置在发送时已变化')
+  expect(await service.submissions.list()).toHaveLength(1)
+})
+
+it('shows a queued startup failure on the first list read after run.end without waiting for a live response', async () => {
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const fetcher = vi.fn(async () => { await held; return finalReplyResponse('fixture-model') })
+  const { service, settings, workspace } = await fixture(fetcher)
+  await configureConversation(settings, 'http://127.0.0.1:1/v1')
+  const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+  const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+  const identity = { workspaceId, conversationId }
+  const first = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: revision,
+    text: '给观察日记起个题目', documents: [] }) as ExecutionSendResult
+  const submissionId = randomUUID()
+  await service.operate({ type: 'send', ...identity, submissionId, expectedRevision: first.conversation.revision,
+    text: '再推荐一种当地鸟类', documents: [] })
+  const list = () => service.operate({ type: 'submissions', ...identity })
+  expect(await list()).toContainEqual(expect.objectContaining({ submissionId, state: 'queued' }))
+  vi.spyOn(service.engine, 'start').mockRejectedValueOnce(new Error('排队配置不可用'))
+  const refreshed = new Promise<unknown>(resolve => service.setSinks(event => {
+    if (event.type === 'run.end') resolve(list())
+  }))
+  release()
+  const rows = await refreshed
+  await service.operate({ type: 'conversation', ...identity })
+  expect(rows).toContainEqual(expect.objectContaining({ submissionId, state: 'failed',
+    failure: { code: 'submission-start-failed', message: '排队配置不可用' } }))
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it('runs an accepted queued item with the original identity without replacing a newer composer draft', async () => {
   const f = await fixture(async () => new Response(`data: ${JSON.stringify({ id: 'queued', model: 'fixture-model', choices: [{ index: 0, delta: { role: 'assistant', content: '队列完成' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }))
   await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
@@ -912,14 +967,23 @@ it('runs an accepted queued item with the original identity without replacing a 
   const identity = { workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }
   await f.service.operate({ type: 'pause-queue', ...identity })
   const id = crypto.randomUUID()
+  const settings = await f.settings.read(), { profile } = settings
   const accepted = await f.service.operate({ type: 'send', ...identity, submissionId: id, expectedRevision: conversation.revision,
-    text: '排队的要求', documents: [] }) as { conversation: { revision: number }; submission: { state: string } }
+    text: '排队的要求', documents: [], disclosedSettings: disclosedExecutionSettings(settings) }) as ExecutionSendResult
   expect(accepted.submission.state).toBe('queued')
+  await f.settings.saveProfile({ expectedRevision: profile.revision, roles: { ...profile.roles,
+    conversation: { ...profile.roles.conversation!, model: 'another-model' } }, search: { ...profile.search!, mode: 'off' } })
+  const grants = vi.spyOn(f.documents.tools, 'beginRun')
   const draft = await f.service.operate({ type: 'draft', ...identity, expectedRevision: accepted.conversation.revision,
     text: '下一条未发送的人工要求', documents: [], attachments: [] }) as { revision: number }
   expect(draft.revision).toBeGreaterThan(accepted.conversation.revision)
   const started = await f.service.operate({ type: 'run-queued', ...identity, submissionId: id }) as { run: ExecutionRunRecord; submission: { submissionId: string } }
   expect(started.submission.submissionId).toBe(id)
+  expect(started.run.input.selection.model).toBe('fixture-model')
+  expect(grants.mock.calls[0]![0].toolSelections).toMatchObject({
+    search: { settings: { mode: 'auto' }, profileRevision: profile.revision },
+    images: { imageGenerate: null, imageEdit: null },
+  })
   await f.service.engine.wait(started.run.runId)
   const repeated = await f.service.operate({ type: 'run-queued', ...identity, submissionId: id }) as { run: ExecutionRunRecord }
   expect(repeated.run.runId).toBe(started.run.runId)
