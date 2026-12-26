@@ -82,6 +82,20 @@ it('the home actions reuse document and import handlers and only reveal files af
   expect(recent.queryByRole('button', { name: '资料' })).not.toBeInTheDocument()
 })
 
+it('shows the distinguishing workspace folder on same-name home cards and opens the exact selection', () => {
+  const openWorkspace = vi.fn()
+  const recent = ['甲班', '乙班', '丙班'].map(room => 'D:/' + room + '/公开课资料/第三单元/备课归档')
+  const host = { state: { recent }, tabs: { tabs: [] },
+    actions: { openWorkspace, run: (action: () => Promise<void>) => action() } } as unknown as LessonWorkspaceViewProps
+  render(<WorkspaceStart host={host} revealFiles={vi.fn()} />)
+  const cards = within(screen.getByRole('navigation', { name: '继续编辑' }))
+  const choice = cards.getByTitle(recent[1]!)
+  expect(within(choice).getByText('乙班')).toBeVisible()
+  expect(choice).toHaveAccessibleName('打开工作空间 ' + recent[1])
+  fireEvent.click(choice)
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(recent[1], false, expect.any(Function))
+})
+
 it('reveals the imported project from the tab menu only after the native selection succeeds', async () => {
   const importGlx = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   const run = vi.fn((work: () => Promise<void>) => work())

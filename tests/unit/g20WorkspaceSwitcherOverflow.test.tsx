@@ -58,6 +58,24 @@ describe('workspace switcher with long recent history', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it('distinguishes same-name workspace rows and removal buttons even after filtering or moving a folder', () => {
+    const recent = ['/新位置/甲班/备课', '/以前/乙班/资料/备课', '/以前/丙班/资料/备课']
+    const removeWorkspace = vi.fn(async () => {})
+    const props = { tabs: { tabs: [] }, state: { recent },
+      actions: { run: (action: () => Promise<void>) => action(), removeWorkspace } } as unknown as LessonWorkspaceViewProps
+    render(<WorkspaceChrome props={props} layout={{ prefs: DEFAULT_PREFS } as WorkbenchLayoutController} />)
+    fireEvent.click(screen.getByLabelText('切换工作空间'))
+    const group = within(screen.getByRole('group', { name: '最近使用的工作空间' }))
+    for (const [index, label] of ['甲班', '乙班', '丙班'].entries()) {
+      expect(within(group.getByTitle(recent[index]!)).getByText(label)).toBeVisible()
+      expect(group.getByRole('button', { name: new RegExp('删除工作空间 ' + label) })).toBeVisible()
+    }
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索最近工作空间' }), { target: { value: '甲班' } })
+    expect(within(group.getByTitle(recent[0]!)).getByText('甲班')).toBeVisible()
+    fireEvent.click(group.getByRole('button', { name: '删除工作空间 甲班 / 备课' }))
+    expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith(recent[0])
+  })
+
   it('keeps IME confirmation in workspace search and returns to the switcher on Escape', () => {
     const run = vi.fn()
     const props = { tabs: { tabs: [] }, state: { recent: ['/甲/资料', '/乙/资料'] }, actions: { run } } as unknown as LessonWorkspaceViewProps

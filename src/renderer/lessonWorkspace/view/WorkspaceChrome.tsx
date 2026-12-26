@@ -3,7 +3,7 @@ import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare,
 import { AppearancePicker } from './AppearancePicker'
 import { WorkspaceCreateMenu } from './OfficeCreateMenu'
 import { TabIcon, TabName, WorkspaceDocumentTabs, selectWorkspaceTab } from './WorkspaceDocumentTabs'
-import { distinguishTabNames } from './workspaceFileLabels'
+import { distinguishTabNames, recentWorkspaceLabels } from './workspaceFileLabels'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
 import { NutChimeMark } from '../../ui/NutChimeMark'
@@ -40,7 +40,7 @@ function WorkspaceSwitcher({ props }: {
   const fileAccess = window.desktopAPI?.glx
   const term = query.trim().replace(/\\/g, '/').toLocaleLowerCase()
   const matches = (path: string) => path.replace(/\\/g, '/').toLocaleLowerCase().includes(term)
-  const directories = state.recent.filter(matches)
+  const directories = recentWorkspaceLabels(state.recent).filter(item => matches(item.path))
   const labels = distinguishTabNames(recentFiles)
   const files = recentFiles.flatMap((file, i) => matches(file.path) ? [{ file, label: labels[i]! }] : [])
   const active = props.tabs?.tabs.find(tab => tab.glx && tab.id === props.tabs.activeTab)
@@ -145,7 +145,7 @@ function WorkspaceSwitcher({ props }: {
         </div>)}
       </div> : <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工作空间">
         {!!state.recent.length && !directories.length && <p role="status">没有匹配的工作空间</p>}
-        {directories.map(directory => {
+        {directories.map(({ path: directory, name, label }) => {
           const selected = sameWorkspacePath(directory, state.workspace)
           return <div className="lesson-workspace-switcher-row" key={directory}>
             <button type="button" className="lesson-workspace-switcher-select" title={directory} aria-pressed={selected}
@@ -154,11 +154,11 @@ function WorkspaceSwitcher({ props }: {
                 if (selected) return
                 void actions.run(() => actions.openWorkspace(directory))
               }}>
-              <strong>{basename(directory)}</strong>
+              {label !== name ? <TabName name={name} label={label} /> : <strong>{name}</strong>}
               <small dir="rtl"><bdi dir="ltr">{directory}</bdi></small>
             </button>
             <button type="button" className="lesson-workspace-switcher-remove"
-              aria-label={`删除工作空间 ${basename(directory)}`} title="从列表删除，保留本地文件夹"
+              aria-label={`删除工作空间 ${label}`} title="从列表删除，保留本地文件夹"
               disabled={state.busy} onClick={() => {
                 switcherMenu.current?.querySelector('summary')?.focus()
                 void actions.run(() => actions.removeWorkspace(directory))

@@ -6,7 +6,7 @@ import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { selectWorkspaceTab, TabIcon, TabName } from './WorkspaceDocumentTabs'
-import { distinguishTabNames } from './workspaceFileLabels'
+import { distinguishTabNames, recentWorkspaceLabels } from './workspaceFileLabels'
 import { WorkspaceEntryName } from './WorkspaceFileResults'
 import { NewFileMark } from './NewFileMark'
 import { sections, type StudioSection } from '../../workbench/studio/studioSections'
@@ -115,6 +115,7 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
   }
 
   const labels = distinguishTabNames(tabs.tabs ?? [])
+  const workspaces = recentWorkspaceLabels(state.workspace ? [state.workspace] : state.recent.slice(0, 3))
   const directProjects = !!(window.desktopAPI?.glx && surface?.recentProjectsRef)
   const content = <div className="workspace-entry" ref={entry}>
     <div className="workspace-entry__open" role="group" aria-label="打开与导入">
@@ -145,14 +146,14 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
           </span>}
           {tab.dirty && <i aria-label="未保存" title="未保存" />}
         </button>)}
-        {(state.workspace ? [state.workspace] : state.recent.slice(0, 3)).map(path => <button key={path} type="button"
+        {workspaces.map(({ path, name, label }) => <button key={path} type="button"
           title={path} aria-label={state.workspace ? '当前工作区' : '打开工作空间 ' + path} disabled={busy}
           onClick={() => { if (state.workspace) { close(); revealFiles() } else openFolder(path) }}>
           <Folder size={17} aria-hidden="true" />
-          <span className="workspace-entry__identity">
-            <WorkspaceEntryName name={basename(path)} folder />
+          {label !== name ? <TabName name={name} label={label} /> : <span className="workspace-entry__identity">
+            <WorkspaceEntryName name={name} folder />
             <small>{state.workspace ? '当前工作区' : path.replace(/[\\/][^\\/]+$/, '')}</small>
-          </span>
+          </span>}
         </button>)}
       </div>
     </nav>}

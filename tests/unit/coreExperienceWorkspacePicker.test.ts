@@ -34,5 +34,14 @@ it('shares one native workspace picker for concurrent requests and permits a fre
     expect(probe.authorize).toHaveBeenCalledOnce()
     expect(probe.authorize).toHaveBeenCalledWith(selected.directory)
     expect(JSON.parse(await fs.readFile(path.join(probe.userData, 'lesson-workspaces-v1.json'), 'utf8')).directories).toEqual([selected.directory])
+    await fs.rename(directory, path.join(root, 'moved'))
+    const reopen = () => operateLessonDesktop(window, { operation: 'open-workspace', directory })
+    await expect(reopen()).rejects.toMatchObject({ name: 'UserFacingError', title: '无法打开工作空间',
+      message: expect.stringContaining('原位置'), suggestion: expect.stringContaining('打开文件夹') })
+    const denied = Object.assign(new Error('access denied'), { code: 'EACCES' })
+    const lookup = vi.spyOn(fs, 'realpath').mockRejectedValueOnce(denied)
+    try { await expect(reopen()).rejects.toBe(denied) } finally { lookup.mockRestore() }
+    expect(probe.authorize).toHaveBeenCalledOnce()
+    expect((await operateLessonDesktop(window, { operation: 'recent-workspaces' })).recent).toEqual([selected.directory])
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
