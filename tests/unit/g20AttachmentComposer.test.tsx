@@ -55,6 +55,53 @@ it('keeps screenshot bytes path-free, deduplicates mixed HTML paste, and leaves 
   expect(fireEvent.paste(screen.getByLabelText('正文'), { clipboardData: { files: [image], items: [], getData: () => '' } })).toBe(true)
   expect(f.api.clipboardFiles).not.toHaveBeenCalled(); expect(refs).toHaveLength(1)
 })
+it('clears only recovered HTML paste warnings after successful replacement images', async () => {
+  const { api } = await fixture()
+  const receive = api.receive
+  api.receive = async input => {
+    if (input.name === 'unreadable.png') throw new Error('这张图片没有读取成功')
+    return receive(input)
+  }
+  render(<Harness api={api} changed={() => {}} />)
+  const input = screen.getByLabelText('聊天')
+  const png = await sharp({ create: { width: 1, height: 1, channels: 4, background: '#11aa66' } }).png().toBuffer()
+  const image = (name: string) => new File([png], name, { type: 'image/png' })
+  const broken = '<img src="data:image/png;base64,???">'
+  fireEvent.paste(input, { clipboardData: { files: [], items: [], getData: (type: string) => type === 'text/html'
+    ? broken + broken + '<img src="data:image/png;base64,' + png.toString('base64') + '">' : '' } })
+  await screen.findByLabelText('移除附件 粘贴图片1.png')
+  fireEvent.drop(input, { dataTransfer: { files: [new File(['笔记'], '笔记.txt'), image('unreadable.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 笔记.txt')
+  await screen.findByText('这张图片没有读取成功')
+  expect(screen.getByText(/2 张图片数据无效/)).toBeVisible()
+  fireEvent.paste(input, { clipboardData: { files: [image('更正1.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 更正1.png')
+  expect(screen.getByText(/1 张图片数据无效/)).toBeVisible()
+  fireEvent.drop(input, { dataTransfer: { files: [image('更正2.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 更正2.png')
+  expect(screen.queryByText(/图片数据无效/)).toBeNull()
+  expect(screen.getByText('这张图片没有读取成功')).toBeVisible()
+})
+
+it('closes only the removed snapshot preview when attachments share a name', async () => {
+  const { api } = await fixture()
+  render(<Harness api={api} changed={() => {}} />)
+  const input = screen.getByLabelText('聊天')
+  const drop = (text: string) => fireEvent.drop(input, { dataTransfer: { files: [new File([text], '同名.txt')], getData: () => '' } })
+  const remove = () => screen.getAllByRole('button', { name: '移除附件 同名.txt' })
+  drop('甲稿')
+  await screen.findByLabelText('移除附件 同名.txt')
+  drop('乙稿')
+  await waitFor(() => expect(remove()).toHaveLength(2))
+  fireEvent.click(remove()[0].closest('summary')!)
+  fireEvent.click(screen.getAllByRole('button', { name: '预览材料内容' })[0])
+  await screen.findByText('甲稿')
+  fireEvent.click(remove()[1])
+  expect(screen.getByText('甲稿')).toBeVisible()
+  fireEvent.click(remove()[0])
+  expect(screen.queryByRole('dialog', { name: '附件预览：同名.txt' })).toBeNull()
+})
+
 it('commits the summary before its UTF-8 page and leaves no standalone retry on failure or cancellation', async () => {
   const { api, store } = await fixture()
   const source = '<!doctype html>\r\n<p>试算图表</p>\n'
