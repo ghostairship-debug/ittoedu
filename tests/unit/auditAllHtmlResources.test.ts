@@ -4,7 +4,6 @@ import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { parse as parseJavaScript } from 'acorn'
 import { extractHtmlResources, htmlResourceSources } from '../../src/core/htmlImport/extractHtmlResources'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
-import { projectSiteEntry } from '../../src/core/htmlImport/siteEntry'
 import { readSourceClosure } from '../../src/main/workbench/projectFiles/sourceClosure'
 import { htmlPreviewContentSecurityPolicy } from '../../src/main/workbench/htmlPreview/htmlPreviewResponse'
 import { portablePrograms } from '../../src/shared/html/modules/portablePrograms'
@@ -68,13 +67,18 @@ it('packs action labels on restored state while preserving genuine form destinat
   }
 })
 
-it('resolves site entry scripts and styles without changing page navigation, remote bases or script literals', () => {
+it('closes local site links while preserving navigation, script literals and a remote base origin', () => {
   const links = '<script type="module" src="/build/main.js?v=2"></script><link rel="stylesheet" href="/public/main.css">'
-  const other = '<a href="/docs.html">文档</a><script src="//static.example/lib.js"></script>'
-    + '<script>const example = \'<link rel="stylesheet" href="/example.css">\'</script>'
-  expect(projectSiteEntry(links + other)).toBe(links.replaceAll('="/', '="./') + other)
-  const remote = links + '<base href="https://static.example/app/">'
-  expect(projectSiteEntry(remote)).toBe(remote)
+  const navigation = '<a href="/docs.html">文档</a>'
+  const literal = `const example = '<link rel="stylesheet" href="/example.css">'`
+  const siblingFiles = { 'build/main.js': bytes('export default 42'), 'public/main.css': bytes('main { color: red }') }
+  const local = extract(links + navigation + `<script>${literal}</script>`, siblingFiles)
+  expect(local.localReferences).toEqual(['build/main.js', 'public/main.css'])
+  expect(local.html).toContain(navigation)
+  expect(local.html).toContain(literal)
+  const remote = extract('<base href="https://static.example/app/"><link rel="stylesheet" href="/public/main.css">', siblingFiles)
+  expect(remote.localReferences).toEqual([])
+  expect(remote.remoteReferences).toContainEqual(expect.objectContaining({ url: 'https://static.example/public/main.css' }))
 })
 
 function elements(html: string, tag: string) {

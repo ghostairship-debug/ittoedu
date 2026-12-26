@@ -5,7 +5,7 @@ import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
-import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
+import { htmlModuleImportMapBindings, localModulePath, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
 import { parseSourceSyntax, sourceImports } from '../../shared/html/modules/sourceSyntax'
 import { markJsxRows } from '../../shared/html/modules/glxJsxRows'
@@ -25,7 +25,7 @@ import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
 import { publicReadings } from './workbook'
 import { analyzeJavaScriptClosure } from '../htmlImport/javascriptClosureProof'
-import { dynamicImageResolver, isHtmlImagePath, resolveRelative } from '../htmlImport/extractHtmlResources'
+import { dynamicImageResolver, isHtmlImagePath, resolveRelative, resolveResourcePath } from '../htmlImport/extractHtmlResources'
 
 export const safeTransformOptions = Object.freeze({
   target: browserCompatibilityTarget,
@@ -152,10 +152,20 @@ export class ReaderSources {
   }
 
   path(owner: string, ref: string, imported = false) {
-    const address = decodeURIComponent(ref.split(/[?#]/)[0])
-    if (address.startsWith('/')) throw new Error('只能引用工程内相对路径 ' + ref)
-    const name = posix.join(posix.dirname(owner), address)
-    if (imported && /^\.{1,2}\//.test(ref)) {
+    let name: string
+    if (ref.startsWith('/')) {
+      const address = resolveResourcePath('', ref)
+      if (!address) throw new SourcePathError('missing-source', ref)
+      // Imported sites each own a web/<id> directory. A leading slash starts
+      // at that site's root, even when a nested stylesheet or module uses it.
+      const siteRoot = /^(web\/[^/]+)\//.exec(owner)?.[1] ?? ''
+      name = posix.join(siteRoot, address)
+    } else {
+      const address = decodeURIComponent(ref.split(/[?#]/, 1)[0]!)
+      if (address.startsWith('/')) throw new SourcePathError('missing-source', ref)
+      name = posix.join(posix.dirname(owner), address)
+    }
+    if (imported && /^(?:\.{1,2}\/|\/)/.test(ref)) {
       const file = moduleSourceNames(name).find(path => Object.hasOwn(this.project.files, path))
       if (file) return this.resolve(file)
     }
@@ -228,7 +238,7 @@ export class ReaderSources {
     for (const [node, source] of imageSources) {
       if ('reference' in source) {
         const ref = source.reference
-        if (!resolveRelative('', ref) || !isHtmlImagePath(ref)) continue
+        if (!resolveResourcePath('', ref) || !isHtmlImagePath(ref)) continue
         try { edits.push({ start: node.start, end: node.end, value: JSON.stringify(this.assetUrl(owner, ref)) }) }
         catch (error) {
           if (!(error instanceof SourcePathError) || error.reason !== 'missing-source') throw error
@@ -426,7 +436,9 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
   // Only a real map can contribute bindings to this document's entries.
   const hasMap = entries.size && tokens.some(t => t.kind === 'start-tag' && t.name === 'script' &&
     t.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
-  const bindings = hasMap ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
+  // ReaderSources.path owns the GLX document and site roots. Keep the URL
+  // spelling here so a site-root alias does not become document-relative.
+  const bindings = hasMap ? htmlModuleImportMapBindings(html, target => localModulePath(target, '', true) ? target : undefined) : undefined
   const importMap = bindings && { document: owner, bindings }
   const scripts = sources && entries.size ? await sources.scripts(entries, importMap, owner) : undefined
   let output = '', imageIndex = 0

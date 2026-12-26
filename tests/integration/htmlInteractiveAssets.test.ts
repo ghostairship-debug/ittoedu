@@ -7,16 +7,29 @@ import type { BrowserWindow } from 'electron'
 import type { Page } from 'playwright'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it, vi } from 'vitest'
+import { compileDelivery } from '../../src/core/delivery'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { importGlxOriginal } from '../../src/main/workbench/glx/GlxInsert'
+import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { makeGlb } from './fixtures/makeGlb'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
 
-const entry = '<!doctype html><meta charset="utf-8"><main></main><output></output><script type="module" src="./scripts/view.js"></script>'
+const entry = (prefix: string) => `<!doctype html><meta charset="utf-8">
+  <link rel="stylesheet" href="${prefix}styles/view.css"><main></main><output></output>
+  <iframe src="${prefix}frames/legend.html" title="图例"></iframe><script type="module" src="${prefix}scripts/view.js"></script>`
+const marker = '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="8"><rect width="7" height="8" fill="blue"/></svg>'
+const showMarker = (prefix: string) => `
+const marker = new Image()
+marker.src = new URL('${prefix}images/marker.svg', import.meta.url)
+document.querySelector('main').append(marker)
+`
 const view = `
 const output = document.querySelector('output')
 Promise.all([
@@ -30,7 +43,7 @@ Promise.all([
     const node = model.nodes[item.index]
     const button = document.createElement('button')
     button.textContent = item.label
-    button.onclick = () => { output.textContent = node.name + ' · ' + node.translation.join(',') }
+    button.onclick = () => { output.textContent = caption(node.name, node.translation.join(',')) }
     document.querySelector('main').append(button)
   }
   output.textContent = '已加载'
@@ -47,16 +60,53 @@ async function checkItems(page: Page, glb: Buffer) {
   expect(await output.textContent()).toBe('左翼 · -2.5,0,1')
 }
 
-it('runs a nested module fetching site-root JSON and document-relative GLB in preview and a standalone offline file', async ({ onTestFinished }) => {
+async function checkStyles(page: Page) {
+  expect(await page.locator('main').evaluate(async element => {
+    const style = getComputedStyle(element)
+    const image = new Image()
+    image.src = style.backgroundImage.slice(5, -2)
+    await image.decode()
+    return { width: image.naturalWidth, color: style.color }
+  })).toEqual({ width: 12, color: 'rgb(25, 53, 77)' })
+}
+
+async function checkMarker(page: Page) {
+  expect(await page.locator('main img').evaluate(async element => {
+    const image = element as HTMLImageElement
+    await image.decode()
+    return image.naturalWidth
+  })).toBe(7)
+}
+
+async function checkLegend(page: Page) {
+  const frame = page.frameLocator('iframe[title="图例"]')
+  await frame.getByRole('button', { name: '查看图例' }).click()
+  await expect.poll(() => frame.locator('output').textContent()).toBe('图例 · 港口')
+  expect(await frame.locator('main').evaluate(element => getComputedStyle(element).color)).toBe('rgb(25, 53, 77)')
+}
+
+it.for(['relative', 'site-root'])('runs %s local links through preview and fully offline delivery', { timeout: 30_000 }, async (paths, { onTestFinished }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-interactive-assets-'))
   onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 }))
   const site = path.join(root, 'site'), delivery = path.join(root, 'delivery'), glb = makeGlb()
-  await Promise.all(['scripts', 'data', 'models'].map(dir => fs.mkdir(path.join(site, dir), { recursive: true })))
+  const siteRoot = paths === 'site-root'
+  const parent = siteRoot ? '/' : '../'
+  const shared = `import { caption } from '${parent}shared/caption.js?edition=1'\n`
+  await Promise.all(['scripts', 'data', 'models', 'styles', 'shared', 'images', 'frames'].map(dir => fs.mkdir(path.join(site, dir), { recursive: true })))
   await Promise.all([
-    fs.writeFile(path.join(site, 'index.html'), entry),
-    fs.writeFile(path.join(site, 'scripts', 'view.js'), view),
+    fs.writeFile(path.join(site, 'index.html'), entry(siteRoot ? '/' : './')),
+    fs.writeFile(path.join(site, 'scripts', 'view.js'), shared + showMarker(parent) + view),
+    fs.writeFile(path.join(site, 'scripts', 'legend.js'), shared + `document.querySelector('button').onclick = () => { document.querySelector('output').textContent = caption('图例', '港口') }`),
+    fs.writeFile(path.join(site, 'shared', 'caption.js'), 'export const caption = (text, value) => text + " · " + value'),
+    fs.writeFile(path.join(site, 'frames', 'legend.html'), `<!doctype html><meta charset="utf-8">
+      <link rel="stylesheet" href="${parent}shared/theme.css"><main><button>查看图例</button><output></output></main>
+      <script type="module" src="${parent}scripts/legend.js"></script>`),
     fs.writeFile(path.join(site, 'data', 'items.json'), JSON.stringify([{ label: '选择甲', index: 1 }, { label: '选择乙', index: 0 }])),
     fs.writeFile(path.join(site, 'models', 'part.glb'), glb),
+    fs.writeFile(path.join(site, 'styles', 'view.css'), '@import "/shared/theme.css"; main { background-image: url("/images/map.svg"); }'),
+    fs.writeFile(path.join(site, 'shared', 'theme.css'), 'main { color: rgb(25, 53, 77); }'),
+    fs.writeFile(path.join(site, 'images', 'map.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8" fill="blue"/></svg>'),
+    fs.writeFile(path.join(site, 'images', 'marker.svg'), marker),
     fs.mkdir(delivery),
   ])
   const host = new DocumentHostService(path.join(root, 'journal'))
@@ -95,6 +145,9 @@ it('runs a nested module fetching site-root JSON and document-relative GLB in pr
   await page.goto(url)
   await checkItems(page, glb)
   expect(errors).toEqual([])
+  await checkStyles(page)
+  await checkMarker(page)
+  await checkLegend(page)
   await page.close()
 
   const destination = path.join(delivery, 'offline.html')
@@ -112,5 +165,78 @@ it('runs a nested module fetching site-root JSON and document-relative GLB in pr
   await offline.goto(file)
   expect(await offline.evaluate(() => navigator.onLine)).toBe(false)
   await checkItems(offline, glb)
+  await checkStyles(offline)
+  await checkMarker(offline)
+  await checkLegend(offline)
   expect(errors).toEqual([])
+})
+
+it('cold-opens the imported site in GLX with distinct root and frame modules', async ({ onTestFinished }) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-site-root-'))
+  const site = path.join(root, 'incoming')
+  await Promise.all(['images', 'scripts', 'frames'].map(dir => fs.mkdir(path.join(site, dir), { recursive: true })))
+  const entry = path.join(site, 'index.html')
+  const original = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><main><button>看港口</button><output></output></main><iframe src="/frames/legend.html" title="图例"></iframe><script type="module" src="/scripts/start.js"></script>'
+  await Promise.all([
+    fs.writeFile(entry, original),
+    fs.writeFile(path.join(site, 'style.css'), 'main { color: rgb(25, 53, 77); }'),
+    fs.writeFile(path.join(site, 'images', 'marker.svg'), marker),
+    fs.writeFile(path.join(site, 'scripts', 'start.js'), `import { port } from '/label.js'\n${showMarker('/')}
+      document.querySelector('button').onclick = () => { document.querySelector('output').textContent = port }`),
+    fs.writeFile(path.join(site, 'label.js'), 'export const port = "北港"'),
+    fs.writeFile(path.join(site, 'frames', 'label.js'), 'export const port = "子页"'),
+    fs.writeFile(path.join(site, 'frames', 'legend.html'), `<!doctype html><meta charset="utf-8">
+      <button>查看来源</button><output></output>
+      <script type="importmap">{"imports":{"caption":"/label.js","localCaption":"./label.js"}}</script>
+      <script type="module">
+        import { port as root } from 'caption';
+        import { port as local } from 'localCaption';
+        document.querySelector('button').onclick = () => { document.querySelector('output').textContent = root + ' / ' + local; };
+      </script>`),
+  ])
+  const host = new DocumentHostService(path.join(root, 'profile'))
+  const cold = new DocumentHostService(path.join(root, 'cold-profile'))
+  onTestFinished(async () => {
+    await closeTestDocuments(host)
+    await closeTestDocuments(cold)
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const imported = await importGlxOriginal(host, { path: entry }, async filename => filename, true)
+  const saved = path.join(root, '作者.glx')
+  await host.saveGlx(imported.documentId, saved)
+  await host.operate({ type: 'close', documentId: imported.documentId })
+  await fs.rename(site, path.join(root, 'source-moved'))
+  const reopened = await cold.open(saved)
+  const project = modelToProjectData(reopened.model)
+  expect(project.files[project.manifest.entry]).toBe(original)
+  const preview = await renderGlxSource(project, project.manifest.entry, { mediaUrl: () => '', renderOffice: async () => '' })
+  const reader = await compileDelivery(project)
+  const delivery = path.join(root, 'delivery')
+  const readerFile = path.join(delivery, 'offline.html')
+  await fs.mkdir(delivery)
+  await fs.writeFile(readerFile, reader.html)
+  const readerUrl = pathToFileURL(readerFile).href
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const loadPreview = (page: Page) => page.setContent(preview)
+  const loadReader = (page: Page) => page.goto(readerUrl)
+  for (const load of [loadPreview, loadReader]) {
+    const page = await browser.newPage({ offline: true })
+    const external: string[] = []
+    page.on('request', request => {
+      const url = request.url()
+      if (url !== readerUrl && /^(file|https?):/.test(url)) external.push(url)
+    })
+    await load(page)
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false)
+    await page.getByRole('button', { name: '看港口' }).click()
+    await expect.poll(() => page.locator('output').textContent()).toBe('北港')
+    expect(await page.locator('main').evaluate(element => getComputedStyle(element).color)).toBe('rgb(25, 53, 77)')
+    await checkMarker(page)
+    const legend = page.frameLocator('iframe[title="图例"]')
+    await legend.getByRole('button', { name: '查看来源' }).click()
+    await expect.poll(() => legend.locator('output').textContent()).toBe('北港 / 子页')
+    expect(external).toEqual([])
+    await page.close()
+  }
 }, 30_000)

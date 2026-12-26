@@ -409,9 +409,11 @@ export function createWebModuleResolver(native: WebModuleResolutionIntrinsics): 
   return (reference, importer = '', scriptSource = false, context) => {
     const binding = context?.bindings[reference]
     if (binding !== undefined) return (context?.namespace ?? '') + binding
-    if (!scriptSource && !reference.startsWith('./') && !reference.startsWith('../')) return undefined
-    if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\/|\\)/i.test(reference)) return undefined
-    const url = new NativeURL(reference, new NativeURL(importer || 'document.html', 'https://guoling.local/'))
+    if (!scriptSource && !/^(?:\.{1,2}\/|\/)/.test(reference)) return undefined
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(reference)) return undefined
+    const base = new NativeURL(importer || 'document.html', 'https://guoling.local/')
+    const url = new NativeURL(reference, base)
+    if (url.origin !== base.origin) return undefined
     let pathname = url.pathname.slice(1)
     try { pathname = nativeDecodeURI(pathname) } catch { /* A literal percent is a valid supplied filename. */ }
     return (context?.namespace ?? '') + pathname + url.search + url.hash
@@ -426,6 +428,26 @@ const resolveLocalModulePath = createWebModuleResolver({ URL, decodeURI })
 /** Bare imports remain bare unless this document has an actual HTML binding. */
 export function localModulePath(reference: string, importer = '', scriptSource = false): string | undefined {
   return resolveLocalModulePath(reference, importer, scriptSource)
+}
+
+/** Read exact import-map entries. The consumer supplies its document's path resolver. */
+export function htmlModuleImportMapBindings(document: string | DefaultTreeAdapterTypes.Document,
+  resolveTarget: (target: string) => string | undefined): Record<string, string> {
+  const bindings: Record<string, string> = Object.create(null)
+  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
+    if ('tagName' in node && node.tagName === 'script' && node.attrs.find(item => item.name === 'type')?.value.trim().toLowerCase() === 'importmap') {
+      try {
+        const value = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
+        for (const [alias, target] of Object.entries(value.imports ?? {})) {
+          const path = typeof target === 'string' ? resolveTarget(target) : undefined
+          if (path) bindings[alias] = path
+        }
+      } catch { /* The source importer keeps the actual malformed-map diagnostic. */ }
+    }
+    if ('childNodes' in node) node.childNodes.forEach(visit)
+  }
+  visit(typeof document === 'string' ? parse(document) : document)
+  return bindings
 }
 
 /** The HTML stays author source; generated inline entry names exist only in this projection. */
@@ -448,8 +470,7 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
     providedModulePaths.add(normalized)
   }
   const documentEntries = (html: string, documentPath: string) => {
-  const htmlModuleBindings: Record<string, string> = Object.create(null), keys: string[] = []
-  documents.push({ path: documentPath, keys, bindings: htmlModuleBindings })
+  const keys: string[] = []
   let scriptIndex = 0, iframeIndex = 0
   const parsed = parse(html)
   let documentBase = ''
@@ -462,19 +483,9 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
     if ('childNodes' in node) node.childNodes.forEach(facts)
   }
   facts(parsed)
-  const aliases = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ('tagName' in node && node.tagName === 'script' && node.attrs.find(item => item.name === 'type')?.value.trim().toLowerCase() === 'importmap') {
-      try {
-        const value = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
-        for (const [alias, target] of Object.entries(value.imports ?? {})) {
-          const path = typeof target === 'string' ? localModulePath(target, documentBase ? `${documentBase}/__document.html` : '', true) : undefined
-          if (path) htmlModuleBindings[alias] = path
-        }
-      } catch { /* The source importer keeps the actual malformed-map diagnostic. */ }
-    }
-    if ('childNodes' in node) node.childNodes.forEach(aliases)
-  }
-  aliases(parsed)
+  const bindings = htmlModuleImportMapBindings(parsed, target =>
+    localModulePath(target, documentBase ? `${documentBase}/__document.html` : '', true))
+  documents.push({ path: documentPath, keys, bindings })
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'iframe') {
       const index = iframeIndex++, srcdoc = node.attrs.find(item => item.name === 'srcdoc')?.value
