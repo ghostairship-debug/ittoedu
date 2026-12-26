@@ -45,6 +45,33 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('PPT native composition lifecycle and draft saving', () => {
+  it('returns focus on Escape after the SDK closes slide text without taking it from a new input or composition', async () => {
+    render(<><input aria-label="其他输入" />
+      <PptxFileEditor snapshot={original} name="演示.pptx" onCommit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()}
+        onReload={vi.fn()} onDirtyChange={vi.fn()} /></>)
+    const surface = screen.getByTestId('pptx-edit-surface')
+    await waitFor(() => expect(surface.firstElementChild).not.toBeNull())
+    const canvas = surface.firstElementChild!
+    const escape = (next?: HTMLElement, isComposing = false) => {
+      const text = document.createElement('div')
+      text.tabIndex = 0; text.setAttribute('contenteditable', 'true')
+      canvas.append(text)
+      text.addEventListener('keydown', event => {
+        event.preventDefault(); event.stopPropagation()
+        text.remove(); next?.focus()
+      })
+      text.focus()
+      fireEvent.keyDown(text, { key: 'Escape', isComposing })
+    }
+    escape()
+    expect(canvas).toHaveFocus()
+    const other = screen.getByLabelText('其他输入')
+    escape(other)
+    expect(other).toHaveFocus()
+    escape(undefined, true)
+    expect(canvas).not.toHaveFocus()
+  })
+
   it('returns keyboard control after choosing a page or reloading the canvas unless focus moved away', async () => {
     const ppt = new PptxGenJS()
     ppt.addSlide().addText('修改版')

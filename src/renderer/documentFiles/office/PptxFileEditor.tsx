@@ -421,7 +421,18 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const element = root.current
     if (!element) return
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(null)
+      if (event.key === 'Escape') {
+        setContextMenu(null)
+        const field = event.target
+        if (!event.isComposing && event.keyCode !== 229 && !composing.current && field instanceof HTMLElement
+          && field === document.activeElement && field.matches('[contenteditable="true"]') && surface.current?.contains(field)) {
+          // The SDK consumes Escape at the text field and removes it. Run after
+          // that handler on the same target, before the next key is dispatched.
+          field.addEventListener('keydown', completed => {
+            if (completed === event && !field.isConnected && document.activeElement === document.body) focusCanvas()
+          }, { once: true })
+        }
+      }
       if (event.isComposing || !(event.ctrlKey || event.metaKey) || props.active === false) return
       const key = event.key.toLowerCase()
       if (key === 's' || key === 'z' || key === 'y') {
