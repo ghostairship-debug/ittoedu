@@ -438,6 +438,73 @@ it('updates the remaining queue position after removal while keeping the next dr
   expect(service.send).not.toHaveBeenCalled()
 })
 
+it('withdraws the original page for this message only, then follows the open page again', async () => {
+  const path = 'C:/workspace/讲义.pptx'
+  officeFocus.setOpenFiles([{ path, name: '讲义.pptx', format: 'pptx' }], path)
+  officeFocus.updateLocation(path, { page: 6 })
+  const pending: ExecutionSubmissionRecord = { ...queued, fileContext: {
+    openFiles: [], references: [{ path, scope: 'page', focus: { page: 2 }, pinned: false }],
+  } }
+  const send = vi.fn<ExecutionDesktopAPI['send']>(async input => ({
+    conversation: structuredClone(conversation), submission: { ...queued, submissionId: input.submissionId },
+  }))
+  const service = api([], { send, submissions: async () => [pending], deleteSubmission: async () => ({ ...pending, state: 'cancelled' }) })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  fireEvent.click(await screen.findByRole('button', { name: '撤回编辑' }))
+  await screen.findByLabelText('切换引用范围：讲义.pptx，第 3 页')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send.mock.calls[0]![0].fileContext?.references).toEqual(pending.fileContext?.references)
+  await screen.findByLabelText('切换引用范围：讲义.pptx，第 7 页')
+  expect(screen.queryByLabelText('切换引用范围：讲义.pptx，第 3 页')).toBeNull()
+})
+
+it('keeps the queue intact while files for another draft are being added', async () => {
+  let finish!: () => void
+  const select = vi.fn(() => new Promise<never[]>(resolve => { finish = () => resolve([]) }))
+  vi.stubGlobal('desktopAPI', { attachments: { select } })
+  try {
+    const service = api([], { submissions: async () => [queued] })
+    render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+      captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+    const edit = await screen.findByRole('button', { name: '撤回编辑' })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /添加附件/ }))
+    await waitFor(() => expect(edit).toBeDisabled())
+    expect(screen.getByRole('button', { name: '删除排队消息' })).toBeEnabled()
+    await act(async () => finish())
+    await waitFor(() => expect(edit).toBeEnabled())
+    expect(service.deleteSubmission).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('withdraws a waiting message for editing only after confirmation and cancellation', async () => {
+  const remove = vi.fn<ExecutionDesktopAPI['deleteSubmission']>()
+    .mockRejectedValueOnce(new Error('队列已经开始执行'))
+    .mockResolvedValueOnce({ ...queued, state: 'cancelled' })
+  const service = api([], { submissions: async () => [queued], deleteSubmission: remove })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const edit = await screen.findByRole('button', { name: '撤回编辑' })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '下一份草稿' } })
+  fireEvent.click(edit)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
+  expect(input).toHaveValue('下一份草稿')
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(edit)
+  fireEvent.click(await screen.findByRole('button', { name: '撤回并替换' }))
+  await screen.findByText('队列已经开始执行')
+  expect(input).toHaveValue('下一份草稿')
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(edit)
+  await waitFor(() => expect(input).toHaveValue(queued.text))
+  expect(input).toHaveFocus()
+  expect(screen.queryByRole('article', { name: '待处理消息' })).toBeNull()
+  expect(service.send).not.toHaveBeenCalled()
+})
+
 it('M07-T07 a queued message can run now: Main stops the current task and starts that same accepted submission', async () => {
   const send = vi.fn<ExecutionDesktopAPI['send']>()
   const deleteSubmission = vi.fn<ExecutionDesktopAPI['deleteSubmission']>()

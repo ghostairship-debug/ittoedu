@@ -5,7 +5,7 @@ export type FileReferenceChoice = ExecutionFileReference['scope'] | 'focus'
 export type ExplicitFileReferenceScope = ExecutionFileReference['scope']
 export const fileReferenceIdentity = (reference: ExecutionFileReference): string =>
   `${focusPathKey(reference.path)}:${reference.scope}:${JSON.stringify(reference.focus ?? {})}`
-const pinnedImage = (reference: ExecutionFileReference) => reference.pinned && reference.scope === 'object' && reference.focus?.image !== undefined
+const versionLocalImage = (reference: ExecutionFileReference) => reference.scope === 'object' && reference.focus?.image !== undefined
 
 export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choice: FileReferenceChoice = 'focus', pinned = false): ExecutionFileReference | undefined {
   if (!file) return undefined
@@ -23,17 +23,18 @@ export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choic
     ...(file.fileVersion ? { fileVersion: file.fileVersion } : {}), ...(file.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
 }
 
-export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>): ExecutionFileContext {
-  // Image indices are version-local: a fixed image keeps its selection-time
+export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>,
+  withdrawn?: { file?: ExecutionFileReference }): ExecutionFileContext {
+  // Image indices are version-local: a fixed or withdrawn image keeps its selection-time
   // version until explicitly reselected. Other pins retain their existing rules.
   const pins = pinned.map(reference => {
-    if (pinnedImage(reference)) return structuredClone(reference)
+    if (versionLocalImage(reference)) return structuredClone(reference)
     const file = files.find(value => focusPathKey(value.path) === focusPathKey(reference.path))
     return { ...structuredClone(reference), ...(file?.fileVersion ? { fileVersion: file.fileVersion } : {}),
       ...(file?.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
   })
   const active = files.find(file => file.active && !file.documentId)
-  const automatic = fileFocusReference(active)
+  const automatic = withdrawn ? withdrawn.file : fileFocusReference(active)
   if (automatic) {
     const identity = fileReferenceIdentity(automatic)
     if (!removed.has(identity) && !pins.some(pin => fileReferenceIdentity(pin) === identity)) pins.push(automatic)
@@ -55,7 +56,7 @@ export function refreshFileContextVersions(captured: ExecutionFileContext, curre
     if (file.focus?.image !== undefined && (next.fileVersion !== file.fileVersion || next.bindingVersion !== file.bindingVersion)) delete next.focus
     return next
   }),
-    references: captured.references.map(reference => pinnedImage(reference) ? structuredClone(reference) : ({ ...structuredClone(reference), ...version(reference.path) })) }
+    references: captured.references.map(reference => versionLocalImage(reference) ? structuredClone(reference) : ({ ...structuredClone(reference), ...version(reference.path) })) }
 }
 
 export function fileReferenceLabel(reference: ExecutionFileReference): string {
