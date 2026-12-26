@@ -115,7 +115,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const parseInput = (cell: string, text: string) => inputValue(text, cells.get(cell)?.numberFormat)
   const sourceText = (cell: string) => { const value = cells.get(cell); return value?.formula !== undefined ? '=' + value.formula : value?.value === null || value?.value === undefined ? '' : String(value.value) }
   const editorText = (cell: string) => drafts.current.get(draftKey(sheet?.name ?? '', cell))?.text ?? sourceText(cell)
-  const measureSelection = () => selectedRanges?.length ? grid.current?.selectionRect() ?? null : null
+  const measureSelection = () => selectedRanges?.length ? grid.current?.selectionRect(editorText) ?? null : null
   const displayText = (cell: string) => {
     const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell))
     const original = cells.get(cell)

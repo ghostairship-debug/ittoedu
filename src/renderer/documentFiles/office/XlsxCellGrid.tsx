@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type InputEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { DataGrid, type Column, type ColumnWidths, type DataGridHandle } from 'react-data-grid'
-import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
+import { placeQuickBar, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { cellName, columnName, parsedMergedRanges, position, rangeBetween, rangeContains, type CellRange } from './xlsxGridModel'
 import { XLSX_CLIPBOARD_MIME, type XlsxClipboardSnapshot } from './xlsxClipboardModel'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
@@ -18,7 +18,7 @@ export interface XlsxCellGridHandle {
   selectRange(range: string): void
   editCell(): void
   viewport(): HTMLElement | null
-  selectionRect(): DOMRect | null
+  selectionRect(readText: (cell: string) => string): QuickBarAnchor | null
   barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | undefined
 }
 interface Props {
@@ -105,12 +105,29 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     if (changed.selection === selection) return
     restoreSelection(changed.selection, focus)
   }
-  function selectionRect() {
+  const visibleWidth = (i: number) => Math.max(minWidth, Math.min(maxWidth, widths.get(columnName(visibleColumns[i]))!.width))
+  function selectionRect(readText: (cell: string) => string): QuickBarAnchor | null {
     const rect = input(selection.end)?.getBoundingClientRect(), viewport = grid.current?.element
     if (!rect || !viewport) return null
     const bounds = viewport.getBoundingClientRect()
     // Virtualized inputs can remain mounted underneath the sticky headings.
     if (rect.right <= bounds.left + rowHeadingWidth || rect.bottom <= bounds.top + columnHeadingHeight) return null
+    // In a filled column both vertical placements can cover values, including
+    // the total just recalculated on Enter. Use blank space past the data.
+    const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
+    if (!multiple && index && column && index + 1 < rows.length && !merged(selection.end)) {
+      const nearby = [rows[index - 1], rows[index], rows[index + 1]]
+      const filled = (row: number, col: number) => readText(cellName({ row, column: col }))
+      if (filled(nearby[0], range.first.column) && filled(nearby[2], range.first.column)) {
+        let edge = rect.right, right = edge
+        for (let i = column; i < visibleColumns.length && edge < bounds.right; i++) {
+          edge += visibleWidth(i)
+          if (nearby.some(row => filled(row, visibleColumns[i]))) right = edge
+        }
+        const { left, top, width, height } = rect
+        return { left, top, width, height, textRows: [{ left, top, width: right - left, height }] }
+      }
+    }
     return rect
   }
   function barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
@@ -126,12 +143,11 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     // Right-edge clamping can move the bar left of its anchor. Walk only the
     // visible columns its actual width touches, using the same limits as RDG.
     const left = Math.max(above.left, bounds.left + rowHeadingWidth), right = Math.min(above.left + size.width, bounds.right)
-    const width = (i: number) => Math.max(minWidth, Math.min(maxWidth, widths.get(columnName(visibleColumns[i]))!.width))
     let i = column - 1, x = anchor.left
-    while (i > 0 && x > left) x -= width(--i)
+    while (i > 0 && x > left) x -= visibleWidth(--i)
     const covered: number[] = []
     for (; i < visibleColumns.length && x < right; i++) {
-      x += width(i)
+      x += visibleWidth(i)
       if (x > left) covered.push(visibleColumns[i])
     }
     const height = (row: number) => typeof rowHeight === 'number' ? rowHeight : rowHeight(row)
