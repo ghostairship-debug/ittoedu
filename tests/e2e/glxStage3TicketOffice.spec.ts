@@ -6,7 +6,7 @@ import { Workbook } from 'exceljs'
 import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { glx, tickets } from '../helpers/ticketProject'
 import { launchTestChromium } from '../helpers/launchTestChromium'
-import { closeM20, launchM20 } from './helpers/g20M20Harness'
+import { closeM20, launchM20, m20Snapshot } from './helpers/g20M20Harness'
 import { createTicketProject, type TicketLayout } from './helpers/ticketAuthor'
 import { continueTickets } from './helpers/ticketAssistant'
 
@@ -222,8 +222,9 @@ async function duplicateBooks(page: Page, { book }: TicketLayout) {
 }
 
 test('票房联动、共享与副本、单步撤销、未存稿助手续改、普通和口令工程冷开', async ({}, info) => {
-  test.setTimeout(210000)
+  test.setTimeout(240_000)
   const folder = workspace(info), file = join(folder, glx), locked = join(folder, '口令.glx'), html = join(folder, '票房.html')
+  const newReader = join(folder, '票房·再交付.html')
   const source = info.outputPath('fixture')
   const title = '星河剧场 · 已售 158 张'
   const diskTickets = async (book: string) => tickets((await readGlxModel(file)).resources.assets[book]).A2
@@ -255,24 +256,31 @@ test('票房联动、共享与副本、单步撤销、未存稿助手续改、�
     await deliver(page, app, html)
     return layout
   })
-  await reader(html, async page => {
+  const verifyReader = (filename: string, sold: number) => reader(filename, async page => {
     await checkCopyProtection(page.locator('#toc summary'))
     await page.locator('#toc summary').click()
     await page.locator('#toc').getByRole('button', { name: title, exact: true }).click()
     const board = page.frameLocator('[data-block="' + layout.boardId + '"] iframe')
-    await expect(board.locator('#mainValue')).toHaveText('79%')
+    await expect(board.locator('#mainValue')).toHaveText(sold / 2 + '%')
     await checkCopyProtection(board.locator('#income'))
     await board.locator('#income').click()
-    await checkRevenue(board.locator('#mainValue'), 158 * layout.price)
+    await checkRevenue(board.locator('#mainValue'), sold * layout.price)
   })
+  await verifyReader(html, 158)
   for (const [target, count] of [[file, 156], [locked, 152]] as const) {
-    await desktop(info, 'cold-' + count, target, async page => {
+    await desktop(info, 'cold-' + count, target, async (page, app) => {
       await expect(page.locator('.glx-rail-page[aria-current="page"]')).toHaveAttribute('title', title)
       await checkCanvas(page, layout, 158)
       await changeTickets(page, layout, 158, count)
       await save(page)
+      expect(await m20Snapshot(page, target)).toMatchObject({ dirty: false, binding: { kind: 'file', path: target } })
+      if (target === file) await deliver(page, app, newReader)
     }, target === locked)
   }
+  await test.step('冷开再改后核对磁盘原件并断网操作再交付网页', async () => {
+    expect(await diskTickets(layout.book)).toBe(156)
+    await verifyReader(newReader, 156)
+  })
 })
 
 test('社区开放日：在工作台配置报名费用试算并断网点击交付网页', async ({}, info) => {
