@@ -34,6 +34,7 @@ it('uses one named root for file navigation and resets the selected directory wi
   const onSaveDirectoryChange = vi.fn(), openFile = vi.fn(async () => {})
   const props = {
     state: { workspace: directory, treeVersion: 0 }, workspaceFiles: files, onSaveDirectoryChange,
+    tabs: { activeTab: 'lesson', tabs: [{ id: 'lesson', path: `c:/教材/自然科学/${longName}` }] },
     operation: vi.fn(async () => ({ entries: [{ name: '只读说明.md', kind: 'file', path: `${directory}\\只读说明.md` }] })),
     actions: { setSelectedDirectory: vi.fn(), setMobilePane: vi.fn(), openFile, run: async (action: () => Promise<void>) => action() },
   } as unknown as LessonWorkspaceViewProps
@@ -53,7 +54,9 @@ it('uses one named root for file navigation and resets the selected directory wi
   expect(onSaveDirectoryChange).toHaveBeenLastCalledWith({ workspaceId: 'workspace', directoryEntryId: 'root' })
 
   const fileButton = screen.getByRole('button', { name: longName })
-  expect(fileButton.querySelector('span')).toHaveAttribute('title', longName)
+  expect(fileButton).toHaveAttribute('title', longName)
+  expect(fileButton).toHaveAttribute('aria-current', 'page')
+  expect(fileButton).toHaveAttribute('aria-pressed', 'false')
   fireEvent.click(fileButton)
   expect(fileButton).toHaveAttribute('aria-pressed', 'true')
   expect(openFile).not.toHaveBeenCalled()

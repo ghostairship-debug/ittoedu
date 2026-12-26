@@ -9,6 +9,7 @@ import { WorkspaceFilesTree, type WorkspaceFileTarget } from './WorkspaceFilesTr
 function fileIcon(name: string) { return /\.md$/i.test(name) ? <FileText size={15} /> : isNativeProjectFilename(name) ? <Presentation size={15} /> : <File size={15} /> }
 export function LessonDirectoryTree(props: {
   directory: string; operation(request: LessonDesktopRequest): Promise<LessonDesktopResult>; files?: WorkspaceFilesAPI; refreshVersion?: number
+  currentFilePath?: string
   onFile(entry: LessonDirectoryEntry, target?: WorkspaceFileTarget): void
   onDirectory(path: string): void
   onOpenFolder?(workspaceId: string, entryId: string): void

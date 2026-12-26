@@ -30,7 +30,8 @@ export function WorkspaceEntryIcon({ name, folder, expanded }: { name: string; f
 export function WorkspaceEntryName({ name, folder }: { name: string; folder: boolean }) {
   const dot = folder ? -1 : name.lastIndexOf('.')
   const stem = dot > 0 ? name.slice(0, dot) : name
-  const tail = name.length > 8 ? Array.from(stem).slice(-3).join('') : ''
+  // A short stem and a long extension can fit as one label but overflow the capped suffix.
+  const tail = name.length > 8 && stem.length > 5 ? Array.from(stem).slice(-3).join('') : ''
   const split = stem.length - tail.length
   return <span className="workspace-entry-name">
     {tail && split ? <><span>{name.slice(0, split)}</span><span>{name.slice(split)}</span></> : name}

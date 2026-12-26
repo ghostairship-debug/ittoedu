@@ -13,6 +13,8 @@ export function WorkspaceResources({ props, layout }: {
 }) {
  const { state, actions } = props
  const surface = useWorkbenchSurface()
+ const currentFilePath = !surface || surface.mode === 'document'
+   ? props.tabs?.tabs.find(tab => tab.id === props.tabs.activeTab)?.path : undefined
  const navigation = useRef<HTMLDivElement>(null)
  const [fileTools, setFileTools] = useState<HTMLDivElement | null>(null)
  const [height, setHeight] = useState(700)
@@ -59,7 +61,7 @@ export function WorkspaceResources({ props, layout }: {
        {!props.workspaceFiles && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" title={state.workspace} onClick={() => actions.setSelectedDirectory(state.workspace!)}><Folder size={16} aria-hidden="true" /><span>{state.workspace.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || state.workspace}</span></button>}
        <WorkspaceFileToolsHost.Provider value={fileTools}>
        <LessonDirectoryTree refreshVersion={state.treeVersion} files={props.workspaceFiles} directory={state.workspace} operation={props.operation}
-         onFile={selectFile}
+         currentFilePath={currentFilePath} onFile={selectFile}
          onOpenFolder={(workspaceId, entryId) => void actions.run(() => actions.openWorkspace({ workspaceId, entryId }))}
          onDirectory={actions.setSelectedDirectory} onSaveDirectoryChange={props.onSaveDirectoryChange}
          onImportGlx={path => void actions.run(async () => {

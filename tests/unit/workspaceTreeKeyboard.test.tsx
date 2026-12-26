@@ -21,8 +21,10 @@ function showTree(empty = false) {
     if (req.type === 'trash') { trash(req.entryIds); return { status: 'cancelled', items: [] } }
     throw new Error('unexpected ' + req.type)
   }, { subscribe: () => () => {} }) as WorkspaceFilesAPI
-  render(<WorkspaceFilesTree directory="/test" files={files} onDirectory={vi.fn()} onFile={onFile} />)
-  return { onFile, trash }
+  const tree = (currentFilePath?: string) => <WorkspaceFilesTree directory="/test" files={files}
+    currentFilePath={currentFilePath} onDirectory={vi.fn()} onFile={onFile} />
+  const { rerender } = render(tree())
+  return { onFile, trash, showTab: (path?: string) => rerender(tree(path)) }
 }
 
 it('targets the keyboard row after tabbing past a previous selection and retains an explicit multi-selection', async () => {
@@ -44,6 +46,46 @@ it('targets the keyboard row after tabbing past a previous selection and retains
   fireEvent.click(a, { ctrlKey: true })
   fireEvent.keyDown(a, { key: 'Delete' })
   await waitFor(() => expect(trash).toHaveBeenLastCalledWith([first, second]))
+})
+
+it('keeps a tab change separate from the focused row, selection range and menu target', async () => {
+  const { showTab, trash } = showTree()
+  const a = await screen.findByRole('button', { name: first }), b = screen.getByRole('button', { name: second })
+  fireEvent.click(a)
+  fireEvent.click(b, { shiftKey: true })
+  b.focus()
+  showTab('/test/' + first)
+  expect(a).toHaveAttribute('aria-current', 'page')
+  expect(b).not.toHaveAttribute('aria-current')
+  expect(b).toHaveFocus()
+  for (const row of [a, b]) expect(row).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(b, { key: 'Delete' })
+  await waitFor(() => expect(trash).toHaveBeenLastCalledWith([first, second]))
+  await screen.findByText('操作已取消，原文件保留')
+  fireEvent.click(a)
+  showTab('/test/' + second)
+  fireEvent.contextMenu(b)
+  showTab('/test/' + first)
+  fireEvent.click(screen.getByRole('menuitem', { name: /重命名/ }))
+  expect(screen.getByLabelText('文件名称')).toHaveValue(second)
+  expect(a).toHaveAttribute('aria-pressed', 'false')
+  expect(b).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('identifies the current file by its full visible path without expanding a collapsed folder', async () => {
+  const { showTab } = showTree()
+  const folder = await screen.findByRole('button', { name: '乙班' })
+  showTab('/test/乙班/名单.txt')
+  expect(screen.queryByText('当前')).toBeNull()
+  fireEvent.keyDown(screen.getByRole('button', { name: '甲班' }), { key: 'ArrowRight' })
+  await screen.findByRole('button', { name: '名单.txt' })
+  expect(screen.queryByText('当前')).toBeNull()
+  fireEvent.keyDown(folder, { key: 'ArrowRight' })
+  const current = await screen.findByRole('button', { name: '名单.txt', current: 'page' })
+  expect(current).toHaveTextContent('当前')
+  expect(current).toHaveAttribute('aria-pressed', 'false')
+  showTab('/other/乙班/名单.txt')
+  expect(screen.queryByText('当前')).toBeNull()
 })
 
 it('navigates parent and child rows, and returns to the same row when dismissing a menu', async () => {

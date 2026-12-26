@@ -3,7 +3,8 @@ import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { canImportGlx } from '../../../shared/workbench/glxDesktop'
 import { createPortal } from 'react-dom'
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, File, Folder, History, Plus, RotateCw, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, File, Folder, History, Plus, RotateCw, Search } from 'lucide-react'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import { type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesRequest, type WorkspaceListItem, type WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
@@ -39,8 +40,9 @@ function sameEntries(left: readonly WorkspaceListItem[] | undefined, right: read
       : next.status === 'blocked' && entry.reason === next.reason)
   }))
 }
-export function WorkspaceFilesTree({ directory, files, operation, refreshVersion = 0, onFile, onDirectory, onOpenFolder, onScope, onSaveDirectoryChange, onImportGlx }: {
+export function WorkspaceFilesTree({ directory, files, operation, refreshVersion = 0, currentFilePath, onFile, onDirectory, onOpenFolder, onScope, onSaveDirectoryChange, onImportGlx }: {
   directory: string; files: WorkspaceFilesAPI; operation?(request: LessonDesktopRequest): Promise<LessonDesktopResult>; refreshVersion?: number
+  currentFilePath?: string
   onFile(entry: LessonDirectoryEntry, target?: WorkspaceFileTarget): void
   onDirectory(path: string): void
   onOpenFolder?(workspaceId: string, entryId: string): void
@@ -97,6 +99,10 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     }
   }
   if (root) flatten(root.rootEntryId)
+  // The tab marks a visible file. Tree actions still follow keyboard focus and explicit selection.
+  const prefix = root?.resolvedPath.replace(/[\\/]+$/, '')
+  const currentId = currentFilePath && root && rows.find(({ entry, path }) =>
+    entry.kind === 'file' && sameWorkspacePath(currentFilePath, `${prefix}/${path}`))?.entry.entryId
   const selected = rows.filter(row => selection.has(row.entry.entryId)), single = selected.length === 1 ? selected[0].entry : undefined
   const targetDirectory = parentId ?? root?.rootEntryId
   const load = useCallback((id: string, current: RegisteredWorkspaceRoot, generation = epoch.current, refresh = false): Promise<WorkspaceListItem[]> => {
@@ -633,11 +639,14 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
         aria-label={`${expanded.has(entry.entryId) ? '折叠' : '展开'} ${entry.name}`}
         onClick={() => toggleFolder(entry.entryId)}><ChevronRight size={14} /></button>}
       <button type="button" className="lesson-tree-row" data-entry-id={entry.entryId} title={entry.name} aria-label={entry.name} aria-pressed={selection.has(entry.entryId)}
+        aria-current={entry.entryId === currentId ? 'page' : undefined}
         ref={element => { if (element) buttons.current.set(entry.entryId, element); else buttons.current.delete(entry.entryId) }} draggable={!busy}
         onDragStart={event => writeWorkspaceEntryDrag(event.dataTransfer, root!.workspaceId, selection.has(entry.entryId) ? selected.map(row => row.entry) : [entry])}
         onClick={event => choose({ entry, parentId: id }, event)} onDoubleClick={() => { void open(entry).catch(reason => setError(message(reason))) }}>
         <WorkspaceEntryIcon name={entry.name} folder={entry.kind === 'directory'} expanded={expanded.has(entry.entryId)} />
         <WorkspaceEntryName name={entry.name} folder={entry.kind === 'directory'} />
+        {entry.entryId === currentId && <small className="workspace-tree-current" aria-hidden="true">当前</small>}
+        {selection.has(entry.entryId) && <Check className="workspace-tree-check" size={13} strokeWidth={2.5} aria-hidden="true" />}
       </button>
     </div>{entry.kind === 'directory' && expanded.has(entry.entryId) && renderEntries(entry.entryId)}
   </li>)}</ul>
