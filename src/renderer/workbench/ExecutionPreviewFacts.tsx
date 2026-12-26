@@ -10,7 +10,31 @@ import { DismissibleError } from '../ui/DismissibleError'
 
 function observation(result?: ToolResult) {
   if (result?.kind === 'read' || result?.kind === 'error')
-    return result.data as { actionReceipt?: ActionReceiptFacts; check?: ViewCheckReceipt } | undefined
+    return result.data as { actionReceipt?: ActionReceiptFacts; check?: ViewCheckReceipt
+      identity?: Pick<PreviewDelta, 'documentId' | 'epoch' | 'revision' | 'bindingVersion'> } | undefined
+}
+
+// The next action can return without any late DOM event. Its receipt then
+// supersedes the previous action's deltas, but only within this live preview.
+function latestAction(run: ExecutionRunRecord, last: PreviewDelta) {
+  for (let i = run.tools.length - 1; i >= 0; --i) {
+    const tool = run.tools[i]!
+    if (tool.state !== 'returned' || !(isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) continue
+    const data = observation(tool.result)
+    const current = data?.identity
+    const steps = data?.check?.steps
+    if (last.kind !== 'closed' && tool.receiptTime !== undefined && tool.receiptTime >= last.at
+      && current?.documentId === last.documentId && current.epoch === last.epoch
+      && current.revision === last.revision && current.bindingVersion === last.bindingVersion) {
+      const step = steps?.at(-1)
+      const receipt = observation(step?.result)?.actionReceipt ?? data?.actionReceipt
+      if (receipt?.operationId || step) return { receipt, target: step?.target?.label, at: tool.receiptTime }
+    }
+    if (!last.operationId) continue
+    const match = steps?.find(step => observation(step.result)?.actionReceipt?.operationId === last.operationId)
+    if (match) return { receipt: observation(match.result)?.actionReceipt, target: match.target?.label }
+    if (data?.actionReceipt?.operationId === last.operationId) return { receipt: data.actionReceipt }
+  }
 }
 
 // An operation associated with a late change does not prove the change was its intended effect.
@@ -36,31 +60,25 @@ export const ExecutionPreviewFacts = memo(function ExecutionPreviewFacts({ run }
     const fact = tool.state === 'returned' && saveFact(tool.call.name, tool.result)
     return fact && fact.documentId === last.documentId && fact.epoch === last.epoch && fact.savedRevision === last.revision
   })
-  const operation = recent.findLast(item => item.operationId)?.operationId
-  let receipt: ActionReceiptFacts | undefined
-  let target: string | undefined
-  if (operation) for (const tool of run.tools) {
-    if (tool.state !== 'returned' || !(isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) continue
-    const data = observation(tool.result)
-    const step = data?.check?.steps.find(item => observation(item.result)?.actionReceipt?.operationId === operation)
-    target = step?.target?.label
-    receipt = step ? observation(step.result)?.actionReceipt : data?.actionReceipt?.operationId === operation ? data.actionReceipt : undefined
-    if (receipt) break
-  }
-  const error = recent.findLast(item => item.kind === 'error')
-  const change = recent.findLast(item => item.kind === 'change')
-  const time = (item: PreviewDelta) => new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })
+  const action = latestAction(run, last)
+  const operation = action ? action.receipt?.operationId : last.operationId
+  const error = recent.findLast(item => item.kind === 'error' && item.operationId === operation)
+  const change = recent.findLast(item => item.kind === 'change' && item.operationId === operation)
+  const time = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
   const name = ({ documentId }: PreviewDelta) => run.documentPaths?.[documentId]?.split(/[\\/]/).pop()
     || tabs?.find(item => item.kind === 'document' && item.documentId === documentId)?.name || '预览'
   return <section aria-label="预览记录" className="execution-timeline__card execution-timeline__preview">
-    <div><strong>{name(last)} · 版本 {last.revision}</strong>
-      {last.viewport && <> · {last.viewport.width} × {last.viewport.height}</>}
-      {' · '}{last.kind === 'closed' ? '观察截至' : '最近观察'} {time(last)}</div>
-    <div>{saved ? '此版已保存' : '此版保存未确认'}{tab?.dirty && ' · 当前稿有未保存的修改'} · {target && '“' + target + '”'}{actionLabel(receipt)}</div>
+    <div className="execution-timeline__preview-heading"><strong>{name(last)} · 版本 {last.revision}</strong>
+      {last.viewport && <span>{last.viewport.width} × {last.viewport.height}</span>}
+      <span>{last.kind === 'closed' ? '观察截至' : action?.at !== undefined ? '收到回执' : '最近观察'} {time(action?.at ?? last.at)}</span></div>
+    <div>{saved ? '此版已保存' : '此版保存未确认'}{tab?.dirty && ' · 当前稿有未保存的修改'} · {action?.target &&
+      <>“<span className="execution-timeline__preview-target" title={action.target}>{action.target}</span>”</>}{actionLabel(action?.receipt)}</div>
     {error && <DismissibleError key={error.sessionId + ':' + error.at} message={'预览异常 · ' + error.text} dismissLabel="关闭预览异常" />}
-    {change && <div>观察到的变化 · {change.text}</div>}
+    {change && <div className="execution-timeline__preview-change">观察到的变化 · {change.text}</div>}
     <details><summary>查看观察记录</summary>
-      {history.map((item, index) => <div key={index}>{name(item)} · 版本 {item.revision} · {time(item)} · {item.kind === 'error' && '异常 · '}{item.text}</div>)}
+      <div className="execution-timeline__preview-log" tabIndex={0}>
+        {[...history].reverse().map((item, index) => <div key={index}>{name(item)} · 版本 {item.revision} · {time(item.at)} · {item.kind === 'error' && '异常 · '}{item.text}</div>)}
+      </div>
     </details>
   </section>
 })

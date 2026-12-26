@@ -181,6 +181,18 @@ describe('intent compilation using the existing workflow graph', () => {
       expect(worker).toMatchObject({ delegation: { delivery: 'files', outputs: [page.output.path] } })
     }
   })
+  it('uses declared text for any source name and keeps the file path when the format is omitted', () => {
+    const paths = ['presentation.css', 'story.js', 'README.md', 'analysis.txt', 'LICENSE']
+    const tasks = paths.map(path => ({ name: path, task: '创作', output: { path, format: 'text' as const } }))
+    const direct = compileWorkflowPlan({ tasks })
+    const fileBased = compileWorkflowPlan({ tasks: tasks.map(task => ({ ...task, output: { path: task.output.path } })) })
+    for (const path of paths) {
+      const worker = (graph: typeof direct) => graph.nodes.find(node => node.id === workflowTaskIdentity(path))
+      expect(worker(direct)).toMatchObject({ singlePass: true, product: { file: path, format: 'text' },
+        delegation: { delivery: 'text' } })
+      expect(worker(fileBased)).toMatchObject({ delegation: { delivery: 'files', outputs: [path] } })
+    }
+  })
   it('exits only after active work settles, preserving receipts and retiring unstarted effects', () => {
     const state = createWorkflow(compileWorkflowPlan(plan))
     const [author, save, sibling] = state.definition.nodes

@@ -25,7 +25,7 @@ it('lets ordinary chat compose without a recipe, take the live manuscript in one
   const end = await send(instruction)
   const diagnostic = JSON.stringify({ status: end.status, failure: end.failure, results: end.tools.map(t => t.result) })
   expect(requests[0]?.tools?.map(t => t.name) ?? [], diagnostic).toContain('tools.load')
-  expect(requests[1]?.tools?.map(t => t.name) ?? [], diagnostic).toContain('workflow')
+  expect(requests[1]?.tools?.map(t => t.name), diagnostic).toEqual(['workflow', 'tools.load'])
   expect(end.status, diagnostic).toBe('completed')
   expect(end.workflow?.status).toBe('completed')
   // The parent paid for discovery and explicit delegation. Only the author is a direct return.
@@ -59,4 +59,15 @@ it('lets ordinary chat compose without a recipe, take the live manuscript in one
     doc.querySelector('button')!.click()
     expect(doc.querySelector('output')!.value).toBe(current)
   } finally { page.window.close() }
+})
+
+it('can leave a requested plan menu for ordinary work without starting a plan or writing a reply as source', async () => {
+  const { send, requests } = await creationWorkspace(n =>
+    n === 1 ? { name: 'tools.load', input: { names: ['workflow'] } }
+      : n === 2 ? { name: 'tools.load', input: {} } : '<html><p>只作示例</p></html>')
+  const end = await send('看一下创作能力，给我一个示例代码就好。')
+  expect(requests[2]?.tools?.map(tool => tool.name)).toContain('file.write')
+  expect(end.workflow).toBeUndefined()
+  expect(end.tools.map(t => t.call.name)).toEqual(['tools.load', 'tools.load'])
+  expect(end.status).toBe('completed')
 })

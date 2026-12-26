@@ -189,6 +189,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "format": {
+                      "description": "单个文本原件可设 text（HTML 默认），材料齐备时直接返回正文由宿主保存。其他文件可省略格式，JSON 校验用 json。",
                       "enum": [
                         "json",
                         "text"

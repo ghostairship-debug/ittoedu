@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**2026-12-26　下一次开工按[通用创作框架与原生实时感知执行方案](CREATION_EXECUTION_1226.md)推进。** 已与 Antigravity 完成三轮方案联审。先并行打通单原件交付与实时反馈，再接空库自编排、多成果和中途改向。开发与验证独立并跑。按同题、同模型、同版配对，保留[开发题](benchmarks/creation-loop-luna.md)和[上一轮正式对照](benchmarks/creation-formal-1226.md)。本次只定方案，暂停的实验不自动续跑。
+**2026-12-26　按[联合评审方案](CREATION_EXECUTION_1226.md)执行。** 先看[当前集成实测、剩余问题与正式对照](benchmarks/creation-integration-1226.md)。普通聊天保留作者主动交件与自主编排。开发与冻结样本分开，按原回执接续，不重发已完成或副作用不明的行动。旧实验保持暂停。
 
 ### GLX v2 已结历史
 

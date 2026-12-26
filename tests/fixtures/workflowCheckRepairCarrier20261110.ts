@@ -117,9 +117,9 @@ async function verify(mode: 'safe' | 'write' | 'unknown' | 'stale' | 'stop' | 'p
   }
   if (mode === 'permission') await fs.writeFile(path.join(h.directory, 'outside.txt'), 'UNAUTHORIZED_SOURCE_BODY_45f9')
   const ended = await h.run({ tasks: [
-    { name: task, task: 'Write the context page', output: { path: 'context.txt', format: 'text' },
+    { name: task, task: 'Write the context page', output: { path: 'context.txt' },
       check: { name: 'programmatic.execute', input: { code: badCode } } },
-    { name: '制作方案比较', task: 'Write the comparison page', output: { path: 'comparison.txt', format: 'text' } },
+    { name: '制作方案比较', task: 'Write the comparison page', output: { path: 'comparison.txt' } },
   ] })
   await stop
   assert.deepEqual(ended.workflow!.nodes[oldCheck], before.workflow!.nodes[oldCheck])

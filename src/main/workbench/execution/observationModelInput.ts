@@ -130,7 +130,7 @@ type PreviewJournal = Pick<ExecutionRunRecord, 'previewDeltas' | 'messages' | 'h
 // are eligible for delivery. Restoring a journal must never replay UI history.
 const pendingPreview = new WeakMap<PreviewJournal, Set<PreviewDelta>>()
 
-export function recordPreviewDelta(record: PreviewJournal, delta: PreviewDelta): void {
+export function recordPreviewDelta(record: PreviewJournal, delta: PreviewDelta) {
   const history = record.previewDeltas ??= []
   const last = history.at(-1)
   if (delta.kind !== 'opened' && (!last || last.kind === 'closed' || last.sessionId !== delta.sessionId
@@ -154,6 +154,34 @@ export function recordPreviewDelta(record: PreviewJournal, delta: PreviewDelta):
     const index = archived >= 0 ? archived : change >= 0 ? change : 1
     const removed = history.splice(index, 1)[0]!
     pendingPreview.get(record)?.delete(removed)
+  }
+  return true
+}
+
+/** Keep every accepted fact available to the next request, but a ticking media
+ * label must not make the renderer clone a long conversation on every tick. */
+export function watchPreview(record: PreviewJournal, subscribe: (receive: (event: PreviewDelta) => void) => () => void,
+  refresh: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let lastChange = -Infinity
+  const update = () => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    lastChange = Date.now()
+    refresh()
+  }
+  const unsubscribe = subscribe(event => {
+    if (!recordPreviewDelta(record, event)) return
+    const wait = lastChange + 1000 - Date.now()
+    if (event.kind === 'change' && wait > 0) timer ??= setTimeout(update, wait)
+    else {
+      update()
+      if (event.kind !== 'change') lastChange = -Infinity
+    }
+  })
+  return () => {
+    if (timer) clearTimeout(timer)
+    unsubscribe()
   }
 }
 

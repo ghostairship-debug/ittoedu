@@ -61,7 +61,7 @@ import { projectExecutionContext, contextMessageId, toolResultSourceId, contextS
 import { contextReadSchema, readContextMessage } from './ContextReadTool'
 import { deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
-import { appendObservationModelMessages, appendPreviewDeltas, recordPreviewDelta, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
+import { appendObservationModelMessages, appendPreviewDeltas, watchPreview, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
 import { isViewObservationTool, observationProjectId, observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
@@ -130,7 +130,7 @@ import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedW
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
-import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
+import { createAndReviewPage, generalEntry, pageCheckFacts, pageCreation, pageDraftPreview, pageEntry, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
 import { readTurn, turnGameAuthor, turnGameEntry } from './turnGame'
 import { scriptRepair } from './pageScriptRepair'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
@@ -3597,8 +3597,8 @@ export class ExecutionEngine {
         const call = [...active.streams.values()].find(stream => stream.callId === event.snapshot.editId)
         if (call) call.invalid = event.reason
       })
-      const unsubscribePreview = !textOnly && this.options.subscribePreview?.(runId, delta => {
-        recordPreviewDelta(record, delta)
+      const subscribe = this.options.subscribePreview
+      const unsubscribePreview = !textOnly && subscribe && watchPreview(record, receive => subscribe(runId, receive), () => {
         // read() returns the live run. An event refreshes its view without saving the
         // entire run on each DOM change or replacing the actual waiting/running state.
         this.options.events.enqueue({ eventId: this.id(), conversationId: record.input.conversationId,
@@ -7499,6 +7499,7 @@ export class ExecutionEngine {
             else patchGroup = undefined
             if (active.ordinary && tool.call.name === LOAD_TOOLS) {
               const requested = input && typeof input === 'object' && 'names' in input ? input.names : undefined
+              active.entryMenu = undefined
               if (active.tools.includes(planDiscovery) && Array.isArray(requested) && requested.includes('workflow')) {
                 // Keep an already offered recipe usable alongside the author's plan.
                 const recipe = active.tools.find(t => t.name === planStartTool.name)
@@ -7506,9 +7507,11 @@ export class ExecutionEngine {
                   inputSchema: { type: 'object', anyOf: [planStartTool.inputSchema, recipe.inputSchema] } } : planStartTool
                 active.tools = [...active.tools.filter(t => t.name !== LOAD_TOOLS && t !== recipe), workflow]
                 active.planLoaded = true
+                // An explicit request for just the plan should not resend the whole desktop catalog.
+                // The ordinary menu is one tools.load({}) away if the author changes direction.
+                if (requested.length === 1) active.entryMenu = [workflow, generalEntry]
               }
-              active.entryMenu = undefined
-              await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
+              await this.execute(active, tool, { kind: 'read', data: { loaded: (active.entryMenu ?? active.tools).map(t => t.name) } })
               return
             }
             const game = tool.call.name === turnGameEntry.name && active.entryMenu?.includes(turnGameEntry)

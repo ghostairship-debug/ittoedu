@@ -727,7 +727,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void refresh()
     const unsubscribe = api.subscribe(event => {
       if (event.conversationId !== conversationId || event.runId !== runId) return
-      if (event.type === 'run.state' || event.type === 'tool' && event.data.toolName === 'mcp.invoke') void refresh()
+      if (event.type === 'run.state' && event.itemId !== 'preview-live' || event.type === 'tool' && event.data.toolName === 'mcp.invoke') void refresh()
     })
     return () => { disposed = true; unsubscribe() }
   }, [api, workspaceId, active?.conversationId, run?.runId, run?.status])
@@ -986,9 +986,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       void focusCreatedDocument(event)
       if (windowed && event.type === 'run.end') observeEndedRun(event.runId)
       catchUp()
-      if (event.type === 'run.end' || event.type === 'run.state' || runRef.current?.runId !== event.runId) {
+      // A completed action may have no subsequent DOM changes or model request.
+      const checked = event.type === 'tool' && event.data.toolName === 'view.check'
+        && (event.data.status === 'completed' || event.data.status === 'failed')
+      if (checked || event.type === 'run.end' || event.type === 'run.state' || runRef.current?.runId !== event.runId) {
         if (event.type === 'run.end') void settingsAPI?.read().then(setSettings).catch(() => undefined)
-        refreshRun(event.runId, event.type === 'run.end' || event.type === 'run.state')
+        refreshRun(event.runId, checked || event.type === 'run.end' || event.type === 'run.state')
         if (event.type === 'run.end' || event.type === 'run.state' && event.itemId !== 'preview-live') refreshSubmissions()
       }
     })

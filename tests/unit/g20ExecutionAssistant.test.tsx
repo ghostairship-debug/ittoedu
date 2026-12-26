@@ -416,6 +416,46 @@ it('shows a late preview error with its own saved version, then keeps it only in
   expect(api.send).not.toHaveBeenCalled()
 })
 
+it('keeps an earlier preview fault out of the latest action even without a new DOM event', async () => {
+  const original = conversation('a', '连续操作')
+  original.runIndex.builtinRunIds.push('run')
+  const { api, emit } = executionFixture([original])
+  const current = run('a')
+  const identity = { documentId: 'doc', epoch: 'original', revision: 2, bindingVersion: 1 }
+  const preview = { ...identity, sessionId: 'same-preview' }
+  current.previewDeltas = [
+    { ...preview, at: 100, kind: 'opened', text: '第 1 页' },
+    { ...preview, at: 240, kind: 'change', operationId: 'previous', text: '第一次变化' },
+    { ...preview, at: 300, kind: 'error', operationId: 'previous', text: '第一次异常' },
+  ]
+  const step = (label: string, callId: string, receiptTime: number, goal: string): ExecutionRunRecord['tools'][number] => {
+    const data = { identity, actionReceipt: { operationId: callId, dispatch: 'dispatched', application: 'applied', goal } }
+    return { state: 'returned', providerCallId: callId, callId, requestId: 'rq', receiptTime,
+      call: { name: 'view.check', input: {} }, result: { kind: 'read', data: { ...data,
+        check: { steps: [{ target: { label }, result: { kind: 'read', data } }] } } } }
+  }
+  current.tools = [step('第一次', 'previous', 220, 'achieved')]
+  vi.mocked(api.run).mockImplementation(async () => structuredClone(current))
+  api.browserControl = vi.fn(async () => ({ state: 'stopped' as const }))
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const panel = await screen.findByRole('region', { name: '预览记录' })
+  expect(within(panel).getByRole('alert')).toHaveTextContent('第一次异常')
+  const statusReads = vi.mocked(api.browserControl).mock.calls.length
+  current.tools.push(step('第二次', 'current', 500, 'unverified'))
+  await act(async () => emit({ ...streamEvent(++current.version, ''), itemId: 'current', type: 'tool', data: { toolName: 'view.check', status: 'completed' } }))
+  expect(panel).toHaveTextContent('“第二次”操作已发出，结果未验证')
+  expect(panel).not.toHaveTextContent('这一步符合预期')
+  expect(panel.querySelector('.execution-timeline__preview-change')).toBeNull()
+  expect(within(panel).queryByRole('alert')).toBeNull()
+  current.previewDeltas.push({ ...preview, at: 550, kind: 'change', operationId: 'current', text: '第二次变化' })
+  await act(async () => emit({ ...streamEvent(++current.version, ''), itemId: 'preview-live', type: 'run.state' }))
+  expect(panel.querySelector('.execution-timeline__preview-change')).toHaveTextContent('第二次变化')
+  expect(within(panel).queryByRole('alert')).toBeNull()
+  expect(panel.querySelector('details')).toHaveTextContent('第一次异常')
+  expect(api.browserControl).toHaveBeenCalledTimes(statusReads)
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('keeps queued intake and unsaved text on the original workspace after the view changes', async () => {
   const { api, state } = executionFixture([conversation('a', '原会话', '原稿')])
   const intake = deferred<any>(), queued = deferred<void>()

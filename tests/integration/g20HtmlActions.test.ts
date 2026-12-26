@@ -686,6 +686,7 @@ describe('M28 HTML action sessions', () => {
     try {
       window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(1, 1, 80, 20)
       window.Element.prototype.checkVisibility = () => true
+      window.document.elementFromPoint = () => window.document.querySelector('dialog')
       const result = window.eval(previewChangeScript('end'))
       for (const sprite of window.document.querySelectorAll('span')) sprite.style.transform = 'translate(1px)'
       window.document.querySelector('dialog')!.hidden = false
@@ -693,6 +694,30 @@ describe('M28 HTML action sessions', () => {
       const stopped = window.eval(previewChangeScript('end'))
       window.dispatchEvent(new window.Event('end'))
       await expect(stopped).resolves.toBeNull()
+    } finally { window.close() }
+  })
+
+  it('reports exposed captions without echoing rows beyond scroll clips or text behind the modal', async () => {
+    const dom = new JSDOM('<body><div style="overflow-y:auto"><p></p><p></p></div><span style="pointer-events:none"></span><aside></aside><dialog open></dialog></body>', { runScripts: 'outside-only' })
+    const { window } = dom
+    try {
+      const { document } = window
+      const [row, beyond] = document.querySelectorAll('p')
+      const dialog = document.querySelector('dialog')!, subtitle = document.querySelector('span')!
+      const behind = document.querySelector('aside')!
+      window.Element.prototype.checkVisibility = () => true
+      window.Element.prototype.getBoundingClientRect = function () {
+        const y = this === row ? 28 : this === beyond ? 68 : this === subtitle ? 98 : this === behind || this === dialog ? 150 : 0
+        return new window.DOMRect(1, y, 80, 32)
+      }
+      document.elementFromPoint = (_, y) => y < 32 ? row! : y < 90 ? beyond! : y < 135 ? document.body : dialog
+      const result = window.eval(previewChangeScript('end'))
+      row!.textContent = '岸边'
+      beyond!.textContent = '屏外'
+      subtitle.textContent = '字幕'
+      behind.textContent = '背景'
+      dialog.textContent = '航线'
+      await expect(result).resolves.toBe('岸边 · 字幕 · 航线')
     } finally { window.close() }
   })
 

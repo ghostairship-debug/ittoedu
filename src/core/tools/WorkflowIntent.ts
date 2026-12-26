@@ -70,7 +70,8 @@ export const workflowPlanSchema = z.object({
       path: relativePath.describe('工作文件的相对路径。指定 program 时为封存组内的 HTML 入口，只在父工作区交付对应 GLX。'),
       program: z.object({ create: relativePath, save: z.literal(true), projectFormat }).strict().optional()
         .describe('经授权新建、保存可连续运行的 GLX，create 填 .glx 相对路径。按入口引用装配同组文件，无需分页。'),
-      format: z.enum(['json', 'text']).optional(),
+      format: z.enum(['json', 'text']).optional()
+        .describe('单个文本原件可设 text（HTML 默认），材料齐备时直接返回正文由宿主保存。其他文件可省略格式，JSON 校验用 json。'),
       requiredKeys: z.array(text).optional().describe('Optional top-level JSON keys; business correctness still needs its own evidence.'),
       slides: z.union([z.object({
         create: relativePath.describe('新讲演的工作区相对文件名，如 展览.glx。软件在呈现稿就绪后创建工程、绑定首个空白页。'),
@@ -200,11 +201,12 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     const output = task.output
     const file = output?.path.replace(/\\/g, '/')
     const slides = output?.slides, program = output?.program
-    // One explicitly named native HTML source can use the existing text publication.
-    // The runner checks the frozen inputs before it omits tools from the request.
-    const page = !program && !slides && file && /\.html?$/i.test(file) && output?.format !== 'json'
+    // Text is declared per product, independently of the other branches or file extension.
+    // Existing HTML deliveries default to text. The runner checks the actual frozen inputs.
+    const directText = !program && !slides && file
+      && (output?.format === 'text' || !output?.format && /\.html?$/i.test(file))
       && !task.executor && !task.skills?.length && (!task.capabilityProfile || task.capabilityProfile === 'general')
-    const format = output?.format ?? (slides || page ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
+    const format = output?.format ?? (slides || directText ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
     if (program && (slides || format === 'json' || !file || !/\.html?$/i.test(file)))
       throw new WorkflowIntentError('output.program 需要独立的 HTML 入口，不能同时指定 slides 或 JSON。')
     if (slides && (format !== 'text' || !file || !/\.(?:md|markdown)$/i.test(file)))
@@ -213,7 +215,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     const product: WorkflowProductContract | undefined = file ? { file, ...(format ? { format } : {}),
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
     const manuscript = !program && product?.format === 'text' && slides !== undefined
-    const contract = page ? '\n直接返回完整 HTML 源码，宿主负责保存。'
+    const contract = directText ? '\n交付 ' + file + ' 的完整原文，不加外层包装。'
       : manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
       : product && program ? '\n将完整互动源码写入 ' + product.file + '，素材按实际相对路径引用。宿主从同组文件装配 GLX。'
       : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
@@ -227,8 +229,8 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
       ...(task.skills ? { skills: task.skills } : {}),
       ...(task.executor ? { executor: task.executor } : {}),
-      ...(page ? { singlePass: true } : {}),
-      delegation: { ...(product && !manuscript && !page ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
+      ...(directText ? { singlePass: true } : {}),
+      delegation: { ...(product && !manuscript && !directText ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
       ...(product ? { product } : {}),
     })
     let delivered = id

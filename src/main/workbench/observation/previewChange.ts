@@ -17,9 +17,26 @@ function nextPreviewChange(cancel: string): Promise<string | null> {
     const close = () => finish(null)
     const visible = (node: Element) => {
       if (!node.isConnected || node.closest('script,style,noscript,input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]')) return false
+      if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
+      // checkVisibility ignores ancestor scroll clips and modal backdrops.
+      // Test the exposed part, so a partially scrolled caption still counts.
       const rect = node.getBoundingClientRect()
-      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth
-        && node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      let left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth)
+      let top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight)
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (right <= left || bottom <= top) return false
+        const style = getComputedStyle(parent)
+        const clipX = /^(auto|scroll|clip|hidden)$/.test(style.overflowX)
+        const clipY = /^(auto|scroll|clip|hidden)$/.test(style.overflowY)
+        if (!clipX && !clipY) continue
+        const box = parent.getBoundingClientRect()
+        if (clipX) { left = Math.max(left, box.left); right = Math.min(right, box.right) }
+        if (clipY) { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom) }
+      }
+      if (right <= left || bottom <= top) return false
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+      // Subtitles often allow clicks to pass through to the video controls.
+      return !!hit && (node.contains(hit) || getComputedStyle(node).pointerEvents === 'none' && !hit.closest('dialog[open]'))
     }
     // Moving sprites should neither flood the feed with their unchanged labels
     // nor displace an unrelated dialog. Read text only after its own node settles.
@@ -37,7 +54,7 @@ function nextPreviewChange(cancel: string): Promise<string | null> {
         for (let i = 0; i < 32 && parts.size < 6; i++) {
           const text = walker.nextNode()
           if (!text) break
-          if (!text.parentElement || !visible(text.parentElement)) continue
+          if (!text.parentElement || text.parentElement !== node && !visible(text.parentElement)) continue
           const value = text.nodeValue?.trim().replace(/\s+/g, ' ')
           if (value) parts.add(value.slice(0, 200))
         }

@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-**2026-12-26　[通用创作框架与原生实时感知](CREATION_EXECUTION_1226.md)已完成方案联审，尚未按新方案开工。** 保留[既有开发实测](benchmarks/creation-loop-luna.md)和[陌生课件与游戏对照](benchmarks/creation-formal-1226.md)。前 19 段可复算的桌面运行没有向模型提供工作流工具，无法据此判断自编排效果。旧实验保持暂停，实施从单原件交付与预览感知并行开始。
+**2026-12-26　通用创作框架与原生实时感知已合入首版。** 普通聊天可按需自编排，材料齐备的内容节点可直接返回原件，授权预览的新事实随下一发送达。见[集成实测与边界](benchmarks/creation-integration-1226.md)和[联审方案](CREATION_EXECUTION_1226.md)。新一轮按冻结版单独计量，保留[上一轮未提供编排入口的结果](benchmarks/creation-formal-1226.md)。
 
 **2026-12-22 [GLX v2 冻结方案](GLX_V2_EXECUTABLE_PLAN.md)已完成本轮集成与本机回归。** Gemini 暂停后由 Codex 接续。正式工具、桌面三基准、[旧栈退场](GLX_V2_CUTOVER.md)和验证边界见[集成验收](GLX_V2_INTEGRATION.md)。[两道三路实测](GLX_V2_G27.md)中，长题内置未按时保存，短题三路均交齐。不要重发已结请求。更早的 AI-native 长期目标与本次阶段验收分开记录。
 

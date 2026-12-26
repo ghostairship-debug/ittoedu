@@ -514,7 +514,7 @@ it.each(['unknown', 'unsupported'] as const)('sends only named image thumbnails 
   for (const name of [...names, 'folder/inside.png'])
     await fs.writeFile(path.join(h.workspaceRoot, name), name === 'bad.png' ? 'broken' : name === 'a.png' ? overlay : photo)
   const ended = await h.run({ materials: ['folder', ...names], tasks: [
-    { name: '策划', task: 'CONTENT_PLAN', output: { path: planningPath, format: 'text' } },
+    { name: '策划', task: 'CONTENT_PLAN', output: { path: planningPath } },
     { name: '脚本', task: 'PRESENTATION_SCRIPT', after: ['策划'], output: { path: 'script.md', slides: { create: '窗边.glx', save: true } } },
   ] })
   expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
