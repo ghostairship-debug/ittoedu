@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, useState } from 'react'
 import { EditorView as SourceView } from '@codemirror/view'
 import { parseDocumentMarkdown } from '../../src/shared/document/markdown'
-import { editMarkdownSource } from '../../src/shared/document/markdownSourceEdit'
+import { editMarkdownSource, prepareMarkdownEdit } from '../../src/shared/document/markdownSourceEdit'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../../src/renderer/document/SharedDocumentEditor'
 import * as sessions from '../../src/renderer/document/editorSession'
 
@@ -62,7 +62,11 @@ it('writes an edited raw fragment into source and lets its repaired syntax becom
   const before = parse(mixed), after = structuredClone(before.document), raw = after.content.blocks[2]
   if (raw.type !== 'code') throw new Error('fixture')
   raw.code = '修好的正文😀。\n\n第二段。'
-  const output = editMarkdownSource(mixed, before.document, after, before.sourceMap, options())
+  const edit = prepareMarkdownEdit(mixed, before.document, after, before.sourceMap, { ...options(), previous: before })
+  const output = edit.source
+  expect(edit.matches).toBeFalsy()
+  expect(edit.parsed?.document.content.blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph', 'code', 'paragraph'])
+  expect(edit.parsed?.sourceMap.blocks.at(-1)?.blockId).toBe(before.sourceMap.blocks.at(-1)?.blockId)
   expect(output).toBe(mixed.replace('<div>Keep RAW</div>', '修好的正文😀。\r\n\r\n第二段。'))
   const repaired = parse(output)
   expect(repaired.document.content.blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph', 'code', 'paragraph'])

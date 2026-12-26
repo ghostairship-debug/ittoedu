@@ -5,7 +5,7 @@ import { TextSelection } from 'prosemirror-state'
 import { EditorView as SourceView } from '@codemirror/view'
 import { parseDocumentMarkdown } from '../../src/shared/document/markdown'
 import { mapDocumentSelectionToSource } from '../../src/shared/document/markdownSourceMap'
-import { editMarkdownSource } from '../../src/shared/document/markdownSourceEdit'
+import { prepareMarkdownEdit } from '../../src/shared/document/markdownSourceEdit'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../../src/renderer/document/SharedDocumentEditor'
 import * as sessions from '../../src/renderer/document/editorSession'
 import type { DocumentPoint } from '../../src/shared/document/ports'
@@ -40,9 +40,12 @@ it('M05 edits only the second repeated paragraph and retains IDs, surrounding wh
   const parsed = parse(source), edited = structuredClone(parsed.document), block = edited.content.blocks[2]
   if (block.type !== 'paragraph') throw new Error('fixture')
   block.content = { inlines: [{ type: 'text', text: '  更新 😀  ' }] }
-  const result = editMarkdownSource(source, parsed.document, edited, parsed.sourceMap, { target: 'file', createId: () => crypto.randomUUID() })
+  const edit = prepareMarkdownEdit(source, parsed.document, edited, parsed.sourceMap, { target: 'file', createId: () => crypto.randomUUID(), previous: parsed })
+  const result = edit.source
   expect(result).toBe(source.slice(0, source.lastIndexOf('重复')) + source.slice(source.lastIndexOf('重复')).replace('重复', '更新'))
   const after = parse(result, parsed)
+  expect(edit.matches).toBe(true)
+  expect(edit.parsed).toEqual(after)
   expect(after.document.content.blocks.map(block => block.id)).toEqual(parsed.document.content.blocks.map(block => block.id))
   const list = parsed.document.content.blocks[3], nextList = after.document.content.blocks[3]
   expect(list.type === 'list' && nextList.type === 'list' && nextList.items[0].id).toBe(list.type === 'list' && list.items[0].id)

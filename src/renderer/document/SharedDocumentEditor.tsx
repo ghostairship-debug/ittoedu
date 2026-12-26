@@ -1,7 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import {flowObjectDropPreviewPlugin,showFlowObjectDropPreview,type FlowObjectDropPreview} from './documentFlowObjectPreview'
 import { bindMarkdownIdentities, type MarkdownProjection } from '../../shared/document/markdownIdentity'
-import { editMarkdownSource, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
+import { prepareMarkdownEdit, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
 import { editorPositionToPoint } from './documentAdapter'
 import { availableDocumentSourceMap, deferDocumentSource } from './deferredDocumentSource'
 import type { ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
@@ -751,13 +751,15 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         return commit(document, operation, owner)
       }
       const current = projection.current
-      const text = documentScope && owner.target === 'file' ? editMarkdownSource(draft.current, current.document, document, current.sourceMap,
-        editorMarkdownOptions(owner)) : serializeDocumentMarkdown(document, owner.target)
+      const options = { ...editorMarkdownOptions(owner), previous: current }
+      const edit = documentScope && owner.target === 'file'
+        ? prepareMarkdownEdit(draft.current, current.document, document, current.sourceMap, options) : undefined
+      const text = edit?.source ?? serializeDocumentMarkdown(document, owner.target)
       let nextDocument = document, issues: DocumentDiagnostic[] = []
       if (documentScope) {
-        const parsed = parseDocumentMarkdown(text, { ...editorMarkdownOptions(owner), previous: current })
+        const parsed = edit?.parsed ?? parseDocumentMarkdown(text, options)
         if (parsed.status !== 'valid') throw new Error('修改无法完整对应源文，原输入仍保留。')
-        if (sameMarkdownContent(parsed.document, document)) bindMarkdownIdentities(parsed, document)
+        if (edit?.matches || sameMarkdownContent(parsed.document, document)) bindMarkdownIdentities(parsed, document)
         nextDocument = parsed.document; issues = parsed.diagnostics
         projection.current = parsed; mapRef.current = parsed.sourceMap
       } else projection.current = { source: text, document, sourceMap: { blocks: [] } }

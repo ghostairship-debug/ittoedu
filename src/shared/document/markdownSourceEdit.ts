@@ -1,18 +1,26 @@
-import { parseDocumentMarkdown, serializeDocumentMarkdown, serializeMarkdownInline, type MarkdownDocument, type MarkdownOptions } from './markdown'
+import { parseDocumentMarkdown, serializeDocumentMarkdown, serializeMarkdownInline, type MarkdownDocument, type MarkdownOptions, type MarkdownParseResult } from './markdown'
 import { documentTextSlots, type DocumentBlock, type FlowInline, type FlowTextContent } from './content'
 import type { MarkdownBlockMap, MarkdownSourceMap, SlotMap } from './markdownSourceMap'
 type Edit = { from: number; to: number; insert: string }
-const stable = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item)
+const stable = (value: unknown, omitFormulaIds = false): string => JSON.stringify(value, (key, item) => {
+  if (omitFormulaIds && key === 'formulaId') return undefined
+  return item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item
+})
 function comparable(block: DocumentBlock): unknown {
-  const result = structuredClone(block) as unknown as Record<string, any>
+  const result: Record<string, unknown> = { ...block }
   if (block.type !== 'course-instance') delete result.id
   if (block.type === 'list') result.items = block.items.map(item => item.content)
   if (block.type === 'table') { result.columns = block.columns.map(column => column.header); result.rows = block.rows.map(row => block.columns.map(column => row.cells[column.id])) }
   if (block.type === 'section') result.blocks = block.blocks.map(comparable)
   if (block.type === 'course-instance' && block.blocks !== undefined) result.blocks = block.blocks.map(comparable)
-  return JSON.parse(JSON.stringify(result, (key, value) => key === 'formulaId' ? undefined : value))
+  return result
 }
-export const sameMarkdownContent = (a: MarkdownDocument, b: MarkdownDocument) => stable(a.content.blocks.map(comparable)) === stable(b.content.blocks.map(comparable))
+export function sameMarkdownContent(a: MarkdownDocument, b: MarkdownDocument) {
+  const left = a.content.blocks, right = b.content.blocks
+  return left.length === right.length && left.every((block, i) =>
+    block === right[i] || stable(comparable(block), true) === stable(comparable(right[i]!), true))
+}
 function atoms(content: FlowTextContent): FlowInline[] { return content.inlines.flatMap<FlowInline>(inline => inline.type === 'text' ? Array.from(inline.text, text => ({ ...inline, text })) : [inline]) }
 const meta = (atom: FlowInline | undefined) => atom?.type === 'text' ? stable({ ...atom, text: '' }) : ''
 function structureWithoutText(block: DocumentBlock): string {
@@ -77,9 +85,16 @@ function rawSourceEdit(source: string, map: MarkdownBlockMap | undefined, before
   const newline = source.slice(map.from, map.to).match(/\r\n|\r|\n/)?.[0] ?? source.match(/\r\n|\r|\n/)?.[0] ?? '\n'
   return { from: originalOffset(from), to: originalOffset(oldEnd), insert: after.code.slice(from, newEnd).replace(/\r\n?|\n/g, newline) }
 }
-/** Preserve every untouched source byte. A fallback is limited to the structurally changed blocks, never the whole file. */
 export function editMarkdownSource(source: string, before: MarkdownDocument, after: MarkdownDocument, map: MarkdownSourceMap, options: MarkdownOptions): string {
-  if (sameMarkdownContent(before, after)) return source
+  return prepareMarkdownEdit(source, before, after, map, options).source
+}
+
+type PreparedEdit = { source: string; parsed?: Extract<MarkdownParseResult, { status: 'valid' }>; matches?: boolean }
+
+/** Preserve every untouched source byte. Keep the accepted parse for the editor
+ * so the same text need not be parsed and checked again on every keystroke. */
+export function prepareMarkdownEdit(source: string, before: MarkdownDocument, after: MarkdownDocument, map: MarkdownSourceMap, options: MarkdownOptions): PreparedEdit {
+  if (sameMarkdownContent(before, after)) return { source }
   const edits: Edit[] = [], oldBlocks = before.content.blocks, blocks = after.content.blocks
   const spansById = new Map(map.blocks.map(span => [span.blockId, span]))
   const oldById = new Map(oldBlocks.map((block, index) => [block.id, { block, index, span: spansById.get(block.id) }]))
@@ -111,8 +126,16 @@ export function editMarkdownSource(source: string, before: MarkdownDocument, aft
     const next = nextById.get(old.id), span = oldById.get(old.id)?.span
     return span?.rawSource && next && stable(old) !== stable(next) && rawSourceEdit(source, span, old, next)
   })
-  const valid = (candidate: string) => { const result = parseDocumentMarkdown(candidate, options); return result.status === 'valid' && (repairingSource || sameMarkdownContent(result.document, after)) }
-  if (local) { const candidate = apply(source, edits); if (valid(candidate)) return candidate }
+  const accept = (candidate: string): PreparedEdit | undefined => {
+    const parsed = parseDocumentMarkdown(candidate, options)
+    if (parsed.status !== 'valid') return
+    if (repairingSource) return { source: candidate, parsed }
+    if (sameMarkdownContent(parsed.document, after)) return { source: candidate, parsed, matches: true }
+  }
+  if (local) {
+    const result = accept(apply(source, edits))
+    if (result) return result
+  }
   let first = 0, oldLast = oldBlocks.length, newLast = blocks.length
   while (first < oldLast && first < newLast && stable(oldBlocks[first]) === stable(blocks[first])) first++
   while (oldLast > first && newLast > first && stable(oldBlocks[oldLast - 1]) === stable(blocks[newLast - 1])) { oldLast--; newLast-- }
@@ -169,9 +192,10 @@ export function editMarkdownSource(source: string, before: MarkdownDocument, aft
     if (start < source.length) { const count = insertion.match(/(?:\r\n|\r|\n)+$/)?.[0].match(/\r\n|\r|\n/g)?.length ?? 0; insertion += newline.repeat(Math.max(0, 2 - count)) }
   }
   const candidate = source.slice(0, start) + insertion + source.slice(end)
-  if (!valid(candidate)) {
-    if (options.preferStandardFormatting) return editMarkdownSource(source, before, after, map, { ...options, preferStandardFormatting: false })
+  const result = accept(candidate)
+  if (!result) {
+    if (options.preferStandardFormatting) return prepareMarkdownEdit(source, before, after, map, { ...options, preferStandardFormatting: false })
     throw new Error('这次正文结构无法完整对应源文，输入仍保留；请撤销该步后重试。')
   }
-  return candidate
+  return result
 }
