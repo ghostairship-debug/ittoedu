@@ -49,6 +49,27 @@ function readyView(documentId: string): ImageResultView {
   } }
 }
 
+it('only reads and watches insertion targets when a result has an image to apply', async () => {
+  const ready = readyView('workspace:fixture')
+  let result: ImageResultView = { ...ready, job: { ...ready.job, status: 'running', resources: [] } }
+  let emit: (event: ImageResultEvent) => void = () => {}
+  const api: ImageResultsDesktopAPI = { read: async () => result, list: vi.fn(), preview: vi.fn(), apply: vi.fn(),
+    edit: vi.fn(), stop: vi.fn(), subscribe: listener => { emit = listener; return () => {} } }
+  const stop = vi.fn()
+  const documents = { list: vi.fn(async () => []), subscribe: vi.fn(() => stop) } as unknown as DocumentHostAPI
+  const { unmount } = render(<ImageResultCard api={api} owner={owner} documents={documents} />)
+  await screen.findByText('图片请求进行中')
+  expect(documents.list).not.toHaveBeenCalled()
+  expect(documents.subscribe).not.toHaveBeenCalled()
+  result = ready
+  act(() => emit(result))
+  await screen.findByLabelText('应用到文档')
+  expect(documents.list).toHaveBeenCalledOnce()
+  expect(documents.subscribe).toHaveBeenCalledOnce()
+  unmount()
+  expect(stop).toHaveBeenCalledOnce()
+})
+
 it('offers documents opened after an image card, without changing the chosen target or rereading every tab', async () => {
   const snapshot: DocumentSnapshot = { documentId: 'project', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '新工程.glx' },
     model: createGlxModel({ title: '新工程' }), dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }

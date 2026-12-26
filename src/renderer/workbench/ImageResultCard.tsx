@@ -49,8 +49,10 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     const stop = api.subscribe(event => { if (event.job.jobId === owner.jobId && event.conversationId === owner.conversationId && event.workspaceId === owner.workspaceId) refresh() })
     refresh(); return () => { alive = false; stop() }
   }, [api, identity, refreshVersion, reload])
+  // A pending or interrupted request can be viewed without loading any open manuscripts.
+  const hasImages = Boolean(view?.job.resources.length)
   useEffect(() => {
-    if (!documents) return
+    if (!documents || !hasImages) return
     let alive = true
     const available = new Map<string, DocumentSnapshot>(), observed = new Map<string, { epoch: string; sequence: number }>()
     const closed = new Set<string>(), reading = new Set<string>(), readAgain = new Set<string>()
@@ -107,7 +109,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       }
     })
     return () => { alive = false; readOpenedTarget.current = null; stop() }
-  }, [documents])
+  }, [documents, hasImages])
   // Opening an existing file attaches a session without emitting a document change.
   useEffect(() => {
     const previous = previousTabs.current
