@@ -192,15 +192,22 @@ export class AcpAgentSession {
     const capabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure', 'sessionIndex'] } } } };
     const v1 = { clientInfo: info, clientCapabilities: { ...capabilities, session: { configOptions: { boolean: {} } } } };
     let result: JsonObject;
-    try {
-      // A v1 peer can select v1 immediately and read its own fields in the same exchange.
-      result = await this.request('initialize', { protocolVersion: 2, info, capabilities, ...v1 });
-    } catch (error) {
-      const rpc = error instanceof AcpSessionError ? error.rpcError : undefined;
-      const versions = object(rpc?.data).supported;
-      if (rpc?.code !== -32602 && !(rpc?.code === -32022 && Array.isArray(versions) && versions.includes(1))) throw error;
-      this.requirePhase('created');
+    if (this.options.agentId === 'codex') {
+      // Codex ACP 2.5 loses the title on correlated MCP approvals when converting
+      // them to v2, cancelling before the client can review the request. Its v1
+      // protocol preserves the native permission exchange and required extensions.
       result = await this.request('initialize', { protocolVersion: 1, ...v1 });
+    } else {
+      try {
+        // A v1 peer can select v1 immediately and read its own fields in the same exchange.
+        result = await this.request('initialize', { protocolVersion: 2, info, capabilities, ...v1 });
+      } catch (error) {
+        const rpc = error instanceof AcpSessionError ? error.rpcError : undefined;
+        const versions = object(rpc?.data).supported;
+        if (rpc?.code !== -32602 && !(rpc?.code === -32022 && Array.isArray(versions) && versions.includes(1))) throw error;
+        this.requirePhase('created');
+        result = await this.request('initialize', { protocolVersion: 1, ...v1 });
+      }
     }
     this.requirePhase('created');
     if (result.protocolVersion !== 1 && result.protocolVersion !== 2) throw this.fail(new AcpSessionError('protocol_version', 'Unsupported ACP protocol version'));
