@@ -285,6 +285,40 @@ it('keeps an existing password-protected project protected by default and requir
   expect(deliver).toHaveBeenLastCalledWith({ type: 'project', passphrase: null })
 })
 
+it('pauses autosave only while preparing to rebind the project and retries without retaining a password', async () => {
+  vi.stubGlobal('desktopAPI', { documents: { saveIndependentCopy: vi.fn() } })
+  const preparing = vi.fn(), deliver = vi.fn().mockRejectedValue(new Error('保存位置不可用'))
+  const dialog = (open: boolean, retryProject?: { locked: boolean }) => <GlxDeliveryDialog open={open}
+    files={['入口.html']} protectedByPassword={false} documentId="draft" epoch="one"
+    onPreparingProject={preparing} retryProject={retryProject} onClose={vi.fn()} deliver={deliver} />
+  const view = render(dialog(true))
+  expect(preparing).not.toHaveBeenCalled()
+  choose('可编辑工程')
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  choose('独立副本')
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  choose('另存并继续编辑')
+  choose('口令保护')
+  enter('设置口令', 'temporary')
+  enter('确认口令', 'temporary')
+  submit('另存工程')
+  expect(await screen.findByRole('alert')).toHaveTextContent('保存位置不可用')
+  expect(screen.getByLabelText('设置口令')).toHaveValue('')
+  expect(screen.getByLabelText('确认口令')).toHaveValue('')
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  choose('普通工程')
+  choose('读者网页')
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  view.rerender(dialog(false))
+  view.rerender(dialog(true, { locked: true }))
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  expect(screen.getByRole('radio', { name: '口令保护' })).toBeChecked()
+  expect(screen.getByRole('button', { name: '另存工程' })).toBeDisabled()
+  view.rerender(dialog(false))
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  expect(deliver).toHaveBeenCalledOnce()
+})
+
 it('shows the filename first and keeps distinct paths for same-named originals', async () => {
   const deliver = vi.fn().mockResolvedValue(null)
   const fullPath = '插图/封面.png'

@@ -348,7 +348,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       return true
     } catch (e) { report(e); return false }
   }, [refresh, report])
-  const save = useCallback(async (saveAs = false) => {
+  const save = useCallback(async (saveAs = false, onFailure?: () => void) => {
     if (choosing.current) return false
     if (saveAs) chooseDestination(true)
     // Compilation competes with persistence in the main process. Defer only
@@ -373,6 +373,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       // A cancelled retry must keep the previous target and its unsaved state.
       // A new failure, even with the same message, gets a fresh close button.
       saveFailed({ saveAs }, e)
+      if (saveAs) onFailure?.()
       return false
     } finally {
       if (saveAs) chooseDestination(false)
@@ -455,7 +456,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         .filter(id => data.canvas.blocks.some(b => blockOnPage(b, pageId) && b.id === id))
       return { pageId, blockIds }
     },
-    session, getContextualEditTarget: () => null, flush: action => save(action === 'shortcut' && failedSaveAs), saveAs: () => save(true),
+    session, getContextualEditTarget: () => null, flush: action => save(action === 'shortcut' && failedSaveAs), saveAs: onFailure => save(true, onFailure),
     async close() {
       if (!await drain()) return false
       try { return await api.closeWithDialog(documentId) }
@@ -964,6 +965,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const layerPreview = !showAllLayers && stateId && stateId !== held?.id
     ? project.canvas.states.find(item => item.pageId === pageId && item.id === stateId) : undefined
   const saveLabel = editing ? '正在编辑' : documentSaveLabel(snapshot)
+  const saveBusy = snapshot.saving || choosingDestination
   const retryLabel = failedSaveAs ? '重试另存' : saveFailure || snapshot.saveError ? '重试保存' : undefined
   const find = workbench?.openSearch ?? (() => openGlxSearch())
   const next = pages[index + 1], previous = pages[index - 1]
@@ -985,7 +987,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         {focus.textSource && <GlxSharedUsage project={project} path={focus.path} expanded />}
         <span className="glx-spacer" />
         <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>
-        <button disabled={snapshot.saving} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存')}</button>
+        <button disabled={saveBusy} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存')}</button>
       </> : !preview ? <>
         {compact && !map && editCurrent}
         <div className="glx-commands" onWheel={event => {
@@ -1029,10 +1031,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           onChange={event => setAutosave(event.target.checked)} />自动保存</label>
         </div>
         {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
-        <button disabled={snapshot.saving} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
-        {failedSaveAs ? snapshot.binding.kind === 'file' && <button disabled={snapshot.saving || choosingDestination}
+        <button disabled={saveBusy} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
+        {failedSaveAs ? snapshot.binding.kind === 'file' && <button disabled={saveBusy}
           title={'写回原件 · ' + snapshot.binding.path} onClick={() => void save()}>保存原件</button>
-          : <button disabled={snapshot.saving || choosingDestination} onClick={() => void save(true)}>另存为</button>}
+          : <button disabled={saveBusy} onClick={() => void save(true)}>另存为</button>}
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
@@ -1061,8 +1063,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     <DismissibleError className="glx-banner" message={error} onDismiss={() => setError('')} />
     {saveFailure && <DismissibleError key={saveFailure.attempt} className="glx-banner document-save-notice"
         message={draftSaveFailure(snapshot.saveError ?? saveFailure.message, failedSaveAs)} dismissLabel="关闭保存提示">
-        <button type="button" className="document-save-notice__retry" disabled={snapshot.saving} onClick={() => void save(failedSaveAs)}>{retryLabel}</button>
-        {!failedSaveAs && <button type="button" disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>}
+        <button type="button" className="document-save-notice__retry" disabled={saveBusy} onClick={() => void save(failedSaveAs)}>{retryLabel}</button>
+        {!failedSaveAs && <button type="button" disabled={saveBusy} onClick={() => void save(true)}>另存为</button>}
         <details><summary>技术详情</summary>{saveFailure.message}</details>
       </DismissibleError>}
     <div className="glx-stage" inert={!!focus || !!map || undefined}
@@ -1315,7 +1317,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       protectedByPassword={locked} onClose={() => setDialog(undefined)}
       deliver={async request => {
         try {
-          return await glx({ type: 'deliver', ...scope, request })
+          const receipt = await glx({ type: 'deliver', ...scope, request })
+          if (request.type === 'project' && receipt) setSaveFailure(undefined)
+          return receipt
         } catch (cause) {
           if (request.type === 'project') saveFailed({ saveAs: true, project: { locked: request.passphrase !== null } }, cause)
           throw cause

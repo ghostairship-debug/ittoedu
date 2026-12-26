@@ -1,5 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleCheck, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
 import { blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
@@ -30,6 +30,8 @@ interface Props {
   onBindings?(): void
   files: readonly string[]
   protectedByPassword: boolean
+  retryProject?: { locked: boolean }
+  onPreparingProject?(active: boolean): void
   documentId?: string
   epoch?: string
   revision?: number
@@ -46,7 +48,8 @@ const choices = [
 ] as const
 
 export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver, onEmbedOffice,
-  pageId, selectedPages, sourcePath: activePath, trail, onRoute, onTry, onReaderNavigation, documentId, epoch, revision, workspaceDirectory: directory }: Props) {
+  pageId, selectedPages, sourcePath: activePath, trail, onRoute, onTry, onReaderNavigation, documentId, epoch, revision, workspaceDirectory: directory,
+  retryProject, onPreparingProject }: Props) {
   const sources = open ? files.filter(isSourcePath) : []
   const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy' | 'embed'>('reader')
   const links = mode === 'copy' || mode === 'embed'
@@ -112,6 +115,16 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   }, [open])
 
   useEffect(() => { setLocked(protectedByPassword) }, [protectedByPassword])
+  useLayoutEffect(() => {
+    if (!open || !retryProject) return
+    setMode('project')
+    setLocked(retryProject.locked)
+  }, [open, retryProject])
+  useLayoutEffect(() => {
+    if (!open || mode !== 'project' || !onPreparingProject) return
+    onPreparingProject(true)
+    return () => onPreparingProject(false)
+  }, [open, mode, onPreparingProject])
   useEffect(() => {
     if (!pending && navigationFocus.current) {
       navigationFocus.current.focus({ preventScroll: true })
@@ -237,6 +250,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
         setResult(receipt)
       }
     } catch (cause) {
+      if (mode === 'project') clearPasswords()
       setPdfPreview(undefined)
       setError(cause instanceof Error ? cause.message : mode === 'embed'
         ? '嵌入未完成，请重新核对所选引用。' : '交付未完成，请检查所选文件和保存位置。')
