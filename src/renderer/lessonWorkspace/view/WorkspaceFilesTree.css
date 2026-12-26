@@ -34,8 +34,13 @@
 .workspace-entry-name { display: block; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-entry-name:has(> span) { display: flex; }
 .workspace-entry-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Leave the prefix room for its first character and ellipsis before clipping the edition and extension. */
-.workspace-entry-name > span:last-child { flex: none; max-width: max(72%, calc(100% - 2em)); }
+/* Give the edition and extension their natural width. The prefix takes the
+   remaining space, reserving up to two em for its first letter and ellipsis. */
+.workspace-entry-name > span:first-child {
+  flex: 1 1 0;
+  min-width: calc-size(max-content, min(size, 2em));
+  max-width: max-content;
+}
 .workspace-files-tree .workspace-files-primary-actions { position:relative; display:flex; align-items:center; gap:6px; margin:0 0 8px; padding-bottom:8px; border-bottom:1px solid var(--border,#d9d6ce); }
 .workspace-files-tree .workspace-files-primary-actions>button, .workspace-files-tree .workspace-files-create-menu>summary { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:30px; box-sizing:border-box; font-size:12px; line-height:1.4; border:1px solid transparent; border-radius:6px; padding:5px 8px; color:var(--ink-muted,#66706a); background:transparent; cursor:pointer; }
 .workspace-files-tree .workspace-files-primary-actions>button:hover:not(:disabled), .workspace-files-create-menu>summary:hover, .workspace-files-create-menu[open]>summary { color:var(--ink,#17221d); background:var(--surface-muted,#ece9e1); }
