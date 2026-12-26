@@ -7,10 +7,13 @@ import { documentDigest } from '../../../core/documents/documentDigest'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import type { ProjectData } from '../../../core/v2/guolingProject'
 import { projectDelivery, type DeliveryScope } from '../../../core/v2/glxDeliveryScope'
+import { htmlSourceLocation } from '../../../core/v2/htmlLocation'
 import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
+import { localReference } from '../../../shared/html/v2/glxLocalReference'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
 import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
@@ -29,16 +32,27 @@ type ReaderOptions = Pick<DeliveryOptions, 'profile' | 'protection' | 'renderOff
 // HTML. Script-generated URLs have no proven owner and stay unassigned.
 function missingSourceOwners(project: ProjectData, missing: string) {
   const paths = new Set([...project.deck.pages, ...project.canvas.blocks].map(item => item.path))
+  const key = pathKey(missing)
   return [...paths].filter(owner => {
     const html = project.files[owner]
     if (!/\.html?$/i.test(owner) || typeof html !== 'string') return false
-    return scanHtmlSource(html).tokens.some(tag => tag.attributes?.some(attr => {
-      if (!(attr.name === 'src' || attr.name === 'poster' ||
-        (tag.name === 'link' || tag.name === 'image') && attr.name === 'href')) return false
-      const ref = attr.decodedValue?.split(/[?#]/)[0]
-      if (!ref || /^(?:[a-z][\w+.-]*:|\/)/i.test(ref)) return false
-      try { return pathKey(path.posix.join(path.posix.dirname(owner), decodeURIComponent(ref))) === pathKey(missing) }
-      catch { return false }
+    const { tokens } = scanHtmlSource(html)
+    let base: string
+    try { base = htmlSourceLocation(owner, tokens).owner }
+    catch { return false }
+    const matches = (value: string) => {
+      const ref = localReference(base, value)
+      return !!ref && pathKey(ref) === key
+    }
+    return tokens.some(tag => tag.attributes?.some(attr => {
+      if (!attr.decodedValue) return false
+      if (attr.name === 'srcset' && (tag.name === 'img' || tag.name === 'source')) {
+        let found = false
+        mapSrcsetUrls(attr.decodedValue, url => { found ||= matches(url); return undefined })
+        return found
+      }
+      return (attr.name === 'src' || attr.name === 'poster' ||
+        (tag.name === 'link' || tag.name === 'image') && attr.name === 'href') && matches(attr.decodedValue)
     }))
   })
 }

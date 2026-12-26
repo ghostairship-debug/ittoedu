@@ -71,6 +71,22 @@ it('reports the placed HTML with a broken relative image, preserves a previous o
   expect(h.owner.read().dirty).toBe(true)
 })
 
+it('locates missing responsive image candidates relative to the HTML base, excluding same-named images elsewhere', async () => {
+  const png = await readFile('tests/fixtures/g20M17/local-media.png')
+  const srcset = '低清.png 1x, 湖畔%20高清.png?size=2 2x'
+  const h = await programSession({
+    [path]: '<img srcset="' + srcset + '">',
+    '低清.png': png, '湖畔 高清.png': png, '素材/低清.png': png,
+    '记录/图表.html': '<base href="../素材/"><img srcset="' + srcset + '">',
+    '素材/插图.html': '<picture><source srcset="' + srcset + '"><img src="低清.png"></picture>',
+  })
+  await h.project([{ op: 'block.place', block: block('chart', '记录/图表.html') },
+    { op: 'block.place', block: block('picture', '素材/插图.html') }])
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(h.root, '湿地观察.html') })
+  await expect(deliver(h)).rejects.toMatchObject({ name: 'UserFacingError',
+    message: '找不到工程内的文件「素材/湖畔 高清.png」，请检查引用路径。\n相关原件 · 记录/图表.html\n相关原件 · 素材/插图.html' })
+})
+
 it('identifies the workbook requiring public cells even when another placed filename is its suffix', async () => {
   const xlsx = await roster()
   const h = await programSession({ [path]: '<p>当前稿</p>', '六月 总额.xlsx': xlsx, '总额.xlsx': xlsx })
