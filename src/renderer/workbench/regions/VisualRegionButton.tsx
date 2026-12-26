@@ -130,7 +130,7 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
     <button type="button" className="visual-region-trigger" disabled={callbacks.disabled || loading}
       title={description} aria-label="选区" aria-pressed={!!session} aria-busy={loading}
       aria-keyshortcuts={shortcut ? 'Control+Shift+X Meta+Shift+X' : undefined}
-      onClick={() => session ? close() : void open()}><Tool size={15} />选区</button>
+      onClick={() => session ? close() : void open()}><Tool size={15} /><span>选区</span></button>
     <button type="button" title="选择选区工具" aria-label="选择选区工具" aria-haspopup="menu" aria-expanded={!!menu}
       disabled={callbacks.disabled || loading}
       onClick={event => setMenu(menu ? undefined : event.currentTarget.getBoundingClientRect())}><ChevronDown size={13} /></button>

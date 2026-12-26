@@ -554,8 +554,21 @@
     .execution-assistant__actions > button, .execution-assistant__actions > .primary-button { width: 28px; height: 28px; }
   }
 }
+/* Stop, pause and adjust need a full row. Keep the selection readable above it. */
+@container assistant (340px <= width < 415px) {
+  .workspace-region--assistant[data-dock=right] .execution-assistant__composer:has(.execution-assistant__stop) {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
+    .attachment-composer > .execution-assistant__reference-summary {
+      grid-column: 1 / -1; order: -1; position: static;
+    }
+  }
+}
 @container assistant (width < 340px) {
   .workspace-region--assistant[data-dock=right] {
+    .execution-assistant__composer:has(.execution-assistant__stop) .visual-region-trigger {
+      padding-inline: 4px;
+      > span { display: none; }
+    }
     .execution-assistant__composer { grid-template-columns: auto minmax(0, 1fr); }
     .execution-assistant__composer .execution-assistant__actions { grid-column: 2; }
     .execution-assistant__plus-button { width: 30px; height: 30px; }
