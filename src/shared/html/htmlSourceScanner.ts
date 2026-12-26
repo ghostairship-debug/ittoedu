@@ -130,8 +130,10 @@ export function parseHtmlStartTag(source: string, index: number): HtmlStartTag |
 /** Read raw text up to the matching close tag. `body` excludes the close tag. */
 export function readHtmlRawText(source: string, from: number, tagName: string): { body: HtmlSpan; close: HtmlSpan | null } {
   const match = new RegExp(`</${tagName}\\s*>`, 'gi')
-  match.lastIndex = from
-  const found = match.exec(source)
+  // Embedded image data can precede the first possible closing tag by megabytes.
+  const start = source.indexOf('</', from)
+  match.lastIndex = start
+  const found = start < 0 ? null : match.exec(source)
   if (!found || found.index < from) return { body: { start: from, end: source.length }, close: null }
   return { body: { start: from, end: found.index }, close: { start: found.index, end: found.index + found[0].length } }
 }
