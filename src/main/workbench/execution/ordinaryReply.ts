@@ -75,13 +75,55 @@ function captionSource(origin: CaptionOrigin, entry: string) {
 
 type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, 'findOpenFile'> }
 
+// Keep the exact dependency for version checks and subsequent turns. Only its
+// first, searchable presentation can fold function bodies.
+export type PresentedSource = PageSource & { excerpt?: { path: string; text: string } }
+
 export type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
-  indexedMaterial?: () => { material: string } | undefined
-  pageFacts?: (previous?: PageSource[]) => string
+  indexedMaterial?: (previous?: PresentedSource[]) => { material: string; files: PresentedSource[] } | undefined
+  pageFacts?: (previous?: PresentedSource[], presented?: PresentedSource[]) => string
   versions?: Map<string, string>
   files: PageSource[]
+}
+
+/** A file.read address, never replacement text. Keep setup, data, signatures,
+ * anonymous callbacks and small bodies in place. Opaque code stays intact. */
+function scriptExcerpt(text: string) {
+  if (modelJsonFits(text, MODEL_DELIVERY_BYTES)) return
+  const folds: { from: number; to: number; marker: string; saving: number }[] = []
+  let end = 0
+  try {
+    for (const node of syntax(scripts(text, 'module', undefined, 'interactive').inputs).nodes) {
+      if (node.start < end) continue
+      const fn = node.type === 'FunctionDeclaration' && node.id ? node
+        : node.type === 'VariableDeclarator' && node.id.type === 'Identifier'
+          && (node.init?.type === 'ArrowFunctionExpression' || node.init?.type === 'FunctionExpression') ? node.init : undefined
+      if (fn?.body.type !== 'BlockStatement') continue
+      const from = fn.body.start + 1, to = fn.body.end - 1
+      const marker = '/*…@' + from + '+' + (to - from) + '*/'
+      const saving = modelJsonBytes(text.slice(from, to)) - modelJsonBytes(marker)
+      if (saving > 0) folds.push({ from, to, marker, saving })
+      end = to
+    }
+  } catch { return }
+  const header = '源码节选（函数体省略处标 @offset+limit，可用 file.read 补读，UTF-16 全长 ' + text.length + '）\n'
+  let size = modelJsonBytes(text) + modelJsonBytes(header)
+  const selected = []
+  for (const fold of folds.sort((a, b) => b.saving - a.saving)) {
+    if (size <= MODEL_DELIVERY_BYTES) break
+    size -= fold.saving
+    selected.push(fold)
+  }
+  if (size >= modelJsonBytes(text)) return
+  let result = header
+  end = 0
+  for (const { from, to, marker } of selected.sort((a, b) => a.from - b.from)) {
+    result += text.slice(end, from) + marker
+    end = to
+  }
+  return result + text.slice(end)
 }
 
 export function pageHandEdits({ authoring, embedded }: Partial<ReturnType<typeof htmlAuthorReadForEditing>>) {
@@ -189,18 +231,35 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
   }
   const identity = ['当前网页 ' + member(),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []), pageHandEdits(view)].filter(Boolean)
-  const render = (body: string, sources = files) => [...identity, body, ...sources.map(file => member(file) + '\n' + file.text)].filter(Boolean).join('\n')
+  const render = (body: string, sources: PresentedSource[] = files) => [...identity, body,
+    ...sources.map(file => member(file) + '\n' + (file.excerpt?.text ?? file.text))].filter(Boolean).join('\n')
   const material = render(source)
-  return { snapshot, material, files, versions, pageFacts(previous) {
-    const known = new Map(previous?.map(file => [file.path, file.text]))
-    const changed = files.filter(file => known.get(file.path) !== file.text)
-    const retained = files.filter(file => known.get(file.path) === file.text)
+  return { snapshot, material, files, versions, pageFacts(previous, presented = files) {
+    const known = new Map(previous?.map(file => [file.path, file]))
+    const changed: PresentedSource[] = [], retained: PresentedSource[] = []
+    for (const file of presented) {
+      const before = known.get(file.path)
+      ;(before?.text === file.text && before.excerpt?.text === file.excerpt?.text ? retained : changed).push(file)
+    }
     return render(files.length || known.size ? '沿用的关联源码 [' + retained.map(member).join(',') + ']' : '', changed)
-  }, indexedMaterial() {
-    if (modelJsonFits(source, MODEL_DELIVERY_BYTES)) return
-    const index = authorPageIndex(source)
-    if (Buffer.byteLength(index) >= Buffer.byteLength(source)) return
-    return { material: render(index) }
+  }, indexedMaterial(previous) {
+    let body = source
+    if (!modelJsonFits(source, MODEL_DELIVERY_BYTES)) {
+      const index = authorPageIndex(source)
+      if (Buffer.byteLength(index) < Buffer.byteLength(source)) body = index
+    }
+    const known = new Map(previous?.map(file => [file.path, file]))
+    const presented: PresentedSource[] = files.map(file => {
+      if (!entry || !file.script || picked.some(item => 'source' in item && item.source?.file === file.path)) return file
+      const absolute = path.resolve(path.dirname(entry), file.path)
+      if (!versions?.get(absolute)?.startsWith('sha256:')) return file
+      const prior = known.get(file.path)
+      if (prior) return prior.text === file.text ? prior : file
+      const text = scriptExcerpt(file.text)
+      return text ? { ...file, excerpt: { path: absolute, text } } : file
+    })
+    if (body === source && !presented.some(file => file.excerpt)) return
+    return { material: render(body, presented), files: presented }
   } }
 }
 

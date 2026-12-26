@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -34,7 +35,8 @@ it('exports an opened HTML draft with its picture through the ordinary document 
   gateway.configureHostServices({ deliveries: service })
   const fileAccess = { permission: 'workspace' as const, workspaceRoot }
   const filename = path.join(workspaceRoot, '活动.html')
-  const source = '<img src="toy.png"><button onclick="this.textContent=42">查看</button>'
+  const source = '<img src="toy.png"><button onclick="this.textContent=42">查看</button>' +
+    '<input><output></output><script>document.querySelector("output").innerHTML=document.querySelector("input").value</script>'
   try {
     await writeFile(filename, source)
     const picture = await sharp({ create: { width: 23, height: 19, channels: 3, background: 'red' } }).png().toBuffer()
@@ -48,11 +50,17 @@ it('exports an opened HTML draft with its picture through the ordinary document 
     await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId: 'change', baseRevision: revision,
       mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('查看', '看余座') } } })
     const call = { name: 'document.export', input: { target, destination: '家长.html' } }
-    expect(await gateway.execute(runId, 'same-name', { ...call, input: { target, destination: '活动.html' } }))
-      .toMatchObject({ kind: 'error', code: 'delivery-rejected', message: expect.stringContaining('不能覆盖当前原稿') })
+    const rejected = await gateway.execute(runId, 'same-name', { ...call, input: { target, destination: '活动.html' } })
+    expect(rejected).toMatchObject({ kind: 'error', code: 'delivery-rejected', message: expect.stringContaining('不能覆盖当前原稿') })
+    expect(rejected).not.toHaveProperty('data.offlineHtml')
     const delivery = await gateway.execute(runId, 'publish', call)
     const destination = path.join(workspaceRoot, '家长.html')
     expect(delivery).toMatchObject({ kind: 'read', data: { status: 'written', path: destination, exportedRevision: revision + 1 } })
+    expect(modelToolResult('document.export', delivery)).toMatchObject({ kind: 'read', data: {
+      exportedRevision: revision + 1,
+      offlineHtml: expect.stringContaining('已内嵌 1 个本地依赖（toy.png）'),
+      warnings: expect.arrayContaining([expect.stringContaining('innerHTML')]),
+    } })
     expect(await gateway.execute(runId, 'publish', call)).toEqual(delivery)
     expect(await readFile(filename, 'utf8')).toBe(source)
     expect((await host.internalAPI.read(documentId)).dirty).toBe(true)

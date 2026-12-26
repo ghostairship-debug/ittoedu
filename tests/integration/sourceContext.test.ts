@@ -218,11 +218,16 @@ it('recognizes complete pinned originals for the compact first menu, including o
 
   run.tools.push({ callId: 'delivery', requestId: 'request', providerCallId: 'call', state: 'returned',
     call: { name: 'workflow', input: { files: [{ path: 'out.txt', task: '整理说明' }] } }, result: { kind: 'read', data: { saved: true } } })
+  const delegate = (source: string) => run.tools.push({ origin: 'host', callId: source, providerCallId: source, requestId: 'workflow:1',
+    state: 'returned', call: { name: 'delegate.agent', input: { sources: [source] } }, result: { kind: 'read', data: {} } })
+  delegate('标题.txt')
   const changed = () => changedPinnedSource(run, ['说明.md'], id => host.registry.get(id).read())
   expect(changed()).toBe(false)
   const { documentId, epoch, revision } = await host.internalAPI.read(doc.documentId)
   await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: 'newer',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: '新潮汐' } } })
+  expect(changed()).toBe(false)
+  delegate('./说明.md')
   expect(changed()).toBe(true)
 })
 

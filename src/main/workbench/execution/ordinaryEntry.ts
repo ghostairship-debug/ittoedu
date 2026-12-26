@@ -1,3 +1,5 @@
+import { opendir } from 'node:fs/promises'
+import path from 'node:path'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
@@ -8,7 +10,7 @@ import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { creationEntry, withCreationEntry } from './creationEntry'
 import { generalEntry, pageEntry } from './htmlCreation'
 import { imageReference } from './imageExportWorkflow'
-import type { prepareOrdinaryContext } from './ordinaryContext'
+import { workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
 import { unfinishedPageAssetTools } from './pageAssetAssembly'
 import { pdfReferences, pdfTool } from './pdfWorkflow'
 import { presetEntry, presetMenu } from './presetEntry'
@@ -20,7 +22,7 @@ import { tableTool, tableWorkflowHint } from './tableWorkflow'
 import { workbookReference } from './workbookBrief'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
-  'tools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram'> & {
+  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram'> & {
   run: PresetRead
   services: {
     files?: AgentFileService
@@ -45,7 +47,7 @@ type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
 // A compact files action and the optional full plan share a single workflow
 // registration. Expanding other authorized tools must not disable either.
 export const planDiscovery: ModelToolDefinition = {
-  name: generalEntry.name, description: generalEntry.description + '需要完整任务编排时传 names:["workflow"]。',
+  name: generalEntry.name, description: '当前工具可直接使用。仅缺少所需操作时用 {} 展开其他授权工具；完整编排用 names:["workflow"]。',
   inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: ['workflow'] } } },
     additionalProperties: false },
 }
@@ -71,6 +73,19 @@ export function loadOrdinaryTools(active: {
     if (names.length === 1) active.entryMenu = [workflow, generalEntry]
   }
   return (active.entryMenu ?? active.tools).map(t => t.name)
+}
+
+// Answer the common "what else is here?" without listing or reading any
+// unpinned item. Stop at the first additional entry, even in a large project.
+async function onlyPinnedFiles(root: string, sources: ReadonlyMap<string, unknown>) {
+  let count = 0
+  try {
+    for await (const entry of await opendir(root)) {
+      if (!entry.isFile() || !sources.has(path.join(root, entry.name))) return false
+      count++
+    }
+    return count > 0 && count === sources.size
+  } catch { return false }
 }
 
 async function materialEntry({ run, services, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
@@ -143,7 +158,17 @@ export async function prepareOrdinaryEntry(context: Entry) {
   // Project the first turn from the same catalog used after discovery.
   const workflow = creation && plans ? withCreationEntry(creationEntry, method) : method
   const expand = plans ? planDiscovery : generalEntry
-  const tools = [...base]
+  const supplied = creation && wholeSources && has('file.write') && !input.context?.length
+    && (!history.length || context.suppliedHistory && !context.previousPage)
+  if (supplied && wholeSources && has('file.list') && input.workspaceRoot && await onlyPinnedFiles(input.workspaceRoot, sourceVersions))
+    wholeSources.content = '提交时工作区根目录仅有以下固定文件，已提供全文。\n' + wholeSources.content
+  // Use the already granted offline exporter throughout material-based
+  // creation. Inserting it after a long series of writes changes the tool
+  // prefix. An actual export still needs a bound, current HTML document.
+  const available = supplied && !has('document.export')
+    ? workspaceFileMenu(context.workspaceTools, { writable: true, project: false, format: 'html' }, base)
+    : base
+  const tools = [...available]
   if (workflow) {
     if (context.tableSource) tools.unshift(workflow)
     else tools.push(workflow)
@@ -154,10 +179,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
     library ? libraryTool : undefined), expand]
-  else if (page || creation && wholeSources && has('file.write') && !input.context?.length
-    && (!history.length || context.suppliedHistory && !context.previousPage)) {
+  else if (page || supplied) {
     const direct = page ? base.filter(t => t.name === 'file.write')
-      : base.filter(t => t.name.startsWith('file.') || t.name === 'view.check' || check && t.name === 'view.observe')
+      : available.filter(t => t.name.startsWith('file.') || t.name === 'document.export'
+        || t.name === 'view.check' || check && t.name === 'view.observe')
     entryMenu = [...direct, ...workflow ? [workflow] : [],
       ...page && (images || pageAssetReceipts?.length || !plans) ? [page] : [], expand]
   }

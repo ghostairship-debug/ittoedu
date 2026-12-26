@@ -1512,6 +1512,7 @@ it.each(['clean', 'refreshed', 'late-refresh', 'dirty', 'human', 'saved-draft', 
     expect(run.tools.filter(t => t.call.name === 'file.patch').map(t => t.result?.kind)).toEqual(['read', 'read'])
     if (mode === 'clean' || mode === 'refreshed' || mode === 'late-refresh' || mode === 'dirty') {
       expect(run.tools.map(t => t.call.name)).toEqual(['file.patch', 'file.patch', 'file.save', 'document.export', 'view.check'])
+      expect(JSON.stringify(requests[2].messages)).toContain('已内嵌 3 个本地依赖')
       if (mode === 'late-refresh') {
         expect(run.tools[2]?.result).toMatchObject({ kind: 'read', data: { savedRevision: 2 } })
         expect(run.tools[3]?.result).toMatchObject({ kind: 'read', data: { exportedRevision: 2 } })

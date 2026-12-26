@@ -80,6 +80,62 @@ it.each([false, true])('offers independent files with shared agreements and both
   expect(await readFile(join(workspaceRoot, 'guide.md'), 'utf8')).toContain('十四名')
 })
 
+it.each([false, true])('shares the entry written in the same turn and isolates the unsaved note (later edit: %s)', async edited => {
+  const html = '<!doctype html><link rel="stylesheet" href="style.css"><button id="lamp">灯</button><script src="app.js"></script>'
+  const instruction = '给灯加上交互和样式，另按便笺写简介。'
+  const files = [
+    { path: 'style.css', task: '设计点亮效果' },
+    { path: 'app.js', task: '绑定开关事件' },
+    { path: 'guide.md', task: '整理活动简介', materials: ['note.md'] },
+  ]
+  const output = ['#lamp.on { color: gold }', "lamp.onclick = () => lamp.classList.toggle('on')", '周五开灯']
+  const { host, workspaceRoot, send, requests } = await creationWorkspace((turn, request) => {
+    if (turn === 1) return [
+      { name: 'file.write', input: { path: 'index.html', mode: 'create', content: html, finish: false } },
+      { name: 'workflow', input: { files, materials: ['index.html'], finish: true } },
+    ]
+    const prompt = JSON.stringify(request.messages)
+    return output[files.findIndex(file => prompt.includes(file.task))] ?? '结束'
+  }, async (_, __, saved) => {
+    if (edited && saved === 'guide.md') await changeNote(draft.revision, '改到周六')
+  })
+  await host.files.registerRoot(workspaceRoot)
+  const path = join(workspaceRoot, 'note.md')
+  await writeFile(path, '原定周四')
+  const { documentId, epoch, revision } = await host.internalAPI.open(path)
+  const changeNote = (baseRevision: number, source: string) => host.internalAPI.dispatch({
+    documentId, epoch, baseRevision, actor: 'human', operationId: 'manual-' + baseRevision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source } },
+  })
+  await changeNote(revision, '改到周五')
+  const draft = await host.internalAPI.read(documentId)
+  const end = await send(instruction, [], [{ documentId, epoch, revision: draft.revision, pinned: true, writable: [] }])
+  expect(end.status, JSON.stringify(end.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result.message]))).toBe(edited ? 'partial' : 'completed')
+  if (edited) expect(end.remainingGoal?.join()).toContain('当前稿已变化')
+  expect(end.workflow?.status).toBe('completed')
+  expect(requests).toHaveLength(1 + files.length)
+  const prompts = requests.slice(1).map(r => JSON.stringify(r.messages))
+  const prefixes = []
+  for (const [i, file] of files.entries()) {
+    const prompt = prompts.find(value => value.includes(file.task))!
+    expect(prompt.split(instruction)).toHaveLength(2)
+    expect(prompt).not.toContain('原定周四')
+    if (file.path === 'guide.md') {
+      expect(prompt).toContain('改到周五')
+      expect(prompt).not.toContain('doctype html')
+    } else {
+      expect(prompt).not.toContain('改到周五')
+      expect(prompt.split('doctype html')).toHaveLength(2)
+      prefixes.push(prompt.slice(0, prompt.indexOf(file.task)))
+    }
+    expect(await readFile(join(workspaceRoot, file.path), 'utf8')).toBe(output[i])
+  }
+  expect(prefixes[0]).toContain('doctype html')
+  expect(prefixes[0]).toBe(prefixes[1])
+  expect(await readFile(path, 'utf8')).toBe('原定周四')
+  expect(await host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: edited ? '改到周六' : '改到周五' } })
+})
+
 it('overlaps independent file authors and passes all three saved sources to the dependent entry without discovery', async () => {
   const sources = [
     { path: 'data.js', task: '提供库存', text: 'window.stock = 17' },

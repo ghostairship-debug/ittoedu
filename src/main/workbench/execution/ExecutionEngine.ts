@@ -4,7 +4,7 @@ import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, coldPageDelivery, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, coldPageDelivery, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages, type PresentedSource } from './ordinaryReply'
 import { DELIVERY_GUIDANCE, hasOfficeOriginal, prepareOrdinaryContext, workspaceFileMenu } from './ordinaryContext'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
@@ -260,7 +260,7 @@ interface ActiveRun {
    * deliberately omitted from the model's author view. */
   sourceVersions?: Map<string, SourcePreview>
   submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
-    rewriteSource?: string; files?: PageSource[]; versions?: Map<string, string> }
+    rewriteSource?: string; files?: PresentedSource[]; versions?: Map<string, string> }
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
   ordinary: boolean
@@ -549,6 +549,8 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
     firstPreview = revision
   }
   const preview = active.sourceVersions?.get(filename)
+  if (replacement && submittedPage?.files?.some(file => file.excerpt && !path.relative(file.excerpt.path, filename)))
+    throw new Error('关联脚本只提供了节选。局改可用 file.patch，整稿替换前用 file.read 按全长读取。')
   if (replacement && preview?.sampled)
     throw new Error('仅预读了数据样本。整稿替换前请先读取完整原件，局部修改可直接用 file.patch。')
   const dependency = submittedPage?.versions?.get(filename) ?? preview?.version

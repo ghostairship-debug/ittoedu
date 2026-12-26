@@ -33,7 +33,7 @@ export interface DocumentDeliveryServiceOptions {
   /** null leaves a generated artifact in the receipt without claiming disk delivery. */
   resolveExportDestination(input: { runId: string; snapshot: DocumentSnapshot; requested?: string; format: ExportFormat; suggestedName: string }): Promise<string | null>
   buildHtml?(runId: string, snapshot: DocumentSnapshot, options?: { readerProfile?: 'safe' | 'enhanced'; signal?: AbortSignal }):
-    Promise<{ bytes: Uint8Array; warnings: readonly string[]; matchesSavedSources?: () => boolean }>
+    Promise<{ bytes: Uint8Array; warnings: readonly string[]; offlineHtml?: string; matchesSavedSources?: () => boolean }>
   writer: {
     /** Must reject an existing destination and atomically publish complete bytes. */
     writeNew(filename: string, bytes: Uint8Array, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
@@ -191,7 +191,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         || input.expectedRevision !== undefined && snapshot.revision !== input.expectedRevision)
         throw new Error('未能取得已选的工程修订，未导出其他版本。')
       let bytes: Uint8Array, warnings: readonly string[]
-      let matchesSavedSources: (() => boolean) | undefined
+      let matchesSavedSources: (() => boolean) | undefined, offlineHtml: string | undefined
       let reader: Awaited<ReturnType<typeof prepareGlxReader>> | undefined
       const archive = input.format === 'web-package'
       const readerProfile = input.options?.readerProfile
@@ -215,13 +215,14 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         if (!built.bytes.byteLength) throw new Error('网页为空，未导出。')
         bytes = built.bytes
         warnings = built.warnings
+        offlineHtml = built.offlineHtml
         matchesSavedSources = built.matchesSavedSources
       }
       const current = await this.options.documents.read(input.documentId)
       if (current.epoch !== snapshot.epoch || documentDigest(current.binding) !== documentDigest(snapshot.binding))
         throw new Error('文档身份或文件绑定在导出期间已变化')
       const generated: ExportReceipt = { status: 'generated', documentId: snapshot.documentId, epoch: snapshot.epoch, format: input.format,
-        exportedRevision: snapshot.revision, currentRevision: current.revision, warnings }
+        exportedRevision: snapshot.revision, currentRevision: current.revision, warnings, ...(offlineHtml && { offlineHtml }) }
       await this.options.operations.patch(input.runId, input.operationId, { status: 'generated', receipt: generated })
       const name = snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName
       const suggestedName = path.parse(name).name + (archive ? ' - 网页包.zip' : input.format === 'html-online' ? ' - 网页.html' : ' - 离线.html')

@@ -240,7 +240,9 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
   if (inputs.provided !== undefined) materials.push(inputs.provided)
   const savedTable = inputs.provided === undefined && dependencies.length === 1 && dependencies[0].output?.kind === 'saved-table'
   if (workflow?.modelDelivery && !savedTable && !modelJsonFits(materials, MODEL_DELIVERY_BYTES)) return
-  return { instruction: [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
+  // Siblings reading the same frozen source share the full opening. Keep
+  // the author's own task next to the delivery instruction after the data.
+  return { instruction: [task.sharedBrief, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '', task.text,
     html
       ? '直接返回该 HTML 文件的完整源码，不附说明或代码围栏。'
       : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n') }

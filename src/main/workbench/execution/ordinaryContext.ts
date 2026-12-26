@@ -24,7 +24,7 @@ import { programSelections, selectedProgramOriginals } from './programSelectionC
 import { previousResponsesTurn, responsesTurnScope, type ResponsesTurn } from './ResponsesTurn'
 import { tableReference } from './tableWorkflow'
 
-export const DELIVERY_GUIDANCE = '达到当前要求后及时交付，不默认扩大验证或反复精修。复用已有证据，按需要验证变化、排查具体问题并修复核心错误。用户明确要求终稿、导出或完整验用时，完成其要求再交付。未完成项如实说明。'
+export const DELIVERY_GUIDANCE = '复用已有回执，按需实测变化、排查和修复问题。完成要求的保存、导出和验用，达到当前要求后及时交付。简明指出成品位置、关键变化和未完成项，不必复述操作过程。'
 
 type Host = {
   gateway: Pick<DocumentToolGateway, 'ordinaryTools' | 'describeRun'>
@@ -244,7 +244,8 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped }: Capabil
   }
   if (turn.mode !== 'ordinary' || !page || !manuscript) return { responsesScope, priorTurn, submittedPage: undefined }
   const header = String(automatic[1]!.content)
-  const standalone = searchable && manuscript.indexedMaterial?.()
+  const standalone = searchable && manuscript.indexedMaterial?.(priorTurn?.page?.files)
+  const files = standalone ? standalone.files : manuscript.files
   automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }
   // Only a successful cache join may replace the complete cold request with a delta.
   let update: ModelChatMessage | undefined, rewriteSource: string | undefined
@@ -252,10 +253,10 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped }: Capabil
     const changes = htmlPageChanges(priorTurn.page.source, page.model.source)
     const previous = priorTurn.page.rewriteSource ?? priorTurn.page.source
     if (previous !== page.model.source) rewriteSource = previous
-    update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files), changes].filter(Boolean).join('\n') }
+    update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files, files), changes].filter(Boolean).join('\n') }
   }
   return { responsesScope, priorTurn, submittedPage: { documentId: page.documentId, revision: page.revision, searchable,
-    files: manuscript.files, versions: manuscript.versions, update, rewriteSource } }
+    files, versions: manuscript.versions, update, rewriteSource } }
 }
 
 export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: ModelChatMessage[]) {

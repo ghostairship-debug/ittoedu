@@ -67,7 +67,7 @@ export type OrdinaryToolName = typeof definitions[number]['name']
 export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryToolName })[] = definitions
 
 export const standaloneHtmlExport: ModelToolDefinition = {
-  name: 'document.export', description: offlineHtmlHint + 'destination 为 HTML 路径。可编辑源文件需单独保存。',
+  name: 'document.export', description: '网页入口及依赖就绪后，' + offlineHtmlHint + 'destination 为 HTML 路径。可编辑源文件需单独保存。',
   inputSchema: fields({ target: text, destination: text, format: choice('html-offline'),
     options: fields({ readerProfile: choice('safe', 'enhanced') }) }),
 }

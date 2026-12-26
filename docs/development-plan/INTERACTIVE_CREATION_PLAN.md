@@ -6,6 +6,15 @@
 
 ## 12 月 26 日后续实施
 
+<a id="batch5"></a>
+### 第五批按需传稿与同题对照
+
+从 `a4e68cca3` 接续。[本机试用入口](file:///D:/果铃工作台/output/interactive-1226-batch5/启动果铃工作台.cmd)使用仓库 Electron。[方法论](../../DEVELOPMENT.md#ai-native-最高原则)明确保留作者的实现选择权，软件承担传稿、执行和交付。实际采用情况、等质判断和成本分项见[与原生 Codex 同题对照](benchmarks/interactive-comparison-batch5-1226.md)。
+
+- [普通入口](../../src/main/workbench/execution/ordinaryEntry.ts)在有权列目录且核实根目录仅有固定材料时随全文说明。材料齐全时提前提供已授权的网页导出，实际导出仍需绑定当前稿。[导出回执](../../src/main/workbench/delivery/htmlDocumentDelivery.ts)列出静态依赖处理结果和具体动态风险。
+- [并行创作](../../src/main/workbench/execution/creationEntry.ts)允许逐文件选用已有源码与附件，沿用同一调度器。共同材料排在个别任务之前，只把真正依赖的文件列为前序。交付依据取实际派发的固定稿，防止漏掉单独选用的未存稿再次变动。
+- [大型关联脚本](../../src/main/workbench/execution/ordinaryReply.ts)在可按位置续读时优先保留声明与结构，按需取回函数体。选区相关脚本、未存稿和收到变更的依赖直接交原文。节选不能作为整份覆盖的依据。[回归](../../tests/integration/ordinaryDependencyContext.test.ts)同时覆盖原文续读、同稿复用和用户改稿。
+
 <a id="batch4"></a>
 ### 第四批连续交付与手改保护
 

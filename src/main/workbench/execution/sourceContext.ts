@@ -109,12 +109,18 @@ export function completePinnedSourceMessage(input: PresetRead['record']['input']
 export function changedPinnedSource(record: ExecutionRunRecord, pinned: readonly string[],
   snapshot: (id: string) => DocumentSnapshot): boolean {
   const root = record.input.workspaceRoot
-  if (!root || !pinned.length || !record.tools.some(({ call, result }) =>
-    call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
-    && 'files' in call.input && !('materials' in call.input))) return false
+  if (!root || !pinned.length) return false
+  // The dispatched sources already reflect defaults and per-file selections.
+  // The presence of a top-level materials list cannot tell which pins were used.
+  const used = new Set<string>()
+  for (const { origin, call, result } of record.tools) {
+    if (origin !== 'host' || call.name !== 'delegate.agent' || result?.kind !== 'read') continue
+    const { sources } = call.input as { sources?: string[] }
+    for (const source of sources ?? []) used.add(normalizeWorkspacePath(path.resolve(root, source)))
+  }
   return record.input.documents.some(({ documentId, pinned: fixed, epoch, revision }) => {
     const file = record.documentPaths?.[documentId]
-    if (!fixed || !epoch || revision === undefined || !file
+    if (!fixed || !epoch || revision === undefined || !file || !used.has(normalizeWorkspacePath(file))
       || !pinned.some(name => sameWorkspacePath(name, path.relative(root, file)))) return false
     try { return sourceDocumentVersion(snapshot(documentId)) !== sourceDocumentVersion({ documentId, epoch, revision }) }
     catch { return true }

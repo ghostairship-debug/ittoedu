@@ -5,13 +5,14 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第四批](INTERACTIVE_CREATION_PLAN.md#batch4)交付后暂停，先讨论用户试用反馈。试用入口为 `output/interactive-1226-batch4-trial/启动果铃工作台.cmd`，前三批保留。四项修复见[离线验收记录](file:///D:/Guoling-Acceptance/batch4-1226/report.md)。第三批《南栀窑·釉色试片架》第 5 发结果未知，禁止重发或续跑其依赖。不自动开发、实发或发布。
+2026-12-26 [第五批](INTERACTIVE_CREATION_PLAN.md#batch5)完成[同题对照](benchmarks/interactive-comparison-batch5-1226.md)后暂停。试用入口为 `output/interactive-1226-batch5/启动果铃工作台.cmd`，前四批保留。第三批《南栀窑·釉色试片架》第 5 发结果未知，禁止重发或续跑其依赖。不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 
 ### 当前决策及重开条件
 
 - [通用预编排](../../DEVELOPMENT.md)负责接好当前稿、材料、运行、观察、修改和交付。交互内容包只补可选能力。若移除该包就无法完成通用过程，先修公共入口。
+- 按作者选择传原件、并行和验证。避免以减少生成代码为由重新引入私有创作框架、预制玩法或强制分工。缓存看可复用前文的实际命中，费用看三类用量加权，等质再比时间。
 - [GLX v2](GLX_V2_EXECUTABLE_PLAN.md)保留标准文件工作区、`.guoling/` 工程关系与 `.glx` 作者工程。独立网页可直接编辑。只有实际缺陷或新需求触及相应边界时才调整。旧工程迁移顺序、实验排期和人员分工均已结束。
 - 连续两次局部修订仍未推进原委托，先查原始输入、当前版本和第一个错误结果。既有样稿仅供复现。禁止按样稿词句、动作时长或 DOM 结构加分支。
 
@@ -34,5 +35,5 @@
 本轮启动指令已执行。后续另有具体委托时可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch3 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch5 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

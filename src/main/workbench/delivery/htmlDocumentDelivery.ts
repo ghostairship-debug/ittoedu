@@ -29,6 +29,12 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
       } }) }
   const warnings = portableHtmlWarnings(captured.closure)
   const bytes = await preparePortableHtml(captured, warnings, options)
+  // Describe this exact capture after successful packaging. Never reread the workspace
+  // or infer runtime behaviour from the absence of unresolved static references.
+  const files = captured.closure.siblingFiles
+  const sample = [...files.keys()].slice(0, 6).map(name => name.length > 48 ? '…' + name.slice(-47) : name)
+  const names = sample.length ? '（' + sample.join('、') + (files.size > sample.length ? '等' : '') + '）' : ''
+  const offlineHtml = `已内嵌 ${files.size} 个本地依赖${names}。静态分析未发现需联网的资源，运行效果须另行验证。`
   // A normal export can use open drafts. A host delivery pinned to a saved
   // revision must also check the bytes actually captured from those drafts.
   function matchesSavedSources() {
@@ -41,5 +47,5 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     }
     return true
   }
-  return { bytes, warnings, matchesSavedSources }
+  return { bytes, warnings, offlineHtml, matchesSavedSources }
 }

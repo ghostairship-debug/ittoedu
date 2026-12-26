@@ -444,6 +444,8 @@ export type ExportReceipt = {
   format: ExportFormat | 'pptx' | 'pdf' | 'docx'
   fileVersion?: string | null
   exportedRevision?: number
+  /** Standalone HTML packaging facts for this revision, independent of runtime checks. */
+  offlineHtml?: string
   files?: readonly { path?: string; fileVersion?: string; suggestedName: string; byteLength: number }[]
   currentRevision: number
   warnings: readonly string[]

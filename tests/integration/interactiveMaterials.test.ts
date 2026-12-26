@@ -1,10 +1,37 @@
 // @vitest-environment node
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { revisionCheck, withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
 import { conversationHistoryIndex } from '../../src/main/workbench/execution/ConversationHistoryIndex'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+
+it.each([true, false])('keeps the granted export menu stable through a pinned creation (available: %s)', async enabled => {
+  const { workspaceRoot, host, requests, send } = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', path: 'a.css', content: 'p{color:red}' } }
+    if (turn === 2) return { name: 'file.write', input: { mode: 'create', path: 'a.html',
+      content: '<!doctype html><link rel="stylesheet" href="a.css"><p>初稿</p>', finish: false } }
+    return '已保存'
+  })
+  const tools = host.tools.ordinaryTools.bind(host.tools)
+  vi.spyOn(host.tools, 'ordinaryTools').mockImplementation(options => [
+    ...tools(options).filter(t => t.name !== 'document.export'),
+    ...ordinaryTools.filter(t => enabled && t.name === 'document.export'),
+  ])
+  await writeFile(join(workspaceRoot, 'note.txt'), '两件原件')
+  if (!enabled) await writeFile(join(workspaceRoot, 'unrelated.txt'), '其他文件')
+  const end = await send('写出两件原件。', ['note.txt'])
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(requests).toHaveLength(3)
+  for (const request of requests)
+    expect(request.tools?.filter(t => t.name === 'document.export')).toHaveLength(enabled ? 1 : 0)
+  expect(requests[2].tools).toEqual(requests[1].tools)
+  const first = JSON.stringify(requests[0].messages)
+  expect(first.includes('根目录仅有以下固定文件')).toBe(enabled)
+  expect(first).not.toContain('unrelated.txt')
+  expect(end.tools.map(t => t.call.name)).toEqual(['file.write', 'file.write'])
+})
 
 it('starts a new original after discussion with the current pins and prior agreement each supplied once', async () => {
   const question = '先讨论，浮标应显示哪种单位？', answer = '建议使用厘米。'

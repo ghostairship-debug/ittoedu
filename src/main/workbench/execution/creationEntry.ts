@@ -27,18 +27,20 @@ export function revisionCheck(check: unknown, path: string) {
 
 // A projection of the existing plan for native text deliveries. Paths also
 // name dependencies. The graph compiler still owns paths, cycles and writes.
+const materials = z.array(z.string()).optional()
 const files = z.object({
   files: z.array(z.object({
     path: z.string(), task: z.string(), after: z.array(z.string()).optional(),
+    materials,
   }).strict()).min(1),
-  materials: z.array(z.string()).optional(),
+  materials,
   shared: z.string().optional(),
   finish: z.boolean().optional(),
 }).strict()
 
 export const creationEntry: ModelToolDefinition = {
   name: 'workflow',
-  description: '新建 3 个及以上相对独立的源码、数据或样式文件时优先用 workflow。files 各项写相对路径 path 和任务 task，shared 写共享接口、DOM 和数据约定，after 列依赖路径。软件并行生成独立文件，把上游原件传给下游。默认带本轮原话、文本附件和固定文本文件，materials 可指定路径或附件 ID（[] 不带文件）。仅交齐且无需后续检查或导出时设 finish:true。1–2 个小文件直接用 file.write，局改用 file.patch。',
+  description: '逻辑、画面等可一起安排，软件并行生成独立文件。files 各写相对路径 path 和任务 task。after 只列实际依赖的流程文件路径，软件传原件。shared 简述共同约定，不必复述源码。各作者收到本轮原话，默认带文本附件和固定文本。materials 可指定已写源码等路径或附件 ID，单项可用同名字段改选，[] 只留流程依赖。仅交齐且无需后续检查或导出时设 finish:true。小文件可直接 file.write，局改用 file.patch。',
   inputSchema: z.toJSONSchema(files) as ModelToolDefinition['inputSchema'],
 }
 
@@ -52,8 +54,8 @@ export function creationPlan(input: unknown, instructions: string[], pinned: str
   const plan: WorkflowPlan = {
     shared: [...instructions, request.shared].filter(Boolean).join('\n'),
     materials: request.materials ?? pinned,
-    tasks: request.files.map(({ path, task, after }) => ({
-      name: path, task, ...(after?.length ? { after } : {}), output: { path, format: 'text' },
+    tasks: request.files.map(({ path, task, after, materials }) => ({
+      name: path, task, ...(after?.length ? { after } : {}), materials, output: { path, format: 'text' },
     })),
   }
   return { action: 'start' as const, plan }

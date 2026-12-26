@@ -19,9 +19,17 @@ import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult & { siblingFiles?: ReadonlyMap<string, Uint8Array> } }
 
 export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): string[] {
-  return closure.diagnostics.some(issue => ['unsupported-dynamic-url-sink', 'unsupported-framework-resource-input',
-    'dynamic-html-preserved', 'unresolved-module-reference', 'unsupported-html-capability'].includes(issue.code))
-    ? ['部分动态内容无法预先检查，请断网打开导出的文件确认。'] : []
+  const details = new Set<string>()
+  for (const issue of closure.diagnostics) {
+    if (!['unsupported-dynamic-url-sink', 'unsupported-framework-resource-input',
+      'dynamic-html-preserved', 'unresolved-module-reference', 'unsupported-html-capability'].includes(issue.code)) continue
+    // Keep the specific operation once, without repeating the scanner's explanation for every occurrence.
+    const detail = issue.code === 'unsupported-html-capability' ? issue.message : issue.message.split('；', 1)[0]
+    details.add(detail.length > 96 ? detail.slice(0, 95) + '…' : detail)
+  }
+  if (!details.size) return []
+  const sample = [...details].slice(0, 3).join('、')
+  return [`${sample}${details.size > 3 ? '等' + details.size + ' 类情况' : ''}。请断网打开导出的文件确认。`]
 }
 
 /** Consume a sealed worker group or Main's already resolved document. Never read disk or network here. */

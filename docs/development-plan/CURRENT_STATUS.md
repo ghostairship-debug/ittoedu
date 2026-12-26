@@ -4,7 +4,11 @@
 
 ## 接手现场
 
-**[第四批](INTERACTIVE_CREATION_PLAN.md#batch4)已修复联审发现的四项问题，等待真人试用反馈。** 双击 [启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch4-trial/启动果铃工作台.cmd)。连续返修、缺交结算、固定稿手改与末帧检查见[离线验收记录](file:///D:/Guoling-Acceptance/batch4-1226/report.md)。本批未实发、未发布。
+**[第五批](INTERACTIVE_CREATION_PLAN.md#batch5)已构建，[启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch5/启动果铃工作台.cmd)。** 以[同题实测](benchmarks/interactive-comparison-batch5-1226.md)分别看多文件首创、同稿续改和单页首创。按需提供大型脚本、按实际依赖传稿、核对手改和离线导出。保留作者自选技术与分工，未发布。
+
+《灯船夜航》两组同等达标，果铃作者用时少 33.3%，含启动和独验的工作时间少 9.3%，标准档估算积分少 35.6%。《拾味冰铺》果铃中断，原生通过。《萤火晚安》两组到时停止，原生磁盘页可玩，果铃磁盘页缺交互，[未存修订](file:///D:/Guoling-Acceptance/batch5-1226/compare/runs/diagnostic/short/receipt.json)另验可玩。停止的委托不续跑，不能据此声称整体提速。
+
+[第四批](INTERACTIVE_CREATION_PLAN.md#batch4)保留于 [旧试用入口](file:///D:/果铃工作台/output/interactive-1226-batch4-trial/启动果铃工作台.cmd)。连续返修、缺交结算、固定稿手改与末帧检查见[离线验收记录](file:///D:/Guoling-Acceptance/batch4-1226/report.md)。该批未实发、未发布。
 
 [第三批](INTERACTIVE_CREATION_PLAN.md#batch3)保留于 `output/interactive-1226-final`。当时聚焦回归合计 676 项通过，含首轮超时后复核的 3 项，另 1 项素材回放未启用。受控 3+1 峰值 3。
 
@@ -34,6 +38,8 @@
 ## 已结请求不重发
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
+
+- **第五批《拾味冰铺》**果铃第 6 次实发在收到 HTTP 200 后响应流中断，`chatgpt-transport / unknown`，用量未知。终态 `partial`，仅留下四份脚本，缺入口、样式和独立页。[请求记录](file:///D:/Guoling-Acceptance/batch5-1226/compare/runs/first/astra/A/initial/requests.jsonl)中的后 5 次重试已由验收脚本在本地拦截。保留原件和记录，不重发或续跑其依赖。
 
 - **第三批《南栀窑·釉色试片架》**仅一次委托，6 发中 5 发完整。[样式作者第 5 发](file:///D:/Guoling-Acceptance/batch3-final-1226/live-case/live/raw/5.receipt.json)在 HTTP 200 后正文中断，`chatgpt-transport / unknown`，用量未知。385.438 秒已停止。主运行 `720df64f-e037-446c-8185-ab6ee155a088`、全部作者和依赖均不重放。[汇总](file:///D:/Guoling-Acceptance/batch3-final-1226/summary.json)仅计完整 5 发的用量。
 
