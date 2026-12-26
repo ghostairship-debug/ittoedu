@@ -217,6 +217,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [workspaceId, setWorkspaceId] = useState('')
   useExternalUiStateProvider(externalAPI, workspaceId, captureDocuments)
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
+  const [sessionActivity, setSessionActivity] = useState(new Map<string, { runId: string; label: string }>())
+  const activeTimelineEvent = useRef<((event: ExecutionEvent) => void) | null>(null)
   const [active, setActive] = useState<ConversationRecord | null>(null)
   const [acpState, setAcpState] = useState<AcpHostSnapshot | null>(null)
   // The subscription may already have delivered the end of a turn while IPC was returning its acknowledgement.
@@ -855,6 +857,28 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     return () => { disposed = true; unsubscribe?.() }
   }, [documents])
 
+  // Keep the one event subscription across tab and workspace changes. Only the
+  // active conversation owns timeline reads, but a background run can end or ask for input.
+  useEffect(() => {
+    setSessionActivity(previous => previous.size ? new Map() : previous)
+    return api?.subscribe(event => {
+      if (event.source === 'builtin' && (event.type === 'run.end' || event.type === 'run.state' && event.itemId === 'run-state')) {
+        const { conversationId, runId, data } = event
+        const label = event.type === 'run.end' ? '' : data.status === 'stopping' ? '正在停止'
+          : data.status === 'waiting' ? data.phase === 'user' ? '等你处理' : '等待中' : '进行中'
+        setSessionActivity(previous => {
+          const current = previous.get(conversationId)
+          if (label ? current?.runId === runId && current.label === label : current?.runId !== runId) return previous
+          const next = new Map(previous)
+          if (label) next.set(conversationId, { runId, label })
+          else next.delete(conversationId)
+          return next
+        })
+      }
+      activeTimelineEvent.current?.(event)
+    })
+  }, [api])
+
   useEffect(() => {
     const conversationId = active?.conversationId
     timelineContext.current = JSON.stringify([conversationId, active?.revision, userHistoryOffsetRef.current])
@@ -1040,7 +1064,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!disposed && ticket === submissionsTicket) mergeSubmissions(value)
       }).catch(() => { if (!disposed) setError('排队消息暂不可读取，已保留输入。') })
     }
-    const unsubscribe = api.subscribe(event => {
+    activeTimelineEvent.current = event => {
       if (event.conversationId !== conversationId) return
       if (event.data.delegationChild || event.data.delegationPublishedFiles) { catchUp(false); return }
       // Only new results received by the selected conversation navigate.
@@ -1059,7 +1083,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         refreshRun(event.runId, checked || event.type === 'run.end' || event.type === 'run.state')
         if (event.type === 'run.end' || event.type === 'run.state' && event.itemId !== 'preview-live') refreshSubmissions()
       }
-    })
+    }
     refreshTimeline.current = catchUp
     refreshQueue.current = refreshSubmissions
     refreshSubmissions()
@@ -1067,7 +1091,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestRunId = active.runIndex.builtinRunIds.at(-1)
     if (latestRunId) refreshRun(latestRunId)
     return () => {
-      disposed = true; unsubscribe(); refreshTimeline.current = null; refreshQueue.current = null; timelineReaders.current = null
+      disposed = true; activeTimelineEvent.current = null; refreshTimeline.current = null; refreshQueue.current = null; timelineReaders.current = null
       void api.releaseTimeline?.(conversationId, consumerId).catch(() => undefined)
     }
   }, [api, active?.conversationId, timelineConsumerId, mergeSubmissions])
@@ -2145,7 +2169,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const preview = title === '新会话' ? text.trimStart().slice(0, 60).split('\n', 1)[0].trim() : ''
     const hasAttachments = (current ? attachments : conversation.inputAttachments).length > 0
     const hint = preview || (title === '新会话' && hasAttachments ? '已添加附件' : '')
-    return { conversation, id, current, title, hint }
+    const activity = sessionActivity.get(id)?.label
+    const description = [activity, hint && '草稿 · ' + hint].filter(Boolean).join(' · ')
+    return { conversation, id, current, title, hint, activity, description }
   })
   const renderSessions = (picker: boolean) => {
     // Searching the temporary picker must not filter the sidebar when it reopens.
@@ -2173,7 +2199,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <p role="status">{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
           {query && <button type="button" onClick={clear}>清除搜索</button>}
         </div>}
-        {rows.map(({ conversation, id, title, hint, current }) => {
+        {rows.map(({ conversation, id, title, hint, current, activity, description }) => {
           const action = sessionAction?.picker === picker && sessionAction.id === id ? sessionAction.kind : null
           const Icon = hint ? Pencil : MessageSquare
           return <div className="execution-assistant__session-row" key={id} onKeyDown={event => {
@@ -2192,11 +2218,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               <button type="button" disabled={busy} onClick={event => cancel(event.currentTarget.closest('.execution-assistant__session-row'))}>取消</button>
             </form> : <>
               <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'page' : undefined}
-                onClick={() => void select(conversation)} disabled={busy} aria-label={title} aria-description={hint ? '草稿 · ' + hint : undefined}
-                title={hint ? title + ' · 草稿 · ' + hint : title}>
+                onClick={() => void select(conversation)} disabled={busy} aria-label={title} aria-description={description || undefined}
+                title={description ? title + ' · ' + description : title}>
                 <Icon size={14} aria-hidden="true" />
                 <span className="execution-assistant__session-label"><span className="execution-assistant__session-title">{title}</span>
-                  {hint && <small>{hint}</small>}
+                  {(activity || hint) && <small>
+                    {activity && <b>{activity}</b>}{activity && hint && ' · '}{hint}
+                  </small>}
                 </span>
               </button>
               <div className="execution-assistant__session-menu" onBlur={event => {

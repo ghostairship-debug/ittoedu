@@ -804,6 +804,43 @@ it.each(['lookup', 'reply'] as const)('keeps the next draft when %s confirms an 
   expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿')
 })
 
+it('keeps background run hints in the rail and picker across switches without loading each conversation', async () => {
+  const { api, emit } = executionFixture([conversation('a', '湖岸观察'), conversation('b', '新会话', '乙组草稿')])
+  const surface = { mode: 'home', composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface
+  const view = (root: string) => <WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root={root} api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>
+  const mounted = render(view('C:/workspace'))
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const original = await rail.findByRole('button', { name: '湖岸观察' })
+  const state = (sequence: number, runId: string, data: ExecutionEvent['data']) =>
+    act(() => emit({ ...streamEvent(sequence, ''), runId, itemId: 'run-state', type: 'run.state', data }))
+  state(1, 'one', { status: 'running', phase: 'generating' })
+  await act(async () => fireEvent.click(rail.getByRole('button', { name: '新会话' })))
+  expect(original).toHaveAccessibleDescription('进行中')
+  const reads = vi.mocked(api.run).mock.calls.length
+  state(2, 'one', { status: 'waiting', phase: 'user' })
+  expect(original).toHaveTextContent('等你处理')
+  fireEvent.click(screen.getByRole('button', { name: '切换会话 · 新会话' }))
+  const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
+  const item = picker.getByRole('button', { name: '湖岸观察' })
+  expect(item).toHaveAccessibleDescription('等你处理')
+  state(3, 'two', { status: 'running' })
+  act(() => emit(streamEvent(4, '', 'one')))
+  expect(item).toHaveAccessibleDescription('进行中')
+  expect(api.run).toHaveBeenCalledTimes(reads)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('乙组草稿')
+  vi.mocked(api.workspace).mockResolvedValueOnce({
+    workspace: { ...workspace, workspaceId: 'other' }, conversations: [{ ...conversation('other', '同名测试'), workspaceId: 'other' }],
+  })
+  mounted.rerender(view('C:/other'))
+  expect(await rail.findByRole('button', { name: '同名测试' })).not.toHaveAttribute('aria-description')
+  act(() => emit(streamEvent(5, '', 'two')))
+  mounted.rerender(view('C:/workspace'))
+  expect(await rail.findByRole('button', { name: '湖岸观察' })).not.toHaveAttribute('aria-description')
+  expect(api.subscribe).toHaveBeenCalledTimes(1)
+})
+
 it('keeps a renamed conversation visible and returns focus when clearing a failed search', async () => {
   const { api } = executionFixture([conversation('a', '湖岸观察', '未发送的观察记录')])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)

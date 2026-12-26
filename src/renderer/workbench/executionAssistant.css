@@ -104,6 +104,7 @@
 .execution-assistant__session-label small {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; font-weight: 400;
 }
+.execution-assistant__session-label small b { color: var(--green-deep); font-weight: 600; }
 .execution-assistant__session-row form {
   display: grid; grid-template-columns: 1fr auto auto; width: 100%; gap: 5px; padding: 6px; background: var(--surface-muted); border-radius: var(--radius-sm);
 }
