@@ -94,7 +94,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const officeHost = useContext(OfficeSelectionHost)
   const viewport = useRef<HTMLDivElement>(null), editVersion = useRef(0)
   const pagePan = useWordPagePan()
-  const pending = useRef<WordEdit[]>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
+  const pending = useRef<Array<{ edits: WordEdit[]; paste: boolean }>>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
   const storyDrafts = useRef(new Map<string, WordStoryEdit>())
   const source = useRef(snapshot)
   const incoming = useRef(snapshot); incoming.current = snapshot
@@ -156,10 +156,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   useLayoutEffect(() => {
     if (!host.current || source.current.inspection.format !== 'docx') return
     kernel.current = createWordEditor(host.current, source.current.inspection, {
-      changed(edits) {
+      changed(edits, paste) {
         editVersion.current++
         baseline.current ??= source.current
-        domInputPending.current = false; pending.current.push(...edits); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
+        domInputPending.current = false; pending.current.push({ edits, paste }); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
       },
       selection: selectionChanged,
       composition(value) {
@@ -263,20 +263,29 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     if (inFlight.current) return false
     if (composing.current || kernel.current?.view.composing) { setError('请先完成当前输入，再保存或切换。'); return false }
     const capturedStories = [...storyDrafts.current.entries()]
-    const edits = [...pending.current, ...capturedStories.map(([, edit]) => edit), ...extra]
-    if (!edits.length) return !domInputPending.current
+    const captured = pending.current.slice()
+    if (!captured.length && !capturedStories.length && !extra.length) return !domInputPending.current
     if (commandLock.current) return false
-    const prefixLength = pending.current.length, binding = (baseline.current ?? source.current).binding
+    let saved = baseline.current ?? source.current
     setSaving(true, extra.length > 0); setError(null)
     const writing = Promise.resolve().then(async () => {
       try {
-        const saved = await onEdit(binding, { format: 'docx', edits })
+        // Paste owns one shared History entry. Drain earlier typing first and
+        // acknowledge each prefix independently so retry never replays it.
+        do {
+          const pasteAt = captured.findIndex(change => change.paste)
+          const group = captured.splice(0, pasteAt < 0 ? captured.length : Math.max(1, pasteAt))
+          const edits = group.flatMap(change => change.edits)
+          if (!captured.length) edits.push(...capturedStories.map(([, edit]) => edit), ...extra)
+          saved = await onEdit(saved.binding, { format: 'docx', edits })
+          pending.current.splice(0, group.length)
+          source.current = baseline.current = saved
+          displayedBinding.current = JSON.stringify(saved.binding)
+        } while (captured.length)
         // Let a native DOM mutation already queued in this turn reach PM before
         // deciding that the acknowledged projection can safely replace the view.
         await Promise.resolve()
-        pending.current.splice(0, prefixLength); source.current = saved
         for (const [key, edit] of capturedStories) if (storyDrafts.current.get(key) === edit) storyDrafts.current.delete(key)
-        displayedBinding.current = JSON.stringify(saved.binding)
         const remaining = hasDraft()
         baseline.current = remaining ? saved : null
         if (!remaining && saved.inspection.format === 'docx') kernel.current?.reset(saved.inspection)

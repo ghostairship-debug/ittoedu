@@ -73,6 +73,18 @@ function gapDecorations(document: ProseMirrorNode, layout: WordPaginationLayout)
   }, { key: `page:${space.page}:${space.height.toFixed(4)}`, wordPageSpace: space.height, side: -1, ignoreSelection: true, stopEvent: () => true })))
 }
 
+export function preserveWordCaretPosition(view: EditorView, change: () => void) {
+  const viewport = view.dom.closest<HTMLElement>('.office-leaf-scroll')
+  let anchor: number | undefined
+  if (viewport && view.hasFocus()) {
+    try { anchor = view.coordsAtPos(view.state.selection.head).top } catch { /* The DOM may be hidden. */ }
+  }
+  change()
+  if (anchor !== undefined && viewport) {
+    try { viewport.scrollTop += view.coordsAtPos(view.state.selection.head).top - anchor } catch { /* Selection remains owned by PM. */ }
+  }
+}
+
 /** Page gaps are view decorations. Every transaction this plugin sends has no
  * document steps and cannot reach the Office writer or create History entries. */
 export function wordPagination(options: WordPaginationOptions) {
@@ -113,13 +125,7 @@ export function wordPagination(options: WordPaginationOptions) {
         if (source !== view.state.doc || latest.version !== request.version || latest.enabled !== request.enabled || latest.inspection !== request.inspection || latest.suspended || view.composing || composing || pointerDown) { schedule(); return }
         const previous = wordPaginationKey.getState(view.state)
         if (JSON.stringify(previous?.layout) === JSON.stringify(layout)) { publish(); return }
-        const viewport = view.dom.closest<HTMLElement>('.office-leaf-scroll')
-        let anchor: number | undefined
-        if (viewport && view.hasFocus()) { try { anchor = view.coordsAtPos(view.state.selection.head).top } catch { /* An unfocused/hidden DOM needs no scroll correction. */ } }
-        view.dispatch(view.state.tr.setMeta(wordPaginationKey, { document: source, layout }).setMeta('addToHistory', false))
-        if (anchor !== undefined && viewport && source === view.state.doc) {
-          try { viewport.scrollTop += view.coordsAtPos(view.state.selection.head).top - anchor } catch { /* Selection remains owned by PM. */ }
-        }
+        preserveWordCaretPosition(view, () => view.dispatch(view.state.tr.setMeta(wordPaginationKey, { document: source, layout }).setMeta('addToHistory', false)))
         publish()
       }
       function schedule() { if (!destroyed && frame === undefined) frame = win.requestAnimationFrame(run) }

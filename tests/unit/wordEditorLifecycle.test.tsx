@@ -153,6 +153,42 @@ describe('Word leaf editor lifecycle', () => {
     await act(async () => { rendered.rerender(<DocxFileEditor ref={ref} snapshot={final} {...props} />); second.resolve(final); expect(await finalFlush).toBe(true) })
   })
 
+  it('keeps a caret before the same text when multi-paragraph paste is undone and redone', async () => {
+    const getKernel = captureKernel(), props = { name: 'fixture.docx', onEdit: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
+    const before = ['Heading', 'Old text', 'Unrelated paragraph']
+    const after = ['Heading', 'First', 'Second text', 'Unrelated paragraph']
+    const rendered = render(<DocxFileEditor snapshot={paragraphsSnapshot(after, 2)} {...props} />)
+    await act(async () => { getKernel().focusParagraph(2, 6) })
+    const caret = () => {
+      const { selection } = getKernel().view.state
+      return [selection.$head.parent.textContent, selection.$head.parentOffset]
+    }
+    rendered.rerender(<DocxFileEditor snapshot={paragraphsSnapshot(before, 3)} {...props} />)
+    expect(caret()).toEqual(['Old text', 3])
+    rendered.rerender(<DocxFileEditor snapshot={paragraphsSnapshot(after, 4)} {...props} />)
+    expect(caret()).toEqual(['Second text', 6])
+  })
+
+  it('separates a paste from pending typing and retries only the unacknowledged paste', async () => {
+    const getKernel = captureKernel(), ref = createRef<OfficeEditorHandle>()
+    const typed = paragraphsSnapshot(['AB', ''], 2), pasted = paragraphsSnapshot(['AB', 'First', 'Second'], 3)
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>()
+      .mockResolvedValueOnce(typed).mockRejectedValueOnce(new Error('paste failed')).mockResolvedValueOnce(pasted)
+    render(<DocxFileEditor ref={ref} name="fixture.docx" snapshot={paragraphsSnapshot(['A', ''], 1)} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    await act(async () => {
+      append(getKernel, 'B')
+      getKernel().focusParagraph(1)
+      getKernel().view.pasteHTML('<p>First</p><p>Second</p>', new Event('paste') as ClipboardEvent)
+    })
+    expect(onEdit).toHaveBeenCalledTimes(2)
+    expect(onEdit.mock.calls[0][1].edits).toHaveLength(1)
+    expect(onEdit.mock.calls[1][0]).toEqual(typed.binding)
+    expect(wordParagraphs(getKernel().view.state.doc).map(item => item.node.textContent)).toEqual(['AB', 'First', 'Second'])
+    await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+    expect(onEdit).toHaveBeenCalledTimes(3)
+    expect(onEdit.mock.calls[2]).toEqual(onEdit.mock.calls[1])
+  })
+
   it('queues a later structural auto-save behind the current prefix with one writer', async () => {
     const getKernel = captureKernel(), first = deferredSnapshot(), second = deferredSnapshot()
     const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
