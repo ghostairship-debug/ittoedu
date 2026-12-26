@@ -450,6 +450,36 @@ it('handles guoling:reveal-in-explorer event: expands ancestors, selects item, s
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('未在资源管理器中找到：lvl1/lvl2/missing.md'))
 })
 
+it('keeps a missing saved file error until dismissal or reopening its own path', async () => {
+  const directory = await fixture()
+  const original = path.join(directory, 'first', 'notes.txt'), other = path.join(directory, 'other', 'notes.txt')
+  for (const file of [original, other]) await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(other, 'Other')
+  const { host } = createMarkdownTestHost(path.join(directory, 'journal'))
+  const service = new WorkspaceFilesDesktopService(host.files); services.push(service); await service.authorizeRoot(directory)
+  const onFile = vi.fn()
+  render(<LessonDirectoryTree directory={directory} files={service.operate} operation={async () => ({})} onFile={onFile} onDirectory={vi.fn()} />)
+  await screen.findByRole('button', { name: 'first' })
+  const open = (file: string) => act(() => dispatchRevealInExplorer({ path: file, kind: 'file', open: true }))
+
+  open(original)
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('first/notes.txt')
+  expect(onFile).not.toHaveBeenCalled()
+  fireEvent.click(within(error).getByRole('button', { name: '关闭提示' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  open(original)
+  await screen.findByRole('alert')
+  open(other)
+  await waitFor(() => expect(onFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: other })))
+  expect(screen.getByRole('alert')).toHaveTextContent('first/notes.txt')
+  await fs.writeFile(original, 'Restored')
+  open(original)
+  await waitFor(() => expect(onFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: original })))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 it('reveals a location requested while the explorer was closed once it opens', async () => {
   const directory = await fixture()
   await fs.mkdir(path.join(directory, 'lvl1'), { recursive: true })

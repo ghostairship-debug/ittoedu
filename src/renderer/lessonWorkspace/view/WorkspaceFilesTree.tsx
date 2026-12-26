@@ -74,7 +74,8 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   // One Slide canvas size per course, chosen when the course is created (M19).
   const [canvasPreset, setCanvasPreset] = useState<string>(SLIDE_CANVAS_PRESETS[0]!.id)
   const [destination, setDestination] = useState<string>(), [destinations, setDestinations] = useState<{ id: string; name: string }[]>([])
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState('')
+  const [error, setError] = useState<string | { file: string; message: string }>('')
+  const [busy, setBusy] = useState(false), [notice, setNotice] = useState('')
   const [results, setResults] = useState<WorkspaceOperationResult & { dropFolder?: string }>(), [retry, setRetry] = useState<WorkspaceFilesRequest>()
   const [clipboard, setClipboard] = useState<{ workspaceId: string; ids: string[]; type: 'copy' | 'move' }>()
   const [copyVersion, setCopyVersion] = useState<'disk' | 'current'>('disk')
@@ -250,12 +251,16 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       else buttons.current.get(anchor ?? '')?.focus()
     })
   }, [dialog, anchor])
+  const openResolved = useCallback((file: LessonDirectoryEntry, openFile = onFile) => {
+    setError(previous => typeof previous !== 'string' && sameWorkspacePath(previous.file, file.path) ? '' : previous)
+    openFile(file)
+  }, [onFile])
   const open = async (entry: Entry, openFile = onFile) => {
     if (!root) return
     const generation = epoch.current, currentRoot = root
     const resolved = await files({ type: 'resolve', workspaceId: root.workspaceId, entryId: entry.entryId })
     if (generation !== epoch.current || active.current?.workspaceId !== currentRoot.workspaceId) return
-    if (entry.kind === 'file') openFile({ name: entry.name, kind: 'file', path: resolved.resolvedPath })
+    if (entry.kind === 'file') openResolved({ name: entry.name, kind: 'file', path: resolved.resolvedPath }, openFile)
     else { onDirectory(resolved.resolvedPath); setExpanded(value => new Set([...value, entry.entryId])); await load(entry.entryId, currentRoot, generation) }
   }
   const openExternal = async () => {
@@ -349,7 +354,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       else if (compare(requestedPath).startsWith(`${compare(rootPath)}/`)) requestedPath = requestedPath.slice(rootPath.length + 1)
       else {
         if (detail.open && detail.kind === 'file') {
-          onFile({ name: requestedPath.split('/').pop() ?? requestedPath, kind: 'file', path: detail.path ?? requestedPath })
+          openResolved({ name: requestedPath.split('/').pop() ?? requestedPath, kind: 'file', path: detail.path ?? requestedPath })
         } else setNotice('目标文件位于当前工作空间之外')
         return
       }
@@ -364,8 +369,11 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       return
     }
     const generation = epoch.current
+    const file = detail.open && detail.kind === 'file' ? currentRoot.resolvedPath.replace(/[\\/]+$/, '') + '/' + cleanPath : undefined
     const match = await findItem(currentRoot, cleanPath, generation).catch(reason => {
-      if (generation === epoch.current && ticket === scopeTicket.current) setNotice(message(reason))
+      if (generation !== epoch.current || ticket !== scopeTicket.current) return
+      if (file) setError({ file, message: message(reason) })
+      else setNotice(message(reason))
     })
     if (!match || generation !== epoch.current || ticket !== scopeTicket.current) return
     const { targetEntry, ancestorIds, currentDirId } = match
@@ -380,10 +388,10 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       const resolved = await files({ type: 'resolve', workspaceId: currentRoot.workspaceId, entryId: targetEntry.entryId })
       if (ticket === scopeTicket.current && generation === epoch.current) {
         onScope?.(resolved.resolvedPath, targetEntry.kind === 'file' ? 'file' : 'folder', currentRoot.workspaceId)
-        if (detail.open && targetEntry.kind === 'file') onFile({ name: targetEntry.name, kind: 'file', path: resolved.resolvedPath })
+        if (detail.open && targetEntry.kind === 'file') openResolved({ name: targetEntry.name, kind: 'file', path: resolved.resolvedPath })
       }
     } catch (reason) {
-      if (ticket === scopeTicket.current && generation === epoch.current) setError(message(reason))
+      if (ticket === scopeTicket.current && generation === epoch.current) setError(file ? { file, message: message(reason) } : message(reason))
     }
     if (ticket !== scopeTicket.current || generation !== epoch.current) return
     const scrollTarget = () => {
@@ -395,7 +403,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     }
     scrollTarget()
     requestAnimationFrame(() => { if (ticket === scopeTicket.current && generation === epoch.current) scrollTarget() })
-  }, [files, findItem, onScope, onSaveDirectoryChange, onFile])
+  }, [files, findItem, onScope, onSaveDirectoryChange, openResolved])
   useEffect(() => {
     const handler = (event: Event) => {
       const custom = event as CustomEvent<RevealInExplorerDetail>
@@ -728,7 +736,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const firstImportedName = results?.items[0]?.targetPath?.split(/[\\/]/).pop()
   const feedback = <>
     {notice && <p role="status">{busy ? '正在处理文件…' : notice}</p>}{busy && !notice && <p role="status">正在处理文件…</p>}
-    <DismissibleError message={error} onDismiss={() => setError('')} />
+    <DismissibleError message={typeof error === 'string' ? error : error.message} onDismiss={() => setError('')} />
     {results?.status === 'success' && destinationFolder && <div role="status" className="workspace-file-drop-result workspace-file-drop-success">
       <div><strong>已导入 {results.items.length === 1 && firstImportedName ? firstImportedName : `${results.items.length} 项`}</strong>{importSummary}</div>
       <button type="button" aria-label="关闭文件操作结果" onClick={() => setResults(undefined)}><X size={15} aria-hidden="true" /></button>
