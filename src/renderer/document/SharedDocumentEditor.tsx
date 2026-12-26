@@ -323,6 +323,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const blockDragHandlers = useRef<{ over(event: DragEvent): void; drop(event: DragEvent): void } | null>(null)
   const [blockDrop, setBlockDrop] = useState<DocumentBlockDropTarget | null>(null)
   const formattingMenu = useContextMenu()
+  const [toolbarOptions, setToolbarOptions] = useState<HTMLDivElement | null>(null)
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const [contextualTarget, setContextualTarget] = useState<DocumentContextSelection | null>(null)
   /** Each newly published target; the quick bar closes its popovers when it changes. */
@@ -402,7 +403,14 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const contextualTargetRef = useRef<DocumentContextSelection | null>(null)
   const projection = useRef(suppliedProjection), receivedProjection = useRef(suppliedProjection)
   if (receivedProjection.current !== suppliedProjection) {
-    if (!draftSession.retained && !sourceInvalid.current && !restoredDiagnostics.current) { projection.current = suppliedProjection; draftSession.receive(suppliedProjection.document) }
+    if (!draftSession.retained && !sourceInvalid.current && !restoredDiagnostics.current) {
+      // The file host reparses a layout edit. Keep the accepted projection for this exact
+      // draft so fresh block and item IDs in its echo do not displace the selection.
+      const echo = props.target === 'file' && mode === 'layout' && props.sourceDraft === projection.current.source
+        && props.sourceDraft !== receivedProjection.current.source
+      if (!echo) projection.current = suppliedProjection
+      draftSession.receive(projection.current.document)
+    }
     receivedProjection.current = suppliedProjection
   }
   const fallbackMap = availableDocumentSourceMap(projection.current)
@@ -1262,25 +1270,37 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     })
     return [...positions]
   }
-  function formatAsList() {
+  function formatAsList(ordered = false) {
     const editor = layout.current
     if (!editor) return
     editor.syncDomTextSelection()
     const state = editor.view.state
-    const ids = paragraphTypePositions(state, 'paragraph').map(position => state.doc.nodeAt(position)!.attrs.id as string)
-    let content = fromEditorDocument(state.doc)
+    const groups: { from: number; to: number; list: Extract<DocumentBlock, { type: 'list' }> }[] = []
     try {
-      for (const blockId of ids) content = applyDocumentBlockCommand(content, { action: 'convert', blockId, kind: 'list' })
-      if (ids.length) {
-        const selected = new Set(ids)
-        const blocks: DocumentBlock[] = []
-        for (const block of content.blocks) {
-          const previous = blocks.at(-1)
-          if (block.type === 'list' && previous?.type === 'list' && selected.has(block.id) && selected.has(previous.id)) {
-            blocks[blocks.length - 1] = { ...previous, items: [...previous.items, ...block.items] }
-          } else blocks.push(block)
+      for (const from of paragraphTypePositions(state, 'paragraph')) {
+        const node = state.doc.nodeAt(from)!
+        const block = fromEditorBlock(node)
+        const list = applyDocumentBlockCommand({ blocks: [block] }, { action: 'convert', blockId: block.id, kind: 'list' }).blocks[0]!
+        if (list.type !== 'list') continue
+        const previous = groups.at(-1)
+        if (previous?.to === from) {
+          previous.list.items.push(...list.items)
+          previous.to += node.nodeSize
+        } else groups.push({ from, to: from + node.nodeSize, list: { ...list, ordered } })
+      }
+      if (groups.length) {
+        const tr = state.tr
+        for (const { from, to, list } of groups.reverse()) tr.replaceWith(from, to, toEditorDocument({ blocks: [list] }).firstChild!)
+        if (state.selection instanceof TextSelection) {
+          // Each paragraph becomes a slot of the same size inside one new list wrapper.
+          const map = (pos: number) => {
+            const group = groups.find(({ from, to }) => from < pos && pos < to)
+            return group ? tr.mapping.map(group.from) + 1 + pos - group.from : tr.mapping.map(pos)
+          }
+          tr.setSelection(TextSelection.create(tr.doc, map(state.selection.anchor), map(state.selection.head)))
         }
-        applyDocumentContent({ ...content, blocks })
+        editor.boundary()
+        editor.view.dispatch(tr.scrollIntoView())
       }
     } catch (error) { fail((error as Error).message) }
     editor.view.focus()
@@ -1440,11 +1460,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     { id: 'larger', label: '增大字号', run: () => style(effective => ({ fontSize: stepFontSize(effective.fontSize ?? 16, 1) })) },
     { id: 'clear', label: '清除文字格式', run: clearFormatting },
   ]
+  const paragraphTypeTools = !!((toolbarOptions || contextualTarget) && layout.current && paragraphTypePositions(layout.current.view.state, 'paragraph').length)
   const paragraphTypeControl = <select aria-label="段落类型" value={format.paragraphType} onChange={event => applyParagraphType(event.target.value)}><option value="" disabled>段落类型</option><option value="paragraph">正文</option>{[1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>标题 {level}</option>)}</select>
   const toolbar = <div ref={toolbarRef} tabIndex={-1} className="shared-document-toolbar" onPointerDownCapture={() => layout.current?.syncDomTextSelection()} role={props.toolbarHost?.closest('[role="toolbar"]') ? undefined : 'toolbar'} aria-label={props.toolbarHost?.closest('[role="toolbar"]') ? undefined : '正文工具'}>
       {props.lightTextFormatting ? (mode === 'layout' ? <>
         {paragraphTypeControl}
-        <QuickBarButton label="列表" icon={<List size={16} />} onClick={formatAsList} />
+        <QuickBarButton label="列表" icon={<List size={16} />} onClick={() => formatAsList()} />
         <QuickBarButton label="粗体" icon={<Bold size={16} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />
         <QuickBarButton label="斜体" icon={<Italic size={16} />} pressed={format.flags.italic} onClick={() => toggleStyle('italic')} />
         <QuickBarButton label="删除线" icon={<Strikethrough size={16} />} pressed={format.flags.strike} onClick={() => toggleStyle('strike')} />
@@ -1475,7 +1496,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         {!documentScope && <button type="button" aria-label="清除文字格式" title="清除文字格式" onMouseDown={event => event.preventDefault()} onClick={clearFormatting}><Eraser size={16} /></button>}
         {documentScope && paragraphTypeControl}
         {props.compactDocumentToolbar ? <QuickBarPopoverButton label="更多正文工具" icon={<MoreHorizontal size={16} />}>
-          {close => <div className="shared-document-toolbar-options">
+          {close => <div ref={setToolbarOptions} className="shared-document-toolbar-options">
             <div role="group" aria-label="文字格式">
               {formattingCommands.map(command => <button key={command.id} type="button" onMouseDown={event => event.preventDefault()} onClick={() => { command.run(); close() }}>{command.label}</button>)}
             </div>
@@ -1483,6 +1504,11 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { openLink(); close() }}>链接</button>
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { openMath(); close() }}>公式</button>
             </div>
+            {markdownFile && <div role="group" aria-label="段落列表">
+              {[true, false].map(ordered => <button key={String(ordered)} type="button"
+                disabled={!paragraphTypeTools}
+                onMouseDown={event => event.preventDefault()} onClick={() => { formatAsList(ordered); close() }}>{ordered ? '有序列表' : '无序列表'}</button>)}
+            </div>}
             <details><summary onMouseDown={event => event.preventDefault()}>文字颜色</summary><ColorSwatchPanel label="文字颜色" value={format.color} onPick={color => { if (color) style({ color }); close() }} /></details>
             <details><summary onMouseDown={event => event.preventDefault()}>高亮颜色</summary><ColorSwatchPanel label="高亮颜色" value={format.highlightColor} variant="highlight" onPick={highlightColor => { style({ highlightColor }); close() }} /></details>
           </div>}
@@ -1532,7 +1558,6 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const textObjectTools = selectedNode instanceof NodeSelection && (selectedNode.node.isTextblock || ['compound', 'layout_group', 'section'].includes(selectedNode.node.type.name))
   const textTools = !!(contextualTarget && mode === 'layout' && (textSelection || textObjectTools))
   const cellTextTools = !!(contextualTarget && mode === 'layout' && contextualTarget.selection?.kind === 'cells')
-  const paragraphTypeTools = !!(textTools && layout.current && paragraphTypePositions(layout.current.view.state, 'paragraph').length)
   const propertyId = contextualTarget?.selection?.kind === 'cells' ? contextualTarget.selection.tableId
     : contextualTarget?.selection?.kind === 'object' ? contextualTarget.selection.blockId : textSelection?.head.blockId
   const propertyBlock = props.target === 'file' && propertyId && layout.current ? (() => {
@@ -1548,7 +1573,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   // Component text/formula already has the full toolbar; document selections also need contextual actions.
   const quickBar = props.active !== false && documentScope && contextualTarget && !props.readOnly && !props.contextualCardSuppressed && quickBarPlace
     && <SelectionQuickBar anchor={quickBarPlace.anchor} bounds={quickBarPlace.bounds} avoid={quickBarPlace.avoid} label="选中内容快捷工具" selectionKey={selectionKey}
-      suspended={pointerGesture || dismissedGeneration === targetGeneration}>
+      suspended={pointerGesture || dismissedGeneration === targetGeneration || !!toolbarOptions || (markdownFile && (linkDraft !== null || !!mathDraft))}>
       {props.lightTextFormatting && (textTools || cellTextTools) && <>
         <QuickBarButton label="当前选区加粗" icon={<Bold size={14} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />
         <QuickBarButton label="当前选区斜体" icon={<Italic size={14} />} pressed={format.flags.italic} onClick={() => toggleStyle('italic')} />

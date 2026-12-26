@@ -108,6 +108,16 @@ export function retainMarkdownIdentities(next: MarkdownProjection, previous: Mar
 /** Bind the parser's positional map to the already accepted editor projection of the same body. */
 export function bindMarkdownIdentities(parsed: MarkdownProjection, document: MarkdownDocument): void {
   const previous = { source: parsed.source, document, sourceMap: structuredClone(parsed.sourceMap) }
-  previous.sourceMap.blocks.forEach((block, index) => { block.blockId = document.content.blocks[index]?.id ?? block.blockId })
+  previous.sourceMap.blocks.forEach((block, index) => {
+    const accepted = document.content.blocks[index]
+    if (!accepted) return
+    block.blockId = accepted.id
+    if (accepted.type === 'list') {
+      // Match the accepted list by item order, including any slot without source coordinates.
+      const keys = new Map(block.keys.map((key, i) => [key, accepted.items[i] ? `item:${accepted.items[i].id}` : key]))
+      for (const slot of block.slots) slot.key = keys.get(slot.key) ?? slot.key
+      block.keys = [...keys.values()]
+    }
+  })
   retainMarkdownIdentities(parsed, previous)
 }
