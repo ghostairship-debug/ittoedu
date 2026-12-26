@@ -70,6 +70,7 @@ import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { savedFilePath } from '../../core/tools/modelToolResult'
 import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
+import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
@@ -476,7 +477,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const referenceCapture = useRef(0), removedAutomatic = useRef(new Set<string>()), automaticFocus = useRef('')
 
   const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current)
-  const openFiles = officeFocus.capture()
+  const openFiles = useMemo(() => officeFocus.capture(), [fileFocusVersion])
   const currentFile = openFiles.find(file => file.active)
   const excel = useXlsxChartSources()
   const selectedRange = excel.sources.find(item => item.active)
@@ -2417,16 +2418,28 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const selectedTextReference = singleHtmlTextReference(documents)
   const firstDocument = selectedTextReference ?? documents[0]
   const firstFile = fileReferences[0]
+  // Open tabs can outlive a workspace switch. Match the tab's folder hint by document ID.
+  const hasDocumentReference = Boolean(firstDocument)
+  const referenceNames = useMemo(() => {
+    if (!hasDocumentReference || openFiles.length < 2) return documentNames
+    const labels = { ...documentNames }
+    const files = openFiles.map(({ documentId, path, name }) => ({ documentId, path, name: name || path.split(/[\\/]/).at(-1) || path }))
+    const names = distinguishTabNames(files)
+    files.forEach((file, index) => {
+      if (file.documentId && names[index] !== file.name) labels[file.documentId] = names[index]!
+    })
+    return labels
+  }, [openFiles, documentNames, hasDocumentReference])
   const documentLabel = firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location
     || (firstDocument.displayLabel === '文档' ? undefined : firstDocument.displayLabel)
-    || documentNames[firstDocument.documentId] || firstDocument.displayLabel)
+    || referenceNames[firstDocument.documentId] || firstDocument.displayLabel)
   const firstReference = displayDraft.snapshots[0]?.name
     ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
       : selectedTextReference?.displayLabel ?? documentLabel)
   const currentContext = useMemo(() => automaticComposerReferences(currentDocuments), [currentDocuments])
   const singleDocument = firstDocument && documents.length === 1 && !fileReferences.length && !attachments.length
     && !displayDraft.snapshots.length && !documentReferenceIssues[firstDocument.documentId]
-    ? documentNames[firstDocument.documentId] : undefined
+    ? referenceNames[firstDocument.documentId] : undefined
   const panelStart = panelControls && isEmptySession && !historySearchOpen && !submissions.length && !busy && !error
     && !checkingAssistant && !acpExternal && (!configured || singleDocument) ? (
       <div className="execution-timeline__start">
@@ -2486,7 +2499,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     </div>}
     {(documents.length > 0 || contextFrozen) && <div className="execution-assistant__references" aria-label="本条消息的引用">
       {documents.map(value => {
-        const identity = referenceIdentity(value), name = documentNames[value.documentId] ?? '已绑定文档'
+        const identity = referenceIdentity(value), name = referenceNames[value.documentId] ?? '已绑定文档'
         const file = openFiles.find(file => file.documentId === value.documentId)
         const details = documentReferenceDetails[identity]
         const path = file?.path ?? details?.path

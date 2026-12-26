@@ -302,6 +302,28 @@ it.each(['current', 'stale'])('never routes the pencil for a %s storyboard snaps
   expect(send).not.toHaveBeenCalled()
 })
 
+it('identifies the referenced document when two workspaces have the same filename', async () => {
+  const files = ['南岸', '北岸'].map(documentId => ({
+    documentId, path: 'C:/' + documentId + '/观察单.txt', name: '观察单.txt', format: 'text',
+  }))
+  officeFocus.setOpenFiles(files, files[0]!.path)
+  const captureDocuments = vi.fn(async () => [{ documentId: '南岸', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }] }])
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: true, section: 'design', studioTabs: ['design'], studioHost: null,
+    studioReference: { current: null }, mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(),
+    showChat: vi.fn(), showDocument: vi.fn(), expand: vi.fn(), expanded: true, setExpanded: vi.fn(), welcomeActions: null,
+  }
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/北岸" api={api([])} settingsAPI={settingsAPI()} captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const summary = await screen.findByRole('button', { name: /查看引用与附件/ })
+  expect(summary).toHaveTextContent('南岸 / 观察单.txt')
+  fireEvent.click(summary)
+  const references = screen.getByLabelText('本条消息的引用')
+  expect(within(references).getByTitle(files[0]!.path)).toHaveTextContent('南岸 / 观察单.txt')
+  expect(references).not.toHaveTextContent('北岸')
+})
+
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {
   const name = '年终经营复盘培训材料及项目阶段验收数据汇总最终演示文稿.pptx'
   const path = `C:/workspace/${name}`
