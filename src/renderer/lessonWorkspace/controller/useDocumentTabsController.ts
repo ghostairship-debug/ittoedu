@@ -111,7 +111,7 @@ export interface DocumentTabsController {
   setOfficeAutoSave(id: string, enabled: boolean): void
   resolveOfficeClose(id: string, choice: 'save' | 'discard' | 'cancel'): Promise<boolean>
   saveActiveDocument(): Promise<'document' | 'none'>
-  saveTab(id: string, asCopy?: boolean): Promise<boolean | undefined>
+  saveTab(id: string, asCopy?: boolean, onCopyFailure?: () => void): Promise<boolean | undefined>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
@@ -211,13 +211,13 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     return true
   }
   /** Menu actions keep the chosen tab's identity even when it is in the background. */
-  async function saveTab(id: string, asCopy = false): Promise<boolean | undefined> {
+  async function saveTab(id: string, asCopy = false, onCopyFailure?: () => void): Promise<boolean | undefined> {
     const tab = tabsRef.current.find(item => item.id === id)
     if (!tab || tab.kind === 'material') return
-    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id) : saveOffice(id)
+    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id, onCopyFailure) : saveOffice(id)
     const editor = tab.kind === 'media' ? mediaEditors.current.get(id) : documents.current.get(id)
     if (!editor) return
-    return asCopy ? editor.saveAs() : editor.flush()
+    return asCopy ? editor.saveAs(onCopyFailure) : editor.flush()
   }
   // Ctrl+S preserves a pending Save As retry for this document only.
   // Explicit tab menu and lifecycle saves still use their own save choice.
@@ -750,7 +750,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     try { return await saving }
     finally { if (officeSaves.current.get(id) === saving) officeSaves.current.delete(id) }
   }
-  async function saveOfficeAs(id: string): Promise<boolean> {
+  async function saveOfficeAs(id: string, onFailure?: () => void): Promise<boolean> {
     const saveAs = window.desktopAPI?.saveFileArtifactAs
     if (!saveAs || officeSaves.current.has(id)) return false
     const saving = Promise.resolve().then(async () => {
@@ -768,6 +768,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
         return true
       } catch (reason) {
         updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: reason instanceof Error ? reason.message : String(reason) }))
+        onFailure?.()
         return false
       } finally {
         updateOfficeTab(id, current => ({ ...current, officePending: false, officeSaveAsPending: false, officeMessage: undefined }))

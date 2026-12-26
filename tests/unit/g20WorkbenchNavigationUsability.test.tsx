@@ -78,7 +78,7 @@ describe('persistent workbench navigation', () => {
     expect(searchFiles).toHaveBeenCalledWith('笔记')
     fireEvent.contextMenu(screen.getAllByRole('tab')[1]!)
     fireEvent.click(screen.getByRole('menuitem', { name: '另存为…' }))
-    expect(saveTab).toHaveBeenCalledExactlyOnceWith('b', true)
+    expect(saveTab).toHaveBeenCalledExactlyOnceWith('b', true, expect.any(Function))
     fireEvent.click(screen.getByLabelText('布局'))
     fireEvent.click(screen.getByRole('button', { name: '专注内容' }))
     expect(applyGlxLayout).toHaveBeenLastCalledWith('content')

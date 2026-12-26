@@ -89,9 +89,11 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
    const all = [...tabs.tabs];
    tabMenu.open(at, `${tabLabels[index]} 标签菜单`, documentTabCommands({ index, count: all.length, saved: Boolean(tab.path) }, {
      save: tab.kind === 'material' ? undefined : asCopy => void actions.run(async () => {
-       const saved = await tabs.saveTab(tab.id, asCopy)
+       // A cancelled dialog also returns false. Reveal only this attempt's failure.
+       let copyFailed = false
+       const saved = await tabs.saveTab(tab.id, asCopy, () => { copyFailed = true })
        if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
-       if (!saved && !asCopy && tab.path && tabs.activeTab !== tab.id) {
+       if (!saved && (asCopy ? copyFailed : tab.path) && (!showingDocument || tabs.activeTab !== tab.id)) {
          tabs.setActiveTab(tab.id)
          revealContent()
        }
@@ -275,9 +277,15 @@ function moveBetweenTabs(event: KeyboardEvent<HTMLDivElement>) {
 
 function TabName({ name, label }: { name: string; label: string }) {
   const folder = label === name ? '' : label.slice(0, -name.length - ' / '.length)
+  // The first segment in the distinguishing suffix can carry the class or edition.
+  // Give its ending room even when all tabs share the immediate parent folder.
+  const split = folder.indexOf(' / ')
   return <span className="workspace-tab-caption">
     <WorkspaceEntryName name={name} folder={false} />
-    {folder && <small><WorkspaceEntryName name={folder} folder /></small>}
+    {folder && <small>
+      <WorkspaceEntryName name={split < 0 ? folder : folder.slice(0, split)} folder />
+      {split > 0 && <span className="workspace-tab-folder-end">{folder.slice(split)}</span>}
+    </small>}
   </span>
 }
 

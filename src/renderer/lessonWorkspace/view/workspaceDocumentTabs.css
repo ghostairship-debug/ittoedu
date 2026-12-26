@@ -135,6 +135,13 @@
   color: var(--text-secondary);
 }
 .workspace-document-tabs .workspace-tab-caption .workspace-entry-name { flex: 1; min-width: 0; }
+.workspace-document-tabs .workspace-tab-folder-end {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
 .workspace-document-tabs [aria-selected=true] .workspace-tab-caption small { color: var(--green-deep); }
 .workspace-document-tabs [role=tab]:focus-visible {
   outline: 2px solid var(--accent);

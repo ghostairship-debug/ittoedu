@@ -88,6 +88,28 @@ it('M21 gives each file tab one right-click menu whose unavailable items say why
   await waitFor(() => expect(operation).toHaveBeenCalledWith({ operation: 'open-external', path: '/workspace/a.md' }))
 })
 
+it('reveals a failed background Save As but leaves the active document alone when the retry is cancelled', async () => {
+  const { handle, canonical } = mount()
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  await newDocument('前台稿')
+  const saveAs = vi.spyOn(canonical.documents, 'saveWithDialog').mockRejectedValueOnce(new Error('没有写入权限')).mockResolvedValueOnce(null)
+  const foreground = screen.getByRole('tab', { name: /前台稿/ })
+  const saveCopy = async () => {
+    const item = within(tabMenu(/a\.md/)).getByRole('menuitem', { name: '另存为…' })
+    await act(async () => { fireEvent.click(item) })
+  }
+  expect(foreground).toHaveAttribute('aria-selected', 'true')
+  await saveCopy()
+  expect(screen.getByRole('tab', { name: /a\.md/ })).toHaveAttribute('aria-selected', 'true')
+  const notice = () => screen.queryAllByRole('alert').find(alert => alert.textContent?.includes('另存失败'))
+  expect(notice()).toHaveTextContent('重试另存')
+  fireEvent.click(foreground)
+  await saveCopy()
+  expect(saveAs).toHaveBeenCalledTimes(2)
+  expect(foreground).toHaveAttribute('aria-selected', 'true')
+  expect(notice()).toBeUndefined()
+})
+
 it('M21 closes the tabs to the right and the other tabs from a tab menu', async () => {
   const snapshot = (documentId: string, path: string) => ({ documentId, epoch: 'e', revision: 1, dirty: false, saving: false, recoverable: false, undoDepth: 0, redoDepth: 0,
     binding: { kind: 'file' as const, path, version: null, bindingVersion: 1 },

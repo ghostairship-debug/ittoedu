@@ -182,7 +182,8 @@ describe('Office input preparation before AI submission', () => {
 
 it('drains input before Save As and keeps the same Office tab bound to the returned copy', async () => {
   const target = 'D:/copy.docx', snapshot = opened(target)
-  const saveAs = vi.fn<() => Promise<FileArtifactSaveAsResult | null>>().mockResolvedValueOnce(null)
+  const saveAs = vi.fn<() => Promise<FileArtifactSaveAsResult | null>>()
+    .mockRejectedValueOnce(new Error('没有写入权限')).mockResolvedValueOnce(null)
     .mockResolvedValueOnce({ kind: 'office', snapshot: { ...snapshot, binding: { ...snapshot.binding, bindingVersion: 2 } } })
   const hook = await fixture(saveAs), [first, second] = hook.result.current.tabs
   const flush = vi.fn(async () => {
@@ -193,7 +194,12 @@ it('drains input before Save As and keeps the same Office tab bound to the retur
     hook.result.current.setActiveTab(first.id)
     hook.result.current.officeEditorRef(first.id)({ flush })
   })
-  await act(async () => { expect(await hook.result.current.saveOfficeAs(first.id)).toBe(false) })
+  const failed = vi.fn()
+  const copy = () => hook.result.current.saveTab(first.id, true, failed)
+  await act(async () => { expect(await copy()).toBe(false) })
+  expect(failed).toHaveBeenCalledTimes(1)
+  await act(async () => { expect(await copy()).toBe(false) })
+  expect(failed).toHaveBeenCalledTimes(1)
   expect(hook.result.current.tabs[0].path).toBe(first.path)
   await act(async () => { expect(await hook.result.current.saveOfficeAs(first.id)).toBe(true) })
   expect(flush.mock.invocationCallOrder[0]).toBeLessThan(saveAs.mock.invocationCallOrder[0])
