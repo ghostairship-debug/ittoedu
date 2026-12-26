@@ -109,10 +109,10 @@ export function installOwnedDocumentBlobCarriers(win: Window & typeof globalThis
 export function installAuthoringInputArbitration(doc: Document, options: {
   editing(event?: Event): boolean
   contentEditing?(point: { x: number; y: number }, event: Event): boolean
-  select(point: { x: number; y: number }, event: Event, word?: boolean): void
+  select(point: { x: number; y: number }, event: Event, word?: boolean): string | void
   edit?(point: { x: number; y: number }, event: Event): void
   contextMenu?(point: { x: number; y: number }, event: Event): void
-  gesture?(point: { x: number; y: number }, event: Event, phase: 'start' | 'update' | 'end' | 'cancel'): void
+  gesture?(point: { x: number; y: number }, event: Event, phase: 'start' | 'update' | 'end' | 'cancel', dragHandle?: string): void
   extend?(point: { x: number; y: number }, event: Event): void
   hover?(point: { x: number; y: number }): void
 }) {
@@ -150,12 +150,13 @@ export function installAuthoringInputArbitration(doc: Document, options: {
       if (pointer.button === 0 && (event.type === 'pointerdown' || !pointerSelected)) {
         finish(event, 'cancel')
         const content = options.contentEditing?.(point, event) === true
-        options.select(point, event)
+        // Reuse a movable hit only for this press. The next event may hit another layout.
+        const dragHandle = options.select(point, event)
         pointerSelected = true
         if (event.type !== 'click') {
           press = { point, event, content, mouse: event.type === 'mousedown',
             ...(Number.isSafeInteger(pointer.pointerId) ? { pointerId: pointer.pointerId } : {}) }
-          if (!content) options.gesture?.(point, event, 'start')
+          if (!content) options.gesture?.(point, event, 'start', dragHandle || undefined)
           if (press.pointerId !== undefined) try { doc.documentElement.setPointerCapture(press.pointerId) } catch { /* Mouse-only input has no pointer capture. */ }
         }
       }

@@ -44,6 +44,27 @@ it('arbitrates the first pointer event before authored handlers, then releases n
   } finally { release() }
 })
 
+it('passes a draggable hit only to the same press, even across cancellation and text selection', () => {
+  const select = vi.fn().mockReturnValueOnce('title').mockReturnValueOnce(undefined).mockReturnValueOnce('caption')
+  const gesture = vi.fn(), extend = vi.fn()
+  let text = false
+  const release = installAuthoringInputArbitration(document, {
+    editing: () => true, contentEditing: () => text, select, gesture, extend,
+  })
+  const fire = (type: string) => document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }))
+  try {
+    fire('pointerdown'); fire('pointermove'); fire('pointercancel')
+    fire('pointerdown'); fire('pointerup')
+    text = true
+    fire('pointerdown'); fire('pointerup')
+    expect(gesture.mock.calls.map(([, event, phase, handle]) => [event.type, phase, handle])).toEqual([
+      ['pointerdown', 'start', 'title'], ['pointermove', 'update', undefined], ['pointercancel', 'cancel', undefined],
+      ['pointerdown', 'start', undefined], ['pointerup', 'end', undefined],
+    ])
+    expect(extend).toHaveBeenCalledTimes(1)
+  } finally { release() }
+})
+
 it('keeps one discovery IPC in flight and retains the latest scan without losing its chunks', async () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const original = window.desktopAPI

@@ -982,6 +982,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     drawMarkers()
     send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || drawing && probes.length ? { probes } : {}) })
     if (targetReport) { event.preventDefault(); event.stopImmediatePropagation() }
+    if (targetReport?.geometry && targetReport.authoring) return targetReport.handle
   }
   const onDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || !editMode || event.button !== 0) return
@@ -1033,12 +1034,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return current
   }
-  const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase) => {
+  const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase, dragHandle) => {
     if (phase === 'start') {
-      const target = selected ? nodes.get(selected) : undefined
-      const value = isPreviewNode(target) ? report(target) : undefined
-      pointerTarget = value?.geometry && value.authoring && isNode(event.target)
-        ? { handle: value.handle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
+      pointerTarget = dragHandle && dragHandle === selected && nodes.get(dragHandle)?.isConnected && isNode(event.target)
+        ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
     }
     const current = pointerTarget
     if (!current) return
@@ -1091,7 +1090,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       win.getSelection()?.removeAllRanges()
       selected = target.handle
       send({ event: 'targets', targets: [target], intent: 'select' })
-      gesture({ x: down.clientX, y: down.clientY }, down, 'start')
+      gesture({ x: down.clientX, y: down.clientY }, down, 'start', target.handle)
     }
     gesture({ x: event.clientX, y: event.clientY }, event, 'update')
   }, previewOptions)

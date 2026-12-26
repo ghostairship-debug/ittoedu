@@ -476,6 +476,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     selected = value.handle; if (locateOnly) schedule(); else draw()
     emit('targets', [value], intent)
     event.preventDefault(); event.stopImmediatePropagation()
+    if (value.geometry && value.authoring) return value.handle
   }
   // Accessible child documents keep the top preview's author target owner;
   // opaque children report through their existing local adapter and bridge.
@@ -487,8 +488,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     },
     select: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
-      if (owner?.editing()) owner.select(point, event)
-      else clicked(event, point, 'select')
+      return owner?.editing() ? owner.select(point, event) : clicked(event, point, 'select')
     },
     edit: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
@@ -500,12 +500,12 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       if (owner?.editing()) return owner.contentEditing?.(point, event) ?? false
       return Boolean(editingHandle && nodes.get(editingHandle) === adapter?.hit?.(point.x, point.y)?.node)
     },
-    gesture: (point, event, phase) => {
+    gesture: (point, event, phase, dragHandle) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
-      if (owner?.editing()) { owner.gesture?.(point, event, phase); return }
+      if (owner?.editing()) { owner.gesture?.(point, event, phase, dragHandle); return }
       if (phase === 'start') {
-        const node = selected ? nodes.get(selected) : undefined, value = node ? report(node) : undefined
-        pointerTarget = value?.geometry && value.authoring ? { handle: value.handle, pointerId: (event as PointerEvent).pointerId ?? 0 } : undefined
+        pointerTarget = dragHandle && dragHandle === selected && nodes.get(dragHandle)?.isConnected
+          ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0 } : undefined
       }
       if (!pointerTarget) return
       emitGesture({ ...pointerTarget, phase, x: point.x, y: point.y,
