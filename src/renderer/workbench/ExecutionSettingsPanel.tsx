@@ -104,6 +104,7 @@ const field: CSSProperties = { display: 'grid', gap: 5, minWidth: 0 }
 const grid: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(250px,100%),1fr))', gap: 12 }
 const concurrencyError = `子任务并发上限必须是 1–${MAX_NATIVE_CONCURRENCY_LIMIT} 的整数。`
 const concurrencySaved = '子任务并发上限已保存，新任务生效。正在运行的任务保持原配置。'
+const rolesSaved = '模型角色已保存。'
 const settingsSections = [
   ['account', '账号登录'], ['agents', '子任务'], ['models', '模型角色'],
   ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'], ['diagnostics', '诊断信息'],
@@ -473,7 +474,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
     catch { throw new Error('已选择连接的角色必须选择模型；参数必须是 JSON 对象。') }
     const saved = await api!.saveProfile({ roles: parsed, expectedRevision: profileRevision })
     setProfileRevision(saved.revision); setRoles(roleDrafts(saved)); await refresh()
-    setStatus('模型角色已保存，将用于下次任务。正在进行的任务保持原配置。')
+    setStatus(rolesSaved)
   })
   const saveNativeConcurrency = () => {
     const parsed = executionNativeConcurrencySchema.safeParse(Number(nativeConcurrency))
@@ -579,7 +580,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
     }
     catch { setError('取消登录尚未完成，请重试。') }
   }
-  const patchRole = (role: ExecutionRole, patch: Partial<RoleDraft>) => setRoles(value => ({ ...value, [role]: { ...value[role], ...patch } }))
+  const patchRole = (role: ExecutionRole, patch: Partial<RoleDraft>) => {
+    if (status === rolesSaved) setStatus('')
+    setRoles(value => ({ ...value, [role]: { ...value[role], ...patch } }))
+  }
   const chooseRoleEffort = (role: ExecutionRole, effort: DiscoveredReasoningEffort | undefined, resolved: ResolvedModelReasoning) => {
     try {
       const current: unknown = JSON.parse(roles[role].parameters)
@@ -596,11 +600,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
     } catch { patchRole(role, { capabilityModel, followOAuthDefault: false }) }
   }
   const chooseRoleConnection = (role: ExecutionRole, connectionId: string) => {
-    setRoles(value => ({ ...value, [role]: { ...value[role], connectionId,
-      followOAuthDefault: value[role].connectionId === connectionId && value[role].followOAuthDefault,
-      model: value[role].connectionId === connectionId ? value[role].model : '',
-      capabilityModel: value[role].connectionId === connectionId ? value[role].capabilityModel : '',
-      parameters: value[role].connectionId === connectionId ? value[role].parameters : clearManagedParameters(value[role].parameters, { connectionId, model: '', capabilityModel: '' }) } }))
+    if (roles[role].connectionId === connectionId) return
+    const target = { connectionId, model: '', capabilityModel: '' }
+    patchRole(role, { ...target, followOAuthDefault: false, parameters: clearManagedParameters(roles[role].parameters, target) })
   }
   const clearManagedParameters = (value: string, target: Pick<RoleDraft, 'connectionId' | 'model' | 'capabilityModel'>) => {
     try {
@@ -630,7 +632,31 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
   const currentRead = readTarget && catalogRead?.key === catalogKey(readTarget) ? catalogRead : undefined
   const pendingKey = currentRead && !currentRead.result && !currentRead.error ? currentRead.key : undefined
   const directory = currentRead?.origin === 'connection' ? currentRead.result : undefined
-  const feedback = status || (currentRead && catalogMessage(currentRead))
+  const roleHelp = () => {
+    if (status !== rolesSaved || !settings) return
+    const primary = settings.profile.roles.conversation
+    const target = settings.connections.find(item => item.connection.id === primary?.connectionId)
+    if (target?.hasCredential && !target.revoked) return
+    const message = !primary ? '尚未设置主力模型，暂时无法对话。'
+      : !target || target.revoked ? '主力模型的连接已失效，请重新选择。'
+        : target.connection.auth.kind === 'api-key' ? '主力模型缺少 API Key，暂时无法对话。' : '主力模型需要先登录账号才能对话。'
+    if (!settings.connections.length || entry === 'chatgpt-oauth')
+      return { message, label: '去连接模型', open: () => jumpTo('account') }
+    if (!target || target.revoked) return { message, label: '选择主力模型', open: () => {
+      jumpTo('models')
+      dialog.current?.querySelector<HTMLSelectElement>('select[aria-label="主力模型连接"]')?.focus()
+    } }
+    // Keep unsaved connection fields intact when the user is editing another account.
+    const fillKey = target.connection.auth.kind === 'api-key' && selectedId === target.connection.id && connection.authKind === 'api-key'
+    return { message, label: fillKey ? '填写 API Key' : '查看连接', open: () => {
+      if (selected && selected !== target && !hasConnectionChanges) choose(target)
+      jumpTo('connections')
+      dialog.current?.querySelector<HTMLElement>(fillKey ? 'input[aria-label="API Key"]' : 'select[aria-label="选择连接"]')?.focus()
+    } }
+  }
+  const help = roleHelp()
+  const feedback = status === rolesSaved ? rolesSaved + (help?.message ?? '下次任务生效。正在进行的任务保持原配置。')
+    : status || (currentRead && catalogMessage(currentRead))
   const savedImageModels = [settings?.profile.roles.imageGenerate, settings?.profile.roles.imageEdit]
     .filter((role): role is NonNullable<typeof role> => Boolean(role && role.connectionId === imageConnectionId)).map(role => role.model)
   const imageCatalog = chosenImageConnection && catalogs[catalogKey(chosenImageConnection)]
@@ -931,7 +957,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
       </div>
       {(error || currentRead?.error || feedback) && <footer className="settings-feedback">
         <DismissibleError message={error || currentRead?.error} onDismiss={() => error ? setError('') : setCatalogRead(undefined)} />
-        {feedback && <p role="status">{feedback}</p>}
+        {help ? <div className="settings-role-help">
+          <p role="status">{feedback}</p>
+          <button type="button" className="secondary-button" onClick={() => { setStatus(''); help.open() }}>{help.label}</button>
+        </div> : feedback && <p role="status">{feedback}</p>}
       </footer>}
     </section>
   </div>, document.body)

@@ -52,6 +52,68 @@ function setup() {
   return { api, state }
 }
 
+it('shows how to connect after saving an empty role setup', async () => {
+  const { api } = setup()
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const save = screen.getByRole('button', { name: '保存模型角色' })
+  await waitFor(() => expect(save).toBeEnabled())
+  fireEvent.click(save)
+  expect(await screen.findByText(/尚未设置主力模型，暂时无法对话/)).toBeVisible()
+  expect(screen.queryByText(/下次任务生效/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '去连接模型' }))
+  expect(screen.getByRole('region', { name: 'ChatGPT 登录' })).toHaveFocus()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+})
+
+it('allows clearing the primary role and directs the user back to the role selector', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const chooser = screen.getByLabelText('主力模型连接')
+  await waitFor(() => expect(chooser).toHaveValue('connection'))
+  fireEvent.change(chooser, { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(/尚未设置主力模型，暂时无法对话/)).toBeVisible()
+  expect(state.profile.roles.conversation).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '选择主力模型' }))
+  expect(chooser).toHaveFocus()
+})
+
+it('distinguishes a saved primary model from a missing API key and keeps the connection draft', async () => {
+  const { api, state } = setup()
+  state.connections = [{ ...connected('connection'), hasCredential: false }]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText('主力模型连接')).toHaveValue('connection'))
+  fireEvent.change(screen.getByLabelText('账号标识'), { target: { value: '待确认' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(/主力模型缺少 API Key/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '填写 API Key' }))
+  expect(screen.getByLabelText('API Key')).toHaveFocus()
+  expect(screen.getByLabelText('账号标识')).toHaveValue('待确认')
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('clears the previous role receipt when switching to an unsaved connection (credential: %s)', async hasCredential => {
+  const { api, state } = setup()
+  state.connections = [{ ...connected('connection'), hasCredential }, connected('other')]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const chooser = screen.getByLabelText('主力模型连接')
+  await waitFor(() => expect(chooser).toHaveValue('connection'))
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(hasCredential ? /下次任务生效/ : /主力模型缺少 API Key/)).toBeVisible()
+  if (!hasCredential) expect(screen.getByRole('button', { name: '填写 API Key' })).toBeVisible()
+  fireEvent.change(chooser, { target: { value: 'other' } })
+  expect(chooser).toHaveValue('other')
+  expect(screen.queryByText(/模型角色已保存/)).toBeNull()
+  expect(screen.queryByRole('button', { name: '填写 API Key' })).toBeNull()
+  expect(state.profile.roles.conversation?.connectionId).toBe('connection')
+  expect(api.saveProfile).toHaveBeenCalledOnce()
+})
+
 it('opens the failed request connection even when the main model changed afterwards', async () => {
   const { api, state } = setup()
   state.connections = [connected('new'), connected('failed')]
@@ -195,6 +257,7 @@ it('saves a write-only key, clears it, edits role parameters and revokes without
   await waitFor(() => expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 0, roles: {
     conversation: { connectionId: 'connection', model: 'available-model', parameters: { reasoning_effort: 'high' } }, vision: null, imageGenerate: null, imageEdit: null,
   } }))
+  expect(await screen.findByText(/模型角色已保存。下次任务生效/)).toBeVisible()
   await waitFor(() => expect(screen.getByRole('button', { name: '读取模型目录' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '读取模型目录' }))
   await screen.findByText('available-model')
