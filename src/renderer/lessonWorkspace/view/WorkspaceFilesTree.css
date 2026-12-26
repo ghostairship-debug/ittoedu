@@ -84,6 +84,67 @@
 .workspace-files-tree [role=status], .workspace-files-tree [role=alert] { margin:6px 0; overflow-wrap:anywhere; }
 .workspace-files-tree [role=alert], .workspace-file-results [data-status=failed] { color:var(--danger,#a13c30); }
 .workspace-file-results { margin:5px 0; padding-left:16px; overflow-wrap:anywhere; }
+.workspace-tree-row[data-drop=true], .workspace-tree-root[data-drop=true] { anchor-name: --workspace-drop; }
+.workspace-files-tree .workspace-file-drop-preview {
+  position: fixed;
+  position-anchor: --workspace-drop;
+  z-index: 203;
+  top: min(anchor(top, 112px), calc(100dvh - 110px));
+  left: min(calc(anchor(right, 194px) + 10px), calc(100vw - 300px));
+  pointer-events: none;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 288px;
+  margin: 0;
+  padding: 8px 11px;
+  background: var(--panel-bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--accent-edge);
+  border-radius: 7px;
+  box-shadow: var(--shadow-md);
+}
+.workspace-file-drop-preview bdi { color: var(--green-deep); font-weight: 600; }
+/* Keep the receipt beneath the pinned search field when dropping far down the list. */
+.workspace-files-tree .workspace-file-drop-result {
+  position: sticky;
+  top: 36px;
+  z-index: 1;
+  gap: 4px;
+  padding: 7px 6px 7px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.workspace-file-drop-result > div {
+  flex: 1;
+  min-width: 0;
+  max-height: min(190px, 28vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.workspace-file-drop-folder { display: block; margin-top: 2px; color: var(--text-secondary); }
+.workspace-file-drop-result .workspace-file-results { list-style: none; padding: 0; margin: 4px 0 0; }
+.workspace-file-drop-result li + li { margin-top: 4px; }
+.workspace-file-drop-result li[data-status=success] { color: var(--green-deep); }
+.workspace-file-drop-success {
+  display: flex;
+  align-items: flex-start;
+  border-radius: var(--radius-sm);
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.workspace-file-drop-success button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+}
+.workspace-file-drop-success button:hover { background: var(--panel-bg); }
 .workspace-file-dialog { border:1px solid var(--border,#d9d6ce); border-radius:8px; padding:10px; margin:8px 0; background:var(--surface,#fff); display:flex; flex-wrap:wrap; gap:7px; }
 .workspace-file-dialog label { width:100%; display:grid; gap:4px; }
 .workspace-file-dialog p { width:100%; margin:3px 0; }
