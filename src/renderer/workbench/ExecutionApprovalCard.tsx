@@ -101,7 +101,7 @@ export function ExecutionApprovalCard({ pending, onDecide, readBlob }: Execution
   const locked = busy || decided || !onDecide
   return <ApprovalSurface><section className="execution-question execution-approval" aria-label={singleUse ? '工具执行请求' : '修改请求'}>
     <header role="status"><strong>果铃内置 {pending.delegation ? '子任务' : 'AI'}{local ? ' 请求' + approval.summary : singleUse ? ' 请求执行操作' : pending.delegation ? '请求修改' : ' 想修改文档'}</strong>
-      <small>{approval.reason === 'outside-workspace' ? '目标在工作空间外，仅批准这次操作' : singleUse ? '仅批准这次工具执行' : '当前权限为修改前询问'}</small></header>
+      <small>{approval.reason === 'outside-workspace' ? '目标在工作空间外，仅批准这次操作' : singleUse ? '仅批准这次工具执行' : '本次任务权限为“修改前询问”'}</small></header>
     <div className="execution-approval__details">
       {local ? <LocalCommand pending={pending} readBlob={readBlob} /> : <>
         <p className="execution-question__text">{readableExecutionData(approval.summary)}{approval.documents.length ? ` · ${approval.documents.map(readableExecutionData).join('、')}` : ''}</p>

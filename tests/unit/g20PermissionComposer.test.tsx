@@ -73,6 +73,7 @@ it('S10-T07 shows the pending modification as an approval card and sends the cho
   const approve = vi.fn<NonNullable<ExecutionDesktopAPI['approve']>>(async () => ({ runId: 'run' }) as Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['approve']>>>)
   render(<ExecutionAssistant root="C:/workspace" api={api(approvalEvents, { approve })} settingsAPI={settingsAPI()} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
   const card = await screen.findByRole('region', { name: '修改请求' })
+  expect(card).toHaveTextContent('本次任务权限为“修改前询问”')
   expect(card).toHaveTextContent('修改正文 · 教案.md')
   expect(within(card).getByLabelText('修改内容')).toHaveTextContent('原文：旧句子')
   expect(within(card).getByLabelText('修改内容')).toHaveTextContent('改为：新句子')
