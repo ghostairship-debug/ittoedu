@@ -48,7 +48,7 @@ const formulaIcons = { SUM: Sigma, AVERAGE: Divide, COUNT: Hash, MAX: ArrowUpToL
 
 /** A virtualized grid whose edits patch original worksheet parts through the shared file owner. */
 export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps & { embedded?: EmbeddedView; revealCell?: RevealCell }>(function XlsxFileEditor({
-  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs, embedded, revealCell,
+  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, retrySaveAs, autoSave, onAutoSaveChange, onSave, onSaveAs, embedded, revealCell,
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(!embedded)
   const [toolTab, setToolTab] = useState('开始')
@@ -559,7 +559,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       },
     }} />}
     <OfficeRibbon label="表格功能区" activeTab={toolTab} onTabChange={setToolTab} expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)}
-      header={<RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges}
+      header={<RibbonFileActions name={name} retrySaveAs={retrySaveAs} busy={busy} dirty={!!hasUnsavedChanges}
         onSave={() => void (onSave ?? commit)()} onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}
         onUndo={() => void history(onUndo)} onRedo={() => void history(onRedo)}
         undoDisabled={busy || (!dirty && !snapshot.history.undoDepth)} redoDisabled={busy || dirty || !snapshot.history.redoDepth} />}

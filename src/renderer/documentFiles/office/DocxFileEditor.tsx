@@ -85,7 +85,7 @@ function fieldSelection(state: EditorState, fields: OfficeField[] | undefined, i
 
 /** ProseMirror supplies input and selection; the existing Office file service owns every write/history entry. */
 export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(function DocxFileEditor({
-  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
+  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, retrySaveAs, autoSave, onAutoSaveChange, onSave, onSaveAs,
   initialParagraph, revealField,
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(true)
@@ -579,7 +579,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
         target: { format: 'docx', table: tableContext.table, row: tableContext.row, column: tableContext.column },
       } : undefined} target={selection?.editScope && selection.editScope.start.paragraph === selection.editScope.end.paragraph
         ? { paragraph: selection.index, start: selection.editScope.start.offset, text: selection.text } : undefined} />
-        <RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
+        <RibbonFileActions name={name} retrySaveAs={retrySaveAs} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
         onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}
         undoDisabled={busy || (!dirty && !snapshot.history.undoDepth)} redoDisabled={busy || dirty || !snapshot.history.redoDepth}
         onUndo={() => void history(false)} onRedo={() => void history(true)} /></>}

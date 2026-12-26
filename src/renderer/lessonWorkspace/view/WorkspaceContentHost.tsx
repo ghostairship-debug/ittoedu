@@ -185,6 +185,9 @@ export function WorkspaceContentHost({ props, layout }: {
               {tab.officePending && <p className={`office-file-view__message${tab.pptxSnapshot || tab.officeSnapshot || tab.docxSnapshot ? ' office-file-view__message--transient' : ''}`} role="status">
                 {tab.officeMessage}{tab.officeStale ? ' 当前仍显示上一版本，载入完成后更新。' : ''}
               </p>}
+              {!tab.officeSaveAsPending && !tab.officeError && <DismissibleError className="office-file-view__message" message={tab.officeSaveAsFailure}>
+                <button type="button" disabled={tab.officePending} onClick={() => void tabs.saveOfficeAs(tab.id)}>重试另存</button>
+              </DismissibleError>}
               <DismissibleError className="office-file-view__message" message={tab.officeError}>{!tab.officePending && (tab.officeSnapshot || tab.pptxSnapshot)
                 && <button type="button" onClick={() => void actions.run(async () => {
                   if (tab.kind === 'presentation') await tabs.reloadPptx(tab.id)
@@ -197,7 +200,7 @@ export function WorkspaceContentHost({ props, layout }: {
               {tab.kind === 'presentation' && tab.pptxSnapshot ? <PptxFileEditor
                 revealField={field?.tabId === tab.id ? field : undefined}
                 ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
-                autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
+                retrySaveAs={Boolean(tab.officeSaveAsFailure)} autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                 onCommit={(binding, bytes) => tabs.commitPptx(tab.id, binding, bytes)}
                 onEdit={(edits, chartText) => tabs.editPptx(tab.id, edits, chartText)}
                 onFocusChange={focus => officeFocus.updateLocation(tab.path, focus)}
@@ -211,7 +214,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 onImportGlx={() => importOffice(tab.id)} /> : tab.kind === 'word' && layoutPreview !== tab.path && tab.officeSnapshot ? <DocxFileEditor
                   revealField={target?.tabId === tab.id && !('cell' in target) ? target : undefined}
                   ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
-                  autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
+                  retrySaveAs={Boolean(tab.officeSaveAsFailure)} autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
                   onFocusChange={({ cell, ...focus }) => officeFocus.updateLocation(tab.path, { ...focus, ...(cell ? { range: cell } : {}) })}
                   onUndo={async () => { await tabs.moveOfficeHistory(tab.id, 'undo') }} onRedo={async () => { await tabs.moveOfficeHistory(tab.id, 'redo') }}
@@ -219,14 +222,14 @@ export function WorkspaceContentHost({ props, layout }: {
                 /> : tab.kind === 'spreadsheet' && tab.officeSnapshot ? <XlsxFileEditor
                   revealCell={target?.tabId === tab.id && 'cell' in target ? target : undefined}
                   ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
-                  autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
+                  retrySaveAs={Boolean(tab.officeSaveAsFailure)} autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
                   onFocusChange={({ cell, ...focus }) => officeFocus.updateLocation(tab.path, { ...focus, ...(cell ? { range: cell } : {}) })}
                   onUndo={async () => { await tabs.moveOfficeHistory(tab.id, 'undo') }} onRedo={async () => { await tabs.moveOfficeHistory(tab.id, 'redo') }}
                   onDirtyChange={dirty => tabs.updateDirty(tab.id, dirty)}
                 /> : tab.kind === 'word' && layoutPreview === tab.path && tab.docxSnapshot ? <DocxFilePreview
                   bytes={tab.docxSnapshot.pdfBytes} name={tab.name} pageCount={tab.docxSnapshot.pageCount}
-                  dirty={tab.dirty} autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)}
+                  dirty={tab.dirty} retrySaveAs={Boolean(tab.officeSaveAsFailure)} autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)}
                   onSave={async () => { await tabs.saveOffice(tab.id) }}
                   onSaveAs={async () => { if (await tabs.saveOfficeAs(tab.id)) setLayoutPreview(null) }}
                   sourceSha256={tab.docxSnapshot.sourceSha256} engine={tab.docxSnapshot.engine} notices={tab.docxSnapshot.notices}

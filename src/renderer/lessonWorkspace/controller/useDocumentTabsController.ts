@@ -49,6 +49,7 @@ export type LessonFileTab = {
   officeSnapshot?: OfficeDocumentSnapshot
   officePending?: boolean
   officeSaveAsPending?: boolean
+  officeSaveAsFailure?: string
   officeStale?: boolean
   officeMessage?: string
   officeError?: string
@@ -221,7 +222,9 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   // Ctrl+S preserves a pending Save As retry for this document only.
   // Explicit tab menu and lifecycle saves still use their own save choice.
   function savePrimary(tab: LessonFileTab) {
-    return tab.kind === 'document' ? documents.current.get(tab.id)?.flush('shortcut') : saveTab(tab.id)
+    if (tab.kind === 'document') return documents.current.get(tab.id)?.flush('shortcut')
+    if (tab.kind === 'media') return mediaEditors.current.get(tab.id)?.flush('shortcut')
+    return saveTab(tab.id, Boolean(tab.officeSaveAsFailure))
   }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
     if (!documentVisible.current) return 'none'
@@ -548,7 +551,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     latestOfficeBindings.current.set(id, snapshot.binding)
     officeFocus.updateBinding(snapshot.binding.path, snapshot.binding)
     updateOfficeTab(id, current => ({ ...current,
-      ...(previousPath === undefined ? {} : { docxSnapshot: undefined }),
+      ...(previousPath === undefined ? {} : { docxSnapshot: undefined, officeSaveAsFailure: undefined }),
       ...('pdfBytes' in snapshot ? { docxSnapshot: snapshot } : snapshot.inspection?.format === 'docx' || snapshot.inspection?.format === 'xlsx'
         ? { officeSnapshot: snapshot as OfficeDocumentSnapshot } : { pptxSnapshot: snapshot as PptxPreviewSnapshot }),
       path: snapshot.binding.path, name: snapshot.binding.path.split(/[\\/]/).pop() ?? current.name,
@@ -709,7 +712,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   function scheduleOfficeAutoSave(id: string) {
     clearOfficeAutoSave(id)
     const tab = tabsRef.current.find(item => item.id === id)
-    if (!tab?.officeAutoSave || !tab.dirty || tab.officeClosePending || officeAutoSaveSuspended.current) return
+    if (!tab?.officeAutoSave || !tab.dirty || tab.officeSaveAsFailure || tab.officeClosePending || officeAutoSaveSuspended.current) return
     officeAutoSaveTimers.current.set(id, setTimeout(() => {
       officeAutoSaveTimers.current.delete(id)
       void saveOffice(id, true)
@@ -724,7 +727,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (existing) {
       const completed = await existing
       const tab = tabsRef.current.find(item => item.id === id)
-      if (!tab || tab.officeError || (!completed && !tab.dirty)) return false
+      if (!tab || tab.officeError || (!completed && (!tab.dirty || tab.officeSaveAsFailure))) return false
       // A second save must drain even a currently clean-looking tab: history
       // may still be in progress before it publishes its new draft snapshot.
       if (officeSaves.current.get(id) === existing) officeSaves.current.delete(id)
@@ -734,11 +737,13 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       clearOfficeAutoSave(id)
       if (!await drainOfficeInputs(id, automatic)) return false
       const tab = tabsRef.current.find(item => item.id === id)
-      if (!tab || automatic && (!tab.officeAutoSave || tab.officeClosePending || officeAutoSaveSuspended.current)) return false
+      if (!tab || automatic && (!tab.officeAutoSave || tab.officeSaveAsFailure || tab.officeClosePending || officeAutoSaveSuspended.current)) return false
       try {
         if (tab.pptxSnapshot?.draftDirty) await mutatePptx(id, { type: 'pptx-preview.save', binding: tab.pptxSnapshot.binding })
         if (tab.officeSnapshot?.draftDirty) await mutateOffice(id, { type: 'office-document.save', binding: tab.officeSnapshot.binding })
-        return !tabsRef.current.find(item => item.id === id)?.dirty
+        const saved = !tabsRef.current.find(item => item.id === id)?.dirty
+        if (saved && tab.officeSaveAsFailure) updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: undefined }))
+        return saved
       } catch { return false }
     })
     officeSaves.current.set(id, saving)
@@ -762,7 +767,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
         publishOfficeSnapshot(id, result.snapshot, tab.path)
         return true
       } catch (reason) {
-        updateOfficeTab(id, current => ({ ...current, officeError: reason instanceof Error ? reason.message : String(reason) }))
+        updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: reason instanceof Error ? reason.message : String(reason) }))
         return false
       } finally {
         updateOfficeTab(id, current => ({ ...current, officePending: false, officeSaveAsPending: false, officeMessage: undefined }))

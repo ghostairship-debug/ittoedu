@@ -4,7 +4,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowBigRight, ArrowDown, ArrowUp, Bold, Circle,
   ClipboardPaste, Copy, CopyPlus, Crop, Check, ImagePlus, PanelBottomClose, PanelRightClose, Eraser, ExternalLink, Group, Hand, Image, Italic, Layers, List, ListOrdered,
   ListX, Minus, MousePointer2, Paintbrush, PanelsTopLeft, Play, Plus, Presentation, RectangleHorizontal,
-  Redo2, Save, SaveAll, Scan, Scissors, Search, SlidersHorizontal, Square, SquareDashedMousePointer,
+  Redo2, Scan, Scissors, Search, SlidersHorizontal, Square, SquareDashedMousePointer,
   SquareRoundCorner, Table2, TableCellsMerge, TableCellsSplit, TableColumnsSplit, TableRowsSplit, type LucideIcon, TextCursorInput, Trash2, Triangle, Underline, Undo2, Ungroup, X,
 } from 'lucide-react'
 import type { EditorSession, SelectionPane, SlideEditor } from '@web-ppt/editor'
@@ -27,7 +27,7 @@ import { pptxTableCellsLabel } from '../../workbench/officeFocus'
 import './pptxFileEditor.css'
 import { registerRegionShapes } from './pptxRegionShapes'
 import { colorHex, PptxDesignTools, PptxMotionTools } from './PptxDesignTools'
-import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow } from './OfficeRibbon'
+import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow, RibbonSaveActions } from './OfficeRibbon'
 import './pptxRibbon.css'
 import { PptxPageLabel } from './PptxPageLabel'
 import { FitRow } from '../../ui/FitRow'
@@ -60,6 +60,7 @@ export interface PptxFileEditorProps {
   onDiscardLocalChanges?(): Promise<void>
   name: string
   active?: boolean
+  retrySaveAs?: boolean
   autoSave?: boolean
   onAutoSaveChange?(enabled: boolean): void
   onSave?(): Promise<boolean>
@@ -801,12 +802,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         start: fieldSpan ? editableText!.rendered[0].slice(0, fieldSpan.run).join('').length + fieldSpan.from : 0,
         text: fieldSpan ? editableText!.selected : '' } : undefined} />}
     {props.onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={props.autoSave ?? false}
-      onChange={event => props.onAutoSaveChange?.(event.target.checked)} />自动保存</label>}
-    <span className="file-save-pair">
-      <RibbonButton icon={Save} label="保存" title="保存（Ctrl+S）" onClick={() => { void (props.onSave?.() ?? flushRef.current()) }}
-        disabled={!ready || propertyDirty || saving} />
-      {props.onSaveAs && <RibbonButton icon={SaveAll} label="另存为" disabled={!ready || propertyDirty || saving} onClick={() => void props.onSaveAs?.()} />}
-    </span>
+      onChange={event => props.onAutoSaveChange?.(event.target.checked)} />{props.autoSave && props.retrySaveAs ? '自动保存已暂停' : '自动保存'}</label>}
+    <RibbonSaveActions busy={!ready || propertyDirty || saving} dirty retrySaveAs={props.retrySaveAs}
+      onSave={() => { void (props.onSave?.() ?? flushRef.current()) }} onSaveAs={props.onSaveAs} />
     <RibbonButton icon={Undo2} label="撤销" title="撤销（Ctrl+Z）" disabled={!canEdit || saving || !dirty && !props.snapshot.history?.undoDepth}
       onClick={() => void history('undo')} />
     <RibbonButton icon={Redo2} label="重做" title="重做（Ctrl+Y）" disabled={!canEdit || saving || !props.snapshot.history?.redoDepth}

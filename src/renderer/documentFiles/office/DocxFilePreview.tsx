@@ -15,6 +15,7 @@ export interface DocxFilePreviewProps {
   notices?: readonly string[]
   active?: boolean
   dirty?: boolean
+  retrySaveAs?: boolean
   autoSave?: boolean
   onAutoSaveChange?(enabled: boolean): void
   onSave?(): Promise<void>
@@ -26,7 +27,7 @@ export interface DocxFilePreviewProps {
 
 /** Display-only: all reads and revision changes belong to the existing file owner. */
 export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, notices = [], active = true,
-  dirty, autoSave, onAutoSaveChange, onSave, onSaveAs, onOpenExternal, onImportToCourse, onReload }: DocxFilePreviewProps) {
+  dirty, retrySaveAs, autoSave, onAutoSaveChange, onSave, onSaveAs, onOpenExternal, onImportToCourse, onReload }: DocxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const pagePan = useWordPagePan()
   const [index, setIndex] = useState(0)
@@ -69,11 +70,12 @@ export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, 
       <span className="docx-file-preview__identity"><strong title={name}>{name}</strong><span>{dirty ? '未保存稿 · 分页预览' : 'Word 文稿 · 分页预览'}</span></span>
       <div className="docx-file-preview__actions">
         {(onSave || onSaveAs) && <span className="file-save-pair">
-          {onSave && <button type="button" disabled={busy || !dirty} onClick={() => void runAction(onSave)}>保存</button>}
-          {onSaveAs && <button type="button" disabled={busy} onClick={() => void runAction(onSaveAs)}>另存为</button>}
+          {retrySaveAs && onSaveAs && <button type="button" disabled={busy} onClick={() => void runAction(onSaveAs)}>重试另存</button>}
+          {onSave && <button type="button" disabled={busy || !dirty} onClick={() => void runAction(onSave)}>{retrySaveAs ? '保存原件' : '保存'}</button>}
+          {!retrySaveAs && onSaveAs && <button type="button" disabled={busy} onClick={() => void runAction(onSaveAs)}>另存为</button>}
         </span>}
         {onAutoSaveChange && <label><input type="checkbox" role="switch" checked={Boolean(autoSave)}
-          onChange={event => onAutoSaveChange(event.currentTarget.checked)} />自动保存</label>}
+          onChange={event => onAutoSaveChange(event.currentTarget.checked)} />{autoSave && retrySaveAs ? '自动保存已暂停' : '自动保存'}</label>}
         {onImportToCourse && <button type="button" disabled={busy} onClick={() => void runAction(onImportToCourse)}>导入为果铃作品</button>}
         {onOpenExternal && <button type="button" disabled={busy} onClick={() => void runAction(onOpenExternal)}>用系统应用打开</button>}
         {onReload && <button type="button" disabled={busy} onClick={() => void runAction(onReload, true)}>{busy ? '正在处理…' : '重新载入'}</button>}
