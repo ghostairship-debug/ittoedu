@@ -243,6 +243,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const source = nativeImage ? '可在图片编辑面板中选择这张原图。' : item.source === 'external-mcp' ? '外部 MCP · 仅显示实际工具事实' : ''
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
   const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
+  const fragment = item.type === 'text' && item.source === 'builtin'
+    && (item.data.status === 'interrupted' || incompleteAfterEnd && endStatus !== 'completed')
   const draftId = htmlDraftDocumentId(item)
   if (draftId || isHtmlDraftNotice(item)) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label={draftId ? item.data.label === '草稿已创建' ? '草稿' : '网页草稿' : '网页接收提示'}>
     <header><strong>{readableExecutionData(item.data.label || (draftId ? '网页草稿已创建' : '未自动打开网页'))}</strong></header>
@@ -298,6 +300,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
         {item.type === 'run.end' && 'body' in item && <RunTime time={item.time} startedAt={item.runStartedAt} />}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
+      {fragment && <header><strong>回复中断，以下是已收到的片段</strong></header>}
       {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}
       <MessageTime time={item.firstTime ?? item.time} /></>}
     {editConflict && !expanded && <div role="status">
@@ -609,6 +612,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   const draftRuns = new Set(visibleEntries.flatMap(entry => entry.kind === 'item' && htmlDraftDocumentId(entry.item) ? [entry.item.runId] : []))
   const card = (item: ExecutionTimelineWindowItem, listedFiles?: Set<string>) => {
     const key = `${item.runId}:${item.itemId}`, fact = facts.get(JSON.stringify([item.runId, item.itemId]))!
+    // Interrupted attempts can have metadata for both channels even when one never produced content.
+    if ((item.type === 'text' || item.type === 'reasoning') && item.data.status === 'interrupted'
+      && !item.body.parts.some(part => part.kind === 'blob' || part.total > 0)) return null
     const answer = item.type === 'text' && item.source === 'builtin' && fact.endStatus === 'completed'
       && !item.parentItemId && !draftRuns.has(item.runId)
       && (!item.data.label || item.data.label === '最终回答' || item.data.label === '回复')
@@ -635,10 +641,12 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
         <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}<MessageTime time={entry.message.createdAt} /></article>
       if (entry.kind === 'item') return card(entry.item)
       // Tools and saved files page independently. Keep one action per visible receipt.
+      const endStatus = entry.runEnd && entry.source === 'builtin' ? entry.itemFacts[0]?.endStatus : undefined
       const listedFiles = expanded.has(entry.key) && entry.files.length ? new Set(entry.files.map(file => file.itemId)) : undefined
       return <article key={entry.key} className="execution-timeline__tool-group" data-execution-item={`${entry.runId}:${entry.firstItemId}`} aria-label="工具组">
         <details open={expanded.has(entry.key)} onToggle={event => { if (event.currentTarget.open !== expanded.has(entry.key)) toggle(entry.key, event.currentTarget.open) }}>
-          <summary>{entry.summary}{entry.source === 'external-mcp' && <small>外部 MCP</small>}{entry.runEnd && <RunTime {...entry.runEnd} />}</summary>
+          <summary>{entry.summary}{endStatus && endStatus !== 'completed' && <strong>{statusLabel(endStatus)}</strong>}
+            {entry.source === 'external-mcp' && <small>外部 MCP</small>}{entry.runEnd && <RunTime {...entry.runEnd} />}</summary>
           {expanded.has(entry.key) && <div className="execution-timeline__group-details">{entry.items.map(item => card(item, listedFiles))}
             {entry.itemStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, false, true)}>读取组内更早记录</button>}
             {entry.itemEnd < entry.itemCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry)}>读取组内后续记录（剩余 {entry.itemCount - entry.itemEnd} 条）</button>}

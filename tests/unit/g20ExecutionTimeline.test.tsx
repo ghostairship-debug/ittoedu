@@ -108,6 +108,45 @@ it('updates saved, ended and parent facts for an unchanged tool item without rep
   expect(card).toHaveTextContent('任务已结束')
 })
 
+it('labels a stopped reply fragment, keeps the saved file accessible and skips empty interruption cards', () => {
+  const open = vi.fn()
+  const items = [
+    item(0, 'tool', { toolName: 'file.write', status: 'written', saveStatus: 'saved', documentName: '第一份.md' }),
+    { ...item(1, 'text', { status: 'interrupted' }), content: [{ kind: 'text' as const, text: '第二份已经保存' }] },
+    item(2, 'reasoning', { status: 'interrupted' }),
+    item(3, 'text', { status: 'interrupted' }),
+    item(4, 'run.end', { status: 'stopped' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'cut', cursor: 5, items }} onOpenSavedFile={open} />)
+  const reply = screen.getByRole('article', { name: '回复' })
+  expect(reply).toHaveTextContent(/回复中断.*片段.*第二份已经保存/)
+  expect(screen.queryByRole('article', { name: '模型提供的思考' })).toBeNull()
+  expect(screen.getByText('已停止').closest('summary')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：第一份.md' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-0')
+})
+
+it('marks an in-flight reply as a fragment only after the stop receipt arrives', () => {
+  const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '第二份已经保存' }] }
+  const projection = { conversationId: 'stop', cursor: 1, items: [draft] }
+  const { rerender } = render(<ExecutionTimeline projection={projection} />)
+  expect(screen.getByRole('article', { name: '回复' })).not.toHaveTextContent('回复中断')
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 2, items: [draft, item(1, 'run.end', { status: 'stopped' })] }} />)
+  expect(screen.getByRole('article', { name: '回复' })).toHaveTextContent(/回复中断.*片段.*第二份已经保存/)
+})
+
+it('counts interrupted preparations separately from calls with unknown outcomes', () => {
+  const items = [
+    item(0, 'tool', { phase: 'generating', status: 'interrupted' }),
+    item(1, 'tool', { phase: 'tool', status: 'unknown', transportDelivery: 'unknown' }),
+    item(2, 'run.end', { status: 'partial' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'outcomes', cursor: 3, items }} />)
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('1 次工具调用 · 1 项未执行')
+  expect(summary).toHaveTextContent('部分完成')
+})
+
 it('keeps reply text free of terminal badges and retains the run result in expandable process details', () => {
   const reply = { ...item(0, 'text', { status: 'completed' }), content: [{ kind: 'text' as const, text: '文件已经保存。' }] }
   render(<ExecutionTimeline projection={{ conversationId: 'plain-reply', cursor: 2, items: [reply, item(1, 'run.end', { status: 'partial' })] }} />)

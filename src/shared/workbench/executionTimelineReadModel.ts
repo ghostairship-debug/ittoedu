@@ -306,7 +306,8 @@ type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: s
 type RunActivity = { members: number; terminal: number; waiting: Map<number, boolean> }
 function sameSummaryInput(left: ExecutionItem, right: ExecutionItem): boolean {
   return left.type === right.type && left.data.origin === right.data.origin && left.data.status === right.data.status && left.data.label === right.data.label
-    && left.data.phase === right.data.phase && pendingJobReceipt(left) === pendingJobReceipt(right)
+    && left.data.phase === right.data.phase && left.data.transportDelivery === right.data.transportDelivery
+    && pendingJobReceipt(left) === pendingJobReceipt(right)
     && left.data.toolName === right.data.toolName && left.data.applicationStatus === right.data.applicationStatus && left.data.operationId === right.data.operationId
 }
 /** Exact counters behind the existing group summary; only actual changed contributions move. */
@@ -319,6 +320,7 @@ class ToolGroupFacts {
   private activePosition = -1
   private calls = 0
   private failures = 0
+  private unstarted = 0
   private hostActions = 0
   private hostFailures = 0
   constructor(items: readonly ExecutionItem[]) { items.forEach((item, position) => this.update(item, position)) }
@@ -334,10 +336,14 @@ class ToolGroupFacts {
     const affected = new Set([key])
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
-      if (value.type === 'tool' && !(value.data.phase === 'generating' && value.data.status === 'interrupted')) {
+      if (value.type === 'tool') {
         if (value.data.origin === 'host') {
           this.hostActions += direction
           if (value.data.status === 'failed') this.hostFailures += direction
+        } else if (value.source === 'builtin' && value.data.phase === 'generating'
+          && value.data.status === 'interrupted' && !value.data.transportDelivery) {
+          // Only the local preparation stopped before admission. A dispatched call can have an unknown outcome.
+          this.unstarted += direction
         } else {
           this.calls += direction
           if (value.data.status === 'failed') this.failures += direction
@@ -368,8 +374,9 @@ class ToolGroupFacts {
     return [
       this.calls ? `${this.calls} 次工具调用` : '',
       this.hostActions ? `${this.hostActions} 次工作台操作` : '',
-      !this.calls && !this.hostActions ? '执行记录' : '',
+      !this.calls && !this.hostActions && !this.unstarted ? '执行记录' : '',
       this.modifications.size ? `${this.modifications.size} 项修改` : '',
+      this.unstarted ? `${this.unstarted} 项未执行` : '',
       active?.source === 'external-mcp' && active.data.status === 'pending' ? '外部工具等待中'
         : active ? `正在${active.data.label || active.data.toolName || '执行'}` : '',
       this.failures ? `${this.failures} 次调用有错误` : '',
