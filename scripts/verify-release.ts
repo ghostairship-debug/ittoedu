@@ -2,6 +2,7 @@ import { extractFile, listPackage, statFile } from '@electron/asar'
 import { _electron as electron, chromium } from '@playwright/test'
 import { prepareElectronLaunchEnvironment } from './electronLaunchEnvironment'
 import { sharpSmokePng, verifyPortableSharp } from './portableSharpVerification'
+import { reviewedCodeReference } from './packagedCodeReview'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import net from 'node:net'
@@ -83,6 +84,7 @@ const unpackedProfileDirectory = path.join(
 )
 
 const checks: VerificationCheck[] = []
+const reviewedReferences: NonNullable<ReturnType<typeof reviewedCodeReference>>[] = []
 const execFileAsync = promisify(execFile)
 
 function pass(name: string, detail: string): void {
@@ -103,18 +105,24 @@ async function verifyReleaseArtifactBoundary(
   let archives = 0
   let entries = 0
   let bytes = 0
+  let reviewed = 0
   for (const target of targets) {
     assert(existsSync(target), `发布物数据边界扫描目标不存在：${target}`)
     const result = await scanReleaseArtifactPath(target)
-    findings.push(...result.findings)
+    for (const finding of result.findings) {
+      const reference = target === unpackedResourcesDirectory && reviewedCodeReference(finding, unpackedAppAsar)
+      if (reference) {
+        reviewedReferences.push(reference)
+        reviewed++
+        console.log(`已复核\t${reference.entry}\t${reference.ruleId} ×${reference.occurrences}，${reference.reason}`)
+      } else findings.push(finding)
+    }
     files += result.coverage.files
     archives += result.coverage.archives
     entries += result.coverage.entries
     bytes += result.coverage.bytes
     if (result.findings.length > 0) {
-      console.error(
-        formatReleaseArtifactBoundaryFindings([...result.findings], target),
-      )
+      console.log(formatReleaseArtifactBoundaryFindings([...result.findings], target))
       continue
     }
     console.log(
@@ -132,7 +140,8 @@ async function verifyReleaseArtifactBoundary(
     name,
     `${targets.length} 个产物（普通文件 ${files} 个，asar 归档 ${archives} 个/条目 ${entries} 条，` +
       `共检查 ${(bytes / 1024 / 1024).toFixed(1)} MB）的` +
-      '应用对话记录、trace、凭据与本机个人路径均为 0 命中',
+      (reviewed ? `有 ${reviewed} 条已复核的程序引用记录（含解包文件的重复扫描），无未解决命中`
+        : '应用对话记录、trace、凭据与本机个人路径均为 0 命中'),
   )
 }
 
@@ -654,6 +663,7 @@ async function main(): Promise<void> {
         verifiedAt: new Date().toISOString(),
         platform: `${process.platform}-${process.arch}`,
         checks,
+        reviewedReferences,
         artifacts: {
           portableExecutable: portableArtifact,
           unpackedExecutable: unpackedArtifact,

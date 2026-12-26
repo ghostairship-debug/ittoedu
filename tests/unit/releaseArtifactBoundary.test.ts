@@ -35,6 +35,7 @@ import {
   scanReleaseArtifactTree,
 } from '../../scripts/releaseArtifactBoundary'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
+import { reviewedCodeReference } from '../../scripts/packagedCodeReview'
 import { exportGlxReader } from '../../src/main/workbench/glx/GlxDelivery'
 const SAMPLE_PROJECT = path.join(
   releaseArtifactRepositoryRoot,
@@ -481,6 +482,20 @@ async function buildAsar(
 }
 
 describe('打包产物 app.asar 逐条目扫描', () => {
+  it('只将已核实的程序原文标为已复核，同路径插入数据仍阻断', async () => {
+    const entry = 'node_modules/css-select/dist/commonjs/pseudo-selectors/aliases.js'
+    const original = readFileSync(path.join(releaseArtifactRepositoryRoot, entry), 'utf8')
+    const first = await buildAsar({ [entry]: original })
+    const [hit] = scanReleaseArtifactAsar(first, { artifact: first }).findings
+    expect(hit).toMatchObject({ entry, ruleId: 'credential.quoted-assignment' })
+    expect(reviewedCodeReference(hit!, first)).toMatchObject({ entry })
+    expect(reviewedCodeReference({ ...hit!, ruleId: 'trace.diagnostic-entry' }, first)).toBeUndefined()
+    const changed = await buildAsar({ [entry]: original + '\nconst password = "fixture-value-123";' })
+    const [leak] = scanReleaseArtifactAsar(changed, { artifact: changed }).findings
+    expect(leak).toMatchObject({ entry, ruleId: 'credential.quoted-assignment', occurrences: 2 })
+    expect(reviewedCodeReference(leak!, changed)).toBeUndefined()
+  })
+
   it('真实 asar 里的凭据按条目命中，并归属到具体条目', async () => {
     const archive = await buildAsar({
       'package.json': '{"name":"boundary-probe","version":"1.0.0"}',

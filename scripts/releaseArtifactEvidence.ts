@@ -137,6 +137,9 @@ export async function readWindowsVersionEvidence(
   }
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    // execFile decodes stdout as UTF-8. Windows PowerShell otherwise uses the
+    // active console code page for non-ASCII product names.
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
     '$target = $env:COURSEWARE_RELEASE_ARTIFACT',
     "if ([string]::IsNullOrWhiteSpace($target)) { throw '缺少待校验产物路径' }",
     '$info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($target)',
