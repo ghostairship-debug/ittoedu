@@ -22,7 +22,7 @@ import { walkDocument, type DocumentBlock } from '../../shared/document/content'
 import { resolveFileDocumentImage } from '../../shared/document/fileImageReference'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { mapMarkdownRange } from '../../core/tools/ToolTargets'
-import { Redo2, Undo2 } from 'lucide-react'
+import { Redo2, Save, SaveAll, Undo2 } from 'lucide-react'
 import { FitRow } from '../ui/FitRow'
 import './documentCanvas.css'
 import { documentResourceReferences } from '../../shared/document/resources'
@@ -321,20 +321,35 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     }
     return session.close()
   }, preserveAndClose }))
-  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty || htmlPendingDraft, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
+  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突'
+    : committed ? documentSaveLabel({ ...committed, dirty: state.dirty || htmlPendingDraft, saving: state.saving }) : '正在打开'
+  const draftDetail = !state.conflict && committed && htmlPendingDraft ? '有未应用文字稿' : ''
+  const scriptDetail = pendingScripts.length ? `${pendingScripts.length} 份脚本未存` : ''
+  const saveStatus = scriptDetail ? '网页' + status : status
+  const statusText = [saveStatus, draftDetail, scriptDetail].filter(Boolean).join(' · ')
   const documentActions = <>
     {active && committed && <ElementCardIndicator documentId={committed.documentId} navigation={documentCardNavigation(setError)} />}
-    <span role="status" className="lesson-document-status" title={pendingScripts.join('、') || undefined}>
-      {pendingScripts.length ? `网页${status} · ${pendingScripts.length} 份脚本未存` : status}
+    <span role="status" className="lesson-document-status" aria-label={statusText}
+      title={pendingScripts.length ? statusText + '\n' + pendingScripts.join('、') : statusText}
+      data-state={state.saving ? 'saving' : state.conflict || committed?.saveError ? 'error'
+        : state.dirty || htmlPendingDraft || pendingScripts.length || committed?.binding.kind !== 'file' ? 'dirty' : 'saved'}>
+      {saveStatus}
+      {draftDetail && <span className="lesson-document-draft"><span> · </span>{draftDetail}</span>}
+      {scriptDetail && <> · {scriptDetail}</>}
     </span>
-    <button type="button" aria-label="撤销" title="撤销" disabled={!committed?.undoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.undo() }}><Undo2 size={16} aria-hidden="true" /></button>
-    <button type="button" aria-label="重做" title="重做" disabled={!committed?.redoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.redo() }}><Redo2 size={16} aria-hidden="true" /></button>
-    <span className="file-save-pair">
+    <span className="lesson-document-history" role="group" aria-label="编辑历史">
+      <button type="button" aria-label="撤销" title="撤销 · Ctrl+Z" disabled={!committed?.undoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.undo() }}><Undo2 size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="重做" title="重做 · Ctrl+Y" disabled={!committed?.redoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.redo() }}><Redo2 size={16} aria-hidden="true" /></button>
+    </span>
+    <span className="file-save-pair lesson-document-saves">
       <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={saveTitle}
-        onClick={() => { void saveFromButton() }}>{retryCopy ? '重试另存' : includeScripts ? '保存网页和脚本' : '保存'}</button>
-      {(!retryCopy || state.conflict || state.recovery) && <button type="button" disabled={!committed || state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void saveAs() }}>另存为</button>}
+        onClick={() => { void saveFromButton() }}><Save size={15} aria-hidden="true" />{retryCopy ? '重试另存' : includeScripts ? '保存网页和脚本' : '保存'}</button>
+      {(!retryCopy || state.conflict || state.recovery) && <button type="button" aria-label="另存为" title="另存为 · Ctrl+Shift+S"
+        disabled={!committed || state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void saveAs() }}>
+        <SaveAll size={15} aria-hidden="true" /><span>另存为</span>
+      </button>}
     </span>
-    <label><input type="checkbox" role="switch" checked={state.autoSave} disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} onChange={event => session.setAutoSave(event.target.checked)} />自动保存</label>
+    <label className="lesson-document-auto"><input type="checkbox" role="switch" checked={state.autoSave} disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} onChange={event => session.setAutoSave(event.target.checked)} />自动保存</label>
     {committed?.undoHead?.actor === 'agent' && !state.recovery && !state.conflict && <details className="lesson-document-more"><summary aria-label="文档更多操作">文件</summary>
       <div className="lesson-document-more__menu">
       <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void session.undoLatestAgent() }}>撤销最近 AI 修改</button>

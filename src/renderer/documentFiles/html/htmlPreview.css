@@ -36,7 +36,7 @@
 }
 .html-preview-pane__bars > .document-toolbar { flex: 1 1 max-content; }
 .html-document-editor > .html-document-editor__toolbar { flex: none; border-bottom: 1px solid var(--border); }
-.document-toolbar .html-document-editor__views { margin: 0 8px 0 0; }
+.document-toolbar .html-document-editor__views { margin-inline-end: 6px; }
 .document-toolbar .html-document-editor__views button[aria-pressed=true] {
   color: var(--green-deep); background: var(--panel-bg); font-weight: 600;
 }
@@ -50,8 +50,23 @@
 .html-document-editor__export, .html-preview-pane__display .document-canvas-zoom {
   padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--border);
 }
-.html-document-editor__export button { color: var(--green-deep); font-weight: 500; }
+.html-document-editor__export button.html-portable-export {
+  display: inline-block; color: var(--on-accent); background: var(--accent); font-weight: 600;
+}
+.html-document-editor__export button.html-portable-export:hover:not(:disabled) {
+  color: var(--on-accent); background: var(--accent-hover);
+}
 .html-document-editor__export select { font: inherit; }
+/* Avoid shifting the edited line when a pending inline draft adds detail.
+   At the narrowest widths the full message is in the title and accessible name. */
+@container document-editor (width < 1000px) {
+  .html-document-editor__toolbar .lesson-document-status { line-height: 15px; }
+  .lesson-document-draft { display: block; }
+  .lesson-document-draft > span { display: none; }
+}
+@container document-editor (width < 650px) {
+  .lesson-document-draft { display: none; }
+}
 /* Leave room for “本次修改” before the first edit, so the canvas stays put. */
 .html-preview-pane__bars > .html-preview-pane__toolbar:not(:has(.html-preview-pane__pages)) { flex-basis: 712px; }
 .html-preview-pane__toolbar > .html-preview-pane__edit { min-width: calc(4em + 36px); }
@@ -79,16 +94,35 @@
   .html-preview-pane__display .document-canvas-zoom > span { min-width: 42px; }
   .html-preview-pane__toolbar .html-preview-pane__more > summary { padding-inline: 5px; }
 }
-@container document-editor (width < 810px) {
-  .html-document-editor__utilities { width: 100%; justify-content: space-between; }
-  .html-document-editor__export { padding-left: 0; margin-left: 0; border-left: none; }
+@container document-editor (width < 890px) {
+  .html-document-editor__insert button span { display: none; }
+  .html-document-editor__insert button:has(svg) { width: 30px; padding-inline: 4px; }
 }
-@container document-editor (width < 530px) {
-  .html-preview-pane__bars > .document-toolbar,
-  .html-document-editor > .html-document-editor__toolbar { gap: 2px; padding-inline: 4px; }
-  .html-document-editor__toolbar .lesson-document-status { max-width: 100%; white-space: normal; }
-  .html-document-editor__toolbar .html-document-editor__views { margin: 0; }
-  .html-document-editor__toolbar .file-save-pair { gap: 0; }
+@container document-editor (width < 720px) {
+  .document-toolbar.html-document-editor__toolbar { font-size: 12px; gap: 2px; padding-inline: 5px; }
+  .html-document-editor__toolbar .html-document-editor__views { margin-inline-end: 0; }
+  .html-document-editor__toolbar .html-document-editor__views button { padding-inline: 5px; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] > svg { display: block; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] > span,
+  .html-document-editor__export .html-export-detail { display: none; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] { width: 29px; padding: 4px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-saves { gap: 1px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-auto { padding-inline: 2px; gap: 4px; }
+  .html-document-editor__utilities { gap: 2px; }
+  .html-document-editor__export { margin-left: 0; padding-left: 3px; }
+}
+@container document-editor (width < 580px) {
+  .html-preview-pane__bars > .document-toolbar.html-document-editor__toolbar,
+  .html-document-editor > .document-toolbar.html-document-editor__toolbar { padding-inline: 3px; gap: 1px; }
+  .html-document-editor__export .html-export-format,
+  .html-document-editor__toolbar .lesson-document-status[data-state]::before { display: none; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-status { margin-inline: 1px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-history button,
+  .html-document-editor__insert button:has(svg) { width: 27px; min-width: 27px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-auto { padding-inline: 0; }
+  .html-document-editor__toolbar .lesson-document-auto input[role=switch] { width: 23px; }
+  .html-document-editor__toolbar .html-document-editor__export select { padding-inline: 2px; }
+  .html-document-editor__export { padding-left: 0; border-left: 0; }
 }
 @container document-editor (width < 400px) {
   .html-document-editor__utilities { width: auto; }

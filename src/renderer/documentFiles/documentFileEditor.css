@@ -38,7 +38,46 @@
 @container document-editor (max-width: 929px) {
   .lesson-document-editor__header > .fit-row + .fit-row { border-top: 1px solid var(--border); }
 }
-.lesson-document-status { margin-right: 4px; color: var(--text-muted); }
+.document-toolbar .lesson-document-status {
+  color: var(--text-secondary); font-size: 12px; margin-inline: 2px 5px;
+}
+.lesson-document-status[data-state]::before {
+  display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  content: ''; border-radius: 50%; vertical-align: 2px; background: var(--success);
+}
+.lesson-document-status[data-state=dirty]::before { background: var(--apricot); }
+.lesson-document-status[data-state=saving]::before { background: var(--info); }
+.lesson-document-status[data-state=error] { color: var(--danger); }
+.lesson-document-status[data-state=error]::before { background: currentColor; }
+.lesson-document-history { display: inline-flex; align-items: center; }
+.document-toolbar .lesson-document-history button { width: 30px; padding-inline: 4px; }
+.document-toolbar .lesson-document-saves > button:first-child { font-weight: 600; }
+.document-toolbar .lesson-document-auto {
+  cursor: pointer; min-height: 29px; padding-inline: 4px; gap: 6px;
+  color: var(--text-secondary); border-radius: var(--radius-sm);
+}
+.lesson-document-auto:hover:not(:has(:disabled)) { background: var(--panel-bg-hover); color: var(--text-primary); }
+@media (forced-colors: none) {
+  .lesson-document-auto input[role=switch] {
+    appearance: none; display: flex; align-items: center; box-sizing: border-box;
+    width: 26px; height: 16px; padding: 2px; border: 0; border-radius: 9px;
+    background: var(--text-muted); color: var(--panel-bg); cursor: inherit;
+  }
+  .lesson-document-auto input[role=switch]::before {
+    content: ''; width: 12px; height: 12px; background: currentColor; border-radius: 50%;
+  }
+  .lesson-document-auto input[role=switch]:checked {
+    background: var(--accent); color: var(--on-accent); justify-content: flex-end;
+  }
+  .lesson-document-auto input[role=switch]:disabled { opacity: .5; cursor: default; }
+}
+.document-toolbar :is(.lesson-document-auto input, .lesson-document-history button, .lesson-document-saves button):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -1px;
+}
+.document-toolbar .lesson-document-auto input:focus-visible { outline-offset: 2px; }
+@container document-editor (width < 970px) {
+  .lesson-document-saves > button > svg { display: none; }
+}
 .lesson-document-more { position: relative; }
 .lesson-document-more__menu {
   position: absolute;
@@ -56,7 +95,6 @@
 .lesson-document-more__menu > button { justify-content: flex-start; }
 .html-document-editor__views {
   display: inline-flex;
-  margin-left: 6px;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-sm);
