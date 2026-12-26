@@ -2627,7 +2627,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
-          emptyContent={panelStart} messageReferences={id => {
+          emptyContent={panelStart} continuationNotice={continuationNotice} messageReferences={id => {
             const refs = historicalRegions.get(id)
             return refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
               disabled={busy} title="将原画面作为本条新引用" onClick={() => regionDraft.current?.reuse([item], id)}>

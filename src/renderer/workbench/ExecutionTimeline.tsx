@@ -34,6 +34,8 @@ export interface ExecutionTimelineProps {
   userMessages?: readonly ConversationMessage[]
   messageReferences?(messageId: string): React.ReactNode
   emptyContent?: React.ReactNode
+  /** The assistant renders this after the timeline, outside its observed bounds. */
+  continuationNotice?: string | null
   /** A fresh object requests the newest position after an explicit, confirmed submission. */
   latestRequest?: { conversationId: string; submissionId: string }
   /** The assistant opens search from its conversation menu; standalone timelines own a local affordance. */
@@ -459,7 +461,7 @@ function readingAnchor(node: HTMLElement, viewportTop: number) {
   return first ? { key: first.dataset.executionItem!, offset: readingTop(first) - viewportTop } : null
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
-  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
+  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent, continuationNotice }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
   const currentGroupEpoch = useRef(groupEpoch); currentGroupEpoch.current = groupEpoch
@@ -517,7 +519,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.
   const preview = page.end === page.total && previewRun?.input.conversationId === page.conversationId ? previewRun : undefined
-  const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, activityText, preview?.previewDeltas,
+  const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, continuationNotice, activityText, preview?.previewDeltas,
     historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onOpenHtmlReply), Boolean(onLocateDocument), imageResults, workspaceId,
     delegation?.interaction.selected[page.conversationId]]
   const itemLayout = (item: ExecutionTimelineWindowItem) => {

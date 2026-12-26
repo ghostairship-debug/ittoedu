@@ -57,6 +57,30 @@ it('pauses on a single line of upward scrolling and follows again at the fractio
   expect(host.scrollTop).toBe(height)
 })
 
+it('follows a late continuation notice outside the timeline unless reading history', () => {
+  const projection = { conversationId: 'failed', cursor: 1, items: [item(0)] }
+  const view = (notice: string | null) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={projection} continuationNotice={notice} />
+    {notice && <div role="alert">{notice}<button>继续此任务</button></div>}
+  </div>
+  const { rerender } = render(view(null))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, {
+    clientHeight: { value: 215 },
+    scrollHeight: { get: () => host.querySelector('[role="alert"]') ? 356 : 265 },
+  })
+  host.scrollTop = 50
+  fireEvent.scroll(host)
+  rerender(view('请检查连接配置'))
+  expect(host.scrollTop).toBe(host.scrollHeight)
+  rerender(view(null))
+  host.scrollTop = 10
+  fireEvent.scroll(host)
+  rerender(view('请检查连接配置'))
+  expect(host.scrollTop).toBe(10)
+  expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+})
+
 it('keeps the same part of a long reply visible when the final answer heading appears', () => {
   const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '分段观察记录' }] }
   const view = (done: boolean) => <div className="execution-assistant__history" data-testid="transcript">
