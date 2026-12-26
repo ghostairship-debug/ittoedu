@@ -65,6 +65,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [workspaceJump, setWorkspaceJump] = useState<RevealCell>()
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
   const [nextInput, setNextInput] = useState<string>()
+  const savingInput = useRef<CellDraft | undefined>(undefined)
   const resumeFocus = useRef<{ frame: HTMLElement; field: HTMLElement } | null>(null)
   const editVersion = useRef(0)
   const pendingCut = useRef<XlsxPendingCut | null>(null)
@@ -187,7 +188,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     editVersion.current++
     baseline.current ??= latest.current
     const key = draftKey(sheet.name, cell)
-    if (text === sourceText(cell)) drafts.current.delete(key); else drafts.current.set(key, { sheet: sheet.name, cell, text })
+    // While saving, returning to the old value is an edit relative to the
+    // submitted prefix, even if it matches the last displayed snapshot.
+    const saving = savingInput.current
+    if (text === sourceText(cell) && !(saving?.sheet === sheet.name && saving.cell === cell)) drafts.current.delete(key)
+    else drafts.current.set(key, { sheet: sheet.name, cell, text })
     if (notify) notifyDrafts()
   }
   function notifyDrafts() { const pending = drafts.current.size > 0 || columnDrafts.current.size > 0; if (!pending) baseline.current = null; onDirtyChange?.(pending); update(value => value + 1) }
@@ -212,28 +217,39 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       resumeFocus.current = { frame, field }
     busyRef.current = true; setBusy(true); setError(null)
   }
-  function canAdvanceDrafts(accepted: OfficeDocumentSnapshot) {
+  function canAdvanceDrafts(accepted: OfficeDocumentSnapshot, saved?: CellDraft) {
     if (accepted.inspection.format !== 'xlsx' || !sheet) return false
     const updated = accepted.inspection.sheets.find(item => sheetKey(item) === sheetKey(sheet))
     if (!updated || updated.name !== sheet.name) return false
     for (const draft of drafts.current.values()) {
       if (draft.sheet !== sheet.name) return false
+      if (saved?.cell === draft.cell) continue
       const before = cells.get(draft.cell), after = updated.cells.find(value => value.cell === draft.cell)
       if (before?.formula !== after?.formula || before?.formula === undefined && (before?.value ?? null) !== (after?.value ?? null)) return false
     }
     return true
   }
-  function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding'], advance?: string): Promise<boolean> {
+  function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding'], advance?: string, save?: () => Promise<boolean>): Promise<boolean> {
     const pending = inFlight.current
     if (pending && (embedded || extra.length)) return extra.length ? Promise.resolve(false) : pending
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return Promise.resolve(false) }
     // Capture only the entries confirmed so far. Later keystrokes stay in the
     // same draft map and cannot be submitted or cleared by an earlier receipt.
     const confirmed = new Map(drafts.current)
-    if (advance && !embedded && sheet && !confirmed.has(draftKey(sheet.name, advance))) setNextInput(advance)
+    const field = save && document.activeElement instanceof HTMLElement && grid.current?.viewport()?.contains(document.activeElement)
+      ? document.activeElement.dataset.cell : undefined
+    const current = field && sheet ? confirmed.get(draftKey(sheet.name, field)) : undefined
+    const saving = current !== savingInput.current ? current : undefined
+    if (saving) { savingInput.current = saving; cellEntry.current = null }
+    if (field && !embedded) setNextInput(field)
+    else if (advance && !embedded && sheet && !confirmed.has(draftKey(sheet.name, advance))) setNextInput(advance)
     else setNextInput(undefined)
-    const submit = () => apply(extra, expectedBinding, confirmed)
+    const submit = async () => {
+      if (!await apply(extra, expectedBinding, confirmed, saving)) return false
+      return save ? save() : true
+    }
     const action = (pending ? pending.then(ok => ok && submit()) : submit()).finally(() => {
+      if (saving && savingInput.current === saving) savingInput.current = undefined
       if (inFlight.current !== action) return
       inFlight.current = undefined
       setNextInput(undefined)
@@ -241,10 +257,10 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     inFlight.current = action
     return action
   }
-  async function apply(extra: Edit[], expectedBinding: OfficeDocumentSnapshot['binding'] | undefined, confirmed: Map<string, CellDraft>): Promise<boolean> {
+  async function apply(extra: Edit[], expectedBinding: OfficeDocumentSnapshot['binding'] | undefined, confirmed: Map<string, CellDraft>, saving?: CellDraft): Promise<boolean> {
     const edits: Edit[] = []
     for (const [key, value] of confirmed) {
-      if (drafts.current.get(key) !== value) continue
+      if (drafts.current.get(key) !== value && saving !== value) continue
       edits.push({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) })
     }
     edits.push(...columnDrafts.current.values())
@@ -260,13 +276,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       // A receipt can also contain edits merged by the owner. Keep the
       // observed version for its three-way merge if a later target changed.
       if (!drafts.current.size) baseline.current = null
-      else if (canAdvanceDrafts(accepted)) baseline.current = accepted
+      else if (canAdvanceDrafts(accepted, saving)) baseline.current = accepted
       notifyDrafts()
       return true
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false }
     finally { busyRef.current = false; setBusy(false) }
   }
-  useImperativeHandle(ref, () => ({ flush: () => commit() }))
+  useImperativeHandle(ref, () => ({ flush: () => commit(), flushForSave: save => commit([], undefined, undefined, save) }))
   useLayoutEffect(() => {
     if (!resumeFocus.current) return
     const { frame, field } = resumeFocus.current

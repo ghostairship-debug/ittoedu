@@ -749,7 +749,8 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   }
   async function saveOffice(id: string, automatic = false): Promise<boolean> {
     const existing = officeSaves.current.get(id)
-    if (existing) {
+    const capture = officeEditors.current.get(id)?.flushForSave
+    if (existing && (!capture || tabsRef.current.find(tab => tab.id === id)?.officeSaveAsPending)) {
       const completed = await existing
       const tab = tabsRef.current.find(item => item.id === id)
       if (!tab || tab.officeError || (!completed && (!tab.dirty || tab.officeSaveAsFailure))) return false
@@ -758,18 +759,27 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       if (officeSaves.current.get(id) === existing) officeSaves.current.delete(id)
       return saveOffice(id, automatic)
     }
-    const saving = Promise.resolve().then(async () => {
-      clearOfficeAutoSave(id)
-      if (!await drainOfficeInputs(id, automatic)) return false
+    const publish = async () => {
+      const mutation = officeMutations.current.get(id)
+      if (mutation) try { await mutation } catch { return false }
       const tab = tabsRef.current.find(item => item.id === id)
       if (!tab || automatic && (!tab.officeAutoSave || tab.officeSaveAsFailure || tab.officeClosePending || officeAutoSaveSuspended.current)) return false
       try {
         if (tab.pptxSnapshot?.draftDirty) await mutatePptx(id, { type: 'pptx-preview.save', binding: tab.pptxSnapshot.binding })
         if (tab.officeSnapshot?.draftDirty) await mutateOffice(id, { type: 'office-document.save', binding: tab.officeSnapshot.binding })
-        const saved = !tabsRef.current.find(item => item.id === id)?.dirty
-        if (saved && tab.officeSaveAsFailure) updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: undefined }))
-        return saved
+        return true
       } catch { return false }
+    }
+    const saving = Promise.resolve().then(async () => {
+      clearOfficeAutoSave(id)
+      // A spreadsheet can keep receiving native input during calculation.
+      // Capture each save at the keystroke, with the disk write in the same
+      // sequence as Enter. Closing and other consumers still drain all input.
+      const written = capture ? await capture(publish) : await drainOfficeInputs(id, automatic) && await publish()
+      if (!written) return false
+      const tab = tabsRef.current.find(item => item.id === id)
+      if (tab && !tab.dirty && tab.officeSaveAsFailure) updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: undefined }))
+      return !!tab && !tab.dirty
     })
     officeSaves.current.set(id, saving)
     try { return await saving }
