@@ -1183,7 +1183,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const parts: string[] = []
   if (record.remainingGoal?.length) parts.push('剩余工作：' + record.remainingGoal.join('；'))
   if (record.status === 'stopped') parts.push('任务已停止')
-  else if (record.failure?.message) parts.push(record.failure.message)
+  else if (record.failure?.message) parts.push(record.failure.message.replace(/。$/, ''))
   else if (record.status === 'partial') {
     const message = executionCompletionIssues(record).at(-1)?.message
     if (message) parts.push(message)

@@ -62,6 +62,17 @@ function classifyProviderSignature(message: string | undefined): string | null {
   return null
 }
 
+function httpFailureMessage(kind: ModelFailure['kind'], status: number): string {
+  const http = `（HTTP ${status}）`
+  switch (kind) {
+    case 'auth': return `模型连接认证或授权失败${http}。请检查登录状态、密钥或账号权限。`
+    case 'quota': return `模型服务拒绝了本次请求${http}。请核对可用额度和计费设置。`
+    case 'rate-limit': return `模型服务暂时限制请求${http}。请稍后再试。`
+    case 'server': return `模型服务暂时不可用${http}。请等待服务恢复。`
+    default: return `模型服务返回 HTTP ${status}。请检查连接配置。`
+  }
+}
+
 /** Bounded, credential-free classification of a provider HTTP error. Never exports provider body text;
  *  callers may rely only on the fixed `code` and the sanitized host message. */
 export async function httpFailure(response: Response): Promise<Pick<ModelFailure, 'code' | 'httpStatus' | 'kind'> & { message: string }> {
@@ -79,7 +90,7 @@ export async function httpFailure(response: Response): Promise<Pick<ModelFailure
     ? '模型或传输超出上下文长度；请缩小上下文后重试。'
     : signature === 'invalid-tool-schema'
       ? '工具参数 schema 不被提供方接受；请检查 tool 声明后重试。'
-      : `模型服务返回 HTTP ${status}；详见 kind 决定是否重试。`
+      : httpFailureMessage(kind, status)
   return { code, message, httpStatus: status, kind }
 }
 /** Known server SSE failures retain HTTP 200 and fixed safe metadata, never their arbitrary payload. */

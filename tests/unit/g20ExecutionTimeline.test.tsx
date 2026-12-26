@@ -9,6 +9,16 @@ afterEach(cleanup)
 const item = (index: number, type: ExecutionItem['type'] = 'text', data: ExecutionItem['data'] = {}): ExecutionItem => ({ taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type, time: index, sequence: index + 1, data, content: [] })
 function expand(card: HTMLElement) { const details = card.querySelector('details')!; act(() => { details.open = true; fireEvent(details, new Event('toggle')) }); return details }
 
+it('labels a failed run once and keeps its reason available in the details', () => {
+  const failure = { ...item(0, 'run.end', { label: '执行失败', status: 'failed' }),
+    content: [{ kind: 'text' as const, text: '模型连接认证失败（HTTP 401）。' }] }
+  render(<ExecutionTimeline projection={{ conversationId: 'failed', cursor: 1, items: [failure] }} />)
+  const card = screen.getByRole('article', { name: '任务结果' })
+  expect(card.querySelector('summary')).toHaveTextContent('执行失败')
+  expect(card.querySelector('summary')).not.toHaveTextContent('· 失败')
+  expect(expand(card)).toHaveTextContent('HTTP 401')
+})
+
 it('keeps the newly opened tool group in view while new events arrive and offers each file once', () => {
   const projection = { conversationId: 'review', cursor: 2, items: [
     item(0, 'tool', { label: '读取文档', status: 'completed' }),

@@ -294,6 +294,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const heading = item.type === 'text' && item.data.applicationStatus === 'unchanged'
     ? '回复已保留，未修改当前稿'
     : readableExecutionData(item.data.label || (item.type === 'tool' ? item.data.toolName : undefined) || titles[item.type])
+  const repeatedFailure = item.type === 'run.end' && heading === '执行失败' && displayedStatus === '失败'
   const savedFile = isSavedFile(item)
   const editConflict = item.type === 'tool' && item.source === 'builtin' && facts.application === 'conflict'
     && (item.data.toolName === 'text.replace' || item.data.toolName === 'project.apply')
@@ -331,7 +332,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const isCollapsible = item.type !== 'text'
   return <article data-execution-item={`${item.runId}:${item.itemId}`} className={`execution-timeline__card execution-timeline__card--${item.type.replace('.', '-')}`} aria-label={titles[item.type]}>
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
-      <summary><strong>{heading}</strong>{displayedStatus && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}
+      <summary><strong>{heading}</strong>{displayedStatus && !repeatedFailure && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}
         {item.type === 'run.end' && 'body' in item && <RunTime time={item.time} startedAt={item.runStartedAt} />}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
