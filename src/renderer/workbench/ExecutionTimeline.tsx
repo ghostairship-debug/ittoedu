@@ -505,23 +505,32 @@ function timelineItems(node: HTMLElement): HTMLElement[] {
   // descendants, including other timelines with their own scroll positions.
   return [...node.children].filter((item): item is HTMLElement => item.hasAttribute('data-execution-item'))
 }
-function readingTop(row: HTMLElement) {
+function readingContent(row: HTMLElement) {
   // Completion and interruption can insert a heading above a long reply.
   // Keep the text under the reader's eyes in place when that happens.
   const body = row.classList.contains('execution-timeline__card--text')
     ? row.querySelector(':scope > .execution-timeline__content') : null
-  return (body ?? row).getBoundingClientRect().top
+  return body ?? row
 }
-function readingAnchor(node: HTMLElement, viewportTop: number) {
-  const rows = timelineItems(node)
+function firstVisibleBlock<T extends Element>(rows: ArrayLike<T>, viewportTop: number) {
   let start = 0, end = rows.length
   while (start < end) {
     const middle = Math.floor((start + end) / 2)
     if (rows[middle].getBoundingClientRect().bottom <= viewportTop) start = middle + 1
     else end = middle
   }
-  const first = rows[start]
-  return first ? { key: first.dataset.executionItem!, offset: readingTop(first) - viewportTop } : null
+  return rows[start]
+}
+function readingAnchor(node: HTMLElement, viewportTop: number) {
+  const first = firstVisibleBlock(timelineItems(node), viewportTop)
+  if (!first) return null
+  const content = readingContent(first)
+  const offset = content.getBoundingClientRect().top - viewportTop
+  // Rewrapping earlier paragraphs can move the reader by many lines within one reply.
+  const block = offset < 0 && content.classList.contains('execution-reply') && content.children.length > 1
+    ? firstVisibleBlock(content.children, viewportTop) : undefined
+  return { key: first.dataset.executionItem!, offset,
+    block: block && { node: block, offset: block.getBoundingClientRect().top - viewportTop } }
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent, continuationNotice }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
@@ -535,7 +544,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   const [localSearchOpen, setLocalSearchOpen] = useState(false)
   const region = useRef<HTMLElement>(null), scroller = useRef<HTMLElement | null>(null), follow = useRef(saved?.following ?? true)
   const probeVisibility = useRef<() => void>(() => {})
-  const cursor = useRef(page.cursor), ticket = useRef(0), anchor = useRef<{ key: string; offset: number } | null>(null)
+  const cursor = useRef(page.cursor), ticket = useRef(0), anchor = useRef<ReturnType<typeof readingAnchor>>(null)
   const snapshot = useRef(snapshotVersion)
   if (snapshot.current !== snapshotVersion) cursor.current = page.cursor
   snapshot.current = snapshotVersion
@@ -697,7 +706,10 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     if (follow.current) host.scrollTop = host.scrollHeight
     else if (anchor.current) {
       const item = timelineItems(timeline).find(node => node.dataset.executionItem === anchor.current!.key)
-      if (item) host.scrollTop += readingTop(item) - host.getBoundingClientRect().top - anchor.current.offset
+      if (!item) return
+      const { block, offset } = anchor.current
+      const target = block && item.contains(block.node) ? block : { node: readingContent(item), offset }
+      host.scrollTop += target.node.getBoundingClientRect().top - host.getBoundingClientRect().top - target.offset
     }
   }
   useLayoutEffect(() => {

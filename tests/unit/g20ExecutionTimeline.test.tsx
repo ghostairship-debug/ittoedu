@@ -116,6 +116,36 @@ it('keeps the same part of a long reply visible when the final answer heading ap
   } finally { rect.mockRestore() }
 })
 
+it('keeps the visible paragraph when a long reply reflows between a document and the side panel', () => {
+  const reply = { ...item(0), content: [{ kind: 'text' as const, text: '上游\n\n浅滩\n\n下游' }] }
+  const view = (cursor: number) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'reflow', cursor, items: [reply] }} />
+  </div>
+  const { rerender } = render(view(1))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, { clientHeight: { value: 200 }, scrollHeight: { value: 1400 } })
+  const card = screen.getByRole('article', { name: '回复' })
+  let firstHeight = 350
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (!card.contains(this)) return new DOMRect()
+    const paragraph = this.tagName === 'P'
+    const top = paragraph && this.textContent !== '上游' ? firstHeight + (this.textContent === '下游' ? 180 : 0) : 0
+    const height = paragraph ? this.textContent === '上游' ? firstHeight : 180 : 1400
+    return new DOMRect(0, top - host.scrollTop, 300, height)
+  })
+  try {
+    host.scrollTop = 360
+    fireEvent.scroll(host)
+    firstHeight = 720
+    rerender(view(2))
+    expect(host.scrollTop).toBe(730)
+    firstHeight = 350
+    rerender(view(3))
+    expect(host.scrollTop).toBe(360)
+    expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+  } finally { rect.mockRestore() }
+})
+
 it('focuses an explicitly opened history search and returns Escape to its trigger after composition', () => {
   const search = vi.fn(), close = vi.fn()
   const view = (open: boolean) => <><button>搜索历史</button>
