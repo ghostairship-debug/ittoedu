@@ -64,7 +64,7 @@ it('restores the worksheet address and scroll offsets on tab return but prioriti
   const { view, onEdit, onSave } = editor()
   const { rerender } = render(view(request()))
   const choose = async (name: string) => {
-    const tab = screen.getByRole('button', { name, exact: true })
+    const tab = screen.getByRole('button', { name })
     fireEvent.click(tab)
     await waitFor(() => expect(tab).toHaveAttribute('aria-pressed', 'true'))
   }
