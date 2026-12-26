@@ -134,6 +134,48 @@ it('shares selection between the horizontal strip, grid and chapter list and mov
   expect(screen.getByTitle('结语')).toHaveAttribute('aria-current', 'page')
 })
 
+it('finds the requested page number among same-named imports and identifies the page being renamed', async () => {
+  const same = '湖岸观察'
+  const { click, rename, session } = setup(project => {
+    project.deck.pages[0].title = same
+    project.deck.pages[1].title = same
+  })
+  await click('页面总览')
+  const search = screen.getByLabelText('搜索页面和章节')
+  await userEvent.type(search, '2')
+  // The third page has "2" in its internal path, not its page number.
+  expect(screen.queryByTitle('小结')).toBeNull()
+  expect(screen.getByTitle(same)).not.toHaveAttribute('aria-current')
+  expect(session.undoDepth).toBe(0)
+  await click('页面选项 · 第 2 页 · ' + same)
+  await click('改名')
+  expect(screen.getByText('重命名第 2 页')).toBeVisible()
+  await rename('页面名称', '黄昏观测')
+  expect(screen.getByTitle('黄昏观测')).toHaveAttribute('aria-current', 'page')
+  expect(session.snapshot().deck.pages.map(p => p.title)).toEqual([same, '黄昏观测', '小结', '结语'])
+  expect(session.undoDepth).toBe(1)
+})
+
+it('reveals the actual selection after leaving search results or renaming a match', async () => {
+  const { click, rename, session } = setup()
+  await click('章节与页序')
+  const search = screen.getByLabelText('搜索页面和章节')
+  await userEvent.type(search, '开场')
+  await click('下一页')
+  expect(screen.getByTitle('实验')).toHaveAttribute('aria-current', 'page')
+  expect(search).toHaveValue('')
+  await userEvent.type(search, '实验')
+  await click('重命名页面')
+  await rename('页面名称', '原理')
+  expect(screen.getByTitle('原理')).toHaveAttribute('aria-current', 'page')
+  expect(search).toHaveValue('')
+  await userEvent.type(search, '结语')
+  expect(screen.queryByTitle('原理')).toBeNull()
+  await click('定位当前页')
+  expect(screen.getByTitle('原理')).toHaveAttribute('aria-current', 'page')
+  expect(session.undoDepth).toBe(1)
+})
+
 it('uses a surviving gap anchor, including a selected page on either side of the gap', () => {
   const { session } = setup()
   const operations = movePages(session.snapshot().deck.pages, ['3', '0'], 2)

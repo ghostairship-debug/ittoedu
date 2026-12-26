@@ -1,7 +1,7 @@
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, CornerDownRight,
-  Ellipsis, Flag, FolderPlus, LayoutGrid, ListTree, Pencil, Plus, Search, Trash2, X, type LucideIcon,
+  Ellipsis, Flag, FolderPlus, LayoutGrid, ListTree, LocateFixed, Pencil, Plus, Search, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { chapterMembers, chapterOperations, usesToc, type ChapterAction } from '../../core/v2/chapterOperations'
 import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
@@ -41,10 +41,19 @@ function action(Icon: LucideIcon, label: string, click: () => void, disabled = f
 export function GlxPageRail(props: Props) {
   const { project, pageId, readOnly, onPage, onEdit, onAdd, onError, selectedPages, onSelectPages } = props
   const { deck } = project, { pages } = deck
-  const order = new Map(pages.map((p, i) => [p.id, i]))
+  const { order, duplicateTitles } = useMemo(() => {
+    const order = new Map<string, number>(), titles = new Set<string>(), duplicateTitles = new Set<string>()
+    pages.forEach((item, i) => {
+      order.set(item.id, i)
+      if (titles.has(item.title)) duplicateTitles.add(item.title)
+      titles.add(item.title)
+    })
+    return { order, duplicateTitles }
+  }, [pages])
   const index = order.get(pageId) ?? 0, page = pages[index], entry = entryPage(project)
   const current = useRef<HTMLButtonElement>(null), anchor = useRef(page.id)
   const rail = useRef<HTMLFieldSetElement>(null)
+  const pageList = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<View>('strip')
   const [search, setSearch] = useState('')
   const [folded, fold] = useState<string[]>([])
@@ -70,8 +79,10 @@ export function GlxPageRail(props: Props) {
   const multiple = ids.length > 1
   const expanded = view === 'grid' || view === 'list'
   const query = expanded ? search.trim().toLocaleLowerCase() : ''
-  const matches = (item: Page) => [item.title, item.path, ...chapterOf(item), String(order.get(item.id)! + 1)]
-    .some(text => text.toLocaleLowerCase().includes(query))
+  // A page number should not match the random digits in a web import's directory.
+  const pageNumber = /^\d+$/.test(query) ? Number(query) : undefined
+  const matches = (item: Page) => [item.title, ...chapterOf(item)].some(text => text.toLocaleLowerCase().includes(query))
+    || (pageNumber === undefined ? item.path.toLocaleLowerCase().includes(query) : order.get(item.id)! + 1 === pageNumber)
 
   function close() { setEditing(undefined); setDeletion(undefined) }
   useEffect(() => {
@@ -79,10 +90,38 @@ export function GlxPageRail(props: Props) {
     const timer = window.setTimeout(() => setNotice(''), 5500)
     return () => window.clearTimeout(timer)
   }, [notice])
-  function switchView(next: View) { close(); setView(next) }
+  function switchView(next: View) {
+    close()
+    if (next === 'strip') setSearch('')
+    setView(next)
+  }
+  const lastPage = useRef({ id: page.id, title: page.title, index })
+  const wasRenaming = useRef(false)
+  function revealPage() { current.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }
   useLayoutEffect(() => {
-    current.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [page.id, index, view, query])
+    if (!pageList.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(revealPage)
+    observer.observe(pageList.current)
+    return () => observer.disconnect()
+  }, [view])
+  useLayoutEffect(() => {
+    const last = lastPage.current
+    lastPage.current = { id: page.id, title: page.title, index }
+    // Searching never changes the selection. Keep a page visible after an
+    // explicit move or rename takes it out of the current results.
+    if (last.id !== page.id || last.title !== page.title || last.index !== index) {
+      if (query && !matches(page)) setSearch('')
+      unfoldCurrent()
+    }
+    revealPage()
+  }, [page.id, page.title, index, view, query, folded])
+  useLayoutEffect(() => {
+    if (editing?.kind === 'page') wasRenaming.current = true
+    else if (wasRenaming.current && !busy && current.current) {
+      wasRenaming.current = false
+      if (document.activeElement === document.body) current.current.focus({ preventScroll: true })
+    }
+  }, [editing, busy, query, folded])
   useEffect(() => {
     if (!deletion) return
     if (deletion.project !== project || !deletion.impact.removed.some(p => p.id === page.id)) close()
@@ -210,7 +249,8 @@ export function GlxPageRail(props: Props) {
           <span className="glx-rail-text">{item.title}</span>
         </span>
       </button>
-      <button type="button" title="页面选项" aria-label={'页面选项 · ' + item.title} onClick={options}>
+      <button type="button" title="页面选项"
+        aria-label={'页面选项 · ' + (duplicateTitles.has(item.title) ? '第 ' + (i + 1) + ' 页 · ' : '') + item.title} onClick={options}>
         <Ellipsis size={15} aria-hidden />
       </button>
     </div>
@@ -260,6 +300,16 @@ export function GlxPageRail(props: Props) {
     } else move(ids, order.get(target.ids.at(-1)!)! + 1, target.path)
   }
   const list = tree(deck.toc)
+  function unfoldCurrent() {
+    const next = folded.filter(key => !sections.get(key)?.ids.includes(page.id))
+    if (next.length !== folded.length) fold(next)
+  }
+  function locateCurrent() {
+    if (!expanded) switchView('strip')
+    setSearch('')
+    unfoldCurrent()
+    requestAnimationFrame(() => current.current?.focus())
+  }
   const path = chapterOf(page)
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
@@ -346,12 +396,17 @@ export function GlxPageRail(props: Props) {
             onEdit={onEdit} run={run} onInnerPage={props.onInnerPage} />}
         {!!page.demo && <PageDemoButton key={page.id} {...props} page={page} program={program} />}
       </div>
-      {expanded && <label><Search size={15} /><input aria-label="搜索页面和章节" placeholder="搜索页面和章节"
+      {view !== 'strip' && <button type="button" className="glx-rail-current" onClick={locateCurrent}
+        title={'定位当前页 · 第 ' + (index + 1) + ' 页 · ' + page.title} aria-label="定位当前页">
+        <LocateFixed size={14} aria-hidden />
+        <span className="glx-rail-text">{query && !matches(page) ? '显示当前页' : '当前页'} · {page.title}</span>
+      </button>}
+      {expanded && <label><Search size={15} /><input type="search" aria-label="搜索页面和章节" placeholder="按页码、页名或章节搜索"
         value={search} onChange={e => setSearch(e.target.value)} /></label>}
       {multiple && <button className="glx-rail-clear" title="取消多选" onClick={() => select(page.id)}>已选 {ids.length} 页 <X size={12} /></button>}
     </div>
     {view !== 'collapsed' && <>
-      <div className="glx-rail-tree" title="Ctrl 增减选择 · Shift 连选 · 拖动调序" onWheel={event => {
+      <div ref={pageList} className="glx-rail-tree" title="Ctrl 增减选择 · Shift 连选 · 拖动调序" onWheel={event => {
         if (expanded || event.deltaX || event.ctrlKey) return
         event.currentTarget.scrollLeft += event.deltaY
       }}>{list}
@@ -372,6 +427,7 @@ export function GlxPageRail(props: Props) {
     </>}
     {chapterMenu}
     {editing?.kind === 'page' && <div className="glx-rail-pop">
+      <strong>重命名第 {(order.get(editing.id) ?? index) + 1} 页</strong>
       {nameForm('页面名称', pages[order.get(editing.id) ?? index].title, title =>
         run(() => onEdit([{ op: 'page.update', pageId: editing.id, patch: { title } }])))}
     </div>}

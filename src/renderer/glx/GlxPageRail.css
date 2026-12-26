@@ -61,6 +61,15 @@
 .glx-rail-head>div span { font-size: 11px; white-space: nowrap; }
 .glx-page-rail[data-view=strip] .glx-rail-head { flex-direction: column; gap: 0; flex-wrap: nowrap; }
 .glx-rail-head label { width: min(240px,45%); margin-left: auto; }
+.glx-page-rail[data-view=collapsed] .glx-rail-head { width: 100%; flex-wrap: nowrap; }
+.glx-rail-head button.glx-rail-current {
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 36%;
+  padding-inline: 6px;
+  color: var(--accent);
+}
+.glx-rail-head button.glx-rail-current:enabled:hover { color: var(--accent); background: var(--accent-faint); }
 .glx-rail-head button.glx-rail-clear { height: 20px; font-size: 11px; color: var(--accent); }
 .glx-rail-tree {
   display: flex;
