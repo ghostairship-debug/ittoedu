@@ -75,6 +75,28 @@ it('waits for activation, selects the exact cell and object by marker without co
   expect(callbacks.onEdit).not.toHaveBeenCalled()
 })
 
+it('reveals the current slide in the rail without moving focus or undoing manual scrolling on rerender', async () => {
+  const callbacks = props()
+  const ui = render(<PptxFileEditor {...callbacks} />)
+  const second = await screen.findByRole('button', { name: '幻灯片 2' })
+  const first = screen.getByRole('button', { name: '幻灯片 1' })
+  const rail = second.closest('ol')!
+  rail.getBoundingClientRect = () => new DOMRect(0, 100, 140, 120)
+  first.getBoundingClientRect = () => new DOMRect(0, 100 - rail.scrollTop, 140, 80)
+  second.getBoundingClientRect = () => new DOMRect(0, 190 - rail.scrollTop, 140, 80)
+  const canvas = screen.getByTestId('pptx-edit-surface')
+  canvas.focus()
+  fireEvent.click(second)
+  expect(rail.scrollTop).toBe(50)
+  expect(canvas).toHaveFocus()
+  rail.scrollTop = 25
+  ui.rerender(<PptxFileEditor {...callbacks} name="课堂版.pptx" />)
+  expect(rail.scrollTop).toBe(25)
+  fireEvent.click(first)
+  expect(rail.scrollTop).toBe(0)
+  expect(canvas).toHaveFocus()
+})
+
 it('keeps the panned slide on tab return but recenters for zoom, fit and explicit field navigation', async () => {
   const callbacks = props()
   const ui = render(<PptxFileEditor {...callbacks} active />)

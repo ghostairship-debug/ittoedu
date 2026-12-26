@@ -1,5 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowBigRight, ArrowDown, ArrowUp, Bold, Circle,
   ClipboardPaste, Copy, CopyPlus, Crop, Check, ImagePlus, PanelBottomClose, PanelRightClose, Eraser, ExternalLink, Group, Hand, Image, Italic, Layers, List, ListOrdered,
@@ -538,6 +538,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const canvas = view.current?.element ?? surface.current
     canvas?.focus({ preventScroll: true })
   }
+  function revealCurrentPage() {
+    const rail = root.current?.querySelector('.pptx-editor__pages ol')
+    const current = rail?.querySelector('[aria-current="page"]')
+    if (!rail || !current) return
+    const bounds = rail.getBoundingClientRect(), item = current.getBoundingClientRect()
+    if (item.top < bounds.top) rail.scrollTop += item.top - bounds.top
+    else if (item.bottom > bounds.bottom) rail.scrollTop += item.bottom - bounds.bottom
+  }
   function navigate(id: SlideId, target?: Selection) {
     if (composing.current || propertyDraft.current) { setError('请先完成当前输入。'); return }
     setPropertyTarget(null); setContextMenu(null)
@@ -564,10 +572,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         // A previously panned or enlarged slide can leave the target off screen.
         if (zoomRef.current) setZoom(0)
         else if (viewport.current) centerPptxViewport(viewport.current)
-        requestAnimationFrame(() => {
-          if (view.current?.slideId === target.slide)
-            root.current?.querySelector('.pptx-editor__pages [aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' })
-        })
+        if (target.slide === page) revealCurrentPage()
       } catch (reason) { setError(message(reason)) }
       finally { request.handled() }
     }
@@ -633,6 +638,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const tableHasCell = selection.kind === 'table' && selection.cells.length > 0 || selection.kind === 'text' && Boolean(selection.cell)
   const tableProperties = session.current && page ? queryPptxTableSelection(session.current.editor, page) : null
   const index = page ? slides.indexOf(page) : 0
+  // Follow keyboard navigation and slide reordering. Typing or rendering a
+  // thumbnail must leave a manually scrolled rail and the canvas focus alone.
+  useLayoutEffect(() => { if (page && !playing) revealCurrentPage() }, [page, index, playing])
   const button = (label: ReactNode, title: string, action: () => void, disabled = false) =>
     <button type="button" title={title} aria-label={title} disabled={!canEdit || disabled} onClick={action}>{label}</button>
   const scales = [25, 50, 75, 100, 125, 150, 200, 300]
