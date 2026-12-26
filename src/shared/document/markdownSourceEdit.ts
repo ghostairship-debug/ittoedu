@@ -11,7 +11,10 @@ function comparable(block: DocumentBlock): unknown {
   const result: Record<string, unknown> = { ...block }
   if (block.type !== 'course-instance') delete result.id
   if (block.type === 'list') result.items = block.items.map(item => item.content)
-  if (block.type === 'table') { result.columns = block.columns.map(column => column.header); result.rows = block.rows.map(row => block.columns.map(column => row.cells[column.id])) }
+  if (block.type === 'table') {
+    result.columns = block.columns.map(({ header, textAlign }) => ({ header, textAlign }))
+    result.rows = block.rows.map(row => block.columns.map(column => row.cells[column.id]))
+  }
   if (block.type === 'section') result.blocks = block.blocks.map(comparable)
   if (block.type === 'course-instance' && block.blocks !== undefined) result.blocks = block.blocks.map(comparable)
   return result

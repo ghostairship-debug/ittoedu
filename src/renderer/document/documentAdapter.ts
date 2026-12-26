@@ -50,6 +50,7 @@ function blockNode(block: DocumentBlock): PMNode {
   switch (block.type) {
     case 'table': {
       const caption: PMNode[] = []
+      const alignments = new Map(block.columns.map(column => [column.id, column.textAlign]))
       // Seed every declared row, including rows covered entirely by a merge.
       const cells = new Map<string | null, PMNode[]>()
       if (block.headerEnabled !== false) cells.set(null, [])
@@ -57,9 +58,9 @@ function blockNode(block: DocumentBlock): PMNode {
       for (const { key, content, tableCell } of documentVisibleTextSlots(block)) {
         const slot = schema.nodes.slot.create({ key }, inlineNodes(content))
         if (!tableCell) { caption.push(slot); continue }
-        const { rowId, columnSpan, rowSpan } = tableCell
-        cells.get(rowId)!.push(rowId === null ? schema.nodes.table_header.create(null, slot)
-          : schema.nodes.table_cell.create({ colspan: columnSpan, rowspan: rowSpan }, slot))
+        const { rowId, columnId, columnSpan, rowSpan } = tableCell
+        const cell = rowId === null ? schema.nodes.table_header : schema.nodes.table_cell
+        cells.get(rowId)!.push(cell.create({ colspan: columnSpan, rowspan: rowSpan, textAlign: alignments.get(columnId) ?? null }, slot))
       }
       const rows = Array.from(cells.values(), row => schema.nodes.table_row.create(null, row))
       return schema.nodes.table_container.create(attrs, [...caption, schema.nodes.table.create(null, rows)])
@@ -210,7 +211,8 @@ export function renewEditorIdentities(doc: PMNode, createId: () => string, copie
                 if (target.cells[id].inlines.length) target.cells[id] = { inlines: [] }
               }
             }
-            cells.push(key && slot ? cell.type.create(cell.attrs,schema.nodes.slot.create({key},slot.content),cell.marks):cell)
+            cells.push(key && slot ? cell.type.create({ ...cell.attrs, textAlign: column.textAlign ?? null },
+              schema.nodes.slot.create({ key }, slot.content), cell.marks) : cell)
           })
           rows.push(row.type.create(row.attrs,cells,row.marks))
         })
