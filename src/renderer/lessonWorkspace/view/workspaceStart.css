@@ -78,12 +78,17 @@
   border-radius: 10px;
 }
 .workspace-entry__items i { flex: none; width: 7px; height: 7px; background: var(--apricot); border-radius: 50%; }
-.workspace-entry__identity {
+.workspace-entry__identity, .workspace-entry__items .workspace-tab-caption {
   min-width: 0;
   flex: 1;
   display: grid;
   gap: 2px;
   grid-template-columns: minmax(0, 1fr);
+}
+.workspace-entry__items .workspace-tab-caption small { font-size: 12px; line-height: 17px; color: var(--green-deep); }
+.workspace-entry__items .workspace-tab-folder-end {
+  overflow: hidden; text-overflow: ellipsis; white-space: pre; max-width: 46%; flex: none;
+  color: var(--text-secondary);
 }
 .workspace-entry__identity small {
   display: block;

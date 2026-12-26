@@ -5,7 +5,7 @@ import {
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
-import { selectWorkspaceTab, TabIcon } from './WorkspaceDocumentTabs'
+import { selectWorkspaceTab, TabIcon, TabName } from './WorkspaceDocumentTabs'
 import { distinguishTabNames } from './workspaceFileLabels'
 import { WorkspaceEntryName } from './WorkspaceFileResults'
 import { NewFileMark } from './NewFileMark'
@@ -139,10 +139,10 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
         {tabs.tabs?.map((tab, index) => <button key={tab.id} type="button" title={tab.path || tab.name}
           aria-label={`切换到 ${labels[index]}${tab.dirty ? ' 未保存' : ''}`} onClick={() => selectTab(tab.id)}>
           <TabIcon tab={tab} />
-          <span className="workspace-entry__identity">
+          {labels[index] !== tab.name ? <TabName name={tab.name} label={labels[index]!} /> : <span className="workspace-entry__identity">
             <WorkspaceEntryName name={tab.name} folder={false} />
-            <small>{tab.path ? tab.path.replace(/[\\/][^\\/]+$/, '') : labels[index] === tab.name ? '尚未保存到文件' : labels[index]?.slice(0, -tab.name.length - 3)}</small>
-          </span>
+            <small>{tab.path ? tab.path.replace(/[\\/][^\\/]+$/, '') : '尚未保存到文件'}</small>
+          </span>}
           {tab.dirty && <i aria-label="未保存" title="未保存" />}
         </button>)}
         {(state.workspace ? [state.workspace] : state.recent.slice(0, 3)).map(path => <button key={path} type="button"
