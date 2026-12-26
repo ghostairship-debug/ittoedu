@@ -19,6 +19,7 @@ export interface PptxFilePreviewProps {
   startPlaying?: boolean
   /** Playback is hosted by the editable original document. */
   editorPlayback?: boolean
+  onExitPlayback?(): void
   onPageChange?(index: number): void
   onOpenExternal?(): Promise<void> | void
   onImportGlx?(): Promise<void> | void
@@ -68,7 +69,7 @@ async function missingLocalFonts(families: string[], embeddedFamilies: Set<strin
   return missing.filter((family): family is string => family !== null)
 }
 
-export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onPageChange, onOpenExternal, onImportGlx, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
+export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onExitPlayback, onPageChange, onOpenExternal, onImportGlx, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
@@ -259,8 +260,14 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       setError(reason instanceof Error ? reason.message : String(reason))
     }
   }
+  const step = (direction: 'prev' | 'next', fromPointer: boolean) => {
+    // A pointer click can disable its own button at either end of the deck.
+    // Keep keyboard navigation on the slide without moving a Tab user's focus.
+    if (playing && fromPointer) viewport.current?.focus({ preventScroll: true })
+    navigate(current => current[direction]())
+  }
   const keydown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!active || event.altKey || event.defaultPrevented) return
+    if (!active || event.altKey || event.defaultPrevented || event.nativeEvent.isComposing) return
     if (event.target instanceof Element && event.target.closest('button,input,select,textarea,a,video,audio,[contenteditable="true"]')) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && editing) {
       event.preventDefault(); event.stopPropagation()
@@ -270,7 +277,15 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       return
     }
     if (event.ctrlKey || event.metaKey) return
-    if (event.key === 'Escape' && !drag.current && !fieldDirty) { setSelection(null); return }
+    if (event.key === 'Escape' && !drag.current && !fieldDirty) {
+      if (onExitPlayback) {
+        const doc = event.currentTarget.ownerDocument
+        if (doc.fullscreenElement || doc.querySelector(':popover-open')) return
+        event.preventDefault(); event.stopPropagation()
+        onExitPlayback()
+      } else setSelection(null)
+      return
+    }
     if (!playing && editing && selected?.frame && currentSlide && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation()
       if (busy || fieldDirty) return
@@ -363,9 +378,9 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       </div>
     </FitRow>
     <FitRow className="pptx-file-preview__navigation" outerClassName="pptx-file-preview__bar" role="group" aria-label="幻灯片导航">
-      <button type="button" disabled={fieldDirty || !ready || page.index === 0 && page.done === 0} onClick={() => navigate(current => current.prev())}>{playing ? '上一步' : '上一页'}</button>
+      <button type="button" disabled={fieldDirty || !ready || page.index === 0 && page.done === 0} onClick={event => step('prev', event.detail > 0)}>{playing ? '上一步' : '上一页'}</button>
       <span aria-live="polite">{ready ? `第 ${page.index + 1} / ${page.count} 页` : 'PPTX 预览'}</span>
-      <button type="button" disabled={fieldDirty || !ready || page.index === page.count - 1 && !page.pending} onClick={() => navigate(current => current.next())}>{playing ? '下一步' : '下一页'}</button>
+      <button type="button" disabled={fieldDirty || !ready || page.index === page.count - 1 && !page.pending} onClick={event => step('next', event.detail > 0)}>{playing ? '下一步' : '下一页'}</button>
       <button type="button" aria-pressed={playing} disabled={fieldDirty || !ready} onClick={() => setPlaying(value => !value)}>{playing ? '结束播放' : '播放动画'}</button>
       {playing && ready && <span className="pptx-file-preview__step">本页动画 {page.done} / {page.total}</span>}
       {editing && !playing && <label className="pptx-file-preview__object-picker">当前对象 <select aria-label="选择幻灯片对象" disabled={!ready || busy} value={selected?.shapeId ?? ''} onChange={event => { if (event.target.value) selectObject(event.target.value); else if (!fieldDirty) setSelection(null) }}><option value="">点击画面或从此选择</option>{currentSlide?.shapes.map((object, index) => <option key={object.shapeId} value={object.shapeId}>{object.name || `对象 ${index + 1}`}</option>)}</select></label>}

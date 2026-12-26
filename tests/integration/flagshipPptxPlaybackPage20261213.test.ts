@@ -44,14 +44,19 @@ it('keeps the editor footer on the displayed slide throughout playback and retur
       expect(await footer.innerText()).toContain(label)
     }
     for (let index = 1; index <= 11; index++) {
-      if (index > 1) await button('下一步').click()
+      if (index === 3) await page.keyboard.press('PageDown')
+      else if (index > 1) await button('下一步').click()
       await checkPage(index)
       const screenshot = process.env.GUOLING_PPTX_SCREENSHOT
       if (screenshot && [4, 11].includes(index)) await page.screenshot({ path: screenshot.replace(/\.png$/, '-' + index + '.png') })
     }
-    await button('上一步').click()
+    await page.keyboard.press('ArrowLeft')
     await checkPage(10)
-    await button('返回编辑').click()
+    await button('上一步').click()
+    await checkPage(9)
+    await page.keyboard.press('Space')
+    await checkPage(10)
+    await page.keyboard.press('Escape')
     await page.locator('[aria-label="幻灯片 10"][aria-current="page"]').waitFor()
     expect(await footer.innerText()).toContain('第 10 / 11 页')
   } finally { await browser.close() }

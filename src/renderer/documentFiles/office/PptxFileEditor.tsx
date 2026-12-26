@@ -809,7 +809,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       onClick={() => void history('undo')} />
     <RibbonButton icon={Redo2} label="重做" title="重做（Ctrl+Y）" disabled={!canEdit || saving || !props.snapshot.history?.redoDepth}
       onClick={() => void history('redo')} />
-    {playing ? <button type="button" className="pptx-editor__play" disabled={saving || !ready} onClick={() => void togglePlayback()}>
+    {playing ? <button type="button" className="pptx-editor__play" title="返回编辑（Esc）" disabled={saving || !ready} onClick={() => void togglePlayback()}>
       <Square size={14} />返回编辑
     </button> : <RibbonButton icon={Play} label="播放" disabled={saving || !ready}
       className="pptx-editor__play" onClick={() => void togglePlayback()} />}
@@ -928,6 +928,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>
       : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackIndex} startPlaying editorPlayback
+        onExitPlayback={() => { if (!saving && ready) void togglePlayback() }}
         onPageChange={at => {
           setPlaybackIndex(at)
           rememberedIndex.current = at
