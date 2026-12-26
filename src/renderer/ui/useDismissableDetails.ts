@@ -9,7 +9,13 @@ export function useDismissableDetails(ref: RefObject<HTMLDetailsElement | null>)
     }
     const escape = (event: KeyboardEvent) => {
       const details = ref.current
-      if (details?.open && event.key === 'Escape' && !event.isComposing) details.open = false
+      if (!details?.open || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (details.closest('[hidden]')) return
+      const focusedInside = details.contains(document.activeElement)
+      // The layout menu intentionally leaves the caret in the editor.
+      event.preventDefault()
+      details.open = false
+      if (focusedInside) details.querySelector('summary')?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape, true)

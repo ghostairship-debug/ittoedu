@@ -79,6 +79,32 @@ it('starts HTML in an isolated preview and keeps its iframe when switching to so
   mounted.unmount(); cleanup()
 })
 
+it('dismisses the preview menu before exiting pan mode and leaves IME Escape alone', async () => {
+  const source = '<p>湖岸观察</p>'
+  const committed = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+    binding: { kind: 'file', path: '/lesson/page.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
+  const workspaceFiles = async (request: { type: string }) => request.type === 'html-preview.open'
+    ? { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1, loadId: 'load', url: 'courseware-preview://pan.app/page.html' }
+    : { released: true }
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
+  render(createElement(HtmlDocumentEditor, { tabId: 'tab', committed, source, onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }))
+  const pan = await screen.findByRole('button', { name: '平移画布' })
+  fireEvent.click(pan)
+  const more = screen.getByLabelText('预览更多操作')
+  fireEvent.click(more)
+  const reload = screen.getByRole('button', { name: '重新加载预览' })
+  reload.focus()
+  fireEvent.keyDown(reload, { key: 'Escape', isComposing: true })
+  expect(more.closest('details')?.open).toBe(true)
+  expect(pan).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(reload, { key: 'Escape' })
+  expect(more.closest('details')?.open).toBe(false)
+  expect(more).toHaveFocus()
+  expect(pan).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(more, { key: 'Escape' })
+  expect(pan).toHaveAttribute('aria-pressed', 'false')
+})
+
 it('keeps source input through view changes and mounts the latest canonical source only on demand', async () => {
   const original = '<p>original</p>', draft = '<p>source draft</p>', updated = '<p>visual edit</p>'
   const committed = (source: string, revision = 1) => ({ documentId: 'doc', epoch: 'epoch', revision,

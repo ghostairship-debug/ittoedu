@@ -1079,9 +1079,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       event.preventDefault(); event.stopPropagation()
       void finishTransformAt({ ...current.keyboard, shift: false, alt: false }, current.pointerId)
     }} onKeyDown={event => {
+      if (!active || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape' && hand) { event.preventDefault(); event.stopPropagation(); setHand(false); return }
       if (event.key === 'Escape' && transform.current) cancelTransform()
-      if (!active || hand || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
+      if (hand || isEditorTextInputEvent(event.nativeEvent)) return
       if (editMode && canTransform && selected && !contentEditing && event.target === container.current
         && !event.altKey && !event.ctrlKey && !event.metaKey && event.key.startsWith('Arrow')) {
         event.preventDefault(); event.stopPropagation()
