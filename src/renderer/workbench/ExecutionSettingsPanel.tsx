@@ -229,7 +229,6 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     if (!open) return
     const priorFocus = document.activeElement as HTMLElement | null
     setCurrentSection('account')
-    dialog.current?.querySelector<HTMLButtonElement>('button')?.focus()
     setSettings(null); setSelectedId(''); setConnection(entry === 'chatgpt-oauth' ? oauthConnection() : blankConnection()); setRoles(roleDrafts())
     if (!api) { setError('当前环境没有模型连接设置服务。'); return }
     setKnowledgeError('')
@@ -260,6 +259,11 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       .finally(() => { if (generation.current === ticket) setBusy(false) })
     return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; switchFrom.current = undefined; setLoginId(''); priorFocus?.focus() }
   }, [open, api, entry])
+  // Loading settings or saving a change disables the initiating button and drops its focus.
+  useEffect(() => {
+    const panel = dialog.current
+    if (open && panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+  }, [open, busy])
   const finishLogin = useCallback(async (target: ExecutionConnectionView, directoryError?: string) => {
     const ticket = generation.current, from = switchFrom.current
     let value = await api!.read()
@@ -370,7 +374,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       return !owner?.closest('details:not([open])')
     })
     const first = available[0], last = available.at(-1)
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { event.preventDefault(); last?.focus() }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
   }
   const perform = async (work: () => Promise<void>) => {
@@ -393,7 +397,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     const saved = await api!.saveConnection(input.data)
     setApiKey('')
     await refresh(); choose(saved)
-    setStatus(saved.hasCredential ? '连接设置已保存。' : '连接设置已保存，尚未接通凭据。')
+    setStatus(saved.hasCredential ? '连接设置已保存。可读取模型目录，或到“模型角色”选择模型。' : '连接设置已保存，尚未接通凭据。')
   })
   const saveRoles = () => perform(async () => {
     const selections = Object.fromEntries(executionRoles.filter(role => role !== 'compression'
@@ -437,7 +441,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     await acceptCatalog(target, result, ticket)
     if (generation.current !== ticket) return
     if (showList) setModels(result.models.map(model => model.id))
-    setStatus(`已读取 ${result.models.length} 个模型名称；工具、视觉和图片能力仍需实际验证。`)
+    setStatus(result.models.length
+      ? `已读取 ${result.models.length} 个模型名称。工具、视觉和图片能力仍需实际验证。${showList ? '请到“模型角色”选择模型并保存。' : ''}`
+      : '目录没有返回模型。可重试读取，或在“模型角色”中手动指定准确的模型 ID。')
   }
   const discover = () => perform(async () => { if (selected) await readCatalog(selected, true) })
   const retryCatalog = (target: ExecutionConnectionView) => perform(() => readCatalog(target))
@@ -627,7 +633,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         </select></label>
         <label style={field}>{modelLabel}<select aria-label={modelLabel} value={roles[role].model} disabled={!roles[role].connectionId} onChange={event => chooseRoleModel(role, event.target.value)}>
           <option value="">{!chosen ? '先选择连接' : catalog ? '选择模型' : '正在读取目录或目录不可用'}</option>
-          {extraModels.map(model => <option key={model} value={model}>{model}（已保存）</option>)}
+          {extraModels.map(model => <option key={model} value={model}>{model}{model === savedModel ? '（已保存）' : '（未保存）'}</option>)}
           {choices.map(model => <option key={model.id} value={model.id}>{model.displayName && model.displayName !== model.id ? `${model.displayName} · ${model.id}` : model.id}{imageRole && isOAuthImageProjectCandidate(chosen, model.id) ? '' : ''}</option>)}
           {imageRole && chosen && isOAuthImageConnection(chosen) && [...oauthImageProjectCandidates]
             .filter(projectCandidate => !choices.some(model => model.id === projectCandidate))
@@ -701,7 +707,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
 
   }
   return createPortal(<div className="modal-backdrop execution-settings-layer" role="presentation">
-    <section ref={dialog} className="modal execution-settings-panel" role="dialog" aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}>
+    <section ref={dialog} className="modal execution-settings-panel" role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}>
       <header className="execution-settings-panel__header">
         <h2 id="execution-settings-title" style={{ margin: 0 }}>模型与连接</h2>
         <button type="button" className="secondary-button execution-settings-panel__close" onClick={close} disabled={busy} aria-label="关闭模型连接设置" title="关闭模型连接设置">×</button>
@@ -726,6 +732,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <button type="button" className={loginConnection?.hasCredential || planInUse ? 'secondary-button' : 'primary-button'} disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('codex')}>
           {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '使用 ChatGPT 登录'}
         </button>
+        {entry === 'default' && settings?.connections.length === 0 && connection.authKind === 'api-key' &&
+          <button type="button" className="secondary-button" onClick={() => jumpTo('connections')}>配置 API Key</button>}
         {loggedInAccounts.length > 0 && <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)}
           onClick={() => void startLogin('add')}>{primaryAccount ? '添加并切换 ChatGPT 账号' : '添加 ChatGPT 账号'}</button>}
         {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()}>取消 ChatGPT 登录</button>}

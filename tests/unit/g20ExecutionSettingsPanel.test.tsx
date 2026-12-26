@@ -484,7 +484,10 @@ it('retries a concrete model directory error without discarding saved or unsaved
   fireEvent.change(within(main).getByLabelText('自定义主力模型'), { target: { value: 'manual-draft-model' } })
   fireEvent.click(within(main).getByRole('button', { name: '重试主力模型目录' }))
   await waitFor(() => expect(within(main).getByRole('option', { name: 'available-model' })).toBeInTheDocument())
-  expect(within(main).getByLabelText('主力模型')).toHaveValue('manual-draft-model')
+  const model = within(main).getByLabelText('主力模型')
+  expect(model).toHaveValue('manual-draft-model')
+  expect(model).toHaveDisplayValue('manual-draft-model（未保存）')
+  expect(within(model).getByRole('option', { name: 'saved-model（已保存）' })).toBeInTheDocument()
   expect(within(main).queryByText('模型目录返回 HTTP 403，请检查连接权限。')).toBeNull()
   expect(api.discoverModels).toHaveBeenCalledTimes(2)
   expect(api.saveProfile).not.toHaveBeenCalled()
@@ -756,6 +759,41 @@ it('saves a capability reference and native effort without JSON while preserving
     vision, imageGenerate: null, imageEdit: null,
   } }))
   expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('keeps keyboard focus in first-time setup and reaches API settings without a login or save', async () => {
+  const { api } = setup()
+  const close = vi.fn()
+  render(<ExecutionSettingsPanel open api={api} onClose={close} />)
+  const configure = await screen.findByRole('button', { name: '配置 API Key' })
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  fireEvent.click(configure)
+  expect(screen.getByText('连接详情').closest('details')).toHaveFocus()
+  expect(screen.getByLabelText('API Key')).toBeEnabled()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
+it('guides an empty directory retry and explains where to put the model without changing the profile', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  vi.mocked(api.discoverModels).mockResolvedValueOnce({ connectionId: 'connection', connectionRevision: 1, models: [],
+    capabilitiesVerified: false, source: 'live', checkedAt: '2026-09-25T00:00:00.000Z' })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  expect(await screen.findByRole('status')).toHaveTextContent(/没有返回模型.*重试.*模型角色.*手动指定/)
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  expect(screen.getByRole('status')).toHaveTextContent(/已读取 1 个模型.*模型角色.*保存/)
+  expect(api.discoverModels).toHaveBeenCalledTimes(2)
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+  expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
 it('navigates connection settings without closing the panel or overwriting drafts', async () => {
