@@ -7,7 +7,9 @@
 
 2026-12-26 [第六批](INTERACTIVE_CREATION_PLAN.md#batch6)完成[同题对照](benchmarks/interactive-comparison-batch6-1226.md)后暂停。试用入口为 `output/interactive-1226-batch6/启动果铃工作台.cmd`，前五批保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。不自动开发、实发或发布。
 
-有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
+2026-12-27 [长程开发计划](INTERACTIVE_CREATION_LONG_RUN.md)已改为优先交付可发布的产品，待明确启动。启动后按通用框架、领域包、细分专有能力逐层开发，同层并行。本层核心动作通过就前进，硬性缺陷未解不越层。沿用[核心用户动作](INTERACTIVE_CREATION_PLAN.md#usable)，本轮开发顺序、资源和验收以长程计划为准。旧实验排期不再执行。
+
+有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。保留用户手改、先前回执和未变化的验收结果。
 
 ### 当前决策及重开条件
 
@@ -32,7 +34,7 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-第六批已结束。[长程优化与原生 Codex 对照方案](INTERACTIVE_CREATION_LONG_RUN.md)待用户启动。仅在用户明确发出[长程启动提示词](INTERACTIVE_CREATION_LONG_RUN.md#start)或等效委托后执行，当前保持暂停。
+**[复制以发布可用性为目标的长程开发启动提示词](INTERACTIVE_CREATION_LONG_RUN.md#start)**。仅在用户明确发出启动词或等效委托后执行。当前保持暂停。候选版在本机打包验收，不对外发布。
 
 其他具体委托可复用下面的交接说明。
 
