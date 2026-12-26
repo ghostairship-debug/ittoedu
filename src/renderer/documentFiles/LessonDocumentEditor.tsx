@@ -1,7 +1,6 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { documentSaveLabel, draftSaveFailure } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { editorShortcut } from '../../shared/editorShortcuts'
-import type { MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { ElementCardIndicator, documentCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { TextAiButton, textCardLabel } from '../workbench/elementCards/ElementTextCards'
@@ -9,7 +8,7 @@ import { prepareDocumentTextEdit, requestDocumentSelection } from '../document/d
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../document/SharedDocumentEditor'
 import type { ContextualEditTarget, DocumentContextSelection } from '../../shared/document/ports'
-import { parseDocumentMarkdown, type MarkdownDocument } from '../../shared/document/markdown'
+import { parseDocumentMarkdown, type MarkdownDocument, type MarkdownParseResult } from '../../shared/document/markdown'
 import { documentRefLabel, type DocumentFileRef } from '../../shared/document/ports'
 import { DocumentFileSession, type RecoverableDocumentFilePort } from './documentFileSession'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from './PlainTextDocumentEditor'
@@ -178,7 +177,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       return [{ editId: generation.editId, sequence: generation.sequence, target, value: generation.value, cancel: () => { void cancelEditPreview(generation).catch(reason => setError((reason as Error).message)) } }]
     } catch { return [] }
   }), [generations, committed?.epoch, committed?.revision, committed?.model.kind, committed?.model.kind === 'markdown' ? committed.model.source : undefined, state.source])
-  const lastProjection = useRef<MarkdownProjection | undefined>(undefined)
+  const lastProjection = useMemo<{ current?: Extract<MarkdownParseResult, { status: 'valid' }> }>(() => ({}), [session])
   const [clipboard, setClipboard] = useState<FileClipboardContext | null>(null)
   const resourceContext = useRef<{ context: FileClipboardContext; versions: Map<string, string>; mappings: Map<string, string> } | null>(null)
   const operationGroup = useRef<string | undefined>(undefined)
@@ -202,6 +201,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   const [markdownToolbar, setMarkdownToolbar] = useState<HTMLDivElement | null>(null)
   const parsedSource = useMemo(() => {
     if (!isMarkdown) return null
+    if (lastProjection.current?.source === state.source) return lastProjection.current
     const parsed = parseDocumentMarkdown(state.source, { createId: () => crypto.randomUUID(), target: 'file', recoverUnsupportedBlocks: true, resolveImage, previous: lastProjection.current })
     if (parsed.status === 'valid') lastProjection.current = parsed
     return parsed
@@ -468,7 +468,16 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
         const assetId = block.type === 'media' ? block.assetId : block.type === 'component' ? block.staticFallbackAssetId : null
         return assetId ? clipboard?.assets[assetId] : undefined
       }}
-      onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }}
+      onDraft={(source, diagnostics, projection) => {
+        const ticket = ++draftTicket.current
+        queueMicrotask(() => {
+          if (ticket !== draftTicket.current) return
+          session.edit(source, operationGroup.current)
+          // The accepted edit and later external updates need one set of block and item IDs.
+          if (projection && session.getSnapshot().source === projection.source)
+            lastProjection.current = { ...projection, status: 'valid', diagnostics }
+        })
+      }}
        onChange={(next, operation) => {
          if (operation.preparedResources) session.prepareAttachments((operation.preparedResources as FilePreparedDocumentResources).attachments)
          operationGroup.current = operation.historyGroup; return true

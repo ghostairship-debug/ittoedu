@@ -225,7 +225,7 @@ export interface SharedDocumentEditorProps {
   onDiscardDraft?(): boolean | void | Promise<boolean | void>
   /** Durably retain unapplied raw source, then return to the current formal document. */
   onPreserveDraft?(): Promise<boolean>
-  onDraft(source: string, diagnostics: DocumentDiagnostic[]): void
+  onDraft(source: string, diagnostics: DocumentDiagnostic[], projection?: MarkdownProjection): void
   onCompositionChange?(composing: boolean, source: string): void
   onSelection?(selection: DocumentSelection | null): void
   onContextualTargetChange?(target: DocumentContextSelection | null): void
@@ -403,14 +403,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const contextualTargetRef = useRef<DocumentContextSelection | null>(null)
   const projection = useRef(suppliedProjection), receivedProjection = useRef(suppliedProjection)
   if (receivedProjection.current !== suppliedProjection) {
-    if (!draftSession.retained && !sourceInvalid.current && !restoredDiagnostics.current) {
-      // The file host reparses a layout edit. Keep the accepted projection for this exact
-      // draft so fresh block and item IDs in its echo do not displace the selection.
-      const echo = props.target === 'file' && mode === 'layout' && props.sourceDraft === projection.current.source
-        && props.sourceDraft !== receivedProjection.current.source
-      if (!echo) projection.current = suppliedProjection
-      draftSession.receive(projection.current.document)
-    }
+    if (!draftSession.retained && !sourceInvalid.current && !restoredDiagnostics.current) { projection.current = suppliedProjection; draftSession.receive(suppliedProjection.document) }
     receivedProjection.current = suppliedProjection
   }
   const fallbackMap = availableDocumentSourceMap(projection.current)
@@ -768,7 +761,10 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         nextDocument = parsed.document; issues = parsed.diagnostics
         projection.current = parsed; mapRef.current = parsed.sourceMap
       } else projection.current = { source: text, document, sourceMap: { blocks: [] } }
-      draft.current = text; sourceInvalid.current = false; reportDiagnostics(issues); owner.onDraft(text, issues); owner.onDocumentDraft?.(nextDocument, operation)
+      draft.current = text; sourceInvalid.current = false; reportDiagnostics(issues)
+      if (documentScope && owner.target === 'file') owner.onDraft(text, issues, projection.current)
+      else owner.onDraft(text, issues)
+      owner.onDocumentDraft?.(nextDocument, operation)
       draftSession.receive(nextDocument)
       return commit(nextDocument, operation, owner)
     },

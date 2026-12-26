@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createRef, StrictMode } from 'react'
 import { render, cleanup, act, fireEvent, within } from '@testing-library/react'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '@/renderer/document/SharedDocumentEditor'
+import type { MarkdownProjection } from '@/shared/document/markdownIdentity'
 import { parseDocumentMarkdown, serializeDocumentMarkdown } from '@/shared/document/markdown'
 import { TextSelection } from 'prosemirror-state'
 import { Slice } from 'prosemirror-model'
@@ -95,39 +96,45 @@ describe('sharedDocumentEditor', () => {
     const factory = vi.spyOn(editorSession, 'createLayoutEditor')
     const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 520, 400))
     try {
-      const draft = '测**量初温**\n\n记录[读数](<./table.md>)\n'
+      const draft = '# 标题\n\n测**量初温**\n\n记录[读数](<./table.md>)\n'
       const options = { target: 'file' as const, createId: () => crypto.randomUUID(), recoverUnsupportedBlocks: true }
       const initial = parseDocumentMarkdown(draft, options)
       if (initial.status !== 'valid') throw new Error('Expected two valid paragraphs')
-      let source = ''
+      let parsed: MarkdownProjection | undefined
       const change = vi.fn(() => true)
       const props = { compactDocumentToolbar: true, initialMode: 'layout' as const, target: 'file' as const, onChange: change,
-        onDraft: (text: string) => { source = text }, onUndo() {}, onRedo() {} }
+        onDraft: (_text: string, _issues: unknown, value?: MarkdownProjection) => { parsed = value }, onUndo() {}, onRedo() {} }
       const original = <SharedDocumentEditor {...props} document={initial.document} sourceDraft={draft} sourceMap={initial.sourceMap} revision={draft} />
       const view = render(original)
       const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof createLayoutEditor>
       editor.view.setProps({ handleScrollToSelection: () => true })
       const doc = editor.view.state.doc
-      const selection = TextSelection.create(doc, doc.content.size - 2, 2)
+      const selection = TextSelection.create(doc, doc.content.size - 2, doc.firstChild!.nodeSize + 2)
       act(() => { editor.view.focus(); editor.view.dispatch(editor.view.state.tr.setSelection(selection)) })
       const toolbar = within(view.getByRole('toolbar', { name: '正文工具' }))
       fireEvent.click(toolbar.getByRole('button', { name: '更多正文工具' }))
       expect(view.queryByRole('toolbar', { name: '选中内容快捷工具' })).toBeNull()
       fireEvent.click(toolbar.getByRole('button', { name: '有序列表' }))
       const after = editor.view.state
-      expect(fromEditorDocument(after.doc).blocks).toMatchObject([
-        { type: 'list', ordered: true, items: initial.document.content.blocks.map(block => ({ content: 'content' in block && block.content })) },
+      expect(fromEditorDocument(after.doc).blocks.slice(1)).toMatchObject([
+        { type: 'list', ordered: true, items: initial.document.content.blocks.slice(1).map(block => ({ content: 'content' in block && block.content })) },
       ])
       expect(after.selection).toMatchObject({ anchor: selection.anchor + 1, head: selection.head + 1 })
       expect(view.queryByRole('alert')?.textContent).toBeUndefined()
       expect(change).toHaveBeenCalledWith(expect.objectContaining({ content: fromEditorDocument(after.doc) }), expect.anything())
-      // The file host parses the emitted source too and allocates fresh list and item IDs.
-      const parsed = parseDocumentMarkdown(source, { ...options, previous: initial })
-      if (parsed.status !== 'valid') throw new Error('Expected a valid numbered list')
+      if (!parsed) throw new Error('Expected the accepted projection for the file host')
+      const source = parsed.source
       view.rerender(<SharedDocumentEditor {...props} document={parsed.document} sourceDraft={source} sourceMap={parsed.sourceMap} revision={source} />)
       expect(editor.view.state.selection.toJSON()).toEqual(after.selection.toJSON())
+      const caret = after.selection.head
+      act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(after.doc, caret))))
+      const externalSource = source.replace('# 标题', '# 课前标题')
+      const external = parseDocumentMarkdown(externalSource, { ...options, previous: parsed })
+      if (external.status !== 'valid') throw new Error('Expected a heading and a numbered list')
+      view.rerender(<SharedDocumentEditor {...props} document={external.document} sourceDraft={externalSource} sourceMap={external.sourceMap} revision={externalSource} />)
+      expect(editor.view.state.selection.head).toBe(caret + 2)
       view.rerender(original)
-      expect(fromEditorDocument(editor.view.state.doc).blocks.map(block => block.type)).toEqual(['paragraph', 'paragraph'])
+      expect(fromEditorDocument(editor.view.state.doc).blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph'])
     } finally { cleanup(); factory.mockRestore(); bounds.mockRestore() }
   })
   it('retains Flow presentation views through resource refresh without changing document content', () => {

@@ -125,7 +125,33 @@ export function editMarkdownSource(source: string, before: MarkdownDocument, aft
     const rawEdit = old && rawSourceEdit(source, span, old, block)
     if (rawEdit && span) return { index, text: source.slice(span.from, rawEdit.from) + rawEdit.insert + source.slice(rawEdit.to, span.to) }
     const ending = span ? source.slice(span.from, span.to).match(/(?:\r\n|\r|\n)+$/)?.[0] ?? '' : newline
-    return { index, text: blockSource(block, after.resources, map, options.preferStandardFormatting).replace(/\n/g, newline) + ending }
+    let text = blockSource(block, after.resources, map, options.preferStandardFormatting)
+    let interstitial = ''
+    if (block.type === 'list' && old && old.type !== 'list') {
+      const consumed = map.blocks.slice(index, index + block.items.length)
+      if (consumed.length === block.items.length && consumed.slice(1).every(value => !nextById.has(value.blockId))) {
+        // Non-rendered definitions between paragraphs must survive when the paragraphs become one list.
+        for (let i = 1; i < consumed.length; i++) {
+          const gap = source.slice(consumed[i - 1].to, consumed[i].from)
+          if (gap.trim()) interstitial += gap
+        }
+        // Markdown joins lists with equal delimiters even across blank lines. Change only the new list.
+        const delimiter = (at: number) => {
+          const span = map.blocks[at]
+          return oldBlocks[at]?.type === 'list' && span ? /^ {0,3}(?:\d+([.)])|([-*+]))\s/.exec(source.slice(span.from, span.to))?.slice(1).find(Boolean) : undefined
+        }
+        const previous = delimiter(index - 1), following = delimiter(index + consumed.length)
+        const available = (block.ordered ? ['.', ')'] : ['-', '*', '+']).filter(mark => mark !== following)
+        const marker = available.find(mark => mark !== previous) ?? available[0]
+        let item = 0
+        text = text.replace(/^(?:(\d+)\.|-) (.*)$/gm, (_line, number, content) => {
+          const span = consumed[item++], raw = source.slice(span.from, span.to)
+          const preserve = options.preferStandardFormatting && oldById.get(span.blockId)?.block.type === 'paragraph' && !/[\r\n]/.test(raw)
+          return (number ?? '') + marker + ' ' + (preserve ? raw : content)
+        })
+      }
+    }
+    return { index, text: text.replace(/\n/g, newline) + interstitial + ending }
   })
   let body = ''
   pieces.forEach((piece, index) => {
