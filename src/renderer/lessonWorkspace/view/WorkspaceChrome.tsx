@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from
 import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare, MessagesSquare, Minimize2, PanelLeft, PanelsTopLeft, Save, SaveAll, Search } from 'lucide-react'
 import { AppearancePicker } from './AppearancePicker'
 import { WorkspaceCreateMenu } from './OfficeCreateMenu'
-import { TabIcon, WorkspaceDocumentTabs, selectWorkspaceTab } from './WorkspaceDocumentTabs'
+import { TabIcon, TabName, WorkspaceDocumentTabs, selectWorkspaceTab } from './WorkspaceDocumentTabs'
 import { distinguishTabNames } from './workspaceFileLabels'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
@@ -157,6 +157,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   const surface = useWorkbenchSurface()
   const menu = useRef<HTMLDetailsElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const shortcutOrigin = useRef<HTMLElement | null>(null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   useDismissableDetails(menu)
@@ -210,13 +211,14 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   }
   function showSearch() {
     if (openGlxSearch() || !menu.current) return
+    if (!menu.current.open) shortcutOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     menu.current.open = true
     input.current?.select()
   }
   useImperativeHandle(searchRef, () => showSearch)
   useEffect(() => {
     const search = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
         !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || !menu.current) return
       if (document.querySelector('[aria-modal=true]:not([hidden])')) return
       event.preventDefault()
@@ -226,22 +228,39 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     return () => window.removeEventListener('keydown', search)
   })
   const matches = commands.filter(command => command.label.toLocaleLowerCase().includes(term))
+  const pathTerm = term.replace(/\\/g, '/')
   const results = labels.flatMap((label, index) => {
     const tab = tabs.tabs[index]!
-    return [label, tab.path].some(value => value.toLocaleLowerCase().includes(term)) ? [{ label, tab }] : []
+    return label.toLocaleLowerCase().includes(term) || tab.path.replace(/\\/g, '/').toLocaleLowerCase().includes(pathTerm)
+      ? [{ label, tab }] : []
   })
-  const choose = (action: () => void) => {
+  const choose = (action: () => void, restoreFocus = false) => {
+    const previous = shortcutOrigin.current
     if (menu.current) menu.current.open = false
+    // Chromium can still report the hidden search input as focused until layout.
+    const control = document.activeElement
+    if (restoreFocus && control instanceof HTMLElement && menu.current?.contains(control)) control.blur()
     action()
+    // Commands such as Save can complete without moving to another control.
+    if (restoreFocus) requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return
+      previous?.focus({ preventScroll: true })
+      if (document.activeElement === document.body) menu.current?.querySelector('summary')?.focus({ preventScroll: true })
+    })
   }
+  const enterHint = <kbd aria-hidden="true">Enter</kbd>
   return <details ref={menu} name="workspace-window-menu" className="lesson-workspace-more workspace-quick-search"
     onToggle={event => {
       setOpen(event.currentTarget.open)
-      if (event.currentTarget.open) { input.current?.focus(); input.current?.select() }
+      if (event.currentTarget.open) {
+        if (input.current?.parentElement) input.current.parentElement.scrollTop = 0
+        input.current?.focus(); input.current?.select()
+      } else shortcutOrigin.current = null
     }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-      if (event.key === 'Escape') menu.current?.querySelector('summary')?.focus()
+      // useDismissableDetails closes on capture and restores the summary for pointer opens.
+      if (event.key === 'Escape' && event.defaultPrevented && !event.currentTarget.open) shortcutOrigin.current?.focus({ preventScroll: true })
       if (!event.currentTarget.open) return
       if (event.key === 'Enter' && event.target === input.current) {
         event.preventDefault()
@@ -262,16 +281,22 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
       <input ref={input} type="search" placeholder="输入文件名、路径或命令" aria-label="搜索文件名、路径或命令"
         autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} />
       {open && <>
-        {!results.length && !matches.length && !fileSearch && <p role="status">没有匹配的文件或命令</p>}
+        {!results.length && !matches.length && <p role="status">没有匹配的已打开文件或命令</p>}
         {results.length > 0 && <p>打开的文件</p>}
-        {results.map(({ label, tab }) => <button key={tab.id} type="button" title={tab.path || label}
-          onClick={() => choose(() => selectTab(tab.id))}><TabIcon tab={tab} /><span>{label}</span></button>)}
+        {results.map(({ label, tab }, index) => <button key={tab.id} type="button" title={tab.path || label} aria-label={label}
+          aria-current={tab.id === active?.id ? 'page' : undefined} onClick={() => choose(() => selectTab(tab.id))}>
+          <TabIcon tab={tab} /><TabName name={tab.name} label={label} />
+          {tab.id === active?.id && <span className="workspace-quick-search__current" aria-hidden="true">当前</span>}
+          {index === 0 && enterHint}
+        </button>)}
         {matches.length > 0 && <p>命令</p>}
-        {matches.map(({ label, Icon, run }) => <button key={label} type="button" onClick={() => choose(run)}>
+        {matches.map(({ label, Icon, run }, index) => <button key={label} type="button" onClick={() => choose(run, true)}>
           <Icon size={16} aria-hidden="true" /><span>{label}</span>
+          {!results.length && index === 0 && enterHint}
         </button>)}
         {fileSearch && <button type="button" onClick={() => choose(() => fileSearch.run(query))}>
           <Search size={16} aria-hidden="true" /><span>{fileSearch.label}{term && ' · ' + query}</span>
+          {!results.length && !matches.length && enterHint}
         </button>}
       </>}
     </div>

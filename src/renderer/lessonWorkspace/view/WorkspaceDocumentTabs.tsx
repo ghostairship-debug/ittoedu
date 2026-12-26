@@ -277,7 +277,7 @@ function moveBetweenTabs(event: KeyboardEvent<HTMLDivElement>) {
   if (index !== next || target.getAttribute('aria-selected') !== 'true') tabs[next]?.click()
 }
 
-function TabName({ name, label }: { name: string; label: string }) {
+export function TabName({ name, label }: { name: string; label: string }) {
   const folder = label === name ? '' : label.slice(0, -name.length - ' / '.length)
   // The first segment in the distinguishing suffix can carry the class or edition.
   // Give its ending room even when all tabs share the immediate parent folder.

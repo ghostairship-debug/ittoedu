@@ -169,7 +169,20 @@
   width: min(365px, calc(100vw - 24px));
   grid-template-columns: minmax(0, 1fr);
   max-height: min(460px, calc(100dvh - 72px));
+  scroll-padding-top: 42px;
 }
+.workspace-quick-search__panel .workspace-tab-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  line-height: 19px;
+}
+.workspace-quick-search__panel .workspace-tab-caption small { font-size: 12px; line-height: 17px; }
+.workspace-quick-search__panel .workspace-tab-folder-end { flex: none; max-width: 44%; white-space: pre; }
+.workspace-quick-search__current { flex: none; color: var(--green-deep); font-size: 12px; }
+.workspace-quick-search__panel button > kbd { display: none; }
+.workspace-quick-search__panel:has(input:focus) button > kbd { display: block; flex: none; margin-left: auto; }
 .workspace-quick-search__panel button svg { flex: none; }
 .workspace-quick-search__panel input {
   position: sticky;
