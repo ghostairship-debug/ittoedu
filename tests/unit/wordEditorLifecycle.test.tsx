@@ -166,6 +166,21 @@ describe('Word leaf editor lifecycle', () => {
     await act(async () => { rendered.rerender(<DocxFileEditor ref={ref} snapshot={final} {...props} />); second.resolve(final); expect(await finalFlush).toBe(true) })
   })
 
+  it('keeps a caret at the replaced word end on undo and redo without moving an earlier caret', async () => {
+    const getKernel = captureKernel(), props = { name: '观察.docx', onEdit: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
+    const before = '补录观察时间：上午九点。', after = '补录现场复核时间：上午九点。'
+    const rendered = render(<DocxFileEditor snapshot={snapshot(after, 2)} {...props} />)
+    const offset = () => getKernel().view.state.selection.$head.parentOffset
+    await act(async () => { getKernel().focusParagraph(0, after.indexOf('：')) })
+    rendered.rerender(<DocxFileEditor snapshot={snapshot(before, 3)} {...props} />)
+    expect(offset()).toBe(before.indexOf('：'))
+    rendered.rerender(<DocxFileEditor snapshot={snapshot(after, 4)} {...props} />)
+    expect(offset()).toBe(after.indexOf('：'))
+    await act(async () => { getKernel().focusParagraph(0, 1) })
+    rendered.rerender(<DocxFileEditor snapshot={snapshot(before, 5)} {...props} />)
+    expect(offset()).toBe(1)
+  })
+
   it('keeps a caret before the same text when multi-paragraph paste is undone and redone', async () => {
     const getKernel = captureKernel(), props = { name: 'fixture.docx', onEdit: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
     const before = ['Heading', 'Old text', 'Unrelated paragraph']
@@ -180,6 +195,50 @@ describe('Word leaf editor lifecycle', () => {
     expect(caret()).toEqual(['Old text', 3])
     rendered.rerender(<DocxFileEditor snapshot={paragraphsSnapshot(after, 4)} {...props} />)
     expect(caret()).toEqual(['Second text', 6])
+  })
+
+  it('retries a rejected replacement before applying a later alignment command', async () => {
+    const getKernel = captureKernel(), replaced = snapshot('昨天', 2)
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>()
+      .mockRejectedValueOnce(new Error('replacement failed')).mockResolvedValueOnce(replaced).mockResolvedValueOnce(snapshot('昨天', 3))
+    render(<DocxFileEditor name="观察.docx" snapshot={snapshot('今晨')} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    fireEvent.keyDown(getKernel().view.dom, { key: 'h', ctrlKey: true })
+    fireEvent.change(screen.getByLabelText('查找文字'), { target: { value: '今晨' } })
+    fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '昨天' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '全部替换' })) })
+    expect(screen.getByText('replacement failed')).toBeVisible()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '居中' })) })
+    expect(onEdit.mock.calls[1]).toEqual(onEdit.mock.calls[0])
+    expect(onEdit.mock.calls[2]).toEqual([replaced.binding, { format: 'docx', edits: [{ type: 'paragraphStyle', index: 0, style: { alignment: 'center' } }] }])
+  })
+
+  it.each([
+    ['替换', '今晨，补录昨天', [5]],
+    ['全部替换', '昨天，补录昨天', [5, 0]],
+  ] as const)('keeps %s separate from preceding and continuing typing', async (action, result, offsets) => {
+    const getKernel = captureKernel(), pending = deferredSnapshot()
+    const typed = snapshot('今晨，补录今晨', 2), replaced = snapshot(result, 3)
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>()
+      .mockResolvedValueOnce(typed).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(snapshot(result + '。', 4))
+    render(<DocxFileEditor name="观察.docx" snapshot={snapshot('今晨')} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    const view = getKernel().view
+    await act(async () => { append(getKernel, '，补录今晨'); getKernel().focusParagraph(0, 3) })
+    fireEvent.keyDown(view.dom, { key: 'h', ctrlKey: true })
+    fireEvent.change(screen.getByLabelText('查找文字'), { target: { value: '今晨' } })
+    fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '昨天' } })
+    fireEvent.click(screen.getByRole('button', { name: '下一处' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })) })
+    expect(onEdit).toHaveBeenCalledTimes(2)
+    expect(onEdit.mock.calls[0][1].edits).toHaveLength(1)
+    expect(onEdit.mock.calls[1][0]).toEqual(typed.binding)
+    expect(onEdit.mock.calls[1][1].edits).toMatchObject(offsets.map(offset => ({ type: 'replaceRange', start: { offset } })))
+    expect(view.state.doc.textContent).toBe(result)
+    await act(async () => { append(getKernel, '。'); pending.resolve(replaced) })
+    expect(view.state.doc.textContent).toBe(result + '。')
+    await act(async () => { fireEvent.keyDown(view.dom, { key: 's', ctrlKey: true }) })
+    expect(onEdit).toHaveBeenCalledTimes(3)
+    expect(onEdit.mock.calls[2][0]).toEqual(replaced.binding)
+    expect(onEdit.mock.calls[2][1].edits).toMatchObject([{ type: 'replaceRange', start: { offset: result.length } }])
   })
 
   it('separates a paste from pending typing and retries only the unacknowledged paste', async () => {

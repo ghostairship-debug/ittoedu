@@ -12,8 +12,10 @@ import { wordListKeyboard } from './wordListKeyboard'
 import { normalizeWordClipboardHtml } from './wordHtmlFormatting'
 import { preserveWordCaretPosition, wordPagination, type WordPaginationOptions } from './wordPaginationPlugin'
 
+export const wordReplaceMeta = 'word-find-replace'
+
 export interface WordKernelOptions {
-  changed(edits: WordEdit[], paste: boolean): void
+  changed(edits: WordEdit[], separateHistory: boolean): void
   selection(state: EditorState): void
   composition(active: boolean): void
   input?(pending: boolean): void
@@ -30,15 +32,20 @@ export interface WordKernelOptions {
 }
 
 function restoredSelection({ selection, doc }: EditorState, next: EditorState['doc']) {
-  // Undo/redo can replace several paragraphs with one. If the text after a
-  // body caret is intact, keep the caret before it instead of in a later line.
-  if (selection instanceof TextSelection && selection.$cursor?.depth === 1 && doc.childCount !== next.childCount) {
+  // Keep a body caret before the same suffix on undo/redo. For a change
+  // within a paragraph, only compare the local suffix in that paragraph.
+  const cursor = selection instanceof TextSelection ? selection.$cursor : null
+  const changedParagraphCount = doc.childCount !== next.childCount
+  if (cursor?.depth === 1 && (changedParagraphCount || doc.content.size !== next.content.size)) {
     const head = selection.head + next.content.size - doc.content.size
     if (head > 0 && head < next.content.size) {
       const target = next.resolve(head)
-      if (target.depth === 1 && target.parent.inlineContent &&
-        doc.textBetween(selection.head, doc.content.size, '\n') === next.textBetween(head, next.content.size, '\n')) {
-        return TextSelection.create(next, head)
+      if (target.depth === 1 && target.parent.inlineContent) {
+        const sameSuffix = changedParagraphCount
+          ? doc.textBetween(selection.head, doc.content.size, '\n') === next.textBetween(head, next.content.size, '\n')
+          : target.index(0) === cursor.index(0) && target.parent.content.size !== cursor.parent.content.size &&
+            cursor.parent.content.cut(cursor.parentOffset).eq(target.parent.content.cut(target.parentOffset))
+        if (sameSuffix) return TextSelection.create(next, head)
       }
     }
   }
@@ -106,7 +113,7 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
         if (indexed.docChanged) next = next.apply(indexed)
         view.updateState(next)
         const paste = transaction.getMeta('paste') === true
-        if (edits.length) options.changed(edits, paste)
+        if (edits.length) options.changed(edits, paste || transaction.getMeta(wordReplaceMeta) === true)
         options.selection(next)
         if (edits.length && (paste || edits.some(edit => edit.type === 'textStyle' || edit.type === 'paragraphStyle' || edit.type === 'replaceRange' && (edit.paragraphs.length > 1 || edit.start.paragraph !== edit.end.paragraph)))) queueMicrotask(() => { if (!view.composing) options.stage() })
       } catch (error) {

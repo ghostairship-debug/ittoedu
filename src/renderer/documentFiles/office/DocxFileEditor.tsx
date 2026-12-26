@@ -15,7 +15,7 @@ import { wordSources } from '../../../shared/workbench/wordSources'
 import { wordTargetKey } from '../../../shared/workbench/workspaceOfficeLinks'
 import type { OfficeEditorHandle } from './officeEditorHandle'
 import type { OfficeLeafEditorProps } from './officeLeafEditorProps'
-import { createWordEditor } from './wordEditorKernel'
+import { createWordEditor, wordReplaceMeta } from './wordEditorKernel'
 import { captureWordSaveFocus } from './wordSaveFocus'
 import { wordEditorSchema, wordFormatting, wordFormattingParagraphs, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
@@ -94,7 +94,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const officeHost = useContext(OfficeSelectionHost)
   const viewport = useRef<HTMLDivElement>(null), editVersion = useRef(0)
   const pagePan = useWordPagePan()
-  const pending = useRef<Array<{ edits: WordEdit[]; paste: boolean }>>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
+  const pending = useRef<Array<{ edits: WordEdit[]; separateHistory: boolean }>>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
   const storyDrafts = useRef(new Map<string, WordStoryEdit>())
   const source = useRef(snapshot)
   const incoming = useRef(snapshot); incoming.current = snapshot
@@ -159,10 +159,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   useLayoutEffect(() => {
     if (!host.current || source.current.inspection.format !== 'docx') return
     kernel.current = createWordEditor(host.current, source.current.inspection, {
-      changed(edits, paste) {
+      changed(edits, separateHistory) {
         editVersion.current++
         baseline.current ??= source.current
-        domInputPending.current = false; pending.current.push({ edits, paste }); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
+        domInputPending.current = false; pending.current.push({ edits, separateHistory }); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
       },
       selection: selectionChanged,
       composition(value) {
@@ -281,18 +281,19 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     setSaving(true, extra.length > 0); setError(null)
     const writing = Promise.resolve().then(async () => {
       try {
-        // Paste owns one shared History entry. Drain earlier typing first and
-        // acknowledge each prefix independently so retry never replays it.
+        // Paste and find/replace each own an undo step. Only ordinary typing
+        // may share a step with a later toolbar command, including on retry.
+        const trailing = [...capturedStories.map(([, edit]) => edit), ...extra]
         do {
-          const pasteAt = captured.findIndex(change => change.paste)
-          const group = captured.splice(0, pasteAt < 0 ? captured.length : Math.max(1, pasteAt))
+          const boundary = captured.findIndex(change => change.separateHistory)
+          const group = captured.splice(0, boundary < 0 ? captured.length : Math.max(1, boundary))
           const edits = group.flatMap(change => change.edits)
-          if (!captured.length) edits.push(...capturedStories.map(([, edit]) => edit), ...extra)
+          if (boundary < 0) edits.push(...trailing.splice(0))
           saved = await onEdit(saved.binding, { format: 'docx', edits })
           pending.current.splice(0, group.length)
           source.current = baseline.current = saved
           displayedBinding.current = JSON.stringify(saved.binding)
-        } while (captured.length)
+        } while (captured.length || trailing.length)
         // Let a native DOM mutation already queued in this turn reach PM before
         // deciding that the acknowledged projection can safely replace the view.
         await Promise.resolve()
@@ -387,7 +388,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     if (!selected.length) { findNext(); return }
     const transaction = view.state.tr
     for (const match of [...selected].reverse()) transaction.insertText(replacement, match.from, match.to)
-    view.dispatch(transaction); view.focus(); void commit()
+    view.dispatch(transaction.setMeta(wordReplaceMeta, true)); view.focus(); void commit()
   }
   async function tableCommand(action: Extract<DocxAdvancedEdit, { type: 'tableStructure' }>['action']) {
     if (!await commit()) return
