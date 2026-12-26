@@ -78,6 +78,25 @@ it('undoes each opacity drag separately and keeps native text, number and slider
   expect(savedLayers()[0].opacity).toBe(1)
 })
 
+it('undoes text alignment from the selector without undoing the last text input', async () => {
+  const click = await open(newDesign())
+  await click('文字')
+  const text = screen.getByLabelText('图层文字')
+  await waitFor(() => expect(text).toHaveFocus())
+  await act(async () => { fireEvent.change(text, { target: { value: '湖岸观测手记' } }) })
+  const align = screen.getByLabelText('文本对齐')
+  align.focus()
+  expect(fireEvent.keyDown(align, { key: 'ArrowDown' })).toBe(true)
+  await act(async () => { fireEvent.change(align, { target: { value: 'center' } }) })
+  expect(fireEvent.keyDown(align, { key: 'z', ctrlKey: true, isComposing: true })).toBe(true)
+  expect(fireEvent.keyDown(text, { key: 'z', ctrlKey: true })).toBe(true)
+  expect(fireEvent.keyDown(screen.getByLabelText('切换设计'), { key: 'z', ctrlKey: true })).toBe(true)
+  await act(async () => { expect(fireEvent.keyDown(align, { key: 'z', ctrlKey: true })).toBe(false) })
+  expect(savedLayers()).toMatchObject([{ text: '湖岸观测手记', align: 'left' }])
+  await act(async () => { expect(fireEvent.keyDown(align, { key: 'y', ctrlKey: true })).toBe(false) })
+  expect(savedLayers()).toMatchObject([{ text: '湖岸观测手记', align: 'center' }])
+})
+
 it('keeps redo available when a multi-selection already at the front is moved up', async () => {
   const layers = ['底层', '中层', '顶层'].map(name => newLayer('rectangle', { name }))
   const click = await open({ ...newDesign(), layers })

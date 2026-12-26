@@ -705,9 +705,13 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     onKeyDown={event => {
       if ((event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
       const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey, n = event.shiftKey ? 10 : 1
-      const sliderHistory = event.target instanceof HTMLInputElement && event.target.type === 'range'
-        && command && (key === 'z' || key === 'y')
-      if (input(event.target) && !sliderHistory) return
+      // Native undo on a closed property selector can revert the last textarea edit instead.
+      const propertyHistory = command && (key === 'z' || key === 'y') && (
+        event.target instanceof HTMLInputElement && event.target.type === 'range'
+        || event.target instanceof HTMLSelectElement && !event.target.matches(':open')
+          && event.target.closest('.design-text-format, .design-properties')
+      )
+      if (input(event.target) && !propertyHistory) return
       if (gesture.current && key !== 'escape') return
       if (command && key === 'z') undo(event.shiftKey)
       else if (command && key === 'y') undo(true)
