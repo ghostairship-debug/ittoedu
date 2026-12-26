@@ -56,7 +56,7 @@ async function confirmClose(window: BrowserWindow): Promise<DocumentCloseChoice>
     type: 'warning',
     title: '保存未完成的修改？',
     message: '工作台中有尚未保存的文档修改。',
-    detail: '放弃只处理本次未保存输入，已保存文件与其他恢复稿不会删除。',
+    detail: '保存全部会写回各自原件，另存失败的文件也一样。要另存副本，请取消后单独另存。\n\n放弃只清除本次未保存的修改，不影响已保存文件和其他恢复稿。',
     buttons: ['保存全部并关闭', '放弃未保存更改并关闭', '取消'],
     defaultId: 0,
     cancelId: 2,
