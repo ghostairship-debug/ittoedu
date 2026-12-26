@@ -1,18 +1,42 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
+import { deserialize } from 'node:v8'
 import { unzipSync } from 'fflate'
 import { decodeGlxModel } from '../src/core/drivers/GlxV2Driver'
 import { createGlxKey, openGlx, writeGlx } from '../src/core/glx/container'
 import { modelToProjectData } from '../src/core/v2/glxDocumentModel'
 import { serializeProjectDocuments } from '../src/core/v2/guolingProject'
 import { AttachmentService } from '../src/main/workbench/attachments/AttachmentService'
-import { blueDescent, byOrder, lab, movie, movieSource, originalLab, pages } from '../tests/fixtures/glx-v2/blueDescent'
+import { byOrder, lab, movie, movieSource, pages } from '../tests/fixtures/glx-v2/blueDescent'
 import { assertReleaseArtifactBoundaryClean, scanReleaseArtifactBytes } from './releaseArtifactBoundary'
+import type { ProjectData } from '../src/core/v2/guolingProject'
+
+// The author's ESM embeds functions with toString(). Load it with Node before
+// registering tsx, whose name-preserving transforms otherwise change that source.
+const nativeFixtureScript = `
+  const path = require('node:path')
+  const { serialize } = require('node:v8')
+  const root = path.resolve('docs/creative-production/works/blue-descent/src')
+  for (const file of ['deck.mjs', 'programs.mjs', 'diagrams.mjs']) require(path.join(root, file))
+  require('tsx/cjs')
+  const { blueDescent, originalLab } = require(path.resolve('tests/fixtures/glx-v2/blueDescent.ts'))
+  process.stdout.write(serialize({ project: blueDescent().snapshot(), originalLab }))
+`
+const execFileAsync = promisify(execFile)
+let nativeFixture: Promise<{ project: ProjectData; originalLab: string }> | undefined
+function loadNativeFixture() {
+  return nativeFixture ??= execFileAsync(process.execPath, ['--eval', nativeFixtureScript], {
+    encoding: 'buffer', maxBuffer: 128 * 1024 * 1024, windowsHide: true,
+    env: { ...process.env, NODE_OPTIONS: '' },
+  }).then(({ stdout }) => deserialize(stdout) as { project: ProjectData; originalLab: string })
+}
 
 export async function createGlxFixture(filename: string) {
-  const project = blueDescent().snapshot()
+  const { project } = await loadNativeFixture()
   const key = await createGlxKey()
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'glx-release-'))
   try {
@@ -35,7 +59,7 @@ export async function verifyGlxFixture(filename: string, reordered: boolean) {
   try {
     const model = await decodeGlxModel(archive)
     const actual = modelToProjectData(model)
-    const expected = blueDescent().snapshot()
+    const { project: expected, originalLab } = await loadNativeFixture()
     const order = reordered ? byOrder : pages.map(page => page.id)
     assert.deepEqual(actual.deck.pages.map(page => page.id), order, '工程页序不符')
     assert.deepEqual(actual.deck.toc.flatMap(item => item.pageIds), order, '工程目录与页序不符')
@@ -72,6 +96,7 @@ export function glxOutputPaths(directory: string) {
 export type GlxOutputPaths = ReturnType<typeof glxOutputPaths>
 
 export async function verifyGlxOutputs(files: GlxOutputPaths) {
+  const { originalLab } = await loadNativeFixture()
   assert.equal(await fs.readFile(files.original, 'utf8'), originalLab, '提取结果未保留互动原件')
   const archive = unzipSync(await fs.readFile(files.zip))
   const videoName = Object.keys(archive).find(name => /^media-[\w-]+\/\d+\.mp4$/.test(name))

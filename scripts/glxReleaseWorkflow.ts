@@ -11,7 +11,8 @@ const workspace = (page: Page) => page.locator('.glx-workspace[data-active="true
 const rail = (page: Page) => workspace(page).locator('.glx-page-rail')
 const rows = (page: Page) => rail(page).locator('.glx-rail-page')
 const action = (page: Page, name: string) => workspace(page).locator('.glx-actions').getByRole('button', { name, exact: true })
-const which = (page: Page, id: string) => expect(workspace(page).locator('.glx-surface-page'))
+const surface = (page: Page) => workspace(page).locator('.glx-page-session:not([hidden]) .glx-surface-page')
+const which = (page: Page, id: string) => expect(surface(page))
   .toHaveAttribute('data-page-id', id, { timeout: 25_000 })
 
 async function menu(page: Page, item: string) {
@@ -23,7 +24,7 @@ async function menu(page: Page, item: string) {
 export async function enterPackagedEditor(page: Page) {
   await menu(page, '新建 果铃工程')
   await expect(rows(page)).toHaveCount(1, { timeout: 30_000 })
-  await workspace(page).locator('.glx-surface-page').waitFor({ state: 'visible' })
+  await surface(page).waitFor({ state: 'visible' })
 }
 
 async function chooseSavePath(application: ElectronApplication, filename: string) {
@@ -51,17 +52,25 @@ export async function openPackagedProject({ application, page }: Desktop, filena
   }, filename)
   await menu(page, '打开文件')
   await expect(rows(page)).toHaveCount(count, { timeout: 30_000 })
-  await workspace(page).locator('.glx-surface-page').waitFor({ state: 'visible' })
+  await surface(page).waitFor({ state: 'visible' })
 }
 
 export async function reorderAndSave(page: Page) {
   const entry = (index: number) => rail(page).getByTitle(pages[index].title, { exact: true })
+  const overview = rail(page).getByRole('button', { name: '页面总览', exact: true })
   await which(page, 'opening')
-  await entry(7).dragTo(entry(4), { timeout: 25_000 })
+  await entry(7).click()
+  await which(page, 'pressure')
+  await overview.click()
+  await entry(7).scrollIntoViewIfNeeded()
+  await entry(4).scrollIntoViewIfNeeded()
+  await entry(7).dragTo(entry(4), { targetPosition: { x: 15, y: 15 }, timeout: 25_000 })
   await expect(rows(page).nth(4)).toHaveAttribute('title', pages[7].title)
+  await overview.click()
   await which(page, 'pressure')
   await entry(0).click()
-  await action(page, '预览').click()
+  await action(page, '试运行').click()
+  await which(page, 'opening')
   await action(page, '固定跳转').click()
   await which(page, 'pressure')
   await action(page, '下一页').click()
@@ -86,6 +95,7 @@ export async function exportPackagedProject({ application, page }: Desktop, file
       await dialog.getByLabel('选择原件').selectOption(lab)
       await dialog.getByRole('button', { name: '导出原件' }).click()
     } else {
+      await dialog.getByRole('radio', { name: /读者网页/ }).check()
       await expect(dialog.getByRole('radio', { name: '安全档' })).toBeChecked()
       await dialog.getByRole('button', { name: '导出网页' }).click()
     }
