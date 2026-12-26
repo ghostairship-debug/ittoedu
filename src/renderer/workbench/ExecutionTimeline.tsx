@@ -16,7 +16,7 @@ import { captureRendererTiming, type RendererTimingStamp } from '../../shared/wo
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
 import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
-import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, isInterruptedPreparation, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
+import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, isInterruptedPreparation, pendingJobReceipt, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 import { distinguishFileFolders } from '../lessonWorkspace/view/workspaceFileLabels'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -290,7 +290,10 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
     ? { kind: 'workspace' as const, workspaceId, resourceId: nativeResultId } : undefined, [nativeResultId, workspaceId])
   const source = nativeImage ? '可在图片编辑面板中选择这张原图。' : item.source === 'external-mcp' ? '外部 MCP · 仅显示实际工具事实' : ''
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
-  const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
+  // The tool returned when the job was accepted. The child card owns its subsequent outcome.
+  const delegated = pendingJobReceipt(item) && isExecutionDelegationItem(item)
+    && !!item.data.jobId && item.data.jobId === item.data.delegationChild?.jobId
+  const incompleteAfterEnd = Boolean(ended && !delegated && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
   const fragment = item.type === 'text' && item.source === 'builtin'
     && (item.data.status === 'interrupted' || incompleteAfterEnd && endStatus !== 'completed')
   const draftId = htmlDraftDocumentId(item)
@@ -302,7 +305,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   // The final tool receipt records a denied action as failed, retaining the user's decision.
   const userDenied = item.type === 'tool' && item.source === 'builtin' && item.data.decision === 'deny'
     && (item.data.status === 'denied' || item.data.status === 'failed')
-  const toolStatus = userDenied ? '你已拒绝，未执行' : isInterruptedPreparation(item) ? '准备中断，未执行' : statusLabel(item.data.status)
+  const toolStatus = delegated ? '已委派' : userDenied ? '你已拒绝，未执行'
+    : isInterruptedPreparation(item) ? '准备中断，未执行' : statusLabel(item.data.status)
   const displayedStatus = item.type === 'text' ? '' : ['run.state', 'run.end'].includes(item.type) && (endStatus ?? item.data.status) === 'completed' ? '本轮已结束'
     : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : toolStatus
   const operationItem = item.type === 'tool' || item.type === 'document.commit' || item.type === 'document.save'

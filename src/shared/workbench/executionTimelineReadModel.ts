@@ -10,7 +10,7 @@ import type { ConversationMessage } from './conversations'
 const terminal = new Set(['completed', 'failed', 'stopped', 'partial', 'interrupted', 'cancelled'])
 /** A pending job receipt has already returned from its tool call. Its job/child
  * owner reports subsequent work; the historical receipt never becomes a busy call. */
-const pendingJobReceipt = (item: ExecutionItem) => item.data.status === 'pending'
+export const pendingJobReceipt = (item: Pick<ExecutionItem, 'data'>) => item.data.status === 'pending'
   && (item.data.output !== undefined || item.data.outputRef !== undefined)
 const activeTool = (item: ExecutionItem) => item.type === 'tool'
   && ['running', 'executing', 'pending', 'queued', 'stopping'].includes(item.data.status ?? '') && !pendingJobReceipt(item)
