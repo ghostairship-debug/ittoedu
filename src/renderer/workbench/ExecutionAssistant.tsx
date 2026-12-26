@@ -490,7 +490,33 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (popup) popupRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true })
   }, [popup])
 
-  const applyConversation = async (conversation: ConversationRecord) => {
+  // Each active conversation mounts its own textarea. Only a user-initiated
+  // switch should transfer focus, and only while the same editor is still active.
+  const composerSelections = useRef(new Map<string, {
+    value: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection']
+  }>())
+  const captureSwitch = () => {
+    const origin = document.activeElement
+    return { origin, query: origin instanceof HTMLInputElement ? origin.value : undefined,
+      navigation: captureNavigationIdentity?.(), mode: surface?.mode, section: surface?.section }
+  }
+  const pendingFocus = useRef<ReturnType<typeof captureSwitch> | null>(null)
+  useLayoutEffect(() => {
+    const intent = pendingFocus.current
+    if (!intent || busy || !active) return
+    pendingFocus.current = null
+    const input = composerRef.current, selection = composerSelections.current.get(active.conversationId)
+    composerSelections.current.delete(active.conversationId)
+    if (!input || input.closest('[hidden], [inert]') || intent.navigation !== captureNavigationIdentity?.()
+      || intent.mode !== surface?.mode || intent.section !== surface?.section
+      || document.activeElement !== document.body && document.activeElement !== intent.origin
+      || intent.origin instanceof HTMLInputElement && intent.origin.value !== intent.query) return
+    input.focus({ preventScroll: true })
+    if (selection?.value === input.value) input.setSelectionRange(selection.start, selection.end, selection.direction)
+    else input.setSelectionRange(input.value.length, input.value.length)
+  }, [active?.conversationId, busy])
+
+  const applyConversation = async (conversation: ConversationRecord, intent?: ReturnType<typeof captureSwitch>) => {
     const remembered = documentsByConversation.current.get(conversation.conversationId)
     let restored = remembered ?? restoredDocuments(conversation)
     // Only the selected conversation needs its pinned sessions. Resolve them
@@ -506,6 +532,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setPendingRestore(null)
     setPopup(null)
     if (moreRef.current) moreRef.current.open = false
+    const previous = activeRef.current, input = composerRef.current
+    if (intent && previous && input && input.selectionStart !== input.value.length) {
+      composerSelections.current.set(previous.conversationId, {
+        value: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
+      })
+    }
+    pendingFocus.current = intent ?? null
     setActive(conversation); activeRef.current = conversation
     updateFilePins(filePinsByConversation.current.get(conversation.conversationId) ?? [])
     beginNextInput()
@@ -536,6 +569,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => {
     const ticket = ++generation.current
     documentsByConversation.current.clear(); frozenByConversation.current.clear()
+    composerSelections.current.clear(); pendingFocus.current = null
     activeRef.current = null; draftRef.current = ''; documentsRef.current = []; attachmentsRef.current = []; contextFrozenRef.current = false
     setWorkspaceId(''); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
     setLatestRequest(undefined)
@@ -1379,6 +1413,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setSessionMenuId(null)
     if (panelControls) surface.expand()
     if (conversation.conversationId === active.conversationId) return
+    const intent = captureSwitch()
     const ticket = generation.current
     setBusy(true); setError('')
     try {
@@ -1386,13 +1421,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const latest = await api?.conversation(conversation.workspaceId, conversation.conversationId)
       if (ticket !== generation.current) return
-      await applyConversation(latest ?? conversation)
+      await applyConversation(latest ?? conversation, intent)
     } catch { if (ticket === generation.current) setError('草稿未保存，已留在当前会话，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
 
   const create = async () => {
     if (!api || !workspaceId || busy) return
+    const intent = captureSwitch()
     if (panelControls) surface.expand()
     const ticket = generation.current
     setBusy(true); setError('')
@@ -1401,7 +1437,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const created = await api.createConversation(workspaceId)
       if (ticket !== generation.current) return
-      setConversations(value => [...value, created]); setSessionSearch(''); await applyConversation(created)
+      setConversations(value => [...value, created]); setSessionSearch(''); await applyConversation(created, intent)
     } catch { if (ticket === generation.current) setError('新会话暂未创建。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1435,6 +1471,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       documentsByConversation.current.delete(conversation.conversationId)
       frozenByConversation.current.delete(conversation.conversationId)
+      composerSelections.current.delete(conversation.conversationId)
       setAttachmentOwners(owners => owners.filter(owner => owner.conversation.conversationId !== conversation.conversationId))
       setUserHistoryOffsets(value => {
         const next = { ...value }

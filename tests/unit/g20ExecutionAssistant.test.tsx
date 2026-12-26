@@ -234,6 +234,40 @@ it('releases the actual timeline consumer when the mounted Assistant closes', as
   expect(api.releaseTimeline).toHaveBeenCalledWith('a', consumer)
 })
 
+it.each(['editor', 'document', 'search'] as const)('does not steal focus after a new %s action during a conversation switch', async target => {
+  const next = conversation('b', '乙会话', '乙草稿')
+  const { api, state } = executionFixture([conversation('a', '甲会话'), next])
+  const delayed = deferred<ConversationRecord>()
+  vi.mocked(api.conversation).mockImplementation(async (_, id) => id === 'b' ? delayed.promise : state.get(id) ?? null)
+  let navigation = 'page-1'
+  render(<><input aria-label="文档编辑" autoFocus />
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+      captureDocuments={async () => []} captureNavigationIdentity={() => navigation} prepareSend={async () => true} /></>)
+  const editor = screen.getByLabelText('文档编辑')
+  const button = await screen.findByRole('button', { name: '乙会话' })
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(editor).toHaveFocus()
+  const search = screen.getByLabelText('搜索会话')
+  if (target === 'search') {
+    search.focus()
+    fireEvent.change(search, { target: { value: '乙' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+  } else {
+    button.focus()
+    fireEvent.click(button)
+  }
+  await waitFor(() => expect(api.conversation).toHaveBeenCalledWith('workspace', 'b'))
+  if (target === 'editor') editor.focus()
+  if (target === 'document') navigation = 'page-2'
+  if (target === 'search') fireEvent.change(search, { target: { value: '甲' } })
+  await act(async () => delayed.resolve(next))
+  const composer = screen.getByLabelText('给果铃AI发消息')
+  expect(composer).toHaveValue('乙草稿')
+  expect(composer).not.toHaveFocus()
+  if (target === 'editor') expect(editor).toHaveFocus()
+  if (target === 'search') expect(search).toHaveFocus()
+})
+
 it('does not pin or save a late current-document capture into a different conversation', async () => {
   const { api, state } = executionFixture([conversation('a', '原会话', '原稿'), conversation('b', '新会话', '另一稿')])
   const incoming = deferred<any>()
