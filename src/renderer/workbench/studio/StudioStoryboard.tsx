@@ -164,6 +164,12 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const view = useStudioViewport(shot ? story.ratio : undefined, width, height)
   const busy = !!job || !!confirm || !!pendingVtt || !!pendingList || !ready
   const playing = job === '正在预览' || job === '正在合成'
+  const visible = !!embedded || !surface || (surface.mode === 'studio' && surface.section === 'storyboard')
+
+  // Studio tabs stay mounted behind other documents. Pause only an interactive preview.
+  useLayoutEffect(() => {
+    if (!visible && job === '正在预览') operation.current?.abort()
+  }, [visible, job])
 
   useEffect(() => {
     const controller = new AbortController(), signal = controller.signal
@@ -189,7 +195,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const selected = useRef({ shot, previewAt })
   useLayoutEffect(() => {
     selected.current = { shot, previewAt }
-    if (!canvas.current || !previewSource || playing) return
+    if (!visible || !canvas.current || !previewSource || playing) return
     const abort = new AbortController()
     const target = canvas.current
     const timer = window.setTimeout(() => {
@@ -200,7 +206,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       }).catch(e => { if (!abort.signal.aborted) setError(message(e)) })
     }, 35)
     return () => { clearTimeout(timer); abort.abort(); renderPreview.current = null }
-  }, [previewSource, from, playing])
+  }, [previewSource, from, playing, visible])
   useLayoutEffect(() => {
     selected.current = { shot, previewAt }
     setCrowded(!!(shot && canvas.current && !playing && renderPreview.current?.(canvas.current, shot, previewAt)))

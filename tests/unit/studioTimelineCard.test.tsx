@@ -5,6 +5,7 @@ import { elementCards } from '../../src/renderer/workbench/elementCards/elementC
 import { StudioStoryboard } from '../../src/renderer/workbench/studio/StudioStoryboard'
 import { ClipActions } from '../../src/renderer/workbench/studio/ClipActions'
 import { emptyStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
+import { playStory, webmSupported } from '../../src/renderer/workbench/studio/storyboardMedia'
 import { readStoryDraft, saveStoryDraft } from '../../src/renderer/workbench/studio/storyboardStorage'
 import type { ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
 
@@ -13,12 +14,13 @@ vi.mock('../../src/renderer/workbench/studio/storyboardStorage', async importOri
   readStoryDraft: vi.fn(), saveStoryDraft: vi.fn(async () => {}),
 }))
 vi.mock('../../src/renderer/workbench/studio/storyboardMedia', () => ({
-  inspectShot: async () => ({ poster: '' }), preparePreview: async () => () => {}, webmSupported: () => false,
+  inspectShot: async () => ({ poster: '' }), preparePreview: async () => () => {}, webmSupported: vi.fn(() => false), playStory: vi.fn(),
 }))
 
 const originalApi = window.desktopAPI
 afterEach(() => {
   cleanup()
+  vi.mocked(webmSupported).mockReset()
   window.desktopAPI = originalApi
   elementCards.setWorkspace(null)
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
@@ -60,6 +62,30 @@ function openStoryboard(answer: () => object) {
   </WorkbenchSurfaceContext.Provider>
   return { project, video, still, send, surface, insert, studio, view: render(studio(surface)) }
 }
+
+it.each(['播放', '导出 WebM'])('switching documents pauses only preview and preserves progress during %s', async name => {
+  vi.mocked(webmSupported).mockReturnValue(true)
+  vi.mocked(playStory).mockImplementationOnce(async (_canvas, _project, _from, _record, report, signal) => {
+    report(2.25)
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return undefined
+  })
+  const { surface, studio, view } = openStoryboard(() => ({}))
+  await screen.findByLabelText('播放位置')
+  const click = async (label: string) => {
+    const button = await screen.findByRole('button', { name: label })
+    await act(async () => { fireEvent.click(button) })
+  }
+  await click(name)
+  const signal = vi.mocked(playStory).mock.lastCall![5]
+  await act(async () => view.rerender(studio({ ...surface, mode: 'document' })))
+  expect(signal.aborted).toBe(name === '播放')
+  view.rerender(studio(surface))
+  expect(screen.getByLabelText('播放位置')).toHaveValue('2.25')
+  if (name === '导出 WebM') await click('取消合成')
+  expect(screen.getByRole('button', { name: '播放' })).toBeEnabled()
+  expect(saveStoryDraft).not.toHaveBeenCalled()
+})
 
 it('reviews a matching chat reply locally without replacing the foreground shot or applying a stale proposal', async () => {
   const { surface, send, studio, view, video, still } = openStoryboard(() => ({}))
