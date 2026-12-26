@@ -404,15 +404,20 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   async function closeTab(tab: LessonFileTab) {
     if (isOfficeTab(tab)) {
       if (officeAutoSaveSuspended.current) return false
+      // A disk write can precede its clean snapshot. Wait for that save only,
+      // then check for newer edits without reclaiming focus after navigation.
+      const ticket = navigation.current, saving = officeSaves.current.get(tab.id)
+      const saved = saving ? await saving : true
+      if (officeAutoSaveSuspended.current) return false
       const current = tabsRef.current.find(item => item.id === tab.id)
       if (!current) return true
       if (current.dirty || officeMutations.current.has(tab.id)) {
         clearOfficeAutoSave(tab.id)
         updateOfficeTab(tab.id, item => ({ ...item, officeClosePending: (item.officeClosePending ?? 0) + 1 }))
-        setActiveTab(tab.id)
+        if (ticket === navigation.current) setActiveTab(tab.id)
         return false
       }
-      return resolveOfficeClose(tab.id, 'save')
+      return saved && resolveOfficeClose(tab.id, 'save')
     }
     if (tab.kind === 'media') {
       const editor = mediaEditors.current.get(tab.id)
