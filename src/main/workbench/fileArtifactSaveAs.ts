@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { dialog, type BrowserWindow } from 'electron'
+import { DesktopOperationError } from '../errors'
 import type { FileArtifactSaveAsRequest, FileArtifactSaveAsResult } from '../../shared/workbench/fileArtifactSaveAs'
 import { documentHost } from './documentHost'
 import { assertAuthorizedWorkspacePath } from './workspaceFilesDesktopService'
@@ -10,6 +11,8 @@ import { operateOfficeDocument } from './officeDocumentDesktopService'
 import { readPptxPreview } from './officePreviewDesktopService'
 
 const pathKey = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
+const invalidTarget = (message: string, suggestion = '请换一个文件名或位置。当前修改已保留。') =>
+  new DesktopOperationError('FILE_ARTIFACT_SAVE_AS_FAILED', '另存为未完成', message, suggestion)
 
 export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtifactSaveAsRequest): Promise<FileArtifactSaveAsResult | null> {
   const host = documentHost(), artifacts = host.artifacts
@@ -17,7 +20,7 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const source = artifacts.resolveBinding(input.kind === 'office' ? office.baseBinding(input.binding) : input.binding)
   await assertAuthorizedWorkspacePath(source.path)
   const extension = path.extname(source.path).toLowerCase()
-  if (!extension || input.kind === 'office' && !['.docx', '.xlsx', '.pptx'].includes(extension)) throw new Error('此文件格式不支持另存。')
+  if (!extension || input.kind === 'office' && !['.docx', '.xlsx', '.pptx'].includes(extension)) throw invalidTarget('此文件格式不支持另存。', '当前修改已保留。')
   const suggested = path.join(path.dirname(source.path), `${path.basename(source.path, path.extname(source.path))} - 副本${extension}`)
   const result = await dialog.showSaveDialog(window, {
     title: '另存为',
@@ -27,21 +30,24 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   })
   if (result.canceled || !result.filePath) return null
   const selectedExtension = path.extname(result.filePath).toLowerCase()
-  if (selectedExtension && selectedExtension !== extension) throw new Error(`此文件应保存为 ${extension}。`)
+  if (selectedExtension && selectedExtension !== extension) throw invalidTarget(`此文件应保存为 ${extension}。`, '请保留原文件扩展名，或只填写文件名。')
   const filename = path.basename(result.filePath) + (selectedExtension ? '' : extension)
-  validateWorkspaceEntryName(filename)
+  try { validateWorkspaceEntryName(filename) }
+  catch { throw invalidTarget('文件名不可用。', '请缩短名称并去掉特殊字符后重试。') }
   const directory = await assertAuthorizedWorkspacePath(path.dirname(result.filePath)).catch(() => {
-    throw new Error('请选择已授权的工作空间内的文件夹。')
+    throw invalidTarget('所选文件夹不可用。', '请在已授权的工作空间内选择其他文件夹。')
   })
   const target = path.join(directory, filename)
-  if ([source.path, ...input.openPaths].some(open => pathKey(open) === pathKey(target))) throw new Error('请选择不同的、未打开的目标文件。')
+  const targetKey = pathKey(target)
+  if (pathKey(source.path) === targetKey) throw invalidTarget('所选文件就是原件。')
+  if (input.openPaths.some(open => pathKey(open) === targetKey)) throw invalidTarget('目标文件已在工作台打开。')
   const exists = selectedExtension && await fs.lstat(target).then(() => true, (error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return false
     throw error
   })
   const overwrite = exists ? await artifacts.bind(target) : undefined
   if (input.kind === 'office' && overwrite && await artifacts.readOfficeDraft(overwrite))
-    throw new Error('目标文件有待恢复的 Office 草稿，请先打开处理或选择新文件名。')
+    throw invalidTarget('目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
   if (input.kind === 'media') {
     const preview = await artifacts.media.preview(source, input.operations)
     const saved = await artifacts.saveCopy(source, target, preview.content.bytes, overwrite)
@@ -53,7 +59,7 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
     const opened = extension === '.pptx'
       ? await readPptxPreview({ type: 'pptx-preview.open', path: saved.path, draft: true })
       : await operateOfficeDocument({ type: 'office-document.open', path: saved.path, draft: true })
-    if (!opened) throw new Error('另存文件已写入，但无法重新打开。')
+    if (!opened) throw new DesktopOperationError('FILE_ARTIFACT_REOPEN_FAILED', '副本已写入', '工作台未能打开新副本。', '当前仍在编辑原稿，请先检查副本。')
     return opened
   })
   return { kind: 'office', snapshot }
