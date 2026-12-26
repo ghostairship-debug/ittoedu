@@ -28,6 +28,9 @@ export function WorkspaceVersionsDialog({ workspaceId, files, targets, onClose, 
   const [selectedOnly, setSelectedOnly] = useState(targets.length > 0)
   const [versions, setVersions] = useState<WorkspaceVersion[]>()
   const [comparing, setComparing] = useState<false | 'history' | 'disk'>(false)
+  const previousComparison = useRef<typeof comparing>(false)
+  const diskButton = useRef<HTMLButtonElement>(null)
+  const historyButton = useRef<HTMLButtonElement>(null)
   const [commit, setCommit] = useState<string>()
   const [pending, setPending] = useState<'create' | 'restore' | 'sources' | 'archive'>()
   const [error, setError] = useState('')
@@ -45,6 +48,15 @@ export function WorkspaceVersionsDialog({ workspaceId, files, targets, onClose, 
     node.querySelector('input')?.focus()
     return () => node.close()
   }, [])
+
+  useLayoutEffect(() => {
+    if (comparing) dialog.current?.querySelector('select')?.focus()
+    else if (previousComparison.current) {
+      const button = previousComparison.current === 'disk' ? diskButton : historyButton
+      button.current?.focus()
+    }
+    previousComparison.current = comparing
+  }, [comparing])
 
   useEffect(() => {
     let current = true
@@ -113,8 +125,8 @@ export function WorkspaceVersionsDialog({ workspaceId, files, targets, onClose, 
       <History aria-hidden="true" size={19} />
       <h2>{comparing ? '对比版本' : '本地版本'}</h2>
       {comparing ? <button type="button" onClick={() => setComparing(false)}>返回版本列表</button> : <>
-        {active && <button type="button" disabled={!!pending} onClick={() => setComparing('disk')}>对比磁盘稿</button>}
-        {versions && versions.length > 1 && <button type="button" disabled={!!pending} onClick={() => setComparing('history')}>对比版本</button>}
+        {active && <button type="button" ref={diskButton} disabled={!!pending} onClick={() => setComparing('disk')}>对比磁盘稿</button>}
+        {versions && versions.length > 1 && <button type="button" ref={historyButton} disabled={!!pending} onClick={() => setComparing('history')}>对比版本</button>}
       </>}
       <button type="button" onClick={onClose} aria-label="关闭本地版本" disabled={!!pending}><X size={18} /></button>
     </header>
