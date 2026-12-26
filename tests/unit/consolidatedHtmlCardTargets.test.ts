@@ -1,6 +1,29 @@
 import { expect, it, vi } from 'vitest'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import type { HtmlPreviewLease } from '../../src/shared/workbench/htmlPreview'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
+
+it('resumes only the original source text after reload even when two labels match', () => {
+  const frame = document.createElement('iframe'); document.body.append(frame)
+  const doc = frame.contentDocument!
+  const labels = '<main><span id="east">Recorded</span><span id="north">Recorded</span></main>'
+  const records = {}
+  doc.body.innerHTML = labels
+  const first = createDomAuthoring(doc.documentElement, { records: () => records })
+  const { authorKey, record } = first.describe(doc.getElementById('north')!.firstChild!)!
+  first.dispose()
+  doc.body.innerHTML = labels
+  const next = createNestedDomAuthoring(doc.documentElement, createDomAuthoring, { records: () => records })
+  try {
+    const north = doc.getElementById('north')!.firstChild!
+    expect(next.resumeSourceText(authorKey, record, () => false)).toBeUndefined()
+    expect(next.resumeSourceText(authorKey, record, node => node === north)).toBe(north)
+    expect(next.describe(north)?.authorKey).toBe(authorKey)
+    expect(next.describe(doc.getElementById('east')!.firstChild!)?.authorKey).not.toBe(authorKey)
+    expect(records).toEqual({})
+  } finally { next.dispose(); frame.remove() }
+})
 
 it('tracks original HTML author target geometry after deselection, rejects stale reports and selects only on explicit click', () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)

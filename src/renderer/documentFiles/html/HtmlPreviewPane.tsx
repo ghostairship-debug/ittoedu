@@ -283,7 +283,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const clear = workbenchSelection.registerSelectionClearer(committed.documentId, () => controller.current?.clearSelection())
     const unregister = workbenchSelection.registerTargetView(committed.documentId, {
       root: () => frame.current,
-      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey) ?? null : null,
+      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey,
+        target.field === 'text' && target.source ? { ...target.source, record: target.record, source: latestSource.current } : undefined) ?? null : null,
       select: target => target.kind === 'html-author-field' ? controller.current?.selectAuthor(target.authorKey) ?? false : false,
     })
     return () => {

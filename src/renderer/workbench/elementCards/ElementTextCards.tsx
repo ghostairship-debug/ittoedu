@@ -202,7 +202,8 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
   // Editing the field can retire its preview anchor while the original request is still in flight.
   const preview = htmlText && !position ? targetView?.root() : null
   const missingField = preview?.isConnected
-  const recovering = missingField && (latest?.state === 'partial' || latest?.state === 'failed')
+  const recovering = missingField && (latest?.state === 'partial' || latest?.state === 'failed'
+    || latest?.state === 'completed' && Boolean(card.draft.trim()))
   const waiting = missingField && latest?.state === 'running' && !card.question && !card.approval
   const selectResult = () => {
     setSelectionError('')

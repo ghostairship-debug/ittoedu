@@ -239,6 +239,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     }) },
     refresh() { sync(); for (const entry of entries.values()) entry.adapter.refresh() },
     describe(node) { return withReadScope(() => observation(entries.get(node.ownerDocument!)?.adapter.describe(node))) },
+    resumeSourceText(key, record, isOriginal) { return entries.get(entryDocument)?.adapter.resumeSourceText?.(key, record, isOriginal) },
     advanceSourceText(node, before) { entries.get(node.ownerDocument)?.adapter.advanceSourceText(node, before) },
     bindTextContext(node, baseline, context) { entries.get(node.ownerDocument!)?.adapter.bindTextContext(node, baseline, context) },
     geometry(node) { return withReadScope(() => geometry(node)) },

@@ -90,7 +90,7 @@ type Selection = { type: 'html-preview.selection'; loadId: string; handle: strin
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
 const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
 type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string; authorKey: string; geometry: ComponentAuthorGeometry | null }
-type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[] }
+type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[]; sourceText?: { key: string; record: ComponentAuthorRecord } }
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
@@ -1447,7 +1447,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.card-targets') {
       if (!Array.isArray(message.authorKeys) || message.authorKeys.length > HTML_PREVIEW_TARGET_MAX || message.authorKeys.some(key => typeof key !== 'string' || !key)) return
-      cardAuthorKeys = message.authorKeys; cardReports(); return
+      cardAuthorKeys = message.authorKeys
+      readAuthoring(() => {
+        const resume = message.sourceText
+        if (resume && cardAuthorKeys.includes(resume.key)) {
+          const record = componentAuthorRecordSchema.safeParse(resume.record)
+          const node = record.success && authoring.resumeSourceText?.(resume.key, record.data,
+            text => text.parentNode?.childNodes.length === 1 && !tracking.isRuntimeNode(text))
+          if (node) handleOf(node)
+        }
+        cardReports()
+      })
+      return
     }
     if (message.type === 'html-preview.select-author' && typeof message.authorKey === 'string' && editMode && visible) {
       const node = [...nodes.values()].find(node => authoring.describe(node)?.authorKey === message.authorKey)

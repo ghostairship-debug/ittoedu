@@ -1,4 +1,6 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
+import type { ComponentAuthorRecord } from '../../../shared/html/preview/contracts'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
   type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
@@ -97,7 +99,7 @@ export class HtmlPreviewController {
   private modeRequest: { requestId: string; enabled: boolean } | null = null
   private editMode = false
   private acknowledgedEditMode = false
-  private readonly cardKeys = new Set<string>()
+  private readonly cardKeys = new Map<string, string>()
   private cardViewport?: string
   private readonly cardTargets = new Map<string, HtmlTargetReport>()
   private modeSerial = 0
@@ -234,16 +236,24 @@ export class HtmlPreviewController {
   init(): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.init', leaseId: this.lease.leaseId, loadId: this.lease.loadId }, '*')
   }
-  cardRect(authorKey: string): DOMRect | null {
+  cardRect(authorKey: string, text?: { from: number; to: number; record: ComponentAuthorRecord; source: string }): DOMRect | null {
     // In preview mode the iframe doesn't run edit-mode marker discovery.
     // Only a displayed card asks for new coordinates after responsive reflow.
     const width = this.iframe.clientWidth, height = this.iframe.clientHeight
     const viewport = width + 'x' + height
     const reflow = this.cardViewport !== viewport
     this.cardViewport = viewport
-    if (!this.cardKeys.has(authorKey) || (reflow && !this.acknowledgedEditMode)) {
-      this.cardKeys.add(authorKey)
-      this.iframe.contentWindow?.postMessage({ type: 'html-preview.card-targets', loadId: this.lease.loadId, authorKeys: [...this.cardKeys] }, '*')
+    const span = text ? text.from + ':' + text.to : ''
+    if (this.cardKeys.get(authorKey) !== span || (reflow && !this.acknowledgedEditMode)) {
+      this.cardKeys.set(authorKey, span)
+      // A full reload loses the page's transient DOM observations. Reuse only
+      // this acknowledged source field's address and current decoded value.
+      const sourceText = text && !this.cardTargets.has(authorKey) && text.to <= text.source.length ? {
+        key: authorKey, record: { ...text.record, overrides: {}, binding: { ...text.record.binding,
+          baseline: decodeHtmlEntities(text.source.slice(text.from, text.to).replace(/\r\n?/g, '\n')) } },
+      } : undefined
+      this.iframe.contentWindow?.postMessage({ type: 'html-preview.card-targets', loadId: this.lease.loadId,
+        authorKeys: [...this.cardKeys.keys()], ...(sourceText && { sourceText }) }, '*')
     }
     const target = this.cardTargets.get(authorKey)
     if (!target || !this.visible) return null
