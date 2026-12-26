@@ -36,7 +36,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.deliver' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
@@ -1317,7 +1317,6 @@ it('keeps an earlier write receipt across a tool-free discussion', async () => {
   const history = JSON.stringify(last.messages)
   expect(history).toContain(first.runId)
   expect(history).toContain('file.write')
-  expect(toolsIn(last)).not.toContain(modelToolWireName('file.deliver'))
 })
 
 it('leaves a tool-free history usable after an unused workspace lookup was offered', async () => {
@@ -2254,7 +2253,7 @@ it('previews a staged page once its actual sibling files have arrived, with no w
   expect(JSON.stringify(requests[3].messages)).toContain('本批原件装配后的预览')
 })
 
-it.each(['ok', 'error', 'repair'] as const)('loads a directly delivered HTML page from two pinned originals in the same run (%s)', async mode => {
+it.each(['ok', 'error', 'repair'] as const)('offers observation and checks before writing a page from two pins without discovery (%s)', async mode => {
   const title = '滨江灯塔参观记录'
   const row = '三班,37'
   const instruction = '根据两份固定资料做一页到场记录，保存为 index.html。'
@@ -2262,7 +2261,7 @@ it.each(['ok', 'error', 'repair'] as const)('loads a directly delivered HTML pag
   const source = '<!doctype html><html><body><h1>' + title + '</h1><p>三班到场 <span id="count"></span> 人</p>'
     + '<script>document.getElementById("count").textContent=' + (mode === 'ok' ? patch.newText : patch.oldText) + ';</script></body></html>'
   const { send, documents, workspace, requests } = await fixture([
-    { name: 'tools.load', input: {} }, { name: 'file.deliver', input: { path: 'index.html' } }, source,
+    { name: 'file.write', input: { mode: 'create', path: 'index.html', content: source } },
     mode === 'repair' ? { name: 'file.patch', input: patch } : '仅保存了原件，预览仍有运行错误。'])
   const path = join(workspace.rootPath, 'index.html')
   const note = join(workspace.rootPath, '题头.txt'), table = join(workspace.rootPath, '到场.csv')
@@ -2272,29 +2271,27 @@ it.each(['ok', 'error', 'repair'] as const)('loads a directly delivered HTML pag
   const run = await send(instruction, {
     fileContext: { openFiles: [], references: [note, table].map(path => ({ path, scope: 'file' as const, pinned: true })) },
   }, mode === 'error' ? 'partial' : 'completed')
-  expect(toolsIn(requests[0])).not.toContain(modelToolWireName('file.deliver'))
-  expect(toolsIn(requests[1])).toContain(modelToolWireName('file.deliver'))
-  expect(toolsIn(requests[2])).toEqual([])
-  const author = JSON.stringify(requests[2].messages)
+  expect(toolsIn(requests[0])).toEqual(expect.arrayContaining(['file.write', 'view.observe', 'view.check'].map(modelToolWireName)))
+  const author = JSON.stringify(requests[0].messages)
   expect(author).toContain(instruction)
   expect(author).toContain(title)
   expect(author).toContain(row)
   expect(author).toContain('index.html')
   expect(run.requests).toHaveLength(requests.length)
-  expect(run.tools.slice(0, 4).map(t => [t.origin ?? 'model', t.call.name])).toEqual([
-    ['model', 'tools.load'], ['model', 'file.deliver'], ['host', 'file.write'], ['host', 'view.observe']])
-  expect(run.tools[3]?.call.input).toMatchObject({ path, detail: 'state' })
+  expect(run.tools.slice(0, 2).map(t => [t.origin ?? 'model', t.call.name])).toEqual([
+    ['model', 'file.write'], ['host', 'view.observe']])
+  expect(run.tools[1]?.call.input).toMatchObject({ path, detail: 'state' })
   expect(await readFile(path, 'utf8')).toBe(mode === 'repair' ? source.replace(patch.oldText, patch.newText) : source)
   if (mode === 'repair') {
-    expect(run.tools.slice(4).map(t => t.call.name)).toEqual(['file.patch', 'file.save', 'view.observe', 'view.observe'])
+    expect(run.tools.slice(2).map(t => t.call.name)).toEqual(['file.patch', 'file.save', 'view.observe', 'view.observe'])
     for (const view of run.tools.slice(-2)) expect(view).toMatchObject({
       origin: 'host', result: { data: { identity: { revision: 1 }, errors: [] } },
     })
-  } else expect(run.tools).toHaveLength(4)
-  if (mode === 'ok') expect(requests).toHaveLength(3)
+  } else expect(run.tools).toHaveLength(2)
+  if (mode === 'ok') expect(requests).toHaveLength(1)
   else {
-    expect(requests.length).toBeLessThanOrEqual(4)
-    expect(JSON.stringify(requests[3]?.messages ?? run.remainingGoal)).toContain('counter is undefined')
+    expect(requests.length).toBeLessThanOrEqual(2)
+    expect(JSON.stringify(requests[1]?.messages ?? run.remainingGoal)).toContain('counter is undefined')
   }
 })
 
@@ -2318,21 +2315,21 @@ const scriptFailure = { ...submitPage, input: { ...submitPage.input, content:
   submitPage.input.content.replace('</body>', '<p>不要回传整页</p><script>counter++;</script></body>') } }
 const fixScript = { name: 'file.patch' as const, input: { oldText: 'counter++;', newText: 'let counter = 1;' } }
 
-it.each([true, false])('uses a normal version-bound patch and rechecks a load error (direct=%s)', async direct => {
-  const { send, documents, workspace, requests } = await fixture(direct
-    ? [{ name: 'tools.load', input: {} }, { name: 'file.deliver', input: { path: 'index.html' } }, scriptFailure.input.content, fixScript]
-    : [scriptFailure, fixScript])
+it.each(['file.write', 'html.create'])('uses a normal version-bound patch and rechecks a load error (%s)', async method => {
+  const write = method === 'file.write'
+    ? { ...finishPage, input: { ...finishPage.input, content: scriptFailure.input.content } } : scriptFailure
+  const { send, documents, workspace, requests } = await fixture([write, fixScript])
   const clicked = vi.fn(async () => '1')
-  previewPage(documents, direct ? 'state-error' : 'missing-counter', workspace.rootPath, clicked)
+  previewPage(documents, method === 'file.write' ? 'state-error' : 'missing-counter', workspace.rootPath, clicked)
   const run = await send('创建能点击加一的计数网页。')
-  expect(requests).toHaveLength(direct ? 4 : 2)
+  expect(requests).toHaveLength(2)
   expect(toolsIn(requests.at(-1)!)).toContain(modelToolWireName('file.patch'))
   expect(JSON.stringify(requests.at(-1)!.messages)).toContain('counter++;')
   expect(run.tools.filter(t => ['file.patch', 'file.save'].includes(t.call.name))).toMatchObject([
     { call: { name: 'file.patch', input: { expectedVersion: expect.any(String) } } },
     { origin: 'host', call: { name: 'file.save' } },
   ])
-  if (!direct) expect(clicked).toHaveBeenCalledTimes(1)
+  if (method === 'html.create') expect(clicked).toHaveBeenCalledTimes(1)
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content.replace('counter++;', 'let counter = 1;'))
 })
 

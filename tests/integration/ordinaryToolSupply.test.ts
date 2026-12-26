@@ -16,8 +16,8 @@ import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
-import { fileDelivery, withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
-import { generalEntry, pageEntry } from '../../src/main/workbench/execution/htmlCreation'
+import { withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
+import { pageEntry } from '../../src/main/workbench/execution/htmlCreation'
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -45,7 +45,7 @@ const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.f
 // Derive the contract from services installed by each fixture, independently of the wire.
 const deliveryTools = ['file.save', 'document.export'] as const
 function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = [], scoped?: 'glx' | 'element' | 'empty',
-  offer?: 'direct' | 'expanded' | 'revision') {
+  offer?: 'expanded' | 'revision') {
   const first = packets[0]
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write']
   if (scoped !== 'empty') names.push('file.patch')
@@ -57,11 +57,10 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
   const base = definitions.slice()
-  const extraDefinitions = offer === 'direct' ? [generalEntry]
-    : offer === 'expanded' ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0], fileDelivery] : []
-  for (const tool of extraDefinitions) definitions.push({
-    name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
-  })
+  if (offer === 'expanded') {
+    const tool = pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0]
+    definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.inputSchema })
+  }
   if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
     description: projectEditToolDefinition.description, parameters: projectEditToolDefinition.inputSchema })
   if (scoped === 'element') for (const tool of describeTools(['read', 'text.replace', 'html.update'])) {
@@ -77,16 +76,10 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
 }
 
 function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = [],
-  mode: 'direct' | 'expanded' = 'direct') {
+  mode?: 'expanded') {
   const before = extra.filter(name => name !== 'file.save' && name !== 'document.export')
   expectStaticTools(packets.slice(0, createAt + 1), before, 'empty', mode)
   expectStaticTools(packets.slice(createAt + 1), extra)
-}
-
-// After a lookup the original brief no longer contains every fact.
-function expectToolsAfterLookup(packets: Body[]) {
-  expectStaticTools(packets.slice(0, 1), [], undefined, 'direct')
-  expectStaticTools(packets.slice(1))
 }
 
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -281,8 +274,7 @@ it('rejects undisclosed service arguments and tool names without consulting the 
   expect(external).not.toHaveBeenCalled()
   expect(selection).not.toHaveBeenCalled()
   expect(unused).not.toHaveBeenCalled()
-  expectStaticTools(h.bodies.slice(0, 2), [], 'empty', 'direct')
-  expectStaticTools(h.bodies.slice(2), [], 'empty')
+  expectStaticTools(h.bodies, [], 'empty')
 })
 
 it('carries the referenced cover through a clarification without asking for the attachment again', async () => {
@@ -461,7 +453,7 @@ it('searches the current file and creates one draft directly', async () => {
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日报名 9 席')
   const run = await send('查找排期.txt 中的报名人数，做一页开放日网页。')
   expect(bodies).toHaveLength(3)
-  expectToolsAfterLookup(bodies)
+  expectStaticTools(bodies)
   expect(JSON.stringify(bodies)).not.toMatch(/web\.open|file\.trash|工具族|机械装配|project\.read|office\.edit/)
   expect(run.tools[0].result).toMatchObject({ kind: 'read' })
   expect(run.tools[1].call).toEqual(draftCall())
@@ -503,7 +495,7 @@ it.each([
   expect(bodies).toHaveLength(3)
   expect(JSON.stringify(bodies[0].messages)).toContain(instruction)
   expect(JSON.stringify(bodies[0].messages)).not.toContain('"destination"')
-  expectToolsAfterLookup(bodies)
+  expectStaticTools(bodies)
   expect(JSON.stringify(bodies)).not.toMatch(/工具族|机械装配|project\.read|office\.edit|workflow|file\.trash/)
   expect(JSON.stringify(bodies[1].messages)).toContain(scheduleText)
   expect(run.tools).toMatchObject([{ call: { input: { path: '排期.txt' } } },
@@ -678,7 +670,7 @@ it('delivers a new file after listing when the user declines a change to the ori
     await service.operate({ type: 'approve', runId: card.runId!, callId: card.itemId, decision })
   }
   const run = await pending
-  expectToolsAfterLookup(bodies)
+  expectStaticTools(bodies)
   expect(run.tools[0]).toMatchObject({ call: { name: 'file.list' }, result: { kind: 'read' } })
   expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
   expect(await readFile(original, 'utf8')).toBe(scheduleText)
@@ -2036,8 +2028,7 @@ it.each<{
   expect(run.tools[0]).toMatchObject({ call: readFileCall(filename), result: { kind: 'read', data: { text: source } } })
   expect(run.tools.slice(1).map(tool => tool.call)).toEqual(target === 'draft' ? [draftCall()] : [])
   expect(bodies).toHaveLength(target === 'draft' ? 3 : 2)
-  if (permission === 'read-only') expectStaticTools(bodies)
-  else expectToolsAfterLookup(bodies)
+  expectStaticTools(bodies)
   expect(JSON.stringify(bodies[0].messages)).toContain(instruction)
   expect(JSON.stringify(bodies[1].messages)).toContain(source)
   expect(run.input.permission).toBe(permission)
@@ -2292,11 +2283,10 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
   expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
-  expectStaticTools(h.bodies.slice(1, 2), ['view.observe', 'view.check'], 'empty', 'expanded')
-  expect(h.bodies[2].tools).toEqual(h.bodies[1].tools?.filter(t => t.function.name !== wire('file.deliver')))
+  expectStaticTools(h.bodies.slice(1), ['view.observe', 'view.check'], 'empty', 'expanded')
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
-      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create', 'file.deliver'],
+      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create'],
     } } },
     { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
   ])
@@ -2416,8 +2406,7 @@ it('keeps an ordinary conversation prefix only within the same authority', async
   expect(packets[1].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(true)
   await h.send('仍然只讨论。', { permission: 'read-only' })
   expect(packets[2].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(false)
-  expectStaticTools(packets.slice(0, 2), [], 'empty', 'direct')
-  expectStaticTools(packets.slice(2), [], 'empty')
+  expectStaticTools(packets, [], 'empty')
 })
 
 it('continues an automatically received file from the last disk patch without a second read', async () => {
@@ -2981,7 +2970,7 @@ it('locates a large bound author page without echoing a successful patch or miss
   expect(first).toContain('临时手改')
   expect(first).toContain('schedule')
   expect(first).toContain('host')
-  expectToolsAfterLookup(h.bodies)
+  expectStaticTools(h.bodies)
   expect(JSON.stringify(h.bodies[2].messages)).toContain('临时手改')
   expect(JSON.stringify(h.bodies[3].messages)).toContain('上午场')
   const afterPatch = h.bodies[4].messages.slice(h.bodies[3].messages.length)

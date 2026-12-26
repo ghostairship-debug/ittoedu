@@ -135,7 +135,7 @@ import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../.
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
 import { changedPinnedSource, hasChangedSourcePreview } from './sourceContext'
 import { revisionReceipts, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
-import { creationPlan, deliveryTarget, fileDelivery, revisionCheck } from './creationEntry'
+import { creationPlan, revisionCheck } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -295,7 +295,6 @@ interface ActiveRun {
   entryMenu?: ModelToolDefinition[]
   planLoaded?: boolean
   creation?: { pinned: string[]; followUp?: boolean }
-  deliveryInput?: ModelChatMessage[]
   revisionTarget?: RevisionTarget
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
@@ -3246,7 +3245,7 @@ export class ExecutionEngine {
         history: { workspaceInput, previousPage, priorMessages: suppliedHistory?.messages, deliveredReplies, recentTurn: this.recentTurn },
       }, automatic)
       const { newWorkspace, editingProgram, workspaceTools, revisionTarget, responsesScope, priorTurn, submittedPage, editSelection } = context
-      const { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, wholeSources, offerDelivery, creation } =
+      const { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation } =
         await prepareOrdinaryEntry({ ...context, services: this.options, automatic, fileMessage,
           run: { record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
             permission, boundPaths: fileReadPaths, readOnlyRoots },
@@ -3352,8 +3351,6 @@ export class ExecutionEngine {
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
         revisionTarget,
         creation,
-        deliveryInput: offerDelivery ? [...priorMessages, ...wholeSources ? [wholeSources] : [],
-          messages[compiled?.manifest.userMessageIndex ?? messages.length - 1]!] : undefined,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -3523,8 +3520,6 @@ export class ExecutionEngine {
       if (value.advancementMode) active.record.messages.push({ role: 'user', content: `用户已接受推进方式调整：${value.advancementMode}。该最新选择覆盖旧偏好，目标、权限和材料仍按原冻结事实。` })
       if (active.record.workingNote && !value.senderRunId) active.record.workingNote.userConstraints.push(value.text)
     }
-    if (pending.length && active.deliveryInput) active.deliveryInput = undefined
-    if (pending.length && active.entryMenu?.includes(fileDelivery)) active.entryMenu = undefined
     if (active.pageReview && pending.some(value => !value.senderRunId)) {
       // A changed brief ends automatic delivery of the old draft.
       active.pageReview = active.entryMenu = active.pageWindow = undefined
@@ -4317,7 +4312,7 @@ export class ExecutionEngine {
     const fits = (sources: SourcePart[]) => prepared(sources).tokens <= inputLimit
     const flush = async () => {
       if (!packet.length) return true
-      const next = await this.auxiliaryText(active, selection, prepared(packet), 'context-summary', this.id())
+      const next = await this.requestContextSummary(active, selection, prepared(packet))
       if (!next) return false
       summary = next; packet = []; lastCandidate = undefined; return true
     }
@@ -4377,48 +4372,26 @@ export class ExecutionEngine {
     }
   }
 
-  private async auxiliaryText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
-    kind: 'context-summary' | 'file-author', requestId: string, preparationStartedAt = this.now()): Promise<string | undefined> {
+  private async requestContextSummary(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
-    const summary = kind === 'context-summary'
+    const kind = 'context-summary', requestId = this.id(), preparationStartedAt = this.now()
     const timing: NonNullable<ExecutionRunRecord['requests'][number]['timing']> = { preparationStartedAt, preparationFinishedAt: this.now() }
     const request: ExecutionRunRecord['requests'][number] = { requestId, kind, state: 'sending', timing,
       selection: { connectionId: selection.connection.id, connectionRevision: selection.connection.revision,
         provider: selection.connection.provider, model: selection.model, billingKind: selection.connection.billing.kind } }
     record.requests.push(request); await this.checkpoint(record)
-    const author = kind === 'file-author'
     await this.event(record, 'run-state', 'run.state', { status: 'running', requestId,
-      phase: summary ? 'context' : 'waiting-response',
-      label: summary ? '正在整理上下文，保留目标和已有结论' : '等待模型响应' })
+      phase: 'context', label: '正在整理上下文，保留目标和已有结论' })
     try {
       const dispatchedAt = timing.adapterEnteredAt = this.now()
       const streamOptions: ModelStreamOptions = { signal: active.controller.signal, onTiming: t => { timing.provider = { ...t } } }
       const stream = context.prepared ? context.prepared.stream(requestId, streamOptions)
         : this.options.provider.stream({ requestId, selection, messages: context.messages, tools: [],
           sessionAffinity: { key: `conversation:${active.affinityConversationId}:${kind}` } }, streamOptions)
-      let characters = 0, lastProgress = 0
       for await (const event of stream) {
         if (active.stopped) break
         this.trackResponse(record, request, event, dispatchedAt)
-        // Show receipt progress, never stream file contents into the chat.
-        if (author) {
-          if (event.type === 'response.started') {
-            request.actualModel = event.actualModel
-            request.responseId = event.responseId
-          }
-          const firstText = !characters && event.type === 'text.delta'
-          if (event.type === 'text.delta') characters += event.text.length
-          if (event.type === 'response.activity' || event.type === 'response.started' || firstText
-            || event.type === 'text.delta' && this.now() - lastProgress >= 1000) {
-            lastProgress = event.type === 'response.activity' ? event.receivedAt : this.now()
-            const generating = !!request.responseId || !!characters
-            await this.event(record, 'run-state', 'run.state', { status: 'running', requestId,
-              phase: generating ? 'generating' : 'waiting-response', lastReceivedAt: lastProgress,
-              receivedSource: event.type === 'response.activity' ? event.source : 'data',
-              ...(generating ? { text: characters ? '正在创作文件 · 已接收 ' + characters + ' 字符' : '正在创作文件' } : {}) })
-          }
-        }
         if (event.type === 'usage.reported') {
           request.usage = structuredClone(event.usage)
           request.inputTokens = event.usage.inputTokens; request.outputTokens = event.usage.outputTokens
@@ -4433,16 +4406,13 @@ export class ExecutionEngine {
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
-          if (kind === 'file-author') return textDeliveryBody(event.assistant) ?? undefined
-          const text = event.assistant.content?.trim()
-          return (summary ? text?.slice(0, 6000) : text) || undefined
+          return event.assistant.content?.trim().slice(0, 6000) || undefined
         }
       }
     } catch { /* Auxiliary generation cannot modify a document. */ }
     timing.completedAt = this.now()
     if (request.state === 'sending') { request.state = 'failed'; request.failure = { outcome: 'unknown', kind: active.stopped ? 'aborted' : 'protocol',
-      code: kind + '-incomplete', message: summary ? '上下文笔记未完成；原记录、来源与已有工作笔记均保留'
-        : '没有收到完整文件。' } }
+      code: kind + '-incomplete', message: '上下文笔记未完成；原记录、来源与已有工作笔记均保留' } }
     await this.checkpoint(record)
     return undefined
   }
@@ -6638,40 +6608,6 @@ export class ExecutionEngine {
     report()
   }
 
-  private async deliverFile(active: ActiveRun, tool: ExecutionToolRecord, messages: ModelChatMessage[],
-    file: string, steering: number): Promise<{ path?: string; problem?: string; inspection?: PageInspection }> {
-    const { record } = active
-    const selection = record.input.selection, started = this.now(), requestId = this.id()
-    const context = this.preparePayload(selection, [
-      { role: 'system', content: '直接返回 ' + JSON.stringify(file) + ' 的完整文件原文。不要附加说明或包裹文件的代码围栏。' },
-      ...messages,
-    ], [], { key: 'conversation:' + active.affinityConversationId + ':file-author' })
-    const content = await this.auxiliaryText(active, selection, context, 'file-author', requestId, started)
-    await active.steeringAcceptance?.catch(() => undefined)
-    if (active.stopped || userSteeringCount(record) !== steering) {
-      await this.cancelUnstartedForSteering(active, tool)
-      return {}
-    }
-    const changed = active.creation && changedPinnedSource(record, active.creation.pinned, id => this.options.registry.get(id).read())
-    if (!content || changed) {
-      const problem = changed ? '固定原稿已变化，未按旧稿新建文件。' : '未收到完整文件，未写入。'
-      await this.execute(active, tool, { kind: 'error', code: 'delivery-incomplete', message: problem })
-      return { problem }
-    }
-    const write = await this.executeHost(active, tool.callId + ':write', requestId,
-      { name: 'file.write', input: { path: file, mode: 'create', content } }, steering)
-    const saved = savedFilePath(write)
-    if (!saved) {
-      const problem = write.result?.kind === 'error' ? write.result.message : '未确认文件已保存。'
-      await this.execute(active, tool, { kind: 'error', code: 'delivery-unsaved', message: problem })
-      return { problem }
-    }
-    await this.execute(active, tool, { kind: 'read', data: { path: saved, saved: true } })
-    const inspection = /\.html?$/i.test(saved) ? await this.inspectWrittenPage(active, [write], steering) : undefined
-    if (inspection) active.entryMenu = pageFollowupTools(active.workspaceTools!)
-    return { path: saved, inspection }
-  }
-
   /** Finish only the batch for which these observations were collected. */
   private async finishPage(active: ActiveRun, calls: ExecutionToolRecord[], inspection: PageInspection, continuePage: boolean) {
     const { record } = active
@@ -7257,6 +7193,11 @@ export class ExecutionEngine {
             } else {
               input = JSON.parse(call.argumentsText)
               if (active.ordinary && call.name === LOAD_TOOLS) checkDiscovery(input, definition)
+              // A length cutoff can still leave a syntactically complete create call.
+              if (limited && active.ordinary && input && typeof input === 'object' &&
+                (call.name === 'file.write' && 'mode' in input && input.mode === 'create'
+                  || call.name === 'workflow' && 'files' in input))
+                throw new Error('本轮输出已截断，未新建文件。')
               if (call.name === 'file.patch' && active.revisionTarget && input && typeof input === 'object' && 'deliver' in input) {
                 const request = revisionRequest(input, active.revisionTarget, sentTools, record.input.workspaceRoot ?? '',
                   active.submittedPage?.versions, index === completed.toolCalls.length - 1 && !limited && !record.workflow
@@ -7332,13 +7273,8 @@ export class ExecutionEngine {
       const executeBatch = async (batch: Batch) => {
         const { calls, requestId, newPage, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
         let inspection: PageInspection | undefined
-        let delivery: Awaited<ReturnType<ExecutionEngine['deliverFile']>> | undefined
-        const inputAtSend = active.deliveryInput
-        // Discovery alone leaves the original brief intact. Any other action
-        // can introduce facts the single-file author would not receive.
-        if (calls.length !== 1 || calls[0]!.call.name !== LOAD_TOOLS || calls[0]!.state !== 'pending')
-          active.deliveryInput = undefined
-        if (inputAtSend && (active.entryMenu?.includes(fileDelivery) || !calls.some(t => t.call.name === pageCreation)))
+        // A compact creation menu is only for the first turn. Page repair owns its own menu.
+        if (active.creation && !active.pageReview && !calls.some(t => t.call.name === pageCreation))
           active.entryMenu = undefined
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
@@ -7386,18 +7322,6 @@ export class ExecutionEngine {
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
-            if (active.ordinary && tool.call.name === fileDelivery.name) {
-              const target = deliveryTarget.safeParse(input)
-              const root = record.input.workspaceRoot
-              if (!inputAtSend || !target.success || !root || batch.limited || calls.length !== 1
-                || path.isAbsolute(target.data.path) || !isInsideRoot(root, path.resolve(root, target.data.path))) {
-                await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '仅支持单独新建一个工作区相对路径。' })
-                return
-              }
-              delivery = await this.deliverFile(active, tool, inputAtSend, target.data.path, steeringAtDispatch)
-              inspection = delivery.inspection
-              return
-            }
             if (active.ordinary && tool.call.name === LOAD_TOOLS) {
               const loaded = loadOrdinaryTools(active, input)
               await this.execute(active, tool, { kind: 'read', data: { loaded } })
@@ -7489,10 +7413,10 @@ export class ExecutionEngine {
             if (parallelReads.has(tool) && !tool.notInvokedReason) await this.execute(active, tool, outcome.value)
           },
         })
-        return { batch, inspection, patches, page, stale, delivery }
+        return { batch, inspection, patches, page, stale }
       }
 
-      const observe = async ({ batch, inspection, patches, page, stale, delivery }: Awaited<ReturnType<typeof executeBatch>>) => {
+      const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>) => {
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
         const { calls, requestId, steeringAtDispatch, limited, newPage, continuePage } = batch
@@ -7500,15 +7424,6 @@ export class ExecutionEngine {
           await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest)
           if (await this.applySteering(active)) return true
           if (active.stopped) return false
-        }
-        if (delivery && !inspection && userSteeringCount(record) === steeringAtDispatch) {
-          active.steeringClosed = true
-          if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return true }
-          record.status = delivery.path ? 'completed' : 'partial'
-          if (delivery.problem) record.remainingGoal = [delivery.problem]
-          await this.event(record, requestId + ':delivered', 'text', { label: '文件交付',
-            text: delivery.problem ?? '已保存 ' + delivery.path + '。' })
-          return false
         }
         if (active.pageReview && calls.some(t => t.call.name === 'file.patch')) {
           const review = await this.reviewPageRepair(active, active.pageReview, calls, requestId, steeringAtDispatch)

@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第二批联审第 1 轮修订](INTERACTIVE_CREATION_PLAN.md#batch2-review1)完成，暂停等待用户第 2 轮复核与最终签收。试用入口为 `output/interactive-1226-batch2/启动果铃工作台.cmd`，第一批仍保留。复核依据见[修订说明](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)，重点为打开依赖的同版交付、并发拒绝和末步断言。唯一实发《转角风筝铺》已结，合并交付跳过后分步完成。本轮零实发，离线通过单独记账。不自动开发、实发或发布。
+2026-12-26 [第三批](INTERACTIVE_CREATION_PLAN.md#batch3)暂停等待用户最终联合审查。试用入口为 `output/interactive-1226-final/启动果铃工作台.cmd`，前两批保留。复核[报告](file:///D:/Guoling-Acceptance/batch3-final-1226/report.md)中的入口收敛、真实并发和中断处理。首轮观察已供给，模型仍展开工具。实发三位作者重叠，样式作者第 5 发结果未知，未交齐。禁止重发《南栀窑·釉色试片架》或续跑其依赖。不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 
@@ -34,5 +34,5 @@
 本轮启动指令已执行。后续另有具体委托时可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch2 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch3 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

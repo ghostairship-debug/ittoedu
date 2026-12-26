@@ -5,7 +5,7 @@ import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { workflowHints } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
-import { creationEntry, fileDelivery, withCreationEntry } from './creationEntry'
+import { creationEntry, withCreationEntry } from './creationEntry'
 import { generalEntry, pageEntry } from './htmlCreation'
 import { imageReference } from './imageExportWorkflow'
 import type { prepareOrdinaryContext } from './ordinaryContext'
@@ -13,7 +13,7 @@ import { unfinishedPageAssetTools } from './pageAssetAssembly'
 import { pdfReferences, pdfTool } from './pdfWorkflow'
 import { presetEntry, presetMenu } from './presetEntry'
 import type { PresetRead } from './presetMaterial'
-import { completePinnedSourceMessage, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { completePinnedSourceMessage, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
 import { storyboardEntry, storyboardGuide } from './storyboardChat'
 import { libraryTool } from './studioExecution'
 import { tableTool, tableWorkflowHint } from './tableWorkflow'
@@ -59,7 +59,7 @@ export function checkDiscovery(input: unknown, definition: ModelToolDefinition) 
 }
 
 export function loadOrdinaryTools(active: {
-  tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean; deliveryInput?: ModelChatMessage[]
+  tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean
 }, input: unknown) {
   const names = input && typeof input === 'object' && 'names' in input ? input.names : undefined
   active.entryMenu = undefined
@@ -70,7 +70,6 @@ export function loadOrdinaryTools(active: {
     active.planLoaded = true
     if (names.length === 1) active.entryMenu = [workflow, generalEntry]
   }
-  if (!active.entryMenu && active.deliveryInput) active.entryMenu = [...active.tools, fileDelivery]
   return (active.entryMenu ?? active.tools).map(t => t.name)
 }
 
@@ -141,12 +140,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && !context.localEdits && !context.editingProgram && !input.skills?.length
     && !input.documents.some(doc => doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
     ? { pinned: [...pinnedSourceFiles(input, documentPaths), ...attachments.map(ref => ref.attachmentId)] } : undefined
-  const offerDelivery = !!creation && !context.continuation && (!history.length || context.suppliedHistory && !context.previousPage)
-    && !input.materials && !input.context?.length && inlineSourceAttachments(attachments)
-    && !!(wholeSources || newWorkspace && !run.boundPaths?.length) && has('file.write')
-
-  // Resolve one catalog before projecting shorter first turns. A page, recipe
-  // or one-shot return must never replace a valid multi-file authoring action.
+  // Project the first turn from the same catalog used after discovery.
   const workflow = creation && plans ? withCreationEntry(creationEntry, method) : method
   const expand = plans ? planDiscovery : generalEntry
   const tools = [...base]
@@ -160,11 +154,12 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
     library ? libraryTool : undefined), expand]
-  else if (page || offerDelivery) {
+  else if (page || creation && wholeSources && has('file.write') && !input.context?.length
+    && (!history.length || context.suppliedHistory && !context.previousPage)) {
     const direct = page ? base.filter(t => t.name === 'file.write')
-      : wholeSources ? base.filter(t => t.name.startsWith('file.') || t.name === 'view.check') : base
+      : base.filter(t => t.name.startsWith('file.') || t.name === 'view.check' || check && t.name === 'view.observe')
     entryMenu = [...direct, ...workflow ? [workflow] : [],
       ...page && (images || pageAssetReceipts?.length || !plans) ? [page] : [], expand]
   }
-  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, wholeSources, offerDelivery, creation }
+  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation }
 }

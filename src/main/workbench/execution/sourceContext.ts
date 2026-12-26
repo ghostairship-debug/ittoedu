@@ -65,8 +65,7 @@ export function pinnedSourceFiles(input: PresetRead['record']['input'], document
   return wholeFilePins(input, documentPaths).paths.filter(textSource)
 }
 
-/** Reuse exactly what the author saw. A partial preview still helps ordinary
- * tools, but cannot be the entire source for a tool-free delivery. */
+/** Keep the full menu when the first turn contains only a partial preview. */
 export function completePinnedSourceMessage(input: PresetRead['record']['input'],
   documentPaths: PresetRead['record']['documentPaths'], versions: ReadonlyMap<string, SourcePreview>,
   sources?: ModelChatMessage): ModelChatMessage | undefined {
@@ -90,7 +89,7 @@ export function changedPinnedSource(record: ExecutionRunRecord, pinned: readonly
   snapshot: (id: string) => DocumentSnapshot): boolean {
   const root = record.input.workspaceRoot
   if (!root || !pinned.length || !record.tools.some(({ call, result }) =>
-    call.name === 'file.deliver' || call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
+    call.name === 'workflow' && result?.kind === 'read' && call.input && typeof call.input === 'object'
     && 'files' in call.input && !('materials' in call.input))) return false
   return record.input.documents.some(({ documentId, pinned: fixed, epoch, revision }) => {
     const file = record.documentPaths?.[documentId]

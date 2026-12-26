@@ -50,6 +50,7 @@ it('publishes all 12 ordinary tools, active extensions and the four GLX document
   }
   expect(read('tools/project.edit.json')).toMatchObject({ inputSchema: describeInput(projectEditInputSchema) })
   expect(read('tools/ask_user.json')).toMatchObject({ invocation: expect.stringContaining('内置会话') })
+  expect(read('tools/workflow.json')).toMatchObject({ invocation: expect.stringContaining('软件并行生成独立文件') })
   expect(discovery.protocols.map(protocol => protocol.id).sort()).toEqual(['glx-v2-bindings', 'glx-v2-canvas', 'glx-v2-deck', 'glx-v2-manifest'])
   for (const [name, schema] of Object.entries(projectDocumentSchemas)) {
     expect(read(`schemas/glx-v2-${name}.json`)).toEqual(z.toJSONSchema(schema, { io: 'input', reused: 'ref' }))

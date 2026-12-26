@@ -28,7 +28,7 @@ const selection: ModelSelection = { model: 'creation-fixture', connection: { id:
   auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
 
-type Reply = ModelToolCall | ModelToolCall[] | string | { content: string; finishReason: 'length' }
+type Reply = ModelToolCall | ModelToolCall[] | string | { content: string | ModelToolCall; finishReason: 'length' }
 function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
   let finishReason = 'stop'
   if (typeof answer === 'object' && 'finishReason' in answer) {
@@ -38,7 +38,7 @@ function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
   const toolCalls = (typeof answer === 'string' ? [] : Array.isArray(answer) ? answer : [answer])
     .map((call, i) => ({ id: requestId + '-tool-' + i, name: call.name, argumentsText: JSON.stringify(call.input) }))
   return { type: 'response.completed', requestId, sequence: 1, responseId: requestId, actualModel: selection.model,
-    finishReason: toolCalls.length ? 'tool_calls' : finishReason, nativeResponse: {}, toolCalls,
+    finishReason: toolCalls.length && finishReason === 'stop' ? 'tool_calls' : finishReason, nativeResponse: {}, toolCalls,
     usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, raw: {} },
     assistant: { role: 'assistant', content: typeof answer === 'string' ? answer : '',
       ...(toolCalls.length && { tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const,
@@ -47,7 +47,7 @@ function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
 
 /** Native workers, source binding and artifact writes are real. Only the model response is scripted. */
 export async function creationWorkspace(
-  answer: (turn: number, request: ModelRequest) => Reply,
+  answer: (turn: number, request: ModelRequest) => Reply | Promise<Reply>,
   onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
   creationCoordination?: boolean,
 ) {
@@ -117,7 +117,7 @@ export async function creationWorkspace(
   const requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     requests.push(structuredClone(request))
-    yield reply(request, answer(requests.length, request))
+    yield reply(request, await answer(requests.length, request))
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, materials, creationCoordination,

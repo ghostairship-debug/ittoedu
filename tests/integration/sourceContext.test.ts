@@ -172,7 +172,7 @@ it('reports another hand edit to a fully prefetched source once, without requiri
   expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(files['data.ts'])
 })
 
-it('reuses only complete pinned originals for a tool-free delivery, including one unsaved manuscript', async () => {
+it('recognizes complete pinned originals for the compact first menu, including one unsaved manuscript', async () => {
   const { run, host, workspaceRoot } = await chat('看一下材料。', ['收到。'], 'texts')
   const doc = run.input.documents[0]!
   const preview = async (names: string[], documents: typeof run.input.documents = [], attachments: InputAttachmentReference[] = []) => {
@@ -217,7 +217,7 @@ it('reuses only complete pinned originals for a tool-free delivery, including on
   }
 
   run.tools.push({ callId: 'delivery', requestId: 'request', providerCallId: 'call', state: 'returned',
-    call: { name: 'file.deliver', input: { path: 'out.txt' } }, result: { kind: 'read', data: { saved: true } } })
+    call: { name: 'workflow', input: { files: [{ path: 'out.txt', task: '整理说明' }] } }, result: { kind: 'read', data: { saved: true } } })
   const changed = () => changedPinnedSource(run, ['说明.md'], id => host.registry.get(id).read())
   expect(changed()).toBe(false)
   const { documentId, epoch, revision } = await host.internalAPI.read(doc.documentId)

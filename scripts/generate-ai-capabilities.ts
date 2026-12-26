@@ -8,6 +8,7 @@ import { ordinaryTools, ordinaryToolRoute } from '../src/core/tools/ordinaryTool
 import { describeExtensionTools } from '../src/core/tools/ToolCatalog'
 import { loadToolsDefinition } from '../src/core/tools/ToolRegistration'
 import { workflowTool } from '../src/core/tools/WorkflowTools'
+import { creationEntry } from '../src/main/workbench/execution/creationEntry'
 import { projectDocumentSchemas } from '../src/core/v2/guolingProject'
 import { courseAgentBundledSkills } from '../src/shared/courseAgentSkills'
 import { capabilityCarriers as carriers, capabilityOwners as owners, capabilitySurfaces as surfaces,
@@ -129,6 +130,7 @@ export async function generateAiCapabilityArtifacts(
   ].sort((a, b) => a.name.localeCompare(b.name, 'en')).map(tool => {
     const reference = { id: tool.name, path: `tools/${tool.name}.json`, catalog: tool.catalog }
     const invocation = ordinaryToolRoute(tool.name) === 'question' ? '仅内置会话可向用户提问。'
+      : tool.name === creationEntry.name ? '内置会话提供 files 参数时，' + creationEntry.description
       : tool.name === 'project.edit' ? '需要整份 GLX v2 工程的编辑授权，目录写权限不足以修改工程关系。'
       : scopeNote
     resources.set(reference.path, readableResourceJson({ version: 1, ...tool, invocation }))

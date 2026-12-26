@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
@@ -16,7 +17,8 @@ it('keeps free writes and independent authors visible before and after expanding
   expect(end.status).toBe('completed')
   expect(requests[0].tools?.map(t => t.name)).toEqual(['file.write', 'workflow', 'tools.load'])
   const expanded = requests[1].tools?.map(t => t.name)
-  expect(expanded).toEqual(expect.arrayContaining(['file.write', 'workflow', 'html.create', 'file.read', 'file.deliver']))
+  expect(expanded).toEqual(expect.arrayContaining(['file.write', 'workflow', 'html.create', 'file.read']))
+  expect(expanded).not.toContain('file.deliver')
   expect(expanded).not.toContain('game.create')
 })
 
@@ -64,7 +66,7 @@ it.each([false, true])('offers independent files with shared agreements and both
     expect(workflows![0].inputSchema.properties).not.toHaveProperty('plan')
   }
   expect(JSON.stringify(requests[0])).not.toContain('file.deliver')
-  if (expand) expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(['workflow', 'file.deliver']) } })
+  if (expand) expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(['workflow']) } })
   expect(end.workflow?.status, diagnostic).toBe('completed')
   expect(end.status, diagnostic).toBe('completed')
   expect(requests, diagnostic).toHaveLength(authorTurns + files.length)
@@ -77,6 +79,55 @@ it.each([false, true])('offers independent files with shared agreements and both
   expect(await readFile(join(workspaceRoot, 'test.js'), 'utf8')).toContain('n = 14')
   expect(await readFile(join(workspaceRoot, 'guide.md'), 'utf8')).toContain('十四名')
 })
+
+it('overlaps independent file authors and passes all three saved sources to the dependent entry without discovery', async () => {
+  const sources = [
+    { path: 'data.js', task: '提供库存', text: 'window.stock = 17' },
+    { path: 'style.css', task: '突出数字', text: '#count { font-weight: 700 }' },
+    { path: 'app.js', task: '显示库存', text: "document.querySelector('#count').textContent = window.stock" },
+  ]
+  const entry = { path: 'index.html', task: '组装入口', after: sources.map(file => file.path) }
+  const files = [...sources.map(({ path, task }) => ({ path, task })), entry]
+  const shared = '在 #count 显示 window.stock。'
+  const html = '<!doctype html><link rel="stylesheet" href="style.css"><p id="count"></p><script src="data.js"></script><script src="app.js"></script>'
+  let active = 0, peak = 0, authorMs = 0, completed = 0, completedBeforeEntry = 0
+  const { workspaceRoot, send, requests } = await creationWorkspace(async (turn, request) => {
+    if (turn === 1) return { name: 'workflow', input: { files, shared, finish: true } }
+    const prompt = JSON.stringify(request.messages)
+    const source = sources.find(file => prompt.includes(file.task))
+    const start = performance.now()
+    if (source) peak = Math.max(peak, ++active)
+    else completedBeforeEntry = completed
+    // Leave headroom for the real host's journal and file I/O while measuring the entire run.
+    await delay(source ? 2500 : 100)
+    authorMs += performance.now() - start
+    if (source) { active--; completed++ }
+    return source?.text ?? html
+  })
+  const start = performance.now()
+  const end = await send('请做一个库存看板。')
+  const elapsedMs = performance.now() - start
+  console.info('workflow authors', { peak, authorMs, elapsedMs })
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(end.workflow?.status).toBe('completed')
+  expect(end.requests).toHaveLength(1)
+  expect(requests[0].tools?.map(tool => tool.name)).toContain('workflow')
+  expect(requests).toHaveLength(1 + files.length)
+  expect(peak).toBeGreaterThanOrEqual(2)
+  expect(elapsedMs).toBeLessThan(authorMs * 0.85)
+  expect(completedBeforeEntry).toBe(sources.length)
+  for (const child of requests.slice(1)) {
+    expect(child.tools ?? []).toHaveLength(0)
+    expect(JSON.stringify(child.messages).split(shared)).toHaveLength(2)
+  }
+  const entryPrompt = JSON.stringify(requests.at(-1)!.messages)
+  expect(entryPrompt).toContain(entry.task)
+  for (const { path, text } of sources) {
+    expect(entryPrompt.split(text)).toHaveLength(2)
+    expect(await readFile(join(workspaceRoot, path), 'utf8')).toBe(text)
+  }
+  expect(await readFile(join(workspaceRoot, entry.path), 'utf8')).toBe(html)
+}, 15000)
 
 it('leaves the author in charge of checking the actual delivery when requested', async () => {
   const { send, requests, host } = await creationWorkspace(turn => {

@@ -4,7 +4,11 @@
 
 ## 接手现场
 
-**[第二批联审第 1 轮修订](INTERACTIVE_CREATION_PLAN.md#batch2-review1)已交付，等待第 2 轮复核与签收。** 本机运行 `output/interactive-1226-batch2/启动果铃工作台.cmd`。已打开的依赖先保存，再凭磁盘版本回执衔接入口刷新。末步未验证时，前置步骤命中也不能判整批通过。三套类型检查、184 项聚焦回归及同进程双标签、双刷新两项离线回放通过。[修订说明与证据](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)。
+**[第三批](INTERACTIVE_CREATION_PLAN.md#batch3)工程验证完成，唯一实发中断，等待最终联合审查。** 本机双击 `output/interactive-1226-final/启动果铃工作台.cmd`。同供预览观察与检查，退出单件直返专用路径，保留直接写入、同版修订与可选通用编排。三套类型检查和能力清单通过，聚焦回归合计 676 项通过，含首轮超时后复核的 3 项，另 1 项素材回放未启用。受控 3+1 峰值 3。未发布。
+
+[实发与断网报告](file:///D:/Guoling-Acceptance/batch3-final-1226/report.md)记录首轮仍展开工具，随后自选 3 作者并行。第 5 发传输中断，只有入口和数据落盘，桌面与竖屏均不可玩，未导出。禁止重发。
+
+**[第二批第 2 轮已签收](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/03-Antigravity-结论.md)。** `7aa6a26f6` 的试用入口保留在 `output/interactive-1226-batch2/启动果铃工作台.cmd`。已打开的依赖先保存，再凭磁盘版本回执衔接入口刷新。末步未验证时，前置步骤命中也不能判整批通过。见[修订说明与证据](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)。
 
 联审第 1 轮新增实发为零。此前唯一实发《转角风筝铺》在第二次依赖刷新时跳过合并交付，后续分步完成，2 步检查通过。原件和独立页均通过断网独验。[原始实发与联审前回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)保留。两次补修均只做离线验证，未发布。
 
@@ -28,6 +32,8 @@
 ## 已结请求不重发
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
+
+- **第三批《南栀窑·釉色试片架》**仅一次委托，6 发中 5 发完整。[样式作者第 5 发](file:///D:/Guoling-Acceptance/batch3-final-1226/live-case/live/raw/5.receipt.json)在 HTTP 200 后正文中断，`chatgpt-transport / unknown`，用量未知。385.438 秒已停止。主运行 `720df64f-e037-446c-8185-ab6ee155a088`、全部作者和依赖均不重放。[汇总](file:///D:/Guoling-Acceptance/batch3-final-1226/summary.json)仅计完整 5 发的用量。
 
 - [芦湾听蛙、云影暗房、丝网套色台](file:///D:/Guoling-Acceptance/batch2-eval-1226/report.md)和[转角风筝铺](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/metrics.json)均已结，不重发。前置三题共 44 发，第二批单题 7 发，均已收到完整回执。保留首次跳过交付及后续实耗。
 

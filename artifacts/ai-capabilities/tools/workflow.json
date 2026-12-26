@@ -1363,7 +1363,7 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
+  "invocation": "内置会话提供 files 参数时，新建 3 个及以上相对独立的源码、数据或样式文件时优先用 workflow。files 各项写相对路径 path 和任务 task，shared 写共享接口、DOM 和数据约定，after 列依赖路径。软件并行生成独立文件，把上游原件传给下游。默认带本轮原话、文本附件和固定文本文件，materials 可指定路径或附件 ID（[] 不带文件）。仅交齐且无需后续检查或导出时设 finish:true。1–2 个小文件直接用 file.write，局改用 file.patch。",
   "name": "workflow",
   "version": 1
 }

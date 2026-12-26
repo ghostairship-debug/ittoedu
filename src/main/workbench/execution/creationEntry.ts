@@ -3,15 +3,6 @@ import { viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 
-// Bind a destination, not a brief. The same conversation model receives the
-// original user message and complete sources without any tool definitions.
-export const deliveryTarget = z.object({ path: z.string().min(1) }).strict()
-export const fileDelivery: ModelToolDefinition = {
-  name: 'file.deliver',
-  description: '一次新建一份独立的源码或文稿。材料已齐且这一份即可交齐时，只给相对路径 path，下一次直接返回文件原文。果铃负责保存并试运行网页。单独调用。',
-  inputSchema: z.toJSONSchema(deliveryTarget) as ModelToolDefinition['inputSchema'],
-}
-
 // Refer to the existing action vocabulary on this same menu. No second copy
 // of the click, input and gesture schemas is sent with every patch.
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
@@ -47,7 +38,7 @@ const files = z.object({
 
 export const creationEntry: ModelToolDefinition = {
   name: 'workflow',
-  description: '可并行创作多个文本文件，也可直接用 file.write。files 每项给相对 path 和创作任务 task。shared 把接口、数据或样式等约定传给各作者。after 列所依赖的文件路径，软件传入上游原件，独立项并行。自动传入本轮原话、文本附件和固定文本文件，materials 可改用指定路径或附件 ID（[] 不带文件）。保存后可检查、修改、追加或导出。仅已全部交齐且无需跟进时设 finish:true。',
+  description: '新建 3 个及以上相对独立的源码、数据或样式文件时优先用 workflow。files 各项写相对路径 path 和任务 task，shared 写共享接口、DOM 和数据约定，after 列依赖路径。软件并行生成独立文件，把上游原件传给下游。默认带本轮原话、文本附件和固定文本文件，materials 可指定路径或附件 ID（[] 不带文件）。仅交齐且无需后续检查或导出时设 finish:true。1–2 个小文件直接用 file.write，局改用 file.patch。',
   inputSchema: z.toJSONSchema(files) as ModelToolDefinition['inputSchema'],
 }
 
