@@ -114,6 +114,11 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
     input.focus({ preventScroll: true })
     input.setSelectionRange(offset, offset + mark.length)
   }
+  const remove = (id?: string, token?: string) => {
+    model.remove(id); model.close()
+    if (token && text.includes(token)) locate(token)
+    else props.onFocusInput?.()
+  }
   const peers = canReceiveImage && !disabled ? model.peers : []
   const update = canCapture && canReceiveImage ? (id: string) => tool.current?.open(id) : undefined
   return <>
@@ -151,13 +156,10 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
           <button type="button" title={pinned ? '取消固定' : '固定引用'} aria-label={(pinned ? '取消固定 ' : '固定引用 ') + token}
             aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>{pinned ? <Pin size={14} /> : <PinOff size={14} />}</button>
           {update && <button type="button" disabled={disabled || loading} title="更新截图" aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>}
-          <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title="移除选区" onClick={() => {
-            model.remove(id); model.close()
-            if (text.includes(token)) locate(token)
-          }}><X size={14} /></button>
+          <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title="移除选区" onClick={() => remove(id, token)}><X size={14} /></button>
         </div>
       })}
-      {!!slots.length && <button type="button" className="region-draft__clear" disabled={disabled} onClick={() => { model.remove(); model.close() }}>清空选区</button>}
+      {!!slots.length && <button type="button" className="region-draft__clear" disabled={disabled} onClick={() => remove()}>清空选区</button>}
       {notice && <span>{notice}</span>}
       </div>}
       {!!missing.length && <div className="region-draft__missing-list">

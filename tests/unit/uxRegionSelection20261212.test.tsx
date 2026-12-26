@@ -178,6 +178,35 @@ it('cancels a slow capture with Escape and releases the late frame without openi
   expect(report).not.toHaveBeenCalled()
 })
 
+it.each(['移除选区 ①', '清空选区'])('returns to the draft caret after %s when no number needs correction', label => {
+  const text = '改为号字，保留蓝色。'
+  function Composer() {
+    const input = useRef<HTMLTextAreaElement>(null)
+    const [attachments, setAttachments] = useState<InputAttachmentReference[]>([{
+      attachmentId: 'image', representationId: 'png', delivery: 'inline',
+      region: { id: 'mark', number: 1, originMessage: 'previous', capturedAt: 1, mode: 'rectangle',
+        viewport: { width: 800, height: 450 }, crop: { x: 20, y: 15, width: 30, height: 60 }, candidates: [] },
+    }])
+    return <>
+      <RegionDraft label="输入" owner="draft" text={text} documents={[]} canReceiveImage
+        inputRef={input} attachments={attachments} onChange={setAttachments} report={vi.fn()} onInsert={vi.fn()}
+        onFocusInput={() => input.current?.focus({ preventScroll: true })} />
+      <textarea ref={input} defaultValue={text} />
+    </>
+  }
+  const ui = render(<Composer />)
+  const input = ui.getByRole('textbox') as HTMLTextAreaElement
+  const remove = ui.getByRole('button', { name: label })
+  input.focus()
+  input.setSelectionRange(2, 2)
+  remove.focus()
+  fireEvent.click(remove)
+  expect(remove).not.toBeInTheDocument()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue(text)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2])
+})
+
 it('returns to the composer on one click, keeps the previous picture on a cancelled retake and hides only capture when no file is open', async () => {
   const receive = vi.fn(async () => ({ id: 'png', representations: [{ id: 'original', kind: 'image' }] }))
   const readThumbnail = vi.fn(async () => ({ bytes: new Uint8Array([42]), mediaType: 'image/png' }))
