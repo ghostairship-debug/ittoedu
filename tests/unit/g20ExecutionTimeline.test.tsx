@@ -265,6 +265,40 @@ it('counts explicitly unstarted actions separately from preparation attempts and
   expect(summary).not.toHaveTextContent(/工具调用|执行记录/)
 })
 
+it('keeps an explicit user refusal visible after the final failed tool receipt', () => {
+  const request: ExecutionEvent = {
+    conversationId: 'deny', taskId: 'task', runId: 'run', itemId: 'write', source: 'builtin', type: 'tool',
+    eventId: 'ask', time: 1, sequence: 1, update: 'append',
+    data: { toolName: 'file.write', label: '写入文件', status: 'approval', approval: { reason: 'ask', documents: ['甲.md'], summary: '更新甲稿' } },
+  }
+  const projection = foldExecutionEvents(emptyExecutionProjection('deny'), [
+    request, { ...request, eventId: 'deny', time: 2, sequence: 2, data: { status: 'denied', decision: 'deny' } },
+    { ...request, eventId: 'result', time: 3, sequence: 3, update: 'snapshot', data: { status: 'failed', text: '你拒绝了这次修改，文件没有改变' } },
+  ])
+  render(<ExecutionTimeline projection={projection} />)
+  const card = screen.getByText('写入文件').closest('article')!
+  expect(card.querySelector('summary')).toHaveTextContent('你已拒绝')
+  const details = expand(card)
+  expect(details.querySelector('dd')).toHaveTextContent('你已拒绝，未执行')
+  expect(details).toHaveTextContent('你拒绝了这次修改，文件没有改变')
+  expect(details).not.toHaveTextContent('失败')
+})
+
+it('keeps tool failures, policy refusals and unknown results distinct from a user refusal', () => {
+  const approval = { reason: 'ask' as const, documents: ['甲.md'], summary: '更新甲稿' }
+  const items = [
+    item(0, 'tool', { approval, label: '确认后写入', status: 'failed', decision: 'allow' }),
+    item(1, 'tool', { approval, label: '权限受限', status: 'denied' }),
+    item(2, 'tool', { approval, label: '未收到结果', status: 'unknown' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'other', cursor: items.length, items }} />)
+  const failed = screen.getByText('确认后写入').closest('article')!
+  expect(failed.querySelector('summary')).toHaveTextContent('失败')
+  expect(expand(failed).querySelector('dd')).toHaveTextContent('执行失败')
+  expect(screen.getByText('权限受限').closest('summary')).toHaveTextContent('· 已拒绝')
+  expect(screen.getByText('未收到结果').closest('summary')).toHaveTextContent('结果未知')
+})
+
 it('keeps an approval stop on the individual card without counting it as an executed call', () => {
   const request: ExecutionEvent = {
     conversationId: 'stop', taskId: 'task', runId: 'run', itemId: 'write', source: 'builtin', type: 'tool',

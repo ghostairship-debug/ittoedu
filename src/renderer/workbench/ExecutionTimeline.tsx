@@ -285,7 +285,10 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
     {draftId && <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />}
   </article>
-  const toolStatus = isInterruptedPreparation(item) ? '准备中断，未执行' : statusLabel(item.data.status)
+  // The final tool receipt records a denied action as failed, retaining the user's decision.
+  const userDenied = item.type === 'tool' && item.source === 'builtin' && item.data.decision === 'deny'
+    && (item.data.status === 'denied' || item.data.status === 'failed')
+  const toolStatus = userDenied ? '你已拒绝，未执行' : isInterruptedPreparation(item) ? '准备中断，未执行' : statusLabel(item.data.status)
   const displayedStatus = item.type === 'text' ? '' : ['run.state', 'run.end'].includes(item.type) && (endStatus ?? item.data.status) === 'completed' ? '本轮已结束'
     : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : toolStatus
   const operationItem = item.type === 'tool' || item.type === 'document.commit' || item.type === 'document.save'
@@ -307,7 +310,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     {item.data.webSources?.length ? <ul aria-label="搜索来源">{item.data.webSources.map(source =>
       <li key={source.url}><ReplyLink href={source.url}>{source.title || source.url}</ReplyLink></li>)}</ul> : null}
     {operationItem && <dl className="execution-timeline__facts">
-      {item.type === 'tool' && <><dt>工具执行</dt><dd>{['completed', 'returned'].includes(item.data.status ?? '') ? '已运行' : item.data.status === 'failed' ? '执行失败' : incompleteAfterEnd ? '结果未确认（任务已结束）' : toolStatus || '状态未确认'}</dd></>}
+      {item.type === 'tool' && <><dt>工具执行</dt><dd>{['completed', 'returned'].includes(item.data.status ?? '') ? '已运行' : item.data.status === 'failed' && !userDenied ? '执行失败' : incompleteAfterEnd ? '结果未确认（任务已结束）' : toolStatus || '状态未确认'}</dd></>}
       {(facts.application !== undefined || item.type === 'document.commit') && <><dt>文档应用</dt><dd>{application}</dd></>}
       {(facts.save !== undefined || item.type === 'document.save') && <><dt>文件保存</dt><dd>{saving}</dd></>}
     </dl>}
