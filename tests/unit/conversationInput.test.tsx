@@ -111,3 +111,16 @@ it('IME confirmation and candidate Escape never send; normal Enter is delegated 
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(sendKey).toHaveBeenCalledOnce()
 })
+
+it('one held Enter only chooses the reference, even when the picker has already closed', () => {
+  const { input, sendKey, reference } = fixture()
+  fireEvent.change(input, { target: { value: '先引用 @', selectionStart: 5 } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(reference).toHaveBeenCalledOnce()
+  expect(input).toHaveValue('先引用 ')
+  expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false)
+  expect(sendKey).not.toHaveBeenCalled()
+  fireEvent.keyUp(input, { key: 'Enter' })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(sendKey).toHaveBeenCalledOnce()
+})

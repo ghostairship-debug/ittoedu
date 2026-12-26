@@ -132,6 +132,8 @@ export function ConversationInput(props: Props) {
   useEffect(() => { popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [selected, query])
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    // Holding Enter to confirm a candidate must not submit when the picker closes.
+    if (event.key === 'Enter' && event.repeat && !event.shiftKey) { event.preventDefault(); return }
     const command = parseExecutionCommand(props.value)
     if (event.key === 'Enter' && !event.shiftKey && command.orchestration && !command.instruction) {
       setTrigger(null); props.onKeyDown(event); return

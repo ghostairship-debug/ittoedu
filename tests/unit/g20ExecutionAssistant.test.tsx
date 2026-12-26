@@ -706,6 +706,69 @@ it('labels a send Main refused before acceptance as not executed and keeps "unco
   expect(within(unknown).getByRole('button', { name: '用同一提交确认' })).toBeInTheDocument()
 })
 
+it('keeps the composer read-only while sending and does not restore the submitted text on blur', async () => {
+  const { api, state } = executionFixture([conversation('a', '会话 A', '准备发送'), conversation('b', '会话 B')])
+  const accept = vi.mocked(api.send).getMockImplementation()!
+  const release = deferred<void>()
+  vi.mocked(api.send).mockImplementationOnce(async input => {
+    await release.promise
+    return accept(input)
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  composer.focus()
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(composer).toHaveAttribute('readonly')
+  expect(screen.getByRole('button', { name: '会话 B' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '新建果铃AI会话' })).toBeDisabled()
+  await act(async () => {
+    fireEvent.blur(composer)
+    release.resolve()
+  })
+  expect(composer).toHaveValue('')
+  expect(state.get('a')?.messages).toHaveLength(1)
+  expect(state.get('a')?.inputDraft).toBe('')
+})
+
+it.each(['lookup', 'reply'] as const)('keeps the next draft when %s confirms an earlier builtin send after a lost acknowledgement', async path => {
+  const { api, state } = executionFixture([conversation('a', '会话 A'), conversation('b', '会话 B')])
+  const accept = vi.mocked(api.send).getMockImplementation()!
+  const lost = new Error('确认暂时不可用')
+  let accepted: ExecutionSendResult
+  vi.mocked(api.send).mockImplementationOnce(async input => {
+    accepted = await accept(input)
+    throw lost
+  }).mockImplementation(async () => {
+    if (path === 'lookup') throw lost
+    return accepted
+  })
+  vi.mocked(api.submission).mockRejectedValueOnce(lost).mockImplementation(async () => accepted.submission)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model'))
+  const composer = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(composer, { target: { value: '第一条已提交' } })
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  const confirm = await screen.findByRole('button', { name: '用同一提交确认' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.change(composer, { target: { value: '保留这条未发草稿' } })
+  // The lookup sees the new draft. A direct reply can arrive before blur has saved it.
+  if (path === 'lookup') {
+    fireEvent.blur(composer)
+    await waitFor(() => expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿'))
+  }
+  await act(async () => fireEvent.click(confirm))
+  expect(api.submission).toHaveBeenCalledTimes(path === 'lookup' ? 2 : 1)
+  const original = accepted!.submission.submissionId
+  expect(vi.mocked(api.send).mock.calls.map(([input]) => input.submissionId)).toEqual([original, original])
+  expect(composer).toHaveValue('保留这条未发草稿')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '会话 B' })))
+  expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿')
+})
+
 it('shows the specific reason Main gives when a blurred draft or a session rename is not saved', async () => {
   const { api } = executionFixture([conversation('a', '会话 A')])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
@@ -1723,8 +1786,15 @@ it('refreshes the current ChatGPT quota automatically, after a task, and on manu
   try {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新额度' })) })
     expect(summary).toHaveTextContent('62%')
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '给果铃AI发消息' })
+    input.focus()
+    fireEvent.change(input, { target: { value: '保留这段未发送的文字' } })
+    input.setSelectionRange(2, 4)
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
     expect(summary).toHaveTextContent('58%')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('保留这段未发送的文字')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4])
     view.unmount()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(query).toHaveBeenCalledTimes(4)

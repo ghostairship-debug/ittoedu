@@ -392,6 +392,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const contextFrozenRef = useRef(false)
   const persistQueue = useRef<Promise<unknown>>(Promise.resolve())
   const submittingRef = useRef(false), composingRef = useRef(false)
+  const sendingDraft = useRef<ExecutionSendInput | null>(null)
   const referenceCapture = useRef(0), removedAutomatic = useRef(new Set<string>()), automaticFocus = useRef('')
 
   const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current)
@@ -1295,11 +1296,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     } finally { setBusy(false) }
   }
 
+  const matchesComposer = (sent: ExecutionSendInput | ExecutionSubmissionRecord) =>
+    activeRef.current?.workspaceId === sent.workspaceId && activeRef.current.conversationId === sent.conversationId &&
+    draftRef.current === sent.text && sameAttachments(attachmentsRef.current, sent.attachments ?? [])
   const persist = (documentOverride?: ExecutionDocumentReference[]) => {
     const ticket = generation.current
     const selected = activeRef.current
     const localDraft = draftRef.current
     const inputAttachments = [...attachmentsRef.current]
+    // Capture this at blur. Main may have consumed this draft by the time the queued read returns.
+    const alreadySending = sendingDraft.current && matchesComposer(sendingDraft.current)
     const fallbackReferences = [...documentsRef.current]
     const capture = capturePromise.current
     const task = persistQueue.current.then(async () => {
@@ -1307,6 +1313,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await (capture ?? Promise.resolve(fallbackReferences))
       const refs = documentOverride ?? (ticket === generation.current && captured.length > 0 ? captured : fallbackReferences)
       const base = await api.conversation(selected.workspaceId, selected.conversationId) ?? selected
+      if (alreadySending) return base
       // A blur during an unknown ACP ACK must not put the accepted input back into the composer record.
       const pending = readPendingAcp(selected)
       if (pending?.text === localDraft && inputAttachments.length === 0) return base
@@ -1449,16 +1456,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setUserHistoryOffsets(value => ({ ...value, [submission.conversationId]: 0 }))
     setLatestRequest({ conversationId: submission.conversationId, submissionId: submission.submissionId })
   }
-  const applySendResult = (result: Awaited<ReturnType<ExecutionDesktopAPI['send']>>) => {
+  // A confirmation belongs to the earlier message. Its receipt may arrive before
+  // the user's next draft has been persisted, or after it is already on disk.
+  const applySendResult = (result: Awaited<ReturnType<ExecutionDesktopAPI['send']>>, retry?: ExecutionSubmissionRecord) => {
     mergeSubmissions(result.submission)
     setConversations(value => updateConversation(value, result.conversation)); setActive(result.conversation); activeRef.current = result.conversation
-    setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
-    setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
-    if (result.submission.state === 'queued' || result.submission.state === 'accepted') {
-      beginNextInput(true)
-      documentsByConversation.current.set(result.conversation.conversationId, documentsRef.current)
-      const frozen = documentsRef.current.some(reference => reference.pinned)
-      setContextFrozen(frozen); contextFrozenRef.current = frozen
+    if (!retry || matchesComposer(retry)) {
+      setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
+      setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
+      if (result.submission.state === 'queued' || result.submission.state === 'accepted') {
+        beginNextInput(true)
+        documentsByConversation.current.set(result.conversation.conversationId, documentsRef.current)
+        const frozen = documentsRef.current.some(reference => reference.pinned)
+        setContextFrozen(frozen); contextFrozenRef.current = frozen
+      }
     }
     if (result.run) setRun(result.run)
     revealSubmission(result.submission)
@@ -1563,7 +1574,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (api.acp && !acpState) { setError('正在确认所选 Agent，请稍后再发送。'); return }
     if (!configured && mode !== 'adjust') { setError('尚未配置可用的对话模型。请先在模型设置中选择连接、模型和账号。'); return }
     submittingRef.current = true; setBusy(true); setError('')
-    let request: ExecutionSendInput | undefined, sendInvoked = false
+    let request: ExecutionSendInput | undefined
     const fileCapture = captureFiles()
     const selectedText = options.replaceText && singleHtmlTextReference(documentsRef.current)
     const capturedReferences = structuredClone(selectedText ? [selectedText] : documentsRef.current)
@@ -1686,7 +1697,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       const sent = request
       if (!retry && mode !== 'adjust') draftDestination.current = { taskId: sent.submissionId, navigation: captureNavigationIdentity?.() }
-      sendInvoked = true
+      sendingDraft.current = sent
       const result = await api.send(sent).catch(async failure => {
         // Refused before acceptance: Main wrote this conversation after this view last read it (a reply, the next queued run).
         // The same payload is sent once more on that revision only when the stored draft is exactly this payload; any other
@@ -1701,7 +1712,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const { clientTiming: _clientTiming, ...again } = sent
         return api.send({ ...again, expectedRevision: latest.revision })
       })
-      applySendResult(result)
+      applySendResult(result, retry)
       if (result.submission.state === 'failed') setError(result.submission.failure?.message ?? '消息未启动，输入和附件已恢复。')
     } catch (failure) {
       let known: ExecutionSubmissionRecord | null = null, lookedUp = false
@@ -1711,8 +1722,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const latest = await api.conversation(known.workspaceId, known.conversationId).catch(() => null)
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
-          setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
-          beginNextInput(true)
+          if (!retry || matchesComposer(retry)) {
+            setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
+            beginNextInput(true)
+          }
           revealSubmission(known)
         }
         setError(known.state === 'starting' ? '提交状态尚在确认中；再次确认会复用同一提交，不会创建第二次运行。' : known.failure?.message ?? '')
@@ -1735,12 +1748,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           model: { provider: connection?.connection.provider ?? '当前连接', model: conversationSelection?.model ?? '当前模型', accountId: connection?.connection.accountId ?? '', billing: connection?.connection.billing.kind ?? 'unknown' },
           createdAt: Date.now(), updatedAt: Date.now(), failure: closedDocument
             ? { code: 'document-session-changed', message: '目标文档已关闭或重新打开；本次未发送。可移除文档引用，核对草稿后重新发送。' }
-            : !sendInvoked ? { code: 'not-sent', message: `未发送：${reason}` }
+            : !sendingDraft.current ? { code: 'not-sent', message: `未发送：${reason}` }
             : lookedUp ? { code: 'not-accepted', message: `已拒绝，未执行：${reason}` }
             : { code: 'ack-unconfirmed', message: '未确认执行器是否收到；输入和附件仍保留，可用同一提交再次确认。' } })
         setError(failure instanceof Error ? failure.message : '消息状态未确认；输入和附件仍保留。')
       } else setError(failure instanceof Error ? failure.message : '消息尚未发送；草稿已保留。')
-    } finally { submittingRef.current = false; setBusy(false) }
+    } finally { sendingDraft.current = null; submittingRef.current = false; setBusy(false) }
   }
   const pinDraftContext = (conversationId: string, refs: ExecutionDocumentReference[]) => {
     documentsRef.current = refs; setDocuments(refs); workbenchSelection.setPinned(refs)
