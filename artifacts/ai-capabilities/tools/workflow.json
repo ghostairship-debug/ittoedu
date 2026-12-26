@@ -1363,7 +1363,7 @@
     ],
     "type": "object"
   },
-  "invocation": "内置会话提供 files 参数时，逻辑、画面等可一起安排，软件并行生成独立文件。files 各写相对路径 path 和任务 task。after 只列实际依赖的流程文件路径，软件传原件。shared 简述共同约定，不必复述源码。各作者收到本轮原话，默认带文本附件和固定文本。materials 可指定已写源码等路径或附件 ID，单项可用同名字段改选，[] 只留流程依赖。仅交齐且无需后续检查或导出时设 finish:true。小文件可直接 file.write，局改用 file.patch。",
+  "invocation": "内置会话提供 files 参数时，软件并行生成独立文件。files 各给相对路径 path 和任务 task。after 列所需的本轮已写或流程文件路径，自动传原件。shared 只补共同约定。原话必带，默认带固定文本和文本附件。materials 可整体或逐项改选路径或附件 ID，[] 不带额外材料。仅无需后续处理时设 finish:true。",
   "name": "workflow",
   "version": 1
 }

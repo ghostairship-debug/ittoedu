@@ -256,7 +256,7 @@ class ResponsesProvider implements ModelProvider {
       controller.signal.throwIfAborted()
       attempted = true
       stamp('fetchStartedAt')
-      const send = () => modelFetch(this.options.fetch)(prepared.endpoint, {
+      const send = () => modelFetch(this.options.fetch, undefined, this.protocol === 'chatgpt-responses')(prepared.endpoint, {
         method: 'POST', redirect: 'error', signal: controller.signal,
         headers: { ...headers }, body: serialized,
       })

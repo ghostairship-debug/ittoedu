@@ -6,6 +6,16 @@
 
 ## 12 月 26 日后续实施
 
+<a id="batch6"></a>
+### 第六批传输、可选并行与预览后的交付
+
+从 `d74be1c74` 接续。[本机试用入口](file:///D:/果铃工作台/output/interactive-1226-batch6/启动果铃工作台.cmd)使用仓库 Electron。[断流诊断、同题实测与局限](benchmarks/interactive-comparison-batch6-1226.md)按真实交付质量分列，无人为生成总时限。
+
+- [系统代理](../../src/main/workbench/network/systemProxyDispatcher.ts)仅为 ChatGPT 响应流的代理隧道增加 HTTP/2 协商及协议保活。保留原代理选择、HTTP/1.1 兼容、停止与未知结果处理。避免重发模型请求。
+- [普通创作](../../src/main/workbench/execution/creationEntry.ts)的文件依赖可直接指向本轮已写入的源码，软件传送当前原文和已有材料。主创自主选用同一轮直接写入与可选分工。
+- [已打开的新网页](../../src/main/workbench/execution/ExecutionEngine.ts)也能用原有的交付选项。明确要求保存时，[版本核对](../../src/main/workbench/execution/revisionDelivery.ts)防止把中途手改一同保存。普通编辑和用户停止保留未存稿。
+- 图相关模块首次使用时载入。隐藏验收窗口的点击等待已单独校正，与产品响应分开记账。
+
 <a id="batch5"></a>
 ### 第五批按需传稿与同题对照
 

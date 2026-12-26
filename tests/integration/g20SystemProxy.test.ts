@@ -6,7 +6,7 @@ import { PublicBrowserProxy } from '../../src/main/workbench/network/PublicBrows
 import { resolvePublicDnsOverHttps } from '../../src/main/workbench/network/publicDnsOverHttps'
 import { fetchPublicResource } from '../../src/main/workbench/network/publicHttp'
 import { openProxyTunnel, parseProxyList, setSystemProxyResolver, type ProxyRoute } from '../../src/main/workbench/network/systemProxy'
-import { createSystemProxyAgent, installSystemProxy } from '../../src/main/workbench/network/systemProxyDispatcher'
+import { createSystemProxyAgent, installSystemProxy, responseStreamDispatcher } from '../../src/main/workbench/network/systemProxyDispatcher'
 import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
 
 const servers: (Server | NetServer)[] = []
@@ -198,6 +198,33 @@ describe('system proxy for public HTTP', () => {
     try { await expect(resolvePublicDnsOverHttps('example.com')).rejects.toThrow('系统代理拒绝连接 cloudflare-dns.com:443') }
     finally { setSystemProxyResolver(async () => ({ kind: 'direct' })) }
     await vi.waitFor(() => expect(refusing.requested).toEqual(['cloudflare-dns.com:443', 'cloudflare-dns.com:443']))
+  })
+
+  it('reuses a separate Responses pool, releases it after the quiet window and keeps custom transports', async () => {
+    const previous = getGlobalDispatcher(), custom = new Agent()
+    const first = new AbortController(), second = new AbortController()
+    installSystemProxy({ resolveProxy: async () => 'DIRECT' })
+    const system = getGlobalDispatcher()
+    vi.useFakeTimers()
+    try {
+      const streams = responseStreamDispatcher(first.signal) as Agent
+      expect(streams).not.toBe(system)
+      first.abort()
+      vi.advanceTimersByTime(3000)
+      expect(responseStreamDispatcher(second.signal)).toBe(streams)
+      vi.advanceTimersByTime(3000)
+      expect(streams.closed).toBe(false)
+      second.abort()
+      vi.advanceTimersByTime(4000)
+      expect(streams.closed).toBe(true)
+      setGlobalDispatcher(custom)
+      expect(responseStreamDispatcher(new AbortController().signal)).toBe(custom)
+    } finally {
+      vi.useRealTimers()
+      setGlobalDispatcher(previous)
+      setSystemProxyResolver(async () => ({ kind: 'direct' }))
+      await Promise.all([custom.close(), system.close()])
+    }
   })
 
   it('lets fetch-based services take the same per-connection decision, and installs it for the whole main process', async () => {

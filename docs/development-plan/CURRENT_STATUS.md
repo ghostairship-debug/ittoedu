@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**[第五批](INTERACTIVE_CREATION_PLAN.md#batch5)已构建，[启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch5/启动果铃工作台.cmd)。** 以[同题实测](benchmarks/interactive-comparison-batch5-1226.md)分别看多文件首创、同稿续改和单页首创。按需提供大型脚本、按实际依赖传稿、核对手改和离线导出。保留作者自选技术与分工，未发布。
+**[第六批](INTERACTIVE_CREATION_PLAN.md#batch6)已构建，[启动果铃工作台](file:///D:/果铃工作台/output/interactive-1226-batch6/启动果铃工作台.cmd)。** [无生成总时限的同题对照](benchmarks/interactive-comparison-batch6-1226.md)中，两组均交齐两题。果铃《照花窗》作者耗时多 29.6%，估算积分高 2.9%。《渔歌鲜集》作者耗时少 26.6%，积分低 21.8%。本轮果铃 32 次响应全部收齐，实际协商到 HTTP/2。首创作者仍选择串行，导出后的自检与收尾花了 153.84 秒。两题不代表稳定故障率或整体收益。未发布。
+
+[第五批](INTERACTIVE_CREATION_PLAN.md#batch5)保留于[此前的试用入口](file:///D:/果铃工作台/output/interactive-1226-batch5/启动果铃工作台.cmd)。[同题实测](benchmarks/interactive-comparison-batch5-1226.md)分别看多文件首创、同稿续改和单页首创。按需提供大型脚本、按实际依赖传稿、核对手改和离线导出。保留作者自选技术与分工，未发布。
 
 《灯船夜航》两组同等达标，果铃作者用时少 33.3%，含启动和独验的工作时间少 9.3%，标准档估算积分少 35.6%。《拾味冰铺》果铃中断，原生通过。《萤火晚安》两组到时停止，原生磁盘页可玩，果铃磁盘页缺交互，[未存修订](file:///D:/Guoling-Acceptance/batch5-1226/compare/runs/diagnostic/short/receipt.json)另验可玩。停止的委托不续跑，不能据此声称整体提速。
 

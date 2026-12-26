@@ -186,5 +186,11 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu = [...direct, ...workflow ? [workflow] : [],
       ...page && (images || pageAssetReceipts?.length || !plans) ? [page] : [], expand]
   }
+  const menu = entryMenu ?? tools
+  const guidance = automatic[0]
+  if (creation && plans && workflow && menu.includes(workflow) && menu.some(t => t.name === 'file.write')
+    && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
+    guidance.content += '\n多文件可直接写，也可同轮先 file.write 自己的部分，再用 workflow 分工。各作者完成后交回你检查和修改。'
+  }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation }
 }

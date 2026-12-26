@@ -121,6 +121,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; saved?: boolean }
     const edit = committedFact(call.call.name, call.result)
     if (edit?.documentId === entry.documentId) {
+      // A patch may merge with a user's unrelated typing. Only the chain
+      // from the supplied version is covered by this batch's save request.
+      if (edit.beforeRevision !== entry.revision) return
       before = edit.beforeRevision
       entry.revision = edit.revision
       continue

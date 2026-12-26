@@ -5,7 +5,7 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, coldPageDelivery, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages, type PresentedSource } from './ordinaryReply'
-import { DELIVERY_GUIDANCE, hasOfficeOriginal, prepareOrdinaryContext, workspaceFileMenu } from './ordinaryContext'
+import { DELIVERY_GUIDANCE, hasOfficeOriginal, offerRevisionDelivery, prepareOrdinaryContext, workspaceFileMenu } from './ordinaryContext'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
@@ -100,7 +100,6 @@ import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studio
 import { type WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
-import { runAgentGraph } from './agentGraph'
 import { libraryInputSchema, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
 import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableSourceChanged } from './tableWorkflow'
 import { mediaPreset, presetAssembly, presetEntry, presetSaveCall } from './presetEntry'
@@ -124,7 +123,6 @@ import { checkCandidateDispatch } from './workflowPendingTargets'
 import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
-import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
@@ -1613,7 +1611,7 @@ export class ExecutionEngine {
     const raw = tool.call.input
     const direct = active.ordinary && active.creation && (active.planLoaded || active.tools.includes(planDiscovery)) && raw && typeof raw === 'object' && 'files' in raw
     const requestInput = direct ? creationPlan(raw, [record.input.instruction, ...record.steering?.filter(value =>
-      !value.senderRunId && value.appliedAt !== undefined).map(value => value.text) ?? []], active.creation!.pinned) : raw
+      !value.senderRunId && value.appliedAt !== undefined).map(value => value.text) ?? []], active.creation!.pinned, record) : raw
     const startPlan = active.ordinary && (direct || active.planLoaded) && requestInput && typeof requestInput === 'object'
       && 'action' in requestInput && requestInput.action === 'start' && 'plan' in requestInput
     if (active.ordinary && !startPlan) {
@@ -2020,6 +2018,7 @@ export class ExecutionEngine {
       return [...new Set(output)]
     }
     try {
+      const { LangGraphWorkflowHost } = await import('./LangGraphWorkflowHost.js')
       const graphResult = await new LangGraphWorkflowHost(this.options.runs).run({ workflow: state,
         checkpointOwnerRunId: state.runtime.ownerRunId, threadId: state.runtime.threadId, signal,
         resolveOutput: resolve,
@@ -3705,8 +3704,6 @@ export class ExecutionEngine {
         : typeof registration?.effect === 'function' ? registration.effect(tool.call.input) : registration?.effect
     } catch { return null } // The executing owner rejects malformed input without a write prompt.
     if (effect === 'job-cancel' || effect === 'delegation-message') return null
-    // File permission (including an earlier allow-all) cannot approve a billable external job.
-    if (imageRequest(tool.call)) return 'ask'
     if (name === 'local.run' || name === 'compute.run' && this.options.gateway.usesNativePython)
       return active.permission === 'full' ? null : 'ask'
     if (this.browserWrite(tool)) return 'ask'
@@ -3716,6 +3713,14 @@ export class ExecutionEngine {
       || effect === 'document-edit' || effect === 'office-write'
     // These retained services have their own physical-file and preview owners.
     if (!ordinary && !registration) modifies = ['batch', 'text.replace', 'html.update', 'project.edit'].includes(name) || fileMutationNames.has(name) || isOfficeContentTool(name) && name !== 'office.inspect' || name === 'artifact.save' || name === 'task.delivery'
+    if (imageRequest(tool.call)) {
+      // A file grant never authorizes sending reference images or a separately billed request.
+      if (name === 'image.edit' || active.permission === 'ask') return 'ask'
+      const role = this.options.gateway.runImageRoles(active.record.runId)?.generate
+      if (role?.status !== 'configured' || !role.planBilling) return 'ask'
+      // Producing a candidate does not write a document. Inline application still needs its normal grant.
+      modifies = !!(tool.call.input as { application?: unknown } | null)?.application
+    }
     if (active.approveAll || !modifies) return null
     if (active.permission === 'ask') return 'ask'
     if (fileMutationNames.has(name) && (!ordinary || ordinaryToolRoute(name, tool.call.input) === 'file')
@@ -5851,6 +5856,22 @@ export class ExecutionEngine {
     if (prior.status !== 'completed' && !(prior.status === 'partial' && delivery?.data.applicationStatus === 'applied')) return
     return { prior, delivery }
   }
+  // Preview moves subsequent path patches from disk into an editor buffer.
+  // Keep the same explicit patch-and-save choice as an already open page.
+  private offerCreatedPageDelivery(active: ActiveRun) {
+    const { record, workspaceTools } = active
+    if (active.revisionTarget || !active.creation || active.pageReview || !workspaceTools?.some(t => t.name === 'file.save')) return
+    const [file] = writtenPages(record)
+    const basis = file && this.options.registry.findOpenFile(file)?.read()
+    if (!basis || basis.dirty || !isHtmlDocument(basis) || basis.binding.kind !== 'file') return
+    const { documentId, epoch, revision, binding } = basis
+    const write = record.tools.findLast(t => t.call.name === 'file.write' && savedFilePath(t) === file)
+    const draft = write && active.pageDrafts.get(write.callId)
+    if (!draft || draft.source !== basis.model.source || path.relative(binding.path, draft.path)) return
+    active.revisionTarget = { documentId, epoch, revision, path: binding.path, html: true, basis }
+    offerRevisionDelivery(workspaceTools, true, this.options.interactiveCreation !== false, active.tools)
+  }
+
   private async receiveWrittenPages(record: ExecutionRunRecord, active: () => boolean, preview = false) {
     const paths = writtenPages(record)
     if (!paths.length || !record.input.workspaceRoot || !this.options.receiveWrittenHtml || preview && paths.length !== 1) return
@@ -7537,9 +7558,11 @@ export class ExecutionEngine {
         // Opening a user tab before the first load check can lose startup diagnostics.
         // Successful deliveries are published by the normal settlement path.
         if (active.newWorkspace && !active.previewedPage && this.options.viewingConversation?.(record.input.conversationId)
-          && calls.some(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'written'))
+          && calls.some(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'written')) {
           active.previewedPage = await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted, true)
             .catch(() => undefined)
+          if (active.previewedPage) this.offerCreatedPageDelivery(active)
+        }
         return true
       }
 
@@ -7555,6 +7578,7 @@ export class ExecutionEngine {
         const next = await observe(await executeBatch(batch))
         return next ?? settle(batch)
       }
+      const { runAgentGraph } = await import('./agentGraph.js')
       await runAgentGraph(schedule, turn)
       await this.displayBuffers.get(record.runId)?.flush()
       if (active.stopped) record.status = 'stopped'

@@ -44,6 +44,71 @@ it('passes original text attachments by admitted identity even without a workspa
   expect(await readFile(join(workspaceRoot, 'intro.md'), 'utf8')).toBe('新简介')
 })
 
+it('uses after for a direct same-turn source and planned siblings without replacing the default pins', async () => {
+  const files = [
+    { path: 'art.js', task: '绘制封面', after: ['./base.js'] },
+    { path: 'style.css', task: '设置颜色', materials: [] },
+    { path: 'app.js', task: '绑定选择', after: ['base.js', 'art.js'] },
+  ]
+  const { workspaceRoot, requests, send } = await creationWorkspace((n, request) => {
+    if (n === 1) return [
+      { name: 'file.write', input: { mode: 'create', path: 'base.js', content: 'window.cardCount = 13' } },
+      { name: 'workflow', input: { files, finish: true } },
+    ]
+    const prompt = JSON.stringify(request.messages)
+    if (prompt.includes('绘制封面')) return 'window.coverNumber = window.cardCount'
+    if (prompt.includes('设置颜色')) return '.cover { color: teal }'
+    return 'window.selected = window.coverNumber'
+  })
+  await writeFile(join(workspaceRoot, 'brief.txt'), '蓝色纪念卡')
+  const end = await send('制作一套卡片。', ['brief.txt'])
+  expect(end.status, JSON.stringify(end.tools.filter(t => t.result?.kind === 'error'))).toBe('completed')
+  expect(requests).toHaveLength(4)
+  const prompts = requests.slice(1).map(r => JSON.stringify(r.messages))
+  for (const { task } of files) {
+    const prompt = prompts.find(value => value.includes(task))!
+    for (const text of ['window.cardCount = 13', '蓝色纪念卡']) {
+      expect(prompt.split(text)).toHaveLength(task === '设置颜色' ? 1 : 2)
+    }
+    expect(prompt.split('window.coverNumber =')).toHaveLength(task === '绑定选择' ? 2 : 1)
+  }
+})
+
+it('passes the current working copy of a directly written dependency and leaves the human edit unsaved', async () => {
+  let documentId = ''
+  const { host, workspaceRoot, requests, send } = await creationWorkspace(async n => {
+    if (n === 1) return { name: 'file.write', input: { mode: 'create', path: 'brief.md', content: '开幕周六' } }
+    if (n === 2) {
+      const opened = await host.internalAPI.open(join(workspaceRoot, 'brief.md'))
+      documentId = opened.documentId
+      await host.internalAPI.dispatch({ documentId, epoch: opened.epoch, baseRevision: opened.revision, actor: 'human',
+        operationId: 'reschedule', mutation: { type: 'command', command: { type: 'markdown.replace', source: '改到周日' } } })
+      return { name: 'workflow', input: { files: [{ path: 'notice.md', task: '写通知', after: ['brief.md'] }], finish: true } }
+    }
+    return '周日开幕'
+  })
+  await host.files.registerRoot(workspaceRoot)
+  const end = await send('写一份安排和配套通知。')
+  expect(end.workflow?.status).toBe('completed')
+  expect(JSON.stringify(requests[2].messages)).toContain('改到周日')
+  expect(JSON.stringify(requests[2].messages)).not.toContain('开幕周六')
+  expect(await host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: '改到周日' } })
+  expect(await readFile(join(workspaceRoot, 'brief.md'), 'utf8')).toBe('开幕周六')
+})
+
+it('does not resolve a refused creation as a dependency from the workspace', async () => {
+  const { workspaceRoot, send, requests } = await creationWorkspace(n => n === 1 ? [
+    { name: 'file.write', input: { mode: 'create', path: 'taken.js', content: 'const n = 2' } },
+    { name: 'workflow', input: { files: [{ path: 'copy.js', task: '取数', after: ['taken.js'] }] } },
+  ] : '未交付。')
+  await writeFile(join(workspaceRoot, 'taken.js'), 'const stale = 37')
+  const end = await send('创建两个新文件。')
+  expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { saved: false } })
+  expect(end.tools[1].result).toMatchObject({ kind: 'error', message: expect.stringContaining('taken.js') })
+  expect(end.workflow).toBeUndefined()
+  expect(requests.every(r => !JSON.stringify(r.messages).includes('const stale'))).toBe(true)
+})
+
 it.each([false, true])('offers independent files with shared agreements and both pins (expand ordinary tools: %s)', async expand => {
   const files = [{ path: 'test.js', task: '写逻辑' }, { path: 'guide.md', task: '写使用说明' }]
   const shared = '从 test.js 导出 n，说明中也沿用该名称。'
@@ -60,6 +125,7 @@ it.each([false, true])('offers independent files with shared agreements and both
   const authorTurns = expand ? 2 : 1
   for (const request of requests.slice(0, authorTurns)) {
     expect(request.tools?.map(t => t.name)).toContain('file.write')
+    expect(request.messages.filter(m => m.role === 'system').map(m => m.content).join('').split('workflow 分工')).toHaveLength(2)
     const workflows = request.tools?.filter(t => t.name === 'workflow')
     expect(workflows).toHaveLength(1)
     expect(workflows![0].inputSchema.properties).toHaveProperty('files')
@@ -270,6 +336,7 @@ it('offers discovery in both arms and never converts chat prose to a write', asy
     const end = await send('只解释网页的含义')
     expect(end.tools).toEqual([])
     expect(requests[0].tools?.some(t => t.name === 'workflow')).toBe(enabled)
+    expect(JSON.stringify(requests[0].messages).includes('workflow 分工')).toBe(enabled)
     expect(requests[0].tools?.map(t => t.name)).toContain('tools.load')
   }
 })

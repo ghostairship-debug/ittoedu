@@ -63,6 +63,21 @@ interface Turn {
 }
 
 // Use the same projection at start and after opening or creating a work.
+/** Both a page open at submission and one opened by preview use the same
+ * file.patch contract. Keep the expanded and active menus on one definition. */
+export function offerRevisionDelivery(tools: ModelToolDefinition[], html: boolean, interactive: boolean,
+  current?: ModelToolDefinition[]) {
+  const index = tools.findIndex(t => t.name === 'file.patch')
+  if (index < 0) return
+  const patch = tools[index]!
+  const delivery = withRevisionDelivery(patch,
+    html && interactive && tools.some(t => t.name === 'view.check'),
+    html && tools.some(t => t.name === 'document.export'))
+  tools[index] = delivery
+  const active = current?.indexOf(patch) ?? -1
+  if (current && active >= 0) current[active] = delivery
+}
+
 // Preserve object identity on a no-op so a cached turn stays reusable.
 export function workspaceFileMenu(core: ModelToolDefinition[] | undefined, access: {
   writable: boolean; project: boolean; office?: 'read' | 'write'; format?: 'glx' | 'html'; blank?: boolean; createOffice?: boolean
@@ -146,12 +161,7 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
     ? { documentId: currentFile.documentId, epoch: currentFile.epoch, revision: currentFile.revision,
         path: currentFile.binding.path, html: isHtmlDocument(currentFile), basis: current.manuscript?.snapshot ?? currentFile }
     : undefined
-  if (revisionTarget) {
-    const patch = workspaceTools.findIndex(t => t.name === 'file.patch')
-    if (patch >= 0) workspaceTools[patch] = withRevisionDelivery(workspaceTools[patch]!,
-      revisionTarget.html && host.interactiveCreation !== false && workspaceTools.some(t => t.name === 'view.check'),
-      revisionTarget.html && workspaceTools.some(t => t.name === 'document.export'))
-  }
+  if (revisionTarget) offerRevisionDelivery(workspaceTools, revisionTarget.html, host.interactiveCreation !== false)
   const tableSource = composer && host.files?.readCurrentMaterial && tableReference(input, turn.documentPaths)
   const pinned = tableSource && (tableSource.documentId ? input.documents[0]?.pinned : input.fileContext?.references[0]?.pinned)
   const createOffice = !!(composer && input.workspaceRoot && (pinned && writable || office === 'write'

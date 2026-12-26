@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第五批](INTERACTIVE_CREATION_PLAN.md#batch5)完成[同题对照](benchmarks/interactive-comparison-batch5-1226.md)后暂停。试用入口为 `output/interactive-1226-batch5/启动果铃工作台.cmd`，前四批保留。第三批《南栀窑·釉色试片架》第 5 发结果未知，禁止重发或续跑其依赖。不自动开发、实发或发布。
+2026-12-26 [第六批](INTERACTIVE_CREATION_PLAN.md#batch6)完成[同题对照](benchmarks/interactive-comparison-batch6-1226.md)后暂停。试用入口为 `output/interactive-1226-batch6/启动果铃工作台.cmd`，前五批保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 
@@ -35,5 +35,5 @@
 本轮启动指令已执行。后续另有具体委托时可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch5 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch6 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

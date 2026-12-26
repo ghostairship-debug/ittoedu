@@ -85,7 +85,7 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
     expect(run.status, run.failure?.message ?? JSON.stringify([run.remainingGoal, run.tools.map(t => [t.call.name,t.result?.kind === 'error' ? t.result : t.result?.kind])])).toBe(status)
     return run
   }
-  return { requests, service, workspace, send, documents, settings }
+  return { requests, service, workspace, send, documents, settings, conversationId }
 }
 
 function configureTextMaterials(documents: DocumentHostService, service: ExecutionDesktopService) {
@@ -2566,6 +2566,35 @@ it.each([true, false])('R2 B02 settles a text reply from the latest saved refere
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(content.replace(oldText, newText))
   expect((run.remainingGoal ?? []).join(' ')).not.toContain('counter.js')
   if (!remove) expect(run.remainingGoal?.join(' ')).toContain('new.png')
+})
+
+it.each(['save', 'draft', 'manual'])('keeps a newly created page writable after automatic preview (%s)', async mode => {
+  const deliver = mode === 'save'
+  const path = 'index.html'
+  const content = finishPage.input.content.replace('计数', '初稿')
+  const { service, workspace, send, documents, conversationId, requests } = await fixture([
+    { name: 'tools.load', input: {} },
+    { name: 'file.write', input: { mode: 'create', path, content, finish: false } },
+    { name: 'file.patch', input: { path, oldText: '初稿', newText: '计数', ...(mode !== 'draft' && { deliver: true }) } },
+    '已修改。',
+  ], 'supported', async turn => {
+    if (turn !== 3 || mode !== 'manual') return
+    const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, path))
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: content.replace('<body>', '<body>手改') } } })
+  })
+  previewPage(documents, 'ok', workspace.rootPath)
+  const client = { id: randomUUID(), isCurrent: () => true }
+  await service.operate({ type: 'timeline', conversationId, consumerId: 'visible' }, client)
+  const run = await send(mode !== 'draft' ? '写好计数页并保存。' : '做完初稿，接着改字先别保存。', {}, mode === 'manual' ? 'partial' : 'completed')
+  const file = join(workspace.rootPath, path)
+  const draft = documents.registry.findOpenFile(file)?.read()
+  if (mode === 'manual') expect(draft?.model.source).toContain('手改')
+  else expect(draft?.model.source).toBe(finishPage.input.content)
+  expect(draft?.dirty).toBe(!deliver)
+  expect(await readFile(file, 'utf8')).toBe(deliver ? finishPage.input.content : content)
+  expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(deliver ? 1 : 0)
+  expect(JSON.stringify(requests[2].tools?.find(t => t.function.name === modelToolWireName('file.patch')))).toContain('"deliver"')
 })
 
 it.each(['remove', 'add', 'replace'] as const)('R3 B01 settles the actual disk HTML after %s', async edit => {

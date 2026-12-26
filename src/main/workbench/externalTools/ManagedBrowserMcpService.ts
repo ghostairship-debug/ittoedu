@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parsePublicUrl } from '../network/publicHttp'
 import { PublicBrowserProxy } from '../network/PublicBrowserProxy'
-import { McpClientService, type McpCallResult, type McpDiscovery } from './McpClientService'
+import type { McpClientService, McpCallResult, McpDiscovery } from './McpClientService'
 import type { EmbeddedBrowserBackend, EmbeddedBrowserBackendFactory, ObservedBrowserAction } from '../browserEmbedded/EmbeddedBrowserBackend'
 import type { BrowserTaskAction } from './BrowserActionApprovals'
 import type { EmbeddedBrowserViewport, EmbeddedBrowserViewportState } from '../../../shared/workbench/embeddedBrowser'
@@ -150,6 +150,7 @@ export class ManagedBrowserMcpService {
       } catch (error) { await proxy.stop(); await fs.rm(scratch, { recursive: true, force: true }); throw error }
       return
     }
+    const { McpClientService } = await import('./McpClientService.js')
     const packageRoot = dirname(require.resolve('@playwright/mcp/package.json'))
     const configFile = join(scratch, 'host-browser-config.json')
     await fs.writeFile(configFile, JSON.stringify({ browser: { isolated: true, launchOptions: { headless: false,

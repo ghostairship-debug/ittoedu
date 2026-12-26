@@ -1,5 +1,10 @@
+import path from 'node:path'
 import { z } from 'zod'
+import { savedFilePath } from '../../../core/tools/modelToolResult'
 import { viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
+import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 
@@ -40,7 +45,7 @@ const files = z.object({
 
 export const creationEntry: ModelToolDefinition = {
   name: 'workflow',
-  description: '逻辑、画面等可一起安排，软件并行生成独立文件。files 各写相对路径 path 和任务 task。after 只列实际依赖的流程文件路径，软件传原件。shared 简述共同约定，不必复述源码。各作者收到本轮原话，默认带文本附件和固定文本。materials 可指定已写源码等路径或附件 ID，单项可用同名字段改选，[] 只留流程依赖。仅交齐且无需后续检查或导出时设 finish:true。小文件可直接 file.write，局改用 file.patch。',
+  description: '软件并行生成独立文件。files 各给相对路径 path 和任务 task。after 列所需的本轮已写或流程文件路径，自动传原件。shared 只补共同约定。原话必带，默认带固定文本和文本附件。materials 可整体或逐项改选路径或附件 ID，[] 不带额外材料。仅无需后续处理时设 finish:true。',
   inputSchema: z.toJSONSchema(files) as ModelToolDefinition['inputSchema'],
 }
 
@@ -49,14 +54,41 @@ export function withCreationEntry(entry: ModelToolDefinition, recipe?: ModelTool
     inputSchema: { type: 'object', anyOf: [entry.inputSchema, recipe.inputSchema] } } : entry
 }
 
-export function creationPlan(input: unknown, instructions: string[], pinned: string[]) {
+export function creationPlan(input: unknown, instructions: string[], pinned: string[], record: ExecutionRunRecord) {
   const request = files.parse(input)
+  // A direct write can precede this call in the same response. Resolve
+  // only acknowledged paths, never a workspace lookup for a missing task.
+  // The regular material reader freezes the current draft, not the old call body.
+  const root = record.input.workspaceRoot
+  const written = new Map<string, string>()
+  if (root) {
+    for (const tool of record.tools) {
+      if (tool.origin || tool.call.name !== 'file.write') continue
+      const file = savedFilePath(tool)
+      if (file && isInsideRoot(root, file))
+        written.set(normalizeWorkspacePath(file), path.relative(root, file).split(path.sep).join('/'))
+    }
+    // A named task still goes through the compiler, including cycles and appends.
+    for (const file of request.files) written.delete(normalizeWorkspacePath(path.resolve(root, file.path)))
+    for (const node of record.workflow?.definition.nodes ?? []) {
+      if (node.kind === 'worker' && node.label) written.delete(normalizeWorkspacePath(path.resolve(root, node.label)))
+    }
+  }
+  const common = request.materials ?? pinned
   const plan: WorkflowPlan = {
     shared: [...instructions, request.shared].filter(Boolean).join('\n'),
-    materials: request.materials ?? pinned,
-    tasks: request.files.map(({ path, task, after, materials }) => ({
-      name: path, task, ...(after?.length ? { after } : {}), materials, output: { path, format: 'text' },
-    })),
+    materials: common,
+    tasks: request.files.map(file => {
+      const after: string[] = [], sources: string[] = []
+      for (const dependency of file.after ?? []) {
+        const saved = root && written.get(normalizeWorkspacePath(path.resolve(root, dependency)))
+        if (saved) sources.push(saved)
+        else after.push(dependency)
+      }
+      return { name: file.path, task: file.task, ...(after.length ? { after } : {}),
+        materials: sources.length ? [...(file.materials ?? common), ...sources] : file.materials,
+        output: { path: file.path, format: 'text' } }
+    }),
   }
   return { action: 'start' as const, plan }
 }

@@ -8,7 +8,6 @@ import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { assemblePageAssets, assetFacts, dropPageAssets, pageAssetsCurrent, pageAssetSlotSchema, type PageAssetOptions, type PageAssetState } from './pageAssetAssembly'
-import { runHtmlCreationGraph } from './htmlCreationGraph'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
 import { inspectPage, observationChanged, pageVerdict, usablePreview, type PageInspection } from './pageDelivery'
 import { missingPageResources, pageDeliveryTimingBreakdown, resolveEffectivePageDraft, toolNotStarted,
@@ -233,6 +232,7 @@ export async function createAndReviewPage<T extends ReviewTool>(
       saved.identity = effective.identity
     } else if (final && effective.status === 'verified') effective.status = 'unverified'
   }
+  const { runHtmlCreationGraph } = await import('./htmlCreationGraph.js')
   await runHtmlCreationGraph({
     artwork: draft && (draft.illustration || draft.assets?.length) && 'canGenerate' in options ? async () => {
       const assembled = await assemblePageAssets({ ...assetOptions, content: draft.content, slots: draft.assets ?? [],

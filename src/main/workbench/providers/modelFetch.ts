@@ -1,18 +1,20 @@
 import { getGlobalDispatcher, type Dispatcher } from 'undici'
 import type { ModelTransportDiagnostic } from '../../../shared/workbench/modelProvider'
+import { responseStreamDispatcher } from '../network/systemProxyDispatcher'
 
 export const MODEL_RESPONSE_IDLE_TIMEOUT_MS = 5 * 60_000
 export const IMAGE_RESPONSE_IDLE_TIMEOUT_MS = 15 * 60_000
 
-function withResponseIdleTimeout(idleTimeoutMs: number): typeof fetch {
+function withResponseIdleTimeout(idleTimeoutMs: number, stream = false): typeof fetch {
   // Keep the configured dispatcher, including its proxy and connection behavior.
   // Headers wait for the first response; body timeout resets on all received bytes,
   // including SSE comments/heartbeats. This never limits a live generation's duration.
   const responseWait: Dispatcher.DispatcherComposeInterceptor = dispatch => (options, handler) =>
     dispatch({ ...options, headersTimeout: idleTimeoutMs, bodyTimeout: idleTimeoutMs }, handler)
   return (input, init) => {
+    const dispatcher = stream && init?.signal ? responseStreamDispatcher(init.signal) : getGlobalDispatcher()
     const options: RequestInit & { dispatcher: Dispatcher } = {
-      ...init, dispatcher: getGlobalDispatcher().compose(responseWait),
+      ...init, dispatcher: dispatcher.compose(responseWait),
     }
     return fetch(input, options)
   }
@@ -22,9 +24,9 @@ function withResponseIdleTimeout(idleTimeoutMs: number): typeof fetch {
 export const fetchModelResponse = withResponseIdleTimeout(MODEL_RESPONSE_IDLE_TIMEOUT_MS)
 
 /** Preserve an explicitly injected transport; the ordinary fetch uses generation settings. */
-export function modelFetch(transport?: typeof fetch, idleTimeoutMs = MODEL_RESPONSE_IDLE_TIMEOUT_MS): typeof fetch {
+export function modelFetch(transport?: typeof fetch, idleTimeoutMs = MODEL_RESPONSE_IDLE_TIMEOUT_MS, stream = false): typeof fetch {
   return transport && transport !== fetch ? transport
-    : idleTimeoutMs === MODEL_RESPONSE_IDLE_TIMEOUT_MS ? fetchModelResponse : withResponseIdleTimeout(idleTimeoutMs)
+    : !stream && idleTimeoutMs === MODEL_RESPONSE_IDLE_TIMEOUT_MS ? fetchModelResponse : withResponseIdleTimeout(idleTimeoutMs, stream)
 }
 
 /** Node fetch wraps Undici's fixed timeout codes in its cause; never expose raw errors. */
