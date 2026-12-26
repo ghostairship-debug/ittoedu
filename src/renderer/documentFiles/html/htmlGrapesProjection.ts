@@ -13,6 +13,8 @@ export function createHtmlGrapesProjection(container: HTMLElement, ports: Ports)
   const pendingStyles = new Map<Component, Record<string, string | null>>()
   let projectedSource: string | undefined, projectedUrl: string | undefined, projectedCss: string | undefined
   const editor: Editor = grapesjs.init({ container, height: '280px', width: '100%',
+    // The workbench supplies the controls. Opening a local file needs no CDN or telemetry.
+    cssIcons: '', telemetry: false,
     storageManager: false, panels: { defaults: [] }, fromElement: false,
     // Moves re-add the component. Keep its inline style instead of converting it
     // to a generated class and emitting a style removal ahead of the move.
