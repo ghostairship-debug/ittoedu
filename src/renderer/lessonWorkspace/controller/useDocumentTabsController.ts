@@ -47,6 +47,7 @@ export type LessonFileTab = {
   id: string
   glx?: boolean
   documentId?: string
+  replyTitle?: string
   path: string
   name: string
   kind: 'document' | 'material' | 'media' | 'presentation' | 'word' | 'spreadsheet'
@@ -88,7 +89,7 @@ export interface DocumentTabsController {
   cancelNavigation(): void
   setActiveTab(tab: string): void
   attachGlx(snapshot: DocumentSnapshot, foreground: boolean): void
-  focusDocument(documentId: string): Promise<void | boolean>
+  focusDocument(documentId: string, replyTitle?: string): Promise<void | boolean>
   openTab(tab: Omit<LessonFileTab, 'dirty' | 'id' | 'documentId'>): Promise<void>
   closeTab(tab: LessonFileTab): Promise<boolean>
   removeTab(path: string): void
@@ -315,7 +316,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       for (const tab of tabsRef.current) scheduleOfficeAutoSave(tab.id)
     }
   }
-  function attachSourceTab(snapshot: DocumentSnapshot | DocumentTabInfo, requested?: Pick<LessonFileTab, 'path' | 'name' | 'lesson'>) {
+  function attachSourceTab(snapshot: DocumentSnapshot | DocumentTabInfo, requested?: Partial<Pick<LessonFileTab, 'path' | 'name' | 'lesson' | 'replyTitle'>>) {
     const id = snapshot.documentId
     if (tabsRef.current.some(tab => tab.id === id)) return
     const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : requested?.path ?? ''
@@ -323,6 +324,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     // The document host owns the source. Replace only its read-only preview, after opening succeeded.
     const preview = path && tabsRef.current.find(tab => isSvgPreview(tab) && normalized(tab.path) === normalized(path))
     const opened: LessonFileTab = { id, documentId: id, path, name, kind: 'document', dirty: snapshot.dirty,
+      ...(!path && requested?.replyTitle && { replyTitle: requested.replyTitle }),
       ...(('model' in snapshot ? snapshot.model.resources.glx : snapshot.glx) && { glx: true }),
       lesson: requested?.lesson ?? (preview ? preview.lesson : null) }
     const attach = (current: LessonFileTab[]) => {
@@ -391,13 +393,13 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     attachSourceTab(snapshot)
     if (foreground) setActive(snapshot.documentId)
   }
-  async function focusDocument(documentId: string) {
+  async function focusDocument(documentId: string, replyTitle?: string) {
     const api = documentPort.documents
     if (!api) throw new Error('文档服务尚未连接')
     const ticket = ++navigation.current
     const snapshot = await api.read(documentId)
     if (ticket !== navigation.current) return false
-    attachSourceTab(snapshot)
+    attachSourceTab(snapshot, { replyTitle })
     setActive(documentId)
     return true
   }
@@ -459,7 +461,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     const name = snapshot.binding.kind === 'file' ? filename.split(/[\\/]/).pop() ?? filename : snapshot.binding.suggestedName
     const tab = tabsRef.current.find(item => item.documentId === snapshot.documentId || documents.current.get(item.id)?.session.documentId === snapshot.documentId)
     if (!tab || tab.path === filename && tab.name === name) return
-    setTabs(current => current.map(item => item.id === tab.id ? { ...item, documentId: snapshot.documentId, path: filename, name } : item))
+    setTabs(current => current.map(item => item.id === tab.id ? { ...item, documentId: snapshot.documentId, path: filename, name, replyTitle: undefined } : item))
   }), [documentPort.documents])
   useEffect(() => window.desktopAPI?.onMediaArtifactBindingChanged?.(({ before, binding, officeDraftSave }) => {
     const matches = (current: MediaFileSnapshot['binding']) => normalized(current.path) === normalized(before.path)

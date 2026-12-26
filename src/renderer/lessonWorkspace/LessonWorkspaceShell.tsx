@@ -41,7 +41,7 @@ export interface LessonWorkspaceShellHandle {
   suspendForClose(documentIds?: readonly string[], phase?: 'final' | 'office'): void
   resumeAfterCloseCancelled(documentIds?: readonly string[]): void
   openFile(path: string): Promise<void>
-  focusDocument(documentId: string): Promise<void | boolean>
+  focusDocument(documentId: string, replyTitle?: string): Promise<void | boolean>
 }
 
 /** Composition and lifecycle bridge for the lesson workspace. Rendering and local writers live in dedicated modules. */

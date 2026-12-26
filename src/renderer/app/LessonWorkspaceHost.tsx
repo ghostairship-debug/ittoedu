@@ -100,7 +100,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
         }
         return { target, selections: chosen }
       }}
-      onLocateDocument={async id => { await shell.current?.focusDocument(id) }}
+      onLocateDocument={async (id, replyTitle) => { await shell.current?.focusDocument(id, replyTitle) }}
       captureNavigationIdentity={() => shell.current?.captureNavigationIdentity() ?? ''}
       prepareSend={async (ids = [], officePaths = []) => {
         if (!await prepareSendDocuments(ids, {

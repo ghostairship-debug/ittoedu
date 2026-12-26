@@ -91,7 +91,7 @@ export interface ExecutionAssistantProps {
   api?: ExecutionDesktopAPI
   settingsAPI?: ExecutionSettingsAPI
   externalAPI?: ExternalMcpAPI
-  onLocateDocument?(documentId: string): void
+  onLocateDocument?(documentId: string, replyTitle?: string): void
   captureNavigationIdentity?(): string
 }
 
@@ -2174,12 +2174,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const searchTimelineEvents = useMemo<ExecutionTimelineProps['searchEvents']>(() => api && active
     ? input => api.searchEvents({ conversationId: active.conversationId, ...input }) : undefined, [api, active?.conversationId])
   const openHtmlReply = useMemo<ExecutionTimelineProps['onOpenHtmlReply']>(() =>
-    api?.openReplyHtml && active && onLocateDocument ? async (runId, source) => {
+    api?.openReplyHtml && active && onLocateDocument ? async (runId, source, replyTitle) => {
       const { workspaceId, conversationId } = active
       const ticket = ++fileOpenTicket.current
       const result = await api.openReplyHtml!({ workspaceId, conversationId, runId, source })
       if (ticket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
-      await locateDocumentRef.current?.(result.documentId)
+      await locateDocumentRef.current?.(result.documentId, replyTitle)
       if (result.missing.length) setError('网页已打开。缺少本地文件 ' + result.missing.join('、'))
       surface?.showDocument()
     } : undefined, [api, active?.conversationId, active?.workspaceId, !!onLocateDocument, surface?.showDocument])

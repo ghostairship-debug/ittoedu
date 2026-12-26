@@ -27,7 +27,7 @@ export interface ExecutionTimelineProps {
   readBlob?(ref: ExecutionBlobRef): Promise<string>
   onLocateDocument?(documentId: string): void
   onOpenSavedFile?(runId: string, itemId: string): void
-  onOpenHtmlReply?(runId: string, source: string): Promise<void>
+  onOpenHtmlReply?: HtmlReplyTarget['open']
   imageResults?: ImageResultsDesktopAPI
   searchEvents?(input: { query: string; after?: number; limit?: number }): Promise<ExecutionEventSearchPage>
   workspaceId?: string

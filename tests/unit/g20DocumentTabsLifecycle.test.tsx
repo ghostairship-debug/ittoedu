@@ -7,6 +7,7 @@ import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentFileSession, type RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { distinguishTabNames } from '../../src/renderer/lessonWorkspace/view/workspaceFileLabels'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 
 const hosts = testDocumentHosts()
@@ -68,4 +69,23 @@ it('M02 tabs use DocumentId for untitled siblings and a late GLX activation cann
   expect(result.current.activeTab).toBe(documents[0].id)
   expect(await result.current.closeTab(result.current.tabs.find(tab => tab.id === glx.documentId && tab.glx)!)).toBe(false)
   expect(result.current.tabs.some(tab => tab.id === glx.documentId && tab.glx)).toBe(true)
+})
+it('distinguishes HTML choices only while their untitled names collide', async () => {
+  const h = await fixture()
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: h.port }))
+  const labels = () => distinguishTabNames(result.current.tabs)
+  const open = async (title: string) => {
+    const draft = await h.host.createHtmlDraft(`<h1>${title}</h1>`, { assets: {}, components: {} }, undefined, () => true)
+    await act(async () => { await result.current.focusDocument(draft.documentId, title) })
+    return draft.documentId
+  }
+  const b = await open('课堂乙')
+  expect(labels()).toEqual(['未命名.html'])
+  await open('课堂甲')
+  await open('课堂乙')
+  expect(labels()).toEqual(['课堂乙 (1) / 未命名.html', '课堂甲 / 未命名.html', '课堂乙 (2) / 未命名.html'])
+  expect((await h.documents.read(b)).binding).toEqual({ kind: 'untitled', suggestedName: '未命名.html' })
+  const filename = path.join(h.root, '我自己取名.html')
+  await act(async () => { await h.documents.save(b, filename) })
+  expect(labels()).toEqual(['我自己取名.html', '课堂甲 / 未命名.html', '课堂乙 / 未命名.html'])
 })
