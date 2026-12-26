@@ -321,7 +321,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     }
     return session.close()
   }, preserveAndClose }))
-  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
+  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty || htmlPendingDraft, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
   const documentActions = <>
     {active && committed && <ElementCardIndicator documentId={committed.documentId} navigation={documentCardNavigation(setError)} />}
     <span role="status" className="lesson-document-status" title={pendingScripts.join('、') || undefined}>
