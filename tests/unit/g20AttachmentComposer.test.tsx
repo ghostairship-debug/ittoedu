@@ -220,6 +220,47 @@ it('uses the same distinct names for repeated trial summaries and pages in the d
   expect(pages).toEqual(summaries)
 })
 
+it.each([
+  ['same file', false, false, 1],
+  ['same name in another folder', true, false, 2],
+  ['new content at the same path', false, true, 2],
+] as const)('retries only a missing local attachment after a corrected selection (%s)', async (_, anotherFolder, changed, count) => {
+  const { api, store, root } = await fixture()
+  const file = path.join(root, '数量.csv'), other = path.join(root, '另一组', '数量.csv')
+  await fs.mkdir(path.dirname(other))
+  await fs.writeFile(file, new Uint8Array([0, 1, 2]))
+  let selected = file
+  const grants = new Map<string, string>()
+  api.select = async () => {
+    const authorizationId = randomUUID()
+    grants.set(authorizationId, selected)
+    return [{ name: '数量.csv', authorizationId }]
+  }
+  api.receiveGranted = ({ authorizationId }) => store.receiveAuthorizedFile({ path: grants.get(authorizationId)!, authorizationId })
+  api.release = async ids => { ids.forEach(id => grants.delete(id)) }
+  let references: InputAttachmentReference[] = []
+  render(<Harness api={api} changed={next => { references = next }} />)
+  const choose = () => fireEvent.click(screen.getByRole('button', { name: '添加附件' }))
+  choose()
+  const retry = await screen.findByRole('button', { name: '重试' })
+  const job = screen.getByLabelText('附件准备：数量.csv')
+  expect(job).toHaveTextContent('修正原文件后点“重试”')
+  fireEvent.click(within(job).getByRole('button', { name: '关闭提示' }))
+  expect(within(job).queryByRole('alert')).toBeNull()
+  await fs.writeFile(file, '白鹭,3')
+  if (anotherFolder) { await fs.writeFile(other, '白鹭,3'); selected = other }
+  choose()
+  await waitFor(() => expect(references).toHaveLength(1))
+  const first = references[0]!.attachmentId
+  expect(job).toHaveTextContent('此前添加失败')
+  if (changed) await fs.writeFile(file, '白鹭,5')
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.queryByRole('button', { name: '重试' })).toBeNull())
+  await waitFor(() => expect(grants.size).toBe(0))
+  expect(references).toHaveLength(count)
+  expect(references[0]!.attachmentId).toBe(first)
+})
+
 it('preserves successful same-name snapshots across a retry and cancelled late result, and references real workspace files through the same intake', async () => {
   const f = await fixture(); let refs: InputAttachmentReference[] = [], failed = false, release!: () => void
   const original = f.api.receive

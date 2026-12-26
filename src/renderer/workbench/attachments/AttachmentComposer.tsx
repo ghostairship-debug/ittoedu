@@ -31,7 +31,7 @@ export interface AttachmentActions {
   canAdd: boolean
   canReference: boolean
 }
-type ComposerJob = IntakeJob & { pasteIssueId?: symbol; draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
+type ComposerJob = IntakeJob & { retrying?: boolean; pasteIssueId?: symbol; draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
 const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => {
   // A picked UTF-8 file already is the user's material. Leave delivery
   // implicit until the host knows the model window. A linked page remains
@@ -180,7 +180,13 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     return () => { active = false }
   }, [api, ids, snapshotReads])
   const apply = (next: InputAttachmentReference[]) => { const previous = current.current; current.current = next; change.current(next, previous) }
-  const append = (snapshot: AttachmentSnapshot, region?: VisualRegion) => {
+  const append = (snapshot: AttachmentSnapshot, { region, retrying }: ComposerJob) => {
+    // The user may have picked the repaired file again before retrying its earlier failure.
+    if (retrying && snapshot.source.kind === 'file' && snapshot.source.pathHint && current.current.some(ref => {
+      const existing = snapshots[ref.attachmentId]
+      return existing?.source.kind === 'file' && existing.source.pathHint === snapshot.source.pathHint
+        && existing.digest === snapshot.digest
+    })) return
     setSnapshots(previous => ({ ...previous, [snapshot.id]: snapshot }))
     apply([...current.current, ...references(snapshot).map(ref => region ? { ...ref, region } : ref)])
   }
@@ -223,7 +229,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
           // The owner captures text and references together in onChange. Do not
           // yield between applying the summary and appending its resource.
           job.draft?.onReady(snapshot.name)
-          append(snapshot, job.region)
+          append(snapshot, job)
           // A later image can replace a missing paste. A sibling from the same
           // paste or a late completion from an older batch cannot.
           if (job.pasteIssueId && snapshot.representations.some(rep => rep.kind === 'image')) {
@@ -389,12 +395,15 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     </div>}
     {preparing && <p role="status">附件正在准备，完成前不能发送；可以取消单项处理。</p>}
     {jobs.map(job => <div key={job.id} aria-label={`附件准备：${job.name}`} className="attachment-composer__job">
-      <div><strong>{job.name}</strong> · {job.state === 'queued' ? '等待准备' : job.state === 'reading' ? '读取中' : job.state === 'preparing' ? '正在创建快照' : job.state === 'cancelled' ? '已取消，此项不会发送' : '失败，此项不会发送'}</div>
+      <div><strong>{job.name}</strong> · {job.state === 'queued' ? '等待准备' : job.state === 'reading' ? '读取中' : job.state === 'preparing' ? '正在创建快照' : job.state === 'cancelled' ? '已取消，此项不会发送'
+        : !job.authorizationId ? '失败，此项不会发送'
+          : ids.some(id => snapshots[id]?.name === job.name) ? '此前添加失败。若已补上同名附件，可移除失败项。'
+          : '添加失败。修正原文件后点“重试”，无需重新选择。'}</div>
       {(job.state === 'reading' || job.state === 'preparing') && <><progress aria-label={`${job.name}读取进度`} max={1} value={job.progress} />{job.progress !== undefined && <span>{Math.round(job.progress * 100)}%</span>}</>}
       <DismissibleError message={job.error} />
       <div className="attachment-composer__options">
         {job.state === 'failed' || job.state === 'cancelled' ? <>
-          <button type="button" disabled={disabled || pending.current.has(job.id)} onClick={() => { updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'queued', progress: undefined, error: undefined } : item)); pump() }}>重试</button>
+          <button type="button" disabled={disabled || pending.current.has(job.id)} onClick={() => { updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'queued', retrying: true, progress: undefined, error: undefined } : item)); pump() }}>重试</button>
           <button type="button" onClick={() => stopJob(job, true)}>移除失败项</button>
         </> : <button type="button" onClick={() => stopJob(job)}>取消处理</button>}
       </div>

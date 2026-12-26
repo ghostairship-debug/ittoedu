@@ -4,7 +4,7 @@ export const ATTACHMENT_FAILURE_REASONS: Record<string, readonly [string, string
   'media-type-mismatch': ['附件声明的图片类型与实际内容不一致。', '请用图片软件重新另存为支持的格式后添加。'],
   'source-changed': ['原文件在读取期间发生了变化，本次未完成添加。', '请等原文件保存完成后重新添加。'],
   'not-a-file': ['所选项目不是普通文件。', '请选择具体文件；云端文件请先下载到本机。'],
-  'unsupported-representation': ['这个文件还没有可发送的文字或图片表示。', '请转换为 UTF-8 文本、Markdown 或支持的图片格式后添加。'],
+  'unsupported-representation': ['无法识别文件中的文字或图片。', '请把文字另存为 UTF-8 编码，或使用 PNG、JPEG 等图片格式。'],
   'representation-unavailable': ['所选附件表示已不可用，或原件尚未提取。', '请在附件卡提取需要的内容，或移除此引用后重新添加；其他附件不受影响。'],
   'corrupt-snapshot': ['这份附件的快照记录已损坏，不能继续使用。', '请重新添加原件并替换此附件引用；不会删除其他快照。'],
   'corrupt-blob': ['这份附件保存的内容校验失败，不能继续使用。', '请重新添加原件并替换此附件引用；不会删除其他快照。'],
