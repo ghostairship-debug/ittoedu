@@ -107,6 +107,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       ? <p className="element-ai-card__hint">{card.canDirectText ? '点“只改文字”替换选中文字，保留样式。要改样式或其他内容，点“发送”或按回车。'
         : card.target?.kind === 'html-author-field' && card.target.field === 'src' ? '告诉 AI 怎么修改这张图片。'
         : studio ? 'AI 会根据选中对象的属性提出修改。核对后可应用到原处，再继续编辑。' : office ? 'AI 会参考打开卡片时的选区，按你的要求修改文档。修改可在文档中撤销或重做。' : text ? '告诉 AI 怎么改这段文字，可以连续追问；选择仅修改选区可限定范围。关闭卡片后修改保留。'
+        : glx && card.group ? `AI 会优先处理打开卡片时选定的 ${card.group.length} 个对象。改选画布上的对象不会改变这张卡的目标。`
         : '告诉 AI 怎么改它。AI 会优先处理这个对象，也可按要求协调同文档中的其他内容。'}</p>
       : <ol className="element-ai-card__log" aria-label="修改记录">
         {card.entries.map(entry => <li key={entry.submissionId} className="element-ai-card__entry" data-state={entry.state}>
@@ -191,7 +192,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       </div>}
       {glx && card.restrictToSelection && <small className="element-ai-card__hint">
         {card.target?.kind === 'course-surface' ? '写入范围为所在页原件。' : card.group?.length
-          ? `写入范围为选中的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
+          ? `只修改打开卡片时选定的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
       </small>}
       {card.canDirectText && card.target?.kind === 'html-author-field' && card.restrictToSelection &&
         <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}

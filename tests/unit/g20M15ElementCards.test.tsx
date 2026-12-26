@@ -585,8 +585,9 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
   const unregister = workbenchSelection.register(documentId, async () => snapshot)
   elementCards.setWorkspace('glx-cards')
   elementCards.setPermission('workspace')
+  const project = modelToProjectData(snapshot.model)
   function Canvas() {
-    const ask = useGlxAiCard({ documentId, root, active: true, onPage, select })
+    const ask = useGlxAiCard({ documentId, project, snapshot, root, active: true, onPage, select })
     return <div ref={root}>
       <div className="glx-surface-page" data-page-id="behind" hidden />
       <div className="glx-surface-page" data-page-id="start">
@@ -594,6 +595,7 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
         <div className="glx-surface-block" data-block-id="common" />
         <div className="glx-surface-block" data-block-id="second" hidden />
       </div>
+      <button onClick={() => ask(['first', 'common'])}>按名称打开</button>
       <button onClick={() => ask(['first', 'common'], '主标题与配图')}>打开</button>
       <button onClick={() => ask(['second'])}>隐藏对象</button>
       <ElementTextCardLayer />
@@ -603,12 +605,17 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
     render(<Canvas />)
     fireEvent.click(screen.getByText('隐藏对象'))
     expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('按名称打开'))
+    const named = within(screen.getByRole('dialog'))
+    expect(named.getByText('first.html、common.html')).toHaveAttribute('title', 'first.html、common.html')
+    expect(named.getByText(/改选.*不会改变/)).toHaveTextContent('2 个对象')
     fireEvent.click(screen.getByText('打开'))
     const panel = within(await screen.findByRole('dialog', { name: 'AI 修改：主标题与配图' }))
     const input = panel.getByRole('textbox'), lock = panel.getByRole('checkbox', { name: '本次仅修改此选区' })
     const targets = [sceneTarget('first'), sceneTarget('common')]
     expect(elementCardKey(documentId, targets[0]!, targets)).toBe(elementCardKey(documentId, targets[1]!, [...targets].reverse()))
     fireEvent.click(lock)
+    expect(panel.getByText(/只修改打开卡片时选定的 2 个对象/)).toBeVisible()
     fireEvent.change(input, { target: { value: '统一尺寸' } })
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
     expect(f.api.send).not.toHaveBeenCalled()

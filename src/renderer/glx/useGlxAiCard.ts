@@ -23,13 +23,19 @@ interface Options {
 function selectionLabel(project: ProjectData | undefined, surfaceId: string, ids: readonly string[]) {
   if (!ids.length) return project?.deck.pages.find(page => page.id === surfaceId)?.title || '当前页面'
   const blocks = project ? blocksForPage(project, surfaceId) : []
-  const title = (block: typeof blocks[number]) => block.name?.trim() || block.path.split('/').at(-1)
-  const first = blocks.find(block => block.id === ids[0])
-  if (!first) return ids.length > 1 ? `已选 ${ids.length} 个对象` : '所选对象'
-  const name = title(first)
-  const same = blocks.filter(block => title(block) === name)
-  const label = same.length > 1 ? `${name} · ${same.indexOf(first) + 1}` : name
-  return ids.length > 1 ? `${label} 等 ${ids.length} 项` : label
+  const counts = new Map<string, number>()
+  const labels = new Map<string, { name: string; position: number }>()
+  for (const block of blocks) {
+    const name = block.name?.trim() || block.path.split('/').at(-1) || block.id
+    const position = (counts.get(name) ?? 0) + 1
+    counts.set(name, position)
+    labels.set(block.id, { name, position })
+  }
+  if (ids.some(id => !labels.has(id))) return ids.length > 1 ? `已选 ${ids.length} 个对象` : '所选对象'
+  return ids.map(id => {
+    const { name, position } = labels.get(id)!
+    return counts.get(name) === 1 ? name : `${name} · ${position}`
+  }).join('、')
 }
 
 function visible(element: HTMLElement) {
