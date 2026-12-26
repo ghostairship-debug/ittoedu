@@ -679,6 +679,23 @@ describe('M28 HTML action sessions', () => {
       .rejects.toThrow('已停止')
   })
 
+  it('reports a changed reading even while a frame loop rewrites the same text', async () => {
+    const dom = new JSDOM('<!doctype html><body><span>01:45</span></body>', { runScripts: 'outside-only' })
+    const { window } = dom
+    try {
+      const label = window.document.querySelector('span')!
+      window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(1, 1, 80, 20)
+      window.Element.prototype.checkVisibility = () => true
+      window.document.elementFromPoint = () => label
+      const result = window.eval(previewChangeScript('end'))
+      const draw = () => { label.textContent = '01:44'; label.firstChild!.nodeValue = '01:44' }
+      draw()
+      window.setInterval(draw, 16)
+      window.setTimeout(() => window.dispatchEvent(new window.Event('end')), 900)
+      await expect(result).resolves.toBe('01:44')
+    } finally { window.close() }
+  })
+
   it('keeps a delayed dialog visible through sprite motion without echoing hidden or editable text', async () => {
     const dom = new JSDOM('<!doctype html><body>' + '<span>sprite</span>'.repeat(40) +
       '<dialog hidden>Done <em hidden>Hidden</em><b contenteditable>Draft</b></dialog></body>', { runScripts: 'outside-only' })

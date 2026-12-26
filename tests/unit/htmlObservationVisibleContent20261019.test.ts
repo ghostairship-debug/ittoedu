@@ -52,6 +52,16 @@ function fixture(markup: string, width = 600, height = 400) {
   return { window, evaluate: <T = HtmlPageState>(operation: HtmlPageOperation = { type: 'observe' }) => window.eval(htmlActionScript(operation)) as T }
 }
 
+it('keeps block readings distinct inside a focus target and preserves inline negation', () => {
+  const f = fixture('<main tabindex="-1"><h2>两组比较</h2><p>75 / 100 · 75%</p>'
+    + '<p>未<strong>通过</strong></p><div role="button" tabindex="0"><span>再</span>算一次</div></main>')
+  const state = f.evaluate()
+  const readings = state.elements.flatMap(element => element.textRuns ?? [element.text])
+  expect(readings).toEqual(expect.arrayContaining(['两组比较', '75 / 100 · 75%', '未通过', '再算一次']))
+  expect(readings).not.toContain('通过')
+  expect(state.elements.find(e => e.role === 'button')?.interactive).toBe(true)
+})
+
 function visibleReport(state: HtmlPageState) {
   // Fingerprints are private action preparation data, stripped by HtmlActionService.
   return { structure: state.structure, elements: state.elements.map(({ label, text, value }) => ({ label, text, value })) }

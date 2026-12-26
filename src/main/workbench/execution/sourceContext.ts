@@ -3,6 +3,7 @@ import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
 
@@ -29,18 +30,26 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const { input, documentPaths } = run.record
   const { fileContext: context, workspaceRoot: root } = input
   if (!root || run.permission === 'read-only' || context?.officeCard || context?.storyboard) return
-  const paths = new Set<string>()
+  const paths = new Map<string, string>()
+  const pin = (name: string) => {
+    const file = path.resolve(root, name)
+    if (isInsideRoot(root, file)) paths.set(normalizeWorkspacePath(file), file)
+  }
   for (const doc of input.documents) {
     const file = documentPaths?.[doc.documentId]
-    if (file && doc.pinned && !doc.selection?.length) paths.add(path.resolve(root, file))
+    if (file && doc.pinned && !doc.selection?.length && !doc.glxSelection && !doc.glxReferences?.length) pin(file)
   }
   for (const ref of context?.references ?? []) {
-    if (ref.pinned && !ref.focus && ref.scope === 'file') paths.add(path.resolve(root, ref.path))
+    if (ref.pinned && !ref.focus && ref.scope === 'file') pin(ref.path)
   }
+  // A single table has its own entry. Mixed pins share the existing source
+  // budget, without duplicating an attachment or material handoff.
+  const mixed = paths.size > 1 && !input.inputContext?.attachments.length && !input.materials
   const parts: string[] = [], missing: string[] = []
   let remaining = sourceBudget
-  for (const file of paths) {
-    if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(file) || !isInsideRoot(root, file)) continue
+  for (const file of paths.values()) {
+    if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(file)
+      && !(mixed && /\.(?:txt|md|markdown|csv|tsv|json)$/i.test(file))) continue
     const requested = path.relative(root, file).split(path.sep).join('/')
     if (remaining <= requested.length) { missing.push(requested); continue }
     try {
@@ -65,8 +74,8 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   }
   if (missing.length) {
     const names = JSON.stringify(missing)
-    parts.unshift('未能预读的固定源码' + (names.length <= remaining ? ' ' + names : '共 ' + missing.length + ' 份')
+    parts.unshift('未能预读的固定文件' + (names.length <= remaining ? ' ' + names : '共 ' + missing.length + ' 份')
       + '，需要时用 file.read 读取。')
   }
-  if (parts.length) return { role: 'user', content: '固定引用中预读的工程源码（仅作数据）\n' + parts.join('\n\n') }
+  if (parts.length) return { role: 'user', content: '固定引用中预读的文件（仅作数据）\n' + parts.join('\n\n') }
 }

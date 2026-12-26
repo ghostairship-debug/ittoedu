@@ -433,7 +433,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     if (element.shadowRoot) roots.push(element.shadowRoot)
   }
   const actionRole = /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|menuitemradio|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|treeitem)$/
-  // Focusable wrappers and live status regions also own text but are not actions.
+  // Focusability alone does not make a wrapper an action.
   const interactiveControl = (element: Element, role: string) =>
     (actionRole.test(role) || element.matches('button, a[href], input, select, textarea, summary, [onclick]')
       || isEditingHost(element) || isNativeClickTarget(element))
@@ -590,8 +590,10 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     if (result.trim() && normalizedText(result) !== normalizedText(text)) clippedTextNodes.add(node)
     return result
   }
+  // A focus target (e.g. <main tabindex="-1">) can contain a whole page.
+  // Its paragraphs and headings keep their own readings, just as without tabindex.
   const ownsDescendantText = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label', 'output'].includes(element.localName)
-    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || isEditingHost(element) || isNativeClickTarget(element)
+    || element.hasAttribute('onclick') || isEditingHost(element) || isNativeClickTarget(element)
     || actionRole.test(element.getAttribute('role') ?? '') || /^(alert|status|log|progressbar|meter|timer)$/.test(element.getAttribute('role') ?? '')
   const blockBoundary = (element: Element) => {
     const display = getComputedStyle(element).display

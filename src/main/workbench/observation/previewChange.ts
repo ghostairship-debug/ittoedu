@@ -76,12 +76,18 @@ function nextPreviewChange(cancel: string): Promise<string | null> {
       for (const record of records) {
         if (record.attributeName === 'style' && record.target instanceof Element
           && visibility(record.oldValue) === visibility(record.target.getAttribute('style'))) continue
+        // A frame loop may write the very same clock label at 60 Hz. Restart
+        // the settling interval only when the text itself actually changes.
+        if (record.type === 'characterData' && record.oldValue === record.target.nodeValue) continue
         if (record.type === 'childList') {
+          if (record.addedNodes.length === 1 && record.removedNodes.length === 1
+            && record.addedNodes[0] instanceof Text && record.removedNodes[0] instanceof Text
+            && record.addedNodes[0].data === record.removedNodes[0].data) continue
           for (const node of record.addedNodes) queue(node instanceof Element ? node : node.parentElement)
         } else queue(record.target instanceof Element ? record.target : record.target.parentElement)
       }
     })
-    observer.observe(document.body ?? document.documentElement, { childList: true, characterData: true, subtree: true, attributeOldValue: true,
+    observer.observe(document.body ?? document.documentElement, { childList: true, characterDataOldValue: true, subtree: true, attributeOldValue: true,
       attributeFilter: ['open', 'hidden', 'class', 'style', 'aria-hidden', 'aria-expanded', 'disabled'] })
     addEventListener(cancel, close)
     addEventListener('pagehide', close)

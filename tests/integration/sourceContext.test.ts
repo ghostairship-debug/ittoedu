@@ -33,10 +33,15 @@ const create = { name: 'file.write', input: { mode: 'create', path: 'Greeting.ts
 const instruction = '补上页面里缺的欢迎组件，原样显示来宾姓名。'
 const manual = 'export const Greeting = () => <p>我自己写的欢迎语</p>'
 const changed = 'export const guest = "新来宾"\nexport const previous = "青禾"'
+const materials = {
+  '说明.md': '磁盘中的旧说明', '标题.txt': '滨海地形观察', '潮位.csv': '时刻,深度\n7,19.3',
+  '风向.tsv': '风向\t风级\n东北\t3', '标注.json': '{"名称":"港湾小岛"}',
+  '长表.csv': '不要把样本当作完整表格'.repeat(1000), '自动焦点.txt': '非固定文件正文',
+}
 const rows = 'export const rows = ' + JSON.stringify(Array.from({ length: 80 }, (_, i) => ({ name: 'visitor-' + i, rank: i })))
 
 async function chat(text: string, replies: (string | { name: string; input: object })[],
-  change?: 'existing' | 'late' | 'tabs' | 'editedTabs' | 'missing' | 'changed' | 'sampled') {
+  change?: 'existing' | 'late' | 'tabs' | 'editedTabs' | 'missing' | 'changed' | 'sampled' | 'texts') {
   const root = await mkdtemp(join(tmpdir(), 'component-creation-'))
   const workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const target = join(workspaceRoot, 'Greeting.tsx')
@@ -76,18 +81,20 @@ async function chat(text: string, replies: (string | { name: string; input: obje
     await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true, maxRetries: 8 })
   })
-  for (const [name, body] of Object.entries(files)) await writeFile(join(workspaceRoot, name), body)
+  for (const [name, body] of Object.entries(change === 'texts' ? materials : files)) await writeFile(join(workspaceRoot, name), body)
   if (change === 'existing') await writeFile(target, manual)
   if (change === 'sampled') await writeFile(join(workspaceRoot, 'data.ts'), rows)
   await host.files.registerRoot(workspaceRoot)
   const openFiles = []
   const documents = []
-  if (change === 'tabs' || change === 'editedTabs') for (const name of Object.keys(files)) {
+  const tabs = change === 'texts' ? ['说明.md'] : change === 'tabs' || change === 'editedTabs' ? Object.keys(files) : []
+  for (const name of tabs) {
     const path = join(workspaceRoot, name)
     const { documentId, epoch, revision } = await host.internalAPI.open(path)
-    if (name === 'data.ts') {
+    if (name === 'data.ts' || name === '说明.md') {
       const result = await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
-        operationId: 'manual', mutation: { type: 'command', command: { type: 'markdown.replace', source: 'export const guest = "青禾的新名字"' } } })
+        operationId: 'manual', mutation: { type: 'command', command: { type: 'markdown.replace',
+          source: name === '说明.md' ? '低潮时可涉水' : 'export const guest = "青禾的新名字"' } } })
       expect(result.status).toBe('applied')
     }
     const current = await host.internalAPI.read(documentId)
@@ -97,7 +104,9 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   const { runId } = await engine.start({
     conversationId: 'ordinary', taskId: 'component', instruction: text, workspaceRoot, workspaceId: 'local',
     documents, boundReadPaths: openFiles.map(f => f.path), permission: 'workspace', selection, selectionSource: { role: 'conversation', reason: 'fixture' },
-    fileContext: { openFiles, references: documents.length ? [] : [...Object.keys(files), ...(change === 'existing' ? ['Greeting.tsx'] : []),
+    fileContext: { openFiles, references: change === 'texts' ? [...Object.keys(materials), '缺失.csv']
+      .map(path => ({ path, scope: 'file' as const, pinned: path !== '自动焦点.txt' }))
+      : documents.length ? [] : [...Object.keys(files), ...(change === 'existing' ? ['Greeting.tsx'] : []),
       ...(change === 'missing' ? ['absent.ts'] : [])]
       .map(path => ({ path: process.platform === 'win32' && change === 'changed' ? path.toUpperCase() : path,
         scope: 'file' as const, pinned: true })) },
@@ -133,6 +142,22 @@ it('provides existing components too and lets the model answer directly', async 
   expect(executionFinalReply(run)).toBe(answer)
   expect(run.tools).toEqual([])
   expect(await readFile(target, 'utf8')).toBe(manual)
+})
+
+it('sends multiple pinned text and data files once in the first request, retaining the current draft and naming omitted pins', async () => {
+  const { requests, run, workspaceRoot } = await chat('结合我固定的资料说明观测条件。', ['收到。'], 'texts')
+  expect(requests).toHaveLength(1)
+  expect(run.tools).toEqual([])
+  expect(requests[0].tools?.some(tool => tool.name === 'file.read')).toBe(true)
+  const first = requests[0].messages.map(message => message.content).join('\n')
+  for (const text of ['低潮时可涉水', materials['标题.txt'], materials['潮位.csv'], materials['风向.tsv'], materials['标注.json']])
+    expect(first.split(text), text).toHaveLength(2)
+  expect(first).not.toMatch(/磁盘中的旧说明|非固定文件正文|不要把样本当作完整表格/)
+  const preview = requests[0].messages.find(message => String(message.content).startsWith('固定引用中预读'))?.content
+  expect(preview).toContain('未能预读')
+  expect(preview).toContain('长表.csv')
+  expect(preview).toContain('缺失.csv')
+  expect(await readFile(join(workspaceRoot, '说明.md'), 'utf8')).toBe(materials['说明.md'])
 })
 
 it('reports another hand edit to a fully prefetched source once, without requiring file.read', async () => {

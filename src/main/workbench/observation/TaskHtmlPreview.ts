@@ -81,11 +81,6 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
             const frame = document.querySelector('iframe'); if (!frame) throw new Error('HTML 任务预览不存在');
             frame.style.width = ${JSON.stringify(viewport.width + 'px')}; frame.style.height = ${JSON.stringify(viewport.height + 'px')};
           })()`)
-          // Resizing a hidden Electron window can leave its compositor at 1 Hz,
-          // even with frame subscription. Wake the resized surface once without
-          // showing the window or retaining an image. The real observation follows.
-          await existing.window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 },
-            { stayHidden: true, stayAwake: true }).catch(() => undefined)
           if (existing.closed || this.stopped.has(input.runId!)) throw new Error('HTML 观察已停止')
           existing.viewport = viewport
         } catch (error) { this.close(existing); throw error }
@@ -120,7 +115,9 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     const window = new BrowserWindow({ show: false, skipTaskbar: true,
       width: Math.ceil(viewport?.width ?? 1280), height: Math.ceil(viewport?.height ?? 720),
       useContentSize: true, webPreferences: { session: partition, sandbox: true, contextIsolation: true,
-        nodeIntegration: false, backgroundThrottling: false } })
+        // A hidden on-screen compositor drops rAF to 1 Hz between observations even
+        // when timer throttling is off. Keep this task's own surface animating.
+        nodeIntegration: false, backgroundThrottling: false, offscreen: true } })
     // Windows constrains the initial bounds to the monitor work area. Apply
     // the same content size on first load as on a later viewport change.
     if (viewport) window.setContentSize(viewport.width, viewport.height)
