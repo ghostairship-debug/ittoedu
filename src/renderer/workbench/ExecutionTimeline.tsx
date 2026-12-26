@@ -521,16 +521,25 @@ function firstVisibleBlock<T extends Element>(rows: ArrayLike<T>, viewportTop: n
   }
   return rows[start]
 }
-function readingAnchor(node: HTMLElement, viewportTop: number) {
+// The task label above the main transcript can disappear while a reader is scrolled up.
+// Nested child transcripts keep their own coordinate system.
+function readingFrame(host: HTMLElement) {
+  const panel = host.parentElement
+  return panel?.classList.contains('execution-assistant__main') ? panel : host
+}
+function readingAnchor(node: HTMLElement, host: HTMLElement) {
+  const viewportTop = host.getBoundingClientRect().top
   const first = firstVisibleBlock(timelineItems(node), viewportTop)
   if (!first) return null
+  const frame = readingFrame(host)
+  const origin = frame === host ? viewportTop : frame.getBoundingClientRect().top
   const content = readingContent(first)
-  const offset = content.getBoundingClientRect().top - viewportTop
+  const top = content.getBoundingClientRect().top
   // Rewrapping earlier paragraphs can move the reader by many lines within one reply.
-  const block = offset < 0 && content.classList.contains('execution-reply') && content.children.length > 1
+  const block = top < viewportTop && content.classList.contains('execution-reply') && content.children.length > 1
     ? firstVisibleBlock(content.children, viewportTop) : undefined
-  return { key: first.dataset.executionItem!, offset,
-    block: block && { node: block, offset: block.getBoundingClientRect().top - viewportTop } }
+  return { key: first.dataset.executionItem!, offset: top - origin,
+    block: block && { node: block, offset: block.getBoundingClientRect().top - origin } }
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent, continuationNotice }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
@@ -690,7 +699,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     setFollowing(follow.current)
     probeVisibility.current()
     if (follow.current) { anchor.current = null; return }
-    anchor.current = readingAnchor(node, host.getBoundingClientRect().top)
+    anchor.current = readingAnchor(node, host)
   }
   useEffect(() => {
     const node = region.current, host = node?.closest<HTMLElement>('.execution-assistant__history') ?? node?.parentElement
@@ -709,7 +718,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       if (!item) return
       const { block, offset } = anchor.current
       const target = block && item.contains(block.node) ? block : { node: readingContent(item), offset }
-      host.scrollTop += target.node.getBoundingClientRect().top - host.getBoundingClientRect().top - target.offset
+      host.scrollTop += target.node.getBoundingClientRect().top - readingFrame(host).getBoundingClientRect().top - target.offset
     }
   }
   useLayoutEffect(() => {

@@ -93,6 +93,45 @@ it('follows a late continuation notice outside the timeline unless reading histo
   expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
 })
 
+it.each([
+  { start: 420, end: 401, situation: 'reading earlier rows' },
+  { start: 662, end: 643, situation: 'reading just above the latest message' },
+  { start: 676, end: 648, situation: 'clamped by the new scroll limit' },
+  { start: 700, end: 648, situation: 'following the latest message' },
+])('accounts for a disappearing task header when $situation', ({ start, end }) => {
+  const reply = { ...item(0), content: [{ kind: 'text' as const, text: '东门悬铃木\n\n小路石楠' }] }
+  const view = (done: boolean) => <div className="execution-assistant__main" data-testid="panel">
+    <header>{!done && <small>当前任务</small>}</header>
+    <div className="execution-assistant__history" data-testid="transcript">
+      <ExecutionTimeline projection={{ conversationId: 'header', cursor: done ? 2 : 1,
+        items: done ? [reply, item(1, 'run.end', { status: 'completed' })] : [reply] }} />
+    </div>
+  </div>
+  const { rerender } = render(view(false))
+  const panel = screen.getByTestId('panel'), host = screen.getByTestId('transcript')
+  const card = screen.getByRole('article', { name: '回复' })
+  const running = () => !!panel.querySelector('header > small')
+  let scroll = start
+  // The task label and composer controls collapse at opposite ends of the transcript.
+  Object.defineProperties(host, {
+    clientHeight: { get: () => running() ? 300 : 352 }, scrollHeight: { value: 1000 },
+    scrollTop: { get: () => Math.min(scroll, 1000 - host.clientHeight), set: (n: number) => { scroll = Math.max(0, n) } },
+  })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const top = running() ? 122 : 103
+    if (this === panel) return new DOMRect(0, 52, 334, 800)
+    if (this === host) return new DOMRect(0, top, 334, host.clientHeight)
+    if (!card.contains(this)) return new DOMRect()
+    const second = this.tagName === 'P' && this.textContent === '小路石楠'
+    return new DOMRect(0, top - host.scrollTop + (second ? 400 : 0), 334, this.tagName === 'P' ? 400 : 800)
+  })
+  try {
+    fireEvent.scroll(host)
+    rerender(view(true))
+    expect(host.scrollTop).toBe(end)
+  } finally { rect.mockRestore() }
+})
+
 it('keeps the same part of a long reply visible when the final answer heading appears', () => {
   const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '分段观察记录' }] }
   const view = (done: boolean) => <div className="execution-assistant__history" data-testid="transcript">
