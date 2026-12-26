@@ -73,7 +73,12 @@ function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; in
   function resolve(choice: 'local' | 'remote', text?: string) {
     const next = [card.current?.nextElementSibling, card.current?.previousElementSibling]
       .find(node => node instanceof HTMLFieldSetElement)
-    void session.resolveConflictHunk(hunk.id, choice, text)
+    const editor = card.current?.closest('section')
+    void session.resolveConflictHunk(hunk.id, choice, text).then(() => {
+      const result = session.getSnapshot()
+      if (next || result.conflict || result.error || !editor?.isConnected || document.activeElement !== document.body) return
+      editor.querySelector<HTMLElement>('.lesson-document-editor__text-body [contenteditable=true], .lesson-document-editor__markdown-body .ProseMirror[contenteditable=true]')?.focus({ preventScroll: true })
+    })
     if (next instanceof HTMLFieldSetElement) {
       next.focus({ preventScroll: true })
       requestAnimationFrame(() => {
@@ -353,6 +358,13 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   // A retry must disclose the same write scope as the toolbar, including linked scripts.
   const includeScripts = !retryCopy && pendingScripts.length > 0
   const saveFromButton = () => includeScripts ? flush(true) : primarySave()
+  function keepWriting(event: React.MouseEvent<HTMLElement>) {
+    if (event.button !== 0) return
+    const control = event.currentTarget
+    const focused = control.ownerDocument.activeElement
+    if (focused?.matches('[contenteditable="true"], textarea') && control.closest('section')?.contains(focused))
+      event.preventDefault()
+  }
   const saveTitle = retryCopy ? '重新选择另存位置 · Ctrl+S' : includeScripts
     ? '先保存 ' + pendingScripts.join('、') + '，再保存当前网页' : '保存 · Ctrl+S'
   useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null),
@@ -379,11 +391,11 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       {draftDetail && <span className="lesson-document-draft"><span> · </span>{draftDetail}</span>}
       {scriptDetail && <> · {scriptDetail}</>}
     </span>
-    <span className="lesson-document-history" role="group" aria-label="编辑历史">
+    <span className="lesson-document-history" role="group" aria-label="编辑历史" onMouseDown={keepWriting}>
       <button type="button" aria-label="撤销" title="撤销 · Ctrl+Z" disabled={!committed?.undoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.undo() }}><Undo2 size={16} aria-hidden="true" /></button>
       <button type="button" aria-label="重做" title="重做 · Ctrl+Y" disabled={!committed?.redoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.redo() }}><Redo2 size={16} aria-hidden="true" /></button>
     </span>
-    <span className="file-save-pair lesson-document-saves">
+    <span className="file-save-pair lesson-document-saves" onMouseDown={keepWriting}>
       <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={saveTitle}
         onClick={() => { void saveFromButton() }}><Save size={15} aria-hidden="true" />{retryCopy ? '重试另存' : includeScripts ? '保存网页和脚本' : '保存'}</button>
       {(!retryCopy || state.conflict || state.recovery) && <button type="button" aria-label="另存为" title="另存为 · Ctrl+Shift+S"
@@ -401,6 +413,12 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : 'lesson-document-editor--text'} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
     const shortcut = editorShortcut(event.nativeEvent)
     if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : primarySave()) }
+    if ((shortcut === 'undo' || shortcut === 'redo') && event.target instanceof Element &&
+      event.target.closest('.lesson-document-history, .lesson-document-saves')) {
+      event.preventDefault(); event.stopPropagation()
+      if (!state.composing && !state.saving && !state.conflict && !state.recovery)
+        void (shortcut === 'undo' ? session.undo() : session.redo())
+    }
   }}>
     {!isHtml && <header className="lesson-document-editor__header">
       <FitRow className="document-toolbar lesson-document-editor__actions">

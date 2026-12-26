@@ -103,6 +103,17 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
         { key: 'Mod-Shift-z', run: () => { latest.current.onRedo(); return true } },
       ]),
       EditorView.domEventHandlers({
+        beforeinput: (event, editor) => {
+          // Chromium can dispatch historyUndo to its last editing host even
+          // when a toolbar control or another document now owns the keyboard.
+          if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+          event.preventDefault()
+          if (editor.hasFocus && latest.current.active !== false && !composing.current) {
+            if (event.inputType === 'historyUndo') latest.current.onUndo()
+            else latest.current.onRedo()
+          }
+          return true
+        },
         compositionstart: () => { composing.current = 'active' },
         compositionend: (_event, current) => {
           // Include the final replacement CodeMirror can deliver just after compositionend.
