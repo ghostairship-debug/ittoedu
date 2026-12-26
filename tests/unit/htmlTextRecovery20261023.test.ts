@@ -2,7 +2,9 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { JSDOM } from 'jsdom'
 import { afterEach, expect, it, vi } from 'vitest'
+import { liveTarget } from '../../src/shared/html/liveTarget'
 import { DocumentInputRecovery } from '../../src/main/workbench/DocumentInputRecovery'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -97,6 +99,32 @@ it('keeps recovered alternatives and applies only a separate valid field', () =>
   expect(drafts.prepare(source).ready).toBe(false)
   expect(drafts.prepare(source, [], true)).toEqual({ ready: true, source: '<p>valid</p><p>second</p>' })
   expect(drafts.read().filter(draft => draft.alternative).map(draft => draft.value)).toEqual(['one', 'two'])
+})
+
+it('recovers an inline live caption with no measured text box after reopening the file', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'p4-html-input-')); roots.push(root)
+  const { window } = new JSDOM('<span class="cover-note">second</span>')
+  const el = window.document.querySelector('span')!
+  const live = liveTarget(el, el.firstChild)!
+  window.close()
+  expect(live.text).toBe('second')
+  const authoring = { authorKey: 'caption', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'span', index: 0 }], textIndex: 0, baseline: 'second' } } }
+  const caption: HtmlSelectedTarget = { report: { ...target().report, scriptCreated: true, live, authoring },
+    resolved: { handle: 'second', status: 'editable', locator: { documentId: 'original', epoch: 'epoch', revision: 1,
+      bindingVersion: 1, targetKind: 'text', elementSpan: { start: 0, end: 0 }, valueSpan: null, expectedRaw: 'second',
+      attributeName: null, liveText: 'source', authoring } } }
+  const original = owner(root), drafts = new HtmlTextDrafts()
+  drafts.change(caption, source, 'Meet a new friend')
+  const recovery = new HtmlTextDraftRecovery(drafts, original, api(new DocumentInputRecovery(root), original), vi.fn())
+  await recovery.persist()
+  recovery.dispose()
+  const reopened = owner(root, 'fresh-document', 'fresh-epoch'), cold = new HtmlTextDrafts()
+  const next = new HtmlTextDraftRecovery(cold, reopened, api(new DocumentInputRecovery(root), reopened), vi.fn())
+  const stop = next.mount()
+  try {
+    await vi.waitFor(() => expect(cold.find(caption, source)).toMatchObject({ value: 'Meet a new friend', live, source: '' }))
+  } finally { stop() }
 })
 
 it('retains a dynamic author input without copying the outer embedded HTML into recovery', async () => {
