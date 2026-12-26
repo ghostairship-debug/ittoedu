@@ -150,6 +150,70 @@ it('explains the active format when an earlier print crop is outside the selecte
   expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
 })
 
+it('changes reader turns only by explicit project edit and retains the ordered export and reading choices', async () => {
+  const project = orderedPages()
+  project.deck.navigation = 'authored'
+  const deliver = vi.fn().mockResolvedValue(null), onClose = vi.fn()
+  let finish!: () => void
+  const onReaderNavigation = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+  const view = (draft: typeof project) => <GlxDeliveryDialog project={draft} files={Object.keys(project.files)}
+    protectedByPassword={false} onClose={onClose} deliver={deliver} onReaderNavigation={onReaderNavigation} />
+  const ui = render(view(project))
+  const turns = () => screen.getByRole('checkbox', { name: '显示读者翻页（全工程）' })
+  expect(turns()).not.toBeChecked()
+  expect(turns()).toHaveAccessibleDescription(/立即修改当前稿.*可在工程中撤销/)
+  expect(screen.getByText('由作品控制页面跳转')).toBeVisible()
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+  choose('指定页面')
+  fireEvent.click(screen.getByLabelText('选择第 2 页'))
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+  fireEvent.click(screen.getByLabelText('选择第 1 页'))
+  enter('交付入口', 'p1')
+  fireEvent.click(screen.getByLabelText(/允许读者在本机保存进度/))
+  expect(onReaderNavigation).not.toHaveBeenCalled()
+  fireEvent.click(turns())
+  expect(onReaderNavigation).toHaveBeenCalledWith('linear')
+  expect(screen.getByRole('button', { name: '正在更新工程…' })).toBeDisabled()
+  expect(deliver).not.toHaveBeenCalled()
+  ui.rerender(view({ ...project, deck: { ...project.deck, navigation: 'linear' } }))
+  finish()
+  await waitFor(() => expect(turns()).toBeEnabled())
+  expect(turns()).toBeChecked()
+  expect(turns()).toHaveFocus()
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '取消' })).toBeEnabled())
+  expect(deliver).toHaveBeenCalledWith({ type: 'reader', profile: 'safe', readerProgress: true,
+    scope: { pageIds: ['p2', 'p1'], entryPageId: 'p1' } })
+  submit('取消')
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(onReaderNavigation).toHaveBeenCalledOnce()
+  ui.rerender(view(project))
+  expect(turns()).not.toBeChecked()
+})
+
+it('keeps the saved navigation when an edit fails and excludes print and shared program turns', async () => {
+  const project = orderedPages()
+  const onReaderNavigation = vi.fn().mockRejectedValue(new Error('工程已更新，请重新核对。'))
+  const view = () => <GlxDeliveryDialog project={project} files={Object.keys(project.files)} protectedByPassword={false}
+    onClose={vi.fn()} deliver={vi.fn()} onReaderNavigation={onReaderNavigation} />
+  const ui = render(view())
+  const turns = screen.getByRole('checkbox', { name: /显示读者翻页/ })
+  expect(turns).toBeChecked()
+  fireEvent.click(turns)
+  expect(onReaderNavigation).toHaveBeenCalledWith('authored')
+  expect(await screen.findByRole('alert')).toHaveTextContent('工程已更新')
+  expect(turns).toBeChecked()
+  submit('关闭提示')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+  choose('打印 / PDF')
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+  choose('离线网页')
+  project.deck.pages[0].view = { kind: 'program', group: 'intro', index: 0 }
+  ui.rerender(view())
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+})
+
 it('only preloads all pages when requested by the author for a multi-page export', async () => {
   const project = orderedPages()
   const deliver = vi.fn().mockResolvedValue(null)

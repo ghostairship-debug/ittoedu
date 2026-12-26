@@ -752,6 +752,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }
   }
   const blocked = suspended || !!snapshot.humanEditingBlocked
+  const onReaderNavigation = blocked || preview ? undefined : (navigation: 'linear' | 'authored') =>
+    onEdit([{ op: 'page.update', pageId, patch: {}, navigation }])
   const afterInputs = (action: () => void) => {
     if (!dirtyInput.current && !pending.current.size && !inline.editing) { action(); return }
     void drain().then(ok => { if (ok) action() })
@@ -1267,10 +1269,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         await history('undo', true)
       }} />}
     {dialog === 'offline' && <GlxDeliveryDialog offlineOnly project={project} files={[]} protectedByPassword={false}
-      dirty={snapshot.dirty} onClose={() => setDialog(undefined)}
+      dirty={snapshot.dirty} onReaderNavigation={onReaderNavigation} onClose={() => setDialog(undefined)}
       deliver={request => glx({ type: 'deliver', ...scope, request })} />}
     <GlxDeliveryDialog selectedPages={map?.pages ?? selectedPages} sourcePath={focus?.path ?? host.path} key={'delivery:' + documentId + ':' + snapshot.epoch} open={dialog === 'deliver'} project={project}
-      pageId={pageId} trail={trial.trail} onRoute={locateRoute} onTry={tryFrom}
+      pageId={pageId} trail={trial.trail} onRoute={locateRoute} onTry={tryFrom} onReaderNavigation={onReaderNavigation}
       onEmbedOffice={async input => { receive(await track(glx({ type: 'embed-office-links', ...scope, ...input }))) }}
       dirty={snapshot.dirty} onLocate={locate} onBindings={() => openBindings()} files={[...Object.keys(project.files), ...project.manifest.media ?? []]}
       documentId={documentId} epoch={snapshot.epoch} revision={snapshot.revision} workspaceDirectory={workspaceDirectory}

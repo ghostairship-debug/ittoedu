@@ -143,8 +143,10 @@
   padding-block: 8px;
   border-block: 1px solid var(--border);
 }
-.glx-delivery__reading label { grid-column: 2; flex-wrap: wrap; }
+.glx-delivery__reading label, .glx-delivery__navigation { grid-column: 2; flex-wrap: wrap; }
 .glx-delivery__reading small { margin-left: auto; }
+.glx-delivery__navigation > small { display: block; margin: 0 0 5px 20px; line-height: 1.5; }
+.glx-delivery__navigation label:has(:disabled) { cursor: default; color: var(--text-secondary); }
 
 .glx-delivery__changes {
   max-height: 14rem;
@@ -309,7 +311,7 @@
 
 @media (max-width: 560px) {
   .glx-delivery__reading { grid-template-columns: 1fr; }
-  .glx-delivery__reading label { grid-column: 1; }
+  .glx-delivery__reading label, .glx-delivery__navigation { grid-column: 1; }
   .glx-delivery__reading small { margin-left: 20px; }
   .glx-delivery__types small { display: none; }
   .glx-delivery__options { column-gap: 12px; }

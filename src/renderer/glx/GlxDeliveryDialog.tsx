@@ -26,6 +26,7 @@ interface Props {
   trail?: readonly GlxTrailStep[]
   onRoute?(pageId: string, edgeId?: string, blockId?: string): void
   onTry?(pageId: string): void
+  onReaderNavigation?(navigation: 'linear' | 'authored'): Promise<void>
   onBindings?(): void
   files: readonly string[]
   protectedByPassword: boolean
@@ -45,7 +46,7 @@ const choices = [
 ] as const
 
 export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver, onEmbedOffice,
-  pageId, selectedPages, sourcePath: activePath, trail, onRoute, onTry, documentId, epoch, revision, workspaceDirectory: directory }: Props) {
+  pageId, selectedPages, sourcePath: activePath, trail, onRoute, onTry, onReaderNavigation, documentId, epoch, revision, workspaceDirectory: directory }: Props) {
   const sources = open ? files.filter(isSourcePath) : []
   const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy' | 'embed'>('reader')
   const links = mode === 'copy' || mode === 'embed'
@@ -71,7 +72,10 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const [confirmation, setConfirmation] = useState('')
   const [result, setResult] = useState<Receipt | { embedded: number } | null>(null)
   const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
+  const [navigationError, setNavigationError] = useState('')
+  const [pendingAction, setPendingAction] = useState<'delivery' | 'navigation'>()
+  const pending = !!pendingAction
+  const navigationFocus = useRef<HTMLInputElement | null>(null)
   const inFlight = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const [paperMode, setPaperMode] = useState<'pdf' | 'pptx' | 'docx'>()
@@ -81,6 +85,10 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const flow = paperMode === 'docx'
   const range = useDeliveryRange(open && mode === 'reader' && !result ? draft : undefined, print)
   const multiplePages = (range.projected?.deck.pages.length ?? 0) > 1
+  // Shared program views can supply their own turns or be interleaved with
+  // other pages. The deck setting alone doesn't describe those readers.
+  const showReaderNavigation = multiplePages && range.kind !== 'program' && !draft?.deck.pages.some(p => p.view)
+  const readerTurns = draft?.deck.navigation !== 'authored'
   const canResume = multiplePages || !!range.projected && (!!range.projected.canvas.states.length ||
     !!range.projected.canvas.cameras.length || hasReaderExercise(range.projected))
   const routes = range.projected?.canvas.routes?.some(route => route.stops.length)
@@ -91,6 +99,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
     if (!open) {
       clearPasswords()
       setError('')
+      setNavigationError('')
       setResult(null)
       return
     }
@@ -103,6 +112,12 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   }, [open])
 
   useEffect(() => { setLocked(protectedByPassword) }, [protectedByPassword])
+  useEffect(() => {
+    if (!pending && navigationFocus.current) {
+      navigationFocus.current.focus({ preventScroll: true })
+      navigationFocus.current = null
+    }
+  }, [pending])
   useEffect(() => {
     if (!error || pending) return
     form.current?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus()
@@ -159,11 +174,28 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   ]) : []
   const locate = (action: () => void) => { onClose(); action() }
 
+  async function changeReaderNavigation(input: HTMLInputElement) {
+    if (!onReaderNavigation || inFlight.current) return
+    inFlight.current = true
+    navigationFocus.current = input
+    setPendingAction('navigation')
+    setNavigationError('')
+    try {
+      await onReaderNavigation(input.checked ? 'linear' : 'authored')
+    } catch (reason) {
+      setNavigationError(reason instanceof Error ? reason.message : '未能修改读者翻页，请重试。')
+    } finally {
+      inFlight.current = false
+      setPendingAction(undefined)
+    }
+  }
+
   async function submit(event: FormEvent, output: GlxPrintRequest['output'] = paperMode ?? 'pdf') {
     event.preventDefault()
     if (inFlight.current || invalid || result) return
     inFlight.current = true
-    setPending(true)
+    setPendingAction('delivery')
+    setNavigationError('')
     setError('')
     try {
       if (mode === 'embed') {
@@ -210,7 +242,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
         ? '嵌入未完成，请重新核对所选引用。' : '交付未完成，请检查所选文件和保存位置。')
     } finally {
       inFlight.current = false
-      setPending(false)
+      setPendingAction(undefined)
     }
   }
 
@@ -280,6 +312,17 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
           <p>浏览器可直接打开，保留交互和已开放的试算。含媒体时请一并发送配套文件夹，或选择 ZIP 网页包。外部资源可能需要联网。</p>
           {(canResume || canPresent) && <div className="glx-delivery__reading">
             <strong>阅读设置</strong>
+            {showReaderNavigation && <div className="glx-delivery__navigation">
+              <label>
+                <input type="checkbox" aria-label="显示读者翻页（全工程）" aria-describedby="glx-reader-navigation-note"
+                  checked={readerTurns} disabled={!onReaderNavigation} onChange={event => void changeReaderNavigation(event.currentTarget)} />
+                显示读者翻页（全工程）
+                <small>{readerTurns ? '显示“上一页”和“下一页”' : '由作品控制页面跳转'}</small>
+              </label>
+              <small id="glx-reader-navigation-note">{onReaderNavigation
+                ? '切换会立即修改当前稿。取消交付后仍保留，可在工程中撤销。' : '当前无法修改工程设置。'}</small>
+              <DismissibleError message={navigationError} onDismiss={() => setNavigationError('')} />
+            </div>}
             {multiplePages && <label><input type="checkbox" checked={preloadPages} onChange={event => setPreloadPages(event.target.checked)} />
               打开时加载所有页面<small>支持跨页后台脚本，启动会变慢</small></label>}
             {canResume && <label><input type="checkbox" checked={readerProgress} onChange={event => setReaderProgress(event.target.checked)} />
@@ -400,7 +443,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
               onClick={event => void submit(event, 'print')}>系统打印</button>
           </>}
           <button type="submit" className="primary-button" disabled={pending || invalid}>
-            {mode === 'embed' ? pending ? '正在嵌入…' : '将所选外链嵌入当前稿'
+            {pendingAction === 'navigation' ? '正在更新工程…' : mode === 'embed' ? pending ? '正在嵌入…' : '将所选外链嵌入当前稿'
               : pending ? '正在交付…' : print ? '导出 ' + paperMode.toUpperCase() : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
           </button>
         </>}
