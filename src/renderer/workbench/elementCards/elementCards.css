@@ -1,33 +1,49 @@
-/* M15 element AI card: a white panel under the quick bar, like the AI form it replaces. */
-.element-ai-card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; max-height: var(--element-ai-card-max-height, calc(100dvh - 16px)); min-height: 0; gap: 8px; box-sizing: border-box; width: min(320px, 82vw); padding: 10px; border: 1px solid #c4b5fd; border-radius: 8px; background: var(--panel-bg); box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: var(--text-primary); font-size: 12px; white-space: normal; }
+/* Floating assistant shared by selection, document and studio editors. */
+.element-ai-card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; max-height: var(--element-ai-card-max-height, calc(100dvh - 16px)); min-height: 0; gap: 8px; box-sizing: border-box; width: min(320px, 82vw); padding: 11px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel-bg); box-shadow: var(--shadow-lg); color: var(--text-primary); font-size: 13px; line-height: 1.45; white-space: normal; }
 .element-ai-card p { margin: 0; }
 .element-ai-card__body { display: grid; align-content: start; gap: 8px; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain; }
 .element-ai-card__header { display: flex; align-items: center; gap: 6px; color: var(--violet); }
 .element-ai-card__header strong { overflow: hidden; flex: 1; min-width: 0; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
-.element-ai-card__header button { min-width: 24px; height: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-bg); color: var(--text-primary); font: inherit; cursor: pointer; }
+.element-ai-card__header button { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 5px; border: 0; border-radius: 6px; background: var(--surface-muted); color: var(--text-primary); font: inherit; cursor: pointer; }
 .element-ai-card__header button:disabled { opacity: .5; cursor: not-allowed; }
-.element-ai-card__close { border-color: transparent !important; font-size: 15px !important; line-height: 1; }
+.element-ai-card__header .element-ai-card__close { background: transparent; font-size: 18px; line-height: 1; }
+.element-ai-card__hint, .element-ai-card__scope { font-size: 12px; }
+.element-ai-card__scope { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.element-ai-card__scope input { margin: 0; accent-color: var(--accent); }
 .element-ai-card__hint { color: var(--text-secondary); }
 .element-ai-card__log { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.element-ai-card__entry { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; background: #f6f4ff; }
+.element-ai-card__entry { display: grid; gap: 4px; min-width: 0; padding: 9px 10px; border-radius: 9px; background: var(--surface-muted); }
 .element-ai-card__request { font-weight: 600; }
-.element-ai-card__state { color: var(--text-secondary); }
+.element-ai-card__state { font-size: 12px; color: var(--text-secondary); }
+.element-ai-card__entry[data-state="completed"] .element-ai-card__state { color: var(--green-deep); }
 .element-ai-card__entry[data-state="running"] .element-ai-card__state, .element-ai-card__entry[data-state="queued"] .element-ai-card__state { color: var(--violet); }
 .element-ai-card__entry[data-state="failed"] .element-ai-card__state { color: var(--danger); }
 .element-ai-card__reply { color: var(--text-primary); }
 .element-ai-card__failure { color: var(--danger); }
-.element-ai-card__notice { color: #92400e; }
+.element-ai-card__notice { color: var(--apricot); }
 .element-ai-card__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .element-ai-card__region { max-width: 100%; justify-self: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border: 0; border-radius: 4px; padding: 3px 5px; color: var(--violet); background: var(--panel-bg); font: inherit; }
-.element-ai-card__form textarea { box-sizing: border-box; width: 100%; min-height: 48px; max-height: min(160px, 18dvh); resize: vertical; font: inherit; }
+.element-ai-card__form textarea { box-sizing: border-box; width: 100%; min-height: 54px; max-height: min(160px, 18dvh);
+  padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 9px; font: inherit; resize: vertical;
+  color: var(--text-primary); background: var(--panel-bg);
+}
+.element-ai-card__form textarea::placeholder { color: var(--text-muted); }
+.element-ai-card__form textarea:focus { border-color: var(--accent); outline: 2px solid var(--accent-soft); }
 .element-ai-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.element-ai-card__actions button { padding: 4px 12px; }
-.element-ai-card__confirm { display: grid; gap: 6px; padding: 8px; border: 1px solid #f59e0b; border-radius: 6px; background: #fffbeb; color: #78350f; }
+.element-ai-card__actions button {
+  min-height: 29px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 7px;
+  color: var(--text-primary); background: var(--panel-bg); font: inherit; cursor: pointer;
+}
+.element-ai-card :is(.element-ai-card__header, .element-ai-card__actions) button:enabled:hover { background: var(--panel-bg-hover); }
+.element-ai-card__actions button:disabled { cursor: not-allowed; opacity: .55; }
+.element-ai-card__actions button[type=submit] { padding-inline: 16px; border-color: transparent; color: var(--on-accent); background: var(--accent); }
+.element-ai-card .element-ai-card__actions button[type=submit]:enabled:hover { background: var(--accent-hover); }
+.element-ai-card__confirm { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--apricot); border-radius: 8px; background: var(--apricot-soft); color: var(--text-primary); }
 
 /* The top bar's indicator of element cards at work (M15). */
 .element-card-indicator { position: relative; display: inline-flex; flex: none; }
 .element-card-indicator__button { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 8px; border: 1px solid #c4b5fd; border-radius: 999px; background: var(--violet-soft); color: var(--violet); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.element-card-indicator__button[data-waiting] { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
+.element-card-indicator__button[data-waiting] { border-color: var(--apricot); background: var(--apricot-soft); color: var(--apricot); }
 .element-card-indicator__menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 40; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-bg); box-shadow: 0 8px 24px rgb(0 0 0 / 16%); }
 .element-card-indicator__menu button { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .element-card-indicator__menu button:hover { background: var(--violet-soft); }
@@ -40,8 +56,8 @@
 .element-text-card[data-canvas] > .element-ai-card { max-width: 100%; overflow: auto; overscroll-behavior: contain; }
 .element-text-card[data-canvas] .element-ai-card__body { min-height: min(56px, 12vh); }
 .element-text-card__binding { flex: none; }
-.element-text-card__binding { display: grid; gap: 5px; box-sizing: border-box; width: min(320px, 82vw); margin-bottom: 4px; padding: 7px 9px; border: 1px solid #f59e0b; border-radius: 7px; background: #fffbeb; color: #78350f; font-size: 12px; }
-.element-text-card__binding button { justify-self: start; padding: 3px 8px; border: 1px solid #d97706; border-radius: 4px; background: var(--panel-bg); color: inherit; cursor: pointer; }
+.element-text-card__binding { display: grid; gap: 5px; box-sizing: border-box; width: min(320px, 82vw); margin-bottom: 4px; padding: 7px 9px; border: 1px solid var(--apricot); border-radius: 9px; background: var(--apricot-soft); color: var(--text-primary); font-size: 12px; }
+.element-text-card__binding button { justify-self: start; padding: 3px 8px; border: 1px solid var(--apricot); border-radius: 5px; background: var(--panel-bg); color: inherit; cursor: pointer; }
 /* Drafts are portalled to body. Follow the dock even when the chat is resized. */
 .workspace-region--assistant[data-dock=bottom] .assistant-grip { anchor-name: --draft-bottom-grip; }
 .workspace-region--assistant[data-dock=right] { anchor-name: --draft-chat-side; }
@@ -70,6 +86,6 @@
 .element-text-card-drafts[data-canvas] button:is(:hover, :focus-visible) { background: var(--violet-soft); border-color: var(--violet); }
 .element-text-card-drafts[data-canvas] span { flex: none; max-width: 60%; font-weight: 600; }
 .element-card-result-highlight { position: fixed; z-index: 55; pointer-events: none; box-sizing: border-box; border: 2px solid var(--violet); border-radius: 4px; background: rgb(139 92 246 / 6%); }
-.element-card-result-select { position: fixed; z-index: 56; transform: translateY(-100%); padding: 1px 5px; border: 0; border-radius: 4px 4px 0 0; background: #7c3aed; color: var(--panel-bg); font-size: 10px; cursor: pointer; }
+.element-card-result-select { position: fixed; z-index: 56; transform: translateY(-100%); padding: 1px 5px; border: 0; border-radius: 4px 4px 0 0; background: var(--violet); color: var(--panel-bg); font-size: 10px; cursor: pointer; }
 .element-ai-card .execution-timeline { min-height: 0; max-height: 240px; }
 .element-ai-card .execution-question--compare { margin: 0; max-height: none; min-height: 0; overflow: visible; }
