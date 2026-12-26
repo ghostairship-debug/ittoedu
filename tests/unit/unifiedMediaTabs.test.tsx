@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFilesService'
-import type { FileArtifactBinding, MediaFilesRequest } from '../../src/shared/workbench/mediaFiles'
+import type { FileArtifactBinding, MediaFileEditorPort, MediaFilesRequest } from '../../src/shared/workbench/mediaFiles'
 import { MediaFileEditor } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 import { useDocumentTabsController, type DocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { useLessonWorkspaceController } from '../../src/renderer/lessonWorkspace/controller/useLessonWorkspaceController'
@@ -10,7 +10,7 @@ import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFil
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-async function fixture() {
+async function fixture(saveAs?: MediaFileEditorPort['saveAs']) {
   let bytes: Uint8Array = await sharp({ create: { width: 20, height: 10, channels: 3, background: '#ffffff' } }).png().toBuffer()
   let version = 1
   const binding = (): FileArtifactBinding => ({ path: '/workspace/picture.png', fileVersion: String(version), bindingVersion: 1 })
@@ -38,7 +38,7 @@ async function fixture() {
     controller = tabs
     return <>{tabs.tabs.filter(tab => tab.kind === 'media' && tab.mediaSnapshot).map(tab => <MediaFileEditor
       key={tab.id} ref={tabs.mediaEditorRef(tab.id)} snapshot={tab.mediaSnapshot!}
-      port={{ preview: (binding, operations) => request({ type: 'media-file.preview', binding, operations: [...operations] }),
+      port={{ saveAs, preview: (binding, operations) => request({ type: 'media-file.preview', binding, operations: [...operations] }),
         save: (binding, operations) => request({ type: 'media-file.save', binding, operations: [...operations] }),
         reload: binding => request({ type: 'media-file.reload', binding }) }}
       onSaved={snapshot => tabs.updateMediaSnapshot(tab.id, snapshot)}
@@ -50,6 +50,29 @@ async function fixture() {
 }
 
 describe('media file tabs use their actual file editor', () => {
+  it('keeps Save As after an error and a cancelled retry, until the user chooses the original', async () => {
+    const saveAs = vi.fn(async () => null).mockRejectedValueOnce(new Error('所选文件就是原件。'))
+    const h = await fixture(saveAs)
+    fireEvent.click(screen.getByRole('button', { name: '顺时针旋转' }))
+    await act(async () => { await h.controller().saveTab(h.controller().tabs[0].id, true) })
+    expect(screen.getByRole('alert')).toHaveTextContent('所选文件就是原件')
+    await act(async () => { await h.controller().saveActiveDocument() })
+    expect(saveAs).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: '重试另存' })).toBeEnabled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(screen.getByRole('switch', { name: '自动保存' }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+      expect(screen.getByRole('switch', { name: '自动保存已暂停' })).toBeChecked()
+      expect(h.controller().tabs[0].dirty).toBe(true)
+      expect(h.replace).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+    fireEvent.click(screen.getByRole('button', { name: '保存原件' }))
+    await waitFor(() => expect(h.controller().tabs[0].dirty).toBe(false))
+    expect(h.replace).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: '另存为' })).toBeEnabled()
+  })
+
   it('keeps a dirty tab on cancelled close, then Ctrl+S saves original bytes and clean close removes it', async () => {
     const h = await fixture()
     fireEvent.click(screen.getByRole('button', { name: '顺时针旋转' }))

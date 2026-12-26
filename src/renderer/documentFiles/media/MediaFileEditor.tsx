@@ -33,7 +33,7 @@ export interface MediaFileEditorProps {
   }
 }
 export interface MediaFileEditorHandle {
-  flush(): Promise<boolean>
+  flush(action?: 'shortcut'): Promise<boolean>
   saveAs(): Promise<boolean>
   close(): Promise<boolean>
   preserveDraft(): Promise<boolean>
@@ -180,8 +180,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     return draft.read().previewReady
   }
   const canSave = () => !closeSuspended.current && !hasGesture()
-  const save = async () => {
+  const save = async (automatic = false) => {
     if (!canSave() || !await drain() || !canSave()) return false
+    if (automatic && draft.read().retrySaveAs) return false
     if (!draft.read().operations.length) return true
     const saved = await draft.save()
     if (!saved) return false
@@ -190,19 +191,22 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   const saveAs = async () => {
     if (!port.saveAs || !canSave() || !await drain() || !canSave()) return false
+    setSavedMessage('')
     const saved = await draft.save(true)
     if (!saved) return false
     setSavedMessage('已另存并切换到新文件。'); onSaved?.(saved)
     return true
   }
-  saveLatest.current = save
+  const retrySaveAs = state.retrySaveAs && !!port.saveAs
+  const primarySave = () => draft.read().retrySaveAs ? saveAs() : save()
+  saveLatest.current = () => save(true)
   useEffect(() => {
-    if (!autoSave || activePointer !== null || movingModel || typingPosition || !state.operations.length || state.busy || state.error || !state.previewReady) return
+    if (!autoSave || state.retrySaveAs || activePointer !== null || movingModel || typingPosition || !state.operations.length || state.busy || state.error || !state.previewReady) return
     const timer = setTimeout(() => { void saveLatest.current() }, 800)
     return () => clearTimeout(timer)
-  }, [autoSave, activePointer, movingModel, typingPosition, state.operations, state.busy, state.error, state.previewReady])
+  }, [autoSave, activePointer, movingModel, typingPosition, state.operations, state.busy, state.error, state.previewReady, state.retrySaveAs])
   useImperativeHandle(ref, () => ({
-    flush: save, saveAs, drain,
+    flush: action => action === 'shortcut' ? primarySave() : save(), saveAs, drain,
     binding: () => draft.read().base.binding,
     rebind: binding => draft.rebind(binding),
     captureCopyDraft: () => {
@@ -291,18 +295,19 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         event.preventDefault(); clearGesture(); setMode('select'); return
       }
       if (embedded && shortcut === 'save') { event.preventDefault(); void embedded.onSave(); return }
-      if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
+      if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : primarySave()) }
     }}>
-    <div className={content.kind === 'glb' ? 'media-file-editor__model-bar' : 'media-file-editor__bars'}>
+    <div className={content.kind === 'glb' ? 'media-file-editor__model-bar' : 'media-file-editor__bars'} data-kind={content.kind}>
       <FitRow className="document-toolbar media-file-editor__toolbar" outerClassName="document-toolbar-shell" role="toolbar" aria-label="文件轻编辑">
         <button type="button" aria-label="撤销" title="撤销" disabled={!state.operations.length && !embedded?.canUndo || state.busy === 'save' || state.busy === 'reload'} onClick={() => void undo()}><Undo2 size={16} /></button>
         <button type="button" aria-label="重做" title="重做" disabled={!state.redo.length && (!embedded?.canRedo || !!state.operations.length) || Boolean(state.busy)} onClick={() => void redo()}><Redo2 size={16} /></button>
         {embedded ? <button type="button" disabled={Boolean(state.busy)} onClick={() => void embedded.onSave()}>保存工程</button> : <>
         <span className="file-save-pair" onMouseDown={event => { if (pendingPosition.current) event.preventDefault() }}>
-          <button type="button" disabled={(!state.operations.length && !typingPosition) || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
-          {port.saveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
+          {retrySaveAs && <button type="button" title="重新选择另存位置（Ctrl+S）" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>重试另存</button>}
+          <button type="button" disabled={(!state.operations.length && !typingPosition) || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : retrySaveAs ? '保存原件' : '保存'}</button>
+          {port.saveAs && !retrySaveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
         </span>
-        <label className="media-file-editor__autosave" title="自动保存当前文件"><input type="checkbox" role="switch" checked={autoSave} disabled={!content.editable} onChange={event => setAutoSave(event.currentTarget.checked)} />自动保存</label>
+        <label className="media-file-editor__autosave" title="自动保存当前文件"><input type="checkbox" role="switch" checked={autoSave} disabled={!content.editable} onChange={event => setAutoSave(event.currentTarget.checked)} />{autoSave && retrySaveAs ? '自动保存已暂停' : '自动保存'}</label>
         <button type="button" aria-label="重新读取" title="重新读取" disabled={state.busy === 'save'} onClick={() => {
           if (!state.operations.length || window.confirm('放弃尚未保存的编辑，重新读取原文件？')) { void draft.reload(); setSavedMessage('') }
         }}><RefreshCw size={15} /></button>
@@ -342,9 +347,10 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     </div>
     {content.kind === 'image' && imageTools.controls}
     {content.kind !== 'glb' && <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
-      : embedded ? '返回时应用到当前工程。保存工程后写入文件。' : '保存会写入原文件。仅未保存的编辑可撤销。'}
+      : embedded ? '返回时应用到当前工程。保存工程后写入文件。'
+        : retrySaveAs ? '按 Ctrl+S 重新选择另存位置。要写回原文件，请点“保存原件”。' : '保存会写入原文件。仅未保存的编辑可撤销。'}
       {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>}
-    <DismissibleError className="media-file-editor__error" message={state.error}> 当前草稿已保留。</DismissibleError>
+    <DismissibleError className="media-file-editor__error" message={state.error}>{!retrySaveAs && ' 当前草稿已保留。'}</DismissibleError>
     {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
       <GlbModelEditor bytes={content.bytes} disabled={disabled || closeInputSuspended} apply={apply}
         onGesture={setModelGesture} onInputDraft={onInputDraft} />

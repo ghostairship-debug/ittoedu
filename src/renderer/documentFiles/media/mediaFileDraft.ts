@@ -8,6 +8,7 @@ export interface MediaFileDraftState {
   busy: 'preview' | 'save' | 'reload' | null
   error: string | null
   previewReady: boolean
+  retrySaveAs: boolean
 }
 
 /** Only unsaved gestures live here. Published bytes and binding remain owned by Main. */
@@ -17,7 +18,7 @@ export class MediaFileDraft {
   private generation = 0
   private disposed = false
   constructor(snapshot: MediaFileSnapshot, private readonly port: MediaFileEditorPort) {
-    this.state = { base: snapshot, preview: snapshot, operations: [], redo: [], busy: null, error: null, previewReady: true }
+    this.state = { base: snapshot, preview: snapshot, operations: [], redo: [], busy: null, error: null, previewReady: true, retrySaveAs: false }
   }
   read = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -76,11 +77,13 @@ export class MediaFileDraft {
         ? await this.port.saveAs?.(this.state.base.binding, this.state.operations)
         : await this.port.save(this.state.base.binding, this.state.operations)
       if (generation === this.generation) this.update(saved
-        ? { base: saved, preview: saved, operations: [], redo: [], busy: null, previewReady: true }
+        ? { base: saved, preview: saved, operations: [], redo: [], busy: null, previewReady: true, retrySaveAs: false }
         : { busy: null })
       return saved ?? null
     } catch (error) {
-      if (generation === this.generation) this.update({ busy: null, error: error instanceof Error ? error.message : String(error) })
+      // Edits and a cancelled retry can clear the alert without changing the intended destination.
+      if (generation === this.generation) this.update({ busy: null, retrySaveAs: asCopy || this.state.retrySaveAs,
+        error: error instanceof Error ? error.message : String(error) })
       return null
     }
   }
@@ -90,7 +93,7 @@ export class MediaFileDraft {
     this.update({ busy: 'reload', error: null })
     try {
       const snapshot = await this.port.reload(this.state.base.binding)
-      if (generation === this.generation) this.update({ base: snapshot, preview: snapshot, operations: [], redo: [], busy: null, previewReady: true })
+      if (generation === this.generation) this.update({ base: snapshot, preview: snapshot, operations: [], redo: [], busy: null, previewReady: true, retrySaveAs: false })
       return snapshot
     } catch (error) {
       if (generation === this.generation) this.update({ busy: null, error: error instanceof Error ? error.message : String(error) })
