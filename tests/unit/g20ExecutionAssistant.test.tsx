@@ -366,6 +366,56 @@ const streamEvent = (sequence: number, text: string, endedRun?: string): Executi
   update: endedRun ? 'snapshot' : 'append', data: endedRun ? { status: 'failed' } : { text },
 })
 
+it('shows a late preview error with its own saved version, then keeps it only in that preview history', async () => {
+  const original = conversation('a', '预览实测')
+  original.runIndex.builtinRunIds.push('run')
+  const { api, emit } = executionFixture([original])
+  const current = run('a')
+  const identity = { sessionId: 'first', documentId: 'doc', epoch: 'original', revision: 3 }
+  current.documentPaths = { doc: 'D:/workspace/page.html' }
+  current.previewDeltas = [{ ...identity, at: 1000, kind: 'opened', text: '已观察当前预览' }]
+  const tool = { state: 'returned' as const, providerCallId: 'fixture', requestId: 'request' }
+  current.tools = [
+    { ...tool, callId: 's', call: { name: 'file.save', input: {} }, result: { kind: 'read', data: {
+      documentId: 'doc', epoch: 'original', status: 'saved', savedRevision: 3, currentRevision: 3, dirty: false } } },
+    { ...tool, callId: 'v', call: { name: 'view.check', input: {} }, result: { kind: 'read', data: { check: { steps: [
+      { target: { label: '继续' }, result: { kind: 'read', data: { actionReceipt: { operationId: 'click',
+        dispatch: 'dispatched', application: 'applied', goal: 'unverified' } } } },
+    ] } } } },
+  ]
+  vi.mocked(api.run).mockImplementation(async () => structuredClone(current))
+  const refresh = async () => {
+    const sequence = ++current.version
+    await act(async () => emit({ ...streamEvent(sequence, ''), itemId: 'preview-live', type: 'run.state', data: { label: '观察更新' } }))
+  }
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const panel = await screen.findByRole('region', { name: '预览记录' })
+  expect(panel).toHaveTextContent('page.html · 版本 3')
+  expect(panel).toHaveTextContent('此版已保存')
+  const reads = vi.mocked(api.submissions).mock.calls.length
+  current.previewDeltas.push(
+    { ...identity, at: 2950, kind: 'change', text: '确认窗口已打开', operationId: 'click' },
+    { ...identity, at: 3000, kind: 'error', text: '读取数据失败', operationId: 'click' })
+  await refresh()
+  expect(panel).toHaveTextContent('观察到的变化 · 确认窗口已打开')
+  expect(panel).toHaveTextContent('“继续”操作已发出，结果未验证')
+  expect(within(panel).getByRole('alert')).toHaveTextContent('预览异常 · 读取数据失败')
+  fireEvent.click(within(panel).getByRole('button', { name: '关闭预览异常' }))
+  current.previewDeltas.push({ ...identity, at: 3300, kind: 'closed', text: '观察结束' })
+  await refresh()
+  expect(panel).toHaveTextContent('观察截至')
+  expect(within(panel).queryByRole('alert')).toBeNull()
+  expect(panel.querySelector('details')).toHaveTextContent('读取数据失败')
+  current.previewDeltas.push({ ...identity, sessionId: 'second', epoch: 'new', at: 3600, kind: 'opened', text: '另一次预览' })
+  await refresh()
+  expect(panel).toHaveTextContent('此版保存未确认')
+  expect(panel).not.toHaveTextContent('此版已保存')
+  expect(within(panel).queryByRole('alert')).toBeNull()
+  expect(panel.querySelector('details')).toHaveTextContent('读取数据失败')
+  expect(api.submissions).toHaveBeenCalledTimes(reads)
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('keeps queued intake and unsaved text on the original workspace after the view changes', async () => {
   const { api, state } = executionFixture([conversation('a', '原会话', '原稿')])
   const intake = deferred<any>(), queued = deferred<void>()

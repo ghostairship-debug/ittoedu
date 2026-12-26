@@ -166,6 +166,20 @@ export interface ObservationImageResource {
 }
 export interface ObservationClip { x: number; y: number; width: number; height: number }
 export interface ObservationViewport { width: number; height: number }
+/** Facts from an already authorised preview. No handles or authority to operate it. */
+export interface PreviewDelta {
+  sessionId: string
+  documentId: string
+  epoch: string
+  revision: number
+  bindingVersion?: number
+  viewport?: ObservationViewport
+  operationId?: string
+  at: number
+  elapsedMs?: number
+  kind: 'opened' | 'change' | 'error' | 'closed'
+  text: string
+}
 
 /** Interactive previews can return the sampled controls without requesting pixels. */
 export type PageObservationResult = Omit<ObservationResult, 'image'> & { image?: ObservationImageResource }

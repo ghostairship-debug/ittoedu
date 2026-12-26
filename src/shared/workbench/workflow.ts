@@ -72,7 +72,7 @@ export interface WorkflowNodeState {
 export interface WorkflowState {
   definition: WorkflowDefinition
   revision: number
-  status: 'running' | 'paused' | 'completed'
+  status: 'running' | 'paused' | 'completed' | 'exited'
   nodes: Record<string, WorkflowNodeState>
   activeNodeId?: string
   /** Host-accepted failed-check replacements. Original node states and receipts remain intact.

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { hasExpectedState, htmlActionToolSchemas, matchesViewActionTarget, type Expectation, type HtmlActionRevealInput,
   type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
-import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport, PreviewDelta, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import type { DocumentBinding } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
@@ -171,6 +171,9 @@ interface SessionState {
   errors: HtmlActionDiagnostic[]
   actionReceipts: Map<string, { digest: string; promise: Promise<PageActionObservation> }>
   unsubscribeErrors: () => void
+  preview?: { id: string; page: string; identity: Pick<PreviewDelta, 'documentId' | 'epoch' | 'revision' | 'bindingVersion'>;
+    viewport?: ObservationViewport; stop(): void; lastError?: string; lastChange?: string }
+  lastAction?: { operationId: string; at: number }
   stopped: boolean
   busy: boolean
 }
@@ -180,6 +183,7 @@ type ActionSession = SessionState & (
 
 export class HtmlActionService {
   private readonly runs = new Map<string, ActionSession>()
+  private readonly listeners = new Map<string, Set<(event: PreviewDelta) => void>>()
   private readonly opening = new Set<string>()
   private readonly runLifetimes = new Map<string, { controller: AbortController; frozenCandidateId?: string; livePublished?: true }>()
   private readonly stoppedRuns = new Set<string>()
@@ -189,6 +193,93 @@ export class HtmlActionService {
 
   constructor(private readonly options: { preview: HtmlActionPreviewPort; frames: HtmlActionFramePort;
     images: ObservationImageStore; published?: PublishedActionPreviewPort; observationTimeoutMs?: number }) {}
+
+  /** Subscribe before the run's first observation. A subscription never opens a preview. */
+  subscribePreview(runId: string, receive: (event: PreviewDelta) => void): () => void {
+    if (this.disposed || this.stoppedRuns.has(runId)) return () => {}
+    const listeners = this.listeners.get(runId) ?? new Set()
+    listeners.add(receive)
+    this.listeners.set(runId, listeners)
+    return () => {
+      if (!listeners.delete(receive) || listeners.size) return
+      this.listeners.delete(runId)
+      const session = this.runs.get(runId)
+      if (session) this.endPreview(session)
+    }
+  }
+
+  private emitPreview(session: ActionSession, kind: PreviewDelta['kind'], text: string) {
+    const { preview, lastAction } = session
+    if (!preview) return
+    const at = Date.now()
+    const event: PreviewDelta = { sessionId: preview.id, ...preview.identity,
+      viewport: preview.viewport, at, kind, text, ...(lastAction && { operationId: lastAction.operationId,
+        elapsedMs: Math.max(0, at - lastAction.at) }) }
+    for (const receive of this.listeners.get(session.runId) ?? []) {
+      try { receive(event) } catch { /* A display failure cannot change an action receipt. */ }
+    }
+  }
+
+  private endPreview(session: ActionSession, text = '预览观察已结束') {
+    if (!session.preview) return
+    session.preview.stop()
+    this.emitPreview(session, 'closed', text)
+    session.preview = undefined
+  }
+
+  /** The action's normal receipt owns synchronous facts. Later observations must
+   * not rotate handles or cursors, capture pixels, or enter another document. */
+  private lateFact(session: ActionSession, kind: 'change' | 'error', text: string) {
+    const preview = session.preview
+    const key = kind === 'change' ? 'lastChange' : 'lastError'
+    const active = () => session.preview === preview && !session.stopped && !session.busy && !this.opening.has(session.runId)
+    if (!preview || !active() || !text || preview[key] === text) return
+    preview[key] = text
+    void this.assertCurrent(session).then(() => {
+      if (active()) this.emitPreview(session, kind, text)
+    }, () => {
+      if (active()) this.endPreview(session, '预览已切换，旧观察结束')
+    })
+  }
+
+  private startPreview(session: ActionSession, state: HtmlPageState, pageIndex: number, viewport?: ObservationViewport) {
+    if (!this.listeners.has(session.runId)) return
+    const page = JSON.stringify([session.frameToken, pageIndex, state.url, session.kind === 'published' && session.identity])
+    if (session.preview && (session.preview.page !== page || !sameViewport(session.preview.viewport, viewport)))
+      this.endPreview(session, '预览已切换，旧观察结束')
+    const previous = session.preview
+    previous?.stop()
+    const { documentId, epoch, revision } = session.identity
+    const identity = { documentId, epoch, revision, ...(session.kind === 'html' && { bindingVersion: session.identity.bindingVersion }) }
+    const preview = session.preview = { id: previous?.id ?? randomUUID(), page, viewport, identity, stop: () => {} }
+    if (!previous) this.emitPreview(session, 'opened', '已观察当前预览 · 第 ' + (pageIndex + 1) + ' 页')
+    try {
+      // Task windows already own an error log. Listen to this exact loaded frame
+      // only while its feedback is wanted, including after a same-entry reload.
+      if (session.kind === 'html' && session.context.loadDiagnostics)
+        preview.stop = this.options.frames.onDiagnostic(session.context, session.frameToken, entry => {
+          if (session.preview === preview) this.diagnostic(session, entry)
+        })
+      const stopErrors = preview.stop
+      const stop = this.options.frames.onChange?.(session.context, session.frameToken, state.observationScope, text => {
+        if (session.preview !== preview) return
+        if (text === null) this.endPreview(session, '预览已切换，旧观察结束')
+        else this.lateFact(session, 'change', text.slice(0, 240))
+      })
+      if (stop) preview.stop = () => { stop(); stopErrors() }
+    } catch { this.endPreview(session, '实时预览监听已停止') }
+  }
+
+  private diagnostic(session: ActionSession, entry: HtmlActionDiagnostic) {
+    if (session.stopped) return
+    // Isolated task frames already record into loadDiagnostics before first load.
+    if (session.kind !== 'html' || !session.context.loadDiagnostics) recordHtmlDiagnostic(session.errors, entry)
+    if (entry.level !== 'error' || !session.preview) return
+    const line = entry.sourceLine ?? (session.kind === 'html' && session.context.sourceLine?.(entry))
+    // A preview may contain thousands of injected lines absent from its source.
+    const location = line ? '原件第 ' + line + ' 行 ' : entry.line ? '预览第 ' + entry.line + ' 行 ' : ''
+    this.lateFact(session, 'error', (location + entry.message).slice(0, 400))
+  }
 
   /** The browser transport may never acknowledge a destroyed or hung frame. Stop
    * ends our wait, while frame validity checks prevent late input dispatch. An
@@ -352,15 +443,15 @@ export class HtmlActionService {
     const session: ActionSession = { kind: 'html', runId, identity, context, frameToken, generation: previous?.generation ?? 0, handles: new Map(),
       cursors: previous?.cursors ?? new Map(), observationPageSize: 120,
       errors: context.loadDiagnostics ?? [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
-    if (!context.loadDiagnostics) session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, diagnostic => {
-      if (!session.stopped) recordHtmlDiagnostic(session.errors, diagnostic)
-    })
+    if (!context.loadDiagnostics)
+      session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, entry => this.diagnostic(session, entry))
     this.runs.set(runId, session)
     return identity
   }
 
   private retire(session: ActionSession): void {
     session.stopped = true
+    this.endPreview(session)
     session.handles.clear()
     session.lastObservation = undefined
     session.cursors.clear()
@@ -583,10 +674,12 @@ export class HtmlActionService {
         identity: { ...session.identity, url: reportUrl(session.identity.url) },
         source: session.context.source === 'isolated' ? 'isolated-html-preview' : 'live-html-preview' }
       session.lastObservation = snapshot
+      this.startPreview(session, state, common.pageIndex, common.viewport)
       return this.observationPage(session, snapshot, input)
     }
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
     session.lastObservation = { elements }
+    this.startPreview(session, state, common.pageIndex, common.viewport)
     return { ...common, source: 'isolated-published', identity: session.identity,
       ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}),
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
@@ -676,6 +769,7 @@ export class HtmlActionService {
       try {
         await this.assertCurrent(session)
         facts.dispatch = 'dispatched'; facts.application = 'unknown'
+        session.lastAction = operationId ? { operationId, at: Date.now() } : undefined
         await this.waitForRun(runId, () => this.options.frames.navigate(session.context, session.frameToken, index))
         facts.application = 'applied'
         facts.observation = 'failed'
@@ -744,6 +838,7 @@ export class HtmlActionService {
       try {
         await this.assertCurrent(session)
         facts.dispatch = 'dispatched'; facts.application = 'unknown'
+        session.lastAction = { operationId, at: Date.now() }
         const result = await this.waitForRun(runId, signal => this.options.frames.act(session.context, session.frameToken,
           { ...input, path: target.path, fingerprint: target.fingerprint, ...(target.frameToken ? { frameToken: target.frameToken, frameProcessId: target.frameProcessId } : {}) },
           () => !session.stopped && this.runs.get(runId) === session && (session.kind !== 'html' || !session.context.resourcesChanged?.()),
@@ -881,9 +976,7 @@ export class HtmlActionService {
         session = { kind: 'published', runId, identity: context.identity, context, frameToken, generation: 0,
           handles: new Map(), cursors: new Map(), observationPageSize: 120,
           errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
-        session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, diagnostic => {
-          if (!session.stopped) recordHtmlDiagnostic(session.errors, diagnostic)
-        })
+        session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, entry => this.diagnostic(session, entry))
         this.runs.set(runId, session)
       }
       session.busy = true
@@ -915,6 +1008,7 @@ export class HtmlActionService {
     this.runLifetimes.delete(runId)
     const session = this.runs.get(runId)
     if (session) this.retire(session)
+    this.listeners.delete(runId)
     void this.options.images.clearRun(runId).catch(() => undefined)
     this.options.preview.releaseRun?.(runId)
     this.options.published?.releaseRun?.(runId)
@@ -923,5 +1017,6 @@ export class HtmlActionService {
   dispose(): void {
     this.disposed = true
     for (const runId of new Set([...this.runs.keys(), ...this.opening, ...this.runLifetimes.keys()])) this.stopRun(runId)
+    this.listeners.clear()
   }
 }

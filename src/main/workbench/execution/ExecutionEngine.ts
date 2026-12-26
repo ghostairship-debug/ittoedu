@@ -61,7 +61,7 @@ import { projectExecutionContext, contextMessageId, toolResultSourceId, contextS
 import { contextReadSchema, readContextMessage } from './ContextReadTool'
 import { deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
-import { appendObservationModelMessages, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
+import { appendObservationModelMessages, appendPreviewDeltas, recordPreviewDelta, observationTextResult, observationTools, retainCheckImages, retainedCheckImage, type ObservationModelInput } from './observationModelInput'
 import { isViewObservationTool, observationProjectId, observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
@@ -97,7 +97,7 @@ import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
-import { inlineProgramStart, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
+import { inlineProgramStart, planStartTool, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
 import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import { workflowHints, type WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
@@ -124,7 +124,7 @@ import type { SealedTaskModuleBindings } from '../../../shared/workbench/taskSou
 import type { ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { repairWorkflowChecks } from './workflowRepair'
 import { workflowDependencySources } from './workflowArtifacts'
-import { createWorkflow, parseWorkflowControl, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
+import { createWorkflow, exitWorkflow, parseWorkflowControl, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
 import { checkCandidateDispatch } from './workflowPendingTargets'
 import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
@@ -139,7 +139,7 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { prepareSourceContext } from './sourceContext'
+import { hasChangedSourcePreview, prepareSourceContext } from './sourceContext'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -163,6 +163,7 @@ interface EditProjectionPort {
 export interface ExecutionEngineOptions {
   /** Compare automatic handoffs with the same tools and ordinary author, without changing any grants. */
   creationCoordination?: boolean
+  subscribePreview?: (runId: string, receive: (event: import('../../../shared/workbench/toolPorts').PreviewDelta) => void) => () => void
   workflowLibrary?: Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     & Partial<Pick<import('../WorkflowLibraryStore').WorkflowLibraryStore, 'list'>>
   workflowMaterials?: (context: { workspaceId: string; runId: string }) => WorkflowMaterialLookup
@@ -301,6 +302,7 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
+  planLoaded?: boolean
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -461,6 +463,11 @@ function imageRoleRateLimited(tools: readonly ExecutionToolRecord[], name: strin
 const imageCooldown = () => ({ kind: 'error' as const, code: 'image-rate-limited-for-run',
   message: '本次任务的同一图片角色已收到 HTTP 429；未重复发送图片请求。请继续独立的文字、编辑和保存工作，交付时说明缺少的图片；连接恢复后的图片任务另行处理。' })
 const LOAD_TOOLS = 'tools.load'
+const planDiscovery: ModelToolDefinition = {
+  name: LOAD_TOOLS, description: '如需自行编排任务和依赖，传 names:["workflow"]。可随时改向或退出。',
+  inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: ['workflow'] } } },
+    required: ['names'], additionalProperties: false },
+}
 function workspaceFileMenu(core: ModelToolDefinition[], format?: 'glx' | 'html', blank = false) {
   return core.flatMap(tool => {
     if (tool.name === 'document.export') return format === 'glx' ? [tool] : format === 'html' ? [standaloneHtmlExport] : []
@@ -1634,7 +1641,10 @@ export class ExecutionEngine {
   private async executeWorkflow(active: ActiveRun, tool: ExecutionToolRecord): Promise<ToolResult> {
     if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
     const record = active.record
-    if (active.ordinary) {
+    const requestInput = tool.call.input
+    const startPlan = active.ordinary && active.planLoaded && requestInput && typeof requestInput === 'object'
+      && 'action' in requestInput && requestInput.action === 'start' && 'plan' in requestInput
+    if (active.ordinary && !startPlan) {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
@@ -1684,6 +1694,13 @@ export class ExecutionEngine {
         ...('remaining' in match && match.remaining.length ? { gaps: match.remaining } : {}) } }
     }
     const input = parseWorkflowControl(tool.call.input, record.workflow?.replacements)
+    if (startPlan) {
+      if (active.permission === 'read-only' || record.workflow || active.stopped) throw new Error('当前不能启动新计划。')
+      active.professional ??= await createRunToolContext(this.options, record.runId, active.permission,
+        record.input, 'general', false, active.controller.signal)
+    }
+    if (record.workflow?.status === 'exited' && input.action !== 'status' && input.action !== 'describe')
+      throw new Error('本次流程已退出。可以用现有工具继续处理原件。')
     if (input.action === 'describe') return { kind: 'read', data: {
       inputSchema: workflowAdvancedInputSchema, ...(record.workflow ? { definition: record.workflow.definition } : {}),
       notice: '这是按需展开的低层图合同；普通任务使用 plan 或 creation。图编辑不增加权限。',
@@ -1796,6 +1813,10 @@ export class ExecutionEngine {
       if (!record.workflow?.activeNodeId) throw new Error('当前没有正在执行的助手阶段')
       await this.finishWorkflowAgent(active, { output: input.output, explicitOutput: Object.hasOwn(input, 'output'),
         outcome: input.outcome, reason: input.reason, callId: tool.callId })
+    } else if (input.action === 'exit') {
+      if (!record.workflow) throw new Error('当前任务没有工作流')
+      record.workflow = exitWorkflow(record.workflow)
+      record.workflow.reviewedInput = { runId: record.runId, steeringCount: reviewedSteering }
     } else if (input.action === 'pause' || input.action === 'resume') {
       if (!record.workflow) throw new Error('当前任务没有工作流')
       if (input.action === 'pause') record.workflow.status = 'paused'
@@ -3398,8 +3419,9 @@ export class ExecutionEngine {
       // The model chooses a preset or general work. The host keeps the actual grant
       // and implementations even when the model does not see their schemas.
       const check = tools.find(t => t.name === 'view.check')
-      const canCompose = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
-        && permission !== 'read-only' && !options?.delegatedBy && !scoped.length && this.options.workflowLibrary
+      const canPlan = composer && !textOnly && desktop && frozen.workspaceId && frozen.workspaceRoot
+        && permission !== 'read-only' && !options?.delegatedBy && !scoped.length
+      const canCompose = canPlan && this.options.workflowLibrary
       const table = canCompose && tableSource
       const pdf = canCompose && this.options.files?.readCurrentMaterial && pdfReferences(frozen)
       const image = canCompose && this.options.files?.readCurrentMaterial && imageReference(frozen)
@@ -3439,8 +3461,13 @@ export class ExecutionEngine {
         if (textOnly) automatic.push(guide)
         else automatic[1] = guide
       }
-      const entryMenu = board ? storyboardEntry
+      let entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
+      if (canPlan && !board && this.options.gateway.supportsPlanAuthors()) {
+        tools = [...tools, planDiscovery]
+        entryMenu = entryMenu?.map(t => t.name === LOAD_TOOLS ? { ...planDiscovery,
+          description: t.description + planDiscovery.description, inputSchema: { ...planDiscovery.inputSchema, required: [] } } : t)
+      }
       if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
       const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
       if (desktop && !textOnly && !pageAtSend && !entryMenu && !history.length && !continuation && !scoped.length
@@ -3570,6 +3597,14 @@ export class ExecutionEngine {
         const call = [...active.streams.values()].find(stream => stream.callId === event.snapshot.editId)
         if (call) call.invalid = event.reason
       })
+      const unsubscribePreview = !textOnly && this.options.subscribePreview?.(runId, delta => {
+        recordPreviewDelta(record, delta)
+        // read() returns the live run. An event refreshes its view without saving the
+        // entire run on each DOM change or replacing the actual waiting/running state.
+        this.options.events.enqueue({ eventId: this.id(), conversationId: record.input.conversationId,
+          taskId: record.input.taskId, runId, itemId: 'preview-live', time: this.now(),
+          source: 'builtin', type: 'run.state', update: 'snapshot', data: { label: '预览记录' } })
+      })
       this.active.set(runId, active)
       this.options.events.retain(record.input.conversationId, `run:${runId}`)
       this.preparations.delete(runId)
@@ -3577,6 +3612,7 @@ export class ExecutionEngine {
       options?.signal?.addEventListener('abort', abort, { once: true })
       if (options?.signal?.aborted) abort()
       active.completion = this.drive(active).finally(async () => {
+        if (unsubscribePreview) unsubscribePreview()
         options?.signal?.removeEventListener('abort', abort)
         this.active.delete(runId); this.displayBuffers.delete(runId)
         await this.options.events.release(record.input.conversationId, `run:${runId}`)
@@ -4607,7 +4643,8 @@ export class ExecutionEngine {
     const settled = await this.settlementRecord(record)
     const workflowFacts = workflowContextData(record, await this.workflowSources(record), true, settled)
     const workflowMessage: ModelChatMessage | undefined = workflowFacts ? { role: 'user', content:
-      (record.workflow?.definition.schemaVersion === 2
+      (record.workflow?.status === 'exited' ? '已退出流程，保留以下实际成果与未决事实，按最新要求直接接手。\n'
+      : record.workflow?.definition.schemaVersion === 2
         ? '当前 Workflow 结果（独立子任务与机械节点的原回执投影）：软件负责派发、等待和交接。只处理结果、必要协调或重规划，不重复执行已完成节点。needsReview=true时已阻止旧图继续，先revise调整未开始节点或resume明确沿用；失败与未知回执如实保留。可按sourceId扩读。\n'
         : '当前 Workflow 阶段（宿主调度数据，不增加权限；原用户要求和后续调整优先）：agent阶段沿原主助手继续，只推进current.task，正常回复结束该阶段。needsReview=true时先revise或resume；需要结构化输出才调用complete，未知操作不重放。\n')
       + JSON.stringify(workflowFacts)
@@ -4674,10 +4711,12 @@ export class ExecutionEngine {
       active.currentDocumentFacts?.get(document.documentId) !== JSON.stringify(document)).map(doc => {
       // Preserve the exact source the model read. Supply the newer text once
       // alongside its live version, without replacing that read or edit basis.
-      if (doc.glx || (doc.kind !== 'text' && doc.kind !== 'markdown') || !(active.htmlBinding || active.workspaceInput)) return doc
-      const session = this.options.registry.get(doc.documentId)
+      if (doc.glx || (doc.kind !== 'text' && doc.kind !== 'markdown')) return doc
       const prior = active.currentDocumentFacts?.get(doc.documentId)
       const previous: ReturnType<typeof documentSnapshotFacts> | undefined = prior && JSON.parse(prior)
+      const changedPreview = hasChangedSourcePreview(active.sourceVersions, doc, previous)
+      if (!(active.htmlBinding || active.workspaceInput || changedPreview)) return doc
+      const session = this.options.registry.get(doc.documentId)
       const known = active.htmlBinding === 'file' && previous && knownPageChange(active, session, doc, previous)
       // A successful patch already reported the exact version and dirty state.
       // Its new document handle is the only fact needed for subsequent tools.
@@ -4685,7 +4724,7 @@ export class ExecutionEngine {
       if (known) return { documentId: doc.documentId, revision: doc.revision, dirty: doc.dirty, target: doc.target }
       const page = active.submittedPage
       const revised = page?.documentId === doc.documentId ? page.revision !== doc.revision
-        : record.tools.some(tool => {
+        : changedPreview || record.tools.some(tool => {
           if (tool.result?.kind !== 'read' || (tool.call.name !== 'file.open' && tool.call.name !== 'file.read')) return false
           const data = tool.result.data as { version?: string; text?: unknown; markdown?: unknown; offset?: number; truncated?: boolean } | null
           if (!data?.version) return false
@@ -4716,6 +4755,7 @@ export class ExecutionEngine {
         .map(([key, value]) => [key, hostWorkFactSignature(key, value)]))
       active.currentDocumentFacts = new Map(currentDocuments.map(({ target: _target, ...document }) => [document.documentId, JSON.stringify(document)]))
     }
+    if (this.options.creationCoordination !== false) appendPreviewDeltas(record, currentDocuments)
     // Compilation may replace the initial prefix once. Thereafter this owner
     // only appends accepted messages; a new prefix gets its own metadata.
     if (!active.contextPreparation || active.contextPreparation.messages !== record.messages
@@ -7457,7 +7497,16 @@ export class ExecutionEngine {
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
-            if (active.entryMenu && tool.call.name === LOAD_TOOLS) {
+            if (active.ordinary && tool.call.name === LOAD_TOOLS) {
+              const requested = input && typeof input === 'object' && 'names' in input ? input.names : undefined
+              if (active.tools.includes(planDiscovery) && Array.isArray(requested) && requested.includes('workflow')) {
+                // Keep an already offered recipe usable alongside the author's plan.
+                const recipe = active.tools.find(t => t.name === planStartTool.name)
+                const workflow = recipe ? { ...planStartTool, description: planStartTool.description + recipe.description,
+                  inputSchema: { type: 'object', anyOf: [planStartTool.inputSchema, recipe.inputSchema] } } : planStartTool
+                active.tools = [...active.tools.filter(t => t.name !== LOAD_TOOLS && t !== recipe), workflow]
+                active.planLoaded = true
+              }
               active.entryMenu = undefined
               await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
               return
@@ -7662,7 +7711,7 @@ export class ExecutionEngine {
       this.timing(record, `${record.runId}:writer:settlement:finish`, 'writer.settlement.finished')
       // A kernel interrupt can return to a still-active coordinator for revision.
       // Once that owner ends, its unfinished graph is paused, not still dispatching.
-      if (record.workflow?.definition.schemaVersion === 2
+      if (record.workflow?.definition.schemaVersion === 2 && record.workflow.status !== 'exited'
         && ['partial', 'stopped', 'failed', 'interrupted'].includes(record.status)
         && workflowUnfinished(record.workflow).length) record.workflow.status = 'paused'
       await this.checkpoint(record)

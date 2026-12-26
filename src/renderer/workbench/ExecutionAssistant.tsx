@@ -989,7 +989,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (event.type === 'run.end' || event.type === 'run.state' || runRef.current?.runId !== event.runId) {
         if (event.type === 'run.end') void settingsAPI?.read().then(setSettings).catch(() => undefined)
         refreshRun(event.runId, event.type === 'run.end' || event.type === 'run.state')
-        if (event.type === 'run.end' || event.type === 'run.state') refreshSubmissions()
+        if (event.type === 'run.end' || event.type === 'run.state' && event.itemId !== 'preview-live') refreshSubmissions()
       }
     })
     refreshTimeline.current = catchUp
@@ -2445,6 +2445,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </button>)}</div>
           }}
           onOpenHtmlReply={openHtmlReply}
+          previewRun={!acpExternal && run?.previewDeltas?.length && run.input.conversationId === active?.conversationId ? run : undefined}
           delegation={delegationTimeline?.ownerConversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? delegationTimeline : undefined}
           onFirstVisible={api?.timing ? (taskId, itemId, stamp) => {
             const owner = timedSubmissions.current.get(taskId)

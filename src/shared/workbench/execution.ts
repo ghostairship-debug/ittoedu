@@ -233,6 +233,7 @@ export interface WorkingNote {
 export type ExecutionDocumentBinding = SavedCourseIdentity
 export interface ExecutionRunRecord {
   schemaVersion: 1
+  previewDeltas?: import('./toolPorts').PreviewDelta[]
   /** A preview in the current Studio draft. This response never writes the project. */
   storyboardSuggestionIndex?: number
   /** ExecutionEngine owns graph progress in this same durable run, not a second journal. */

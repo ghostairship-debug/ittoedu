@@ -3,6 +3,10 @@
 .execution-assistant__user-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
 .execution-timeline__card { min-width: 0; max-width: 100%; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); }
 .execution-timeline__card small { color: var(--text-secondary); }
+.execution-timeline__preview { display: grid; gap: 5px; font-size: 12px; color: var(--text-secondary); user-select: text; }
+.execution-timeline__preview strong { color: var(--text-primary); }
+.execution-timeline__preview summary { cursor: pointer; }
+.execution-timeline__preview > details > div { margin-top: 6px; }
 .execution-timeline__card > details > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .execution-timeline__card > details > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 4px 1px 1px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
 .execution-timeline__card > details[open] > summary::before { transform: rotate(45deg); }

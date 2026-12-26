@@ -10,7 +10,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { projectEditToolDefinition } from '../../src/core/tools/ProjectFileTools'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { committedFact } from '../../src/core/tools/modelToolResult'
-import { ordinaryTools, type OrdinaryToolName, withPageDelivery } from '../../src/core/tools/ordinaryTools'
+import { ordinaryTools, type OrdinaryToolName, standaloneHtmlExport, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -46,7 +46,8 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write']
   if (scoped !== 'empty') names.push('file.patch')
   names.push(...extra, 'ask_user')
-  const definitions = ordinaryTools.filter(tool => names.includes(tool.name)).map(withPageDelivery).map(tool => ({
+  const definitions = ordinaryTools.filter(tool => names.includes(tool.name)).map(withPageDelivery)
+    .map(tool => tool.name === 'document.export' && scoped !== 'glx' ? standaloneHtmlExport : tool).map(tool => ({
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))

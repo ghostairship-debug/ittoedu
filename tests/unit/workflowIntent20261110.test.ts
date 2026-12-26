@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { compileWorkflowPlan, plannedWorkflowProduct, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
+import { compileWorkflowPlan, plannedWorkflowProduct, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity, workflowTextProduct } from '../../src/core/tools/WorkflowIntent'
 import { resolveWorkflowDefinition, workflowTool, workflowAdvancedInputSchema } from '../../src/core/tools/WorkflowTools'
-import { createWorkflow, readyWorkflowNodes, reviseWorkflow, validateWorkflowDefinition, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, exitWorkflow, readyWorkflowNodes, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
@@ -161,6 +161,39 @@ describe('intent compilation using the existing workflow graph', () => {
     expect(compile('呈现.markdown', 'text').nodes).toContainEqual(expect.objectContaining({
       call: expect.objectContaining({ name: 'project.edit', input: expect.objectContaining({ pagesFrom: { $artifact: { node: workflowTaskIdentity(slideAuthor.name), name: '呈现.markdown' } } }) }),
     }))
+  })
+  it('hands off the declared page as one native reply with its own materials and a separate publication', () => {
+    const page = { name: '网页', task: '按原始数据自由创作', output: { path: '展览/入口.HTML' } }
+    const compiled = compileWorkflowPlan({ materials: ['本期.csv'], tasks: [page] })
+    const [author, save] = validateWorkflowDefinition(compiled).nodes
+    expect(author).toMatchObject({ kind: 'worker', singlePass: true,
+      delegation: { delivery: 'text', sources: ['本期.csv'] } })
+    if (author.kind !== 'worker') throw new Error()
+    expect(workflowTextProduct(author)).toBe(page.output.path)
+    expect(author.task).not.toContain('写好候选文件')
+    expect(plannedWorkflowProduct(compiled, save)).toEqual({ file: page.output.path, format: 'text' })
+    const next = compileWorkflowPlan({ tasks: [{ name: '附注', task: '据实列出变化', after: [page.name] }] }, compiled)
+    expect(next.nodes[0].needs).toEqual([author.id, save.id])
+    for (const task of [{ ...page, skills: ['demo'] }, { ...page, capabilityProfile: 'glx' as const },
+      { ...page, executor: { kind: 'acp' as const, agentId: 'codex' as const } }]) {
+      const [worker] = compileWorkflowPlan({ tasks: [task] }).nodes
+      expect(worker).not.toHaveProperty('singlePass')
+      expect(worker).toMatchObject({ delegation: { delivery: 'files', outputs: [page.output.path] } })
+    }
+  })
+  it('exits only after active work settles, preserving receipts and retiring unstarted effects', () => {
+    const state = createWorkflow(compileWorkflowPlan(plan))
+    const [author, save, sibling] = state.definition.nodes
+    state.nodes[author.id] = { status: 'succeeded', runId: 'original', callId: 'publish-1' }
+    state.nodes[save.id] = { status: 'failed', failureKind: 'unknown', runId: 'original', callId: 'publish-2' }
+    state.nodes[sibling.id] = { status: 'running', callId: 'waiting' }
+    expect(() => exitWorkflow(state)).toThrow(/running/)
+    state.nodes[sibling.id] = { status: 'pending' }
+    const exited = validateWorkflowState(exitWorkflow(state))
+    expect(exited).toMatchObject({ status: 'exited', revision: state.revision + 1,
+      nodes: { [author.id]: state.nodes[author.id], [save.id]: state.nodes[save.id], [sibling.id]: { status: 'skipped' } } })
+    expect(readyWorkflowNodes(exited, () => undefined).ready).toEqual([])
+    expect(state.nodes[sibling.id].status).toBe('pending')
   })
   it('resolves a remaining-task plan against preserved named outputs without asking the model to repeat executed nodes', () => {
     const previous = compileWorkflowPlan(plan)

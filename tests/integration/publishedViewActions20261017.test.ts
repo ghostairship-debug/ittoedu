@@ -14,6 +14,7 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ToolResult } from '../../src/shared/workbench/tools'
+import type { PreviewDelta } from '../../src/shared/workbench/toolPorts'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
@@ -76,6 +77,24 @@ function fixture(showCheckFeedback = false) {
   return { service, published, frames, target, snapshot, images, mounts: () => mounts, clicks: () => clicks, inputs: () => inputs, lastFrame: () => lastFrame,
     failNextAction() { failAfterInput = true }, mismatchNextInput() { mismatch = true } }
 }
+
+it('retires the previous live feed when Published switches pages on the same host', async () => {
+  const f = fixture(), events: PreviewDelta[] = []
+  const sinks: Array<(text: string | null) => void> = []
+  f.frames.onChange = (_context, _token, _scope, receive) => { sinks.push(receive); return () => {} }
+  f.service.subscribePreview('run', event => events.push(event))
+  try {
+    await f.service.observePublished('run', f.target('first'))
+    await f.service.observePublished('run', f.target('second'))
+    sinks[0]!('old')
+    sinks[1]!('new')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(f.mounts()).toBe(1)
+    expect(events.map(event => event.kind)).toEqual(['opened', 'closed', 'opened', 'change'])
+    expect(events[0]!.sessionId).not.toBe(events[2]!.sessionId)
+    expect(events[3]).toMatchObject({ text: 'new', sessionId: events[2]!.sessionId })
+  } finally { f.service.stopRun('run') }
+})
 
 it('waits for the requested Published location and state without sending navigation again', async () => {
   const f = fixture(), read = f.published.readState

@@ -1,0 +1,109 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { onTestFinished } from 'vitest'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
+import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
+import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
+import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelToolCall } from '../../src/shared/workbench/tools'
+
+const selection: ModelSelection = { model: 'creation-fixture', connection: { id: 'test', revision: 1,
+  provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture',
+  auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
+  capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
+
+function reply({ requestId }: ModelRequest, answer: ModelToolCall | string): ModelEvent {
+  const toolCalls = typeof answer === 'string' ? [] : [{ id: requestId + '-tool', name: answer.name,
+    argumentsText: JSON.stringify(answer.input) }]
+  return { type: 'response.completed', requestId, sequence: 1, responseId: requestId, actualModel: selection.model,
+    finishReason: toolCalls.length ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls,
+    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, raw: {} },
+    assistant: { role: 'assistant', content: typeof answer === 'string' ? answer : '',
+      ...(toolCalls.length && { tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const,
+        function: { name: call.name, arguments: call.argumentsText } })) }) } }
+}
+
+/** Native workers, source binding and artifact writes are real. Only the model response is scripted. */
+export async function creationWorkspace(
+  answer: (turn: number, request: ModelRequest) => ModelToolCall | string,
+  onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
+  const workspaceRoot = join(dir, 'workspace')
+  await mkdir(workspaceRoot)
+  const host = new DocumentHostService(join(dir, 'documents')), files = new AgentFileService(host)
+  let engine: ExecutionEngine
+  onTestFinished(async () => {
+    await engine?.shutdown()
+    for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const delegation = new DelegationJobService({ directory: join(dir, 'jobs'), copyRootBase: join(dir, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  host.tools.configureHostServices({
+    jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }),
+    taskInputs: { freeze: (runId, sources, options) => {
+      const access = host.tools.runFileAccess(runId)!
+      const context = { runId, workspaceRoot: access.workspaceRoot!, permission: access.permission }
+      return freezeTaskInputs(sources, {
+        assertActive: () => { host.tools.runFileAccess(runId) }, isMaterial: () => false,
+        material: async () => { throw Error('Unexpected attachment') },
+        authorize: path => files.authorizeTaskInput(context, path),
+        directory: (path, signal) => files.taskInputDirectory(context, path, signal),
+        opened: path => host.readOpenedTaskInput(path), disk: path => files.readAuthorizedFile(context, path),
+      }, options)
+    } },
+    artifacts: {
+      lookup: (runId, operationId) => host.artifactDeliveries.lookup(operationId, runId),
+      portableHtml: group => preparePortableHtml(group),
+      preflight: ({ grant, destination, prepareParent }) => host.artifactDeliveries.preflight({
+        workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission, destination, prepareParent }),
+      save: async ({ grant, operationId, source, bytes, assertActive, prepareParent }) => {
+        const saved = await host.artifactDeliveries.deliver({
+          runId: grant.runId, operationId, workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission,
+          destination: source.destination, ...artifactDeliverySource(source), bytes, assertActive, prepareParent })
+        await onSaved?.(engine, grant.runId, source.destination)
+        return saved
+      },
+    },
+    delegation: {
+      availability: () => ({ ready: false, reason: 'fixture' }), nativeAvailable: () => delegation.nativeAvailable(),
+      startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
+      readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args),
+      cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: runId => delegation.cancelRun(runId),
+    },
+    stopRun: runId => files.releaseRun(runId),
+  })
+
+  const requests: ModelRequest[] = []
+  const provider: ModelProvider = { async *stream(request) {
+    requests.push(structuredClone(request))
+    yield reply(request, answer(requests.length, request))
+  } }
+  const runs = new ExecutionRunStore(join(dir, 'runs'))
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs,
+    events: new ExecutionEventStore({ directory: join(dir, 'events') }),
+    workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw Error('Unexpected attachment') } },
+      serializePayload: serializeModelPayload }) })
+  async function send(instruction: string) {
+    const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection,
+      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents: [],
+      selectionSource: { role: 'conversation', reason: 'fixture' },
+      inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] } })
+    return engine.wait(start.runId)
+  }
+  return { host, runs, requests, workspaceRoot, send }
+}

@@ -27,8 +27,8 @@ it('batches spent high resolution preview images only, retaining fresh batches, 
   const limited = await next()
   for (const i of [2, 5]) {
     expect(limited[i]).not.toBe(originals[i])
-    expect(limited[i]!.content![0]).toMatchObject({ type: 'text', text: expect.stringContaining('run:capture:' + i) })
-    expect(originals[i]!.content![0]).toHaveProperty('image_url')
+    expect(limited[i]).toHaveProperty('content.0', expect.objectContaining({ type: 'text', text: expect.stringContaining('run:capture:' + i) }))
+    expect(originals[i]).toHaveProperty('content.0.image_url')
   }
   for (const i of [0, 3, 7, 8]) expect(limited[i]).toBe(originals[i])
   round()

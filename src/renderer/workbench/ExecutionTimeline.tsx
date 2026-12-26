@@ -6,6 +6,8 @@ import { ExecutionTimelineReadModel, readableExecutionData, readableExecutionTex
 import type { ExecutionTimelineBodyPage, ExecutionTimelineBodyRequest, ExecutionTimelineBodyWindow, ExecutionTimelineGroupPage,
   ExecutionTimelineGroupRange, ExecutionTimelineItemFact, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl, ExecutionTimelineWindowItem } from '../../shared/workbench/executionTimelineWindow'
 import './executionTimeline.css'
+import type { ExecutionRunRecord } from '../../shared/workbench/execution'
+import { ExecutionPreviewFacts } from './ExecutionPreviewFacts'
 import type { ImageResultsDesktopAPI } from '../../shared/workbench/imageResultsDesktop'
 import { ImageResultCard } from './ImageResultCard'
 import { WorkspaceImageThumbnail } from '../documentFiles/html/HtmlImageResults'
@@ -20,6 +22,7 @@ import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSource
 
 export interface ExecutionTimelineProps {
   projection: ExecutionProjection
+  previewRun?: ExecutionRunRecord
   readBlob?(ref: ExecutionBlobRef): Promise<string>
   onLocateDocument?(documentId: string): void
   onOpenSavedFile?(runId: string, itemId: string): void
@@ -357,7 +360,7 @@ function useLayoutVersion(values: readonly unknown[]): object {
 function timelineItems(node: HTMLElement): HTMLElement[] {
   return [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].filter(item => item.closest('.execution-timeline') === node)
 }
-function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences,
+function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
@@ -404,7 +407,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   // Window producers stamp every changed item with its durable event sequence. Full
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.
-  const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, activityText,
+  const preview = page.end === page.total && previewRun?.input.conversationId === page.conversationId ? previewRun : undefined
+  const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, activityText, preview?.previewDeltas,
     historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onOpenHtmlReply), Boolean(onLocateDocument), imageResults, workspaceId,
     delegation?.interaction.selected[page.conversationId]]
   const itemLayout = (item: ExecutionTimelineWindowItem) => {
@@ -554,7 +558,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       const host = scroller.current; if (host) prepend.current = { height: host.scrollHeight, top: host.scrollTop }
       follow.current = false; setFollowing(false); void requestPage({ start: Math.max(0, page.start - PAGE_SIZE), limit: PAGE_SIZE })
     }}>读取更早记录（前面还有 {page.start} 条）</button>}
-    {page.total === 0 && <p className="execution-timeline__empty">当前会话暂无消息</p>}
+    {page.total === 0 && !preview && <p className="execution-timeline__empty">当前会话暂无消息</p>}
     {visibleEntries.map(entry => {
       if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}>
         <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}</article>
@@ -573,6 +577,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
         </div>}
       </article>
     })}
+    {preview && <ExecutionPreviewFacts key={preview.runId} run={preview} />}
     {activityText && <p className="execution-timeline__activity" role="status" aria-live="polite" aria-atomic="true">{activityText}</p>}
     {page.end < page.total && <button type="button" disabled={busy} onClick={() => { follow.current = false; setFollowing(false); void requestPage({ start: page.end, limit: PAGE_SIZE }) }}>读取更后记录</button>}
     {!following && <button type="button" className="execution-timeline__latest" onClick={latest}>回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}</button>}

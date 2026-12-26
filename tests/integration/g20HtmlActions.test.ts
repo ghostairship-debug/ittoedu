@@ -8,11 +8,13 @@ import { htmlActionModelMessage } from '../../src/main/workbench/observation/Htm
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
+import { previewChangeScript } from '../../src/main/workbench/observation/previewChange'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import type { HtmlPreviewAutomationContext, HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { HtmlPreviewService as RealHtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import type { PreviewDelta } from '../../src/shared/workbench/toolPorts'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
 import { htmlObservationAction } from '../../src/core/tools/ViewObserveTools'
@@ -85,6 +87,36 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
 }
 
 describe('M28 HTML action sessions', () => {
+  it('reports late changes once without a second input or fresh handles and discards stale events', async () => {
+    const f = fixture({ isolated: true }), run = 'late', events: PreviewDelta[] = []
+    let change!: (text: string | null) => void, error!: Parameters<HtmlActionFramePort['onDiagnostic']>[2]
+    f.frames.onChange = (_context, _token, _scope, receive) => { change = receive; return () => {} }
+    f.frames.onDiagnostic = (_context, _token, receive) => { error = receive; return () => {} }
+    const off = f.service.subscribePreview(run, event => events.push(event))
+    try {
+      await f.service.beginDocumentRun(run, { documentId: 'doc', epoch: 'epoch', revision: 2 })
+      const initial = await f.service.observe(run)
+      const old = change
+      const clicked = await f.service.click(run, { operationId: 'one', handle: initial.elements[0]!.handle })
+      old('旧页面')
+      change('迟到弹窗')
+      change('迟到弹窗')
+      error({ level: 'error', source: '', line: 3979, message: '错误' })
+      await vi.waitFor(() => expect(events).toHaveLength(3))
+      expect(events[0]).toMatchObject({ kind: 'opened', revision: 2, bindingVersion: 1 })
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'change', operationId: 'one', text: '迟到弹窗' }))
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'error', text: '预览第 3979 行 错误' }))
+      expect(f.service.viewActionElements(run, clicked.elements[0]!.handle)).toEqual(clicked.elements)
+      expect(f.clicks()).toBe(1)
+      f.setRevision(3)
+      change('旧稿')
+      await vi.waitFor(() => expect(events.at(-1)?.kind).toBe('closed'))
+      f.service.stopRun(run)
+      expect(events).toHaveLength(4)
+      expect(new Set(events.map(event => event.sessionId)).size).toBe(1)
+    } finally { off(); f.service.dispose() }
+  })
+
   it('keeps a clipped observation in preview coordinates through projection and the next action', async () => {
     const f = fixture(), doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
     const viewport = { width: 400, height: 300 }, clip = { x: 24, y: 12, width: 32, height: 10 }
@@ -645,6 +677,23 @@ describe('M28 HTML action sessions', () => {
     f.service.stopRun('run')
     await expect(f.service.restartDocumentRun('run', { documentId: 'doc', epoch: 'epoch', revision: 4 }))
       .rejects.toThrow('已停止')
+  })
+
+  it('keeps a delayed dialog visible through sprite motion without echoing hidden or editable text', async () => {
+    const dom = new JSDOM('<!doctype html><body>' + '<span>sprite</span>'.repeat(40) +
+      '<dialog hidden>Done <em hidden>Hidden</em><b contenteditable>Draft</b></dialog></body>', { runScripts: 'outside-only' })
+    const { window } = dom
+    try {
+      window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(1, 1, 80, 20)
+      window.Element.prototype.checkVisibility = () => true
+      const result = window.eval(previewChangeScript('end'))
+      for (const sprite of window.document.querySelectorAll('span')) sprite.style.transform = 'translate(1px)'
+      window.document.querySelector('dialog')!.hidden = false
+      await expect(result).resolves.toBe('Done')
+      const stopped = window.eval(previewChangeScript('end'))
+      window.dispatchEvent(new window.Event('end'))
+      await expect(stopped).resolves.toBeNull()
+    } finally { window.close() }
   })
 
   it('reads and navigates the exported player through its existing navigation owner', async () => {

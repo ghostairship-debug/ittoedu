@@ -6,6 +6,7 @@ import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
+import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -13,6 +14,53 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+
+it('hands a named source author the complete frozen current input once, retaining tools for unresolved materials', async () => {
+  const selection: ModelSelection = { model: 'source-fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
+    protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'unused',
+    auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
+    capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unknown' } } }
+  const parent: ExecutionRunRecord = { schemaVersion: 1, version: 1, runId: 'parent', status: 'running', createdAt: 1, updatedAt: 1,
+    messages: [], initialMessageCount: 0, requests: [], tools: [], input: { conversationId: 'parent', taskId: 'parent',
+      instruction: 'PRIVATE_PARENT', selection, documents: [], permission: 'workspace' } }
+  const start = vi.fn<NativeExecutionEnginePort['start']>(async (input, _continuation, prepared) => {
+    const child = { ...parent, runId: 'child', input }
+    await prepared?.(child)
+    return child
+  })
+  const runner = new NativeTaskRunner({ engine: () => ({ start, resume: vi.fn(), read: async () => parent,
+    wait: async () => ({ ...parent, runId: 'child', status: 'completed' }), stop: async () => null,
+    subscribe: () => () => {}, message: vi.fn() }) })
+  const current = { documentId: 'doc', epoch: 'current', revision: 7, dirty: true,
+    model: { kind: 'markdown', source: '用户未存的图例', resources: { assets: {}, components: {} } } } as DocumentSnapshot
+  const [draft, table] = await freezeTaskInputs(['label.md', 'rows.csv'], {
+    assertActive() {}, isMaterial: () => false, material: vi.fn(), authorize: async source => path.resolve(source),
+    opened: async file => file.endsWith('label.md') ? current : undefined,
+    disk: async source => ({ name: source, bytes: new TextEncoder().encode(source === 'rows.csv' ? 'x,y\n1,7' : 'OLD_DISK'), version: 'v1' }),
+  })
+  expect(draft.version).toBe('document:doc:current:7')
+  const generate = async (materials: PreparedTaskSource[], dependencies = {}) => {
+    const current = { id: 'n1', task: '任意交互形式', textProduct: 'view.html', singlePass: true, inputs: { dependencies } }
+    const requirements = createNativeTaskRequirementsSource(parent, { current, context: { mode: 'isolated', shared: '用于课堂' } })
+    const before = start.mock.calls.length
+    await runner.run({ runId: 'parent', jobId: 'job', taskId: 'task', copyRoot: path.resolve('candidate'), permission: 'workspace',
+      intent: { goal: current.task, delivery: 'text', sources: materials.map(m => m.source) }, requirements, sources: [...materials, requirements] })
+    expect(start).toHaveBeenCalledTimes(before + 1)
+    return start.mock.calls[before][3]?.singlePass
+  }
+  const instruction = await generate([draft, table])
+  expect(instruction).toContain('任意交互形式')
+  expect(instruction).toContain('用于课堂')
+  expect(instruction?.match(/用户未存的图例/g)).toHaveLength(1)
+  expect(instruction).toContain('rows.csv')
+  expect(instruction).toContain('1,7')
+  expect(instruction).not.toMatch(/PRIVATE_PARENT|OLD_DISK|task-requirements|delegate\.agent/)
+  expect(await generate([draft, { ...table, bytes: new Uint8Array([0xff]) }])).toBeUndefined()
+  expect(await generate([draft, { ...table, bytes: new Uint8Array(80_000) }])).toBeUndefined()
+  expect(await generate([], { read: { output: { kind: 'read', data: { text: '仅第 1 页', source: 'more', nextOffset: 5 } } } }))
+    .toBeUndefined()
+})
 
 it('shows the web author only directly linked generated images, paired with their frozen relative paths on the first request', async () => {
   const selection: ModelSelection = { model: 'web-fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',

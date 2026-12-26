@@ -1316,6 +1316,19 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "exit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "retry",
             "type": "string"
           },

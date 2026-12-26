@@ -65,6 +65,7 @@ import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetConte
 import { freezeSpeechSelection } from '../speechSelection'
 
 export interface ExecutionDesktopServiceOptions {
+  subscribePreview?: import('./ExecutionEngine').ExecutionEngineOptions['subscribePreview']
   directory: string
   documents: DocumentHostService
   settings: ExecutionSettingsStore
@@ -211,6 +212,7 @@ export class ExecutionDesktopService {
       provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      subscribePreview: options.subscribePreview,
       workflowLibrary: this.workflowLibrary,
       prepareWorkflowMaterials: context => prepareWorkflowMaterials(options.documents.agentFiles, context),
       createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
@@ -1829,9 +1831,11 @@ export function executionDesktopService(): Promise<ExecutionDesktopService> {
     const managedRoot = path.join(directory, 'space')
     await fs.mkdir(managedRoot, { recursive: true })
     await authorizeWorkspaceFilesRoot(managedRoot)
+    const tools = await import('../workbenchToolServices.js')
     const service = new ExecutionDesktopService({ directory, documents: documentHost(), settings: await executionSettingsStore(),
+      subscribePreview: (runId, receive) => tools.workbenchHtmlActions().subscribePreview(runId, receive),
       attachments: (await attachmentsDesktopService()).attachments, authorizeWorkspaceRoot: root => operateWorkspaceFiles({ type: 'root', directory: root }) })
-    ;(await import('../workbenchToolServices.js')).setWorkbenchNativeExecution(service.engine)
+    tools.setWorkbenchNativeExecution(service.engine)
     return service
   })().catch(error => { singleton = undefined; throw error })
 }

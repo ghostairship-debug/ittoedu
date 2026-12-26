@@ -36,7 +36,7 @@ const changed = 'export const guest = "新来宾"\nexport const previous = "青�
 const rows = 'export const rows = ' + JSON.stringify(Array.from({ length: 80 }, (_, i) => ({ name: 'visitor-' + i, rank: i })))
 
 async function chat(text: string, replies: (string | { name: string; input: object })[],
-  change?: 'existing' | 'late' | 'tabs' | 'changed' | 'sampled') {
+  change?: 'existing' | 'late' | 'tabs' | 'editedTabs' | 'missing' | 'changed' | 'sampled') {
   const root = await mkdtemp(join(tmpdir(), 'component-creation-'))
   const workspaceRoot = await mkdtemp(join(root, 'workspace-'))
   const target = join(workspaceRoot, 'Greeting.tsx')
@@ -58,6 +58,12 @@ async function chat(text: string, replies: (string | { name: string; input: obje
       requests.push(structuredClone(request))
       if (requests.length === 1 && change === 'late') await writeFile(target, manual)
       if (requests.length === 1 && change === 'changed') await writeFile(join(workspaceRoot, 'data.ts'), changed)
+      if (requests.length === 1 && change === 'editedTabs') {
+        const { documentId, epoch, revision } = await host.internalAPI.open(join(workspaceRoot, 'data.ts'))
+        const result = await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+          operationId: 'later', mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+        expect(result.status).toBe('applied')
+      }
       if (content) yield { type: 'text.delta', requestId, sequence: 1, text: content }
       yield { type: 'response.completed', requestId, responseId: requestId, sequence: 2, actualModel: selection.model,
         nativeResponse: {}, finishReason: toolCalls.length ? 'tool_calls' : 'stop', toolCalls,
@@ -76,7 +82,7 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   await host.files.registerRoot(workspaceRoot)
   const openFiles = []
   const documents = []
-  if (change === 'tabs') for (const name of Object.keys(files)) {
+  if (change === 'tabs' || change === 'editedTabs') for (const name of Object.keys(files)) {
     const path = join(workspaceRoot, name)
     const { documentId, epoch, revision } = await host.internalAPI.open(path)
     if (name === 'data.ts') {
@@ -91,7 +97,8 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   const { runId } = await engine.start({
     conversationId: 'ordinary', taskId: 'component', instruction: text, workspaceRoot, workspaceId: 'local',
     documents, boundReadPaths: openFiles.map(f => f.path), permission: 'workspace', selection, selectionSource: { role: 'conversation', reason: 'fixture' },
-    fileContext: { openFiles, references: documents.length ? [] : [...Object.keys(files), ...(change === 'existing' ? ['Greeting.tsx'] : [])]
+    fileContext: { openFiles, references: documents.length ? [] : [...Object.keys(files), ...(change === 'existing' ? ['Greeting.tsx'] : []),
+      ...(change === 'missing' ? ['absent.ts'] : [])]
       .map(path => ({ path: process.platform === 'win32' && change === 'changed' ? path.toUpperCase() : path,
         scope: 'file' as const, pinned: true })) },
     inputContext: { id: 'new', capturedAt: 1, instruction: text, context: [], attachments: [] },
@@ -126,6 +133,24 @@ it('provides existing components too and lets the model answer directly', async 
   expect(executionFinalReply(run)).toBe(answer)
   expect(run.tools).toEqual([])
   expect(await readFile(target, 'utf8')).toBe(manual)
+})
+
+it('reports another hand edit to a fully prefetched source once, without requiring file.read', async () => {
+  const { requests, workspaceRoot } = await chat(instruction, [create, { name: 'file.list', input: {} }, '完成。'], 'editedTabs')
+  expect(requests).toHaveLength(3)
+  expect(JSON.stringify(requests[0].messages)).toContain('青禾的新名字')
+  expect(JSON.stringify(requests[0].messages)).not.toContain('新来宾')
+  expect(JSON.stringify(requests[1].messages)).toContain('新来宾')
+  expect(JSON.stringify(requests[2].messages).match(/新来宾/g)).toHaveLength(1)
+  expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(files['data.ts'])
+})
+
+it('distinguishes an unavailable pin from the sources actually supplied', async () => {
+  const { requests } = await chat(instruction, ['请补充材料。'], 'missing')
+  const preview = requests[0].messages.find(message => String(message.content).startsWith('固定引用中预读'))?.content
+  expect(preview).toContain('青禾')
+  expect(preview).toContain('未能预读')
+  expect(preview).toContain('absent.ts')
 })
 
 it('does not interpret a former component header in a chat response as a command', async () => {

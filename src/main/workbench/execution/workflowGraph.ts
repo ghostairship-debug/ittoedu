@@ -192,7 +192,7 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
   const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime', 'replacements'])
   const definition = validateWorkflowDefinition(state.definition, purpose, state.replacements as WorkflowState['replacements'])
   if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) fail('revision must be a positive safe integer')
-  if (!['running', 'paused', 'completed'].includes(state.status as string)) fail('invalid workflow status')
+  if (!['running', 'paused', 'completed', 'exited'].includes(state.status as string)) fail('invalid workflow status')
   if (own(state, 'runtime')) {
     const runtime = object(state.runtime, 'runtime', ['kind', 'ownerRunId', 'threadId'])
     if (runtime.kind !== 'langgraph' || definition.schemaVersion !== 2) fail('invalid workflow runtime')
@@ -208,6 +208,8 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
     const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason', 'failureKind'])
     if (own(node, 'failureKind') && !['business', 'protocol', 'permission', 'unknown'].includes(node.failureKind as string)) fail('Invalid workflow failure kind')
     if (!['pending', 'running', 'succeeded', 'failed', 'skipped'].includes(node.status as string)) fail(`invalid node status for ${definitionNode.id}`)
+    if (state.status === 'exited' && (node.status === 'pending' || node.status === 'running'))
+      fail('exited workflow cannot have pending or running nodes')
     for (const key of ['callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'requestId']) if (own(node, key)) string(node[key], `${definitionNode.id}.${key}`)
     for (const key of ['error', 'reason']) if (own(node, key) && typeof node[key] !== 'string') fail(`${definitionNode.id}.${key} must be a string`)
     for (const key of ['attempt', 'messageIndex', 'startedMessageIndex']) if (own(node, key) && (!Number.isSafeInteger(node[key]) || (node[key] as number) < 0)) fail(`${definitionNode.id}.${key} must be a non-negative safe integer`)
@@ -229,6 +231,20 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
   if (checked.status === 'completed' && checked.definition.nodes.some(node => !workflowNodeComplete(checked, node.id)))
     fail('completed workflow has unfinished or failed nodes')
   return checked
+}
+
+/** An explicit handback retires only unstarted work and the current main-author
+ * phase. Admitted tools and workers must settle against their original receipts. */
+export function exitWorkflow(state: WorkflowState): WorkflowState {
+  if (state.status === 'exited') return state
+  const { activeNodeId, ...previous } = state
+  const nodes = { ...state.nodes }
+  for (const [id, node] of Object.entries(nodes)) {
+    if (node.status === 'running' && id !== activeNodeId) fail(`cannot exit while ${id} is running`)
+    if (node.status === 'pending' || id === activeNodeId)
+      nodes[id] = { ...node, status: 'skipped', reason: '已退出工作流，由主助手直接接手。' }
+  }
+  return validateWorkflowState({ ...previous, revision: state.revision + 1, status: 'exited', nodes })
 }
 
 /** Follow host-owned relations only; raw plans cannot supply replacement state. */

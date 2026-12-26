@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { csvRecords } from '../office/csvRecords'
-import { tableMethod as method, documentMethod, tableWithPlan, recordOfficeInstructions } from './recordOffice'
+import { tableMethod as method, documentMethod, tableWithPlan, tableWithPage, recordOfficeInstructions } from './recordOffice'
 import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
@@ -36,6 +36,7 @@ const pageRequest = z.strictObject({ method: z.literal(pageMethod), targetFile: 
   plan: z.record(z.string(), z.string()).optional() })
 const svgRequest = z.strictObject({ method: z.literal(svgMethod), targetFile: workflowFileName.regex(/\.svg$/i).optional(),
   embed: pageRequest.shape.embed.optional() })
+const officeRequest = tableWithPage.extend({ embed: dataRange.optional() })
 
 function recordSource(source: string, bytes: Uint8Array) {
   return /\.csv$/i.test(source) ? csvRecords(bytes) : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -68,7 +69,7 @@ export async function prepareTableEntry(run: PresetRead, files?: AgentFileServic
   const pageHint = rows ? '离线单页或交互应用用 builtin.data-page@1，只填 method、targetFile、embed。按用户原话编写交互、计算和本地保存，不填 plan。同版式按原顺序排成单张可编辑 SVG 用 builtin.data-svg@1，限制行列时也填 embed。多页网站（index.html 目录和每条一个 HTML）用 builtin.data-site@1，填 titleField 标题列和 plan，按指定列命名才加 slugField，默认自动编号。站点搜索及筛选值写入源码，限制发布范围时也填 embed。复杂脱敏、逐项绘图或其他交付请用通用工具。' : ''
   const tool: ModelToolDefinition = { name: 'workflow',
     description: pageHint + recordOfficeInstructions,
-    inputSchema: z.toJSONSchema((rows ? tableWithPlan.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod, siteMethod]),
+    inputSchema: z.toJSONSchema((rows ? tableWithPage.extend({ method: z.enum([method, documentMethod, pageMethod, svgMethod, siteMethod]),
       embed: dataRangeSchema.optional().describe('单页必填，SVG 和目录站点省略时使用全表。允许内嵌全表（含网页上临时筛选）填 "all"。限制交付数据时用 where 指定列与原值相等的条件，fields 列出允许写入的列。无法表达请用通用工具。'),
       targetFile: workflowFileName.optional().describe('仅用于单文件，含扩展名。多页站点省略此字段，直接生成 index.html 和相邻内页。'),
       plan: tableWithPlan.shape.plan.describe('多页站点必填 {"name":"站名","tag":"栏目","intro":"导语","paper":"#底色","ink":"#正文色","accent":"#强调色","grid":false,"serif":true,"mark":"180×112 SVG 内部图形，用 currentColor 不画字","list":{"列名":"短标签"},"detail":{"列名":"短标签"},"back":"返回文字"}。六位色，首页和内页按需列出字段，标题及原值自动填。可加 next 或 previous 循环链接文字、search 搜索列名数组、filters 精确筛选列名到标签对象。Excel 按公式说明。'),
@@ -90,14 +91,15 @@ export function expandTableRequest(input: unknown, instruction: string) {
   if (page.success) return { goals: [{ goal: instruction, kind: 'html', use: pageMethod, targetFile: page.data.targetFile }] }
   if (typeof input === 'object' && input && 'method' in input && input.method === pageMethod)
     throw new Error('单页只需 method、targetFile 和 embed，省略 plan。允许内嵌全表用 embed:"all"，部分记录或列用 embed 对象中的 where 或 fields。')
-  const quick = tableWithPlan.safeParse(input)
+  const quick = officeRequest.safeParse(input)
   if (!quick.success) return input
-  const { method: use, targetFile, companionFile, shared } = quick.data
+  const { method: use, targetFile, companionFile, shared, embed } = quick.data
+  if (embed && !companionFile) throw new Error('embed 只用于指定网页发布范围，请同时提供网页文件名。')
   const goal = (key: string, file?: string) => ({
-    goal: instruction, kind: key === method ? 'xlsx' : 'docx', use: key, targetFile: file,
+    goal: instruction, kind: key === pageMethod ? 'html' : key === method ? 'xlsx' : 'docx', use: key, targetFile: file,
   })
   const goals = [goal(use, targetFile)]
-  if (companionFile) goals.push(goal(use === method ? documentMethod : method, companionFile))
+  if (companionFile) goals.push(goal(embed ? pageMethod : use === method ? documentMethod : method, companionFile))
   return { goals, shared: shared || undefined }
 }
 
@@ -182,45 +184,51 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     ] }
     return { status: 'ready' as const, definition, bindings: undefined }
   }
-  const svg = goals[0].use === svgMethod
-  if (goals.length === 1 && (svg || goals[0].kind === 'html' && goals[0].use === pageMethod)) {
-    const book = !svg && !!workbookReference(run.record.input)
-    const { bytes, version, source } = await readTable(run, files, undefined, book)
-    const preset = (svg ? svgRequest : pageRequest).safeParse(entry?.input)
-    if (version !== entry?.versions?.[0] || !preset.success)
+  // Compile all requested carriers against one read. Range selection applies
+  // only to the published page, not to the editable source records.
+  const visual = goals.find(g => g.use === svgMethod || (g.kind === 'html' && g.use === pageMethod))
+  const office = goals.filter(g => g !== visual)
+  if (office.some(g => !(g.kind === 'docx' && g.use === documentMethod || g.kind === 'xlsx' && g.use === method))
+    || new Set(office.map(g => g.kind)).size !== office.length)
+    throw new Error('请为 Word 或 Excel 新建目标选择对应方法，每种最多一件。')
+  const svg = visual?.use === svgMethod
+  const book = !svg && !!workbookReference(run.record.input)
+  const { bytes, ...source } = await readTable(run, files, undefined, book)
+  const quick = officeRequest.safeParse(entry?.input).data
+  const definition: WorkflowDefinition = { schemaVersion: 2, name: '数据交付', nodes: [] }
+  const bindings = new Map<string, WorkflowMaterialInput[]>()
+  if (visual) {
+    const preset = (svg ? svgRequest : pageRequest).safeParse(office.length
+      ? { method: pageMethod, targetFile: visual.targetFile, embed: quick?.embed } : entry?.input)
+    if (source.version !== entry?.versions?.[0] || !preset.success)
       throw new Error('请核对当前数据源的版本与输出文件名。')
     const sheet = 'sheet' in preset.data ? preset.data.sheet : undefined
     if (sheet && !book) throw new Error('仅工作簿使用 sheet。')
-    const records = !book ? pageRows(await recordSource(source, bytes)).rows : undefined
+    const records = !book ? pageRows(await recordSource(source.source, bytes)).rows : undefined
     const rows = records ? selectRecords(records, preset.data.embed)
       : book && preset.data.embed ? run.preset?.workbookPage?.(sheet, preset.data.embed) : undefined
     if (!rows?.length) throw new Error('数据需为相同字段的记录数组或当前工作簿中的表格。')
     // Keep user keys out of the workflow expression language. Only the host
     // opens this field, the isolated model receives a sample.
-    const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source, sourceVersion: version,
+    const bound: WorkflowMaterialInput[] = [{ slot: pageId, id: pageId, workbook: source.source, sourceVersion: source.version,
       fields: { json: JSON.stringify(rows) } }]
     const label = svg ? '设计数据图' : '制作互动网页'
     const product = { file: preset.data.targetFile ?? (svg ? '设计.svg' : 'index.html'), format: 'text' as const,
       ...(!svg && { portableHtml: true as const }) }
-    const definition: WorkflowDefinition = { name: svg ? '数据矢量图' : '数据互动网页', schemaVersion: 2, nodes: [
-      { id: pageId, kind: 'worker', label, task: run.record.input.instruction, singlePass: true,
+    bindings.set(pageId, bound)
+    definition.name = svg ? '数据矢量图' : office.length ? '同源数据交付' : '数据互动网页'
+    definition.nodes.push(
+      { id: pageId, kind: 'worker', label, task: office.length ? '只负责互动网页。\n' + visual.goal : run.record.input.instruction, singlePass: true,
         inputs: { materials: studioMaterialViews(bound, true) }, product, delegation: { delivery: 'text' } },
       workflowSaveNode(pageId, label, product),
-    ] }
-    return { status: 'ready' as const, definition, bindings: new Map([[pageId, bound]]) }
+    )
   }
-  if (goals.some(g => !(g.kind === 'docx' && g.use === documentMethod || g.kind === 'xlsx' && g.use === method))
-    || new Set(goals.map(g => g.kind)).size !== goals.length)
-    throw new Error('请为 Word 或 Excel 新建目标选择对应方法，每种最多一件。')
-  const { bytes, ...source } = await readTable(run, files, undefined, !!run.preset?.workbookOffice)
-  const paired = goals.length === 2
-  const plan = tableWithPlan.safeParse(entry?.input).data?.plan
-  if (plan && !goals.some(g => g.kind === 'xlsx')) throw new Error('公式方案需要工作簿目标。')
+  const paired = office.length === 2
+  const plan = quick?.plan
+  if (plan && !office.some(g => g.kind === 'xlsx')) throw new Error('公式方案需要工作簿目标。')
   if (plan && entry?.versions?.[0] !== source.version) throw new Error('未核实公式对应的原稿版本，请重新读取。')
-  const definition: WorkflowDefinition = {
-    name: paired ? '制表与成文' : goals[0].kind === 'docx' ? '表格成文' : '数据制表', schemaVersion: 2, nodes: [],
-  }
-  for (const [index, goal] of goals.entries()) {
+  if (!visual) definition.name = paired ? '制表与成文' : goals[0].kind === 'docx' ? '表格成文' : '数据制表'
+  for (const [index, goal] of office.entries()) {
     const word = goal.kind === 'docx'
     const name = goal.targetFile ?? (word ? '文稿.docx' : '数据.xlsx')
     const author = index ? secondAuthor : authorId, save = index ? secondSave : createId
@@ -235,7 +243,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
     const role = paired ? word ? (fromWorkbook
       ? '只负责 Word。上游是已保存 Excel 的实算数据，首行为表头。直接用实算值，error 表示未算出，勿推测或当零。逐项核对时保留列名，让读者能逐行对照对象和数值，明确下一步行动。'
       : '只负责 Word，按原表自行核算。') + '仅原封不动的原表用 source。增列或筛选时，直接交一张含所需列的 {"type":"table","rows":[["文字"]]}。'
-      : '只负责 Excel，另有节点制作 Word。' : undefined
+      : '只负责 Excel，另有节点制作 Word。' : visual ? (word ? '只负责 Word。' : '只负责 Excel。') : undefined
     definition.nodes.push(
       { id: author, kind: 'worker', label: word ? '撰写正文' : '编写公式', singlePass: true, delegation: { delivery: 'text' },
         ...(fromWorkbook && { needs: [index ? createId : secondSave] }),
@@ -245,7 +253,7 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
         input: { table: { ...source, name, kind: goal.kind }, author: { $ref: { node: author, path: ['data'] } } } } },
     )
   }
-  return { status: 'ready' as const, definition, bindings: undefined }
+  return { status: 'ready' as const, definition, bindings: bindings.size ? bindings : undefined }
 }
 
 function tablePin(node?: WorkflowNode) {
@@ -310,7 +318,7 @@ export async function tableSourceChanged(run: TableRun, snapshot: (id: string) =
   const { record } = run
   const pin = siteSave(record.workflow?.definition.nodes[0]) ?? pageTableSource(record)
     ?? tablePin(record.workflow?.definition.nodes.find(n => n.id === createId))
-  if (pin && /\.xlsx$/i.test(pin.source)) {
+  if (pin && !pin.documentId) {
     try { await readTable(run, files, pin); return false }
     catch { return true }
   }

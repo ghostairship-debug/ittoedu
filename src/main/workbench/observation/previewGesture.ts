@@ -36,7 +36,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const touch = gesture.action === 'drag' && (gesture.pointer === 'touch' || !!extraPoint)
   let paired = false
   let point: Point | undefined = path[0]
-  function dispatch(phase: 'start' | 'move' | 'end' | 'cancel') {
+  async function dispatch(phase: 'start' | 'move' | 'end' | 'cancel') {
     if (key) return port.send('Input.dispatchKeyEvent', { ...key, type: phase === 'start' ? 'keyDown' : 'keyUp' })
     if (touch) return port.send('Input.dispatchTouchEvent', {
       type: { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' }[phase],
@@ -60,10 +60,15 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const sampleAt = gesture.durationMs * (Number.isFinite(pairAt) ? 0.75 : 0.5)
   let sampled = false
   let during: GestureEvidence['during']
-  let mid: Promise<void> | undefined
   let releasedAt = 0
+  // Chromium can lose the ACK for an already issued press when focus changes.
+  // Interrupt the wait, not the release commands on the same input session.
+  let interrupt!: () => void
+  const interrupted = new Promise<never>((_, reject) => { interrupt = () => reject(signal.reason) })
+  const wait = (issued: Promise<unknown>) => Promise.race([issued, interrupted])
+  signal.addEventListener('abort', interrupt, { once: true })
   try {
-    await dispatch('start')
+    await wait(dispatch('start'))
     const interval = key ? 50 : 16
     while (true) {
       check()
@@ -74,8 +79,8 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
       }
       if (!paired && ms >= pairAt) {
         paired = true
-        if (extraKey) await port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyDown' })
-        else await dispatch('start')
+        if (extraKey) await wait(port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyDown' }))
+        else await wait(dispatch('start'))
         continue
       }
       if (!sampled && (port.capture || port.sample) && ms >= sampleAt) {
@@ -86,7 +91,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
           const atMs = elapsed()
           if (!releasedAt && text.length) during = { atMs, text }
         }).catch(() => undefined)
-        mid = port.capture?.().then(capture => {
+        void port.capture?.().then(capture => {
           const atMs = elapsed()
           if (!releasedAt) frames.push({ atMs, capture })
         }).catch(() => undefined)
@@ -101,22 +106,23 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
         const index = Math.min(path.length - 2, Math.floor(progress))
         const from = path[index]!, to = path[index + 1]!, fraction = progress - index
         point = { x: from.x + fraction * (to.x - from.x), y: from.y + fraction * (to.y - from.y) }
-        await dispatch('move')
+        await wait(dispatch('move'))
       }
     }
     if (!key && (point?.x !== path.at(-1)?.x || point?.y !== path.at(-1)?.y)) {
       point = path.at(-1)
-      await dispatch('move')
+      await wait(dispatch('move'))
     }
     check()
     releasedAt = elapsed()
   } finally {
-    try {
+    signal.removeEventListener('abort', interrupt)
+    // Issue both releases in order before waiting on either response.
+    const liftExtra = async () => {
       if (paired && extraKey) await port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyUp' })
-    } finally {
-      await dispatch(releasedAt ? 'end' : 'cancel')
     }
+    const releases = await Promise.allSettled([liftExtra(), dispatch(releasedAt ? 'end' : 'cancel')])
+    for (const reply of releases) if (reply.status === 'rejected') throw reply.reason
   }
-  await mid
   return { durationMs: releasedAt, startedAt, frames, ...(during && { during }) }
 }

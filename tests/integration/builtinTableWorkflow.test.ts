@@ -1,16 +1,20 @@
 // @vitest-environment node
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import ExcelJS from 'exceljs'
 import { expect, it, onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { libraryInputSchema } from '../../src/main/workbench/execution/studioExecution'
 import { expandTableRequest } from '../../src/main/workbench/execution/tableWorkflow'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
@@ -105,19 +109,20 @@ function reply(request: ModelRequest, text: string, input?: object, name = 'work
 }
 
 type Mode = 'create' | 'direct-json' | 'library' | 'replace' | 'read-only' | 'unbound' | 'dirty' | 'selection' | 'divide' | 'document' | 'pair' | 'invalid-word'
-  | 'plan' | 'stale-plan' | 'pair-plan' | 'pair-workbook' | 'brief-xlsx-selected'
+  | 'plan' | 'stale-plan' | 'changed-after-save' | 'pair-plan' | 'pair-workbook' | 'workbook-page' | 'brief-xlsx-selected'
   | 'brief' | 'brief-dirty' | 'brief-stale' | 'brief-invalid' | 'brief-xlsx' | 'brief-xlsx-stale' | 'brief-xlsx-range' | 'brief-xlsx-mixed'
 
 async function run(mode: Mode, wordSource = documentSource) {
   const paired = mode === 'pair-workbook' || mode === 'pair' || mode === 'invalid-word' || mode === 'pair-plan'
-  const inline = mode === 'plan' || mode === 'stale-plan'
+  const inline = mode === 'plan' || mode === 'stale-plan' || mode === 'changed-after-save'
   const brief = mode.startsWith('brief')
-  const workbook = mode.startsWith('brief-xlsx') || mode === 'pair-workbook'
+  const workbook = mode.startsWith('brief-xlsx') || mode === 'pair-workbook' || mode === 'workbook-page'
   const ask = mode === 'brief' || mode === 'brief-stale' || workbook
   const instruction = mode === 'brief-xlsx-mixed' ? '按当前稿更新来访网站的数字，另存简报.pptx 和核对.md。'
     : mode === 'brief-xlsx-selected' ? '只发布一月的比例柱形图，附表只列一月的人次和月份。'
     : brief ? '请根据引用资料做两页简报.pptx，第一页用折线图，第二页附原表，两页都有正文和演讲备注。'
     : mode === 'pair-workbook' ? '用可见数据新建结算.xlsx，末列按实算人次乘 12 算合计，另写交接.docx 列出一月合计。'
+    : mode === 'workbook-page' ? '按当前表做结算.xlsx，公式算人次乘12。来访.html 点击显示一月人次，只发布一月的月份和人次。'
     : paired ? pairInstruction
     : mode === 'document' ? '请制作交接.docx，标题为交接，下方以可编辑表格完整附上引用的清单。'
     : mode === 'divide' ? '请把引用数据做成结算.xlsx，用数量除以单价，结果放清单末列合计。'
@@ -130,7 +135,8 @@ async function run(mode: Mode, wordSource = documentSource) {
   if (mode === 'brief-xlsx-mixed') await writeFile(join(workspaceRoot, 'visits.js'), 'const count = 5')
   const host = new DocumentHostService(join(root, 'documents'))
   const officeDraft = workbook ? openOfficeDraft(host.artifacts, await host.artifacts.bind(original)) : undefined
-  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17, mode === 'brief-xlsx-selected', mode === 'pair-workbook'), true)
+  if (officeDraft) advanceOfficeDraft(host.artifacts, officeDraft, await briefWorkbook(17, mode === 'brief-xlsx-selected',
+    mode === 'pair-workbook' || mode === 'workbook-page'), true)
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const reports: string[] = []
@@ -142,7 +148,12 @@ async function run(mode: Mode, wordSource = documentSource) {
   const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   host.tools.configureHostServices({
-    jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }), artifacts: mediaDeliveries(host),
+    jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }),
+    artifacts: { ...mediaDeliveries(host)!, portableHtml: group => preparePortableHtml(group),
+      save: ({ grant, operationId, source, bytes, prepareParent, approvedPaths, assertActive }) =>
+        host.artifactDeliveries.deliver({ runId: grant.runId, operationId, workspaceRoot, permission: grant.fileAccess!.permission,
+          destination: source.destination, ...artifactDeliverySource(source), bytes, prepareParent, assertActive,
+          approvedTargetPath: approvedPaths?.find(p => resolve(p) === resolve(workspaceRoot, source.destination)) }) },
     delegation: {
       availability: () => ({ ready: false, reason: 'fixture' }), nativeAvailable: () => delegation.nativeAvailable(),
       startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
@@ -153,6 +164,7 @@ async function run(mode: Mode, wordSource = documentSource) {
       const access = grant.fileAccess!
       const { data } = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
         permission: access.permission, boundPaths: Object.values(access.boundPaths ?? {}), assertActive, signal }, name, input, operationId)
+      if (mode === 'changed-after-save') await writeFile(original, replacement)
       return { kind: 'read', data }
     } },
   })
@@ -164,7 +176,12 @@ async function run(mode: Mode, wordSource = documentSource) {
       serializePayload: serializeModelPayload }),
     provider: { async *stream(request) {
       requests.push(structuredClone(request))
-      if (mode === 'direct-json') {
+      if (mode === 'workbook-page') {
+        if (requests.length === 1) yield reply(request, '', { method: 'builtin.table@1', targetFile: output, companionFile: '来访.html',
+          plan: { 月度: { add: { 合计: '=B2*12' } } }, embed: { where: { 月: '一月' }, fields: ['月', '人次'] } })
+        else if (!request.tools?.length) yield reply(request, '<button onclick="this.textContent=window.DATA[0].人次">一月</button>')
+        else yield reply(request, '未收到其余操作。')
+      } else if (mode === 'direct-json') {
         if (requests.length === 1) yield reply(request, '', {}, 'tools.load')
         else if (requests.length === 2) yield reply(request, '', { name: output,
           content: { format: 'xlsx', sheets: [{ name: '清单', rows: [['数量', '单价', '合计'], [2, 12, { formula: 'A2*B2' }]] }] } }, 'office.create')
@@ -346,6 +363,38 @@ it('retains the companion file when the first call already contains the Excel pl
   expect(book.getWorksheet('清单')!.getCell('D3').formula).toBe('B3*12')
 }, 25_000)
 
+it('publishes a restricted interactive page and a formula workbook from the same unsaved Excel revision', async () => {
+  const { ended, requests, workspaceRoot, officeDraft, original, reports } = await run('workbook-page')
+  expect(ended.workflow?.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
+  // The Node host has no desktop preview. Saving both files must not certify
+  // the interaction tested independently in the offline browser below.
+  expect(ended.status).toBe('partial')
+  expect(ended.remainingGoal).toEqual([expect.stringMatching(/来访\.html.*结果未验/)])
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(reports.join(' ')).toContain('来访.html')
+  expect(reports.join(' ')).toContain(output)
+  const book = await new ExcelJS.Workbook().xlsx.readFile(join(workspaceRoot, output))
+  const sheet = book.getWorksheet('月度')!
+  expect(sheet.getCell('B2').value).toBe(17)
+  expect(sheet.getCell('B3').numFmt).toBe('#,##0')
+  expect(sheet.getCell('G3').formula).toBe('B3*12')
+  expect(officeDraft?.dirty).toBe(true)
+  const current = await new ExcelJS.Workbook().xlsx.load(Uint8Array.from(officeDraft!.bytes!).buffer)
+  expect(current.getWorksheet('月度')!.getCell('C2').formula).toBe('SUM(17,0)')
+  expect((await new ExcelJS.Workbook().xlsx.readFile(original)).getWorksheet('月度')!.getCell('C2').value).toBe(5)
+  const file = join(workspaceRoot, '来访.html')
+  expect(await readFile(file, 'utf8')).not.toMatch(/SECRET|99999|二月|比例/)
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.goto(pathToFileURL(file).href)
+    expect(await page.evaluate('window.DATA')).toEqual([{ 月: '一月', 人次: 17 }])
+    await page.getByRole('button', { name: '一月' }).click({ timeout: 2500 })
+    expect(await page.locator('button').textContent()).toBe('17')
+  } finally { await browser.close() }
+}, 25_000)
+
 it('links a pinned workbook draft to a new calculated workbook and a Word handover', async () => {
   const { ended, requests, workspaceRoot, officeDraft, reports } = await run('pair-workbook')
   expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
@@ -521,6 +570,15 @@ it('saves formulas from the first workflow call with column context and no worke
   expect(sheet.getCell('D1').value).toBe('合计')
   expect(sheet.getCell('D2').formula).toBe('A2*B2')
   expect(sheet.getCell('D3').formula).toBe('A3*B3')
+}, 25_000)
+
+it('retains the delivered workbook and reports a later revision of its file-only source', async () => {
+  const { ended, requests, reports, original, workspaceRoot } = await run('changed-after-save')
+  expect(await readFile(original, 'utf8')).toBe(replacement)
+  expect(await readdir(workspaceRoot)).toContain(output)
+  expect(requests).toHaveLength(1)
+  expect(ended.status).toBe('partial')
+  expect(reports.join(' ')).toContain('当前稿已变化')
 }, 25_000)
 
 it('rejects a first-call formula plan if the referenced JSON changed after dispatch', async () => {

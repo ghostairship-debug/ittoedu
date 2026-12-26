@@ -68,6 +68,11 @@ export const workflowPresets: Readonly<Record<WorkflowPresetId, WorkflowDefiniti
 const presetStart = z.object({ action: z.literal('start'), preset: z.enum(workflowPresetIds) }).strict()
 const customStart = z.object({ action: z.literal('start'), definition: workflowDefinitionSchema }).strict()
 const planStart = z.object({ action: z.literal('start'), plan: workflowPlanSchema }).strict()
+export const planStartTool: ModelToolDefinition = {
+  name: 'workflow',
+  description: '按需并行或接续创作。用 plan.tasks 给任务和必要的先后关系，materials 引用获准的文件。每项可用 output.path 指定一个新原件。已有内容直接交件即可。',
+  inputSchema: z.toJSONSchema(planStart) as ModelToolDefinition['inputSchema'],
+}
 export const inlineProgramDescription = '新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。'
 export const inlineProgramStart = z.object({ action: z.literal('start'), program: inlineProgramSchema }).strict()
 export const existingDeliveryStart = z.object({ action: z.literal('start'), delivery: existingDeliverySchema }).strict()
@@ -114,6 +119,7 @@ export const workflowInputSchema = z.union([
     reason: nonempty.optional(),
   }).strict(),
   z.object({ action: z.literal('pause'), reason: nonempty }).strict(),
+  z.object({ action: z.literal('exit') }).strict(),
   z.object({ action: z.literal('retry'), node: nodeId, reason: nonempty }).strict(),
   z.object({ action: z.literal('resume') }).strict(),
 ])

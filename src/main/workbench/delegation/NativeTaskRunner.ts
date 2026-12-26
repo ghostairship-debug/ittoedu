@@ -17,7 +17,7 @@ import { childRequirementsBrief, continueNativeTaskRequirementsSource, createNat
   nativeBriefMarker, nativeInstructionPrefix, nativeTaskRequirementsContext } from './nativeTaskRequirements'
 import { readonlyPreparedSourceViews, readonlySourceProjection } from './readonlySourceProjection'
 import { frozenNativeTaskTargetContexts } from './frozenNativeTaskTargetContexts'
-import { creationManuscripts } from './freezeTaskInputs'
+import { completeAuthorTexts, creationManuscripts } from './freezeTaskInputs'
 import { imageThumbnail, PREVIEW_MAX_BYTES } from '../imageThumbnail'
 import { frozenMaterialHandoff, frozenWorkflowInputs, materialDeclaration, materialWorkerView, type MaterialAuthor } from '../execution/materialHandoff'
 import { hasMaterialPlaceholder } from '../execution/materialPageChecks'
@@ -154,7 +154,9 @@ function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequiremen
 async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>) {
   if (!task.singlePass || request.intent.delivery !== 'text' || task.skills?.length || request.resumeRunId) return
   const workflow = task.advisory?.workflow as { modelDelivery?: unknown; current?: { inputs?: {
-    dependencies: Record<string, { output?: { kind?: string; data?: { source?: string; text?: string; nextOffset?: number } } }>
+    dependencies: Record<string, { output?: { kind?: string; data?: {
+      source?: string; text?: string; nextOffset?: number; nextCursor?: unknown; truncated?: boolean
+    } } }>
     provided?: unknown
   } } } | undefined
   let inputs = workflow?.current?.inputs
@@ -190,18 +192,28 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
   }
   if (!inputs) return
   const included = new Set([task.source])
-  const materials: unknown[] = Object.values(inputs.dependencies).map(({ output }) => {
+  const materials: unknown[] = []
+  for (const { output } of Object.values(inputs.dependencies)) {
     const data = output?.data
-    if (output?.kind === 'saved-table') return data
-    if (output?.kind !== 'read' || !data?.source || typeof data.text !== 'string' || data.nextOffset !== undefined) return output
-    included.add(data.source)
-    return data.text
-  })
-  if (request.sources.some(source => !included.has(source.source))) return
+    if (output?.kind === 'saved-table') materials.push(data)
+    else if (output?.kind === 'read' && data) {
+      if (data.nextOffset !== undefined || data.nextCursor != null || data.truncated) return
+      if (data.source && typeof data.text === 'string') {
+        included.add(data.source)
+        materials.push(data.text)
+      } else materials.push(output)
+    } else materials.push(output)
+  }
+  const files = request.sources.filter(file => !included.has(file.source))
+  if (files.length) {
+    const texts = task.textProduct && completeAuthorTexts(files)
+    if (!texts) return
+    materials.push(...texts)
+  }
   if (inputs.provided !== undefined) materials.push(inputs.provided)
   return { instruction: [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
     html
-      ? '直接返回完整单文件 HTML 源码，内联样式和脚本，常改的内容尽量保留为可编辑文字。方法中要求但本次材料未提供的事实留空或省略，不要编造。不要附说明或代码围栏。'
+      ? '直接返回完整单文件 HTML 源码，不附说明或代码围栏。'
       : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n') }
 }
 
@@ -416,11 +428,14 @@ export class NativeTaskRunner {
       const target = context.target as { container?: { kind?: string } }
       return target?.container?.kind === 'page' ? [context.currentPath ?? context.path] : []
     })
-    const manuscript = !!isolated?.textProduct && !isolated.singlePass && request.intent.delivery === 'text'
+    const material = request.materialAuthor
+    const author = !material && isolated ? await singlePassAuthor(request, isolated) : undefined
+    const singlePass = material?.instruction ?? author?.instruction
+    const manuscript = !!isolated?.textProduct && !singlePass && request.intent.delivery === 'text'
     const manuscripts = creationManuscripts(request.sources, manuscript
       || request.intent.delivery === 'document' && request.intent.role === 'producer')
     const workflow = isolated?.advisory?.workflow
-    const inlineRequirements = !isolated?.singlePass && (request.intent.delivery === 'files' || isolated?.textProduct)
+    const inlineRequirements = !singlePass && (request.intent.delivery === 'files' || isolated?.textProduct)
       && !(workflow && typeof workflow === 'object' && 'modelDelivery' in workflow) ? isolated : undefined
     const sources = request.sources.filter(source => !targetBrief?.covered.has(source.name)
       && !(inlineRequirements && source.source === inlineRequirements.source && source.name === inlineRequirements.path
@@ -502,9 +517,7 @@ export class NativeTaskRunner {
       // Only an explicit host-derived page crosses into formal authoring. File
       // bindings, external submit authority and unrelated parent documents do not.
     }
-    const material = request.materialAuthor
-    const author = !material && isolated ? await singlePassAuthor(request, isolated) : undefined
-    return { input, material, singlePass: material?.instruction ?? author?.instruction, assemblePage: author?.assemble,
+    return { input, material, singlePass, assemblePage: author?.assemble,
       selectedPreviews: author?.previews, manuscript }
   }
 

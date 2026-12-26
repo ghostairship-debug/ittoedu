@@ -549,6 +549,10 @@ function currentRevision(record:ExecutionRunRecord,documentId:string,epoch?:stri
   const current=(record as SettledExecutionRun).currentDocuments?.[documentId]
   if(current&&(!epoch||current.epoch===epoch))return current.revision
   return Math.max(0,...record.tools.flatMap(tool=>{
+    // A closed document may have a newer version proved only by a later save/export.
+    const receipt = saveFact(tool.call.name, tool.result) ?? exportFact(tool.call.name, tool.result)
+    if (receipt && deliveryDocumentId(record, receipt.documentId) === documentId
+      && (!epoch || receipt.epoch === epoch)) return [receipt.currentRevision]
     const fact=committedFact(tool.call.name,tool.result)
     const scopes=[...tool.effectTargets??[],...tool.writeScopes??[]].filter(scope=>deliveryDocumentId(record,scope.documentId)===documentId&&scope.epoch)
     return fact&&deliveryDocumentId(record,fact.documentId)===documentId&&(!epoch||!scopes.length||scopes.some(scope=>scope.epoch===epoch))?[fact.revision]:[]
@@ -566,6 +570,21 @@ function deliveryPath(record:ExecutionRunRecord,value:string):string {
   const absolute=/^(?:[a-z]:\/|\/)/i.test(normalized)?normalized:
     (record.input.workspaceRoot?record.input.workspaceRoot.replace(/\\/g,'/')+'/'+normalized:normalized)
   return pathKey(path.posix.normalize(absolute))
+}
+
+function exportPaths(receipt: ExportReceipt) {
+  return [receipt.path, ...receipt.files?.map(file => file.path) ?? []]
+    .filter((name): name is string => typeof name === 'string' && !!name)
+}
+
+/** Match the same live document and binding for both ordinary deliveries and named workflow gaps. */
+function currentDocumentExport(record: ExecutionRunRecord, fact: ExportReceipt) {
+  const id = deliveryDocumentId(record, fact.documentId)
+  const current = (record as SettledExecutionRun).currentDocuments?.[id]
+  const binding = record.documentBindings?.[id]
+  return currentExport(fact) && fact.exportedRevision! >= currentRevision(record, fact.documentId, fact.epoch)
+    && (!binding || binding.epoch === fact.epoch && binding.savedRevision <= fact.exportedRevision!)
+    && (!current || current.epoch === fact.epoch)
 }
 /** Only a started library fragment hands goals back. Discovery and later graph control
  * calls may contain options, but they never establish delivery obligations. */
@@ -590,10 +609,16 @@ function missingHandoffFiles(record: ExecutionRunRecord) {
   for (const tool of record.tools) {
     const name = persistedFilePath(tool)
     if (name) saved.add(deliveryPath(record, name))
+    const exported = exportFact(tool.call.name, tool.result)
+    if (exported && currentDocumentExport(record, exported))
+      for (const file of exportPaths(exported)) saved.add(deliveryPath(record, file))
   }
   return targets.filter(name => !saved.has(deliveryPath(record, name)))
 }
 
+function terminalDelivery(tool: ExecutionToolRecord) {
+  return tool.call.name === 'task.delivery' || tool.call.name === 'task.finish'
+}
 function deliveryInput(tool:ExecutionToolRecord):{format?:string;destination?:string}|null {
   const input=tool.call.input as {format?:string;destination?:string;delivery?:{format?:string;destination?:string}}|null
   return tool.call.name==='task.finish'?input?.delivery??null:input
@@ -689,20 +714,25 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     issues.push({name:publication.tool.call.name,status:'unverified',callId:publication.tool.callId,receiptCallId:publication.tool.callId,
       requestId:publication.tool.requestId,message:publication.path+' 的指定来源版本尚未确认实际写入'})
   const saveRequests=record.tools.filter(tool=>['file.save','project.save'].includes(tool.call.name)&&!artifactSave(tool)&&!currentSave(saveFact(tool.call.name,tool.result))&&!savedSelection(tool)
-    ||['task.delivery','task.finish'].includes(tool.call.name)&&deliveryInput(tool)!==null&&!deliveryInput(tool)?.format)
+    ||terminalDelivery(tool)&&deliveryInput(tool)!==null&&!deliveryInput(tool)?.format)
   const saves=record.tools.flatMap((tool,index)=>{
     const fact=saveFact(tool.call.name,tool.result)
     return fact?[{tool,index,fact}]:[]
   })
-  const requiredSaves=new Map<string|undefined,ExecutionToolRecord>()
+  const requiredSaves=new Map<string,ExecutionToolRecord>()
   for(const request of saveRequests) {
     const alternate = resolvedSaveAs(record, request, saves)
-    if (!alternate) requiredSaves.set(deliveryDocument(record,request),request)
+    if (!alternate) {
+      const destination = deliveryInput(request)?.destination
+      const target = terminalDelivery(request) && typeof destination === 'string' ? deliveryPath(record, destination) : undefined
+      requiredSaves.set(JSON.stringify([deliveryDocument(record,request), target]),request)
+    }
     else if (!alternate.settled) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
       callId: request.callId, receiptCallId: request.callId, requestId: request.requestId,
       message: `当前稿已保存到 ${alternate.saved.path}，另存目标 ${alternate.destination} 被拒，未写入。` })
   }
-  for(const [documentId,request] of requiredSaves){
+  for(const request of requiredSaves.values()){
+    const documentId = deliveryDocument(record, request)
     const input=deliveryInput(request)
     const target=typeof input?.destination==='string'?deliveryPath(record,input.destination):undefined
     const actual=saves.findLast(({fact})=>documentId!==undefined&&deliveryDocumentId(record,fact.documentId)===documentId
@@ -715,40 +745,39 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     if(actual&&currentSave(actual)&&matchesSaveBinding(record,actual)
       &&actual.savedRevision!>=currentRevision(record,actual.documentId,actual.epoch)
       &&(!current||current.epoch===actual.epoch&&current.dirty===false))continue
-    issues.push({name:'project.save',status:'unsaved',...(documentId?{documentId}:{}),message:'目标文档的当前版本尚未确认保存并处于已保存状态'})
+    issues.push({name:'project.save',status:'unsaved',...(documentId?{documentId}:{}),message:
+      (typeof input?.destination === 'string' ? input.destination : '目标文档')+' 的当前版本尚未确认保存并处于已保存状态'})
   }
-  const requests=new Map<string,ExecutionToolRecord>()
-  const terminalKeys=new Set<string>()
-  for(const tool of record.tools){
-    const input=deliveryInput(tool)
-    if(tool.call.name!=='document.export'&&!(['task.delivery','task.finish'].includes(tool.call.name)&&input?.format))continue
-    const documentId=deliveryDocument(record,tool)
-    const format=input?.format??exportFact(tool.call.name,tool.result)?.format??'html-offline'
-    const key=JSON.stringify([documentId,format])
-    if(['task.delivery','task.finish'].includes(tool.call.name)){
-      terminalKeys.add(key)
-      requests.set(key,tool)
-    }else if(!terminalKeys.has(key))requests.set(key,tool)
+  // A second destination is not a refresh of the first. A rejected intermediate
+  // attempt may still be superseded by a successful alternative for that format.
+  const exports = record.tools.flatMap(tool => {
+    const input = deliveryInput(tool)
+    if (tool.call.name !== 'document.export' && !(terminalDelivery(tool) && input?.format)) return []
+    const documentId = deliveryDocument(record, tool)
+    const exported = exportFact(tool.call.name, tool.result)
+    const format = input?.format ?? exported?.format ?? 'html-offline'
+    const destination = typeof input?.destination === 'string' ? input.destination : exported?.path
+    const target = destination && deliveryPath(record, destination)
+    return [{ tool, documentId, format, destination, target, exported, key: JSON.stringify([documentId, format, target]) }]
+  })
+  const requests = new Map<string, typeof exports[number]>()
+  const lastAttempts = new Map<string, typeof exports[number]>()
+  for (const request of exports) {
+    const group = JSON.stringify([request.documentId, request.format])
+    const prior = lastAttempts.get(group)
+    if (!prior || !terminalDelivery(prior.tool)) lastAttempts.set(group, request)
+    if (terminalDelivery(request.tool) || request.exported?.status === 'written') requests.set(request.key, request)
   }
-  for(const tool of requests.values()){
+  for (const request of lastAttempts.values()) if (!requests.has(request.key)) requests.set(request.key, request)
+  for (const { tool, documentId, format, destination, target } of requests.values()) {
     if (writtenCompanion(record, tool)) continue
-    const input=deliveryInput(tool)
-    const documentId=deliveryDocument(record,tool)
-    const original=exportFact(tool.call.name,tool.result)
-    const format=input?.format??original?.format??'html-offline'
-    const target=typeof input?.destination==='string'?deliveryPath(record,input.destination):original?.path?deliveryPath(record,original.path):undefined
-    const candidates=record.tools.flatMap(receipt=>{
-      const fact=exportFact(receipt.call.name,receipt.result)
-      return fact&&deliveryDocumentId(record,fact.documentId)===documentId&&fact.format===format
-        &&(!target||[fact.path,...fact.files?.map(file=>file.path)??[]].some(filename=>typeof filename==='string'&&deliveryPath(record,filename)===target))?[fact]:[]
-    })
-    const actual=candidates.at(-1),current=documentId?(record as SettledExecutionRun).currentDocuments?.[documentId]:undefined
-    const binding=documentId?record.documentBindings?.[documentId]:undefined
-    if(actual&&currentExport(actual)&&actual.exportedRevision!>=currentRevision(record,actual.documentId,actual.epoch)
-      &&(!binding||binding.epoch===actual.epoch&&binding.savedRevision<=actual.exportedRevision!)
-      &&(!current||current.epoch===actual.epoch))continue
+    const actual = exports.findLast(({ exported: fact }) => fact?.status === 'written'
+      && deliveryDocumentId(record, fact.documentId) === documentId && fact.format === format
+      && (!target || exportPaths(fact).some(filename => deliveryPath(record, filename) === target)))?.exported
+    if (actual && currentDocumentExport(record, actual)) continue
+    const output = destination ? format + ' ' + destination : format
     issues.push({name:'task.delivery',status:'unverified',...(documentId?{documentId}:{}),
-      callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message:format+' 指定交付产物尚未确认真实写入目标路径并匹配当前文档版本'})
+      callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message:output+' 尚未确认真实写入目标路径并匹配当前文档版本'})
   }
   return issues
 }
@@ -986,7 +1015,7 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
     const executed = workflow && Object.values(workflow.nodes).some(node => node.status === 'succeeded'
       && (node.callId && record.tools.some(tool => tool.callId === node.callId && tool.state === 'returned')
         || node.messageIndex !== undefined && record.messages[node.messageIndex]?.role === 'assistant'))
-    if (!workflow || !executed || workflow.status !== 'completed') issues.push({ name: 'workflow', status: 'unverified',
+    if (!workflow || !executed || workflow.status !== 'completed' && workflow.status !== 'exited') issues.push({ name: 'workflow', status: 'unverified',
       code: 'workflow-intent-unfulfilled', message: !workflow || !executed
         ? '本次 /workflow 意图尚未由原任务的实际工作图执行证明；文字说明与普通工具调用不代替 Workflow。'
         : '本次 /workflow 的原工作图尚未完成；保留节点、Job 与未完成事实，未另建任务或重放动作。' })

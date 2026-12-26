@@ -415,6 +415,7 @@ export class DocumentToolGateway implements ToolGateway {
     return !!this.options.resolveFilePath && !!this.options.openHtmlPreview && !!this.hostTools.supportContext().htmlActions
   }
 
+  supportsPlanAuthors() { return this.hostTools.supportContext().nativeDelegation }
   ordinaryTools(options?: { external?: boolean; runId?: string }) {
     const support = this.hostTools.supportContext()
     const roles = options?.runId && options.external ? this.runImageRoles(options.runId) : undefined

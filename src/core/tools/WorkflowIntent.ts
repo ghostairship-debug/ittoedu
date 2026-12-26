@@ -200,7 +200,11 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     const output = task.output
     const file = output?.path.replace(/\\/g, '/')
     const slides = output?.slides, program = output?.program
-    const format = output?.format ?? (slides ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
+    // One explicitly named native HTML source can use the existing text publication.
+    // The runner checks the frozen inputs before it omits tools from the request.
+    const page = !program && !slides && file && /\.html?$/i.test(file) && output?.format !== 'json'
+      && !task.executor && !task.skills?.length && (!task.capabilityProfile || task.capabilityProfile === 'general')
+    const format = output?.format ?? (slides || page ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
     if (program && (slides || format === 'json' || !file || !/\.html?$/i.test(file)))
       throw new WorkflowIntentError('output.program 需要独立的 HTML 入口，不能同时指定 slides 或 JSON。')
     if (slides && (format !== 'text' || !file || !/\.(?:md|markdown)$/i.test(file)))
@@ -209,7 +213,8 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     const product: WorkflowProductContract | undefined = file ? { file, ...(format ? { format } : {}),
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
     const manuscript = !program && product?.format === 'text' && slides !== undefined
-    const contract = manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
+    const contract = page ? '\n直接返回完整 HTML 源码，宿主负责保存。'
+      : manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
       : product && program ? '\n将完整互动源码写入 ' + product.file + '，素材按实际相对路径引用。宿主从同组文件装配 GLX。'
       : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
       + (product.requiredKeys?.length ? 'JSON 顶层必须是对象并含字段：' + product.requiredKeys.join('、') + '。' : '')
@@ -222,7 +227,8 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
       ...(task.skills ? { skills: task.skills } : {}),
       ...(task.executor ? { executor: task.executor } : {}),
-      delegation: { ...(product && !manuscript ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
+      ...(page ? { singlePass: true } : {}),
+      delegation: { ...(product && !manuscript && !page ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
       ...(product ? { product } : {}),
     })
     let delivered = id

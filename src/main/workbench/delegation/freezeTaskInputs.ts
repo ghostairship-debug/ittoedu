@@ -48,7 +48,27 @@ export interface TaskInputFreezePorts {
   disk(source: string): Promise<{ name: string; bytes: Uint8Array; version: string }>
 }
 const encoder = new TextEncoder()
-const textExtension = /\.(?:html?|css|[cm]?js|[jt]sx?|json|md|markdown|txt|svg)$/i
+const textExtension = /\.(?:html?|css|[cm]?js|[jt]sx?|json|md|markdown|txt|csv|tsv|svg)$/i
+
+/** Only complete frozen originals can replace the worker's file reader.
+ * Never use an attachment excerpt or a partial rendering of a workbook here. */
+export function completeAuthorTexts(sources: readonly PreparedTaskSource[]) {
+  const result: { name: string; text: string }[] = []
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let remaining = MODEL_DELIVERY_BYTES
+  for (const { name, bytes, mimeType, modelRole } of sources) {
+    if (modelRole === 'standard-runtime' || bytes.byteLength > remaining
+      || !mimeType.startsWith('text/') && !textExtension.test(name)) return
+    let text: string
+    try { text = decoder.decode(bytes) } catch { return }
+    if (text.includes('\0')) return
+    const item = { name, text }
+    remaining -= modelJsonBytes(item)
+    if (remaining < 0) return
+    result.push(item)
+  }
+  return result
+}
 const modelView = (source: string, version: string, text: string) => ({ mimeType: 'text/plain',
   text: text.length <= 64_000 ? text : text.slice(0, 64_000) + `\n[模型表示省略 ${text.length - 64_000} 字符；完整来源已冻结，可沿 read 继续读取]`,
   read: { source, version, ...(text.length > 64_000 ? { offset: 64_000 } : {}) } })

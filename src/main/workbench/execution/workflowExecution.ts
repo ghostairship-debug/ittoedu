@@ -300,7 +300,7 @@ export function workflowUnfinished(state: WorkflowState): string[] {
 /** A new instruction must reach the planner before an old graph can dispatch effects. */
 export function workflowNeedsReview(record: ExecutionRunRecord): boolean {
   const state = record.workflow
-  if (!state) return false
+  if (!state || state.status === 'exited') return false
   const count = record.steering?.filter(value => !value.senderRunId).length ?? 0
   return !state.reviewedInput || state.reviewedInput.runId !== record.runId || state.reviewedInput.steeringCount !== count
 }

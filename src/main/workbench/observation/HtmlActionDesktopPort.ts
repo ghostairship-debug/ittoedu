@@ -11,6 +11,7 @@ import { waitForCaptureFramePaint } from './captureFramePaint'
 import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadline'
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
 import { runPreviewGesture, type GestureEvidence } from './previewGesture'
+import { previewChangeScript } from './previewChange'
 
 export interface HtmlActionCapture { png: Uint8Array; width: number; height: number; coverage?: ObservationResult['coverage'] }
 export type HtmlActionDiagnostic = HtmlPreviewDiagnostic
@@ -51,6 +52,8 @@ export interface HtmlActionFramePort {
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
   onDiagnostic(context: PageActionAutomationContext, frameToken: string, receive: (diagnostic: HtmlActionDiagnostic) => void): () => void
+  onChange?(context: PageActionAutomationContext, frameToken: string, scope: HtmlPageState['observationScope'],
+    receive: (text: string | null) => void): () => void
 }
 
 function contentsFor(context: PageActionAutomationContext): WebContents {
@@ -724,6 +727,43 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const bitmap = await deadline.wait('capture', () => contents.capturePage({ x, y, width, height }))
     frameFor(context, frameToken)
     return capture(bitmap, minimum)
+  }
+
+  onChange(context: PageActionAutomationContext, frameToken: string, scope: HtmlPageState['observationScope'],
+    receive: (text: string | null) => void): () => void {
+    const { contents, frame } = frameFor(context, frameToken)
+    const observed = new Set(scope?.frames.filter(item => item.status === 'observed').map(item => item.frameId))
+    const frames = frame.framesInSubtree.filter(child => child === frame || observed.has(child.frameTreeNodeId))
+    const cancel = 'preview-stop-' + randomUUID()
+    const script = previewChangeScript(cancel)
+    let stopped = false
+    const close = () => { if (!stopped) receive(null) }
+    const listen = async (child: WebFrameMain) => {
+      try {
+        while (!stopped) {
+          const text = await child.executeJavaScript(script) as unknown
+          if (stopped) return
+          if (typeof text !== 'string' || !text || child.detached || child.isDestroyed()) return close()
+          frameFor(context, frameToken)
+          if (child !== frame && !(await ownerGeometry(child))?.visible) return
+          if (!stopped) receive(text)
+        }
+      } catch { close() }
+    }
+    contents.once('destroyed', close)
+    contents.once('render-process-gone', close)
+    for (const child of frames) void listen(child)
+    return () => {
+      stopped = true
+      contents.off('destroyed', close)
+      contents.off('render-process-gone', close)
+      for (const child of frames) {
+        try {
+          if (!child.detached && !child.isDestroyed())
+            void child.executeJavaScript('dispatchEvent(new Event(' + JSON.stringify(cancel) + '))').catch(() => {})
+        } catch { /* Closing a renderer can destroy its frame before IPC. */ }
+      }
+    }
   }
 
   onDiagnostic(context: PageActionAutomationContext, frameToken: string,
