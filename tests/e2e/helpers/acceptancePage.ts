@@ -36,9 +36,9 @@ export async function exportOffline(app: ElectronApplication, page: Page, name: 
   }, destination)
   try {
     await editor.getByRole('button', { name: '导出离线网页', exact: true }).click({ timeout: 15_000 })
-    const notice = editor.locator('.html-document-editor > .toast')
+    const notice = editor.locator('[role="status"], [role="alert"]').filter({ has: page.getByRole('button', { name: '关闭导出提示', exact: true }) })
     await notice.waitFor({ state: 'visible', timeout: 60_000 })
-    const message = await notice.locator('.toast__content').innerText()
+    const message = await notice.innerText()
     if (await notice.getAttribute('role') === 'alert') throw new Error(message)
     if (!message.includes(destination) || !(await stat(destination)).size) throw new Error(`未确认离线文件写入。\n${message}`)
     return message
