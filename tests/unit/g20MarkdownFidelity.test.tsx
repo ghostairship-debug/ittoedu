@@ -47,6 +47,54 @@ it('M05 edits only the second repeated paragraph and retains IDs, surrounding wh
   const list = parsed.document.content.blocks[3], nextList = after.document.content.blocks[3]
   expect(list.type === 'list' && nextList.type === 'list' && nextList.items[0].id).toBe(list.type === 'list' && list.items[0].id)
 })
+it('maps a reversed Markdown selection across CRLF in both views and retains the raw selection for edits', () => {
+  const file = '# 湖面\r\n\r\n重复段\r\n\r\n重复段\r\n', parsed = parse(file)
+  const factory = vi.spyOn(sessions, 'createLayoutEditor'), target = vi.fn(), draft = vi.fn()
+  render(<SharedDocumentEditor document={parsed.document} sourceMap={parsed.sourceMap} sourceDraft={file} revision={file}
+    initialMode="layout" target="file" onContextualTargetChange={target} onDraft={draft}
+    onChange={() => true} onUndo={() => {}} onRedo={() => {}} />)
+  const body = () => (factory.mock.results.at(-1)!.value as ReturnType<typeof sessions.createLayoutEditor>).view
+  let at = 0
+  body().state.doc.descendants((node, pos) => { if (node.text === '重复段') at = pos })
+  act(() => body().dispatch(body().state.tr.setSelection(TextSelection.create(body().state.doc, at + 2, at))))
+  fireEvent.click(screen.getByRole('button', { name: '源码' }))
+  const raw = SourceView.findFromDOM(screen.getByLabelText('正文源文编辑'))!
+  const from = raw.state.doc.line(5).from, offset = file.lastIndexOf('重复段')
+  expect(raw.state.selection.main).toMatchObject({ anchor: from + 2, head: from })
+  expect(target).toHaveBeenLastCalledWith(expect.objectContaining({ ranges: [{ from: offset, to: offset + 2, before: '重复' }] }))
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  expect(body().state.selection).toMatchObject({ anchor: at + 2, head: at })
+  fireEvent.click(screen.getByRole('button', { name: '源码' }))
+  const edit = SourceView.findFromDOM(screen.getByLabelText('正文源文编辑'))!
+  act(() => edit.dispatch(edit.state.replaceSelection('新')))
+  expect(draft).toHaveBeenLastCalledWith(file.slice(0, offset) + '新段\r\n', [])
+})
+it('returns from the final source newline to the end of the last visible paragraph', () => {
+  const file = '# 湖面\r\n\r\n末段\r\n', parsed = parse(file), factory = vi.spyOn(sessions, 'createLayoutEditor')
+  render(<SharedDocumentEditor document={parsed.document} sourceMap={parsed.sourceMap} sourceDraft={file} revision={file}
+    initialMode="source" target="file" onDraft={() => {}} onChange={() => true} onUndo={() => {}} onRedo={() => {}} />)
+  const raw = SourceView.findFromDOM(screen.getByLabelText('正文源文编辑'))!
+  act(() => raw.dispatch({ selection: { anchor: raw.state.doc.length } }))
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  const { view } = factory.mock.results[0].value as ReturnType<typeof sessions.createLayoutEditor>
+  expect(view.state.selection.$head.parent.textContent).toBe('末段')
+  expect(view.state.selection.$head.parentOffset).toBe(2)
+})
+it('focuses the link field without replacing body text and returns to the body after Escape', () => {
+  const parsed = parse('湖岸散步')
+  render(<SharedDocumentEditor document={parsed.document} sourceMap={parsed.sourceMap} sourceDraft="湖岸散步" revision="0"
+    initialMode="layout" target="file" onDraft={() => {}} onChange={() => true} onUndo={() => {}} onRedo={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: '链接' }))
+  const field = screen.getByLabelText('链接地址')
+  expect(field).toHaveFocus()
+  fireEvent.change(field, { target: { value: '#湖岸' } })
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+  expect(field).toHaveFocus()
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(screen.queryByLabelText('链接地址')).toBeNull()
+  expect(screen.getByLabelText('正文编辑')).toHaveFocus()
+  expect(screen.getByLabelText('正文编辑')).toHaveTextContent('湖岸散步')
+})
 it('M05 real editor keeps source bytes on body input and renders incomplete source as a repairable fragment', () => {
   const source = '# 标题\n\n原文😀\n\n[链接](https://e.com)\n', initial = parse(source), factory = vi.spyOn(sessions, 'createLayoutEditor')
   const handle = createRef<SharedDocumentEditorHandle>(), saved: string[] = []

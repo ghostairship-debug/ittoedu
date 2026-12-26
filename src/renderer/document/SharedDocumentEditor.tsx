@@ -29,7 +29,8 @@ import { foldGutter, foldEffect } from '@codemirror/language'
 import { parseDocumentMarkdown, serializeDocumentMarkdown, type MarkdownDocument, type MarkdownOptions } from '../../shared/document/markdown'
 import type { DocumentDiagnostic, DocumentSelection, DocumentContextSelection, DocumentPoint } from '../../shared/document/ports'
 import { mapDocumentSelectionToSource, slotKey, type MarkdownSourceMap } from '../../shared/document/markdownSourceMap'
-import { editorOffset, sourceOffset } from '../documentFiles/plainTextSourceMapping'
+import { editorOffset, editorText, reconcileEditorText, sourceOffset } from '../documentFiles/plainTextSourceMapping'
+import { sourceNavigation } from '../documentFiles/sourceNavigation'
 import type { TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { buildFlowTextStyleCss } from '../../shared/flowRichText'
 import { Plugin, PluginKey } from 'prosemirror-state'
@@ -500,14 +501,31 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       label: selection.kind === 'cells' ? '所选单元格' : selection.kind === 'text' && selection.anchor.blockId !== selection.head.blockId ? '所选内容' : labels[block?.type ?? ''] ?? '所选对象',
       ...(mapped?.status === 'unmapped' ? { message: mapped.message } : {}) })
   }
+  // CodeMirror counts one position per line break. Document targets, diagnostics and
+  // Markdown source maps use offsets in the original file, including both halves of CRLF.
+  function visiblePosition(raw: number) { return editorOffset(draft.current, raw) }
+  function sourcePieces(preview: DocumentEditPreview) {
+    const pieces = sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))
+    if (!draft.current.includes('\r')) return pieces
+    return pieces.map(piece => ({ ...piece, from: visiblePosition(piece.from), to: visiblePosition(piece.to),
+      protectedFrom: piece.protectedFrom === undefined ? undefined : visiblePosition(piece.protectedFrom),
+      protectedTo: piece.protectedTo === undefined ? undefined : visiblePosition(piece.protectedTo) }))
+  }
   function publishSourceSelection(view: SourceView) {
     if (sourceComposing.current) { publishContextualTarget(null); return }
-    const ranges = view.state.selection.ranges.filter(range => !range.empty).map(range => ({ from: range.from, to: range.to, before: draft.current.slice(range.from, range.to) }))
+    const ranges = view.state.selection.ranges.filter(range => !range.empty).map(range => {
+      const from = sourceOffset(draft.current, range.from), to = sourceOffset(draft.current, range.to)
+      return { from, to, before: draft.current.slice(from, to) }
+    })
     if (!ranges.length) { publishContextualTarget(null); return }
     publishContextualTarget({ selection: null, ranges, revision: latest.current.revision, mode: 'source', source: draft.current, label: '所选源文' })
   }
   function readSourceText(document: SourceText): string {
-    if (sourceText.current?.document !== document) sourceText.current = { document, value: document.toString() }
+    if (sourceText.current?.document !== document) {
+      const visible = document.toString()
+      const value = markdownFile && draft.current.includes('\r') ? reconcileEditorText(draft.current, visible) : visible
+      sourceText.current = { document, value }
+    }
     return sourceText.current.value
   }
   function acceptSourceDocument(document: SourceText) {
@@ -782,26 +800,33 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         const caret = markdownFile && selected.anchor === selected.head ? sourceOffset(draft.current, selected.head) : undefined
         const unit = caret === undefined ? undefined : mapRef.current.blocks.find(block => block.from <= caret && block.to >= caret)
           ?.slots.flatMap(slot => slot.units).find(unit => unit.from === caret || unit.to === caret)
-        const from = unit?.from ?? caret ?? Math.min(selected.anchor, selected.head)
-        const to = unit?.to ?? caret ?? Math.max(selected.anchor, selected.head)
+        const from = unit?.from ?? caret ?? sourceOffset(draft.current, Math.min(selected.anchor, selected.head))
+        const to = unit?.to ?? caret ?? sourceOffset(draft.current, Math.max(selected.anchor, selected.head))
         const range = layoutPreviewRange(state.doc, { editId: 'mode-selection', target: { kind: 'markdown-range', from, to }, value: '', cancel() {} }, mapRef.current)
         if (range) {
           const selection = unit ? TextSelection.create(state.doc, caret === unit.from ? range.from : range.to)
             : TextSelection.create(state.doc, selected.anchor <= selected.head ? range.from : range.to, selected.anchor <= selected.head ? range.to : range.from)
           editor.view.updateState(state.apply(state.tr.setSelection(selection)))
+        } else if (caret === draft.current.length) {
+          // The final line break in a file has no corresponding glyph in the last paragraph.
+          editor.view.updateState(state.apply(state.tr.setSelection(Selection.atEnd(state.doc))))
         }
       } else if (layoutSelection.current) {
         try { editor.view.updateState(editor.view.state.apply(editor.view.state.tr.setSelection(Selection.fromJSON(editor.view.state.doc, layoutSelection.current)))) } catch { /* The owner may have replaced the selected block. */ }
       }
       setInputActive(editor.isInputActive())
-      if (focusAfterSwitch.current) { editor.setInputActive(true); editor.view.focus(); focusAfterSwitch.current = false }
+      if (focusAfterSwitch.current) {
+        editor.setInputActive(true); editor.view.focus(); focusAfterSwitch.current = false
+        // ProseMirror ignores scrolling until the DOM selection belongs to its view.
+        if (markdownFile && editor.view.dom.clientHeight) editor.view.dispatch(editor.view.state.tr.scrollIntoView())
+      }
       queueMicrotask(() => { if (layout.current === editor) updateActiveBlock(editor.view.state) })
       return () => { reportLayoutMount?.(null); setActiveBlock(null); layoutSelection.current = editor.view.state.selection.toJSON(); editor.destroy(); if (layout.current === editor) layout.current = null }
     }
     if (mode === 'source' && sourceHost.current) {
       const materializedLayout = deferredLayoutSource && !sourceInvalid.current && !restoredDiagnostics.current
       if (materializedLayout) materializeSource(true)
-      source.current = new SourceView({ parent: sourceHost.current, state: SourceState.create({ doc: draft.current, extensions: [SourceState.allowMultipleSelections.of(true), sourcePinnedSelectionField, ...sourcePreviewExtensions(previewBlocked), markdown(), lineNumbers(), foldGutter(), SourceView.lineWrapping, SourceState.readOnly.of(Boolean(latest.current.readOnly)),
+      source.current = new SourceView({ parent: sourceHost.current, state: SourceState.create({ doc: draft.current, extensions: [SourceState.allowMultipleSelections.of(true), sourcePinnedSelectionField, ...sourcePreviewExtensions(previewBlocked), markdown(), lineNumbers(), foldGutter(), SourceView.lineWrapping, sourceNavigation, SourceState.readOnly.of(Boolean(latest.current.readOnly)),
         SourceView.contentAttributes.of({ 'aria-label': '正文源文编辑' }),
         sourceKeymap.of([{ key: 'Mod-z', run: () => { void navigateHistory('undo'); return true } }, { key: 'Mod-Shift-z', run: () => { void navigateHistory('redo'); return true } }, { key: 'Mod-y', run: () => { void navigateHistory('redo'); return true } }]),
         SourceView.domEventHandlers({ compositionstart: () => { sourceComposing.current = true }, compositionend: (_event, view) => {
@@ -815,8 +840,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         }),
       ] }) })
       const editor = source.current
-      if (sourceSelection.current) editor.dispatch({ selection: { anchor: Math.min(editor.state.doc.length, sourceSelection.current.anchor), head: Math.min(editor.state.doc.length, sourceSelection.current.head) }, effects: SourceView.scrollIntoView(Math.min(editor.state.doc.length, sourceSelection.current.anchor)) })
-      const folds = [...draft.current.matchAll(/^```cw-object-v1\s*\n[\s\S]*?^```/gm)].map(match => foldEffect.of({ from: match.index! + match[0].indexOf('\n'), to: match.index! + match[0].length - 3 }))
+      if (sourceSelection.current) editor.dispatch({ selection: { anchor: Math.min(editor.state.doc.length, sourceSelection.current.anchor), head: Math.min(editor.state.doc.length, sourceSelection.current.head) }, scrollIntoView: true })
+      const folds = [...editor.state.doc.toString().matchAll(/^```cw-object-v1\s*\n[\s\S]*?^```/gm)].map(match => foldEffect.of({ from: match.index! + match[0].indexOf('\n'), to: match.index! + match[0].length - 3 }))
       if (folds.length) source.current.dispatch({ effects: folds })
       publishSourceSelection(editor)
       if (!draftSession.rejected && !materializedLayout) {
@@ -844,11 +869,11 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     draft.current = text
     if (source.current) {
       syncingSource.current = true
-      const previous = readSourceText(source.current.state.doc)
-      let from = 0, before = previous.length, after = text.length
-      while (from < before && from < after && previous[from] === text[from]) from++
-      while (before > from && after > from && previous[before - 1] === text[after - 1]) { before--; after-- }
-      source.current.dispatch({ changes: { from, to: before, insert: text.slice(from, after) }, effects: sourcePreviewEffect.of(null) })
+      const previous = source.current.state.doc.toString(), visible = editorText(text)
+      let from = 0, before = previous.length, after = visible.length
+      while (from < before && from < after && previous[from] === visible[from]) from++
+      while (before > from && after > from && previous[before - 1] === visible[after - 1]) { before--; after-- }
+      source.current.dispatch({ changes: { from, to: before, insert: visible.slice(from, after) }, effects: sourcePreviewEffect.of(null) })
       syncingSource.current = false
     }
     const parsed = deferredLayoutSource && props.sourceDraft === undefined ? { status: 'valid' as const, document: projection.current.document, sourceMap: projection.current.sourceMap, diagnostics: [] }
@@ -876,7 +901,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       sourceMapForTargets(allPreviews.map(preview => preview.target))
       view.dispatch(view.state.tr.setMeta(layoutPreviewKey, allPreviews.flatMap(preview => layoutPreviewRanges(view.state.doc, preview, mapRef.current))))
     }
-    if (source.current) source.current.dispatch({ effects: sourcePreviewEffect.of(allPreviews.flatMap(preview => sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))) })
+    if (source.current) source.current.dispatch({ effects: sourcePreviewEffect.of(allPreviews.flatMap(sourcePieces)) })
   }, [mode, allPreviews, props.revision, props.document])
   useEffect(() => {
     // A current field owns selection; a late body revision must not republish its retained PM target.
@@ -894,7 +919,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   function clearDocumentSelection(targets?: readonly ExecutionSelectionTarget[]) {
     const raw = source.current
     if (raw && targets) {
-      const removed = targets.flatMap(target => !isDocumentRange(target) ? [] : sourcePreviewRanges({ editId: 'remove-selection', target, value: '', cancel() {} }, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))
+      const removed = targets.flatMap(target => !isDocumentRange(target) ? [] : sourcePieces({ editId: 'remove-selection', target, value: '', cancel() {} }))
       const retained = raw.state.selection.ranges.filter(selected => !removed.some(value => selected.from < value.to && selected.to > value.from))
       if (retained.length === raw.state.selection.ranges.length) return
       raw.dispatch({ selection: retained.length ? SourceSelection.create(retained) : SourceSelection.cursor(raw.state.selection.main.head) })
@@ -911,7 +936,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (!isDocumentRange(target)) return null
       sourceMapForTargets([target])
       const preview = { editId: 'card-result', target, value: '', cancel() {} }
-      const pieces = mode === 'layout' && layout.current ? layoutPreviewRanges(layout.current.view.state.doc, preview, mapRef.current) : sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))
+      const pieces = mode === 'layout' && layout.current ? layoutPreviewRanges(layout.current.view.state.doc, preview, mapRef.current) : sourcePieces(preview)
       return pieces.length ? { from: Math.min(...pieces.map(piece => piece.from)), to: Math.max(...pieces.map(piece => piece.to)), pieces } : null
     }
     const clear = workbenchSelection.registerSelectionClearer(props.cardDocumentId, clearDocumentSelection)
@@ -951,7 +976,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       const view = layout.current.view
       view.dispatch(view.state.tr.setMeta(pinnedSelectionKey, [...pins.flatMap(pin => layoutPreviewRanges(view.state.doc, pin, mapRef.current)), ...(localPin?.mode === 'layout' && localPin.revision === props.revision ? [localPin] : [])]))
     }
-    if (source.current) source.current.dispatch({ effects: sourcePinnedSelectionEffect.of([...pins.flatMap(pin => sourcePreviewRanges(pin, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))), ...(localPin?.mode === 'source' && localPin.revision === props.revision ? [localPin] : [])]) })
+    if (source.current) source.current.dispatch({ effects: sourcePinnedSelectionEffect.of([...pins.flatMap(sourcePieces), ...(localPin?.mode === 'source' && localPin.revision === props.revision ? [localPin] : [])]) })
   }, [mode, props.pinnedTargets, props.revision, fallbackMap, localPin])
   useImperativeHandle(ref, () => ({
     objectPointer: acceptObjectPointer,
@@ -1126,6 +1151,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     publishContextualTarget(null)
     if (mode === 'layout') {
       if (!layout.current?.flush()) return
+      if (linkTarget.current) closeLink(false)
       if (deferredLayoutSource) materializeSource(true)
       const state = layout.current.view.state, anchor = editorPositionToPoint(state.doc, state.selection.anchor), head = editorPositionToPoint(state.doc, state.selection.head)
       if (markdownFile && state.selection.empty && anchor) {
@@ -1134,11 +1160,14 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         const units = mapRef.current.blocks.find(block => block.blockId === anchor.blockId)
           ?.slots.find(slot => slot.key === slotKey(anchor.slot))?.units
         const raw = units?.[anchor.offset - 1]?.to ?? units?.[anchor.offset]?.from
-        const position = raw === undefined ? null : editorOffset(draft.current, raw)
+        const position = raw === undefined ? null : visiblePosition(raw)
         sourceSelection.current = position === null ? null : { anchor: position, head: position }
       } else if (anchor && head) {
         const mapped = mapDocumentSelectionToSource(draft.current, mapRef.current, { kind: 'text', revision: latest.current.revision, anchor, head })
-        if (mapped.status === 'mapped' && mapped.ranges.length) { const from = mapped.ranges[0].from, to = mapped.ranges.at(-1)!.to; sourceSelection.current = state.selection.anchor <= state.selection.head ? { anchor: from, head: to } : { anchor: to, head: from } }
+        if (mapped.status === 'mapped' && mapped.ranges.length) {
+          const from = visiblePosition(mapped.ranges[0].from), to = visiblePosition(mapped.ranges.at(-1)!.to)
+          sourceSelection.current = state.selection.anchor <= state.selection.head ? { anchor: from, head: to } : { anchor: to, head: from }
+        }
       }
       focusAfterSwitch.current = true; setMode('source')
     }
@@ -1154,7 +1183,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   }
   function locateDiagnostic(diagnostic: DocumentDiagnostic) {
     if (sourceComposing.current || layout.current && !layout.current.flush()) return
-    const anchor = Math.min(draft.current.length, diagnostic.offset), head = Math.min(draft.current.length, Math.max(diagnostic.offset, diagnostic.endOffset))
+    const anchor = visiblePosition(diagnostic.offset), head = visiblePosition(Math.max(diagnostic.offset, diagnostic.endOffset))
     sourceSelection.current = { anchor, head }; publishContextualTarget(null)
     if (source.current) { source.current.dispatch({ selection: { anchor, head }, effects: SourceView.scrollIntoView(anchor) }); source.current.focus() }
     else { focusAfterSwitch.current = true; setMode('source') }
@@ -1299,6 +1328,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const node = selection instanceof NodeSelection ? selection.node : null
     const data = node?.type.name === 'math' || node?.type.name === 'formula' ? node.attrs.data : null
     setMathDraft({ latex: data?.latex ?? 'x^2', accessibleText: data?.accessibleText ?? '', display: documentScope && node?.type.name === 'formula', formulaId: data?.formulaId ?? crypto.randomUUID(), from: selection.from, to: selection.to,existing:Boolean(data) })
+  }
+  function closeLink(restoreFocus = true) {
+    linkTarget.current?.release()
+    linkTarget.current = null
+    setLinkDraft(null)
+    if (restoreFocus) layout.current?.view.focus()
   }
   function openLink() {
     const editor = layout.current
@@ -1461,16 +1496,22 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       {preserveButton}{discardButton}
     </div>
   const editorForms = <>
-    {linkDraft !== null && <form className="shared-document-form" aria-label="链接编辑" onSubmit={event => {
+    {linkDraft !== null && <form className="shared-document-form" aria-label="链接编辑" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault(); event.stopPropagation(); closeLink()
+    }} onSubmit={event => {
       event.preventDefault(); const editor = layout.current; if (!editor) return
       if (linkDraft && !/^(https?:|mailto:|#|\.\/|\.\.\/)/i.test(linkDraft)) { fail('请输入 https、mailto 或文档内相对链接'); return }
       editor.boundary(); const state = editor.view.state,selection=linkTarget.current?.resolve() ?? state.selection
       if (!linkDraft) editor.view.dispatch(state.tr.removeMark(selection.from, selection.to, documentEditorSchema.marks.link))
       else if (selection.empty) editor.view.dispatch(state.tr.insertText(linkDraft,selection.from,selection.to).addMark(selection.from, selection.from + linkDraft.length, documentEditorSchema.marks.link.create({ href: linkDraft })))
       else editor.view.dispatch(state.tr.addMark(selection.from, selection.to, documentEditorSchema.marks.link.create({ href: linkDraft })))
-      linkTarget.current?.release();linkTarget.current=null
-      setLinkDraft(null); editor.view.focus()
-    }}><label>链接地址<input aria-label="链接地址" value={linkDraft} onChange={event => setLinkDraft(event.target.value)} /></label><button type="submit">应用链接</button><button type="button" onClick={() => setLinkDraft(null)}>取消</button></form>}
+      closeLink()
+    }}>
+      <label>链接地址<input autoFocus aria-label="链接地址" value={linkDraft} onChange={event => setLinkDraft(event.target.value)} /></label>
+      <button type="submit">应用链接</button>
+      <button type="button" onClick={() => closeLink()}>取消</button>
+    </form>}
     {mathDraft && <div className="shared-document-form shared-document-form--formula" aria-label="公式编辑">
       <LatexFormulaAuthoringEditor id={mathDraft.formulaId} latex={mathDraft.latex} displayMode={mathDraft.display} accessibleText={mathDraft.accessibleText} autoFocus onCommit={applyMath} onCancel={() => setMathDraft(null)} />
       <label>朗读说明<input value={mathDraft.accessibleText} onChange={event => setMathDraft({ ...mathDraft, accessibleText: event.target.value })} /></label>

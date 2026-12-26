@@ -14,6 +14,7 @@ import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { EditorView, keymap } from '@codemirror/view'
 import { applyEditorChanges, editorText, sourceOffset, editorOffset } from './plainTextSourceMapping'
 import { loadSourceLanguage } from './sourceLanguage'
+import { sourceNavigation } from './sourceNavigation'
 
 export interface PlainTextDocumentEditorHandle {
   flush(): { ready: boolean; source: string }
@@ -85,7 +86,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     }
     let composition: { before: EditorText; changes: ChangeSet } | undefined
     const editor = new EditorView({ parent, state: EditorState.create({ doc: draft.current, extensions: [
-      EditorView.lineWrapping,
+      EditorView.lineWrapping, sourceNavigation,
       language.current.of([]),
       syntaxHighlighting(defaultHighlightStyle),
       sourcePreviewExtensions(() => setIssue('正在生成的范围暂时只读，请先停止这一处生成。')),

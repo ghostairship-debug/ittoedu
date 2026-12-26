@@ -140,20 +140,21 @@
 
 .lesson-document-editor__markdown-body {
   flex: 1; min-height: 0; min-width: 0; overflow: auto;
-  padding: 18px clamp(12px, 2.5%, 28px) calc(18px + var(--assistant-clearance, 0px));
+  padding: 18px clamp(12px, 2.5%, 28px); margin-bottom: var(--assistant-clearance, 0px);
 }
 .lesson-document-editor__markdown-body > .shared-document-editor {
   max-width: 920px; margin-inline: auto; min-height: 100%; box-shadow: var(--shadow-md);
 }
 .lesson-document-editor__markdown-body > .shared-document-editor .ProseMirror { padding-bottom: 52px; }
 .plain-text-document-editor {
+  margin-bottom: var(--assistant-clearance, 0px);
   flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden;
   color-scheme: light; color: var(--text-primary); background: var(--canvas-bg);
 }
 .plain-text-document-editor .cm-editor { height: 100%; font-size: 14px; }
 .plain-text-document-editor .cm-editor.cm-focused { outline: none; }
 .plain-text-document-editor .cm-editor .cm-scroller { overflow: auto; line-height: 1.65; font-family: Consolas, "Microsoft YaHei", monospace; }
-.plain-text-document-editor .cm-editor .cm-content { padding: 18px clamp(12px, 3%, 36px) calc(28px + var(--assistant-clearance, 0px)); }
+.plain-text-document-editor .cm-editor .cm-content { padding: 18px clamp(12px, 3%, 36px) 28px; }
 .plain-text-document-editor .cm-editor .cm-content ::selection { background: var(--accent-soft); }
 
 :is(.lesson-document-editor--text,.lesson-document-editor--markdown,.lesson-document-editor--html) > :is(aside, [role=alert]):not(.document-save-notice),
