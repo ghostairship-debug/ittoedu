@@ -16,7 +16,23 @@ export interface ChangeReviewEntry {
   availability: ChangeReviewAvailability
   reason?: string
   /** Human-readable bounded preview; complete before bytes remain only in the local review store. */
-  preview?: { before: string; after: string; truncated: boolean }
+  preview?: { before: string; after: string; truncated: boolean; line?: number }
+  previewUnavailable?: boolean
+}
+
+/** Keep short originals intact. For longer changes, include the same context around the first difference. */
+export function textChangePreview(before: string, after: string): ChangeReviewEntry['preview'] {
+  let at = 0, line = 1
+  while (at < before.length && before[at] === after[at]) {
+    if (before[at] === '\n' || before[at] === '\r' && before[at + 1] !== '\n') line++
+    at++
+  }
+  if (at === before.length && at === after.length) return
+  if (Math.max(before.length, after.length) <= 4000) return { before, after, line, truncated: false }
+  let start = Math.max(0, at - 100)
+  if (/[\udc00-\udfff]/.test(before[start] ?? '')) start--
+  const excerpt = (text: string) => text.slice(start, at + 180).replace(/[\ud800-\udbff]$/, '')
+  return { before: excerpt(before), after: excerpt(after), line, truncated: true }
 }
 export interface ChangeReviewPage {
   total: number

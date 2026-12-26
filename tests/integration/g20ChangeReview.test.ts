@@ -52,7 +52,7 @@ it('shows receipt-backed changes, restores the verified version and enforces exa
   const page = await review.inspect(record, { limit: 1 })
   expect(page.files).toEqual([{ path: filename, entryIds: ['write-1'] }])
   expect(page.entries[0]).toMatchObject({ status: 'applied', availability: 'ready', beforeVersion: version('{"answer":1}\n'),
-    afterVersion: version('{"answer":2}\n') })
+    afterVersion: version('{"answer":2}\n'), preview: { before: '{"answer":1}\n', after: '{"answer":2}\n', truncated: false } })
   expect(await review.rollback(record, 'write-1', { workspaceRoot: root, permission: 'workspace' })).toMatchObject({ status: 'reverted', saved: true })
   expect(await fs.readFile(filename, 'utf8')).toBe('{"answer":1}\n')
   expect(await review.rollback(record, 'write-1', { workspaceRoot: root, permission: 'workspace' })).toMatchObject({ status: 'conflict' })
@@ -80,7 +80,7 @@ it('rejects a later user edit and preserves a newly created file before removing
   await fs.writeFile(filename, 'agent')
   await review.completeFileMutation({ runId: 'review-run', callId: tool.callId, result: tool.result! })
   await fs.writeFile(filename, 'human')
-  expect((await review.inspect(run(root, [tool]))).entries[0]).toMatchObject({ availability: 'conflict' })
+  expect((await review.inspect(run(root, [tool]))).entries[0]).toMatchObject({ availability: 'conflict', previewUnavailable: true })
   expect(await review.rollback(run(root, [tool]), tool.callId, { workspaceRoot: root, permission: 'workspace' }))
     .toMatchObject({ status: 'conflict' })
   expect(await fs.readFile(filename, 'utf8')).toBe('human')
@@ -157,6 +157,44 @@ it('uses the current document History head and refuses to undo a later human edi
   expect(await review.rollback(run(root, [second]), second.callId, { workspaceRoot: root, permission: 'workspace' }))
     .toMatchObject({ status: 'conflict' })
   expect(session.read().model).toMatchObject({ source: 'human' })
+})
+
+it.each(['file', 'missing'])('does not roll a patch back to a stale preflight %s after a human edit', async kind => {
+  const { AgentFileText } = await import('../../src/main/workbench/execution/AgentFileText')
+  const { root, host, review } = await setup(), filename = path.join(root, 'observation.md')
+  const text = new AgentFileText(host), context = { runId: 'review-run', workspaceRoot: root, permission: 'workspace' as const }
+  const initial = '集合：北门\n\n鸟类：灰雁\n', human = '集合：手改东门\n\n鸟类：灰雁\n', changed = human.replace('灰雁', '野鸭')
+  await fs.writeFile(filename, initial)
+  expect((await text.read(context, filename, 8000)).data).toMatchObject({ text: initial, truncated: false })
+  if (kind === 'missing') await fs.unlink(filename)
+  const callId = 'edit-later', patch = { oldText: '灰雁', newText: '野鸭' }
+  await review.prepareFileMutation({ runId: context.runId, callId, name: 'file.patch', paths: [filename] })
+  await fs.writeFile(filename, human)
+  const outcome = await text.patch(context, filename, patch, callId)
+  expect(outcome.data).toMatchObject({ beforeVersion: version(human), afterVersion: version(changed) })
+  const result = { kind: 'read' as const, data: outcome.data }
+  const record = run(root, [{ callId, providerCallId: callId, requestId: 'request', state: 'returned',
+    call: { name: 'file.patch', input: { path: filename, ...patch } }, result }])
+  await review.completeFileMutation({ runId: context.runId, callId, result, preview: outcome.reviewPreview })
+  const entry = (await review.inspect(record)).entries[0]
+  const reverted = await review.rollback(record, callId, { workspaceRoot: root, permission: 'workspace' })
+  expect(await fs.readFile(filename, 'utf8').catch(() => null)).toBe(changed)
+  expect(entry).toMatchObject({ availability: 'conflict' })
+  expect(entry?.preview).toBeUndefined()
+  expect(reverted.status).toBe('conflict')
+})
+
+it('never infers the first omitted character as a difference in a legacy review', async () => {
+  const { root, review } = await setup(), filename = path.join(root, 'legacy.txt')
+  const prefix = '相同'.repeat(2200), before = prefix + '甲', after = prefix + '乙'
+  await fs.writeFile(filename, after)
+  const tool = fileTool('legacy', filename, before, after)
+  await review.store.save({ schemaVersion: 1, runId: 'review-run', callId: tool.callId, name: tool.call.name, path: filename,
+    before: { kind: 'file', text: before, mode: (await fs.stat(filename)).mode, version: version(before) },
+    after: { version: version(after) } })
+  const entry = (await review.inspect(run(root, [tool]))).entries[0]
+  expect(entry?.preview).toBeUndefined()
+  expect(entry).toMatchObject({ availability: 'ready', previewUnavailable: true })
 })
 
 it('streams a large UTF-8 range and preserves complete before bytes for real rollback', async () => {

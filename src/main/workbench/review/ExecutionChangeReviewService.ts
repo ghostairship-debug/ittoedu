@@ -5,7 +5,7 @@ import { readUtf8File } from '../readUtf8File'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
-import type { ChangeReviewAvailability, ChangeReviewEntry, ChangeReviewPage, ChangeRollbackResult } from '../../../shared/workbench/executionReview'
+import { textChangePreview, type ChangeReviewAvailability, type ChangeReviewEntry, type ChangeReviewPage, type ChangeRollbackResult } from '../../../shared/workbench/executionReview'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createTextDriver } from '../../../core/drivers/TextDriver'
@@ -67,7 +67,7 @@ export class ExecutionChangeReviewService {
     return this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
   }
 
-  private async ordinaryFile(filename: string): Promise<{ version: string; text: string; mode: number; identity?: string }> {
+  private async ordinaryFile(filename: string) {
     return readUtf8File(filename, { limit: 4000 })
   }
   private currentFile(capture: ChangeReviewCapture) {
@@ -104,7 +104,7 @@ export class ExecutionChangeReviewService {
   }
 
   /** Call only after a committed tool return. A missing after snapshot keeps rollback unavailable. */
-  async completeFileMutation(input: { runId: string; callId: string; result: ToolResult }): Promise<void> {
+  async completeFileMutation(input: { runId: string; callId: string; result: ToolResult; preview?: ChangeReviewEntry['preview'] }): Promise<void> {
     try {
       const capture = await this.store.read(input.runId, input.callId)
       if (!capture) return
@@ -128,7 +128,8 @@ export class ExecutionChangeReviewService {
         if (current.version !== expected) return
         capture.after = { version: expected, mode: current.mode, ...(current.identity ? { identity: current.identity } : {}) }
       }
-      if (capture.after) await this.store.save(capture)
+      if (capture.after) await this.store.save(capture,
+        capture.before.kind === 'file' && data.beforeVersion === capture.before.version ? input.preview : undefined)
     } catch {
       // The canonical file/document receipt already succeeded. A review indexing failure must not rewrite that fact.
     }
@@ -199,19 +200,32 @@ export class ExecutionChangeReviewService {
       ...(isDocument ? { documentId: documentResult!.documentId } : {}), status, source,
       ...(capture?.before.kind === 'file' || capture?.before.kind === 'binary' ? { beforeVersion: capture.before.version } : {}),
       ...(capture?.after ? { afterVersion: capture.after.version } : {}), availability, ...(reason ? { reason } : {}) }
-    if (capture?.before.kind === 'file' && status === 'applied' && capture.after) {
-      const before = capture.before.text
-      let after = ''
-      try { const current = await this.ordinaryFile(capture.path); if (current.version === capture.after.version) after = current.text } catch { /* preview is optional */ }
-      entry.preview = { before: before.slice(0, 4000), after: after.slice(0, 4000), truncated: (capture.before.blob?.characters ?? before.length) > 4000 || after.length >= 4000 }
-    }
     if (entry.availability === 'ready' && capture?.after && source === 'host-file') {
+      const before = capture.before.kind === 'file' ? capture.before : undefined
+      // A patch can legitimately land on a newer file than the one captured
+      // before dispatch. That earlier snapshot cannot undo this receipt.
+      if ((before || capture.before.kind === 'missing') && typeof data?.beforeVersion === 'string'
+        && before?.version !== data.beforeVersion) {
+        entry.beforeVersion = data.beforeVersion
+        entry.availability = 'conflict'
+        entry.reason = '写入前文件已有其他修改，缺少当时的完整原稿。已保留当前文件，无法自动回退。'
+        return entry
+      }
+      if (before) entry.preview = this.store.preview(capture)
       try {
         const current = await this.currentFile(capture)
+        // Older captures have only a prefix. Never pair it with a later user edit.
+        if (before && !entry.preview && 'text' in current && current.version === capture.after.version) {
+          const prefix = before.text.slice(0, 4000)
+          entry.preview = textChangePreview(prefix, current.text)
+          if (entry.preview && (current.total > current.text.length || (before.blob?.characters ?? before.text.length) > prefix.length))
+            entry.preview.truncated = true
+        }
         if (!this.matchesAfter(current, capture.after) || this.live(capture.path)) {
           entry.availability = 'conflict'; entry.reason = '当前文件已改变或已由编辑器打开'
         }
       } catch { entry.availability = 'conflict'; entry.reason = '当前文件已不存在或不可读取' }
+      if (before && !entry.preview) entry.previewUnavailable = true
     }
     if (entry.availability === 'ready' && isDocument && documentResult?.operationId) {
       try {

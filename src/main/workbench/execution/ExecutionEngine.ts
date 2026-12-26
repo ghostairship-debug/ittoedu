@@ -5524,7 +5524,8 @@ export class ExecutionEngine {
                   !!create && !create.from)
               }
               if (tool.result && filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
-                await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
+                await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result,
+                  preview: outcome.reviewPreview })
             } else {
               if (route) throw new Error('当前连接缺少所需的工作空间或工具服务。')
               const officeMutation = !officeCard && !projectOffice && isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect'
