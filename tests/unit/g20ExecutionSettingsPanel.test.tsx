@@ -51,6 +51,27 @@ function setup() {
   return { api, state }
 }
 
+it('restores the keyboard save action after a disabled settings fieldset moves focus to the dialog', async () => {
+  const { api, state } = setup()
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  vi.mocked(api.saveProfile).mockImplementation(async input => {
+    await pending
+    state.profile = { ...state.profile, revision: 1, nativeConcurrencyLimit: input.nativeConcurrencyLimit }
+    return structuredClone(state.profile)
+  })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const save = await screen.findByRole('button', { name: '保存子任务设置' })
+  await waitFor(() => expect(save).toBeEnabled())
+  save.focus()
+  fireEvent.click(save)
+  expect(save).toBeDisabled()
+  // Chromium blurs a button inside a disabled fieldset, but jsdom doesn't.
+  screen.getByRole('dialog').focus()
+  await act(async () => { finish() })
+  expect(save).toHaveFocus()
+})
+
 it('D1 exposes default child capacity and saves a bounded new-task setting independently of model drafts', async () => {
   const { api, state } = setup()
   state.connections = [connected('connection')]
@@ -66,13 +87,19 @@ it('D1 exposes default child capacity and saves a bounded new-task setting indep
   fireEvent.change(capacity, { target: { value: '33' } })
   fireEvent.click(screen.getByRole('button', { name: '保存子任务设置' }))
   await screen.findByRole('alert')
+  expect(capacity).toHaveFocus()
   expect(api.saveProfile).not.toHaveBeenCalled()
   fireEvent.change(capacity, { target: { value: '16' } })
+  expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '保存子任务设置' }))
   await waitFor(() => expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 0,
     nativeConcurrencyLimit: 16, roles: { conversation: null, vision: null, imageGenerate: null, imageEdit: null } }))
   expect(screen.getByRole('status')).toHaveTextContent('新任务生效')
   expect(screen.getByLabelText('主力模型连接')).toHaveValue('connection')
+  fireEvent.change(capacity, { target: { value: '8' } })
+  expect(screen.queryByText(/子任务并发上限已保存/)).toBeNull()
+  expect(screen.getByText(/尚未保存.*16/)).toBeVisible()
+  expect(api.saveProfile).toHaveBeenCalledOnce()
 })
 
 it('R01 model routing converts output cap keys without deleting the selected cap or unrelated parameters', async () => {

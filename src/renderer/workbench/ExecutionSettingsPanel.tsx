@@ -101,6 +101,8 @@ function verifiedRoleCandidates(settings: ExecutionSettingsView, entry: Executio
 }
 const field: CSSProperties = { display: 'grid', gap: 5, minWidth: 0 }
 const grid: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(250px,100%),1fr))', gap: 12 }
+const concurrencyError = `子任务并发上限必须是 1–${MAX_NATIVE_CONCURRENCY_LIMIT} 的整数。`
+const concurrencySaved = '子任务并发上限已保存，新任务生效。正在运行的任务保持原配置。'
 const settingsSections = [
   ['account', '账号登录'], ['agents', '子任务'], ['models', '模型角色'],
   ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'], ['diagnostics', '诊断信息'],
@@ -187,6 +189,7 @@ function RecoveryDiagnostics({ read }: { read?: ExecutionSettingsPanelProps['rea
 export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
+  const actionFocus = useRef<HTMLButtonElement | null>(null), concurrencyInput = useRef<HTMLInputElement>(null)
   const [currentSection, setCurrentSection] = useState('account')
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [selectedId, setSelectedId] = useState('')
@@ -194,6 +197,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const [apiKey, setApiKey] = useState('')
   const [roles, setRoles] = useState(roleDrafts)
   const [profileRevision, setProfileRevision] = useState(0)
+  const savedConcurrency = settings?.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT
   const [nativeConcurrency, setNativeConcurrency] = useState(String(DEFAULT_NATIVE_CONCURRENCY_LIMIT))
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('')
   const [catalogRead, setCatalogRead] = useState<CatalogRead>()
@@ -272,10 +276,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       .finally(() => { if (generation.current === ticket) setBusy(false) })
     return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; switchFrom.current = undefined; setLoginId(''); priorFocus?.focus() }
   }, [open, api, entry])
-  // Loading settings or saving a change disables the initiating button and drops its focus.
+  // A disabled fieldset drops focus. Return to the action unless the user moved on.
   useEffect(() => {
-    const panel = dialog.current
-    if (open && panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+    const panel = dialog.current, button = actionFocus.current
+    if (!busy || !open) actionFocus.current = null
+    if (!open || !panel) return
+    if (!busy && button && panel.contains(button) && !button.matches(':disabled')
+      && (document.activeElement === panel || document.activeElement === document.body)) button.focus()
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
   }, [open, busy, catalogRead])
   const finishLogin = useCallback(async (target: ExecutionConnectionView, directoryError?: string) => {
     const ticket = generation.current, from = switchFrom.current
@@ -392,7 +400,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   }
   const perform = async (work: () => Promise<void>) => {
     if (!api || busy) return
-    const ticket = generation.current
+    const ticket = generation.current, origin = document.activeElement
+    actionFocus.current = origin instanceof HTMLButtonElement && dialog.current?.contains(origin) ? origin : null
     setBusy(true); setCatalogRead(undefined); setError(''); setStatus('')
     try { await work() }
     catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '设置未保存，请检查后重试。') }
@@ -453,14 +462,20 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setProfileRevision(saved.revision); setRoles(roleDrafts(saved)); await refresh()
     setStatus('模型角色已保存，将用于下次任务。正在进行的任务保持原配置。')
   })
-  const saveNativeConcurrency = () => perform(async () => {
+  const saveNativeConcurrency = () => {
     const parsed = executionNativeConcurrencySchema.safeParse(Number(nativeConcurrency))
-    if (!parsed.success) throw new Error(`子任务并发上限必须是 1–${MAX_NATIVE_CONCURRENCY_LIMIT} 的整数。`)
-    const saved = await api!.saveProfile({ expectedRevision: settings!.profile.revision,
-      roles: settings!.profile.roles, nativeConcurrencyLimit: parsed.data })
-    setProfileRevision(saved.revision); setNativeConcurrency(String(saved.nativeConcurrencyLimit ?? parsed.data)); await refresh()
-    setStatus('子任务并发上限已保存，新任务生效；正在运行的任务保持原配置。')
-  })
+    if (!parsed.success) {
+      setError(concurrencyError); setStatus(''); setCatalogRead(undefined)
+      concurrencyInput.current?.focus()
+      return
+    }
+    return perform(async () => {
+      const saved = await api!.saveProfile({ expectedRevision: settings!.profile.revision,
+        roles: settings!.profile.roles, nativeConcurrencyLimit: parsed.data })
+      setProfileRevision(saved.revision); setNativeConcurrency(String(saved.nativeConcurrencyLimit ?? parsed.data)); await refresh()
+      setStatus(concurrencySaved)
+    })
+  }
   const readCatalog = async (target: ExecutionConnectionView, origin: CatalogOrigin) => {
     if (!api || busy) return
     const ticket = generation.current, request = { key: catalogKey(target), origin }
@@ -790,8 +805,13 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <legend style={{ fontWeight: 600 }}>子任务协作</legend>
         <FitRow className="settings-actions">
         <label className="settings-count">子任务并发上限<input type="number" min={1} max={MAX_NATIVE_CONCURRENCY_LIMIT} step={1}
-          value={nativeConcurrency} onChange={event => setNativeConcurrency(event.target.value)} /></label>
+          ref={concurrencyInput} value={nativeConcurrency} onChange={event => {
+            setNativeConcurrency(event.target.value)
+            if (status === concurrencySaved) setStatus('')
+            if (error === concurrencyError) setError('')
+          }} /></label>
         <button type="button" className="secondary-button" onClick={() => void saveNativeConcurrency()}>保存子任务设置</button>
+        {settings && Number(nativeConcurrency) !== savedConcurrency && <small>尚未保存，当前上限为 {savedConcurrency}</small>}
         </FitRow>
         <small>默认 10，可设为 1–32；新任务生效。同一任务树共享上限，超出的子任务排队。</small>
       </fieldset>}
