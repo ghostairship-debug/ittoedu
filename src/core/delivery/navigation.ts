@@ -523,13 +523,26 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         const next = visit = {}
         next.ready = new Promise(resolve => { next.finish = resolve })
         ${shared ? `message.hidden = true
-        if (programs.has(id) && turn !== 'arrived' && (active || programs.origin(id) !== id)) {
-          programs.prepare(page, turn, () => visit === next).catch(() => false).then(ok => {
+        const switching = programs.has(id) && turn !== 'arrived'
+        const opening = switching && !active && programs.origin(id) === id ? '${deck.entryPageId ? 'entry' : 'program'}' : undefined
+        if (switching) {
+          if (opening) {
+            // Inline startup code can navigate, and needs a visible viewport.
+            active = page
+            index = pages.indexOf(page)
+            page.hidden = false
+            fit()
+          }
+          programs.prepare(page, turn, () => visit === next, opening).catch(() => false).then(position => {
             if (visit !== next) return
-            if (ok) return commit()
+            if (position) {
+              id = position
+              page = pageFor(id)
+              return commit()
+            }
             message.textContent = '原网页未能进入该页，请先完成当前步骤。 ×'
             message.hidden = false
-            if (!active) {
+            if (!active || opening) {
               const first = programs.origin(id)
               if (first && first !== id) return go(first)
               // A single copied scene can require the program's own start.
@@ -547,10 +560,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           ${variables ? 'next.restoring = true' : ''}
           camera = restore()
         }` : ''}
-        const pageChanged = active !== page
+        const pageChanged = ${shared ? '!!opening || ' : ''}active !== page
         ${cameras ? `if (!returning && camera === undefined)
           camera = cameras.find(c => c.pageId === id && c.initial && !c.block?.hidden)` : ''}
-        if (active && !returning) journey.move(current(), {pageId:id${cameras ? ',cameraId:camera?.id' : ''}})
+        if (active && !returning${shared ? ' && !opening' : ''}) journey.move(current(), {pageId:id${cameras ? ',cameraId:camera?.id' : ''}})
         ${transitions ? `const from = active?.style.transform
         moving?.cancel()` : ''}
         ${placements ? 'if (active) player.cancelPlacementClicks(active)' : ''}

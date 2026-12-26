@@ -5,7 +5,7 @@ type Step = PageView & { id: string }
 type Session = {
   steps: Map<number, string>
   frame?: HTMLIFrameElement
-  pending?: Promise<boolean>
+  pending?: Promise<string | false>
   entered?: boolean
 }
 type ViewBridge = {
@@ -41,26 +41,36 @@ export function programReader(pages: HTMLElement[], entries: Step[],
     }
     return group.frame
   }
-  async function prepare(page: HTMLElement, turn: 1 | -1 | undefined, current: () => boolean) {
+  async function prepare(page: HTMLElement, turn: 1 | -1 | undefined, current: () => boolean, opening?: 'entry' | 'program') {
     const step = byId.get(page.dataset.page!)!
     const group = groups.get(step.group)!
     const frame = ensure(page, group)
     const previous = group.pending
     // Let an accepted switch settle before starting the next one. Replaying a
     // click after a cancellation can otherwise create two answers or timers.
-    const request = group.pending = (async () => {
+    const request = group.pending = (async (): Promise<string | false> => {
       if (previous) await previous.catch(() => false)
       if (!current() || !await load(frame) || !current()) return false
       const pageApi = bridge(frame)
+      const before = pageApi?.current()
+      // A program can reopen its own saved scene before it emits any change.
+      // Adopt that position once, without playing a turn or adding a history item.
+      if (opening) {
+        if (before === undefined || before === 0) return step.id
+        const resumed = group.steps.get(before)
+        if (resumed && opening === 'program') {
+          group.entered = true
+          return resumed
+        }
+      }
       if (!pageApi) return false
-      const before = pageApi.current()
       // At startup zero can mean the opening cover. After a successful turn
       // zero is a real scene too; entering it again may reset an activity.
-      if (before === step.index && (step.index || group.entered)) return true
+      if (before === step.index && (step.index || group.entered)) return step.id
       const relative = turn && before !== undefined && before + turn === step.index ? turn : undefined
       const ok = await pageApi.show(step.index, step.key, relative)
       if (ok) group.entered = true
-      return ok
+      return ok && step.id
     })()
     try { return await request }
     finally { if (group.pending === request) group.pending = undefined }
