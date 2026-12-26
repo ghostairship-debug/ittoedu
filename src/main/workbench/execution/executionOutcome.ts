@@ -395,6 +395,8 @@ export function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToo
     if (retired) return retired.verificationRequired && !record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later))
     if(tool.call.name===USER_QUESTION_TOOL||tool.call.name==='task.note'||tool.call.name==='task.finish'||tool.call.name==='workflow') return false
     if(tool.notInvokedReason)return false
+    // Dispatch checkpoints 'executing' first. A stopped queue entry never reached the tool.
+    if (record.status === 'stopped' && tool.state === 'pending' && !tool.result && !tool.observationFailure) return false
     if(tool.state!=='returned'||unknownToolOutcome(tool))return true
     // Required visual verification remains unfinished until the same displayed state is observed successfully.
     if(tool.observationFailure&&(isViewObservationTool(tool.call.name)||tool.call.name==='html.observe')
