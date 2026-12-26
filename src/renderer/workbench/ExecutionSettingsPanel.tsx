@@ -192,6 +192,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
   const actionFocus = useRef<HTMLButtonElement | null>(null), concurrencyInput = useRef<HTMLInputElement>(null)
+  const saveConnectionButton = useRef<HTMLButtonElement>(null)
   const [currentSection, setCurrentSection] = useState('account')
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [selectedId, setSelectedId] = useState('')
@@ -651,6 +652,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
     return { message, label: fillKey ? '填写 API Key' : '查看连接', open: () => {
       if (selected && selected !== target && !hasConnectionChanges) choose(target)
       jumpTo('connections')
+      if (fillKey) saveConnectionButton.current?.scrollIntoView?.({ block: 'nearest' })
       dialog.current?.querySelector<HTMLElement>(fillKey ? 'input[aria-label="API Key"]' : 'select[aria-label="选择连接"]')?.focus()
     } }
   }
@@ -938,7 +940,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', initialConnect
           : changedKeyTarget ? '旧凭据不会用于新连接。请重新输入 API Key，留空将只保存配置。'
           : selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
         <FitRow className="settings-actions">
-          <button type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
+          <button ref={saveConnectionButton} type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
           {connection.authKind === 'oauth' && <button type="button" className="primary-button" onClick={() => void startLogin()} disabled={!selected || hasConnectionChanges || !settings?.secureStorageAvailable}>登录当前 ChatGPT 账号</button>}
           <button type="button" className="secondary-button" onClick={() => selected && void readCatalog(selected, 'connection')}
             disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges || pendingKey === catalogKey(selected)}>读取模型目录</button>
