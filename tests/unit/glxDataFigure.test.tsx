@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ProjectData } from '../../src/core/v2/guolingProject'
 import type { GlxOfficeData } from '../../src/shared/workbench/glxOffice'
 import { GlxBindingsDialog } from '../../src/renderer/glx/GlxBindingsDialog'
 import { dataFigure, figureDefaults } from '../../src/renderer/glx/glxDataFigure'
+import { GlxDataFigureSettings } from '../../src/renderer/glx/GlxDataFigureDialog'
+import { framePatches } from '../../src/renderer/glx/glxLiveFramePatch'
 
 afterEach(cleanup)
 const book = '成本.xlsx', other = '门店.xlsx'
@@ -57,4 +59,54 @@ it('binds just the selected phrase in ordinary HTML and retains its prefix and u
   await waitFor(() => expect(onBindings).toHaveBeenCalledOnce())
   expect(onBindings.mock.calls[0][0].links[0].to).toEqual({ path, field: 'cost', prefix: '合计 ', suffix: ' 元' })
   expect(onBindings.mock.calls[0][1].after).toBe('<p id="cost">合计 12 元</p>')
+})
+
+const morning = dataFigure(figureDefaults([['east', 'count']], false))
+const evening = dataFigure(figureDefaults([['north', 'birds']], false))
+
+it('edits only the chosen figure on a page with two untitled charts and discards a cancelled title', async () => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+    })
+  }
+  const source = morning + '<p>保留表间说明</p>' + evening
+  const apply = vi.fn()
+  const panel = render(<GlxDataFigureSettings source={source} disabled={false} onApply={apply} />)
+  const edit = screen.getByRole('button', { name: '编辑图表与读数' })
+  expect(edit).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('选择图表与读数'), { target: { value: '1' } })
+  fireEvent.click(edit)
+  expect(screen.getByText('仅修改第 2 张图表')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('标题'), { target: { value: '临时标题' } })
+  fireEvent.click(screen.getByText('取消'))
+  expect(apply).not.toHaveBeenCalled()
+  fireEvent.click(edit)
+  expect(screen.getByLabelText('标题')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('标题'), { target: { value: '傍晚观察' } })
+  fireEvent.click(screen.getByText('应用图表'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const next = apply.mock.calls[0][0]
+  const doc = new DOMParser().parseFromString(next, 'text/html')
+  expect(doc.querySelector('p')?.textContent).toBe('保留表间说明')
+  expect(Array.from(doc.querySelectorAll('.chart-settings'), node => JSON.parse(node.textContent!))).toMatchObject([
+    { title: '', grid: [['east', 'count']] }, { title: '傍晚观察', grid: [['north', 'birds']] },
+  ])
+  panel.rerender(<GlxDataFigureSettings source={next} disabled={false} onApply={apply} />)
+  expect(screen.getByRole('option', { name: '第 2 张 · 傍晚观察' })).toBeTruthy()
+  panel.rerender(<GlxDataFigureSettings source={morning} disabled={false} onApply={apply} />)
+  expect(screen.queryByLabelText('选择图表与读数')).toBeNull()
+  expect(edit).toBeEnabled()
+})
+
+it('rebuilds only for changed chart readings in a second table and keeps ordinary cells and styles live', () => {
+  const source = morning + '<table><tr><td id="north"><b>北堤</b></td><td id="birds">24</td><td id="memo">备注</td></tr></table>' + evening
+  const patches = (from: string, to: string) => framePatches(source, source.replace(from, to), {} as ProjectData, 'page.html')
+  expect(patches('北堤', '北岸浅滩')).toBeUndefined()
+  expect(patches('>24<', '>37<')).toBeUndefined()
+  expect(patches('备注', '补充说明')).toMatchObject([{ kind: 'text' }])
+  expect(patches('id="birds"', 'id="birds" style="color:red"')).toMatchObject([{ kind: 'style' }])
 })

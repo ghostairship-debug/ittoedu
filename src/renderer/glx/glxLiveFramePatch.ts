@@ -15,6 +15,7 @@ import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { FramePatch, FrameProse, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
 import { bytesToDataUrl } from '../export/base64'
+import { allChartSettings } from './glxDataFigureSettings'
 
 // Match compileHtml's sources of other HTML bodies. ES module imports do
 // not accept HTML, but a classic script or a stylesheet may use any suffix.
@@ -228,6 +229,11 @@ export function rememberLiveCaption(frame: HTMLIFrameElement, from: string, to: 
   rememberLivePatches(frame, from, to, patches, patches.map(patch => ({ ...patch, before: patch.after, after: patch.before })))
 }
 
+function cellText(node: Tree.ChildNode): string {
+  if ('value' in node) return node.value
+  return 'childNodes' in node ? node.childNodes.map(cellText).join('') : ''
+}
+
 /** Authored leaves, inline formatting and ordinary paragraph layout.
  * No program source or event handlers are sent into the sandbox. */
 export function framePatches(before: string, after: string, project: ProjectData, owner: string, frame?: HTMLIFrameElement): FramePatch[] | undefined {
@@ -251,6 +257,10 @@ export function framePatches(before: string, after: string, project: ProjectData
     }
   }
   const changes: FramePatch[] = []
+  // Table figures read their source cells once at startup. A text patch would
+  // update the table but leave its plotted values at the previous revision.
+  const plotted = new Set(allChartSettings(before).flatMap(({ value }) => value.sheet ? [] : value.grid.flat()))
+  let readingChanged = false
   const attrs = (node: Tree.Element) => new Map(node.attrs.map(a => [a.name, a.value]))
   const children = (node: Tree.ParentNode) => node.childNodes.filter(n => n.nodeName !== '#comment')
   function walk(a: Tree.ParentNode, b: Tree.ParentNode, path: FrameStep[]): boolean {
@@ -303,6 +313,11 @@ export function framePatches(before: string, after: string, project: ProjectData
       }
       if (!('tagName' in left) || !('tagName' in right)) continue
       const from = attrs(left), to = attrs(right)
+      if (plotted.size && (left.tagName === 'td' || left.tagName === 'th') &&
+          plotted.has(from.get('id') ?? '') && cellText(left).trim() !== cellText(right).trim()) {
+        readingChanged = true
+        return false
+      }
       const record = Array.from(from).find(([name, value]) => value && /^data-(id|key|code|slug|uuid)$/.test(name))
       const target = [...path, { name: left.tagName, index: index++, id: from.get('id') ?? '',
         classes: from.get('class') ?? '', record, sheet: left.tagName === 'style' ? sheet++ : undefined }]
@@ -331,6 +346,7 @@ export function framePatches(before: string, after: string, project: ProjectData
     return true
   }
   if (walk(readHtmlSourceDocument(before), readHtmlSourceDocument(after), [])) return changes
+  if (readingChanged) return
   // Only a single proven literal change can be synchronized into a running
   // record. The frame receives ordinals and text, never the program itself.
   const patch = observedTextPatch(before, after)
