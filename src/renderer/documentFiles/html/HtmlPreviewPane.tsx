@@ -2,7 +2,7 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import { HtmlPageStrip } from '../../editing/HtmlPageStrip'
 import { useHtmlInnerPages } from './useHtmlInnerPages'
 import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import { observedTextPatch } from '../../../shared/html/observedText'
@@ -41,7 +41,7 @@ import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Hand, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
+import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
@@ -127,6 +127,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
   useDismissableDetails(moreMenu)
+  const reloadHint = useId()
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const controller = useRef<HtmlPreviewController | null>(null)
@@ -1126,11 +1127,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     <div className="html-preview-pane__bars" role="toolbar" aria-label="HTML 分页">
       {toolbarLeading && <div className="document-toolbar html-document-editor__toolbar">{toolbarLeading}</div>}
       <div className="document-toolbar html-preview-pane__toolbar">
-        <button type="button" title="平移画布 · 按 Esc 返回" aria-label="平移画布" aria-pressed={hand}
-          disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} /></button>
+        <button type="button" title={hand ? '按 Esc 退出平移' : '拖动画布查看其他区域'} aria-label="平移画布" aria-pressed={hand}
+          disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} />平移</button>
         <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
           title={editMode ? `完成编辑，恢复网页交互。${editHint}` : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
-          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? '完成编辑' : <><Pencil size={15} />编辑</>}</button>
+          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? <><Check className="html-preview-pane__detail" size={16} />完成编辑</> : <><Pencil size={15} />编辑</>}</button>
         <button ref={inspectorButton} type="button" aria-label="拾取元素" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
           title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '拾取元素 · 直接调整容器、图形等元素，定位相关源码'}
           onClick={() => {
@@ -1138,9 +1139,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             setHand(false)
             setStructureOpen(false)
             setInspecting(value => !value)
-          }}><MousePointer2 size={16} /><span>拾取元素</span></button>
+          }}><MousePointer2 size={16} /><span>拾取<span className="html-preview-pane__detail">元素</span></span></button>
         <button type="button" aria-label="结构与样式" title="结构与样式" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>
-          <PanelsTopLeft size={16} /><span>结构与样式</span>
+          <PanelsTopLeft size={16} /><span>结构<span className="html-preview-pane__detail">与样式</span></span>
         </button>
         {pageCount > 1 && !entries.length && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
           <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
@@ -1148,7 +1149,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
         </div>}
         {historyApi && changesAvailable && <button type="button" disabled={pendingChanges}
-          title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>本次修改</button>}
+          title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>
+          <History className="html-preview-pane__detail" size={16} />本次修改
+        </button>}
         <div className="html-preview-pane__display">
           <button type="button" aria-label="手机尺寸预览" aria-pressed={phone} disabled={canvasBusy}
             title={phone ? '返回桌面尺寸' : '手机尺寸预览（390 × 844）'}
@@ -1156,12 +1159,22 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
               controller.current?.clearSelection()
               canvas.fitToWindow()
               setPhone(value => !value)
-            }}><Smartphone size={16} /></button>
+            }}><Smartphone size={16} /><span className="html-preview-pane__detail">手机</span></button>
           {canvas.controls}
-          <details ref={moreMenu} className="html-preview-pane__more">
+          <details ref={moreMenu} className="html-preview-pane__more" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}>
             <summary aria-label="预览更多操作" title="更多预览操作和编辑提示"><MoreHorizontal size={17} /></summary>
             <div>
-              <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}><RotateCw size={15} />重新加载预览</button>
+              <button type="button" aria-describedby={reloadHint} onClick={() => {
+                const menu = moreMenu.current
+                if (menu) {
+                  menu.open = false
+                  menu.querySelector('summary')?.focus({ preventScroll: true })
+                }
+                refreshPreservingView()
+              }}><RotateCw size={15} />重新加载预览</button>
+              <span id={reloadHint}>会重置网页运行进度，保留文档修改和未发送的输入。</span>
               <span role="status">{editHint}</span>
             </div>
           </details>
@@ -1234,7 +1247,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         {(inspecting || picked && !selected && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
           onTextTarget={setInspectedText}
-          close={() => { setInspecting(false); setPicked(undefined) }}
+          close={() => {
+            if (inspecting && container.current?.querySelector('.html-inspector:focus-within')) inspectorButton.current?.focus({ preventScroll: true })
+            setInspecting(false)
+            setPicked(undefined)
+          }}
           continueWithAi={(revision, probe) => {
             setInspecting(false); setPicked(undefined)
             setAppliedSelection({ documentId: committed.documentId, epoch: committed.epoch, revision, probe })

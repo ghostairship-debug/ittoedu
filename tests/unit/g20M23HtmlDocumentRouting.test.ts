@@ -103,6 +103,14 @@ it('dismisses the preview menu before exiting pan mode and leaves IME Escape alo
   expect(pan).toHaveAttribute('aria-pressed', 'true')
   fireEvent.keyDown(more, { key: 'Escape' })
   expect(pan).toHaveAttribute('aria-pressed', 'false')
+
+  fireEvent.click(more)
+  reload.focus()
+  expect(more.closest('details')?.open).toBe(true)
+  pan.focus()
+  expect(more.closest('details')?.open).toBe(false)
+  expect(pan).toHaveFocus()
+  expect(reload).toHaveAccessibleDescription(/重置.*进度/)
 })
 
 it('keeps source input through view changes and mounts the latest canonical source only on demand', async () => {
