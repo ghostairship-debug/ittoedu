@@ -304,6 +304,40 @@ describe('U01 explicit bound content output', () => {
     await expect(h.engine.start({ ...current, selection: { ...selection, connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, tools: 'unsupported' } } } })).rejects.toThrow('不支持文档工具')
   })
 
+  it('resumes a selected edit with accepted corrections once, in order, after the original request', async () => {
+    const entered = deferred(), release = deferred(), sent: ModelRequest[] = []
+    const changes = ['保留人工前缀，只改选中地点。', '更正，地点改成南岸。']
+    const h = await fixture({ async *stream(request) {
+      const turn = sent.push(request)
+      if (turn === 1) {
+        entered.resolve(); await release.promise
+        yield { type: 'response.failed', requestId: request.requestId, sequence: 1, failure: {
+          outcome: 'rejected', kind: 'configuration', code: 'fixture-interruption', message: '本地模拟中断' } }
+      } else if (turn === 2) {
+        const corrected = request.messages.some(message => message.role === 'user' && message.content === changes[1])
+        yield completed(request, corrected ? '南岸' : '东岸', true, 'OLD')
+      } else yield completed(request, '已更新地点。', false)
+    } })
+    const doc = h.session.read(), target = { kind: 'markdown-range' as const, from: 3, to: 6 }
+    const input = { ...h.input, instruction: '请把地点改成东岸。',
+      documents: [{ documentId: doc.documentId, epoch: doc.epoch, revision: doc.revision, writable: [target], selection: [target] }],
+      contentOutput: { ...h.input.contentOutput!, target } }
+    const first = await h.engine.start(input)
+    await entered.promise
+    await h.session.execute({ documentId: doc.documentId, epoch: doc.epoch, baseRevision: doc.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.splice', from: 0, to: 0, text: '手改' } } })
+    for (const change of changes) await h.engine.steer(first.runId, randomUUID(), change)
+    release.resolve()
+    expect((await h.engine.wait(first.runId)).status).toBe('failed')
+    const retry = await h.engine.resume(first.runId, { ...input, taskId: randomUUID() })
+    const result = await h.engine.wait(retry.runId)
+    const goals = [input.instruction, ...changes]
+    expect(sent[1]!.messages.filter(message => message.role === 'user' && goals.includes(String(message.content)))
+      .map(message => message.content)).toEqual(goals)
+    expect(result.tools).toHaveLength(1)
+    expect(h.session.read()).toMatchObject({ model: { source: '手改前文 南岸 后文' }, undoDepth: 2 })
+  })
+
   it('does not commit late generated text after stopping or after an overlapping human edit', async () => {
     for (const mode of ['stop', 'conflict'] as const) {
       const streamed = deferred(), release = deferred()

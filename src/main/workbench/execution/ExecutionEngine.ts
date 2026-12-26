@@ -2696,6 +2696,7 @@ export class ExecutionEngine {
       for (const document of frozen.documents) document.writable = []
     }
     let verifiedLineage: ExecutionRunRecord[] | undefined
+    const selectionAdjustments: ModelChatMessage[] = []
     let acknowledgedTaskStatus: 'completed' | 'partial' | undefined
     let continuationReads: string[] = []
     let continuedDocumentIds = new Map<string, string>()
@@ -2799,7 +2800,13 @@ export class ExecutionEngine {
           && !previous.steering?.some(value => value.messageIndex === undefined)
           && executionCompletionIssues(settled).length === 0) acknowledgedTaskStatus = 'completed'
         const taskLineage = lineage.filter(run => ownRuns.has(run.runId))
-        const latestAdjustment = taskLineage.flatMap((run, runIndex) => (run.steering ?? []).map(value => ({ run, runIndex, value }))).at(-1)
+        const adjustments = taskLineage.flatMap((run, runIndex) => (run.steering ?? []).map(value => ({ run, runIndex, value })))
+        const latestAdjustment = adjustments.at(-1)
+        // The selection prompt uses the current target instead of general continuation facts.
+        // Preserve accepted user corrections even if the preceding request failed before dispatch.
+        if (frozen.contentOutput) for (const { value } of adjustments) {
+          if (!value.senderRunId) selectionAdjustments.push({ role: 'user', content: value.text })
+        }
         // A finish from before the latest accepted instruction cannot acknowledge that instruction.
         const coversAdjustment = (tool: SettledExecutionTool & { sourceRunId?: string }) => {
           if (!latestAdjustment) return true
@@ -3323,6 +3330,8 @@ export class ExecutionEngine {
         ...(compiled ? { initialPayload: compiled.manifest, initialUserMessageIndex: compiled.manifest.userMessageIndex } : {}), ...(continuation ? { continuedFrom: continuation.runId } : {}),
         ...(continuation?.sameTask ? { taskContinuedFrom: continuation.runId } : {}),
         ...(hostContinuationImages.length ? { hostContinuationImages } : {}) }
+      // Keep the original submission intact and the corrections after it, also on payload recompilation.
+      if (contentOutput && selectionAdjustments.length) record.messages.push(...selectionAdjustments)
       if (record.workingNote?.experienceFlows && verifiedLineage) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
         record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.list()))
       if (inheritedWorkflow) {
