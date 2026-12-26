@@ -67,7 +67,7 @@ function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; in
   const draft = state.conflictDrafts[hunk.id]
   const merged = draft ?? hunk.local
   const sessionConflict = state.conflictOrigin === 'session'
-  const localLabel = sessionConflict ? '本次输入' : '当前稿', remoteLabel = sessionConflict ? '当前稿' : '磁盘稿'
+  const localLabel = sessionConflict ? '本次输入' : '当前稿', remoteLabel = sessionConflict ? '当前稿' : state.conflictOrigin === 'earlier-disk' ? '先前磁盘稿' : '磁盘稿'
   const card = useRef<HTMLFieldSetElement>(null)
   function resolve(choice: 'local' | 'remote', text?: string) {
     const next = [card.current?.nextElementSibling, card.current?.previousElementSibling]
@@ -96,8 +96,8 @@ function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; in
       <button type="button" onClick={() => resolve(choice)}>{action}</button>
     </div>
   }
-  return <fieldset className="document-conflict-hunk" ref={card} tabIndex={-1} aria-label={`冲突 ${index + 1}`}>
-    <legend>冲突 {index + 1}{hunk.label && ` · ${hunk.label}`}{index === 0 && <span>其余不冲突的修改已保留</span>}</legend>
+  return <fieldset className="document-conflict-hunk" ref={card} tabIndex={-1} aria-label={`冲突 ${index + 1}`} disabled={hunk.resolution !== null}>
+    <legend>冲突 {index + 1}{hunk.label && ` · ${hunk.label}`}{index === 0 && <span>{hunk.resolution !== null ? '正在核对磁盘文件…' : '其余不冲突的修改已保留'}</span>}</legend>
     {!before?.trim() && !after?.trim() && !hunk.label && <small className="document-conflict-position">
       原文位置　{hunk.contextBefore}<strong>{hunk.base || '（插入）'}</strong>{hunk.contextAfter}
     </small>}
@@ -449,8 +449,8 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     {state.retainedSourceConflicts.length > 0 && <aside aria-label="保留的手动合并恢复稿"><p>原冲突上下文尚未匹配，以下输入可复制到当前冲突处，原记录继续保留。</p>{state.retainedSourceConflicts.map((candidate, index) => <details key={index}><summary>手动合并候选 {index + 1}</summary><details><summary>原始源文</summary><pre>{candidate.source}</pre></details>{candidate.hunks.map((hunk, hunkIndex) => <label key={hunkIndex}>未应用输入<textarea readOnly value={hunk.text} /></label>)}</details>)}</aside>}
     {state.conflict && <aside role="alert" className={state.conflictHunks.length ? 'document-conflict' : undefined}>
       {state.conflictHunks.length ? <header>
-        <strong>{state.conflictOrigin === 'session' ? '当前稿与本次输入' : '磁盘稿与当前稿'}在同一处有修改</strong>
-        <span>还剩 {state.conflictHunks.length} 处{state.conflictOrigin !== 'session' && '，选完后会保存到原文件'}</span>
+        <strong>{state.conflictOrigin === 'earlier-disk' ? '磁盘文件再次变化' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改' : '磁盘稿与当前稿在同一处有修改'}</strong>
+        <span>还剩 {state.conflictHunks.length} 处{state.conflictOrigin === 'earlier-disk' ? '，选完后会与最新文件核对' : state.conflictOrigin !== 'session' && '，选完后会保存到原文件'}</span>
       </header> : <p>{state.conflict === 'deleted' ? '磁盘文档已删除，当前稿已保留。' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改，原稿均已保留，请比较后选择。' : '磁盘稿与当前稿在同一处有修改，请比较后选择。'}</p>}
       {state.conflictHunks.map((hunk, index) => <ConflictHunk key={hunk.id} hunk={hunk} index={index} session={session} />)}
       {Object.entries(state.conflictDrafts).filter(([id]) => !state.conflictHunks.some(hunk => hunk.id === id)).map(([id, text]) => <details key={id} open><summary>已保留的手动合并输入</summary><label>未应用输入<textarea value={text} onChange={event => session.setConflictDraft(id, event.target.value)} /></label><p>原冲突边界已改变；可将这段输入复制到当前冲突处再应用。</p><button type="button" onClick={() => session.removeConflictDraft(id)}>移除此输入</button></details>)}

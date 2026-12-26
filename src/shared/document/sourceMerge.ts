@@ -63,7 +63,7 @@ export interface DocumentConflictHunk {
   contextBefore: string
   contextAfter: string
 }
-export interface DocumentSourceMerge { base: string; edits: SourceEdit[]; conflicts: DocumentConflictHunk[] }
+export interface DocumentSourceMerge { base: string; edits: (SourceEdit & { remoteOnly?: true })[]; conflicts: DocumentConflictHunk[] }
 
 export interface SequenceEdit<T> { from: number; to: number; text: T[] }
 
@@ -282,7 +282,10 @@ export function planSourceEditMerge(base: string, local: SourceEdit[], remote: S
       else index++
     }
     const localEdits = group.filter(edit => edit.side === 'local'), remoteEdits = group.filter(edit => edit.side === 'remote')
-    if (!localEdits.length || !remoteEdits.length) { plan.edits.push(...group.map(({ from, to, text }) => ({ from, to, text }))); continue }
+    if (!localEdits.length || !remoteEdits.length) {
+      for (const { from, to, text } of group) plan.edits.push(localEdits.length ? { from, to, text } : { from, to, text, remoteOnly: true })
+      continue
+    }
     const from = Math.min(...group.map(edit => edit.range.from)), to = Math.max(...group.map(edit => edit.range.to))
     const original = base.slice(from, to), localText = replace(original, localEdits, from), remoteText = replace(original, remoteEdits, from)
     if (localText === remoteText) plan.edits.push({ from, to, text: localText })

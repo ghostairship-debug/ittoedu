@@ -48,8 +48,8 @@ export interface DocumentFileSessionState {
   conflictHunks: DocumentConflictHunk[]
   conflictDrafts: Record<string, string>
   retainedSourceConflicts: SourceConflictRecovery[]
-  /** The comparison is with another accepted Session edit, not a disk version. */
-  conflictOrigin?: 'session'
+  /** A manual draft can still refer to a previous disk version while the file changes again. */
+  conflictOrigin?: 'session' | 'earlier-disk'
 }
 export function mergeDocumentSources(base: string, local: string, remote: string): string | null {
   const plan = planDocumentSourceMerge(base, local, remote)
@@ -415,7 +415,9 @@ export class DocumentFileSession {
     return { bytes: new Uint8Array(bytes), filename, mime: fileResourceMime(filename) }
   }
   setComposing(composing: boolean) {
-    if (this.disposed) return
+    // During a comparison the body is inert. Composition belongs to the
+    // manual merge field, whose input is already owned by setConflictDraft.
+    if (this.disposed || this.state.composing === composing || (composing && this.state.conflictHunks.length)) return
     if (this.closeSuspended && composing) return
     this.update({ composing })
     if (composing) clearTimeout(this.timer)
@@ -696,23 +698,30 @@ export class DocumentFileSession {
     // A disk publication preceding its own ACK is still owned by this save.
     if (current.saving) return
     if (current.binding.kind !== 'file' || observation.bindingVersion !== current.binding.bindingVersion) return
+    if (this.conflictPlan && !this.sourceInputRecovery && Object.keys(this.state.conflictDrafts).length) {
+      // Keep the comparison that the author is typing against. This includes a
+      // return to the saved version, whose unchanged model the host may omit.
+      this.deferredObservation = this.observation?.version === observation.version ? undefined : observation
+      const conflictOrigin = this.deferredObservation ? 'earlier-disk' : undefined
+      if (this.state.conflictOrigin !== conflictOrigin) this.update({ conflictOrigin })
+      return
+    }
     if (observation.version === current.binding.version && !observation.dependenciesChanged) {
       if (observation.model && isSourceDocumentModel(observation.model)) this.diskSource = observation.model.source
       this.observation = observation
-      if (observation.version !== null && this.state.conflict === 'deleted') {
-        this.update({ conflict: null })
+      if (!this.sourceInputRecovery && (this.conflictPlan || (observation.version !== null && this.state.conflict === 'deleted'))) {
+        this.deferredObservation = undefined
+        this.conflictPlan = null
+        this.conflictCandidate = null
+        this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
         this.project()
       }
       return
     }
     if (this.sourceInputRecovery) { this.deferredObservation = observation; return }
-    // A poll of the version being compared is not a second external edit.
-    // Keep only the latest distinct version while the author types a merge.
-    if (this.observation?.version === observation.version && this.state.conflict) {
-      this.deferredObservation = undefined
-      return
-    }
-    if (this.conflictPlan && Object.keys(this.state.conflictDrafts).length) { this.deferredObservation = observation; return }
+    this.deferredObservation = undefined
+    if (this.state.conflictOrigin === 'earlier-disk') this.update({ conflictOrigin: undefined })
+    if (this.observation?.version === observation.version && this.state.conflict) return
     this.observation = observation
 
     if (!observation.model) { this.conflictPlan = null; this.update({ conflict: 'deleted', dirty: true, conflictHunks: [] }); return }
@@ -783,14 +792,34 @@ export class DocumentFileSession {
     if (!plan || !hunk || hunk.resolution !== null) return
     hunk.resolution = customText ?? hunk[choice]
     const conflictDrafts = { ...this.state.conflictDrafts }; delete conflictDrafts[id]
-    const source = mergedDocumentSource(plan), remaining = plan.conflicts.filter(item => item.resolution === null)
-    this.update({ source, conflictHunks: remaining, conflictDrafts })
+    const remaining = plan.conflicts.filter(item => item.resolution === null)
+    const preview = mergedDocumentSource(plan)
     if (this.state.conflictOrigin === 'session') {
-      this.localSource = source
+      this.update({ source: preview, conflictHunks: remaining, conflictDrafts })
+      this.localSource = preview
       await this.persistConflictDrafts()
-      if (!remaining.length) await this.applySessionConflict(source)
+      if (!remaining.length) await this.applySessionConflict(preview)
       return
     }
+    if (!remaining.length && !this.deferredObservation && this.conflictCandidate) {
+      // Only the host can accept the complete preview against its disk version.
+      // On rejection leave the choice and its typed draft available for review.
+      this.update({ conflictHunks: [hunk] })
+      try {
+        if (!await this.reconcile('local', { ...this.conflictCandidate, source: preview })) return
+        this.update({ conflictDrafts })
+        await this.persistConflictDrafts()
+        await this.flush()
+      } catch (error) {
+        if (this.conflictPlan === plan) hunk.resolution = null
+        this.fail(error)
+      }
+      return
+    }
+    // Only explicit choices belong in the author's draft while another
+    // comparison is pending. A disk-only edit may be withdrawn at any poll.
+    const source = mergedDocumentSource({ ...plan, edits: plan.edits.filter(edit => !edit.remoteOnly) })
+    this.update({ source: remaining.length ? preview : source, conflictHunks: remaining, conflictDrafts })
     try {
       await this.submit(source)
       const confirmed = await this.projection!.drain()
@@ -800,11 +829,14 @@ export class DocumentFileSession {
     if (!remaining.length && this.deferredObservation) {
       const observation = this.deferredObservation; this.deferredObservation = undefined
       this.conflictPlan = null; this.conflictCandidate = null
-      this.update({ conflict: null, conflictHunks: [] })
-      await this.observe(observation)
+      this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
+      const binding = this.committedDocument?.binding
+      try {
+        await this.observe(observation)
+        if (binding?.kind === 'file' && binding.version === observation.version && !observation.dependenciesChanged) await this.flush()
+      } catch (error) { this.fail(error) }
       return
     }
-    if (!remaining.length && this.conflictCandidate) { try { if (await this.reconcile('local', { ...this.conflictCandidate, source })) await this.flush() } catch (error) { this.fail(error) } }
   }
   private async applySessionConflict(source: string): Promise<void> {
     if (!this.projection || !this.sourceInputRecovery || this.sessionConflictSource === undefined) return
@@ -870,7 +902,10 @@ export class DocumentFileSession {
       if (Object.keys(this.state.conflictDrafts).length) await this.persistConflictDrafts()
       else await this.conflictDraftTail
       const visible = this.projection.read().draft ?? this.projection.read().committed!.model
-      if (isSourceDocumentModel(visible) && (visible.source !== this.state.source || (visible.kind === 'markdown' && this.pendingAttachments.size))) await this.submit(this.state.source)
+      // Each accepted choice already has its own input ACK. Closing or
+      // cancelling must not promote the rest of the comparison to a user edit.
+      if (!this.state.conflictHunks.length && isSourceDocumentModel(visible)
+        && (visible.source !== this.state.source || (visible.kind === 'markdown' && this.pendingAttachments.size))) await this.submit(this.state.source)
       // The save/close owner reads the canonical document after this input ACK.
       // Do not return the entire source through IPC merely to confirm this view.
       await this.projection.flushInput()

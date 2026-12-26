@@ -247,6 +247,65 @@ describe('Markdown projection on the main document owner', () => {
     expect(await fs.readFile(f.filename, 'utf8')).toBe('天鹅')
     expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '灰雁和野鸭', remote: '天鹅' }])
   })
+  it('does not write a withdrawn disk change together with a manual merge', async () => {
+    const base = '白鹭\n观察\n铅笔'
+    const f = await fixture(base, '鸟.txt')
+    f.session.edit('野鸭\n观察\n铅笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '灰雁\n观察\n钢笔'); await observeNow(f)
+    const hunk = f.session.getSnapshot().conflictHunks[0]!
+    f.session.setConflictDraft(hunk.id, '灰雁和野鸭')
+    await fs.writeFile(f.filename, base); await observeNow(f)
+    expect(f.session.getSnapshot().conflictOrigin).toBe('earlier-disk')
+    await f.session.resolveConflictHunk(hunk.id, 'local', '灰雁和野鸭')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('灰雁和野鸭\n观察\n铅笔')
+  })
+  it('does not accept a withdrawn preview if the disk changes just before the final choice', async () => {
+    const base = '白鹭\n观察\n铅笔'
+    const f = await fixture(base, '鸟.txt')
+    f.session.edit('野鸭\n观察\n铅笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '灰雁\n观察\n钢笔'); await observeNow(f)
+    const hunk = f.session.getSnapshot().conflictHunks[0]!
+    f.session.setConflictDraft(hunk.id, '灰雁和野鸭')
+    await fs.writeFile(f.filename, base)
+    await f.session.resolveConflictHunk(hunk.id, 'local', '灰雁和野鸭')
+    expect(f.session.committedDocument?.model).toMatchObject({ source: '野鸭\n观察\n铅笔' })
+    expect(f.session.getSnapshot().conflictDrafts[hunk.id]).toBe('灰雁和野鸭')
+    await observeNow(f)
+    expect(f.session.getSnapshot().conflictOrigin).toBe('earlier-disk')
+    await f.session.resolveConflictHunk(hunk.id, 'local', '灰雁和野鸭')
+    expect(f.session.getSnapshot().source).toBe('灰雁和野鸭\n观察\n铅笔')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('灰雁和野鸭\n观察\n铅笔')
+  })
+  it('keeps a confirmed choice but drops the withdrawn preview before the next choice', async () => {
+    const base = '北门\n观察\n白鹭\n行程\n铅笔'
+    const f = await fixture(base, '鸟.txt')
+    f.session.edit('东门\n观察\n野鸭\n行程\n铅笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '西门\n观察\n灰雁\n行程\n钢笔'); await observeNow(f)
+    const [gate] = f.session.getSnapshot().conflictHunks
+    await f.session.resolveConflictHunk(gate!.id, 'remote')
+    expect(f.session.getSnapshot().source).toContain('钢笔')
+    // Closing can preserve drafts and then return to the same view on Cancel.
+    expect(await f.session.preserveDraft()).toBe(true)
+    await fs.writeFile(f.filename, base); await observeNow(f)
+    expect(f.session.getSnapshot()).toMatchObject({ source: '西门\n观察\n野鸭\n行程\n铅笔', conflict: null, dirty: true })
+    expect(await f.session.flush()).toBe(true)
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('西门\n观察\n野鸭\n行程\n铅笔')
+  })
+  it('compares only confirmed choices with the newest disk, including changes outside the conflict', async () => {
+    const f = await fixture('白鹭\n观察\n铅笔', '鸟.txt')
+    f.session.edit('野鸭\n观察\n铅笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '灰雁\n观察\n钢笔'); await observeNow(f)
+    const hunk = f.session.getSnapshot().conflictHunks[0]!
+    f.session.setConflictDraft(hunk.id, '灰雁和野鸭')
+    await fs.writeFile(f.filename, '天鹅\n观察\n毛笔'); await observeNow(f)
+    f.session.setComposing(true); f.session.setComposing(false)
+    await f.session.drain()
+    expect(f.session.getSnapshot().conflictOrigin).toBe('earlier-disk')
+    await f.session.resolveConflictHunk(hunk.id, 'local', '灰雁和野鸭')
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '灰雁和野鸭', remote: '天鹅' }])
+    expect(f.session.getSnapshot().source).toBe('灰雁和野鸭\n观察\n毛笔')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('天鹅\n观察\n毛笔')
+  })
   it('allows a repaired Undo draft to mention the removed filename as ordinary text', async () => {
     const f = await fixture('base')
     f.session.prepareAttachments([{ relativePath: 'assets/image.png', bytes: new Uint8Array([1, 2]) }])
