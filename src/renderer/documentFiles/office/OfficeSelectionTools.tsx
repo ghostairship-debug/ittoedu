@@ -83,7 +83,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
     return anchor && editor ? textBarAnchor(anchor, editor, '[data-paragraph-index]') : anchor
   }, selectionKey, placementKey)
   const pointerGesture = usePointerGesture(visible ? viewport() : null)
-  const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean } | null>(null)
+  const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean; wordText?: string } | null>(null)
   const opened = useRef(opening); opened.current = opening
   const card = useElementCard(opening?.key ?? null)
   const cardRef = useRef<HTMLDivElement>(null)
@@ -171,7 +171,8 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
       if (latestHost.current?.inputPending && !await prepare())
         throw new Error('当前手动输入尚未同步，请完成输入后再确认。')
     })
-    const next = { key, anchor, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, canRestrict }
+    const next = { key, anchor, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, canRestrict,
+      ...(target.editScope?.format === 'docx' && selectedText ? { wordText: selectedText } : {}) }
     opened.current = next
     setOpening(next)
   }
@@ -211,7 +212,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
             <option value="all">更新全部 {host.project.usage} 处</option>
           </select> : '，修改会同步全部'}
         </label>}
-        <ElementAiCard cardKey={card.key} onClose={close} canRestrict={opening.canRestrict} />
+        <ElementAiCard cardKey={card.key} onClose={close} canRestrict={opening.canRestrict} wordText={opening.wordText} />
       </div>, document.body)}
   </>
 }
