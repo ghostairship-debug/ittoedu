@@ -45,6 +45,34 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('PPT native composition lifecycle and draft saving', () => {
+  it('returns keyboard control after choosing a page or reloading the canvas unless focus moved away', async () => {
+    const ppt = new PptxGenJS()
+    ppt.addSlide().addText('修改版')
+    const bytes = await ppt.write({ outputType: 'uint8array' })
+    if (!(bytes instanceof Uint8Array)) throw new Error('PPT fixture bytes expected')
+    const view = (snapshot: PptxPreviewSnapshot) => <>
+      <input aria-label="旁边的输入框" />
+      <PptxFileEditor snapshot={snapshot} name="演示.pptx" onCommit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()}
+        onReload={vi.fn()} onDirtyChange={vi.fn()} />
+    </>
+    const { rerender } = render(view(original))
+    const canvas = () => screen.getByTestId('pptx-edit-surface').firstElementChild
+    await waitFor(() => expect(canvas()).not.toBeNull())
+    const page = screen.getByRole('button', { name: '幻灯片 1' })
+    page.focus()
+    fireEvent.click(page)
+    const first = canvas()
+    expect(first).toHaveFocus()
+    rerender(view({ ...original, bytes }))
+    await waitFor(() => { expect(canvas()).not.toBe(first); expect(canvas()).toHaveFocus() })
+    const second = canvas()
+    rerender(view(original))
+    const outside = screen.getByLabelText('旁边的输入框')
+    outside.focus()
+    await waitFor(() => { expect(canvas()).not.toBeNull(); expect(canvas()).not.toBe(second) })
+    expect(outside).toHaveFocus()
+  })
+
   it('clears composition when a native compositionend listener synchronously replaces its text editor node', async () => {
     const onCommit = vi.fn(async (_binding: PptxPreviewSnapshot['binding'], bytes: Uint8Array) => ({ ...original, bytes,
       binding: { ...original.binding, fileVersion: 'saved' } }))

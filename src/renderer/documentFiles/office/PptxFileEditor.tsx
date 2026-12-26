@@ -275,6 +275,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     }
     let cancelled = false
     deferredSnapshot.current = false
+    // History replaces the slide view asynchronously. Keep the keyboard on
+    // its stable host until the new view mounts, unless focus moves elsewhere.
+    if (view.current?.element === document.activeElement) surface.current?.focus({ preventScroll: true })
     unwatch.current?.(); selectionPane.current?.destroy(); selectionPane.current = null; view.current?.destroy(); view.current = null
     session.current?.dispose(); session.current = null
     propertyProjection.current = null
@@ -365,6 +368,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
+    if (document.activeElement === container) mounted.element.focus({ preventScroll: true })
     if (enterText.current) {
       enterText.current = false
       // The SDK starts its own text editor on double-click. Forward the opening
@@ -526,6 +530,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       view.current?.setSlide(id)
       if (target) session.current?.editor.select(target)
       setPage(id); publishFocus()
+      if (document.activeElement?.closest('.pptx-editor__pages')) view.current?.element.focus({ preventScroll: true })
     }
     catch (reason) { setError(message(reason)) }
   }
@@ -957,7 +962,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         </aside>
         <div className="pptx-editor__viewport" ref={viewport} data-zoomed={zoom > 0} {...pan.events}>
           {!ready && <p role="status">正在打开可编辑文稿…</p>}
-          <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" inert={propertyDirty || undefined}
+          <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" tabIndex={-1} inert={propertyDirty || undefined}
             onPointerDownCapture={() => { pointerDown.current = true }}
             onContextMenu={event => {
               const target = event.target as Element
