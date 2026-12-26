@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "41443dcde3ce904aeea729469319fa17816155cf5bdf5c5778f88e9c85f6e92d",
+  "semanticVersion": "c0ff376d64599bbefa4fc1554f0c7f47f1a6da5a7aa4df64b7c30b6f711f1a57",
   "entries": [
     {
       "id": "ask_user",
@@ -2250,7 +2250,7 @@
         "html",
         "markdown"
       ],
-      "summary": "看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。high 取视口内全部元素及高清原图，errors 读网页错误。"
+      "summary": "看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。独立网页用 inspect 传视口 CSS 像素 {x,y} 或当前控件 {handle}，查看命中顺序、相邻元素、样式及可追溯源码。high 取视口内全部元素及高清原图，errors 读网页错误。"
     },
     {
       "id": "web.open",

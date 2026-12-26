@@ -87,6 +87,8 @@ export interface HtmlPreviewAutomationContext {
   /** A dedicated task window starts recording before the page's first script. */
   loadDiagnostics?: HtmlPreviewDiagnostic[]
   sourceLine?(error: HtmlPreviewDiagnostic): number | undefined
+  /** Current entry draft for main-process source mapping, never sent to the page. */
+  inspectionSource?(): { source: string; dirty: boolean } | undefined
   resourcesChanged?(): boolean
 }
 
@@ -544,6 +546,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (lease.public.revision !== revision || snapshot.revision !== revision)
       throw new Error('HTML 源码版本已变化，请重新打开预览并观察')
     return { lease: lease.public, tabId: lease.tabId, webContentsId: lease.webContentsId, resourcesChanged: () => !!lease.resourcesChanged,
+      inspectionSource: () => {
+        const { model, dirty, revision: current } = lease.snapshot
+        if (!lease.development && current === revision && lease.public.loadId === loadId
+          && model.kind === 'text' && lease.entryProjection?.source === model.source)
+          return { source: model.source, dirty }
+      },
       sourceLine: error => {
         const projected = lease.entryProjection
         if (error.level === 'error' && error.source === lease.public.url && !lease.development && projected

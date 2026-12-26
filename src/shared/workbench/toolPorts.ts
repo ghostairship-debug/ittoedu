@@ -166,6 +166,49 @@ export interface ObservationImageResource {
 }
 export interface ObservationClip { x: number; y: number; width: number; height: number }
 export interface ObservationViewport { width: number; height: number }
+/** A viewport position, or the current visible centre of an observed element. */
+export type PreviewInspect = { x: number; y: number } | { handle: string }
+/** Prefix for matching observed callbacks to the current document source. */
+export const handlerSampleLength = 500
+export interface PreviewSourceSpan {
+  label: string
+  from: number
+  to: number
+  line: number
+  text: string
+  truncated?: true
+}
+export interface PreviewElementSource {
+  revision: number
+  dirty: boolean
+  element?: PreviewSourceSpan
+  linked?: PreviewSourceSpan[]
+  candidates?: PreviewSourceSpan[]
+}
+export interface PreviewHitElement {
+  tag: string
+  id?: string
+  className?: string
+  handle?: string
+  selected?: true
+  rect: ObservationClip
+  parent?: string
+  previousSibling?: string
+  nextSibling?: string
+  computed: Record<string, string>
+  eventProperties?: string[]
+  /** Observed registrations, not a claim about remaining listeners or dispatch. */
+  registeredEvents?: string[]
+  dynamic?: boolean
+  source?: PreviewElementSource
+}
+export interface PreviewInspection {
+  point: { x: number; y: number }
+  /** Native pointer hit order, starting with the topmost element. */
+  hits: PreviewHitElement[]
+  selectedOutsideHits?: PreviewHitElement
+  limitations?: string[]
+}
 /** Facts from an already authorised preview. No handles or authority to operate it. */
 export interface PreviewDelta {
   sessionId: string
@@ -283,6 +326,7 @@ export interface ObservedControlState {
 export type ObservationResult = {
   frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding
   actionReceipt?: ActionReceiptFacts
+  inspection?: PreviewInspection
   source: 'live' | 'isolated-published'
   identity: { documentId: string; epoch: string; revision: number; locationId: string; stateId?: string | null; viewGeneration?: string }
   coverage: { width: number; height: number; viewport?: { width: number; height: number };

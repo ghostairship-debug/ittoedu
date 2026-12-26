@@ -2692,7 +2692,7 @@ export class DocumentToolGateway implements ToolGateway {
         const frozen = run.grant.frozenReview
         if ('target' in input || 'project' in input && input.project !== undefined)
           throw new ToolError('invalid-frozen-review-target', '冻结检查使用给定的 scope path，不接受正式文档句柄或其他工程')
-        if (input.detail === 'errors' || input.cursor || input.query || input.offset !== undefined || input.limit !== undefined)
+        if (input.detail === 'errors' || input.inspect || input.cursor || input.query || input.offset !== undefined || input.limit !== undefined)
           throw new ToolError('invalid-frozen-review-observation', '冻结检查请按给定 scope path 观察完整候选；可用 viewport 或 clip 定向观察')
         const scope = 'path' in input ? frozen.scopes.find(scope => scope.path === input.path)
           : frozen.scopes.length === 1 ? frozen.scopes[0] : undefined

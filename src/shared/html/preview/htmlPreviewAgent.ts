@@ -14,7 +14,8 @@ import {
 import { patchPlacedImage } from './patchPlacedImage'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
 import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
-import { createElementPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
+import { createElementPreview, inlineMarkupWrites, probeHtmlElements, readHtmlElementProbe } from './probeHtmlElements'
+import { handlerSampleLength } from '../../workbench/toolPorts'
 import { authoringMutationRoots, createDomAuthoring, type PreviewTranslations } from './authoringDom'
 import { createNestedDomAuthoring } from './nestedAuthoringDom'
 import { createHtmlProjection, installHtmlFrameAuthoring, type HtmlProjectionAddress } from '../htmlFrameAuthoring'
@@ -100,6 +101,7 @@ type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointP
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
+  registrations(element: Element): { type: string; code: string }[]
   sourceOrder: ReturnType<typeof observeHtmlSourceOrder>
   sourceClasses: WeakMap<Node, string>
   isRuntimeNode(node: Node): boolean
@@ -122,6 +124,9 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   let readingPreview = false
   const markup = inlineMarkupWrites(doc)
   const gestures = new WeakSet<Event>()
+  // Only retain the latest registration per gesture, without keeping handlers
+  // alive or inferring whether they survived remove, once or AbortSignal.
+  const registrations = new WeakMap<Element, Map<string, WeakRef<object>>>()
   const restores: Array<() => void> = []
   let suppressed = false
   let documentWritten = false
@@ -175,6 +180,11 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
           || !(self instanceof win.Element) || self === doc.body || self === doc.documentElement
           || !listener || typeof listener !== 'function' && typeof listener !== 'object') return
         let markGesture = markers.get(listener)
+        if (name === 'addEventListener') {
+          const latest = registrations.get(self) ?? new Map<string, WeakRef<object>>()
+          latest.set(type, new WeakRef(listener))
+          registrations.set(self, latest)
+        }
         if (!markGesture && name === 'addEventListener') {
           markGesture = event => { gestures.add(event) }
           markers.set(listener, markGesture)
@@ -258,6 +268,12 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   }
   return {
     markupOf: markup.lookup, sourceClasses,
+    registrations(element) {
+      return Array.from(registrations.get(element) ?? [], ([type, ref]) => {
+        const listener = ref.deref()
+        return { type, code: typeof listener === 'function' ? Function.prototype.toString.call(listener).slice(0, handlerSampleLength) : '' }
+      })
+    },
     sourceOrder() {
       capturing = false
       const order = finishOrder()
@@ -905,7 +921,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   })
   let selectingText: { node: Text; handle: string; anchor: number } | undefined
   let previewClick: MouseEvent | undefined
-  const paragraphTarget = (element: Element) => {
+  const paragraphText = (element: Element) => {
     // Keep the original node and its full value, including text beside an image.
     let text: Text | undefined
     for (const child of element.childNodes) {
@@ -915,8 +931,27 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (text) return
       text = child
     }
+    return text
+  }
+  const paragraphTarget = (element: Element) => {
+    const text = paragraphText(element)
     if (text) return report(text, true) ?? undefined
   }
+  // A model inspection never creates a persistent editor handle or changes the
+  // user's active inspector. Return only the source evidence for this element.
+  const probeKey = Symbol.for('guoling.preview.element-probe')
+  const readProbe = (element: Element) => readAuthoring(() => {
+    const probe = readHtmlElementProbe(doc, element, tracking.isRuntimeNode, win.getComputedStyle(element), undefined, tracking.markupOf)
+    const text = probe.directText && paragraphText(element)
+    const binding = text && authoring.describe(text)?.record.overrides.text === undefined && observed(text)
+    const properties = ['click', 'dblclick', 'pointerdown', 'mousedown', 'input', 'change', 'keydown'].flatMap(type => {
+      const handler = Reflect.get(element, 'on' + type)
+      return typeof handler === 'function' ? [{ type, code: Function.prototype.toString.call(handler).slice(0, handlerSampleLength) }] : []
+    })
+    return { probe: text && binding ? { ...probe, ...binding, rawText: text.data } : probe,
+      registrations: tracking.registrations(element), properties }
+  })
+  Object.defineProperty(win, probeKey, { configurable: true, value: readProbe })
   const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false) => {
     if (ancestors) inspected = undefined
     return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
@@ -1635,6 +1670,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     finishPreviewDrag()
     releaseInput()
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
+    if (Reflect.get(win, probeKey) === readProbe) Reflect.deleteProperty(win, probeKey)
     stopFrameTargets()
     elementPreview.clear()
     win.removeEventListener('dragover', imageFileDrag)

@@ -1,7 +1,8 @@
 /** Code in this file executes only in the sandboxed HTML preview frame. Its
  * return values are observations, never authority to read or write host files. */
-import type { ObservedControlState, PreviewHitBlocker, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
+import type { ObservedControlState, PreviewHitBlocker, PreviewHitElement, PreviewInspection, PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ViewGesture } from '../../../shared/workbench/viewObservation'
+import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 
 export interface HtmlPageElement {
   /** Host-captured child realm inside the current preview; never a caller-supplied frame selector. */
@@ -28,6 +29,14 @@ export interface HtmlPageElement {
   rect: { x: number; y: number; width: number; height: number }
 }
 
+export type HtmlPageInspect = { x: number; y: number } | { nodeId: string; fingerprint: string }
+type Handler = { type: string; code: string }
+type Probe = HtmlElementProbe & { observedText?: NonNullable<HtmlElementProbe['textTarget']>['observedText']; rawText?: string }
+type PageHit = Omit<PreviewHitElement, 'source' | 'handle'> & { nodeId: string; probe?: Probe; handlers?: Handler[] }
+export interface HtmlPageInspection extends Omit<PreviewInspection, 'hits' | 'selectedOutsideHits'> {
+  hits: PageHit[]
+  selectedOutsideHits?: PageHit
+}
 export interface HtmlPageState {
   url: string
   title: string
@@ -37,6 +46,7 @@ export interface HtmlPageState {
   structure: string[]
   diagnostics: string[]
   elements: HtmlPageElement[]
+  inspection?: HtmlPageInspection
   observationIssues?: PreviewObservationIssue[]
   observationScope?: { kind: 'visible-preview-frames'; frames: HtmlFrameObservationScope[];
     coordinateSpace?: 'preview-viewport-css-pixels'; viewport?: { width: number; height: number };
@@ -58,7 +68,7 @@ export interface HtmlFrameObservationScope {
 /** Host-only location hints, never a visible observation or a clickable handle. */
 export type HtmlScrollCandidate = Pick<HtmlPageElement, 'path' | 'fingerprint' | 'nodeId' | 'tag' | 'role' | 'label' | 'within' | 'editable'>
 export type HtmlPageOperation =
-  | { type: 'observe'; clip?: HtmlPageElement['rect']; textOnly?: true }
+  | { type: 'observe'; clip?: HtmlPageElement['rect']; textOnly?: true; inspect?: HtmlPageInspect }
   | { type: 'locate'; label: string; action: 'click' | 'input' }
   | { type: 'reveal'; path: number[]; fingerprint: string }
   | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture }
@@ -812,7 +822,58 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
         needsContentDecision: fact.needsContentDecision }).slice(0, 1800)}`)
     } catch { /* Derived observations do not affect authored content or action facts. */ }
   }
+  function inspect(request: HtmlPageInspect): HtmlPageInspection {
+    const target = 'nodeId' in request
+      ? elements.find(item => item.nodeId === request.nodeId && item.fingerprint === request.fingerprint) : undefined
+    const selected = target && resolve(target.path)
+    if ('nodeId' in request && !selected) throw new Error('检查位置的句柄已失效，请先重新观察当前 HTML 版本')
+    const point = 'x' in request ? request : { x: target!.rect.x + target!.rect.width / 2, y: target!.rect.y + target!.rect.height / 2 }
+    const { x, y } = point
+    const limitations = new Set<string>()
+    const read = Reflect.get(window, Symbol.for('guoling.preview.element-probe')) as
+      ((element: Element) => { probe: Probe; registrations: Handler[]; properties: Handler[] }) | undefined
+    const relation = (other: Element | null) => {
+      if (!other) return
+      const name = other.localName + (other.id ? '#' + other.id : [...other.classList].map(token => '.' + token).join(''))
+      const index = other.parentNode ? Array.prototype.indexOf.call(other.parentNode.children, other) : -1
+      return name.slice(0, 160) + (!other.id && index >= 0 ? ':nth-child(' + (index + 1) + ')' : '')
+    }
+    const describe = (element: Element): PageHit => {
+      const { tag, id, className, rect } = obstruction(element).blocker
+      const style = getComputedStyle(element)
+      const computed = Object.fromEntries(['pointer-events', 'position', 'z-index', 'display', 'visibility', 'opacity',
+        'transform', 'overflow', 'color', 'background-color', 'font-size'].map(name => [name, style.getPropertyValue(name).slice(0, 160)]))
+      let evidence: ReturnType<NonNullable<typeof read>> | undefined
+      if (element !== document.body && element !== document.documentElement) {
+        try { evidence = read?.(element) } catch { /* The live hit remains valid without a source probe. */ }
+        if (!evidence) limitations.add('部分命中对象未取得编辑器来源线索。')
+      }
+      if (tag === 'canvas') limitations.add('Canvas 仅能定位画布元素，未映射内部绘制对象。')
+      if (tag === 'iframe') limitations.add('命中顺序只到 iframe 元素，未解析子页面内部命中。')
+      const registrations = evidence?.registrations ?? []
+      const properties = evidence?.properties ?? []
+      if (registrations.length) limitations.add('registeredEvents 仅记录曾注册的手势事件，不保证监听仍有效或已执行。')
+      return { tag, ...(id && { id }), ...(className && { className }), rect, computed, nodeId: nodeId(element),
+        parent: relation(parentOf(element)), previousSibling: relation(element.previousElementSibling), nextSibling: relation(element.nextElementSibling),
+        ...(element === selected && { selected: true }),
+        ...(properties.length && { eventProperties: properties.map(item => item.type) }),
+        ...(registrations.length && { registeredEvents: registrations.map(item => item.type) }),
+        ...(evidence && { probe: evidence.probe, dynamic: evidence.probe.dynamic, handlers: [...registrations, ...properties] }) }
+    }
+    // The deepest open root's native stack keeps non-interactive overlays and
+    // the underlying controls in hit order, independent of the editor pick.
+    const owner = hitAt(x, y)?.getRootNode()
+    const stack = (owner instanceof ShadowRoot ? owner : document).elementsFromPoint(x, y)
+    const hits = stack.slice(0, 10).map(describe)
+    if (!stack.length) limitations.add('该位置没有命中对象。')
+    if (stack.length > hits.length) limitations.add('只列出最前面的 10 层命中对象。')
+    const index = selected ? stack.indexOf(selected) : -1
+    if (index >= hits.length) limitations.add('选定对象在原生命中顺序的第 ' + (index + 1) + ' 层。')
+    const selectedOutsideHits = selected && (index < 0 || index >= hits.length) ? describe(selected) : undefined
+    return { point, hits, ...(selectedOutsideHits && { selectedOutsideHits }), ...(limitations.size && { limitations: [...limitations] }) }
+  }
   return { url: location.href, title: document.title.slice(0, 240), readyState: document.readyState,
+    ...(input.inspect && { inspection: inspect(input.inspect) }),
     pageIndex: courseScenes.length ? Math.max(0, courseIndex) : visibleIndex < 0 ? 0 : visibleIndex,
     pageCount: courseScenes.length || pages.length || 1,
     structure,

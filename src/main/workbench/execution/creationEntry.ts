@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import { viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
+import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 
 // Bind a destination, not a brief. The same conversation model receives the
@@ -9,6 +10,27 @@ export const fileDelivery: ModelToolDefinition = {
   name: 'file.deliver',
   description: '一次新建一份独立的源码或文稿。材料已齐且这一份即可交齐时，只给相对路径 path，下一次直接返回文件原文。果铃负责保存并试运行网页。单独调用。',
   inputSchema: z.toJSONSchema(deliveryTarget) as ModelToolDefinition['inputSchema'],
+}
+
+// Refer to the existing action vocabulary on this same menu. No second copy
+// of the click, input and gesture schemas is sent with every patch.
+export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean): ModelToolDefinition {
+  if (tool.name !== 'file.patch') return tool
+  const check = { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } },
+    viewport: { type: 'object' } }, required: ['steps'], additionalProperties: false }
+  return { ...tool, description: tool.description +
+    ' 当前原件要求保存时可单独提交一次补丁并设 deliver:true，果铃保存该版并回看网页。省略则保持原有编辑行为。' +
+    (interactive ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport，按 label 在保存版实测并返回状态。' : ''),
+    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
+      deliver: { type: 'boolean' }, ...(interactive && { check }) } } }
+}
+
+/** A revision can change every handle. Only accept fresh named actions on
+ * the saved entry, never a supplied project, target or previous capture. */
+export function revisionCheck(check: unknown, path: string) {
+  if (!check || typeof check !== 'object' || Object.keys(check).some(k => k !== 'steps' && k !== 'viewport')) return
+  const result = viewCheckInputSchema.safeParse({ ...check, path, detail: 'state' })
+  if (result.success && result.data.steps.every(step => 'label' in step.target)) return result.data
 }
 
 // A projection of the existing plan for native text deliveries. Paths also

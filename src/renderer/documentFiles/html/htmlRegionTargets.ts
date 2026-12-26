@@ -1,4 +1,5 @@
 import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
+import { resolveHtmlProbe } from '../../../shared/html/htmlSourceClues'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { applyElementDragToSource, proveHitTransformChain } from '../../../shared/html/v2/directEditFacade'
 import { dragStylePatch, visualTranslation } from '../../../shared/html/v2/dragHitSync'
@@ -13,37 +14,12 @@ interface Owner {
   analysis: HtmlSourceAnalysis
 }
 const owners = new WeakMap<HTMLIFrameElement, Owner>()
-// A deleted sibling can put a visually identical neighbour at the original path.
-// Index the immutable source once per sibling set, shared by all region samples.
-const sourceSiblings = new WeakMap<HtmlSourceNode[], { elements: HtmlSourceNode[]; counts: Map<string, number> }>()
+export { resolveHtmlProbe }
 
 /** Only a mounted, up-to-date document preview participates. Other iframes are opaque. */
 export function registerHtmlInspection(frame: HTMLIFrameElement, owner: Owner) {
   owners.set(frame, owner)
   return () => { if (owners.get(frame) === owner) owners.delete(frame) }
-}
-
-export function resolveHtmlProbe(analysis: HtmlSourceAnalysis, probe: HtmlElementProbe): HtmlSourceNode | undefined {
-  if (probe.dynamic || probe.path[0]?.name !== 'html' || probe.path[1]?.name !== 'body') return
-  let children = analysis.structure.roots, node: HtmlSourceNode | undefined
-  for (const step of probe.path) {
-    let siblings = sourceSiblings.get(children)
-    if (!siblings) {
-      const counts = new Map<string, number>(), elements = children.filter(child => child.kind !== 'text')
-      for (const item of elements) counts.set(item.name, (counts.get(item.name) ?? 0) + 1)
-      siblings = { elements, counts }
-      sourceSiblings.set(children, siblings)
-    }
-    if (siblings.counts.get(step.name) !== step.peers) return
-    node = siblings.elements[step.index]
-    if (!node || node.name !== step.name || node.kind !== 'element' || (node.attributes.id ?? '') !== step.id
-      || (node.attributes.class ?? '').trim() !== step.classes) return
-    children = node.children
-  }
-  if (node?.address && !['html', 'body'].includes(node.name)) {
-    if (probe.directText && children.find(child => child.kind === 'text')?.value?.trim().slice(0, 160) !== probe.directText) return
-    return node
-  }
 }
 
 export function probeLabel(probe: HtmlElementProbe) {

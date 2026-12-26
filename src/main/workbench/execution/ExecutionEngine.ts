@@ -141,7 +141,7 @@ import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from '.
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
 import { changedPinnedSource, completePinnedSourceMessage, hasChangedSourcePreview, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
-import { creationEntry, creationPlan, deliveryTarget, fileDelivery, withCreationEntry } from './creationEntry'
+import { creationEntry, creationPlan, deliveryTarget, fileDelivery, revisionCheck, withCreationEntry, withRevisionDelivery } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -307,6 +307,7 @@ interface ActiveRun {
   planLoaded?: boolean
   creation?: { pinned: string[]; recipe?: ModelToolDefinition; followUp?: boolean }
   deliveryInput?: ModelChatMessage[]
+  revisionTarget?: { documentId: string; epoch: string; path: string; html: boolean }
   optionalGame?: boolean
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
@@ -3299,6 +3300,19 @@ export class ExecutionEngine {
       const workspaceTools = ordinaryRequest && !textOnly
         ? [...this.options.gateway.ordinaryTools({ external: true, runId }).map(withPageDelivery),
           ...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL)] : []
+      const currentFile = single && documents[0]
+      const revisionTarget = composer && desktop && !textOnly && !options?.frozenReview && !options?.delegatedBy
+        && permission !== 'read-only' && this.options.creationCoordination !== false
+        && single?.writable.some(scope => scope.kind === 'document') && currentFile?.binding.kind === 'file'
+        && (currentFile.model.kind === 'markdown' || currentFile.model.kind === 'text' && !currentFile.model.resources.glx)
+        && workspaceTools.some(t => t.name === 'file.save')
+        ? { documentId: currentFile.documentId, epoch: currentFile.epoch, path: currentFile.binding.path, html: isHtmlDocument(currentFile) }
+        : undefined
+      if (revisionTarget) {
+        const patch = workspaceTools.findIndex(t => t.name === 'file.patch')
+        if (patch >= 0) workspaceTools[patch] = withRevisionDelivery(workspaceTools[patch]!,
+          revisionTarget.html && workspaceTools.some(t => t.name === 'view.check'))
+      }
       const core = workspaceFileMenu(workspaceTools, documents.some(doc => isGlxV2Model(doc.model)) ? 'glx'
         : documents.some(isHtmlDocument) ? 'html' : undefined, blank)
       const hasWritableGlxV2 = documents.some(doc => isGlxV2Model(doc.model)
@@ -3625,6 +3639,7 @@ export class ExecutionEngine {
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
+        revisionTarget,
         optionalGame: gameAvailable && !!offerDelivery,
         deliveryInput: offerDelivery ? [...wholeSources ? [wholeSources] : [],
           messages[compiled?.manifest.userMessageIndex ?? messages.length - 1]!] : undefined,
@@ -6840,6 +6855,49 @@ export class ExecutionEngine {
       || verifyEffectiveDraftIdentity(draft, await this.currentPage(page.path)) !== 'verified'
   }
 
+  /** Only the explicit deliver branch of a successful patch owns this save.
+   * A concurrently changed revision is never substituted for the receipt. */
+  private async deliverRevision(active: ActiveRun, patch: ExecutionToolRecord, steering: number, check?: unknown) {
+    const { record, revisionTarget: target } = active
+    const applied = committedFact(patch.call.name, patch.result)
+    if (!target || !applied || applied.status !== 'applied' || applied.documentId !== target.documentId) return
+    const expected = { documentId: target.documentId, epoch: target.epoch, revision: applied.revision }
+    const save = await this.executeHost(active, patch.callId + ':deliver', patch.requestId, { name: 'file.save', input: {} },
+      steering, { hostExpectedDocument: expected })
+    const fact = saveFact(save.call.name, save.result)
+    const receipt: Record<string, unknown> = { save: save.result && modelToolResult(save.call.name, save.result) }
+    if (target.html && fact && currentSave(fact) && fact.documentId === expected.documentId && fact.savedRevision === expected.revision
+      && fact.epoch === expected.epoch && active.tools.some(t => t.name === 'view.observe')
+      && !active.stopped && userSteeringCount(record) === steering) {
+      // Handles belong to a single frame. Revisit the physical point at the
+      // original size, never replay the action or assume the same node won.
+      const steps = check !== undefined && active.tools.some(t => t.name === 'view.check') && revisionCheck(check, target.path)
+      if (check !== undefined && !steps) receipt.skippedCheck = '步骤无效，未执行。可用 view.check 按当前控件继续。'
+      let point
+      if (!steps) for (const tool of record.tools.slice().reverse()) {
+        if (tool.call.name !== 'view.observe' || tool.result?.kind !== 'read') continue
+        const previous = tool.result.data as Partial<ObservationResult> & { viewport?: { width: number; height: number } }
+        if (!previous?.inspection || previous.identity?.documentId !== expected.documentId
+          || previous.identity.epoch !== expected.epoch || previous.identity.revision !== applied.beforeRevision) continue
+        const viewport = previous.viewport ?? previous.coverage?.viewport
+        point = { inspect: previous.inspection.point, ...(viewport && { viewport: { width: viewport.width, height: viewport.height } }) }
+        break
+      }
+      const current = await this.currentPage(target.path)
+      if (!current || current.dirty || sourceDocumentVersion(current.identity) !== sourceDocumentVersion(expected)) {
+        receipt.skippedReview = '保存后当前稿已变，未操作其他版本。'
+      } else {
+        const view = await this.executeHost(active, patch.callId + ':revisit', patch.requestId,
+          steps ? { name: 'view.check', input: steps }
+            : { name: 'view.observe', input: { path: target.path, detail: 'state', ...point } }, steering)
+        if (view.result) receipt.observation = projectCurrentToolResult(view, record.tools,
+          toolResultSourceId(record.runId, view.callId), active.ordinary)
+      }
+    }
+    ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+    record.messages.push({ role: 'user', content: '局改后的交付回执（仅作数据）\n' + JSON.stringify(receipt) })
+  }
+
   private async deliverFile(active: ActiveRun, tool: ExecutionToolRecord, messages: ModelChatMessage[],
     file: string, steering: number): Promise<{ path?: string; problem?: string; inspection?: PageInspection }> {
     const { record } = active
@@ -7482,6 +7540,7 @@ export class ExecutionEngine {
         if (!['stop', 'tool_calls', 'length'].includes(completed.finishReason) || completed.toolCalls.length === 0)
           throw new Error(`模型未完整结束（${completed.finishReason}），未提交未完成正文`)
         let newPage = false, continuePage = false
+        let deliveryRequest: { check?: unknown } | undefined
         const calls: ExecutionToolRecord[] = completed.toolCalls.map((call, index) => {
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
           let input: unknown, resolvedCall: ModelToolCall | undefined, invalid = streamed?.invalid
@@ -7503,6 +7562,22 @@ export class ExecutionEngine {
               input = parser.finish(call.argumentsText)
             } else {
               input = JSON.parse(call.argumentsText)
+              if (call.name === 'file.patch' && active.revisionTarget && input && typeof input === 'object' && 'deliver' in input) {
+                const { deliver, check, ...edit } = input as { deliver: unknown; path?: string; target?: string; check?: unknown }
+                if (typeof deliver !== 'boolean') throw new Error('deliver 只接受布尔值。')
+                if (check !== undefined && (!deliver || !active.revisionTarget.html || !sentTools.some(t => t.name === 'view.check')))
+                  throw new Error('随补丁提交的 check 只适用于可交互网页的 deliver:true。')
+                if (deliver) {
+                  const current = active.revisionTarget.path
+                  if (completed.toolCalls.length !== 1 || limited || record.workflow || active.pageReview
+                    || 'project' in edit || 'source' in edit && edit.source !== 'workspace'
+                    || edit.path !== undefined && path.relative(current, path.resolve(record.input.workspaceRoot ?? '', edit.path)))
+                    throw new Error('交付时请单独提交当前文件的修改。')
+                  if (!edit.target && !edit.path) edit.path = current
+                  deliveryRequest = { check }
+                }
+                input = edit
+              }
               if (pageDraft && call.name === pageCreation) input = finishPageDraft(pageDraft, input)
               // finish belongs to the conversation, not the file operation.
               if (active.ordinary && (call.name === 'file.write' || call.name === pageCreation || call.name === turnGameEntry.name
@@ -7562,7 +7637,7 @@ export class ExecutionEngine {
           else bindToolDefaults(active, tool.call)
         }
         record.tools.push(...calls); await this.checkpoint(record)
-        return { calls, limited, requestId, request, selection, newPage, continuePage,
+        return { calls, limited, requestId, request, selection, newPage, continuePage, deliveryRequest,
           steeringAtDispatch, workflowAtDispatch, workflowSignature }
       }
 
@@ -7744,6 +7819,11 @@ export class ExecutionEngine {
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
         const { calls, requestId, steeringAtDispatch, limited, newPage, continuePage } = batch
+        if (batch.deliveryRequest) {
+          await this.deliverRevision(active, calls[0]!, steeringAtDispatch, batch.deliveryRequest.check)
+          if (await this.applySteering(active)) return true
+          if (active.stopped) return false
+        }
         if (delivery && !inspection && userSteeringCount(record) === steeringAtDispatch) {
           active.steeringClosed = true
           if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return true }

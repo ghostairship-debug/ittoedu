@@ -98,7 +98,9 @@ it('routes view observations and actions through the exact HTML document service
   await host.tools.beginRun({ runId: 'view', actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }],
     fileAccess: { workspaceRoot: root, permission: 'workspace' } })
   const target = await host.tools.issueTarget('view', session.documentId, { kind: 'document' })
-  expect(await host.tools.execute('view', 'observe', { name: 'view.observe', input: { target, query: 'Reveal' } })).toMatchObject({ kind: 'read' })
+  const inspect = { x: 32.5, y: 18 }
+  expect(await host.tools.execute('view', 'observe', { name: 'view.observe', input: { target, query: 'Reveal', inspect } })).toMatchObject({ kind: 'read' })
+  expect(calls[0]).toMatchObject({ name: 'html.observe', input: { query: 'Reveal', inspect } })
   for (const step of [{ action: 'click', target: { handle: 'html-handle' } }, { action: 'input', target: { handle: 'html-input' }, value: 'Answer' }]) {
     expect(await host.tools.execute('view', step.action, { name: 'view.check', input: { steps: [step] } }))
       .toMatchObject({ kind: 'read', data: { actionReceipt: { application: 'applied' }, check: { observationStep: 0 } } })

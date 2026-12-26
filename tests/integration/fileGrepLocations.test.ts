@@ -130,6 +130,14 @@ it('shares overlapping author excerpts while keeping raw patch coordinates, hand
   await expect(grep(query, { cursor: page.nextCursor })).rejects.toThrow('版本')
 })
 
+it('keeps the current document version when compacting a multi-hit target search', () => {
+  const data = { target: 'current', version: 'document:d:e:2', view: 'author',
+    ...literalTextMatches('first price, second price', 'price') }
+  expect(agentFileReceipt('file.grep', { kind: 'read', data })).toMatchObject({
+    data: { version: data.version, view: 'author', excerpts: [{ text: 'first price, second price' }] },
+  })
+})
+
 it('keeps omission pointers on original matches when even merged excerpts exceed the delivery budget', () => {
   const found = literalTextMatches(('road' + '树'.repeat(350)).repeat(50), 'road')
   const matches = found.matches.map(hit => ({ path: '/p', version: 'v', ...hit }))

@@ -524,6 +524,17 @@ it.each([['进度 3/3', 'score-only'], ['已完成 3/3', 'score-only'], ['已到
   expect(checked).toMatchObject({ data: { check: { status: 'unverified', steps: [{ expectation: { reason } }] } } })
 })
 
+it('distinguishes a newly echoed choice from a timer or a preexisting reading', async () => {
+  const label = 'Gate B 16:30  £12', text = 'Gate B 16:30'
+  const choose = (prior: boolean, role: string) => executeViewCheck({
+    steps: [{ action: 'click', target: { label }, expect: { text } }],
+  }, async () => frame({ elements: [item('a', 'button', label), ...(prior ? [item('b', 'span', text)] : [])] }),
+  async () => frame({ elements: [item('b', 'span', text, role)], actionReceipt: receipt }), () => null)
+  expect(await choose(false, '')).toMatchObject({ data: { check: { status: 'passed' } } })
+  for (const result of [await choose(false, 'timer'), await choose(true, '')])
+    expect(result).toMatchObject({ data: { check: { status: 'unverified' } } })
+})
+
 it('B5 accepts a full sentence that also reports a score', async () => {
   const text = '小船已经载着小兔过河，到家进度 3/3'
   const checked = await action([item('a')], [item('result', 'output', text)], { text }).result

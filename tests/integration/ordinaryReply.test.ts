@@ -1425,6 +1425,51 @@ function previewPage(documents: DocumentHostService,
 const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
 const continuePage = { ...submitPage, input: { ...submitPage.input, finish: false } }
 
+it.each(['save', 'stale', 'draft', 'check', 'old-handle'] as const)('ordinary HTML patch delivery preserves the open manuscript (%s)', async mode => {
+  const disk = finishPage.input.content.replace('<body>', '<body><h1>晨跑</h1><p>12 席</p>')
+  const local = disk.replace('<body>', '<body style="padding:28px">').replace('晨跑', '湖畔晨跑').replace('12 席', '20 席')
+  const updated = local.replace('20 席', '24 席')
+  const saveRequested = mode !== 'draft' && mode !== 'stale'
+  const check = mode === 'check' ? { steps: checkPage.input.steps }
+    : mode === 'old-handle' ? { steps: [{ action: 'click', target: { handle: 'spent' } }] } : undefined
+  const input = { path: 'signup.html', oldText: mode === 'stale' ? '12 席' : '20 席', newText: '24 席',
+    ...(mode !== 'draft' && { deliver: true }), ...(check && { check }) }
+  const { send, requests, documents, workspace } = await fixture([
+    { name: 'file.patch', input }, saveRequested ? '已保存并回看。' : mode === 'stale' ? '原文已变动。' : '已修改当前稿。'])
+  const path = join(workspace.rootPath, input.path)
+  await writeFile(path, disk)
+  const { documentId, epoch, revision } = await documents.open(path)
+  const session = documents.registry.get(documentId)
+  await session.execute({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: randomUUID(),
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  const before = session.read().revision
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send(mode === 'draft' ? '将名额改为 24 席，先不保存。' : '将名额改为 24 席，保存并回看。',
+    { documents: [{ documentId, epoch, revision: before, writable: [{ kind: 'document' }] }] }, mode === 'stale' ? 'partial' : 'completed')
+  expect(requests).toHaveLength(2)
+  expect(requests[0].tools?.find(t => t.function.name === modelToolWireName('file.patch'))?.function)
+    .toMatchObject({ parameters: { properties: { deliver: { type: 'boolean' } } } })
+  expect(requests[0].messages.map(m => m.content).join('\n')).toContain(local)
+  expect(session.read()).toMatchObject({ dirty: !saveRequested, undoDepth: mode === 'stale' ? 1 : 2,
+    model: { source: mode === 'stale' ? local : updated } })
+  expect(await readFile(path, 'utf8')).toBe(saveRequested ? updated : disk)
+  if (!saveRequested) {
+    expect(run.tools).toMatchObject([{ call: { name: 'file.patch' }, result: mode === 'stale'
+      ? { kind: 'error', message: expect.stringContaining('补丁原文不存在') } : { data: { dirty: true, saved: false } } }])
+    return
+  }
+  const identity = { documentId, epoch, revision: before + 1 }
+  const save = { data: { status: 'saved', documentId, savedRevision: identity.revision, dirty: false } }
+  const observation = { data: { identity, detail: 'state', ...(mode === 'check' && { check: { status: 'passed' } }) } }
+  expect(run.tools).toMatchObject([
+    { call: { name: 'file.patch' } },
+    { origin: 'host', call: { name: 'file.save' }, hostExpectedDocument: identity, result: save },
+    { origin: 'host', call: { name: mode === 'check' ? 'view.check' : 'view.observe', input: { path, detail: 'state' } }, result: observation }])
+  const receipt = requests[1].messages.findLast(m => m.role === 'user' && String(m.content).includes('"observation"'))
+  expect(JSON.parse(String(receipt?.content).split('\n').at(-1)!)).toMatchObject({ save, observation,
+    ...(mode === 'old-handle' && { skippedCheck: expect.stringContaining('未执行') }) })
+})
+
 it('offers supported file sources and switches from offline HTML to GLX reader exports when the project opens', async () => {
   const { send, workspace, documents, requests } = await fixture([
     { name: 'file.read', input: { path: 'index.html', detail: 'object' } },

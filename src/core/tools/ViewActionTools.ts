@@ -3,11 +3,11 @@ import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ActionReceiptFacts, ObservationResult, ObservationViewport, ObservedControlState } from '../../shared/workbench/toolPorts'
 import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema, dragAction, holdKeyAction, viewGestureSchema,
+  viewHandle as handle, viewInspectSchema,
   type ViewGesture } from '../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow'
 export type { ViewGesture } from '../../shared/workbench/viewObservation'
 
-const handle = z.string().min(1).max(256)
 const label = z.string().trim().min(1).max(300)
 const namedElement = z.strictObject({ label, role: z.string().trim().min(1).max(80).optional() })
 const namedTarget = namedElement.extend({ within: label.optional() })
@@ -17,7 +17,7 @@ const click = z.strictObject({ action: z.literal('click') })
 const inputText = z.strictObject({ action: z.literal('input'), value })
 const steps = <T extends z.ZodType>(step: T) => z.array(step).min(1).max(MAX_VIEW_CHECK_STEPS)
 // These are nested properties, so each schema must be self-contained.
-function wireSteps(schema: z.ZodType) {
+function wireSchema(schema: z.ZodType) {
   const { $schema, ...items } = z.toJSONSchema(schema, { io: 'input' })
   return items as ModelJsonObject
 }
@@ -37,12 +37,13 @@ const checkFields = {
 // for them once per action at every turn. The parser above checks exact fields.
 function actionSteps(fields: { target: z.ZodType; expect: z.ZodType }) {
   const shared = { target: z.object({}), expect: z.object({}).optional() }
-  const shape = wireSteps(steps(z.object(fields)))
-  return { ...shape, items: { ...shape.items as ModelJsonObject, ...wireSteps(z.union([
+  const shape = wireSchema(steps(z.object(fields)))
+  return { ...shape, items: { ...shape.items as ModelJsonObject, ...wireSchema(z.union([
     click.extend(shared), inputText.extend(shared), holdKeyAction.extend(shared), dragAction.extend(shared),
   ])) } }
 }
 export const viewCheckSteps = actionSteps(stepFields)
+export const viewInspect = wireSchema(viewInspectSchema)
 // A newly authored page has no previous handle or GLX navigation identity.
 export const pageCheckSteps = actionSteps({ target: namedTarget, expect: z.union(pageExpectations).optional() })
 export const viewCheckInputSchema = z.union([
@@ -200,7 +201,7 @@ export function hasExpectedState(expect: Expectation, elements: readonly Omit<Ob
 }
 
 export function checkExpected(expect: Expectation, observation: CheckObservation, before?: CheckObservation,
-  writtenControl?: (element: ObservedElement) => boolean): NonNullable<ViewCheckStepResult['expectation']> {
+  writtenControl?: (element: ObservedElement) => boolean, clickedLabel?: string): NonNullable<ViewCheckStepResult['expectation']> {
   if ('locationId' in expect) {
     const identity = observation.identity
     if (!identity?.locationId || expect.stateId !== undefined && identity.stateId === undefined) return { status: 'unverified' }
@@ -219,6 +220,11 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
   }
   if ('text' in expect) {
     if (matches.some(e => !incidentalReading(e, expect.text))) return { status: 'matched' }
+    // A newly displayed, exact choice echoed from the clicked control is
+    // additional evidence. Its punctuation alone cannot identify a clock.
+    if (before && clickedLabel && matches.some(e => e.role !== 'timer')
+      && (' ' + normalized(clickedLabel) + ' ').includes(' ' + normalized(expect.text) + ' '))
+      return { status: 'matched', actual: expect.text }
     if (matches.length) return { status: 'unverified', reason: incidentalReading(matches[0]!, expect.text), actual: expect.text }
     // A fragment can belong to the opposite claim. Surface the whole new
     // reading for the author, never promote a substring to a successful action.
@@ -360,7 +366,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     const writtenControl = step.action === 'input' && step.expect && 'value' in step.expect && step.expect.value === step.value
       && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
-    let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl)
+    let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl,
+      step.action === 'click' ? selected?.label : undefined)
       : step.action === 'input' && receipt.goal === 'achieved' ? { status: 'matched' as const } : undefined
     // Only a changed numeric readout on the clicked control can contradict a missing count.
     if (checked?.reason === 'label-not-observed' && step.action === 'click' && selected && interactive(selected)

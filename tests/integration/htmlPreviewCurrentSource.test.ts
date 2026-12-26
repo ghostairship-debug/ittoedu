@@ -6,6 +6,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import { htmlInspectionSources } from '../../src/main/workbench/observation/htmlInspectionSource'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 
 async function fixture() {
@@ -42,6 +43,41 @@ async function fixture() {
   }
   return { file, open, edit, host, policy, preview }
 }
+
+it('maps hit evidence to the served draft, preserves raw event spans and drops stale or ambiguous links', async () => {
+  const { file, edit, open, preview } = await fixture()
+  const original = '<button>磁盘</button>'
+  await fs.writeFile(file('index.html'), original)
+  const callback = '() => {\r\n  advance(2)\r\n}'
+  const attr = 'ready &amp;&amp; show(&quot;二&quot;)'
+  const source = await edit('index.html', () => [
+    '<!-- 🐿️ -->', '<button id="card" onclick="' + attr + '">未保存</button>',
+    '<script>', 'card.addEventListener("click", ' + callback + ')',
+    'const a = () => repeat(), b = () => repeat()',
+    'output.textContent = "结果"', '</script>',
+  ].join('\r\n'))
+  const { get, lease } = await open()
+  expect((await get()).status).toBe(200)
+  const current = () => preview.automationContext(lease.leaseId, lease.loadId, lease.revision)
+  const context = await current()
+  const step = (name: string, index: number, id = '') => ({ name, index, id, peers: 1, classes: '' })
+  const probe = { path: [step('html', 0), step('body', 1), step('button', 0, 'card')],
+    styles: [], rect: { x: 0, y: 0, width: 30, height: 20 }, directText: '未保存', dynamic: false }
+  const generated = { ...probe, dynamic: true, directText: '结果', rawText: '结果',
+    observedText: { writer: 0, field: 0, record: 0 } }
+  const [hit, result] = htmlInspectionSources(context, [{ probe, handlers: [
+    { type: 'click', code: callback.replaceAll('\r\n', '\n') }, { type: 'dblclick', code: '() => repeat()' },
+  ] }, { probe: generated }])
+  expect(hit).toMatchObject({ revision: lease.revision, dirty: true, element: { line: 2, text: expect.stringContaining('未保存') },
+    linked: [{ line: 4, text: callback }, { line: 2, text: attr }] })
+  for (const { from, to, text } of hit!.linked!) expect(source.slice(from, to)).toBe(text)
+  expect(result?.element).toBeUndefined()
+  expect(result?.linked?.map(item => item.text)).toEqual(['"结果"', 'output.textContent = "结果"'])
+  expect(await fs.readFile(file('index.html'), 'utf8')).toBe(original)
+  await edit('index.html', value => value.replace('advance(2)', 'advance(3)'))
+  await expect(current()).rejects.toThrow('源码版本已变化')
+  expect(htmlInspectionSources(context, [{ probe }])).toEqual([undefined])
+})
 
 it('invalidates only automation of a loaded local dependency after a successful file patch', async () => {
   const { file, open, host, preview } = await fixture()

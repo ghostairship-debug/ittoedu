@@ -1,7 +1,7 @@
 import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../shared/workbench/tools'
 import { MAX_VIEW_CHECK_STEPS } from '../../shared/workbench/viewObservation'
-import { viewCheckSteps } from './ViewActionTools'
+import { viewCheckSteps, viewInspect } from './ViewActionTools'
 
 // Connection contract. Keep permissions, documents, history and capability data out of wire schemas.
 const text = { type: 'string' }, number = { type: 'integer' }, bool = { type: 'boolean' }
@@ -46,8 +46,8 @@ const definitions = [
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
       options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
-  { name: 'view.observe', description: '看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。high 取视口内全部元素及高清原图，errors 读网页错误。', inputSchema:
-    fields({ ...preview, ...page, query: text, detail: choice('auto', 'low', 'high', 'state', 'errors'),
+  { name: 'view.observe', description: '看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。独立网页用 inspect 传视口 CSS 像素 {x,y} 或当前控件 {handle}，查看命中顺序、相邻元素、样式及可追溯源码。high 取视口内全部元素及高清原图，errors 读网页错误。', inputSchema:
+    fields({ ...preview, ...page, query: text, inspect: viewInspect, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
   { name: 'view.check', description: `预览点击、输入、持续按键或鼠标/触摸拖动，1 至 ${MAX_VIEW_CHECK_STEPS} 步。持续动作默认看关键帧，只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。`, inputSchema:
     fields({ ...preview, detail: choice('state'), steps: viewCheckSteps }, 'steps') },

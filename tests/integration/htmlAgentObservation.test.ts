@@ -114,6 +114,47 @@ it('bounds both current views and keeps raw addresses, reading order and feedbac
   expect(JSON.parse(String(sparse[1]!.content)).data.observationStatus).toBe('historical')
 })
 
+it('prioritizes the inspected stack, source locations and gaps in both model views and retires its handles', () => {
+  const point = { x: 20, y: 32.5 }, first = state(), name = 'view.observe'
+  const span = { label: 'onclick', line: 7, from: 310, to: 630, text: '点'.repeat(320) }
+  const layer = { tag: 'button', handle: 'front', rect: first.elements[0]!.rect, computed: { zIndex: '20' },
+    source: { revision: 1, dirty: true, element: span, linked: [span, span, span], candidates: [span] } }
+  const inspection = { point, hits: [layer, { ...layer, handle: 'back' }],
+    selectedOutsideHits: { ...layer, handle: 'selected', selected: true }, limitations: ['无法定位画布内部对象'] }
+  const snapshot = { ...first, inspection }
+  const raw = { kind: 'read' as const, data: { ...snapshot, fullObservation: snapshot } }
+  const builtinReceipt = builtin(raw.data)
+  for (const receipt of [builtinReceipt, managedObservationResult(name, raw, 'ticket', 'state')]) {
+    expect(Buffer.byteLength(JSON.stringify(receipt))).toBeLessThanOrEqual(6144)
+    expect(receipt).toMatchObject({ data: { identity: first.identity, generation: 1, inspection: { point, partial: true,
+      hits: [{ handle: 'front', computed: layer.computed, source: { revision: 1, dirty: true,
+        element: { from: 310, to: 630 }, linked: expect.arrayContaining([expect.objectContaining({ line: 7 })]),
+        candidates: [{ label: 'onclick' }] } }, { handle: 'back' }],
+      selectedOutsideHits: { handle: 'selected' }, limitations: inspection.limitations } } })
+  }
+  expect(builtinReceipt).toMatchObject({ data: { fullObservationSource: { sourceId, notice: expect.stringContaining('#/data/inspection') } } })
+  expect(builtin(raw.data, 'high')).toMatchObject({ data: { inspection: { point } } })
+  const hits = Array.from({ length: 10 }, (_, i) => ({ ...layer, handle: 'stack-' + i, selected: i === 9 }))
+  const layered = builtin({ ...first, errors: ['x'.repeat(7000)], inspection: { point, hits } })
+  expect(Buffer.byteLength(JSON.stringify(layered))).toBeLessThanOrEqual(6144)
+  expect(layered).toMatchObject({ data: { errorsTotal: 1, inspection: { hits: expect.arrayContaining([
+    expect.objectContaining({ handle: 'stack-9', computed: layer.computed, selected: true }),
+  ]) } } })
+  const small = { point, hits: [layer] }
+  expect(builtin({ ...first, inspection: small })).toMatchObject({ data: { inspection: small } })
+  const messages = [builtinReceipt, builtin(state(2))].flatMap((item, index): ModelChatMessage[] => [
+    { role: 'assistant', content: null, tool_calls: [{ id: String(index), type: 'function', function: { name, arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: String(index), content: JSON.stringify(item) },
+  ])
+  const current = JSON.parse(String(retireSupersededObservationMessages('r', messages, 0)[1]!.content)).data.inspection
+  expect(current.hits[0].source.element).toMatchObject({ line: 7 })
+  expect(current.hits[0]).not.toHaveProperty('handle')
+  expect(current.selectedOutsideHits).not.toHaveProperty('handle')
+  const old = JSON.parse(String(retireSupersededObservationMessages('r', messages)[1]!.content)).data
+  expect(old.inspection).toEqual({ point, partial: true })
+  expect(inspection.hits[0]!.source.element.text).toHaveLength(320)
+})
+
 it('offers only executable action and assertion shapes on the page and check menus', () => {
   const ajv = new Ajv2020({ strict: false })
   const tool = ordinaryTools.find(t => t.name === 'view.check')!

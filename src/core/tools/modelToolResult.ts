@@ -1,7 +1,8 @@
 import type { DocumentOperationResult } from '../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../shared/workbench/execution'
 import type { ToolResult } from '../../shared/workbench/tools'
-import type { ExportReceipt, PreviewObservationIssue, PreviewQuickFacts, SaveReceipt } from '../../shared/workbench/toolPorts'
+import type { ExportReceipt, PreviewHitElement, PreviewInspection, PreviewObservationIssue, PreviewQuickFacts,
+  PreviewSourceSpan, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
@@ -206,9 +207,11 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   const field = read.tool === 'operation.read' ? 'path=' : 'keys='
   const nodeRead = !nodes ? '' : (sourceId ? '全部控件追加 #/' + nodes.join('/') + '。'
     : '全部控件用 ' + field + JSON.stringify(nodes) + '。') + (raw.elementsPage ? '查当前页用 view.observe query。' : '')
+  const inspectionRead = !data.inspection ? '' : sourceId ? '完整命中详情追加 #/data/inspection。'
+    : '完整命中详情用 ' + field + '["data","inspection"]。'
   const history = sourceId && read.tool === 'file.read' && read.input.source === 'history'
   const fullObservationSource = { ...(sourceId && { sourceId }), ...(!history && { read }),
-    notice: (history ? 'file.read 传 source=history 和 sourceId。' : '按 read 取原回执。') + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
+    notice: (history ? 'file.read 传 source=history 和 sourceId。' : '按 read 取原回执。') + inspectionRead + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
       : data.image ? sourceId ? 'imageIndexes 取原图。' : '原图用 ' + field + '["images",0]。'
       : data.detail === 'state' ? '本次未截图。' : '') }
   const action = !!data.actionReceipt || !!data.check
@@ -240,6 +243,38 @@ export function projectObservationResult(name: string, result: ToolResult, { det
 
 type ObservationData = Record<string, unknown>
 type ObservationRead = Extract<ToolResult, { kind: 'read' }>
+
+// A requested hit stack takes precedence over unrelated controls and page text.
+// Keep source ranges distinct from candidate ranges even if their excerpts do not fit.
+function focusedObservation(page: ObservationRead, data: ObservationData, inspection: PreviewInspection,
+  fullObservationSource: object, budget: number) {
+  const { source, identity, generation, detail, viewport, coverage, image, diagnostics, errors } = data
+  const frame = { ...page, data: { fullObservationSource, partial: true, source, identity, generation, detail,
+    viewport, coverage, image, inspection, diagnostics, errors } }
+  if (modelJsonFits(frame, budget)) return frame
+  const position = ({ text: _text, ...span }: PreviewSourceSpan) => span
+  function layer({ source, ...hit }: PreviewHitElement): ObservationData {
+    return { ...hit, ...(source && { source: { revision: source.revision, dirty: source.dirty,
+      element: source.element && position(source.element), linked: source.linked?.map(position),
+      candidates: source.candidates?.map(position) } }) }
+  }
+  const { hits, selectedOutsideHits, ...location } = inspection
+  const summary = { ...location, partial: true, hits: hits.map(layer),
+    ...(selectedOutsideHits && { selectedOutsideHits: layer(selectedOutsideHits) }) }
+  const result = { ...page, data: { ...frame.data, inspection: summary } }
+  for (const key of ['errors', 'diagnostics'] as const) {
+    if (modelJsonFits(result, budget)) return result
+    const entries = result.data[key]
+    if (!Array.isArray(entries) || !entries.length) continue
+    Object.assign(result.data, { [key + 'Total']: entries.length, [key]: [] })
+  }
+  // Preserve native order and the requested layer even when another object is on top.
+  for (let i = hits.length - 1; i > 0 && !modelJsonFits(result, budget); --i) {
+    const { tag, id, handle, selected } = hits[i]!
+    if (!selected) summary.hits[i] = { tag, id, handle }
+  }
+  return boundedToolResult('view.observe', result)
+}
 
 // Only compare frames whose control handles share an actual preview load.
 // Missing evidence, a new document or an explicit page always gets a fresh window.
@@ -298,6 +333,8 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
   }
   let remaining = budget - modelJsonBytes(compact)
   if (remaining < 0) {
+    if (record(data.inspection) && Array.isArray(data.inspection.hits))
+      return focusedObservation(page, data, data.inspection as unknown as PreviewInspection, fullObservationSource, budget)
     // A huge diagnostic must not replace an unknown action or a failed
     // step with a null nested preview. Reserve their identities first.
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
@@ -439,9 +476,9 @@ function projectToolResult(toolName: string, result: ToolResult): ToolResult {
   if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(toolName) && result.kind === 'read'
     && record(result.data) && Object.hasOwn(result.data, 'fullObservation')) {
     // Large explicit observations may fill the delivery budget with elements.
-    // Keep the document version and capture identity ahead of those rows.
-    const { fullObservation: _full, identity, ...data } = result.data
-    return { ...result, data: { ...(identity !== undefined && { identity }), ...data } }
+    // Keep the version and requested inspection ahead of those rows.
+    const { fullObservation: _full, identity, inspection, ...data } = result.data
+    return { ...result, data: { ...(identity !== undefined && { identity }), ...(inspection !== undefined && { inspection }), ...data } }
   }
   if (result.kind === 'read' && record(result.data)) {
     if (fileWriter(toolName) && operationReceipt(result.data.documentResult))
@@ -523,7 +560,9 @@ function grepOverview(data: Record<string, unknown>) {
     else excerpts.push({ offset: excerptOffset, text: excerpt })
     return location
   })
-  return { ...data, version, view, offsetUnit, matches: locations, excerpts }
+  // Target reads carry the document revision and view on the page itself.
+  return { ...data, version: version ?? data.version, view: view ?? data.view,
+    offsetUnit: offsetUnit ?? data.offsetUnit, matches: locations, excerpts }
 }
 
 // A single successful write or copy can enumerate the same paths at three

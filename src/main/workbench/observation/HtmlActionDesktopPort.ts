@@ -6,7 +6,7 @@ import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htm
 import type { ObservationClip, ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
-  type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState, type HtmlScrollCandidate } from './HtmlActionPageScript'
+  type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageInspect, type HtmlPageOperation, type HtmlPageState, type HtmlScrollCandidate } from './HtmlActionPageScript'
 import { waitForCaptureFramePaint } from './captureFramePaint'
 import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadline'
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
@@ -44,10 +44,10 @@ export interface HtmlActionFramePort {
   reveal?(context: HtmlPreviewAutomationContext, frameToken: string, input: HtmlActionRevealInput,
     deadline: ObservationDeadline, checkSource: () => Promise<void>): Promise<string | undefined>
   frameToken(context: PageActionAutomationContext): Promise<string>
-  observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState>
+  observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal, inspect?: HtmlPageInspect): Promise<HtmlPageState>
   /** A single invocation owns readiness, DOM sampling and the immediately following pixels. */
   observeAndCapture?(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal,
-    clip?: ObservationClip): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
+    clip?: ObservationClip, inspect?: HtmlPageInspect): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
   act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<DesktopActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
@@ -326,9 +326,9 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   }
 
   async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal,
-    clip?: ObservationClip): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
+    clip?: ObservationClip, inspect?: HtmlPageInspect): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
     return this.whilePainting(context, frameToken, signal, true, async deadline => {
-      const { state, geometry } = await this.readObservation(context, frameToken, deadline)
+      const { state, geometry } = await this.readObservation(context, frameToken, deadline, inspect)
       // The immediately preceding DOM sample already completed frame paint.
       const capture = clip ? await this.captureClip(context, frameToken, deadline, geometry, clip)
         : await this.captureReady(context, frameToken, deadline)
@@ -337,8 +337,8 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     })
   }
 
-  async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState> {
-    return this.whilePainting(context, frameToken, signal, false, async deadline => (await this.readObservation(context, frameToken, deadline)).state)
+  async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal, inspect?: HtmlPageInspect): Promise<HtmlPageState> {
+    return this.whilePainting(context, frameToken, signal, false, async deadline => (await this.readObservation(context, frameToken, deadline, inspect)).state)
   }
 
   /** Resolve a single accessible control across the same preview frames.
@@ -369,7 +369,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     return result.applied ? element.nodeId : undefined
   }
 
-  private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline) {
+  private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline, inspect?: HtmlPageInspect) {
     const { contents, frame } = frameFor(context, frameToken)
     // Let postMessage navigation from a clicked child reach the host, then
     // wait for the new originals before collecting the frame tree.
@@ -380,7 +380,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const geometry = await actionRootGeometry(frame, deadline)
     if (!geometry?.visible) throw new Error('HTML 预览当前没有可见画面')
     const rootClip = visibleLocalRect({ frame, chain: [geometry] })
-    const observed = await deadline.wait('dom-root', () => frame.executeJavaScript(htmlActionScript({ type: 'observe', clip: rootClip }))) as HtmlPageState
+    const observed = await deadline.wait('dom-root', () => frame.executeJavaScript(htmlActionScript({ type: 'observe', clip: rootClip, inspect }))) as HtmlPageState
     const scope = observed.observationScope = { kind: 'visible-preview-frames' as const,
       coordinateSpace: 'preview-viewport-css-pixels' as const, viewport: observed.viewport,
       limitations: ['按当前几何可见 frame 与视口内元素观察；遮挡在动作前另做命中检查，隐藏或不可达 frame 的后代未遍历', '捕获全部可见候选；HTML 详情按当前 generation 的可续读窗口返回',

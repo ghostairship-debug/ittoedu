@@ -292,6 +292,20 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         : observation.identity.documentId === successor.identity.documentId && (observation.identity.epoch !== successor.identity.epoch
           || observation.identity.revision !== successor.identity.revision))
       const { elements: _elements, elementColumns: _columns, structure, elementsPage: _page, ...facts } = observation.data
+      // Multiple state inspections can arrive together. Deliver their evidence
+      // once without stale handles, then leave the point for a repeat capture.
+      const inspection = facts.inspection
+      if (record(inspection) && Array.isArray(inspection.hits)) {
+        const withoutHandle = (item: unknown) => {
+          if (!record(item)) return item
+          const { handle: _spent, ...hit } = item
+          return hit
+        }
+        facts.inspection = index < protectedStart ? { point: inspection.point, partial: true } : {
+          ...inspection, hits: inspection.hits.map(withoutHandle),
+          ...(record(inspection.selectedOutsideHits) && { selectedOutsideHits: withoutHandle(inspection.selectedOutsideHits) }),
+        }
+      }
       // The action, warnings and unique feedback still matter. Repeating the
       // same preview lease, frame coverage and live instructions on every
       // spent click obscures them. Keep original sources available for replay.

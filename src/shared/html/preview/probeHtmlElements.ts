@@ -165,6 +165,20 @@ function pathOf(element: Element, cache: Map<ParentNode, Siblings>): HtmlElement
   return path
 }
 
+/** Both the editor pick and pointer inspection use the same source evidence.
+ * This read does not switch the selection, release a drag or resume an animation. */
+export function readHtmlElementProbe(doc: Document, element: Element, runtime: (node: Node) => boolean,
+  style: CSSStyleDeclaration | null | undefined, siblings = new Map<ParentNode, Siblings>(),
+  markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup'], withPaint = true): HtmlElementProbe {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  const markup = markupOf?.(element)
+  const paint = withPaint && elementPaintOrigin(element)
+  return { path: pathOf(element, siblings), rect: { x, y, width, height },
+    dynamic: element.getRootNode() !== doc || runtime(element), directText: textOf(element),
+    ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
+    styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] }
+}
+
 /** One layout read per distinct hit. Never walk or serialize the document for a brush stroke. */
 export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['points'], ancestors: boolean,
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
@@ -191,21 +205,14 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
     const separate = control && !control.contains(front) && !front?.contains(control) ? control : null
     const add = (element: Element, behind = false) => {
       seen.add(element)
-      const { x, y, width, height } = element.getBoundingClientRect()
       const style = ancestors ? doc.defaultView?.getComputedStyle(element) : null
-      const dynamic = element.getRootNode() !== doc || runtime(element)
-      const drag = !dynamic && style && preview?.observe(element, style)
       const selected = ancestors && (element === control || element === front)
-      const markup = selected && markupOf?.(element)
-      const paint = selected && elementPaintOrigin(element)
+      const probe = readHtmlElementProbe(doc, element, runtime, style, siblings, selected ? markupOf : undefined, selected)
+      const drag = !probe.dynamic && style && preview?.observe(element, style)
       const animation = layers && style && style.animationName !== 'none' && elementAnimationOrigin(element, preview?.track)
-      const directText = textOf(element)
-      const textTarget = ancestors && points.length === 1 && element === front && directText && textTargetOf?.(element)
-      probes.push({ path: pathOf(element, siblings), rect: { x, y, width, height },
-        dynamic, directText, ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
-        ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}),
-        ...(markup ? { markup } : {}), ...(paint && paint.length ? { paint } : {}),
-        styles: style ? styleNames.map(name => [name, style.getPropertyValue(name).slice(0, 160)]) : [] })
+      const textTarget = ancestors && points.length === 1 && element === front && probe.directText && textTargetOf?.(element)
+      probes.push({ ...probe, ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
+        ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}) })
     }
     while (element && element !== doc.body && element !== doc.documentElement && !seen.has(element)) {
       add(element)

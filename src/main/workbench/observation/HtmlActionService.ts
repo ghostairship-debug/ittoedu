@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { hasExpectedState, htmlActionToolSchemas, matchesViewActionTarget, type Expectation, type HtmlActionRevealInput,
   type HtmlActionToolName, type ViewGesture } from '../../../core/tools/ViewActionTools'
-import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport, PreviewDelta, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ObservationClip, ObservationImageResource, ObservationResult, ObservationViewport,
+  PreviewDelta, PreviewInspect, PreviewInspection, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import type { DocumentBinding } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
@@ -12,7 +13,8 @@ import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import { frozenCandidateObservationBindingSchema, sameFrozenCandidateObservation, sameObservationIdentity,
   sameObservationTarget, type FrozenCandidateObservationBinding, type ViewObservationIdentity,
   type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
-import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageState } from './HtmlActionPageScript'
+import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageInspect, type HtmlPageInspection, type HtmlPageState } from './HtmlActionPageScript'
+import { htmlInspectionSources } from './htmlInspectionSource'
 import { ObservationDeadline } from './observationDeadline'
 import { previewQuickFacts } from './previewQuickFacts'
 
@@ -76,6 +78,7 @@ type HtmlErrorReport = { identity: HtmlActionIdentity; viewport?: ObservationVie
 
 interface HtmlPageObservation {
   actionReceipt?: ActionReceiptFacts
+  inspection?: PreviewInspection
   identity: HtmlActionIdentity
   source: 'live-html-preview' | 'isolated-html-preview'
   generation: number
@@ -143,6 +146,7 @@ const controlKey = (element: HtmlPageElement) => JSON.stringify([element.framePr
 type VisualObservationInput = HtmlObservationInput & { cursor?: never; detail?: 'overview' | 'full' }
 export interface HtmlObservationInput {
   viewport?: ObservationViewport
+  inspect?: PreviewInspect
   clip?: ObservationClip
   purpose?: 'required' | 'diagnostic'
   query?: string
@@ -180,6 +184,32 @@ interface SessionState {
 type ActionSession = SessionState & (
   | { kind: 'html'; identity: HtmlActionIdentity; context: HtmlPreviewAutomationContext; lastObservation?: HtmlPageObservation }
   | { kind: 'published'; identity: PublishedActionIdentity; context: PublishedActionAutomationContext; lastObservation?: Pick<HtmlPageObservation, 'elements'> })
+
+/** Only the entry frame supplies probes. Child DOM cannot identify source in
+ * the entry. Raw handlers, editor addresses and private DOM ids stay local. */
+function reportInspection(session: Extract<ActionSession, { kind: 'html' }>, inspection: HtmlPageInspection): PreviewInspection {
+  const { point, hits, selectedOutsideHits } = inspection
+  const limitations = new Set(inspection.limitations)
+  const handles = new Map<string, string>()
+  for (const [handle, element] of session.handles)
+    if (!element.frameToken && element.nodeId) handles.set(element.nodeId, handle)
+  const all = selectedOutsideHits ? [...hits, selectedOutsideHits] : hits
+  const candidates = all.filter(item => item.probe)
+  const sources = new Map<string, PreviewInspection['hits'][number]['source']>()
+  if (candidates.length) {
+    try {
+      const mapped = htmlInspectionSources(session.context, candidates)
+      candidates.forEach((item, index) => sources.set(item.nodeId, mapped[index]))
+    } catch { limitations.add('未能解析当前稿来源，保留实际命中和样式。') }
+  }
+  const report = ({ nodeId, probe, handlers: _handlers, ...hit }: HtmlPageInspection['hits'][number]) => {
+    const handle = handles.get(nodeId), source = sources.get(nodeId)
+    if (probe && !source?.element && !source?.linked?.length) limitations.add('部分对象没有可确认的原件对应位置。')
+    return { ...hit, ...(handle && { handle }), ...(source && { source }) }
+  }
+  return { point, hits: hits.map(report), ...(selectedOutsideHits && { selectedOutsideHits: report(selectedOutsideHits) }),
+    ...(limitations.size && { limitations: [...limitations] }) }
+}
 
 export class HtmlActionService {
   private readonly runs = new Map<string, ActionSession>()
@@ -536,14 +566,14 @@ export class HtmlActionService {
   /** Transitional samples are read-only. Only the final state publishes
    * handles and a generation, and the original observation deadline still wins. */
   private async samplePage(session: ActionSession, deadline: ObservationDeadline, visual: boolean, expect?: Expectation,
-    clicked?: ControlNode, clip?: ObservationClip) {
+    clicked?: ControlNode, clip?: ObservationClip, inspect?: HtmlPageInspect) {
     const { frames, published } = this.options
     const read = async (pixels: boolean) => {
       await this.assertCurrent(session, deadline)
       const combined = pixels && frames.observeAndCapture
-        ? await deadline.wait('dom-and-capture', () => frames.observeAndCapture!(session.context, session.frameToken, deadline.signal, clip)) : undefined
+        ? await deadline.wait('dom-and-capture', () => frames.observeAndCapture!(session.context, session.frameToken, deadline.signal, clip, inspect)) : undefined
       if (clip && !combined?.capture.coverage?.clip) throw new Error('此预览没有返回局部截图')
-      const state = combined?.state ?? await deadline.wait('dom', () => frames.observe(session.context, session.frameToken, deadline.signal))
+      const state = combined?.state ?? await deadline.wait('dom', () => frames.observe(session.context, session.frameToken, deadline.signal, inspect))
       const capture = !pixels ? undefined : combined?.capture ?? await deadline.wait('capture', () => frames.capture(session.context, session.frameToken, deadline.signal))
       await this.assertCurrent(session, deadline)
       if (!sameHtmlPreviewDocumentUrl(state.url, session.kind === 'html' ? session.identity.url : session.context.url))
@@ -589,6 +619,14 @@ export class HtmlActionService {
       this.options.observationTimeoutMs)
     const storedImages: ObservationImageResource[] = []
     try {
+    let inspect: HtmlPageInspect | undefined
+    const request = input?.inspect
+    if (request && 'handle' in request) {
+      const element = session.handles.get(request.handle)
+      if (!element?.nodeId) throw new Error('检查位置的句柄已失效，请先重新观察当前 HTML 版本')
+      if (element.frameToken) throw new Error('句柄属于子页面。请用视口坐标检查外层遮挡，无法解析子页面内部命中。')
+      inspect = { nodeId: element.nodeId, fingerprint: element.fingerprint }
+    } else inspect = request
     session.previousControl = undefined
     session.lastObservation = undefined
     session.handles.clear()
@@ -607,7 +645,7 @@ export class HtmlActionService {
     // Capture the release immediately; matching remains a final-frame decision.
     const related = requested && newlyVisible?.find(value => value.includes(requested))
     const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state',
-      related ? undefined : after?.expect, after?.clicked, input?.clip)
+      related ? undefined : after?.expect, after?.clicked, input?.clip, inspect)
     const observedAt = performance.now()
     const store = async (frame: NonNullable<typeof capture>) => {
       const image = await deadline.wait('image-store', () => this.options.images.put(session.runId, frame.png, frame.width, frame.height),
@@ -670,6 +708,7 @@ export class HtmlActionService {
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
       const snapshot: HtmlPageObservation = { ...common,
+        ...(state.inspection && { inspection: reportInspection(session, state.inspection) }),
         ...(capture?.coverage && { coverage: capture.coverage }),
         identity: { ...session.identity, url: reportUrl(session.identity.url) },
         source: session.context.source === 'isolated' ? 'isolated-html-preview' : 'live-html-preview' }
@@ -699,7 +738,7 @@ export class HtmlActionService {
   observe(runId: string, value: HtmlObservationInput): Promise<HtmlPageObservation>
   async observe(runId: string, value: HtmlObservationInput = {}): Promise<HtmlPageObservation> {
     const input = htmlActionToolSchemas['html.observe'].parse(value)
-    if (input.cursor && input.clip) throw new Error('改变观察区域需要新捕获，请省略 cursor')
+    if (input.cursor && (input.clip || input.inspect)) throw new Error('改变观察区域需要新捕获，请省略 cursor')
     const session = this.requireHtml(runId)
     if (session.busy) throw new Error('HTML 操作尚未完成')
     session.busy = true
