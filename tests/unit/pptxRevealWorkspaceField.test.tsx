@@ -75,6 +75,35 @@ it('waits for activation, selects the exact cell and object by marker without co
   expect(callbacks.onEdit).not.toHaveBeenCalled()
 })
 
+it('keeps the panned slide on tab return but recenters for zoom, fit and explicit field navigation', async () => {
+  const callbacks = props()
+  const ui = render(<PptxFileEditor {...callbacks} active />)
+  const zoom = await screen.findByLabelText('幻灯片缩放')
+  const viewport = screen.getByTestId('pptx-edit-surface').parentElement!
+  Object.defineProperties(viewport, {
+    clientWidth: { value: 800 }, clientHeight: { value: 500 },
+    scrollWidth: { value: 1800 }, scrollHeight: { value: 1200 },
+  })
+  const pan = () => { viewport.scrollLeft = 110; viewport.scrollTop = 75 }
+  const position = () => [viewport.scrollLeft, viewport.scrollTop]
+  fireEvent.change(zoom, { target: { value: '1.5' } })
+  expect(position()).toEqual([500, 350])
+  fireEvent.click(screen.getByRole('button', { name: '幻灯片 2' }))
+  pan()
+  ui.rerender(<PptxFileEditor {...callbacks} active={false} />)
+  ui.rerender(<PptxFileEditor {...callbacks} active />)
+  expect(screen.getByRole('button', { name: '幻灯片 2' })).toHaveAttribute('aria-current', 'page')
+  expect(position()).toEqual([110, 75])
+  fireEvent.click(screen.getByRole('button', { name: '适应窗口并居中' }))
+  expect(position()).toEqual([500, 350])
+  pan()
+  ui.rerender(<PptxFileEditor {...callbacks} active={false} />)
+  ui.rerender(<PptxFileEditor {...callbacks} active revealField={{ id: objectId, handled: vi.fn() }} />)
+  expect(screen.getByRole('button', { name: '幻灯片 1' })).toHaveAttribute('aria-current', 'page')
+  expect(position()).toEqual([500, 350])
+  expect(callbacks.onCommit).not.toHaveBeenCalled()
+})
+
 it('keeps an active composition intact and refuses copied, missing or invalid markers without changing slides', async () => {
   const callbacks = props(), request = { id: cellId, handled: vi.fn() }
   const ui = render(<PptxFileEditor {...callbacks} />)

@@ -148,6 +148,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [zoom, setZoom] = useState(0)
   const pan = usePptxPan(viewport, ready > 0 && props.active !== false && !playing)
   const zoomRef = useRef(zoom); zoomRef.current = zoom
+  const lastFit = useRef<{ viewport: HTMLElement; ready: number; width: number; height: number; zoom: number } | null>(null)
   const resizeCanvas = useRef<(() => void) | null>(null)
   const [converting, setConverting] = useState(false)
   useEffect(() => registerRegionShapes(surface.current, () => session.current?.editor, () => view.current?.slideId), [ready, playing])
@@ -362,9 +363,18 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     showPage(mounted.slideId)
     const unregister = toolbar.current ? mounted.registerTextUi(toolbar.current) : () => {}
     const fit = () => {
-      const scale = fitPptxViewport(available, container, current.editor.doc.meta, zoomRef.current)
+      if (latest.current.active === false) return
+      const { clientWidth: width, clientHeight: height } = available
+      const zoom = zoomRef.current, previous = lastFit.current
+      const scale = fitPptxViewport(available, container, current.editor.doc.meta, zoom)
       mounted.setZoom(scale)
-      centerPptxViewport(available)
+      // The scroll container survives tab switches. Both remount and the first
+      // resize notification must leave its native pan alone at the same size.
+      if (previous?.viewport !== available || previous.ready !== ready || previous.zoom !== zoom
+        || previous.width !== width || previous.height !== height) {
+        centerPptxViewport(available)
+        lastFit.current = { viewport: available, ready, width, height, zoom }
+      }
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
