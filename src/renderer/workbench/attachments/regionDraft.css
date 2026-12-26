@@ -6,7 +6,7 @@
 .region-draft__pictures, .region-draft__missing-list {
   display: flex; align-items: center; min-width: 0; gap: 5px; overflow-x: auto; scrollbar-width: thin;
 }
-.region-draft__pictures + .region-draft__missing-list { flex: none; max-width: max(80px, 35%); }
+.region-draft__pictures ~ .region-draft__missing-list { flex: none; max-width: max(80px, 35%); }
 .region-draft__chip { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--border); border-radius: 8px; }
 .region-draft__chip[data-pinned=true] { border-color: var(--accent-edge); background: var(--accent-faint); }
 .region-draft__bar button, .region-draft__transfer button, .region-draft__transfer summary, .region-draft__preview button {
@@ -32,6 +32,46 @@
 .region-draft__transfer button { width: 100%; text-align: left; color: var(--green-deep); }
 .region-draft__history { display: flex; flex-wrap: wrap; gap: 4px; }
 .region-draft__history button { font-size: 12px; border: none; border-radius: 6px; padding: 4px 7px; color: var(--green-deep); background: var(--accent-soft); cursor: pointer; }
+/* A narrow side pane should scroll by whole groups, never through the controls of one picture. */
+.workspace-region--assistant[data-dock=right] .region-draft__bar {
+  flex-wrap: wrap;
+  .region-draft__pictures { flex: 1; }
+  .region-draft__pictures ~ .region-draft__missing-list { max-width: 100%; }
+  .region-draft__chip:only-child {
+    flex: 1; min-width: 0;
+    .region-draft__thumb { flex: 1; min-width: 0; }
+    .region-draft__thumb img { width: min(52px, 100%); }
+    &:has(small) {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-rows: 20px 20px;
+      button { grid-row: 1 / -1; }
+      .region-draft__thumb { grid-column: 2; }
+      .region-draft__thumb img { width: 44px; }
+      .region-draft__thumb span { align-self: start; }
+      small { grid-area: 2 / 2; padding-left: 53px; pointer-events: none; }
+    }
+  }
+  &:has(.region-draft__chip:nth-child(2)) {
+    .region-draft__clear { width: 34px; white-space: normal; }
+    .region-draft__pictures {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr));
+      max-height: 74px; overflow: hidden auto; scroll-snap-type: y mandatory;
+    }
+    .region-draft__chip {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 30px 16px 26px;
+      scroll-snap-align: start; position: relative; color: var(--text-secondary);
+    }
+    .region-draft__chip button { padding-inline: 2px; justify-content: center; }
+    .region-draft__thumb { grid-column: 2 / -1; }
+    .region-draft__thumb img { width: 100%; height: 26px; }
+    .region-draft__thumb span, .region-draft__chip small {
+      font-size: 11px; line-height: 16px; text-align: center; grid-column: 1 / -1;
+    }
+    .region-draft__thumb span { position: absolute; inset: 30px 3px auto; max-width: none; }
+    .region-draft__chip:has(small) .region-draft__thumb span { display: none; }
+    .region-draft__thumb ~ button { grid-row: 3; }
+    .region-draft__chip button:last-child { grid-column: 3; }
+  }
+}
 /* Keep the selected pixels, number and remove action visible without opening chat over the canvas. */
 .workspace-region--assistant[data-dock=bottom][data-expanded=false] {
   .region-draft__bar { order: 2; max-width: min(36cqi, 256px); padding: 0; }
@@ -44,6 +84,6 @@
     .region-draft__thumb img { width: 32px; }
   }
   .region-draft__thumb:has(img) span, .region-draft__chip small,
-  .region-draft__chip button[aria-pressed], .region-draft__chip button[title="更新截图"],
+  .region-draft__chip button[aria-pressed], .region-draft__chip button[title^="更新截图"],
   .region-draft__warning { display: none; }
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { createCanvas } from '@napi-rs/canvas'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -176,6 +176,29 @@ it('cancels a slow capture with Escape and releases the late frame without openi
   await waitFor(() => expect(release).toHaveBeenCalledOnce())
   expect(ui.queryByRole('dialog')).toBeNull()
   expect(report).not.toHaveBeenCalled()
+})
+
+it('keeps each numbered picture with its source and actions when removing the middle picture', () => {
+  vi.stubGlobal('desktopAPI', { captureAuthoringObservation: vi.fn() })
+  function Composer() {
+    const [attachments, setAttachments] = useState([1, 2, 3].map<InputAttachmentReference>(number => ({
+      attachmentId: 'image' + number, representationId: 'png', delivery: 'inline',
+      region: { id: 'mark' + number, number, file: '湖岸.html', originMessage: 'previous', capturedAt: 1, mode: 'rectangle',
+        viewport: { width: 800, height: 450 }, crop: { x: number * 20, y: 15, width: 30, height: 60 }, candidates: [] },
+    })))
+    return <RegionDraft label="输入" owner="draft" text="" documents={[]} canReceiveImage
+      attachments={attachments} onChange={setAttachments} report={vi.fn()} onInsert={vi.fn()} />
+  }
+  const ui = render(<Composer />)
+  const picture = (token: string) => within(ui.getByRole('group', { name: '选区 ' + token + ' 湖岸.html · 仅作画面参考' }))
+  fireEvent.click(picture('③').getByRole('button', { name: '固定引用 ③' }))
+  fireEvent.click(picture('②').getByRole('button', { name: '移除选区 ②' }))
+  expect(ui.queryByRole('group', { name: /选区 ②/ })).toBeNull()
+  expect(picture('①').getByRole('button', { name: '固定引用 ①' })).toHaveAttribute('aria-pressed', 'false')
+  expect(picture('③').getByRole('button', { name: '取消固定 ③' })).toHaveAttribute('aria-pressed', 'true')
+  expect(picture('③').getByTitle('更新截图 ③')).toBeEnabled()
+  expect(picture('③').getByTitle('移除选区 ③')).toBeEnabled()
+  expect(picture('③').getByTitle('回看 ③ 湖岸.html · 仅作画面参考')).toBeEnabled()
 })
 
 it.each(['移除选区 ①', '清空选区'])('returns to the draft caret after %s when no number needs correction', label => {
