@@ -89,6 +89,35 @@
 .workspace-region--assistant[data-dock=bottom] .execution-assistant__user-message { padding-block: 7px; }
 .workspace-region--assistant[data-dock=bottom] .execution-timeline__activity { padding-block: 0; }
 .execution-timeline__empty{margin:20px 0;color:var(--muted-text,#68756f);font-size:12px;text-align:center}
+.execution-timeline:has(> .execution-timeline__start) { min-height: 100%; align-content: center; }
+.execution-timeline__start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+.execution-timeline__start strong { font-size: 15px; color: var(--text-primary); }
+.execution-timeline__start > button {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 7px 12px;
+}
+.execution-timeline__start > button span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.execution-timeline__start > button svg { flex: none; }
+.workspace-region--assistant[data-dock=bottom] .execution-timeline__start {
+  flex-flow: row wrap;
+  justify-content: center;
+  gap: 10px;
+  > svg, > span { display: none; }
+  > strong { font-size: 13px; }
+  > button { max-width: min(310px, 62%); margin: 0; }
+}
 .execution-timeline__page{justify-self:start}
 /* Keep the jump action out of the message grid. Showing it must not move
    the scroll boundary or intercept clicks elsewhere on the same line. */

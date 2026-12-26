@@ -458,7 +458,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }, [active, attachments, root, attachmentBusyOwners])
   const closePopup = () => {
     setPopup(null)
-    popupAnchor.current?.focus()
+    // Removing the last reference also removes its button in a new conversation.
+    if (popupAnchor.current?.isConnected) popupAnchor.current.focus()
+    else if (popup === 'references') composerRef.current?.focus({ preventScroll: true })
   }
   const togglePopup = (kind: Popup, button: HTMLElement | null) => {
     const anchor = panelControls && kind !== 'plus' && kind !== 'references' && kind !== 'sessions' ? configButton.current : button
@@ -2305,6 +2307,27 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
       : selectedTextReference?.displayLabel ?? (firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId])))
   const currentContext = useMemo(() => automaticComposerReferences(currentDocuments), [currentDocuments])
+  const singleDocument = firstDocument && documents.length === 1 && !fileReferences.length && !attachments.length
+    && !displayDraft.snapshots.length && !documentReferenceIssues[firstDocument.documentId]
+    ? documentNames[firstDocument.documentId] : undefined
+  const panelStart = panelControls && isEmptySession && !historySearchOpen && !submissions.length && !busy && !error
+    && !checkingAssistant && !acpExternal && (!configured || singleDocument) ? (
+      <div className="execution-timeline__start">
+        <NutChimeMark size={36} />
+        {!configured ? <>
+          <strong>尚未连接对话模型</strong>
+          <span>可以先写下要求，连接后再发送。</span>
+          <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button>
+        </> : <>
+          <strong>这条消息将引用</strong>
+          <button type="button" className="secondary-button" aria-label={`核对引用 · ${singleDocument}`}
+            title={singleDocument} aria-haspopup="dialog" aria-expanded={popup === 'references'}
+            onClick={event => togglePopup('references', event.currentTarget)}>
+            <FileText size={15} /><span>{singleDocument}</span><ChevronDown size={14} />
+          </button>
+        </>}
+      </div>
+    ) : undefined
   const glxDraft = documents.some(isGlxReference) && drafting
   const changedFocus = glxDraft && currentContext.length > 0 && currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
@@ -2606,7 +2629,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
-          messageReferences={id => {
+          emptyContent={panelStart} messageReferences={id => {
             const refs = historicalRegions.get(id)
             return refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
               disabled={busy} title="将原画面作为本条新引用" onClick={() => regionDraft.current?.reuse([item], id)}>

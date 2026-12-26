@@ -33,6 +33,7 @@ export interface ExecutionTimelineProps {
   workspaceId?: string
   userMessages?: readonly ConversationMessage[]
   messageReferences?(messageId: string): React.ReactNode
+  emptyContent?: React.ReactNode
   /** A fresh object requests the newest position after an explicit, confirmed submission. */
   latestRequest?: { conversationId: string; submissionId: string }
   /** The assistant opens search from its conversation menu; standalone timelines own a local affordance. */
@@ -458,7 +459,7 @@ function readingAnchor(node: HTMLElement, viewportTop: number) {
   return first ? { key: first.dataset.executionItem!, offset: readingTop(first) - viewportTop } : null
 }
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest, messageReferences, previewRun,
-  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
+  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation, emptyContent }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
   const currentGroupEpoch = useRef(groupEpoch); currentGroupEpoch.current = groupEpoch
@@ -678,7 +679,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       const host = scroller.current; if (host) prepend.current = { height: host.scrollHeight, top: host.scrollTop }
       follow.current = false; setFollowing(false); void requestPage({ start: Math.max(0, page.start - PAGE_SIZE), limit: PAGE_SIZE })
     }}>读取更早记录（前面还有 {page.start} 条）</button>}
-    {page.total === 0 && !preview && <p className="execution-timeline__empty">当前会话暂无消息</p>}
+    {page.total === 0 && !preview && (emptyContent ?? <p className="execution-timeline__empty">当前会话暂无消息</p>)}
     {visibleEntries.map(entry => {
       if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}
         data-execution-item={`message:${entry.message.messageId}`}>
