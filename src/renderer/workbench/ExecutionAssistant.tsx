@@ -2339,9 +2339,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const selectedTextReference = singleHtmlTextReference(documents)
   const firstDocument = selectedTextReference ?? documents[0]
   const firstFile = fileReferences[0]
+  const documentLabel = firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location
+    || (firstDocument.displayLabel === '文档' ? undefined : firstDocument.displayLabel)
+    || documentNames[firstDocument.documentId] || firstDocument.displayLabel)
   const firstReference = displayDraft.snapshots[0]?.name
     ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
-      : selectedTextReference?.displayLabel ?? (firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId])))
+      : selectedTextReference?.displayLabel ?? documentLabel)
   const currentContext = useMemo(() => automaticComposerReferences(currentDocuments), [currentDocuments])
   const singleDocument = firstDocument && documents.length === 1 && !fileReferences.length && !attachments.length
     && !displayDraft.snapshots.length && !documentReferenceIssues[firstDocument.documentId]
@@ -2788,7 +2791,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             return <>
               <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
                 data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
-                <Paperclip size={14}/><span>{first}</span>{!(count === 1 && displayDraft.snapshots.length) && (first !== selectedTextReference?.displayLabel || !selectedTextReference) &&
+                <Paperclip size={14}/><span>{first}</span>{!(count === 1 && (displayDraft.snapshots.length || first === singleDocument)) && (first !== selectedTextReference?.displayLabel || !selectedTextReference) &&
                   <strong>{summary.error ? '!' : count || '…'}</strong>}
               </button>
               {opened && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
