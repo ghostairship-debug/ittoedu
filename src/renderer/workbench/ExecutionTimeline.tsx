@@ -1,5 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
 import { executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel, readableExecutionData, readableExecutionText } from './executionTimelineModel'
@@ -100,15 +100,37 @@ const statusLabel = (status?: string) => ({
   saved: '已保存', written: '已写入', generated: '已生成',
 }[status ?? ''] ?? status ?? '')
 
+type CopyResult = 'idle' | 'copied' | 'failed'
+interface CopyRequest { report(result: CopyResult): void }
+const CurrentReplyCopy = createContext<React.RefObject<CopyRequest | null> | null>(null)
+
 function ReplyCopyAction({ text, readText, version, more, target }: {
   text: string; readText?(): Promise<string>; version?: number; more?: boolean; target?: HtmlReplyTarget
 }) {
-  const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const latest = useContext(CurrentReplyCopy)!
+  const [result, setResult] = useState<CopyResult>('idle')
   useEffect(() => { setResult('idle') }, [text, version])
+  useLayoutEffect(() => () => {
+    if (latest.current?.report === setResult) latest.current = null
+  }, [latest])
+  useEffect(() => {
+    if (result !== 'copied') return
+    const timeout = window.setTimeout(() => setResult('idle'), 2000)
+    return () => window.clearTimeout(timeout)
+  }, [result])
   const copy = async () => {
-    setResult('idle')
-    try { await navigator.clipboard.writeText(readText ? await readText() : text); setResult('copied') }
-    catch { setResult('failed') }
+    latest.current?.report('idle')
+    const request = { report: setResult }
+    latest.current = request
+    try {
+      // An expanded blob can be copied locally while a previous reply still waits for its full body.
+      const content = readText ? await readText() : text
+      if (latest.current !== request) return
+      await navigator.clipboard.writeText(content)
+      if (latest.current === request) setResult('copied')
+    } catch {
+      if (latest.current === request) setResult('failed')
+    }
   }
   return <div className="execution-reply__actions">
     <button type="button" aria-label="复制内容" title="复制这段已收到的完整内容" onClick={() => void copy()}><Copy size={14} /></button>
@@ -701,13 +723,16 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
 
 /** A read-only view. Pagination, expansion and scrolling never replay a tool or focus the composer. */
 export function ExecutionTimeline(props: ExecutionTimelineProps | ExecutionTimelineWindowProps) {
+  const latestCopy = useRef<CopyRequest | null>(null)
   const readings = useRef(new Map<string, ReadingState>())
   const readingStates = props.readingStates ?? readings.current
   const searchEvents = useMemo<ExecutionTimelineProps['searchEvents']>(() => props.searchEvents ? async input => {
     const page = await props.searchEvents!(input)
     return { ...page, hits: page.hits.filter(hit => hit.event.type !== 'usage') }
   } : undefined, [props.searchEvents])
-  if ('window' in props) return <ControlledTimeline key={props.window.page.conversationId} {...props} searchEvents={searchEvents} readings={readingStates} />
-  const projection = props.projection
-  return <LocalTimeline key={projection.conversationId} {...props} projection={projection} searchEvents={searchEvents} readings={readingStates} />
+  return <CurrentReplyCopy.Provider value={latestCopy}>
+    {'window' in props
+      ? <ControlledTimeline key={props.window.page.conversationId} {...props} searchEvents={searchEvents} readings={readingStates} />
+      : <LocalTimeline key={props.projection.conversationId} {...props} searchEvents={searchEvents} readings={readingStates} />}
+  </CurrentReplyCopy.Provider>
 }
