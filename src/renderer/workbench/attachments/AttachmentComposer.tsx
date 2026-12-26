@@ -1,3 +1,4 @@
+import { distinguishFileFolders } from '../../lessonWorkspace/view/workspaceFileLabels'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
@@ -60,9 +61,11 @@ function embeddedClipboardImages(html: string) {
 }
 
 /** The compact composer may render only its summary. Build the rows only when it mounts the details. */
-function AttachmentDetails({ value, children }: {
+function AttachmentDetails({ value, snapshots, workspaceDirectory, children }: {
   value: readonly InputAttachmentReference[]
-  children(groups: ReadonlyMap<string, InputAttachmentReference[]>): ReactNode
+  snapshots: Readonly<Record<string, AttachmentSnapshot>>
+  workspaceDirectory?: string
+  children(groups: ReadonlyMap<string, InputAttachmentReference[]>, folders: ReadonlyMap<string, string>): ReactNode
 }) {
   const groups = useMemo(() => {
     const byId = new Map<string, InputAttachmentReference[]>()
@@ -73,7 +76,18 @@ function AttachmentDetails({ value, children }: {
     }
     return byId
   }, [value])
-  return children(groups)
+  const folders = useMemo(() => {
+    const root = workspaceDirectory?.replace(/\\/g, '/').replace(/\/?$/, '/')
+    const files = [...groups.keys()].flatMap(id => {
+      const snapshot = snapshots[id]
+      if (snapshot?.source.kind !== 'workspace' || !snapshot.source.pathHint) return []
+      const path = snapshot.source.pathHint.replace(/\\/g, '/')
+      return [{ id, name: snapshot.name, path: root && path.startsWith(root) ? path.slice(root.length) : path }]
+    })
+    const labels = distinguishFileFolders(files, '工作空间根目录')
+    return new Map(files.map((file, index) => [file.id, labels[index] || file.path.split('/').at(-2) || '工作空间根目录']))
+  }, [groups, snapshots, workspaceDirectory])
+  return children(groups, folders)
 }
 
 /** Controlled draft references only. Intake, extraction and preview all use the main snapshot owner. */
@@ -331,7 +345,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     const url = representation.kind !== 'text' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
     setPreview({ ...owner, ...(url ? { url, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
   })
-  const details = <AttachmentDetails value={value}>{groups => <>
+  const details = <AttachmentDetails value={value} snapshots={snapshots} workspaceDirectory={workspaceDirectory}>{(groups, folders) => <>
     {typeof children === 'function' ? busy && <div className="attachment-composer__status"><span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span></div>
       : <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
       <button type="button" disabled={!api || disabled || busy} onClick={() => void work(async () => { granted(await api!.select()) })}>添加附件</button>
@@ -365,18 +379,22 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const extractable = (pending && !media) || Boolean(snapshot.derivedFrom && snapshot.coverage)
       const sourceId = snapshot.derivedFrom ?? id
       const selected = groups.get(id)!
+      const folder = folders.get(id)
+      const suffix = folder ? ' · ' + folder : ''
+      const isTarget = selected[0]?.role === 'target'
       const options = !pending && selected.length > 1 ? new Map(snapshot.representations.map(rep => [rep.id, rep])) : null
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
       const region = selected[0]?.region
-      const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
+      const preview = !region && !isTarget && isOfficeReference(snapshot)
       const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
       const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
         : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '尚未提取内容' : `本轮直接发送 · ${selected.length} 项内容`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
-          <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>
-          <span className="attachment-composer__source">{snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
-          <button type="button" aria-label={`移除附件 ${snapshot.name}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
+          <AttachmentThumbnail api={api} snapshot={snapshot} />
+          <strong>{snapshot.name}{folder && <small>{folder}</small>}</strong>
+          <span className="attachment-composer__source" data-target={isTarget}>{isTarget ? '待处理附件' : snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
+          <button type="button" aria-label={`移除附件 ${snapshot.name}${suffix}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details">
         {snapshot.source.pathHint && <div className="attachment-composer__path" title={snapshot.source.pathHint}>{snapshot.source.pathHint}</div>}
@@ -392,7 +410,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
             {selected.map(ref => { const rep = options.get(ref.representationId)!; return <option key={ref.representationId} value={ref.representationId}>{rep.provenance.locator?.page ? `第 ${rep.provenance.locator.page} 页 · ` : ''}{rep.kind === 'image' ? '图片' : '文本'} · {rep.provenance.locator?.paragraph ?? ref.representationId}</option> })}
           </select>}
           <button type="button" disabled={busy || disabled} onClick={() => void showPreview(snapshot)}>预览材料内容</button>
-          <select aria-label={`${snapshot.name}用途`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
+          <select aria-label={`${snapshot.name}用途${suffix}`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
             <option value="reference">参考资料</option><option value="target">待处理附件</option>
           </select>
           {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
@@ -415,7 +433,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     {pasteIssue && <DismissibleError onDismiss={() => setPasteIssue(undefined)} message={pasteIssue.invalid
       ? `HTML 中有 ${pasteIssue.invalid} 张图片数据无效，请复制这些图片后重试` : 'HTML 图片不含可读取的本地字节，请复制图片本身或保存后添加附件'} />}
     {preview && groups.has(preview.id) && <div role="dialog" aria-label={`附件预览：${preview.name}`} className="attachment-composer__preview">
-      <div className="attachment-composer__options"><strong>{preview.name}</strong><button type="button" onClick={() => setPreview(null)}>关闭预览</button></div>
+      <div className="attachment-composer__options"><strong>{preview.name}{folders.has(preview.id) && ' · ' + folders.get(preview.id)}</strong><button type="button" onClick={() => setPreview(null)}>关闭预览</button></div>
       {preview.url && preview.mediaType?.startsWith('video/') ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />
         : preview.url && preview.mediaType?.startsWith('audio/') ? <audio controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%' }} />
         : preview.url ? <img src={preview.url} alt={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} /> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}

@@ -244,6 +244,27 @@ it('preserves successful same-name snapshots across a retry and cancelled late r
   expect((await f.store.readSnapshot(refs[4].attachmentId)).digest).not.toBe(snapshot.digest)
 })
 
+it('distinguishes same-name workspace references and the target before opening or removing them', async () => {
+  const { root, store, api } = await fixture()
+  const refs = await Promise.all(['', '甲/原稿', '乙/原稿'].map(async (directory, index) => {
+    const file = path.join(root, directory, '同名.txt')
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, '材料' + index)
+    const snapshot = await store.receiveAuthorizedFile({ path: file, kind: 'workspace', authorizationId: randomUUID() })
+    const role = index === 2 ? 'target' as const : 'reference' as const
+    return { attachmentId: snapshot.id, representationId: 'original-text', role }
+  }))
+  const change = vi.fn()
+  render(<AttachmentComposer api={api} workspaceDirectory={root} value={refs} onChange={change} />)
+  await waitFor(() => expect(screen.getAllByText('同名.txt')).toHaveLength(3))
+  const summary = (folder: string) => screen.getByText(folder).closest('summary')!
+  expect(summary('工作空间根目录')).toBeVisible()
+  expect(summary('乙 / 原稿')).toHaveTextContent('待处理附件')
+  expect(summary('甲 / 原稿')).not.toHaveTextContent('待处理附件')
+  fireEvent.click(screen.getByRole('button', { name: /移除附件 同名.txt.*甲/ }))
+  expect(change).toHaveBeenCalledWith([refs[0], refs[2]], refs)
+})
+
 function twoSlides() {
   const files = unzipSync(r19LessonMaterials().find(item => item.format === 'pptx')!.bytes)
   files['ppt/presentation.xml'] = strToU8(strFromU8(files['ppt/presentation.xml']).replace('</p:sldIdLst>', '<p:sldId id="257" r:id="slide2"/></p:sldIdLst>'))

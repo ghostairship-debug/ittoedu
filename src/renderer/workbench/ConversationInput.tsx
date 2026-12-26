@@ -119,6 +119,20 @@ export function ConversationInput(props: Props) {
     props.onChange(next.text); setTrigger(null)
     if (restoreFocus) requestAnimationFrame(() => { props.inputRef.current?.focus(); props.inputRef.current?.setSelectionRange(next.caret, next.caret) })
   }
+  const changeDirectory = (trail: Directory[]) => {
+    // Keep the @ and the surrounding draft, but start a fresh search in this folder.
+    if (trigger?.query) {
+      const next = replaceComposerTrigger(props.value, trigger, '@')
+      props.onChange(next.text)
+      setTrigger({ ...trigger, query: '', to: next.caret })
+      requestAnimationFrame(() => {
+        const input = props.inputRef.current
+        if (input?.value === next.text) input.setSelectionRange(next.caret, next.caret)
+      })
+    }
+    setActive(0); setEntries([]); setCursor(undefined); setDirectories(trail)
+    void loadDirectory(trail.at(-1)!.id, trail)
+  }
   const command = (id: string, label: string, icon: Choice['icon'], action: () => void): Choice => ({ id, label, icon, group: '常用操作', select: () => {
     if (id === 'attach' && !props.actions.canAdd) { setError('附件正在处理，请稍后再添加。'); return }
     consume('', false)
@@ -148,12 +162,12 @@ export function ConversationInput(props: Props) {
     command('model', '选择模型', SlidersHorizontal, props.onModel),
     command('permission', '权限设置', Shield, props.onPermission), command('conversation', '新建会话', Plus, props.onNewConversation),
   ] : trigger?.kind === '@' ? [
-    ...referenceChoices(),
+    ...(directories.length > 1 ? [] : referenceChoices()),
     ...entries.map(entry => ({ id: entry.entryId, label: entry.name, detail: directories.map(item => item.name).join('/'), group: '工作空间文件', icon: entry.kind === 'directory' ? Folder : FileText,
-      select: () => { if (entry.kind === 'directory') { setActive(0); void loadDirectory(entry.entryId, [...directories, { id: entry.entryId, name: entry.name }]) } else if (props.actions.canReference) { consume(); props.actions.referenceEntries(workspaceId, [entry.entryId]) } else setError('附件正在处理，请稍后再引用文件。') } })),
+      select: () => { if (entry.kind === 'directory') { changeDirectory([...directories, { id: entry.entryId, name: entry.name }]) } else if (props.actions.canReference) { consume(); props.actions.referenceEntries(workspaceId, [entry.entryId]) } else setError('附件正在处理，请稍后再引用文件。') } })),
   ] : []
   const query = trigger?.query.toLocaleLowerCase() ?? ''
-  const filtered = choices.filter(choice => `${choice.label} ${choice.detail ?? ''} ${choice.id}`.toLocaleLowerCase().includes(query))
+  const filtered = choices.filter(choice => `${choice.label} ${choice.detail ?? ''} ${trigger?.kind === '/' ? choice.id : ''}`.toLocaleLowerCase().includes(query))
   const selected = Math.min(active, Math.max(0, filtered.length - 1))
   useEffect(() => { popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [selected, query])
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -167,6 +181,7 @@ export function ConversationInput(props: Props) {
     if (trigger && !event.shiftKey) {
       if (event.key === 'Escape') { event.preventDefault(); setTrigger(null); return }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setActive(filtered.length ? (selected + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length : 0); return }
+      if (trigger.kind === '@' && loading && event.key === 'Enter' && !filtered[selected]) { event.preventDefault(); return }
       if ((event.key === 'Enter' || event.key === 'Tab') && filtered[selected]) { event.preventDefault(); filtered[selected].select(); return }
     }
     props.onKeyDown(event)
@@ -207,7 +222,7 @@ export function ConversationInput(props: Props) {
       event.preventDefault(); event.stopPropagation(); closePicker()
     }}>
       <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={closePicker}>×</button></header>
-      {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { const trail = directories.slice(0, -1); setActive(0); void loadDirectory(trail.at(-1)!.id, trail) }}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
+      {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => changeDirectory(directories.slice(0, -1))}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
       {loading && <p role="status">正在读取…</p>}
       {error && <div onMouseDown={event => event.preventDefault()}>
         <DismissibleError key={retry} message={error} onDismiss={() => props.inputRef.current?.focus()} />

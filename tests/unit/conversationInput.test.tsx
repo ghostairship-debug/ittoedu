@@ -79,6 +79,45 @@ it('references the controlled workspace entry rather than a decorative filename 
   expect(input).toHaveValue('看看 ')
   expect(sendKey).not.toHaveBeenCalled()
 })
+it('searches each opened directory without leaking the previous query, results, or Enter into the draft', async () => {
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type, directoryEntryId }: { type: string; directoryEntryId?: string }) => {
+    if (type === 'root') return { workspaceId: 'space', rootEntryId: 'root' }
+    if (directoryEntryId === 'root') return { entries: [
+      { status: 'accessible', entryId: 'dir', name: '教研一组', kind: 'directory' },
+      { status: 'accessible', entryId: 'root-note', name: '材料.txt', kind: 'file' },
+    ] }
+    await pending
+    return { entries: [{ status: 'accessible', entryId: 'nested-note', name: '材料.txt', kind: 'file' }] }
+  } })
+  const { input, sendKey, referenceEntries } = fixture()
+  fireEvent.change(input, { target: { value: '保留 @教研 后文', selectionStart: 6 } })
+  fireEvent.click(await screen.findByRole('option', { name: /教研一组/ }))
+  expect(input).toHaveValue('保留 @ 后文')
+  expect(screen.queryByRole('option', { name: /材料.txt/ })).toBeNull()
+  fireEvent.change(input, { target: { value: '保留 @材料 后文', selectionStart: 6 } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(sendKey).not.toHaveBeenCalled()
+  expect(referenceEntries).not.toHaveBeenCalled()
+  finish()
+  await screen.findByRole('option', { name: /材料.txt.*教研一组/ })
+  fireEvent.keyDown(input, { key: 'Tab' })
+  expect(referenceEntries).toHaveBeenCalledWith('space', ['nested-note'])
+  expect(input).toHaveValue('保留  后文')
+})
+
+it('matches workspace files by visible text without exposing opaque entry IDs in search', async () => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
+    ? { workspaceId: 'space', rootEntryId: 'root' }
+    : { entries: [{ status: 'accessible', entryId: 'ff001122', name: '材料.txt', kind: 'file' }] } })
+  const { input } = fixture()
+  fireEvent.change(input, { target: { value: '@材料', selectionStart: 3 } })
+  await screen.findByRole('option', { name: /材料.txt/ })
+  fireEvent.change(input, { target: { value: '@ff00', selectionStart: 5 } })
+  expect(screen.queryByRole('option', { name: /材料.txt/ })).toBeNull()
+})
+
 it('keeps a button-opened picker through textarea selection events until the file click', async () => {
   vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
     ? { workspaceId: 'space', rootEntryId: 'root' }
