@@ -128,6 +128,7 @@ it('keeps the latest file prompt through an earlier completion and leaves a back
   const model: DocumentModel = { kind: 'text', source: '初稿', resources: { assets: {}, components: {} } }
   await act(async () => { first.resolve(snapshot('first', model)); await a })
   expect(result.current.workspace.state.openingFile).toEqual(file('二.html'))
+  expect(result.current.workspace.state.busy).toBe(false)
   expect(result.current.tabs.activeTab).toBe(active)
   act(() => {
     result.current.workspace.actions.setMobilePane('chat')

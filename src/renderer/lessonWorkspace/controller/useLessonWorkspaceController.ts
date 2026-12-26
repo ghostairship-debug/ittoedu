@@ -32,7 +32,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [opening, setOpening] = useState<{ file: LessonDirectoryEntry; navigation: string; ticket: number }>()
+  const [opening, setOpening] = useState<{ file: LessonDirectoryEntry; navigation: string }>()
   const [importingCourse, setImportingCourse] = useState(false)
   const [treeVersion, setTreeVersion] = useState(0)
   const [explorerOpen, setExplorerOpen] = useState(true)
@@ -250,7 +250,10 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   // Start tracking after openTab/activate has claimed its navigation. A later
   // navigation leaves the incoming file open, without replacing the user's view.
   async function waitForFile(file: LessonDirectoryEntry, request: Promise<unknown>) {
-    const pending = { file, navigation: captureCurrentNavigation(), ticket: actionTicket.current }
+    const pending = { file, navigation: captureCurrentNavigation() }
+    // File reads have their own progress. They must not lock unrelated
+    // actions such as renaming an already open tab or cancelling its dialog.
+    setBusy(false)
     setOpening(pending)
     try {
       await request
@@ -265,7 +268,6 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   function backgroundOpen() {
     if (!opening || opening.navigation !== captureCurrentNavigation()) return
     props.tabs.cancelNavigation()
-    if (opening.ticket === actionTicket.current) setBusy(false)
     setOpening(undefined)
   }
   async function openFile(entry: LessonDirectoryEntry) {
