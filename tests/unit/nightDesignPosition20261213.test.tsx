@@ -49,6 +49,35 @@ it('edits the new text immediately when layers were collapsed, including Backspa
   expect(savedLayers()).toMatchObject([{ type: 'rectangle' }, { type: 'text', text: '海岸' }])
 }, 30000)
 
+it('undoes each opacity drag separately and keeps native text, number and slider editing', async () => {
+  const click = await open(newDesign())
+  await click('矩形')
+  const slider = screen.getByRole('slider', { name: '不透明度' })
+  const drag = async (...values: number[]) => {
+    fireEvent.pointerDown(slider)
+    for (const value of values) await act(async () => { fireEvent.change(slider, { target: { value } }) })
+    fireEvent.pointerUp(slider)
+  }
+  slider.focus()
+  await drag(91, 43)
+  await drag(56, 78)
+  expect(slider).toHaveAttribute('aria-valuetext', '78%')
+  const changes = vi.mocked(saveDesign).mock.calls.length
+  expect(fireEvent.keyDown(slider, { key: 'ArrowLeft' })).toBe(true)
+  for (const name of ['图层名称', '宽']) {
+    expect(fireEvent.keyDown(screen.getByLabelText(name), { key: 'z', ctrlKey: true })).toBe(true)
+  }
+  expect(saveDesign).toHaveBeenCalledTimes(changes)
+  await act(async () => { fireEvent.keyDown(slider, { key: 'z', ctrlKey: true }) })
+  expect(savedLayers()[0].opacity).toBe(.43)
+  await act(async () => { fireEvent.keyDown(slider, { key: 'y', ctrlKey: true }) })
+  expect(savedLayers()[0].opacity).toBe(.78)
+  await click('撤销设计')
+  expect(savedLayers()[0].opacity).toBe(.43)
+  await click('撤销设计')
+  expect(savedLayers()[0].opacity).toBe(1)
+})
+
 it('keeps redo available when a multi-selection already at the front is moved up', async () => {
   const layers = ['底层', '中层', '顶层'].map(name => newLayer('rectangle', { name }))
   const click = await open({ ...newDesign(), layers })

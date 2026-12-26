@@ -212,6 +212,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const chosen = visible.layers.filter(l => selected.includes(l.id)), single = chosen.length === 1 ? chosen[0] : undefined
   const overflow = single && clippedText.get(single.id)
   const editable = chosen.filter(l => !l.locked)
+  const opacity = Math.round((editable[0]?.opacity ?? 1) * 100)
   const drawing = !!preview
   const put = (next: DesignDesk) => {
     if (!local) return
@@ -682,9 +683,11 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
               </>}
             </div>}
           </details>
-          <label>不透明度<input type="range" min={0} max={100} value={Math.round((editable[0]?.opacity ?? 1) * 100)}
-            onPointerDown={() => { if (embedded) stack.current.field = undefined }}
-            onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>{Math.round((editable[0]?.opacity ?? 1) * 100)}%</label>
+          <label>不透明度<input type="range" min={0} max={100} value={opacity} aria-valuetext={opacity + '%'}
+            onPointerDown={() => { stack.current.field = undefined }}
+            onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>
+            <span aria-hidden="true" style={{ minWidth: 'calc(3ch + 1em)', textAlign: 'right' }}>{opacity}%</span>
+          </label>
           <div className="design-row">{alignments.map(([key, label, Icon]) =>
             <button key={key} title={label} aria-label={label} type="button" onClick={() => align(key)}><Icon size={15}/></button>)}</div>
           {editable.length >= 3 && <div className="design-row">
@@ -700,8 +703,11 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     onDrop={e => { e.preventDefault(); e.stopPropagation(); void addImages(Array.from(e.dataTransfer.files)) }}
     onPaste={e => { if (!input(e.target) && e.clipboardData.files.length) { e.preventDefault(); void addImages(Array.from(e.clipboardData.files)) } }}
     onKeyDown={event => {
-      if (input(event.target) || (event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
+      if ((event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
       const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey, n = event.shiftKey ? 10 : 1
+      const sliderHistory = event.target instanceof HTMLInputElement && event.target.type === 'range'
+        && command && (key === 'z' || key === 'y')
+      if (input(event.target) && !sliderHistory) return
       if (gesture.current && key !== 'escape') return
       if (command && key === 'z') undo(event.shiftKey)
       else if (command && key === 'y') undo(true)
