@@ -85,7 +85,7 @@ async function checkLegend(page: Page) {
   expect(await frame.locator('main').evaluate(element => getComputedStyle(element).color)).toBe('rgb(25, 53, 77)')
 }
 
-it.for(['relative', 'site-root'])('runs %s local links through preview and fully offline delivery', async (paths, { onTestFinished }) => {
+it.for(['relative', 'site-root'])('runs %s local links through preview and fully offline delivery', { timeout: 30_000 }, async (paths, { onTestFinished }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-interactive-assets-'))
   onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 }))
   const site = path.join(root, 'site'), delivery = path.join(root, 'delivery'), glb = makeGlb()
@@ -169,7 +169,7 @@ it.for(['relative', 'site-root'])('runs %s local links through preview and fully
   await checkMarker(offline)
   await checkLegend(offline)
   expect(errors).toEqual([])
-}, 30_000)
+})
 
 it('cold-opens the imported site in GLX with distinct root and frame modules', async ({ onTestFinished }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-site-root-'))
