@@ -178,7 +178,9 @@
   font-size: 12px;
   box-sizing: border-box;
 }
-.glx-surface-floating { transform: translateX(-50%); align-items: center }
+/* The transform centers on the selection. Size against the full viewport,
+   not just the space remaining to the right of the anchor. */
+.glx-surface-floating { width: max-content; transform: translateX(-50%); align-items: center }
 .glx-surface-floating > span { flex: none; margin: 0 3px; font-variant-numeric: tabular-nums }
 .glx-surface-floating[data-removing] {
   top: calc(50% - 21px);

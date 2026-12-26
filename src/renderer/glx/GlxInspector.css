@@ -111,11 +111,24 @@
   min-width: 0;
   color: var(--text-secondary);
 }
+.glx-inspector__rect label > span { position: relative; display: block; }
+.glx-inspector__rect [data-approx]:not(:focus-within)::after {
+  content: attr(data-approx);
+  position: absolute;
+  inset: 1px;
+  display: flex;
+  align-items: center;
+  padding-inline: 6px;
+  border-radius: 4px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  pointer-events: none;
+}
 .glx-inspector > details { container-type: inline-size; }
 @container (min-width: 320px) {
   .glx-inspector__rect { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .glx-inspector__rect label { display: block; }
-  .glx-inspector__rect input { margin-top: 3px; }
+  .glx-inspector__rect label > span { margin-top: 3px; }
 }
 @container (max-width: 246px) {
   .glx-inspector__copies button > svg { display: none; }

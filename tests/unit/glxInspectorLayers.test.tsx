@@ -86,6 +86,17 @@ it('distinguishes a live web selection from a placed object and keeps same-named
   expect(screen.queryByText('网页内容 · 已选 2 项')).not.toBeInTheDocument()
 })
 
+it('keeps the exact dragged coordinate when editing a different axis', async () => {
+  const x = 136.81632653061223
+  const { project, apply } = mount(['a'], false, false, false, p => { p.canvas.blocks[0].frame.x = x })
+  const field = screen.getByLabelText('对象X')
+  expect(field).toHaveValue(String(x))
+  expect(field).toHaveAttribute('title', String(x))
+  change('对象Y', '15.25')
+  await apply('应用位置和尺寸')
+  expect(project().canvas.blocks[0].frame).toMatchObject({ x, y: 15.25 })
+})
+
 it('moves only unlocked members as a single selection and edits mixed opacity without overwriting the originals', async () => {
   const { project, apply, demo } = mount(['a', 'b', 'c'])
   expect(screen.getByText(/可改 2 项.*跳过 1 项/)).toBeInTheDocument()
