@@ -108,13 +108,34 @@ const knownModelGuidance: Record<string, string> = {
   'gpt-6-luna': '简单、快速的任务',
   'gpt-6-astra': '复杂任务与架构分析',
 }
+const shortAccount = (id: string) => {
+  const compact = id.replace(/[^a-zA-Z0-9]/g, '')
+  return !id.includes('@') && compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id
+}
 const accountLabel = (entry: ExecutionSettingsView['connections'][number]) => {
   const id = entry.connection.accountId
   if (entry.connection.auth.kind !== 'oauth') return id
   if (!isOpenAIPlanConnection(entry.connection)) return chatGPTAccountLabel(entry)
-  if (id.includes('@')) return `ChatGPT 套餐直连 · ${id}`
-  const compact = id.replace(/[^a-zA-Z0-9]/g, '')
-  return `ChatGPT 套餐直连 · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
+  return `ChatGPT 套餐直连 · ${shortAccount(id)}`
+}
+type ModelRoute = ExecutionSubmissionRecord['model'] & { authKind?: 'api-key' | 'oauth' }
+const modelRoute = (model: string, connection: ExecutionConnectionView['connection']): ModelRoute => ({
+  model, provider: connection.provider, accountId: connection.accountId, billing: connection.billing.kind, authKind: connection.auth.kind,
+})
+function modelRouteLabel(route: ModelRoute, alternatives: ModelRoute[], display: 'summary' | 'panel' | 'queue' = 'summary') {
+  const same = alternatives.filter(other => other.model === route.model && other.provider === route.provider)
+  const parts: string[] = []
+  if (display === 'queue' || alternatives.some(other => other.model === route.model && other.provider !== route.provider)) parts.push(route.provider)
+  if (same.some(other => other.accountId !== route.accountId)) {
+    // A queued receipt only carries its original account and billing. Keep unknown IDs masked.
+    const knownAlias = route.authKind === 'api-key' || (!route.authKind && same.some(other =>
+      other.accountId === route.accountId && other.billing === route.billing && other.authKind === 'api-key'))
+    parts.push(knownAlias ? route.accountId : shortAccount(route.accountId))
+  }
+  if (same.some(other => other.billing !== route.billing))
+    parts.push(billingLabels[route.billing as keyof typeof billingLabels] ?? billingLabels.unknown)
+  const detail = parts.filter(Boolean).join(' · ')
+  return detail ? detail + (display === 'panel' ? '\n' : ' · ') + route.model : route.model
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
@@ -1291,9 +1312,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (!connection) return `模型 ${conversationSelection.model} · 连接不可用`
     return `对话与规划 · ${connection.connection.provider} · ${conversationSelection.model} · ${accountLabel(connection)} · ${billingLabels[connection.connection.billing.kind]}`
   }, [connection, conversationSelection])
-  const modelSummary = conversationSelection
-    ? conversationSelection.model
-    : '未配置对话模型'
   const modelOptions = useMemo(() => {
     if (!settings) return []
     const options: { selection: ExecutionRoleSelection; connection?: ExecutionSettingsView['connections'][number]; catalogModel?: DiscoveredModel }[] = []
@@ -1326,6 +1344,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     return options
   }, [settings, streamingAlternatives, modelCatalogs])
+  const pendingMessages = submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled')
+  const runningRoute = run && ['queued', 'running', 'stopping'].includes(run.status)
+    ? modelRoute(run.input.selection.model, run.input.selection.connection) : undefined
+  const routes: ModelRoute[] = pendingMessages.map(item => item.model)
+  if (runningRoute) routes.push(runningRoute)
+  for (const option of modelOptions) {
+    if (option.connection?.hasCredential && !option.connection.revoked)
+      routes.push(modelRoute(option.selection.model, option.connection.connection))
+  }
+  const modelSummary = selectedModel
+    ? modelRouteLabel(modelRoute(selectedModel.model, selectedModel.connection), routes, panelControls ? 'panel' : 'summary')
+    : conversationSelection?.model ?? '未配置对话模型'
+  const showModelRoute = selectedModel && modelSummary !== selectedModel.model
+  const runningSummary = runningRoute && modelRouteLabel(runningRoute, routes)
   const favorites = settings?.modelFavorites ?? []
   const query = modelQuery.trim().toLocaleLowerCase()
   const connectionDescription = (entry: ExecutionSettingsView['connections'][number]) =>
@@ -2595,8 +2627,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       {!acpExternal && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
         <span className={configured ? 'is-ready' : 'is-unavailable'} aria-hidden="true" />
 
-        <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
-          {panelControls && <><Box size={16}/>模型</>}<span id={modelSummaryId}>{modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}</span>
+        <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId}
+          title={showModelRoute ? modelDescription : undefined} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
+          {panelControls && <><Box size={16}/>模型</>}
+          <span id={modelSummaryId} className={showModelRoute ? 'execution-assistant__model-route' : undefined}>
+            {modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}
+          </span>
           {panelControls ? <ChevronRight size={14}/> : <span aria-hidden="true">▾</span>}
         </button>
         {modelMenuOpen && createPortal(<div ref={popupRef} id="assistant-model-choices" className="execution-assistant__model-menu" role="group" aria-label="对话模型选择"
@@ -2747,8 +2783,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </div>
           </details>
         </div>
-        {run && ['queued', 'running', 'stopping'].includes(run.status) && <small className="execution-assistant__run-route"
-          title={`本次任务使用发送时的模型 ${run.input.selection.model}`}>当前任务：{run.input.selection.model}</small>}
+        {runningSummary && <small className="execution-assistant__run-route"
+          title={`本次任务使用发送时的模型 ${runningSummary}`}>当前任务：{runningSummary}</small>}
         {!acpExternal && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
           <ChatGPTQuota key={`${chatGPTAccount.connection.id}:${chatGPTAccount.connection.revision}`}
             account={chatGPTAccount} query={settingsAPI.chatGPTUsage} lastEndedRun={lastEndedRun} />}
@@ -2842,9 +2878,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </button>
         </DismissibleError>}
 
-        {submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled').map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
+        {pendingMessages.map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
           <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
-            <small>{item.model.provider} · {item.model.model}</small></header>
+            <small>{modelRouteLabel(item.model, routes, 'queue')}</small></header>
           <p>{item.state === 'queued' || canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
           {item.state === 'queued' && queuedReferenceSummary(item, root)}
           {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}

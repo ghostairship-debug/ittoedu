@@ -703,6 +703,9 @@
 .execution-assistant__config-panel button > span, .execution-assistant__config-panel .execution-assistant__agent-switch > span {
   margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); white-space: nowrap;
 }
+.execution-assistant__config-panel button > span.execution-assistant__model-route {
+  white-space: pre-line; text-align: right; overflow-wrap: anywhere;
+}
 .execution-assistant__config-panel > button > svg + svg:last-child { margin-left: auto; }
 .execution-assistant__config-panel .execution-assistant__dock-choice {
   border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; padding-block: 9px; margin-block: 3px;

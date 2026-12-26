@@ -2123,6 +2123,72 @@ it('distinguishes the optional plan from the default ChatGPT connection on the s
   expect(settingsAPI.startOAuthLogin).not.toHaveBeenCalled()
 })
 
+it('distinguishes same-model routes for the running task, queued message and next send using their own accounts', async () => {
+  const current = conversation('a', '同一个型号')
+  current.runIndex.builtinRunIds.push('run')
+  const { api } = executionFixture([current])
+  const live = run('a')
+  const runningId = '123e4567-e89b-12d3-a456-426614173762'
+  const queuedId = '123e4567-e89b-12d3-a456-426614174419'
+  live.input.selection.model = 'fixture-model'
+  Object.assign(live.input.selection.connection, { provider: 'fixture-provider', accountId: runningId,
+    auth: { kind: 'oauth', credentialRef: 'private' }, billing: { kind: 'subscription' } })
+  vi.mocked(api.run).mockResolvedValue(live)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'fixture-provider', model: 'fixture-model', accountId: queuedId, billing: 'metered' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const route = await screen.findByText(/当前任务：/)
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(route).toHaveTextContent('当前任务：尾号 3762 · 订阅 · fixture-model')
+  expect(queued).toHaveTextContent('fixture-provider · 尾号 4419 · 按量付费 · fixture-model')
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('teacher-account · Token Plan · fixture-model')
+  expect(document.body.innerHTML).not.toContain(runningId)
+  expect(document.body.innerHTML).not.toContain(queuedId)
+})
+
+it('distinguishes same-model routes across providers without repeating the queued provider', async () => {
+  const current = conversation('a', '不同供应商')
+  current.runIndex.builtinRunIds.push('run')
+  const { api } = executionFixture([current])
+  const live = run('a')
+  live.input.selection.model = 'fixture-model'
+  live.input.selection.connection.provider = 'studio'
+  vi.mocked(api.run).mockResolvedValue(live)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'workshop', model: 'fixture-model', accountId: 'unused-label', billing: 'metered' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  expect(await screen.findByText(/当前任务：/)).toHaveTextContent('当前任务：studio · fixture-model')
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(within(queued).getByText('workshop · fixture-model')).toBeVisible()
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-provider · fixture-model')
+})
+
+it('distinguishes same-model routes by billing alone and leaves unrelated model names compact', async () => {
+  const { api } = executionFixture([conversation('a', '同一账号')])
+  const settings = settingsView(true)
+  const other = structuredClone(settings.connections[0]!)
+  other.connection.id = 'second'
+  other.connection.billing = { kind: 'metered' }
+  settings.connections.push(other)
+  settings.modelFavorites = [{ connectionId: 'second', model: 'fixture-model' }]
+  const settingsAPI = settingsFixture(true)
+  vi.mocked(settingsAPI.read).mockResolvedValue(settings)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'fixture-provider', model: 'another-model', accountId: 'other', billing: 'subscription' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('Token Plan · fixture-model')
+  expect(screen.getByLabelText('当前模型')).not.toHaveTextContent('teacher-account')
+  expect(queued).toHaveTextContent('fixture-provider · another-model')
+  expect(queued).not.toHaveTextContent('订阅')
+})
+
 it('shows all account models immediately, pins favorites first, and searches without auto-favoriting OAuth models', async () => {
   const { api } = executionFixture([conversation('a', '课堂讨论')])
   const current = settingsView(true)
