@@ -1035,7 +1035,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     <header className="glx-actions">
       {focus ? <>
         <button onClick={() => afterInputs(closeEditor)}><ArrowLeft />画布</button>
-        <span className="glx-crumb">{project.manifest.title}　/　<strong title={focus.path}>{focus.path}</strong></span>
+        <span className="glx-crumb">{project.manifest.title}　/　<strong title={focus.path}>
+          {focus.textSource && focus.ownerPageId === pageId && !focus.blockId && focus.path === page.path
+            ? '第 ' + (index + 1) + ' 页 · ' + page.title : focus.path}
+        </strong></span>
         {focus.textSource && <GlxSharedUsage project={project} path={focus.path} expanded />}
         <span className="glx-spacer" />
         <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>

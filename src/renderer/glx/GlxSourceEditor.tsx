@@ -8,6 +8,7 @@ import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
 import { glxPreviewSandbox, temporaryGlxStorage, temporaryStorageNotice } from '../../shared/html/v2/glxPreviewSandbox'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxSourceTabs } from './GlxSourceTabs'
+import { originalLabels } from './glxOriginalLabels'
 import { useSharedPage } from './glxPageSessions'
 import { bindingAtPoint, chartTableField, stageReading } from './GlxBindingsHtml'
 import { GlxInlineSvgEditor, inlineGraphic } from './GlxSvgEditor'
@@ -67,6 +68,7 @@ type Sheet = {
   accept(next: string): void
 }
 type SheetProps = Props & {
+  displayPath: string
   active: boolean; created: boolean; absent: boolean; saving: boolean; total: number; navigation: ReactNode
   submit(replace?: string): Promise<boolean>
   discard(): void
@@ -127,6 +129,8 @@ type Tab = { path: string; created?: boolean; range?: SourceRange }
 export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(props, ref) {
   const { project, path: root, revision, onCommitSources, onDirtyChange } = props
   const [tabs, setTabs] = useState<Tab[]>([{ path: root, range: props.sourceRange }])
+  const label = useMemo(() => originalLabels([...new Set([...Object.keys(project?.files ?? {}), ...tabs.map(t => t.path)])],
+    'path', project?.deck.pages), [project?.files, project?.deck.pages, tabs])
   const [active, activate] = useState(root)
   const [entry, start] = useState<{ previous: string; next: string }>()
   const [saving, save] = useState(false)
@@ -267,6 +271,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
       const owner = path === root, source = owner ? props.source : project?.files[path]
       const selected = active === path
       return <SourceSheet {...props} key={path} path={path} source={typeof source === 'string' ? source : ''}
+        displayPath={(selected && split ? '正在编辑　' : '') + (path.startsWith('web/') ? label(path) : path)}
         active={selected} ref={sheet => { if (sheet) sheets.current.set(path, sheet); else sheets.current.delete(path) }}
         created={!!tab.created} absent={typeof (project ? project.files[path] : source) !== 'string'} sourceRange={tab.range}
         liveHost={owner ? props.liveHost : undefined} previewUrl={owner ? props.previewUrl : undefined}
@@ -274,7 +279,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         point={owner ? props.point : undefined} onDirtyChange={value => status(path, value)}
         saving={saving} total={total} submit={next => flush(next === undefined ? undefined : { path, source: next })}
         discard={() => close(path)} locate={locate} pinned={split && owner} returnToPage={() => open(root)}
-        navigation={selected && project && onCommitSources && <GlxSourceTabs project={project} active={active}
+        navigation={selected && project && onCommitSources && <GlxSourceTabs project={project} active={active} label={label}
           disabled={saving} entry={entry?.next ?? currentEntry} onEntry={id => start(currentEntry && id !== currentEntry
             ? { previous: currentEntry, next: id } : undefined)}
           tabs={tabs} dirty={dirty} drafts={drafts} open={open} close={close} onExternal={props.onExternal} />} />
@@ -324,7 +329,7 @@ function SourceFailure({ frame, error, project, open, drafts }: {
 }
 
 const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
-  { project, source, sourceRange, revision, path, ownerPageId, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
+  { project, source, sourceRange, revision, path, displayPath, ownerPageId, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
     thumbnail, onThumbnail, active, created, absent, saving, total, navigation, submit, discard, locate, pinned, returnToPage }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
@@ -779,7 +784,7 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
       }} />}
     <div className="glx-source-tools">
       <button disabled={busy} title="返回画布" aria-label="返回画布" onClick={async () => { if (await flush()) onClose() }}><ArrowLeft /><span>返回画布</span></button>
-      <strong title={path}>{path}</strong>
+      <strong title={path}>{displayPath}</strong>
       {selection && <button className="glx-source-selected" disabled={busy} title={selection.label + ' · ' + selection.value.slice(0, 100)}
         onClick={() => { if (input.current) focusInPanel(input.current) }}>
         <span>{selection.value.trim().slice(0, 28) || selection.label}</span>
@@ -885,7 +890,8 @@ const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
           </div>
         </div>
         {standalone && playing && temporaryGlxStorage(previewUrl) && <small role="status">{temporaryStorageNotice}</small>}
-        {pinned ? <button className="glx-source-owner" title={'返回 ' + path} onClick={returnToPage}>{path} · 返回原件</button>
+        {pinned ? <button className="glx-source-owner" title={'返回 ' + path} onClick={returnToPage}>
+          固定预览<strong>{displayPath}</strong><span>返回原件</span></button>
           : codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
       </div>}
       <div className="glx-source-panel">
