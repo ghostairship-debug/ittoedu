@@ -200,11 +200,15 @@
   position: absolute; right: 0; top: 0; z-index: 3;
   width: var(--glx-overlay-width); box-shadow: -6px 0 16px #12323814;
 }
-/* Only the toolbar yields space to the inspector. Keep the canvas projection
-   stable and let the controls use their existing narrow layout. */
-.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-tools {
+/* Leave the artwork at full size. Only its controls yield to the overlay. */
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] :is(.glx-surface-tools, .glx-pages-slot) {
   margin-right: var(--glx-overlay-width);
+}
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-tools {
   container-type: inline-size;
+}
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-controls {
+  --glx-controls-width: calc(100% - var(--glx-overlay-width));
 }
 .glx-workspace[data-compact=true] .glx-command-slot { width: max-content; flex: 0 1 auto; }
 @container (max-width: 820px) {

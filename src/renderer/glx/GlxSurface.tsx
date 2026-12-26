@@ -706,8 +706,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
         setOverlap(undefined)
         viewport.current?.focus({ preventScroll: true })
       }}
-      style={{ left: Math.max(4, Math.min(overlap.x, size.w - 210)),
-        top: Math.max(4, Math.min(overlap.y, size.h - 330)) }}>
+      style={{ '--glx-anchor-x': overlap.x + 'px',
+        top: Math.max(4, Math.min(overlap.y, size.h - 330)) } as React.CSSProperties}>
       {hits.length > 1 && <>
         <strong>选择重叠对象</strong>
         {hits.map(b => action(b.name || b.path, () => {
@@ -740,8 +740,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     bottom: visibleOutline.y + visibleOutline.h,
   }
   const floating = toolbar && {
-    left: Math.max(Math.min(205, size.w / 2), Math.min(Math.max(size.w / 2, size.w - 205), toolbar.left)),
-    top: toolbar.bottom + 55 <= size.h ? Math.max(6, toolbar.bottom + 14) : Math.max(6, Math.min(size.h - 46, toolbar.top - 70)),
+    '--glx-anchor-x': toolbar.left + 'px',
+    top: removal ? undefined : toolbar.bottom + 55 <= size.h ? Math.max(6, toolbar.bottom + 14) : Math.max(6, Math.min(size.h - 46, toolbar.top - 70)),
   }
   // Live HTML manages focus on its iframe, leaving an adjacent refresh control accessible.
   const innerEdit = (path: string) => !!onOriginalPointer && html(path) && typeof project.files[path] === 'string'
@@ -800,7 +800,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     </div>
     <div role="group" aria-label="画布工具" className="glx-surface-controls">
       {!preview && !readOnly && !framing && floating && !draft && !marquee && !hand && !overlap &&
-        <div className="glx-surface-floating" style={removal ? { left: floating.left } : floating} data-removing={removal || undefined}>
+        <div className="glx-surface-floating" style={floating} data-removing={removal || undefined}>
           {removal ? <form className="glx-surface-removal" onSubmit={event => {
             event.preventDefault()
             remove(new FormData(event.currentTarget))

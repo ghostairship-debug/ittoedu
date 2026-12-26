@@ -161,7 +161,7 @@
 .glx-surface-marquee {
   background: color-mix(in srgb, var(--glx-focus) 14%, transparent);
 }
-.glx-surface-controls { display: contents }
+.glx-surface-controls { display: contents; --glx-controls-width: 100% }
 .glx-surface-floating, .glx-surface-overlap {
   position: absolute;
   z-index: 3;
@@ -172,15 +172,20 @@
   background: var(--panel-bg);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-md);
-  max-width: min(400px, calc(100% - 12px));
+  max-width: min(400px, calc(var(--glx-controls-width, 100%) - 12px));
   overflow: auto;
   scrollbar-width: thin;
   font-size: 12px;
   box-sizing: border-box;
 }
-/* The transform centers on the selection. Size against the full viewport,
-   not just the space remaining to the right of the anchor. */
-.glx-surface-floating { width: max-content; transform: translateX(-50%); align-items: center }
+/* Center on the selection, reserving half the widest bar on either side. */
+.glx-surface-floating {
+  --edge: min(205px, var(--glx-controls-width) / 2);
+  left: clamp(var(--edge), var(--glx-anchor-x), var(--glx-controls-width) - var(--edge));
+  width: max-content;
+  transform: translateX(-50%);
+  align-items: center;
+}
 .glx-surface-floating > span { flex: none; margin: 0 3px; font-variant-numeric: tabular-nums }
 .glx-surface-floating[data-removing] {
   top: calc(50% - 21px);
@@ -209,7 +214,12 @@
 }
 .glx-surface-removal footer { display: flex; justify-content: flex-end; gap: 6px }
 .glx-surface-removal button[type=submit] { background: var(--danger-soft); color: var(--danger) }
-.glx-surface-overlap { width: 202px; max-height: min(322px, calc(100% - 52px)); flex-direction: column }
+.glx-surface-overlap {
+  left: clamp(4px, var(--glx-anchor-x), var(--glx-controls-width) - 210px);
+  width: 202px;
+  max-height: min(322px, calc(100% - 52px));
+  flex-direction: column;
+}
 .glx-surface-overlap > strong { padding: 5px 8px; overflow-wrap: anywhere }
 .glx-surface-overlap > button {
   flex-shrink: 0;
@@ -277,6 +287,7 @@
   .glx-workspace[data-preview=true] .glx-stage > .glx-inspector { display: none }
 }
 @container (max-width: 675px) {
+  .glx-surface-floating { gap: 1px }
   .glx-surface-tools { gap: 0; padding: 0 4px }
   :is(.glx-surface-tools, .glx-surface-floating) > i { margin: 0 3px }
   .glx-surface-tools > span:not([role=status]) { display: none }
