@@ -223,7 +223,9 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         throw new Error('文档身份或文件绑定在导出期间已变化')
       const generated: ExportReceipt = { status: 'generated', documentId: snapshot.documentId, epoch: snapshot.epoch, format: input.format,
         exportedRevision: snapshot.revision, currentRevision: current.revision, warnings, ...(offlineHtml && { offlineHtml }) }
-      await this.options.operations.patch(input.runId, input.operationId, { status: 'generated', receipt: generated })
+      const exportSource = snapshot.binding.kind === 'file' ? { path: snapshot.binding.path,
+        ...(isGlxV2Model(snapshot.model) && { projectId: JSON.parse(snapshot.model.source).projectId }) } : undefined
+      await this.options.operations.patch(input.runId, input.operationId, { status: 'generated', receipt: generated, exportSource })
       const name = snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName
       const suggestedName = path.parse(name).name + (archive ? ' - 网页包.zip' : input.format === 'html-online' ? ' - 网页.html' : ' - 离线.html')
       const filename = await this.options.resolveExportDestination({ runId: input.runId, snapshot, requested: input.destination,
@@ -246,7 +248,8 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           runId: input.runId, documentId: input.documentId, epoch: input.epoch, path: filename, format: input.format, fileVersion: existing.fileVersion,
           taskRunIds: await this.options.taskRunIds?.(input.runId),
           explicitDestination: input.destination !== undefined,
-        }))) throw new Error('导出目标已有其他内容或已被修改，请选择新文件名；原文件未变更')
+          exportSource, publicationIdentity: existing.publicationIdentity,
+        }))) throw new Error('无法确认目标是本原件导出且未被改动的文件，已保留原文件。请用新文件名导出。')
         const sha256 = reader && archive ? undefined : createHash('sha256').update(bytes).digest('hex')
         const prepared = async (publicationIdentity: string | null, contentSha256 = sha256) => {
           await this.options.operations.patch(input.runId, input.operationId,
