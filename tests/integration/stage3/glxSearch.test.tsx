@@ -11,6 +11,53 @@ import { searchChanges, searchIndex, searchMatches, type GlxSearchChange } from 
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('keeps IME confirmation inside search and returns keyboard users to the invoking control', () => {
+  const close = vi.fn(), locate = vi.fn()
+  const origin = render(<button>发起查找</button>).getByRole('button')
+  origin.focus()
+  render(<GlxSearch open project={fixture()} revision={1} pageId="A" onClose={close} onEdit={vi.fn()} onLocate={locate} />)
+  const input = screen.getByLabelText('查找工程内容')
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  fireEvent.change(input, { target: { value: '标题' } })
+  for (const options of [{ isComposing: true }, { keyCode: 229 }]) fireEvent.keyDown(input, { key: 'Enter', ...options })
+  expect(locate).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  const first = document.activeElement!
+  expect(first).toHaveTextContent('标题')
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  const second = document.activeElement!
+  expect(second).not.toBe(first)
+  expect(second).toHaveTextContent('标题')
+  fireEvent.keyDown(second, { key: 'ArrowUp' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(origin).toHaveFocus()
+})
+
+it('names the active project and routes Enter to a matched tab or a workspace search when no project content matches', () => {
+  const open = vi.fn(), files = vi.fn(), locate = vi.fn()
+  const commands = [
+    { label: '打开 甲班 / 观察.glx', file: { name: '甲班 / 观察.glx', path: '/甲班/观察.glx', current: false }, run: open },
+    { label: '打开 乙班 / 观察.glx', file: { name: '乙班 / 观察.glx', path: '/乙班/观察.glx', current: true }, run: vi.fn() },
+    { label: '搜索工作空间文件', run: files },
+  ]
+  render(<GlxSearch open project={fixture()} revision={1} pageId="A" commands={commands} onClose={vi.fn()} onEdit={vi.fn()} onLocate={locate} />)
+  expect(screen.getByLabelText('当前工程')).toHaveTextContent('乙班 / 观察.glx')
+  const input = screen.getByLabelText('查找工程内容')
+  fireEvent.change(input, { target: { value: '甲班' } })
+  expect(screen.queryByText('0 条结果')).not.toBeInTheDocument()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(files).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '气温记录' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(files).toHaveBeenCalledWith('气温记录')
+  expect(locate).not.toHaveBeenCalled()
+})
+
 const page = (id: string) => ({ id, title: '页面' + id, path: id + '.html', width: 600, height: 400 })
 const frame = { x: 0, y: 0, w: 70, h: 40, z: 1 }
 function fixture() {

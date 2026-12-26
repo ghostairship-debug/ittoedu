@@ -141,9 +141,16 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   const active = surface?.mode === 'document' ? tabs?.tabs.find(tab => tab.id === tabs.activeTab) : undefined
   const labels = (open || active?.glx) && tabs ? distinguishTabNames(tabs.tabs) : []
   const selectTab = (id: string) => {
+    // Closing <details> can leave its hidden input focused until the next layout.
+    const from = document.activeElement
+    if (from instanceof HTMLElement && menu.current && !menu.current.open && menu.current.contains(from)) from.blur()
     tabs.setActiveTab(id)
     if (surface) surface.showDocument()
     else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return
+      document.querySelector<HTMLElement>('[role=tablist][aria-label="打开的文件"] [role=tab][aria-selected=true]')?.focus({ preventScroll: true })
+    })
   }
   const fileSearch = props.workspaceFiles && props.state.workspace && surface?.fileSearch ? {
     label: '搜索工作空间文件', Icon: Search, run: (text?: string) => {
@@ -177,7 +184,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     editor.openGlxSearch([
       ...labels.map((name, index) => {
         const tab = tabs.tabs[index]!
-        return { label: '打开 ' + name + (tab.path ? ' · ' + tab.path : ''), run: () => selectTab(tab.id) }
+        return { label: '打开 ' + name + (tab.path ? ' · ' + tab.path : ''), file: { name, path: tab.path, current: tab.id === active.id }, run: () => selectTab(tab.id) }
       }),
       ...commands,
       ...(fileSearch ? [fileSearch] : []),
@@ -216,7 +223,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
       if (event.currentTarget.open) { input.current?.focus(); input.current?.select() }
     }}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
       if (event.key === 'Escape') menu.current?.querySelector('summary')?.focus()
       if (!event.currentTarget.open) return
       if (event.key === 'Enter' && event.target === input.current) {

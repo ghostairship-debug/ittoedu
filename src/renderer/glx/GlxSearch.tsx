@@ -15,7 +15,7 @@ export interface GlxSearchProps {
   open: boolean; project: ProjectData; revision: number; pageId: string; selectedPages?: readonly string[]
   drafts?: Record<string, string>; undoHead?: DocumentSnapshot['undoHead']
   pausedPageId?: string; readOnly?: boolean; initialMode?: 'search' | 'check'
-  commands?: { label: string; run(query?: string): void }[]
+  commands?: { label: string; file?: { name: string; path: string; current: boolean }; run(query?: string): void }[]
   onClose(): void
   onLocate(target: GlxSearchTarget): void
   onEdit(changes: GlxSearchChange[], expectedRevision: number, operations?: ProjectEditInput['operations']): Promise<void>
@@ -67,6 +67,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   const [busy, setBusy] = useState(false), [notice, notify] = useState('')
   const [count, show] = useState(80)
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null)
+  const origin = useRef<HTMLElement | null>(null)
   const scroll = useRef(0), sending = useRef(false), resumeCheck = useRef(false)
   const previous = useRef({ project, revision, undoHead })
   const [changes, setChanges] = useState<SearchHistory[]>([])
@@ -82,12 +83,17 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   }, [project, revision, undoHead])
   useLayoutEffect(() => {
     if (!open) return
+    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setCheck(initialMode === 'check' || resumeCheck.current)
     resumeCheck.current = false
     input.current?.focus()
     input.current?.select()
     if (list.current) list.current.scrollTop = scroll.current
   }, [open, initialMode])
+  useLayoutEffect(() => {
+    // Applying a replacement disables the focused button, which drops focus onto the document.
+    if (open && !busy && document.activeElement === document.body) input.current?.focus()
+  }, [open, busy])
   const targets = scope === 'page' ? [pageId] : scope === 'chosen' ? pages : undefined
   const scopeKey = JSON.stringify(targets)
   useLayoutEffect(() => {
@@ -130,10 +136,15 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
     (!listing || term === row.value.trim()))
   const hasAll = all.length > 0 && all.every(row => selected.has(row.key))
   const fileSearch = commands?.find(item => item.label === '搜索工作空间文件')
+  const current = commands?.find(item => item.file?.current)?.file
   const commandsFound = filter !== 'all' ? [] : (commands ?? []).filter(item =>
     item !== fileSearch && item.label.toLowerCase().includes(query.toLowerCase()))
   const errors = rows.filter(row => row.issue === 'error').length
   const pickedFiles = new Set(picked.filter(row => !row.background).map(row => row.path)).size
+  function dismiss() {
+    onClose()
+    origin.current?.focus({ preventScroll: true })
+  }
   function choose(row: SearchMatch) {
     const next = new Set(selected)
     if (next.has(row.key)) next.delete(row.key)
@@ -149,7 +160,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
     if ((placement || row.background) && use) {
       const page = project.deck.pages.find(p => p.id === use.pageId)!
       const block = project.canvas.blocks.find(b => b.id === use.blockId)
-      onClose()
+      dismiss()
       onLocate({ path: block?.path ?? page.path, pageId: use.pageId, blockId: use.blockId })
       return
     }
@@ -195,25 +206,61 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   }
   function keyboard(e: KeyboardEvent) {
     e.stopPropagation()
-    if (busy || e.nativeEvent.isComposing) return
-    if (e.key === 'Escape') onClose()
-    if (e.key === 'Enter' && e.target === input.current && rows[0]) locate(rows[0])
+    if (busy || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    if (e.key === 'Escape') { e.preventDefault(); dismiss(); return }
+    if (e.key === 'Enter' && e.target === input.current) {
+      e.preventDefault()
+      if (rows[0]) locate(rows[0])
+      else if (query.trim()) list.current?.querySelector<HTMLButtonElement>('[data-search-default]')?.click()
+      return
+    }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.current && input.current) {
+      const results = [input.current, ...list.current.querySelectorAll<HTMLButtonElement>('.glx-find-result:enabled,.glx-find-command:enabled')]
+      const position = results.indexOf(e.target as HTMLInputElement | HTMLButtonElement)
+      if (position < 0) return
+      e.preventDefault()
+      const next = position + (e.key === 'ArrowDown' ? 1 : -1)
+      results[(next + results.length) % results.length].focus()
+      return
+    }
     if (e.key !== 'Tab') return
     const items = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary')
     const first = items[0], last = items[items.length - 1]
     if (e.target === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first)?.focus() }
   }
+  const suggest = !rows.length && !!query.trim()
+  const workspaceFallback = suggest && !commandsFound.length && !index.deferred.length
+  const commandsFirst = filter === 'all' && !query
+  const shortcuts = <>
+    {commandsFound.map((command, index) => <button className="glx-find-command" key={command.label}
+      data-search-default={suggest && command.file && index === 0 ? '' : undefined} title={command.file?.path || undefined}
+      onClick={() => { onClose(); command.run() }} disabled={busy}>
+      <SquareTerminal size={15} />
+      <span>{command.file ? '打开 ' + command.file.name : command.label}</span>
+      {command.file?.current && <small>当前工程</small>}
+      {suggest && command.file && index === 0 && <kbd>Enter</kbd>}
+      <ArrowRight size={14} />
+    </button>)}
+    {!check && fileSearch && <button className="glx-find-command" disabled={busy}
+      data-search-default={workspaceFallback ? '' : undefined} aria-label={fileSearch.label}
+      onClick={() => { onClose(); fileSearch.run(query) }}>
+      <Search size={15} /><span>{fileSearch.label}{query.trim() && ' · ' + query}</span>
+      {workspaceFallback && <kbd>Enter</kbd>}<ArrowRight size={14} /></button>}
+  </>
   return createPortal(<div className="modal-backdrop glx-find-back" onMouseDown={event => {
-    if (!busy && event.target === event.currentTarget) onClose()
+    if (!busy && event.target === event.currentTarget) { event.preventDefault(); dismiss() }
   }}>
     <section role="dialog" aria-modal="true" aria-label="工程查找与检查" className="glx-find" onKeyDown={keyboard}>
       <header>
         <Search size={18} />
         <input ref={input} aria-label="查找工程内容" value={query} onChange={e => { setCheck(false); setExact(false); setQuery(e.target.value) }}
           placeholder={kind === 'source' ? '搜索所有源码和未应用草稿' : kind === 'usage' ? '查找哪些文件引用了此原件' : '搜索正文、源码、文件、图层、读数或命令'} disabled={busy} />
+        <span className="glx-find-current" aria-label="当前工程" title={current?.path || project.manifest.title}>
+          {current?.name || project.manifest.title}
+        </span>
         <button type="button" aria-pressed={check} onClick={() => setCheck(!check)}>
           <ClipboardCheck size={15} />{check ? '返回查找' : '工程检查'}</button>
-        <button aria-label="关闭查找" disabled={busy} onClick={onClose}><X size={17} /></button>
+        <button aria-label="关闭查找" disabled={busy} onClick={dismiss}><X size={17} /></button>
       </header>
       {!check && <nav aria-label="搜索类型">{kinds.map(key => <button key={key} aria-pressed={key === kind}
         onClick={() => { if (style && key !== kind) setQuery(''); setExact(false); setKind(key); replace('') }}>{names[key]}</button>)}</nav>}
@@ -238,7 +285,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
             finally { setBusy(false) }
           }}><Download size={14} />导出清单</button></>
           : <><label><input type="checkbox" checked={shared} onChange={e => allowShared(e.target.checked)} />允许修改共用原件</label>
-            <span>{rows.length} 条结果</span>
+            <span>{!rows.length && commandsFound.length ? commandsFound.length + ' 个文件或命令' : rows.length + ' 条结果'}</span>
             {drafts && !!Object.keys(drafts).length && <span>未应用草稿可查找，替换请在源码中进行</span>}
             {all.length > (listing ? 1 : 0) && <button onClick={() => {
               const next = new Set(selected)
@@ -265,19 +312,12 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
         }}>
           {kind === 'color' && <i style={{ backgroundColor: value }} />}{value}</button>)}
       </div>}
-      <div className="glx-find-list" ref={list} onScroll={e => { scroll.current = e.currentTarget.scrollTop }}>
+      <div className="glx-find-list" ref={list} data-query={!!query.trim() && !check} onScroll={e => { scroll.current = e.currentTarget.scrollTop }}>
         {check && <p>{checkScope}</p>}
         {!check && (kind === 'manual' || kind === 'change') && <p>包含本次打开期间的修改和原件内保留的记录。直接写入源码的修改在重开后不保留历史。</p>}
-        {!check && fileSearch && <button className="glx-find-command" disabled={busy}
-          onClick={() => { onClose(); fileSearch.run(query) }}>
-          <Search size={15} />{fileSearch.label}<ArrowRight size={14} /></button>}
-        {commandsFound.map(c => <button className="glx-find-command" key={c.label} onClick={() => {
-          onClose()
-          c.run()
-        }} disabled={busy}>
-          <SquareTerminal size={15} />{c.label}<ArrowRight size={14} /></button>)}
+        {commandsFirst && shortcuts}
         {index.deferred.length > 0 && <button onClick={() => readLarge(true)}>继续检索 {index.deferred.length} 份大文件</button>}
-        {!rows.length && !commandsFound.length && <p>{check ? '本范围已解析内容中暂无记录。' : '没有匹配内容，请调整关键词或范围。'}</p>}
+        {!rows.length && !commandsFound.length && <p>{check ? '本范围已解析内容中暂无记录。' : '当前范围没有匹配内容，请调整关键词或范围。'}</p>}
         {rows.slice(0, count).map(row => <article key={row.key}>
           {row.edit && !check && <input type="checkbox" checked={selected.has(row.key)} disabled={!eligible(row) || busy}
             aria-label={'选择 ' + row.path + ' ' + row.value.slice(0, 56) + ' 第 ' + ((row.from ?? 0) + row.at + 1) + ' 字符'}
@@ -310,6 +350,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
           </div>}</div>
         </article>)}
         {count < rows.length && <button onClick={() => show(count + 100)}>显示更多结果</button>}
+        {!commandsFirst && shortcuts}
       </div>
       {!check && !['source', 'usage', 'manual', 'change', 'file'].includes(kind) && <footer>
         <span>{picked.length ? '选中 ' + picked.length + ' 处' + (pickedFiles ? ' · ' + pickedFiles + ' 份原件' : '') : readOnly ? '只读' : '勾选要替换的内容'}</span>
