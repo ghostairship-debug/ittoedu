@@ -8,8 +8,8 @@ const committed: DocumentSnapshot = { documentId: 'doc', epoch: 'session', revis
   recoverable: true, undoDepth: 1, redoDepth: 0, binding: { kind: 'untitled', suggestedName: 'draft.html' },
   model: { kind: 'text', source: '<p>before</p>', resources: { assets: {}, components: {} } } }
 
-function Toolbar({ mode = 'preview' }: { mode?: string }) {
-  const portable = useHtmlPortableExport(committed)
+function Toolbar({ mode = 'preview', snapshot = committed }: { mode?: string; snapshot?: DocumentSnapshot }) {
+  const portable = useHtmlPortableExport(snapshot)
   return <><div key={mode}>{portable.button}</div>{portable.notice}</>
 }
 
@@ -24,6 +24,10 @@ it('confirms visible input first, then sends only the settled identity and repor
     fireEvent.click(button)
     expect(await screen.findByRole('status')).toHaveTextContent('result.html')
     expect(exportHtml).toHaveBeenCalledWith({ type: 'html-document', documentId: 'doc', epoch: 'session', revision: 2, bindingVersion: null })
+    view.rerender(<Toolbar snapshot={{ ...committed, revision: 2 }} />)
+    expect(screen.getByRole('status')).toHaveTextContent('原稿还有未保存的修改')
+    view.rerender(<Toolbar snapshot={{ ...committed, revision: 2, dirty: false }} />)
+    expect(screen.getByRole('status')).not.toHaveTextContent(/未保存|重新导出/)
     prepare.mockRejectedValueOnce(new Error('输入尚未完成'))
     fireEvent.click(button)
     expect(await screen.findByRole('alert')).toHaveTextContent('输入尚未完成')
@@ -37,6 +41,7 @@ it('submits the chosen reader protection profile from the current HTML toolbar',
   vi.stubGlobal('desktopAPI', { exportHtml })
   const view = render(<Toolbar />)
   try {
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['压缩代码', '限制复制', '未压缩副本'])
     fireEvent.change(screen.getByLabelText('网页交付保护'), { target: { value: 'enhanced' } })
     fireEvent.click(screen.getByRole('button', { name: '导出离线网页' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已回退安全档')
@@ -56,10 +61,13 @@ it('keeps the warning and selectable export path in the document until dismissed
     expect(notice).toHaveClass('html-preview-pane__notice')
     expect(notice).toHaveTextContent(warning)
     expect(screen.getByText(path).parentElement).toHaveStyle({ userSelect: 'text' })
-    view.rerender(<Toolbar mode="source" />)
+    view.rerender(<Toolbar mode="source" snapshot={{ ...committed, revision: 2 }} />)
+    expect(screen.getByRole('status')).toHaveTextContent('重新导出')
+    expect(screen.getByRole('status')).toHaveTextContent(warning)
     expect(screen.getByRole('status')).toHaveTextContent(path)
     fireEvent.click(screen.getByRole('button', { name: '关闭导出提示' }))
     expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('button', { name: '导出离线网页' })).toHaveFocus()
   } finally { view.unmount(); unregister(); vi.unstubAllGlobals() }
 })
 
@@ -87,6 +95,7 @@ it('offers cancellation only for this confirmed build and waits for Main to fini
     expect(screen.getByRole('button', { name: '正在取消…' })).toBeDisabled()
     await act(async () => finish(null))
     expect(screen.getByRole('button', { name: '导出离线网页' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '导出离线网页' })).toHaveFocus()
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(unsubscribe).toHaveBeenCalledOnce()
