@@ -60,6 +60,32 @@ it('reveals and scrolls to the exact visible source only after activation, inclu
   expect(onSave).not.toHaveBeenCalled()
 })
 
+it('restores the worksheet address and scroll offsets on tab return but prioritizes an explicit reveal', async () => {
+  const { view, onEdit, onSave } = editor()
+  const { rerender } = render(view(request()))
+  const choose = async (name: string) => {
+    const tab = screen.getByRole('button', { name, exact: true })
+    fireEvent.click(tab)
+    await waitFor(() => expect(tab).toHaveAttribute('aria-pressed', 'true'))
+  }
+  const viewport = () => screen.getByRole('grid')
+  expect(screen.getByLabelText('转到单元格')).toHaveValue('B2')
+  viewport().scrollLeft = 121
+  viewport().scrollTop = 275
+  await choose('概览')
+  expect(screen.getByLabelText('转到单元格')).toHaveValue('A1')
+  await choose('报名')
+  expect(screen.getByLabelText('转到单元格')).toHaveValue('B2')
+  expect(screen.getByLabelText('单元格内容或公式')).toHaveValue('0.7')
+  expect([viewport().scrollLeft, viewport().scrollTop]).toEqual([121, 275])
+  await choose('概览')
+  rerender(view(request('C3')))
+  expect(screen.getByLabelText('转到单元格')).toHaveValue('C3')
+  expect(screen.getByLabelText('单元格内容或公式')).toHaveValue('0')
+  expect(onEdit).not.toHaveBeenCalled()
+  expect(onSave).not.toHaveBeenCalled()
+})
+
 it('compares saved bytes for an Office draft token and leaves changed drafts alone', async () => {
   const { view } = editor()
   const draft = { ...snapshot, binding: { ...snapshot.binding, fileVersion: 'office-draft:session:revision' } }

@@ -24,6 +24,7 @@ import { OfficeSelectionTools } from './OfficeSelectionTools'
 import { XlsxChartPanel } from './XlsxChartPanel'
 import { XlsxChartComposer, XlsxFindBar, XlsxSummaryPanel } from './XlsxProductivityTools'
 import { indexWorksheet, quickFormula, quickFunctions, selectionStats, type QuickFunction } from './xlsxProductivity'
+import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import { planXlsxAutoFill } from './xlsxAutoFill'
 import { xlsxGridSelectionLabel } from './xlsxGridSelection'
 import { usePropertyDraftFlush } from '../../ui/properties/PropertyControls'
@@ -45,6 +46,8 @@ function EmbeddedDraft({ flush, port }: { flush(): Promise<boolean>; port: Param
 }
 
 const formulaIcons = { SUM: Sigma, AVERAGE: Divide, COUNT: Hash, MAX: ArrowUpToLine, MIN: ArrowDownToLine, SUBTOTAL: ListFilterPlus }
+type SheetPosition = { cell: string; left: number; top: number }
+const sheetKey = (sheet: Worksheet) => sheet.part ? JSON.stringify([sheet.part, sheet.sheetId]) : sheet.name
 
 /** A virtualized grid whose edits patch original worksheet parts through the shared file owner. */
 export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps & { embedded?: EmbeddedView; revealCell?: RevealCell }>(function XlsxFileEditor({
@@ -65,6 +68,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const editVersion = useRef(0)
   const pendingCut = useRef<XlsxPendingCut | null>(null)
   const selectedSheetPart = useRef<string | undefined>(undefined), focusCallback = useRef(onFocusChange); focusCallback.current = onFocusChange
+  const sheetPositions = useRef(new Map<string, SheetPosition>())
+  const tabReturn = useRef<SheetPosition | undefined>(undefined)
   const [busy, setBusy] = useState(false), [, update] = useState(0), [error, setError] = useState<string | null>(null)
   const [sheetName, setSheetName] = useState(embedded?.sheet ?? ''), [selectedCell, setSelectedCell] = useState(embedded?.cell ?? 'A1'), [addressInput, setAddressInput] = useState(embedded?.cell ?? 'A1')
   const [sheetAction, setSheetAction] = useState<'add' | 'rename' | null>(null), [sheetInput, setSheetInput] = useState('')
@@ -85,6 +90,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [conditionFill, setConditionFill] = useState('#fff2cc'), [conditionText, setConditionText] = useState('#9c0006'), [conditionUseFill, setConditionUseFill] = useState(true), [conditionUseText, setConditionUseText] = useState(false)
   const view = baseline.current ?? snapshot
   const sheets = view.inspection.format === 'xlsx' ? view.inspection.sheets : []
+  // Deleted sheets can have their part and sheetId reused by a new sheet.
+  useEffect(() => {
+    const keys = new Set(sheets.map(sheetKey))
+    for (const key of sheetPositions.current.keys()) if (!keys.has(key)) sheetPositions.current.delete(key)
+  }, [sheets])
   const sheet = sheets.find(value => value.name === sheetName) ?? (selectedSheetPart.current ? sheets.find(value => value.part === selectedSheetPart.current) : undefined) ?? sheets[0]
   const chartSheet = snapshot.inspection.format === 'xlsx' ? snapshot.inspection.sheets.find(value => sheet?.part ? value.part === sheet.part : value.name === sheet?.name) : undefined
   if (sheet) selectedSheetPart.current = sheet.part
@@ -277,8 +287,16 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const scope = selectedRanges && (multipleRanges || selectedRange?.includes(':')) ? { sheet: sheet.name, areas: selectedRanges } : undefined
     setFind({ replace, scope })
   }
+  function switchSheet(name: string, cell: string, restore?: SheetPosition) {
+    const viewport = grid.current?.viewport()
+    if (sheet && sheet.name !== name && viewport) {
+      sheetPositions.current.set(sheetKey(sheet), { cell: selectedCell, left: viewport.scrollLeft, top: viewport.scrollTop })
+    }
+    tabReturn.current = restore
+    setSheetName(name); setSelectedRanges(null); focus(cell)
+  }
   function showCell(name: string, ref: string) {
-    setSheetName(name); setSelectedRanges(null); focus(ref)
+    switchSheet(name, ref)
     requestAnimationFrame(() => grid.current?.jump(ref))
   }
   useEffect(() => {
@@ -300,7 +318,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         parsedMergedRanges(target.mergedRanges).some(range => rangeContains(range, point) && cellName(range.first) !== cell))
         setError(`无法定位 ${name}!${cell}，请核对工作表和单元格是否仍可见且有内容。`)
       else {
-        setError(null); setSheetName(name); setSelectedRanges(null); focus(cell)
+        setError(null); switchSheet(name, cell)
         setWorkspaceJump(revealCell)
       }
       revealCell.handled()
@@ -313,6 +331,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     return () => { cancelled = true }
   }, [revealCell, active, embedded, snapshot, hasUnsavedChanges, sheetAction, sheets])
   // A sheet switch remounts the virtualized grid. Jump only after its new ref is installed.
+  useLayoutEffect(() => {
+    const saved = tabReturn.current, viewport = grid.current?.viewport()
+    tabReturn.current = undefined
+    if (!saved || !viewport) return
+    viewport.scrollLeft = saved.left
+    viewport.scrollTop = saved.top
+  }, [sheet?.name])
   useLayoutEffect(() => {
     if (!workspaceJump) return
     setWorkspaceJump(undefined)
@@ -373,9 +398,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     requestAnimationFrame(() => grid.current?.jump(target))
   }
   async function chooseSheet(name: string) {
-    if (!await commit()) return
-    setSheetName(name); setSelectedRanges(null); setSelectedCell('A1'); setAddressInput('A1')
-    const target = sheets.find(value => value.name === name); onFocusChange?.({ sheet: name, cell: 'A1', part: target?.part })
+    if (!await commit() || name === sheet?.name) return
+    const target = sheets.find(value => value.name === name)
+    if (!target) return
+    const saved = sheetPositions.current.get(sheetKey(target))
+    switchSheet(name, saved?.cell ?? 'A1', saved)
   }
   async function applySheetAction() {
     if (!requireSingleArea('工作表结构调整')) return

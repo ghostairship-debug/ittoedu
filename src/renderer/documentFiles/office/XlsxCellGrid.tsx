@@ -390,7 +390,9 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         extensionTarget.current = null
         if (!synchronized && nonContiguous) return
         if (!synchronized) setSelection(singleXlsxGridSelection(cell))
-        props.onFocus(cell)
+        // Mounting mirrors the parent's active cell into the grid. Echoing
+        // that initial address can overwrite a newer explicit reveal.
+        if (cell !== props.selectedCell) props.onFocus(cell)
       }}
       onCellKeyDown={(args, event) => {
         if (gesture.current) { event.preventDefault(); event.preventGridDefault(); return }
