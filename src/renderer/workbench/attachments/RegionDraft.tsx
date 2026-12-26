@@ -132,7 +132,8 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
         }}>{other.props.label} · {regionNumber(item.number)} {item.ref?.region.pageName || (item.pending ? '收图中' : '选区')}</button>))}
       </details>}
     </div>
-    {(slots.length > 0 || missing.length > 0 || notice) && <div ref={bar} className="region-draft__bar" aria-label="本条画面选区">
+    {(slots.length > 0 || missing.length > 0 || notice) && <div className="region-draft__bar" aria-label="本条画面选区">
+      {(slots.length > 0 || notice) && <div ref={bar} className="region-draft__pictures">
       {slots.map(({ id, number, ref: value, pinned, pending: loading }) => {
         const r = value?.region
         const token = regionNumber(number)
@@ -156,10 +157,13 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
           }}><X size={14} /></button>
         </div>
       })}
-      {!!slots.length && <button type="button" disabled={disabled} onClick={() => { model.remove(); model.close() }}>清空选区</button>}
-      {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
-        onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
+      {!!slots.length && <button type="button" className="region-draft__clear" disabled={disabled} onClick={() => { model.remove(); model.close() }}>清空选区</button>}
       {notice && <span>{notice}</span>}
+      </div>}
+      {!!missing.length && <div className="region-draft__missing-list">
+        {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
+          onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
+      </div>}
     </div>}
     {!!slots.length && !canReceiveImage && <DismissibleError className="region-draft__warning"
       message="当前助手不能接收截图。请切换助手，或移除截图后发送。"/>}

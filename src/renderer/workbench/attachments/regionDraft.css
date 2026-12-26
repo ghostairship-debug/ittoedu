@@ -1,8 +1,12 @@
 .region-draft__trigger { display: flex; align-items: center; gap: 4px; }
 .region-draft__bar {
   grid-column: 1 / -1; order: -1; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 2px 0;
-  overflow-x: auto; scrollbar-width: thin; white-space: nowrap; font-size: 12px;
+  white-space: nowrap; font-size: 12px;
 }
+.region-draft__pictures, .region-draft__missing-list {
+  display: flex; align-items: center; min-width: 0; gap: 5px; overflow-x: auto; scrollbar-width: thin;
+}
+.region-draft__pictures + .region-draft__missing-list { flex: none; max-width: max(80px, 35%); }
 .region-draft__chip { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--border); border-radius: 8px; }
 .region-draft__chip[data-pinned=true] { border-color: var(--accent-edge); background: var(--accent-faint); }
 .region-draft__bar button, .region-draft__transfer button, .region-draft__transfer summary, .region-draft__preview button {
@@ -30,9 +34,15 @@
 .region-draft__history button { font-size: 12px; border: none; border-radius: 6px; padding: 4px 7px; color: var(--green-deep); background: var(--accent-soft); cursor: pointer; }
 /* Keep the selected pixels, number and remove action visible without opening chat over the canvas. */
 .workspace-region--assistant[data-dock=bottom][data-expanded=false] {
-  .region-draft__bar { order: 2; max-width: min(36cqi, 256px); padding: 0; scrollbar-width: none; }
+  .region-draft__bar { order: 2; max-width: min(36cqi, 256px); padding: 0; }
+  .region-draft__clear { display: none; }
   .region-draft__chip button { padding: 2px 4px; }
   .region-draft__thumb img { width: 42px; height: 26px; }
+  .region-draft__bar:has(.region-draft__chip:nth-child(3), .region-draft__missing) {
+    .region-draft__pictures { gap: 4px; }
+    .region-draft__chip button { padding-inline: 3px; }
+    .region-draft__thumb img { width: 32px; }
+  }
   .region-draft__thumb:has(img) span, .region-draft__chip small,
   .region-draft__chip button[aria-pressed], .region-draft__chip button[title="更新截图"],
   .region-draft__warning { display: none; }
