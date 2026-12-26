@@ -83,6 +83,7 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
   const [busyEntry, setBusyEntry] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, ChangeRollbackResult>>({})
   const panel = useRef<HTMLElement>(null)
+  const visiblePage = useRef<number | null>(null)
   const reveal = useRef(false)
   useLayoutEffect(() => {
     if (!reveal.current || !page && !error) return
@@ -93,12 +94,13 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
 
   useEffect(() => {
     let active = true
+    visiblePage.current = offset
     reveal.current = true
     setLoading(true); setError(''); setPage(null)
     void loadPage({ runId, offset, limit: PAGE_SIZE }).then(value => { if (active) setPage(value) })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '变更审阅暂不可读取') })
       .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
+    return () => { active = false; visiblePage.current = null }
   }, [runId, offset, loadPage, reload])
 
   const revert = async (entry: ChangeReviewEntry) => {
@@ -107,10 +109,13 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
     try {
       const result = await rollback({ runId, entryId: entry.entryId })
       setResults(previous => ({ ...previous, [entry.entryId]: result }))
+      // The receipt belongs to the entry. Refresh only the page still being read.
+      if (visiblePage.current !== offset) return
       try {
-        setPage(await loadPage({ runId, offset, limit: PAGE_SIZE }))
+        const updated = await loadPage({ runId, offset, limit: PAGE_SIZE })
+        if (visiblePage.current === offset) setPage(updated)
       } catch {
-        setError('变更列表未能刷新，请重新读取。')
+        if (visiblePage.current === offset) setError('变更列表未能刷新，请重新读取。')
       }
     } catch (reason) {
       setResults(previous => ({ ...previous, [entry.entryId]: { entryId: entry.entryId, status: 'unknown',

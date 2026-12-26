@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionChangeReview } from '../../src/renderer/workbench/ExecutionChangeReview'
 import { textChangePreview, type ChangeReviewEntry } from '../../src/shared/workbench/executionReview'
@@ -55,4 +55,31 @@ it('identifies submitted text without inferring a later edit when a file may onl
   expect(card).toHaveTextContent('当前文件已改变或已由编辑器打开')
   expect(within(card).getAllByText(/AI 提交时/).some(node => !node.closest('details'))).toBe(true)
   expect(within(card).queryByRole('button', { name: '回退此项' })).toBeNull()
+})
+
+it('keeps the next page visible when an earlier rollback finishes while reading it', async () => {
+  let finish!: () => void
+  const resolved = new Promise<void>(resolve => { finish = resolve })
+  const loadPage = vi.fn(async ({ offset }: { offset?: number }) => {
+    const entries: ChangeReviewEntry[] = Array.from({ length: offset ? 1 : 50 }, (_, i) => {
+      const id = String((offset ?? 0) + i + 1)
+      return { entryId: id, callId: id, runId: 'run', name: 'file.write', path: '记录' + id + '.txt',
+        status: 'applied', source: 'host-file', availability: 'ready' }
+    })
+    return { entries, total: 51, nextOffset: offset ? undefined : 50,
+      files: entries.map(e => ({ path: e.path!, entryIds: [e.entryId] })) }
+  })
+  render(<ExecutionChangeReview runId="run" loadPage={loadPage} rollback={async () => {
+    await resolved
+    return { entryId: '1', status: 'reverted', message: '已恢复观察记录 1' }
+  }} />)
+  const first = (await screen.findByText('记录1.txt')).closest('article')!
+  fireEvent.click(within(first).getByRole('button', { name: '回退此项' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByText('记录51.txt')
+  await act(async () => { finish(); await resolved })
+  expect(screen.getByText('记录51.txt')).toBeVisible()
+  expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+  expect(await screen.findByText('已恢复观察记录 1')).toBeInTheDocument()
 })

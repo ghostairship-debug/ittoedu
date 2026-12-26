@@ -2848,18 +2848,23 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             catch (reason) { setError((reason as Error).message) }
           }}>{suggestion.version === board.version ? '预览分镜修改' : '分镜已更新，旧建议已失效'}</button>}
         {active && api && <GlxTurnUndo key={active.conversationId} api={api} conversation={active} busy={busy || acpState?.phase === 'prompting'} />}
-        {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section aria-label="会话变更审阅">
+        {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section className="execution-assistant__review" aria-label="会话变更审阅">
           <header><strong>审阅任务变更</strong>
-            <label>任务 <select value={reviewRunId} onChange={event => { setReviewRunId(event.currentTarget.value); setReviewCheckpoint(null) }}>
+            <select aria-label="任务" autoFocus value={reviewRunId} onChange={event => { setReviewRunId(event.currentTarget.value); setReviewCheckpoint(null) }}>
               {active.runIndex.builtinRunIds.map((id, index) => <option key={id} value={id}>第 {index + 1} 次任务</option>)}
-            </select></label>
+            </select>
+            <button type="button" title="关闭审阅" aria-label="关闭审阅" onClick={() => {
+              setReviewRunId(null)
+              moreRef.current?.querySelector('summary')?.focus({ preventScroll: true })
+            }}><X size={16} /></button>
+          </header>
+          <div className="execution-assistant__review-actions">
             {reviewAPI?.checkpoint && <button type="button" disabled={checkpointBusy || busy} onClick={() => void readCheckpoint()}>
               {checkpointBusy ? '正在读取…' : '查看检查点'}</button>}
             {reviewAPI?.forkCheckpoint && <button type="button" disabled={checkpointBusy || busy} onClick={() => void forkFromCheckpoint()}>从此新建会话</button>}
-            <button type="button" onClick={() => setReviewRunId(null)}>关闭审阅</button>
-          </header>
+          </div>
           {reviewCheckpoint?.runId === reviewRunId && <p role="status">当前检查点：任务{checkpointStatusLabels[reviewCheckpoint.runStatus]}，
-            关联内容 {reviewCheckpoint.contentVersions.length} 份。从此继续会创建新会话；文档内容需在变更审阅中另行选择回退。</p>}
+            关联内容 {reviewCheckpoint.contentVersions.length} 份。新会话只会带入草稿，需手动发送。文档保持现状，可在下方逐项回退。</p>}
           <ExecutionChangeReview key={`${active.conversationId}:${reviewRunId}`} runId={reviewRunId}
             loadPage={reviewLoader} rollback={reviewRollback} onLocateDocument={onLocateDocument} />
         </section>}
