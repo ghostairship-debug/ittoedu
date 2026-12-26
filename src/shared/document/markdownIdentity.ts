@@ -2,7 +2,7 @@ import type { MarkdownDocument } from './markdown'
 import type { MarkdownSourceMap } from './markdownSourceMap'
 export interface MarkdownProjection { source: string; document: MarkdownDocument; sourceMap: MarkdownSourceMap }
 /** Software metadata is not authored text. Compare the same visible source when a caller omits it. */
-function identityView(projection: MarkdownProjection): MarkdownProjection {
+function identityView(projection: MarkdownProjection) {
   let source = ''
   // Block boundaries come from the lexer. Omitting a metadata line may leave an extra blank
   // line; that separator is not a prose edit and must not change the first block's identity.
@@ -18,11 +18,12 @@ function identityView(projection: MarkdownProjection): MarkdownProjection {
     const from = source.length
     const position = (offset: number) => from + Math.max(0, strip(offset - block.from) - leading)
     source += text
-    return { ...block, from, to: source.length,
-      slots: block.slots.map(slot => ({ ...slot, ...(slot.from !== undefined ? { from: position(slot.from) } : {}),
-        ...(slot.to !== undefined ? { to: position(slot.to) } : {}), units: slot.units.map(unit => ({ ...unit, from: position(unit.from), to: position(unit.to) })) })) }
+    // Identity matching only reads block spans and list item starts. Glyph
+    // coordinates belong to the real source map and need no conversion here.
+    return { blockId: block.blockId, from, to: source.length, slots: block.slots.map(slot =>
+      ({ key: slot.key, from: slot.from === undefined ? undefined : position(slot.from) })) }
   })
-  return { ...projection, source, sourceMap: { blocks } }
+  return { source, sourceMap: { blocks } }
 }
 /** Position mapping, never a search for matching prose. A second identical paragraph retains its own identity. */
 export function retainMarkdownIdentities(next: MarkdownProjection, previous: MarkdownProjection, recoverOpaque?: ReadonlySet<string>): void {
@@ -107,17 +108,18 @@ export function retainMarkdownIdentities(next: MarkdownProjection, previous: Mar
 
 /** Bind the parser's positional map to the already accepted editor projection of the same body. */
 export function bindMarkdownIdentities(parsed: MarkdownProjection, document: MarkdownDocument): void {
-  const previous = { source: parsed.source, document, sourceMap: structuredClone(parsed.sourceMap) }
-  previous.sourceMap.blocks.forEach((block, index) => {
+  // Only the block and list keys change in this temporary view. Keep the
+  // original per-character map in place for selection and source edits.
+  const blocks = parsed.sourceMap.blocks.map((block, index) => {
     const accepted = document.content.blocks[index]
-    if (!accepted) return
-    block.blockId = accepted.id
+    if (!accepted) return block
     if (accepted.type === 'list') {
       // Match the accepted list by item order, including any slot without source coordinates.
       const keys = new Map(block.keys.map((key, i) => [key, accepted.items[i] ? `item:${accepted.items[i].id}` : key]))
-      for (const slot of block.slots) slot.key = keys.get(slot.key) ?? slot.key
-      block.keys = [...keys.values()]
+      return { ...block, blockId: accepted.id, keys: [...keys.values()],
+        slots: block.slots.map(slot => ({ ...slot, key: keys.get(slot.key) ?? slot.key })) }
     }
+    return { ...block, blockId: accepted.id }
   })
-  retainMarkdownIdentities(parsed, previous)
+  retainMarkdownIdentities(parsed, { source: parsed.source, document, sourceMap: { blocks } })
 }

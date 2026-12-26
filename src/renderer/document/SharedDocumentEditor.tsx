@@ -544,7 +544,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const result = parseDocumentMarkdown(text, { ...editorMarkdownOptions(current), previous: projection.current })
     sourceInvalid.current = result.status !== 'valid'
     reportDiagnostics(result.diagnostics)
-    current.onDraft(text, result.diagnostics)
+    if (current.target === 'file' && result.status === 'valid') current.onDraft(text, result.diagnostics, result)
+    else current.onDraft(text, result.diagnostics)
     if (result.status === 'valid') {
       projection.current = result; mapRef.current = result.sourceMap
       if (Date.now() - sourceGroup.current.time > 800) sourceGroup.current.id = crypto.randomUUID()

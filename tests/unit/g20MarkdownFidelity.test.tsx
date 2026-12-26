@@ -70,7 +70,8 @@ it('maps a reversed Markdown selection across CRLF in both views and retains the
   fireEvent.click(screen.getByRole('button', { name: '源码' }))
   const edit = SourceView.findFromDOM(screen.getByLabelText('正文源文编辑'))!
   act(() => edit.dispatch(edit.state.replaceSelection('新')))
-  expect(draft).toHaveBeenLastCalledWith(file.slice(0, offset) + '新段\r\n', [])
+  const changed = file.slice(0, offset) + '新段\r\n'
+  expect(draft).toHaveBeenLastCalledWith(changed, [], parse(changed, parsed))
 })
 it('returns from the final source newline to the end of the last visible paragraph', () => {
   const file = '# 湖面\r\n\r\n末段\r\n', parsed = parse(file), factory = vi.spyOn(sessions, 'createLayoutEditor')
