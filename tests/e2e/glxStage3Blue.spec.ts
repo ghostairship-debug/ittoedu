@@ -14,6 +14,9 @@ import { closeM20, launchM20 } from './helpers/g20M20Harness'
 async function hit(page: Page, frame: Locator, target: Locator, double = false) {
   await expect(frame).toBeVisible()
   await expect(target).toBeVisible()
+  // Closing the page overview resizes the canvas. Let the host apply its
+  // ResizeObserver projection before translating a child frame position.
+  await frame.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const point = await target.evaluate(async element => {
     await document.fonts.ready
     const rect = element.getBoundingClientRect()
@@ -28,7 +31,8 @@ async function hit(page: Page, frame: Locator, target: Locator, double = false) 
     await page.mouse.move(x, y)
     return target.evaluate(element => element.matches(':hover'))
   }, { timeout: 15_000 }).toBe(true)
-  await page.mouse.click(x, y, { clickCount: double ? 2 : 1 })
+  if (double) await page.mouse.dblclick(x, y)
+  else await page.mouse.click(x, y)
 }
 
 async function editText(page: Page, path: string, before: string, after: string) {
@@ -170,8 +174,15 @@ test('深蓝之下 · 页面与原件经桌面编辑、保存、冷开和网页�
       await expect(rows).toHaveCount(20)
     })
     await test.step('第八幕拖至第五幕，双击实验和第十八幕标题直接编辑', async () => {
-      await entry(8).dragTo(entry(5), { timeout: 25_000 })
+      // The narrow strip can scroll the start card away while finding the end.
+      const overview = rail.getByRole('button', { name: '页面总览', exact: true })
+      await entry(8).click()
+      await overview.click()
+      await entry(8).scrollIntoViewIfNeeded()
+      await entry(5).scrollIntoViewIfNeeded()
+      await entry(8).dragTo(entry(5), { targetPosition: { x: 15, y: 15 }, timeout: 25_000 })
       await expect(rows.nth(4)).toHaveAttribute('title', pages[7].title)
+      await overview.click()
       await which('pressure')
       await editText(page, lab, '环境总压 · 近似', pressureTitle)
       await entry(18).click()
