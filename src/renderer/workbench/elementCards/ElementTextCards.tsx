@@ -14,11 +14,7 @@ import { canvasCardLayout } from './canvasCardLayout'
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
 export type { TextCardStart }
 
-/** A short name for selected text, as a card title. */
-export function textCardLabel(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > 16 ? `“${flat.slice(0, 16)}…”` : `“${flat}”`
-}
+export { textCardLabel } from './elementCardController'
 
 const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean; focusFrom?: Element }>()
 const anchorChanged = 'guoling:text-card-anchor-changed'

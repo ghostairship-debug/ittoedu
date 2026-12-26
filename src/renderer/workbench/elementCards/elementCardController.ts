@@ -94,6 +94,14 @@ export interface ElementCardPorts {
 }
 
 interface PendingSend { cancelled: boolean; invoked: boolean; request?: ExecutionSendInput; done: Promise<void>; settle(): void }
+/** Title for a verbatim text selection. Keep whole code points at the cutoff. */
+export function textCardLabel(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const prefix = flat.match(/^.{1,16}/u)?.[0]
+  if (!prefix) return '空白文字'
+  return `“${prefix}${prefix.length < flat.length ? '…' : ''}”`
+}
+
 export interface TextCardStart {
   target: ExecutionSelectionTarget
   capture: SelectionCapture
@@ -738,6 +746,10 @@ export class ElementCardController {
     if (card.kind !== 'text' || change.state === 'pending') return
     if (change.state !== 'none') card.pickedText = undefined
     if (!change.unavailable && change.target && change.content !== undefined && change.epoch !== undefined && change.revision !== undefined) {
+      // Follow a quoted selection through edits and undo. Named objects keep their own labels.
+      if (card.content != null && card.content !== change.content && card.label === textCardLabel(card.content)) {
+        card.label = textCardLabel(change.content)
+      }
       card.target = structuredClone(change.target); card.content = change.content
       card.capture = { documentId: card.documentId, epoch: change.epoch, revision: change.revision,
         targets: [structuredClone(change.target)], label: card.label }

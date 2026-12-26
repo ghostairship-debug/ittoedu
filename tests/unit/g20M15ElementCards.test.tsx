@@ -6,7 +6,7 @@ import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/
 import { ElementAiButton, ElementAiCard } from '../../src/renderer/workbench/elementCards/ElementAiCard'
 import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
 import { ElementCardIndicator } from '../../src/renderer/workbench/elementCards/ElementCardIndicator'
-import { ElementCardController, elementCardKey, elementCards, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { ElementCardController, elementCardKey, elementCards, textCardLabel, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { workbenchSelection, type SelectionCapture } from '../../src/renderer/workbench/SelectionContextController'
 import type { ConversationElementScope, ConversationRecord } from '../../src/shared/workbench/conversations'
 import { inputAttachmentReferenceSchema } from '../../src/shared/workbench/attachments'
@@ -1101,6 +1101,12 @@ it('does not offer direct text output for an HTML image or a field without a con
   expect(cards.view(key)?.canDirectText).toBe(false)
 })
 
+it('keeps the last character of a truncated card title intact', () => {
+  const start = '湖'.repeat(15)
+  expect(textCardLabel(start + '🦢在水面')).toBe(`“${start}🦢…”`)
+  expect(textCardLabel(' \n ')).toBe('空白文字')
+})
+
 it('M15 a text card sends to where its text is now, waits for the previous request, and ends when closed', async () => {
   const f = executionFixture(), d = documentsFixture()
   let source = '# 标题\n\n**加粗**文字\n', revision = 1
@@ -1124,6 +1130,7 @@ it('M15 a text card sends to where its text is now, waits for the previous reque
   const moved = { kind: 'markdown-range' as const, from: 8, to: 11 }
   f.finish('c1', 'run-1', { state: 'applied', fields: ['文字'], target: moved, content: '更粗的', epoch: 'epoch', revision: 2 })
   await waitFor(() => expect(cards.view(key)).toMatchObject({ busy: false, target: moved }))
+  expect(cards.view(key)?.label).toBe('“更粗的”')
   await cards.send(key, '再短一点', undefined)
   expect(f.api.send.mock.calls[1]![0].documents).toEqual([{ documentId: 'doc', epoch: 'epoch', revision: 2, selection: [moved], writable: [moved] }])
   const second = f.finish('c1', 'run-2', { state: 'applied', fields: ['文字'], target: moved, content: '更粗的', epoch: 'epoch', revision: 2 })
