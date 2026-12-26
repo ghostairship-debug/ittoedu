@@ -41,9 +41,9 @@ export interface HtmlPreviewControllerEvents {
   onEditModeReady(enabled: boolean): void
   onEditModeError?(message: string): void
   onPage(index: number, scroll: number): void
-  onEditing(): void
-  onApplied(revision: number, patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'], beforeValue: string): void
-  onEditSettled(): void
+  onEditing(operationId: string): void
+  onApplied(revision: number, patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'], beforeValue: string, operationId: string): void
+  onEditSettled(operationId: string): void
   onPatchMismatch(): void
   onSelection?(handle: string, selection: { anchor: number; focus: number; word?: boolean }): void
   onContentEditing?(editing: boolean): void
@@ -617,7 +617,7 @@ export class HtmlPreviewController {
     const embedded = target.report.scriptCreated && locator.authoring?.record.scope?.['html:frame'] &&
       (locator.liveText || locator.liveImage !== undefined) && !this.lease.development?.running
     const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange))
-    if (!nativeStyle) this.events.onEditing()
+    if (!nativeStyle) this.events.onEditing(operationId)
     this.writing++
     try {
       const result = await window.desktopAPI.workspaceFiles!(request) as HtmlPreviewEditOutcome
@@ -632,7 +632,7 @@ export class HtmlPreviewController {
           this.patch({ ...result.patch, expected: target.report.rawText })
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
-          this.events.onApplied(result.revision, result.patch, target.report.rawText)
+          this.events.onApplied(result.revision, result.patch, target.report.rawText, operationId)
           // Splitting a template creates new text nodes with new addresses.
           // The frame reports the styled word directly after replacing it.
           if (result.patch.format) return result
@@ -700,7 +700,7 @@ export class HtmlPreviewController {
       return result
     } finally {
       this.writing--
-      if (!nativeStyle) this.events.onEditSettled()
+      if (!nativeStyle) this.events.onEditSettled(operationId)
     }
   }
 

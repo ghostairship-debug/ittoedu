@@ -44,7 +44,8 @@ import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandl
 import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
-import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
+import { useHtmlImageDrop } from './useHtmlImageDrop'
+import { HtmlFrameHistory, framePosition } from './htmlFrameHistory'
 
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
 
@@ -57,8 +58,6 @@ type InlineSubmission = {
   resume?: () => void
   result: Promise<string | null>
 }
-type ChangeRecord = { revision: number; beforeSource: string; afterSource?: string; beforeValue: string; patch: Patch }
-  | (ImageChange & { revision?: never })
 const targetStamp = (target: HtmlEditingTarget, loadId: string) => `${loadId}:${target.revision}:${target.source?.kind ?? ''}:${target.source?.from ?? ''}:${target.source?.to ?? ''}:${target.authorKey ?? ''}`
 
 function previewAssets({ assets, components }: DocumentSnapshot['model']['resources']) {
@@ -148,11 +147,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const assets = useMemo(() => previewAssets(committed.model.resources), [committed.model.resources])
   const latestAssets = useRef(assets)
   const latestAnalysis = useRef(analysis)
-  const history = useRef<ChangeRecord[]>([])
+  const [history] = useState(() => new HtmlFrameHistory())
+  const latestPosition = useRef(framePosition(committed))
   // An answer can arrive after the author clicks another field. Keep only
   // the resolved hits in this frame/revision, never search by visible text.
   const textHits = useRef(new Map<string, HtmlSelectedTarget>())
-  const pendingEdit = useRef<{ beforeSource: string; observedSource?: string; observedRevision?: number } | null>(null)
   const localView = useRef({ index: 0, scroll: 0 })
   const view = viewPosition ?? localView
   const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(view.current.index || view.current.scroll ? view.current : null)
@@ -361,9 +360,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     // Undo belongs to the document after a drop, even from the file tree.
     focus: () => container.current?.focus({ preventScroll: true }),
     record(change) {
-      history.current.push(change)
-      if (history.current.length > 100) history.current.shift()
-      return () => { history.current = history.current.filter(entry => entry !== change) }
+      return history.place(framePosition(committed), change)
     },
     issue: setIssue,
   })
@@ -502,9 +499,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     setModePending(editModeRef.current)
     setEditMode(false)
     restoreAfterLoad.current = { ...view.current }
-    history.current = []
+    history.clear()
     textHits.current.clear()
-    pendingEdit.current = null
     clipboardWrite.current = null
     clipboardScope.current = {}
     setSelected(null)
@@ -522,11 +518,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     setModePending(editModeRef.current)
     setEditMode(false)
     latestSource.current = source
+    latestPosition.current = framePosition(committed)
     latestAssets.current = assets
     latestAnalysis.current = analysis
     textHits.current.clear()
-    history.current = []
-    pendingEdit.current = null
+    history.clear()
     clipboardWrite.current = null
     clipboardScope.current = {}
     const resume = appliedJsx.current
@@ -606,28 +602,14 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         }
         view.current = { index, scroll }; setPage(index)
       },
-      onEditing() { pendingEdit.current = { beforeSource: latestSource.current } },
-      onApplied(revision, patch, beforeValue) {
+      onEditing(operationId) { history.begin(operationId, latestPosition.current) },
+      onApplied(revision, patch, beforeValue, operationId) {
         if (patch.lineBreaks && frame.current)
           void applyStyles(frame.current, lease.loadId, [], [patch.lineBreaks.forward]).catch(() => setStale(true))
         if (patch.rewroteResponsive) setResponsiveNotice('已把旧备用图指向新图（可撤销）')
-        history.current.push({ revision, patch, beforeValue,
-          beforeSource: pendingEdit.current?.beforeSource ?? latestSource.current,
-          ...(pendingEdit.current?.observedRevision === revision && pendingEdit.current.observedSource
-            ? { afterSource: pendingEdit.current.observedSource } : {}) })
-        if (history.current.length > 100) history.current.shift()
+        history.applied(operationId, revision, { patch, beforeValue })
       },
-      onEditSettled() {
-        const pending = pendingEdit.current
-        pendingEdit.current = null
-        // A committed prop can arrive while the applied receipt is refreshing
-        // its handle. It still belongs to that exact revision, not an unrelated
-        // source change requiring a page reload and loss of the selected field.
-        const applied = pending?.observedRevision === undefined ? undefined : history.current.find(item =>
-          item.revision === pending.observedRevision && item.beforeSource === pending.beforeSource)
-        if (applied && pending?.observedSource && !applied.afterSource) applied.afterSource = pending.observedSource
-        if (pending?.observedSource && !history.current.some(item => item.beforeSource === pending.beforeSource && item.afterSource === pending.observedSource)) setStale(true)
-      },
+      onEditSettled(operationId) { if (history.needsRefreshOnSettle(operationId)) setStale(true) },
       onPatchMismatch() { setStale(true) },
       onSelection(handle, selection) { if (selectedTarget.current?.report.handle === handle) setInlineSelection(selection) },
       onContentEditing(editing) {
@@ -672,98 +654,90 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       }))) {
       fieldAfterLoad.current = locatingPartialText ? undefined : instance?.fieldForReload()
       latestSource.current = source
+      latestPosition.current = framePosition(committed)
       latestAnalysis.current = analysis
       instance?.updateCommitted(committed, analysis)
       setStale(true)
       return
     }
     const previous = latestSource.current
-    if (!instance || source === previous) { instance?.updateCommitted(committed, analysis); return }
+    const before = latestPosition.current, after = framePosition(committed)
+    if (!instance || source === previous) {
+      latestPosition.current = after
+      instance?.updateCommitted(committed, analysis)
+      return
+    }
     // Switching to source blurs the inline editor. Its patch reaches the frame
     // even while hidden, so consume that snapshot on either side of the receipt.
     // Leave subsequent source edits for reconciliation when the preview returns.
-    const submitting = pendingEdit.current?.beforeSource === previous ? pendingEdit.current : null
-    const pending = history.current.find(item => item.revision === committed.revision && item.beforeSource === previous && !item.afterSource)
-    if (!active && !submitting && !pending) {
+    const submitted = history.observe(before, committed)
+    if (!active && !submitted) {
       instance.updateCommitted(committed, analysis)
       if ((!frameReady || lease.development?.running) && !lease.development?.currentDraft) setStale(true)
       return
     }
     const prior = latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)
-    if (prior.authoring.source === analysis.authoring.source) {
-      latestSource.current = source
-      latestAnalysis.current = analysis
-      instance.updateCommitted(committed, analysis)
-      return
-    }
-    if (submitting) {
-      submitting.observedSource = source
-      submitting.observedRevision = committed.revision
+    latestPosition.current = after
+    if (submitted || prior.authoring.source === analysis.authoring.source) {
       latestSource.current = source
       latestAnalysis.current = analysis
       instance.updateCommitted(committed, analysis)
       return
     }
     let patchedText = false
-    if (pending) pending.afterSource = source
-    else {
-      const reverse = [...history.current].reverse().find(item => item.afterSource === previous && item.beforeSource === source)
-      const forward = [...history.current].reverse().find(item => item.beforeSource === previous && item.afterSource === source)
-      if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
-      else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
-      else if (reverse) {
-        patchedText = reverse.patch.kind === 'text'
-        if (reverse.patch.lineBreaks && frame.current)
-          void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
-        instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
-          ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
-            css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
-          ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
-        setResponsiveNotice(null)
-      } else if (forward) {
-        patchedText = forward.patch.kind === 'text'
-        if (forward.patch.lineBreaks && frame.current)
-          void applyStyles(frame.current, lease.loadId, [], [forward.patch.lineBreaks.forward]).catch(() => setStale(true))
-        instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
-      } else {
-        let exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
-        for (const hit of textHits.current.values()) {
-          if (exact) break
-          exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
+    const { reverse, forward } = history.replay(before, after, source)
+    if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
+    else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
+    else if (reverse) {
+      patchedText = reverse.patch.kind === 'text'
+      if (reverse.patch.lineBreaks && frame.current)
+        void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
+      instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+        ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
+          css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
+        ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
+      setResponsiveNotice(null)
+    } else if (forward) {
+      patchedText = forward.patch.kind === 'text'
+      if (forward.patch.lineBreaks && frame.current)
+        void applyStyles(frame.current, lease.loadId, [], [forward.patch.lineBreaks.forward]).catch(() => setStale(true))
+      instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
+    } else {
+      let exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
+      for (const hit of textHits.current.values()) {
+        if (exact) break
+        exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
+      }
+      const unselected = !exact && sourceTextChange(prior, analysis)
+      if (exact) {
+        patchedText = true
+        instance.patch({ ...exact.patch, expected: exact.beforeValue })
+        history.remember(before, after, exact)
+      } else if (unselected) {
+        instance.patch(unselected)
+        patchedText = true
+      } else if (!lease.development?.currentDraft) {
+        // Keep the program running across a local edit, undo or redo. The
+        // frame rechecks the live record or style before applying a change.
+        const canPatch = frameReady && !lease.development?.running
+        const element = canPatch && sourceElementStyleChange(prior, analysis)
+        const inline = element ? [element] : canPatch && (prior.scan.tokens.some(t => t.name === 'style') || source.includes('id="gl-live-style"'))
+          ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
+        const field = locatingPartialText ? undefined : instance.fieldForReload(committed.undoHead?.operationId)
+        const reload = () => {
+          if (controller.current !== instance) return
+          fieldAfterLoad.current = field
+          setStale(true)
         }
-        const unselected = !exact && sourceTextChange(prior, analysis)
-        if (exact) {
-          patchedText = true
-          instance.patch({ ...exact.patch, expected: exact.beforeValue })
-          history.current.push({ revision: committed.revision, beforeSource: previous, afterSource: source,
-            beforeValue: exact.beforeValue, patch: exact.patch })
-          if (history.current.length > 100) history.current.shift()
-        } else if (unselected) {
-          instance.patch(unselected)
-          patchedText = true
-        } else if (!lease.development?.currentDraft) {
-          // Keep the program running across a local edit, undo or redo. The
-          // frame rechecks the live record or style before applying a change.
-          const canPatch = frameReady && !lease.development?.running
-          const element = canPatch && sourceElementStyleChange(prior, analysis)
-          const inline = element ? [element] : canPatch && (prior.scan.tokens.some(t => t.name === 'style') || source.includes('id="gl-live-style"'))
-            ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
-          const field = locatingPartialText ? undefined : instance.fieldForReload(committed.undoHead?.operationId)
-          const reload = () => {
-            if (controller.current !== instance) return
-            fieldAfterLoad.current = field
-            setStale(true)
-          }
-          if (inline && frame.current) {
-            if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline,
-              instance.takeGeometryPreview(committed.undoHead?.operationId)).catch(reload)
-          } else {
-            const patch = canPatch && observedTextPatch(prior.authoring.source, analysis.authoring.source)
-            if (patch) {
-              patchedText = true
-              void instance.patchWriter(patch).then(applied => { if (!applied) reload() }, reload)
-            } else reload()
-          }
+        if (inline && frame.current) {
+          if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline,
+            instance.takeGeometryPreview(committed.undoHead?.operationId)).catch(reload)
+        } else {
+          const patch = canPatch && observedTextPatch(prior.authoring.source, analysis.authoring.source)
+          if (patch) {
+            patchedText = true
+            void instance.patchWriter(patch).then(applied => { if (!applied) reload() }, reload)
+          } else reload()
         }
       }
     }
