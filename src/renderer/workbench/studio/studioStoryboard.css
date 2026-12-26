@@ -9,21 +9,31 @@
 }
 .storyboard .story-toolbar [data-group=project] button { padding-inline: 5px; }
 @container (max-width: 960px) {
-  .story-toolbar .story-status { max-width: 76px; }
+  .story-toolbar .story-status { width: 100px; line-height: 1.25; white-space: normal; text-wrap: balance; }
+  .story-toolbar .story-status > span { display: none; }
+}
+@container (max-width: 560px) {
+  .story-toolbar .story-title { width: 80px; }
+  .storyboard .story-timeline { padding-inline: 8px; }
 }
 @container (max-width: 525px) {
-  .story-toolbar .story-status { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
-  .story-controls button > span { display: none; }
+  .story-toolbar .studio-run > span { display: none; }
 }
 @container (max-width: 385px) {
-  .story-toolbar .story-title { width: 76px; }
-  .story-toolbar .studio-run > span { display: none; }
-  .storyboard .story-controls { gap: 4px; }
-  .storyboard .story-controls button { padding-inline: 4px; }
+  .story-toolbar :is(.story-title, .story-status) { width: 76px; }
   .storyboard .story-timeline { padding-inline: 6px; }
 }
+@container (max-width: 355px) {
+  .story-toolbar .story-status { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+}
+/* Keep both the playback head and the preview out from under the floating
+   settings panel. The full-width toolbar above it still owns the toggle. */
+.workspace-grid[data-pinned=false] > .workspace-inspectors:not([hidden])
+  ~ .workspace-region--content .workspace-studio-host .storyboard > :is(.story-work, .story-timeline, .story-alert, .story-confirm) {
+  margin-right: calc(var(--inspector-width) + var(--inspector-inset));
+}
 .story-alert, .story-confirm { color: var(--danger); padding: 8px 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.story-confirm { display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--surface-muted); color: var(--text-primary); }
+.story-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; background: var(--surface-muted); color: var(--text-primary); }
 .story-work { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .story-preview {
   position: relative; flex: 1; min-width: 0; min-height: 0; display: grid;
@@ -67,7 +77,7 @@
 .story-fields label:only-child, .story-inspector > label:has(select) { grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
 .story-actions { border-top: 1px solid var(--border); padding-top: 10px; }
 .story-inspector .story-actions button { border-color: var(--border); min-width: 0; }
-.story-timeline { flex: none; border-top: 1px solid var(--border); padding: 4px 12px 6px; }
+.story-timeline { flex: none; border-top: 1px solid var(--border); padding: 4px 12px 6px; container: story-timeline / inline-size; }
 .story-transport, .story-selection { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .story-controls { flex: 1 1 510px; min-width: 0; }
 .story-full { font-size: 12px; color: var(--text-secondary); border-left: 1px solid var(--border); padding-left: 10px; }
@@ -79,17 +89,29 @@
 .story-selection button { height: 28px; padding-inline: 6px; }
 .story-selection button:first-of-type { color: var(--accent); }
 .story-selection button:last-of-type { color: var(--danger); }
-@container (max-width: 615px) {
-  .story-controls button > span { display: none; }
-  .story-controls { gap: 4px; }
-  .story-controls button { padding-inline: 4px; }
-}
 .story-controls, .story-clips { display: flex; align-items: center; gap: 8px; }
 .story-controls > button { height: 30px; }
 .story-controls .story-to-draft { color: var(--accent); border-color: var(--accent-edge); }
 .story-controls > input[type=range] { flex: 1; min-width: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .story-controls time, .story-clips span, .story-inspector span { font-variant-numeric: tabular-nums; font-size: 12px; }
 .story-controls time:first-of-type { color: var(--accent); font-weight: 600; }
+@container story-timeline (max-width: 590px) {
+  .story-controls button > span { display: none; }
+  .story-controls { gap: 4px; }
+  .story-controls button { padding-inline: 4px; }
+}
+@container story-timeline (max-width: 365px) {
+  .story-controls {
+    display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 15px);
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; row-gap: 0;
+  }
+  .story-controls > :is(button, input) { grid-row: 1 / -1; }
+  .story-controls > input[type=range] { width: 100%; }
+  .story-controls time { grid-column: 4; font-size: 11px; }
+  .story-full, .story-selection button > span { display: none; }
+  .story-selection > span { padding-inline: 4px; }
+  .story-selection button { gap: 4px; padding-inline: 5px; }
+}
 .story-clips { gap: 6px; overflow: auto; padding: 6px 2px 3px; scrollbar-width: thin; overscroll-behavior: contain; }
 .story-clips > div { flex: none; position: relative; }
 .storyboard .story-clips .story-shot {

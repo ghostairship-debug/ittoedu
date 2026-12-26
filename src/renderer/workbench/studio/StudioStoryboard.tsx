@@ -452,7 +452,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const progress = job === '正在合成' ? '正在合成，请保持窗口可见' : job || status ||
     (embedded ? saved ? '工程原件' : '未更新本稿' :
       storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : loadFailed ? '未打开' : '正在读取')
-  const summary = progress + ' · ' + rows.length + ' 个镜头'
+  const shotCount = ' · ' + rows.length + ' 个镜头'
   return <section className="storyboard" aria-label="视频分镜" ref={editor} tabIndex={-1} onBlur={() => { history.current.editing = undefined }}
     onKeyDown={e => {
       if (busy || clipOpen || e.defaultPrevented || e.nativeEvent.isComposing || (e.target as Element).closest('input, textarea, select, [contenteditable], dialog.studio-object-ai')) return
@@ -489,7 +489,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       { id: 'title', content: <>
         <input aria-label="分镜标题" className="story-title" disabled={busy} value={story.title} maxLength={125} placeholder="未命名分镜"
           onChange={e => commit({ story: { ...story, title: e.target.value }, media }, cursor, 'title')}/>
-        <span className="story-status" role="status" title={summary}>{summary}</span>
+        <span className="story-status" role="status" title={progress + shotCount}>{progress}<span>{shotCount}</span></span>
       </> },
       { id: 'history', content: <>
         <button type="button" title="撤销分镜编辑" aria-label="撤销分镜编辑" onClick={() => undo(false)} disabled={busy || !history.current.undo.length}><Undo2 size={16}/></button>
@@ -600,7 +600,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       </div>
       <div className="story-selection" role="toolbar" aria-label="镜头操作">
         <span title="按 Ctrl 点选多个镜头，按 Shift 连选，按 Esc 回到当前镜头">{multi ? `已选 ${chosen.length} 个镜头` : `镜头 ${position + 1}`}</span>
-        {workspaceId && <StudioObjectAi tool="storyboard" {...target} disabled={busy || clipOpen}
+        {workspaceId && <StudioObjectAi tool="storyboard" {...target} buttonLabel="AI 修改" disabled={busy || clipOpen}
           hint={multi ? '只编辑所选镜头。item 的编号对应选区内顺序，未选中的位置不变。' + timelineHint
             : 'caption 为字幕，最多 300 字。fit 用 contain 完整显示或 cover 裁切铺满。指定片长可用 intent.seconds，软件根据入点计算出点。' +
               (shot.duration !== null ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，rate 为播放倍速（${minRate} 至 ${maxRate}），intent.seconds 为变速后的播放秒数，至少 ${minSeconds} 秒。muted 表示静音。`
@@ -620,9 +620,9 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
             if (reason) throw new Error(reason)
             setSelection(selection)
           }}/>}
-        {onInsert && <button type="button" title="只引用所选镜头的文件名、时间、字幕和画面设置" disabled={busy}
+        {onInsert && <button type="button" aria-label="加入对话" title="加入对话 · 只引用所选镜头的文件名、时间、字幕和画面设置" disabled={busy}
           onClick={() => { try { onInsert(studioSelectionSnapshot(target)) } catch (e) { setError(message(e)) } }}>
-          <MessageSquarePlus size={14}/>加入对话
+          <MessageSquarePlus size={14}/><span>加入对话</span>
         </button>}
         <button type="button" title={chosen.length + rows.length > maxShots ? '每条分镜最多 150 个镜头' : '复制所选镜头（Ctrl+D）'}
           disabled={busy || chosen.length + rows.length > maxShots} onClick={duplicate}><Copy size={14}/>复制</button>
