@@ -328,7 +328,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
           {range.projected && <GlxReachability delivery project={range.projected} pageId={pageId} trail={range.scope ? undefined : trail}
             onLocate={onRoute && range.kind !== 'program' ? (id, edge, block) => locate(() => onRoute(id, range.scope ? undefined : edge, block)) : undefined}
             onTry={onTry && !range.scope ? id => locate(() => onTry(id)) : undefined} />}
-          <p>浏览器可直接打开，保留交互和已开放的试算。含媒体时请一并发送配套文件夹，或选择 ZIP 网页包。外部资源可能需要联网。</p>
+          <p>可在保存窗口将文件类型改为“网页与媒体压缩包”（ZIP）。如有配套媒体文件夹，请与 HTML 一起发送。网页保留交互和已开放的试算，可用浏览器打开。外部资源可能需要联网。</p>
           {(canResume || canPresent) && <div className="glx-delivery__reading">
             <strong>阅读设置</strong>
             {showReaderNavigation && <div className="glx-delivery__navigation">

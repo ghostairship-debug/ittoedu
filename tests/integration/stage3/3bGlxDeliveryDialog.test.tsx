@@ -248,6 +248,9 @@ it('仅在作者打开进度选项后交付存档能力，切换到打印不夹�
 
 it('retains choices after cancelling the native picker and reports an enhanced reader fallback', async () => {
   const { deliver, onClose } = setup()
+  const packageHint = screen.getByText(/保存窗口.*文件类型.*网页与媒体压缩包.*ZIP/)
+  expect(packageHint).toBeVisible()
+  expect(packageHint).toHaveTextContent(/如有配套媒体文件夹.*HTML 一起发送/)
   submit('导出网页')
   await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
   expect(onClose).not.toHaveBeenCalled()
@@ -258,6 +261,7 @@ it('retains choices after cancelling the native picker and reports an enhanced r
   deliver.mockResolvedValueOnce({ path: 'D:\\交付\\阅读.zip', warnings: ['自检失败，已回退安全档'] })
   submit('导出网页')
   expect(await screen.findByText('自检失败，已回退安全档')).toBeVisible()
+  expect(screen.getByText('已导出读者网页包')).toBeVisible()
   expect(screen.getByText('D:\\交付\\阅读.zip')).toBeVisible()
   expect(deliver).toHaveBeenLastCalledWith({ type: 'reader', profile: 'enhanced',
     protection: { preventCopy: true, visibleWatermark: '作者', invisibleWatermark: '编号A' } })
