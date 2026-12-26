@@ -13,7 +13,7 @@ describe('content dock splitter sign', () => {
   it('applies keyboard nudges with the dock-edge sign', () => {
     const onResizeDelta = vi.fn()
     const { getByRole } = render(
-      <WorkbenchSplitter label="调整内容区宽度" orientation="vertical" value={46} direction={contentDockResizeSign('right')} onResizeDelta={onResizeDelta} />,
+      <WorkbenchSplitter label="调整内容区宽度" orientation="vertical" value={46} min={0} max={100} direction={contentDockResizeSign('right')} onResizeDelta={onResizeDelta} />,
     )
     fireEvent.keyDown(getByRole('separator'), { key: 'ArrowRight' })
     expect(onResizeDelta).toHaveBeenCalledWith(-16)

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
-import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import { LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { LessonDirectoryTree } from './LessonDirectoryTree'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { WorkbenchSessionDock } from '../../workbench/WorkbenchSessionPortal'
@@ -74,9 +74,10 @@ export function WorkspaceResources({ props, layout }: {
        <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}><FolderOpen size={16} aria-hidden="true" />打开文件夹</button>
      </div>}
    </section>
-   <div className="lesson-workspace-section-splitter" hidden={!split}
-     onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
+   <div className="lesson-workspace-section-splitter" hidden={!split}>
      <WorkbenchSplitter label="调整资源管理器与会话列表高度" orientation="horizontal" direction={-1} value={height * layout.prefs.sessionsRatio}
+       min={height * LAYOUT_LIMITS.sessionsRatio.min} max={height * LAYOUT_LIMITS.sessionsRatio.max}
+       onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
        onResizeDelta={delta => layout.setSessionsRatio(layout.prefs.sessionsRatio + delta / Math.max(1, height))} />
    </div>
    <section className="lesson-workspace-pane lesson-workspace-sessions" data-collapsed={!conversationsOpen} aria-label="会话管理区"

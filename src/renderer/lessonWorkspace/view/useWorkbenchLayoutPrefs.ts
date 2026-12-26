@@ -7,6 +7,7 @@ export interface WorkbenchLayoutPrefs {
   openInspectors: InspectorTool[]
   chatWidth: number
   assistantDock: 'bottom' | 'right'
+  assistantHeight?: number
   navCollapsed: boolean
   contentClosed: boolean
   chatClosed: boolean
@@ -21,7 +22,11 @@ export const DEFAULT_PREFS: WorkbenchLayoutPrefs = {
   navWidth: 194, openInspectors: [], chatWidth: 344, assistantDock: 'bottom', navCollapsed: false, contentClosed: false,
   chatClosed: false, explorerOpen: true, conversationsOpen: true, sessionsHeight: 260, sessionsRatio: 0.5,
 }
-export const LAYOUT_LIMITS = { nav: { min: 180, max: 440 }, chat: { min: 280, max: 640 }, sessions: { min: 160, max: 500 }, content: 520 } as const
+export const LAYOUT_LIMITS = {
+  nav: { min: 180, max: 440 }, chat: { min: 280, max: 640 }, sessions: { min: 160, max: 500 },
+  sessionsRatio: { min: 0.15, max: 0.85 }, assistantMinHeight: 280, content: 520,
+} as const
+const sessionRatio = (value: number) => Math.max(LAYOUT_LIMITS.sessionsRatio.min, Math.min(LAYOUT_LIMITS.sessionsRatio.max, value))
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)))
 export function parseLayoutPrefs(raw: string | null): WorkbenchLayoutPrefs {
   try {
@@ -30,7 +35,9 @@ export function parseLayoutPrefs(raw: string | null): WorkbenchLayoutPrefs {
     const record = input as Record<string, unknown>
     const prefs = { ...DEFAULT_PREFS }
     if (record.assistantDock === 'right') prefs.assistantDock = 'right'
-    if (typeof record.sessionsRatio === 'number' && Number.isFinite(record.sessionsRatio)) prefs.sessionsRatio = Math.max(0.15, Math.min(0.85, record.sessionsRatio))
+    if (typeof record.assistantHeight === 'number' && Number.isFinite(record.assistantHeight) && record.assistantHeight >= LAYOUT_LIMITS.assistantMinHeight)
+      prefs.assistantHeight = Math.round(record.assistantHeight)
+    if (typeof record.sessionsRatio === 'number' && Number.isFinite(record.sessionsRatio)) prefs.sessionsRatio = sessionRatio(record.sessionsRatio)
     const opened = record.openInspectors
     if (Array.isArray(opened)) prefs.openInspectors = inspectorTools.filter(tool => opened.includes(tool))
     else if (record.inspectorPinned === true) prefs.openInspectors = [...inspectorTools]
@@ -95,9 +102,10 @@ export function useWorkbenchLayoutPrefs(hasContent = true) {
       ...prev, openInspectors: inspectorTools.filter(item => item === tool ? open : prev.openInspectors.includes(item)),
     })),
     setAssistantDock: (dock: WorkbenchLayoutPrefs['assistantDock']) => set('assistantDock', dock),
+    setAssistantHeight: (height: number) => set('assistantHeight', Math.max(LAYOUT_LIMITS.assistantMinHeight, Math.round(height))),
     setChatWidth: (width: number) => set('chatWidth', clamp(width, LAYOUT_LIMITS.chat.min, LAYOUT_LIMITS.chat.max)),
     setSessionsHeight: (height: number) => set('sessionsHeight', clamp(height, LAYOUT_LIMITS.sessions.min, LAYOUT_LIMITS.sessions.max)),
-    setSessionsRatio: (ratio: number) => set('sessionsRatio', Math.max(0.15, Math.min(0.85, ratio))),
+    setSessionsRatio: (ratio: number) => set('sessionsRatio', sessionRatio(ratio)),
     applyPreset: (preset: LayoutPreset) => {
       dismissDrawer()
       setPrefs(prev => ({ ...prev,

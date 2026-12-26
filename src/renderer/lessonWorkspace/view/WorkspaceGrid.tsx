@@ -1,23 +1,33 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
-import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import { LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { ApprovalHostContext, useWorkbenchSurface } from './WorkbenchSurface'
 
-function ConversationHandle({ expanded, onHeight }: {
-  expanded: boolean; onHeight(value: number): void
-}) {
+function ConversationHandle({ expanded, layout }: { expanded: boolean; layout: WorkbenchLayoutController }) {
   const surface = useWorkbenchSurface()
-  const drag = useRef<{ id: number; y: number; initial: number; max: number; moved: boolean } | null>(null)
+  const drag = useRef<{ id: number; y: number; initial: number; moved: boolean } | null>(null)
   const setExpanded = (open: boolean) => surface?.setExpanded(open)
+  const cardFor = (handle: HTMLButtonElement) => handle.closest<HTMLElement>('.workspace-region--assistant')!
+  const resize = (card: HTMLElement, requested: number) => {
+    // Match the floating card's max-height, keeping the grip inside the window.
+    const height = Math.min(card.parentElement!.clientHeight - 32, Math.max(LAYOUT_LIMITS.assistantMinHeight, requested))
+    if (height !== card.offsetHeight) layout.setAssistantHeight(height)
+  }
+  const finish = (id: number, click = false) => {
+    if (drag.current?.id !== id) return
+    if (drag.current.moved) layout.endResize()
+    else if (click) setExpanded(!expanded)
+    drag.current = null
+  }
   const toggleLabel = expanded ? '收起对话' : '展开对话'
-  return <button type="button" className="assistant-grip" title={toggleLabel + ' · 上下拖动调节高度'} aria-label={toggleLabel} aria-expanded={expanded}
+  return <button type="button" className="assistant-grip" title={toggleLabel + ' · 拖动或按上下键调节高度'} aria-label={toggleLabel} aria-expanded={expanded}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return
-        const card = event.currentTarget.closest('.workspace-region--assistant')!
+        const card = cardFor(event.currentTarget)
         // Keep a draft's caret, but move keyboard control here when coming from the canvas.
         if (!card.contains(document.activeElement)) event.currentTarget.focus({ preventScroll: true })
-        drag.current = { id: event.pointerId, y: event.clientY, moved: false, initial: card.clientHeight, max: card.parentElement!.clientHeight - 24 }
+        drag.current = { id: event.pointerId, y: event.clientY, moved: false, initial: card.offsetHeight }
         event.currentTarget.setPointerCapture(event.pointerId)
         event.preventDefault()
       }}
@@ -25,23 +35,27 @@ function ConversationHandle({ expanded, onHeight }: {
         const start = drag.current
         if (!start || start.id !== event.pointerId) return
         const delta = start.y - event.clientY
-        if (!start.moved && Math.abs(delta) < 4) return
-        start.moved = true
-        const next = Math.min(start.max, start.initial + delta)
+        if (!start.moved) {
+          if (Math.abs(delta) < 4) return
+          start.moved = true
+          layout.beginResize()
+        }
+        const next = start.initial + delta
         const open = start.initial < 145 ? delta >= 12 : next >= 145
         setExpanded(open)
-        if (open) onHeight(Math.max(280, next))
+        if (open) resize(cardFor(event.currentTarget), next)
       }}
-      onPointerUp={event => {
-        if (drag.current?.id === event.pointerId && !drag.current.moved) setExpanded(!expanded)
-        drag.current = null
-      }}
-      onLostPointerCapture={() => { drag.current = null }}
+      onPointerUp={event => finish(event.pointerId, true)}
+      onPointerCancel={event => finish(event.pointerId)}
+      onLostPointerCapture={event => finish(event.pointerId)}
       onKeyDown={event => {
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          event.preventDefault()
-          setExpanded(event.key === 'ArrowUp')
-        }
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        event.stopPropagation()
+        const up = event.key === 'ArrowUp'
+        const card = cardFor(event.currentTarget)
+        if (!expanded || !up && card.offsetHeight <= LAYOUT_LIMITS.assistantMinHeight) setExpanded(up)
+        else resize(card, card.offsetHeight + (up ? 16 : -16))
       }}
       onClick={event => { if (event.detail === 0) setExpanded(!expanded) }}>
       {expanded ? <ChevronDown size={19} strokeWidth={3}/> : <ChevronUp size={19} strokeWidth={3}/>}
@@ -56,7 +70,6 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  const surface = useWorkbenchSurface()
  const host = useRef<HTMLDivElement>(null)
  const { availableWidth: width, setAvailableWidth } = layout
- const [height, setHeight] = useState<number>()
  const [approvalHost, setApprovalHost] = useState<HTMLDivElement | null>(null)
  useEffect(() => {
    const element = host.current
@@ -98,20 +111,22 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
    {drawer && <button type="button" className="workspace-sidebar-backdrop" aria-label="收起侧边栏"
      onMouseDown={event => event.preventDefault()} onClick={dismissDrawer} />}
    <div className="workspace-region workspace-region--resources">{resources}</div>
-   <div className="workspace-grid-splitter workspace-grid-splitter--resources" hidden={!navSplitter}
-     onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
+   <div className="workspace-grid-splitter workspace-grid-splitter--resources" hidden={!navSplitter}>
      <WorkbenchSplitter label="调整资源区宽度" orientation="vertical" value={nav}
-       onResizeDelta={delta => layout.setNavWidth(nav + Math.min(delta, spare))} />
+       min={LAYOUT_LIMITS.nav.min} max={Math.min(LAYOUT_LIMITS.nav.max, nav + spare)}
+       onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
+       onResizeDelta={delta => layout.setNavWidth(nav + delta)} />
    </div>
    <div className="workspace-inspectors" hidden={!surface?.inspectorVisible}>{inspectors}</div>
    <div className="workspace-region workspace-region--content">{content}</div>
-   <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter}
-     onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
-     <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" value={chat}
-       onResizeDelta={delta => layout.setChatWidth(chat + Math.min(-delta, spare))} />
+   <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter}>
+     <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" direction={-1} value={chat}
+       min={LAYOUT_LIMITS.chat.min} max={Math.min(LAYOUT_LIMITS.chat.max, chat + spare)}
+       onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
+       onResizeDelta={delta => layout.setChatWidth(chat + delta)} />
    </div>
    <div className="workspace-region workspace-region--assistant" data-dock={home ? 'home' : right ? 'right' : 'bottom'}
-     data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? height : undefined }}
+     data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? layout.prefs.assistantHeight : undefined }}
      onKeyDown={event => {
        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented && !event.nativeEvent.isComposing && bottom && expanded
           && !(event.target as HTMLElement).closest('[role="dialog"],[role="menu"],[aria-expanded="true"]:not(.assistant-grip)')) {
@@ -119,7 +134,7 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
          surface?.setExpanded(false)
        }
      }}>
-     {bottom && <ConversationHandle expanded={expanded} onHeight={setHeight}/>}
+     {bottom && <ConversationHandle expanded={expanded} layout={layout}/>}
      <ApprovalHostContext.Provider value={visible && expanded ? null : approvalHost}>{assistant}</ApprovalHostContext.Provider>
    </div>
    <div className="workspace-approvals" ref={setApprovalHost} />
