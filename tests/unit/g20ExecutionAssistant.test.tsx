@@ -803,6 +803,58 @@ it.each(['lookup', 'reply'] as const)('keeps the next draft when %s confirms an 
   expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿')
 })
 
+it('keeps a renamed conversation visible and returns focus when clearing a failed search', async () => {
+  const { api } = executionFixture([conversation('a', '湖岸观察', '未发送的观察记录')])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const trigger = await rail.findByRole('button', { name: '管理会话 湖岸观察' })
+  const search = rail.getByRole('textbox', { name: '搜索会话' })
+  fireEvent.change(search, { target: { value: '湖岸' } })
+  fireEvent.click(trigger)
+  fireEvent.click(rail.getByRole('menuitem', { name: '重命名' }))
+  fireEvent.change(rail.getByRole('textbox', { name: '重命名 湖岸观察' }), { target: { value: '清晨调查' } })
+  fireEvent.click(rail.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(api.renameConversation).toHaveBeenCalledOnce())
+  expect(search).toHaveValue('')
+  expect(rail.getByRole('button', { name: '清晨调查' })).toHaveAttribute('aria-current', 'page')
+  await waitFor(() => expect(rail.getByRole('button', { name: '管理会话 清晨调查' })).toHaveFocus())
+  fireEvent.change(search, { target: { value: '没有结果' } })
+  fireEvent.click(rail.getByRole('button', { name: '清除搜索' }))
+  expect(search).toHaveFocus()
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('未发送的观察记录')
+})
+
+it('lets home users tell duplicate unsent conversations apart and close the correct management menu', async () => {
+  const { api } = executionFixture([conversation('a', '新会话', '绘制路线'), conversation('b', '新会话', '准备地图')])
+  const surface = { mode: 'home', hasDocument: false, section: null, composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const rows = await rail.findAllByRole('button', { name: '新会话' })
+  expect(rows[0]).toHaveTextContent('绘制路线')
+  expect(rows[1]).toHaveTextContent('准备地图')
+  const trigger = rail.getAllByRole('button', { name: '管理会话 新会话' })[0]
+  fireEvent.click(trigger)
+  fireEvent.keyDown(trigger, { key: 'Escape' })
+  expect(rail.queryByRole('menu')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '切换会话 · 新会话' }))
+  const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
+  fireEvent.change(picker.getByRole('textbox', { name: '筛选会话' }), { target: { value: '地图' } })
+  fireEvent.click(picker.getByRole('button', { name: '管理会话 新会话' }))
+  fireEvent.click(picker.getByRole('menuitem', { name: '重命名' }))
+  const field = picker.getByRole('textbox', { name: '重命名 新会话' })
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+  expect(field).toHaveFocus()
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(picker.queryByRole('textbox', { name: '重命名 新会话' })).toBeNull()
+  fireEvent.click(picker.getByRole('button', { name: '新会话' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('准备地图'))
+  expect(api.deleteConversation).not.toHaveBeenCalled()
+  expect(api.renameConversation).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('shows the specific reason Main gives when a blurred draft or a session rename is not saved', async () => {
   const { api } = executionFixture([conversation('a', '会话 A')])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)

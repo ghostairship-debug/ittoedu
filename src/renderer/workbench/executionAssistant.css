@@ -40,6 +40,18 @@
 .execution-assistant__session-switch:is(:hover:not(:disabled), [aria-expanded=true]) { background: var(--panel-bg-hover); }
 .execution-assistant__session-switch strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .execution-assistant__session-switch svg { flex: none; color: var(--text-secondary); }
+.workspace-region--assistant[data-dock=right] .execution-assistant__session-switch { min-height: 30px; height: auto; text-align: left; }
+.workspace-region--assistant[data-dock=right] .execution-assistant__session-switch strong {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+@container assistant (width < 340px) {
+  .workspace-region--assistant[data-dock=right] {
+    .execution-assistant__header { padding-inline: 9px; }
+    .execution-assistant__heading { gap: 1px; }
+    .execution-assistant__header-action, .execution-assistant__more > summary { width: 26px; }
+    .execution-assistant__session-switch strong { font-size: 13px; }
+  }
+}
 .execution-assistant__run-route { display: block; font-size: 12px; color: var(--text-secondary); }
 .execution-assistant__more { position: relative; flex: none; }
 .execution-assistant__more > summary { list-style: none; }
@@ -64,7 +76,7 @@
     .execution-assistant__session-menu > button, .execution-assistant__plus-button, .execution-assistant__mention,
     .execution-assistant__actions > button):is(:hover:not(:disabled),[aria-expanded=true]),
 .execution-assistant__more[open] > summary { background: var(--panel-bg-hover); color: var(--text-primary); }
-.execution-assistant__more-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 8; min-width: 180px; display: grid; gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel-bg-elevated); box-shadow: var(--shadow-md); }
+.execution-assistant__more-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 8; min-width: 212px; display: grid; gap: 2px; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel-bg-elevated); box-shadow: var(--shadow-md); }
 .execution-assistant__more-menu button, .execution-assistant__session-menu [role=menu] button { text-align: left; border: 0; background: transparent; padding: 6px 8px; }
 .execution-assistant__more-menu button:hover:not(:disabled), .execution-assistant__session-menu [role=menu] button:hover:not(:disabled) { background: var(--panel-bg-hover); }
 
@@ -84,19 +96,34 @@
 .execution-assistant__session-row > button > svg { flex: none; color: var(--text-secondary); }
 .execution-assistant__session-row > button.is-active { color: var(--green-deep); font-weight: 600; }
 .execution-assistant__session-row > button.is-active > svg { color: var(--accent); }
-.execution-assistant__session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.execution-assistant__session-row form { display: flex; flex: 1; min-width: 0; gap: 2px; }
-.execution-assistant__session-row form input { min-width: 0; flex: 1; }
-.execution-assistant__session-row form button { padding: 3px 5px; }
+.execution-assistant__session-label { min-width: 0; display: grid; gap: 1px; }
+.execution-assistant__session-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  line-height: 1.45; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+}
+.execution-assistant__session-label small {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; font-weight: 400;
+}
+.execution-assistant__session-row form {
+  display: grid; grid-template-columns: 1fr auto auto; width: 100%; gap: 5px; padding: 6px; background: var(--surface-muted); border-radius: var(--radius-sm);
+}
+.execution-assistant__session-row form input { grid-column: 1 / -1; min-width: 0; width: 100%; padding: 5px 7px; }
+.execution-assistant__session-row form button { padding: 4px 9px; min-height: 28px; background: transparent; border: none; border-radius: 6px; }
+.execution-assistant__session-row form button[type=submit] { grid-column: 2; background: var(--accent); color: var(--on-accent); }
+.execution-assistant__session-row form button[type=submit]:hover:not(:disabled) { background: var(--accent-hover); }
 .execution-assistant__session-menu { display: contents; }
-.execution-assistant__session-row form + .execution-assistant__session-menu { display: none; }
 .execution-assistant__session-menu > button { width: 28px; }
 @media (hover: hover) {
-  .execution-assistant__session-row:not(:hover, :focus-within) .execution-assistant__session-menu > button[aria-expanded=false] { position: absolute; right: 0; opacity: 0; }
+  .execution-assistant__session-row:not(:hover, :focus-within, :has([aria-current=page])) .execution-assistant__session-menu > button[aria-expanded=false] { opacity: 0; }
 }
-.execution-assistant__session-menu [role=menu] { flex: 0 0 100%; display: grid; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-bg-elevated); }
+.execution-assistant__session-menu [role=menu] {
+  flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  padding: 3px; background: var(--panel-bg-elevated); border-radius: var(--radius-sm); box-shadow: var(--shadow-sm);
+}
 .execution-assistant__session-menu [role=menu] button:last-child { color: var(--danger); }
-.execution-assistant__session-empty { margin: 4px; color: var(--text-muted); }
+.execution-assistant__session-empty { padding: 10px 4px; color: var(--text-secondary); text-align: center; }
+.execution-assistant__session-empty p { margin: 0; }
+.execution-assistant__session-empty button { color: var(--accent); border: none; background: transparent; padding: 6px 8px; }
 
 /* Both the transcript and the composer use the same reading width. */
 .execution-assistant__history { flex: 1; min-height: 0; padding: 12px 16px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -596,7 +623,7 @@
 .execution-assistant__popup { color: var(--text-primary); font: 13px/1.5 var(--font-ui, sans-serif); overscroll-behavior: contain; }
 .execution-assistant__popup.execution-assistant__sessions { display: flex; gap: 6px; height: auto; padding: 8px; }
 .execution-assistant__popup.execution-assistant__sessions > input { flex: none; }
-.execution-assistant__popup .execution-assistant__session-title { white-space: normal; overflow-wrap: anywhere; }
+.execution-assistant__popup .execution-assistant__session-title { display: block; }
 .execution-assistant__add-menu, .execution-assistant__config-panel, .execution-assistant__reference-panel {
   padding: 8px; border-radius: 13px; grid-template-columns: minmax(0, 1fr); gap: 1px;
 }

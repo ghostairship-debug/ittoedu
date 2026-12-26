@@ -359,9 +359,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [latestRequest, setLatestRequest] = useState<ExecutionTimelineProps['latestRequest']>()
   const [sessionSearch, setSessionSearch] = useState('')
   const [pickerSearch, setPickerSearch] = useState('')
-  const [sessionMenuId, setSessionMenuId] = useState<string | null>(null)
-  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [sessionAction, setSessionAction] = useState<{ id: string; picker: boolean; kind: 'menu' | 'rename' } | null>(null)
+  const railSearchRef = useRef<HTMLInputElement>(null), pickerSearchRef = useRef<HTMLInputElement>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  useEffect(() => {
+    if (sessionAction?.picker && popup !== 'sessions') setSessionAction(null)
+  }, [popup, sessionAction])
   const [documentNames, setDocumentNames] = useState<Record<string, string>>({})
   const [documentReferenceDetails, setDocumentReferenceDetails] = useState<Record<string, { path?: string; location?: string; status?: string }>>({})
   const [currentDocuments, setCurrentDocuments] = useState<ExecutionDocumentReference[]>([])
@@ -1411,7 +1414,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const select = async (conversation: ConversationRecord) => {
     if (!active || conversation.workspaceId !== workspaceId || busy) return
     if (popup === 'sessions') closePopup()
-    setSessionMenuId(null)
+    setSessionAction(null)
     if (panelControls) surface.expand()
     if (conversation.conversationId === active.conversationId) return
     const intent = captureSwitch()
@@ -1429,6 +1432,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   const create = async () => {
     if (!api || !workspaceId || busy) return
+    setSessionAction(null)
     const intent = captureSwitch()
     if (panelControls) surface.expand()
     const ticket = generation.current
@@ -1443,7 +1447,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     finally { if (ticket === generation.current) setBusy(false) }
   }
 
-  const renameConversationItem = async (conversation: ConversationRecord, title: string) => {
+  const renameConversationItem = async (conversation: ConversationRecord, title: string, picker: boolean) => {
     if (!api || conversation.workspaceId !== workspaceId || !title.trim() || busy) return
     const ticket = generation.current
     setBusy(true); setError('')
@@ -1456,7 +1460,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       setConversations(value => updateConversation(value, saved))
       if (activeRef.current?.conversationId === saved.conversationId) { setActive(saved); activeRef.current = saved }
-      setRenamingId(null); setSessionMenuId(null)
+      const search = picker ? pickerSearch : sessionSearch
+      if (search && !saved.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) {
+        const setSearch = picker ? setPickerSearch : setSessionSearch
+        setSearch(current => current === search ? '' : current)
+      }
+      setSessionAction(null)
     } catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '会话名称未保存，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1484,7 +1493,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       setConversations(remaining)
       if (activeRef.current?.conversationId === conversation.conversationId) await applyConversation(remaining[0]!)
-      setRenamingId(null); setSessionMenuId(null)
+      setSessionAction(null)
     } catch { if (ticket === generation.current) setError('会话未删除；关联文件没有改变。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -2101,43 +2110,85 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setUserHistoryOffsets(value => ({ ...value, [active.conversationId]: offsetFromLatest }))
   }
 
+  const sessionRows = conversations.map(conversation => {
+    const id = conversation.conversationId, current = id === active?.conversationId
+    const title = conversation.title || '新会话'
+    // Untitled conversations share the same stored name. Show only their first
+    // editable line so users can distinguish drafts without renaming either.
+    const text = current ? draft : conversation.inputDraft
+    const preview = title === '新会话' ? text.trimStart().slice(0, 60).split('\n', 1)[0].trim() : ''
+    const hasAttachments = (current ? attachments : conversation.inputAttachments).length > 0
+    const hint = preview || (title === '新会话' && hasAttachments ? '已添加附件' : '')
+    return { conversation, id, current, title, hint }
+  })
   const renderSessions = (picker: boolean) => {
     // Searching the temporary picker must not filter the sidebar when it reopens.
     const search = picker ? pickerSearch : sessionSearch
     const setSearch = picker ? setPickerSearch : setSessionSearch
+    const searchRef = picker ? pickerSearchRef : railSearchRef
     const query = search.trim().toLocaleLowerCase()
-    const filteredConversations = conversations.filter(conversation => (conversation.title || '新会话').toLocaleLowerCase().includes(query))
+    const rows = query ? sessionRows.filter(({ title, hint }) => title.toLocaleLowerCase().includes(query)
+      || hint.toLocaleLowerCase().includes(query)) : sessionRows
+    const clear = () => { setSearch(''); searchRef.current?.focus({ preventScroll: true }) }
+    const restoreMenuFocus = (row: Element | null) => requestAnimationFrame(() => {
+      if (document.activeElement === document.body) row?.querySelector<HTMLButtonElement>('.execution-assistant__session-menu > button')?.focus()
+    })
+    const cancel = (row: Element | null) => { setSessionAction(null); restoreMenuFocus(row) }
     return <>
-    <input aria-label={picker ? '筛选会话' : '搜索会话'} value={search} onChange={event => { setSearch(event.target.value); setSessionMenuId(null) }}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing && filteredConversations.length === 1) {
-          event.preventDefault()
-          void select(filteredConversations[0])
-        }
-      }} placeholder="搜索会话" />
-    <nav aria-label={picker ? '可切换会话' : '工作空间会话'}>
-      {filteredConversations.length === 0 && <div className="execution-assistant__session-empty">
-        <p>{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
-        {query && <button type="button" onClick={() => setSearch('')}>清除搜索</button>}
-      </div>}
-      {filteredConversations.map(conversation => <div className="execution-assistant__session-row" key={conversation.conversationId}>
-      {!picker && renamingId === conversation.conversationId ? <form onSubmit={event => { event.preventDefault(); void renameConversationItem(conversation, renameDraft) }}
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setRenamingId(null) } }}>
-        <input aria-label={`重命名 ${conversation.title || '新会话'}`} autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} />
-        <button type="submit" disabled={busy || !renameDraft.trim()}>保存</button>
-        <button type="button" onClick={() => setRenamingId(null)}>取消</button>
-      </form> : <button type="button" className={conversation.conversationId === active?.conversationId ? 'is-active' : ''}
-        aria-current={conversation.conversationId === active?.conversationId ? 'page' : undefined}
-        onClick={() => void select(conversation)} disabled={busy} aria-label={conversation.title || '新会话'} title={conversation.title || '新会话'}><MessageSquare size={14} aria-hidden="true"/><span className="execution-assistant__session-title">{conversation.title || '新会话'}</span></button>}
-      {!picker && <div className="execution-assistant__session-menu">
-        <button type="button" aria-label={`管理会话 ${conversation.title || '新会话'}`} aria-expanded={sessionMenuId === conversation.conversationId}
-          onClick={() => setSessionMenuId(value => value === conversation.conversationId ? null : conversation.conversationId)} disabled={busy}>⋯</button>
-        {sessionMenuId === conversation.conversationId && <div role="menu" aria-label={`会话操作 ${conversation.title || '新会话'}`}>
-          <button type="button" role="menuitem" onClick={() => { setRenameDraft(conversation.title || '新会话'); setRenamingId(conversation.conversationId); setSessionMenuId(null) }}>重命名</button>
-          <button type="button" role="menuitem" onClick={() => void removeConversationItem(conversation)}>删除会话</button>
+      <input ref={searchRef} aria-label={picker ? '筛选会话' : '搜索会话'} value={search}
+        onChange={event => { setSearch(event.target.value); setSessionAction(null) }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clear() }
+          if (event.key === 'Enter' && rows.length === 1) { event.preventDefault(); void select(rows[0].conversation) }
+        }} placeholder="搜索会话" />
+      <nav aria-label={picker ? '可切换会话' : '工作空间会话'}>
+        {rows.length === 0 && <div className="execution-assistant__session-empty">
+          <p role="status">{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
+          {query && <button type="button" onClick={clear}>清除搜索</button>}
         </div>}
-      </div>}
-    </div>)}</nav>
+        {rows.map(({ conversation, id, title, hint, current }) => {
+          const action = sessionAction?.picker === picker && sessionAction.id === id ? sessionAction.kind : null
+          const Icon = hint ? Pencil : MessageSquare
+          return <div className="execution-assistant__session-row" key={id} onKeyDown={event => {
+            if (!action || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+            event.preventDefault(); event.stopPropagation()
+            cancel(event.currentTarget)
+          }}>
+            {action === 'rename' ? <form onSubmit={event => {
+              event.preventDefault()
+              const row = event.currentTarget.parentElement
+              void renameConversationItem(conversation, renameDraft, picker).then(() => restoreMenuFocus(row))
+            }}>
+              <input aria-label={`重命名 ${title}`} autoFocus value={renameDraft} onFocus={event => event.target.select()}
+                readOnly={busy} onChange={event => setRenameDraft(event.target.value)} />
+              <button type="submit" disabled={busy || !renameDraft.trim()}>保存</button>
+              <button type="button" disabled={busy} onClick={event => cancel(event.currentTarget.closest('.execution-assistant__session-row'))}>取消</button>
+            </form> : <>
+              <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'page' : undefined}
+                onClick={() => void select(conversation)} disabled={busy} aria-label={title} aria-description={hint ? '草稿 · ' + hint : undefined}
+                title={hint ? title + ' · 草稿 · ' + hint : title}>
+                <Icon size={14} aria-hidden="true" />
+                <span className="execution-assistant__session-label"><span className="execution-assistant__session-title">{title}</span>
+                  {hint && <small>{hint}</small>}
+                </span>
+              </button>
+              <div className="execution-assistant__session-menu" onBlur={event => {
+                if (action === 'menu' && !event.currentTarget.contains(event.relatedTarget)) setSessionAction(null)
+              }}>
+                <button type="button" aria-label={`管理会话 ${title}`} title="管理会话" aria-haspopup="menu" aria-expanded={action === 'menu'}
+                  onClick={() => setSessionAction(action === 'menu' ? null : { id, picker, kind: 'menu' })} disabled={busy}>
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </button>
+                {action === 'menu' && <div role="menu" aria-label={`会话操作 ${title}`}>
+                  <button type="button" role="menuitem" onClick={() => { setRenameDraft(title); setSessionAction({ id, picker, kind: 'rename' }) }}>重命名</button>
+                  <button type="button" role="menuitem" onClick={() => void removeConversationItem(conversation)}>删除会话</button>
+                </div>}
+              </div>
+            </>}
+          </div>
+        })}
+      </nav>
     </>
   }
   const sessionList = <aside className="execution-assistant__sessions" aria-label="会话列表">
@@ -2467,12 +2518,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       <header className="execution-assistant__header">
         <div className="execution-assistant__heading">
           <div className="execution-assistant__title">
-            {panelControls ? <button type="button" className="execution-assistant__session-switch" disabled={!workspaceId || busy}
+            {surface ? <button type="button" className="execution-assistant__session-switch" disabled={!workspaceId || busy}
               aria-label={'切换会话 · ' + (active?.title || '新会话')} title={'切换会话 · ' + (active?.title || '新会话')}
               aria-haspopup="dialog" aria-expanded={popup === 'sessions'} onClick={event => togglePopup('sessions', event.currentTarget)}>
               <strong>{active?.title || '新会话'}</strong><ChevronDown size={15}/>
             </button> : <strong title={active?.title || '新会话'}>{active?.title || '新会话'}</strong>}
-            {panelControls && popup === 'sessions' && createPortal(<div ref={popupRef} role="dialog" aria-label="切换会话"
+            {surface && popup === 'sessions' && createPortal(<div ref={popupRef} role="dialog" aria-label="切换会话"
               className="execution-assistant__popup execution-assistant__sessions" style={popupPosition}>{renderSessions(true)}</div>, document.body)}
           </div>
           {!surface && <button type="button" className="execution-assistant__header-action" aria-label="打开工作流画布" disabled={!workspaceId} onClick={() => openStudio('board')}><Workflow size={16}/></button>}
