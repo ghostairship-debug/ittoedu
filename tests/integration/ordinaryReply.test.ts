@@ -1386,7 +1386,7 @@ const checkPage = { name: 'view.check' as const, input: { path: 'index.html', de
   steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
 
 function previewPage(documents: DocumentHostService,
-  mode: 'ok' | 'warning' | 'error' | 'initial-error' | 'missing-counter' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
+  mode: 'ok' | 'warning' | 'error' | 'initial-error' | 'missing-counter' | 'state-error' | 'unverified' | 'broken-image' | ((revision: number, width: number) => boolean) = 'ok',
   root?: string, onClick?: (documentId: string) => Promise<string>) {
   let viewport = { width: 390, height: 844 }
   documents.tools.configureHostServices({ ...(root && { deliveries: new DocumentDeliveryService({
@@ -1405,12 +1405,13 @@ function previewPage(documents: DocumentHostService,
         viewport = (action.input as { viewport?: typeof viewport }).viewport ?? viewport
       const broken = typeof mode === 'function' ? mode(revision, viewport.width) : mode === 'broken-image'
       const level = mode === 'initial-error' && revision === 0 ? 'error' : mode
-      const error = mode === 'missing-counter' && revision === 0 ? 'Uncaught ReferenceError: counter is not defined' : undefined
+      const error = (mode === 'missing-counter' || mode === 'state-error') && revision === 0 ? 'Uncaught ReferenceError: counter is not defined' : undefined
       const text = !clicked ? '计数' : onClick ? await onClick(documentId) : mode === 'unverified' ? '计数' : '1'
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
         viewport,
         ...(broken && { observationIssues: [{ kind: 'image-load-failed' as const, target: 'cover' }] }),
-        ...(error && { currentUrl: 'index.html', observationIssues: [{ kind: 'runtime-error' as const, message: error }] }),
+        ...(error && { currentUrl: 'index.html' }),
+        ...(error && mode !== 'state-error' && { observationIssues: [{ kind: 'runtime-error' as const, message: error }] }),
         errors: error ? [{ level: 'error' as const, message: error, source: 'index.html', line: 1 }] : level === 'error' || level === 'warning'
           ? [{ level, message: level === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
@@ -2026,7 +2027,7 @@ it('uses no tools for both authoring and repairing a located script in a direct 
   const { send, documents, workspace, requests } = await fixture([
     { name: 'file.deliver', input: { path: 'index.html' } }, scriptFailure.input.content, fixScript,
   ])
-  previewPage(documents, 'missing-counter', workspace.rootPath)
+  previewPage(documents, 'state-error', workspace.rootPath)
   const run = await send('创建能点击加一的计数网页。')
   expect(run.requests.map(r => r.kind)).toEqual([undefined, 'file-author', 'page-repair'])
   expect(requests.slice(1).map(toolsIn)).toEqual([[], []])

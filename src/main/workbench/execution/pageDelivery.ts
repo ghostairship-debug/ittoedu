@@ -216,7 +216,11 @@ export function pageVerdict({ page, source, effectiveDraft, observations, checke
     return { status: 'failed', fault: 'confirmed_defect', interaction, detail: delivery.detail }
   const fault = all.flatMap(frame => frame?.errors ?? []).find(e => e.level !== 'warning')
   if (missing?.length || fault || interaction === 'confirmed_defect')
-    return { status: 'failed', fault: 'confirmed_defect', interaction, detail: missing?.length ? '缺少资源：' + missing.join('、')
+    // A state-only preview carries the runtime error in errors, without the
+    // screenshot's quickFacts. Preserve its kind for the same fault locator.
+    return { status: 'failed', fault: 'confirmed_defect', interaction,
+      ...(!missing?.length && fault?.level === 'error' && { issue: { kind: 'runtime-error' as const, message: fault.message } }),
+      detail: missing?.length ? '缺少资源：' + missing.join('、')
       : fault ? '运行错误：' + fault.message : number + '未达到预期结果。' } as const
   if (!pageIdentity(page.identity) || effectiveDraft && (effectiveDraft.status !== 'verified' || !pageIdentity(effectiveDraft.identity))
     || frames.length < requiredViews || frames.some(frame => !pageIdentity(frame?.identity) || frame?.readyState !== 'complete')
