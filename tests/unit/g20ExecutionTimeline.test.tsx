@@ -207,6 +207,37 @@ it('focuses an explicitly opened history search and returns Escape to its trigge
   expect(search).not.toHaveBeenCalled()
 })
 
+it('keeps each history event readable while shortening only identical, adjacent replies on the same page', async () => {
+  const text = '晨间路线位于松林观测点。步道东口有一棵山核桃。'
+  const hit = (sequence: number, changes: Partial<ExecutionEvent> = {}, excerpt = text) => ({
+    event: { eventId: String(sequence), conversationId: 'find', taskId: 'task', runId: 'run', itemId: 'answer',
+      source: 'builtin' as const, type: 'text' as const, update: 'snapshot' as const, time: 1, sequence, data: { text }, ...changes },
+    excerpt
+  })
+  const search = vi.fn(async ({ after }: { after?: number }) => after
+    ? { hits: [hit(7), hit(8, { runId: 'other' }), hit(9, { runId: 'other', data: { text: text + '后续补充。' } }),
+      hit(10, { data: { text: '松林' } }, '松林'), hit(11, { data: { text: '松林' } }, '松林')], cursor: 11, hasMore: false }
+    : { hits: [hit(5, { update: 'append' }), hit(6)], cursor: 6, hasMore: true })
+  render(<ExecutionTimeline projection={emptyExecutionProjection('find')} historySearchOpen searchEvents={search} />)
+  fireEvent.change(screen.getByLabelText('历史关键词'), { target: { value: '松林' } })
+  fireEvent.click(screen.getByRole('button', { name: '搜索全部历史' }))
+  const first = await screen.findByText(/历史事件 5/)
+  const second = screen.getByText(/历史事件 6/)
+  expect(first).toHaveTextContent(text)
+  expect(second).toHaveTextContent('正文同事件 5')
+  for (const summary of [first, second]) {
+    fireEvent.click(summary)
+    expect(summary.closest('details')).toHaveAttribute('open')
+    expect(summary.closest('details')!.querySelector('.execution-reply')).toHaveTextContent(text)
+  }
+  fireEvent.click(screen.getByRole('button', { name: '继续搜索更后记录' }))
+  expect(await screen.findByText(/历史事件 7/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 8/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 9/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 11/)).toHaveTextContent('松林')
+  expect(screen.queryByText(/正文同事件/)).toBeNull()
+})
+
 it('surfaces the current edit once and separates later unsaved changes from the earlier file receipt', () => {
   const locate = vi.fn(), open = vi.fn(), name = '清晨观察.html'
   const tab = { kind: 'document' as const, id: 'a', documentId: 'a', path: 'D:/作品/' + name, name, dirty: true, lesson: null }

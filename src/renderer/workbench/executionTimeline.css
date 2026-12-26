@@ -155,6 +155,7 @@
 }
 .execution-timeline__hits { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .execution-timeline__hits > details { padding-block: 7px; border-top: 1px solid var(--border); }
+.execution-timeline__hits > details[open] > summary > .execution-timeline__reply-preview { display: none; }
 .execution-timeline__hits > p { padding-bottom: 8px; color: var(--text-secondary); }
 .execution-timeline__search header{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
 .execution-timeline__search header button { font-size: 12px; padding: 4px 6px; border: none; color: var(--text-secondary); background: transparent; }

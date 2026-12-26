@@ -427,6 +427,20 @@ export interface ExecutionTimelineReadingState {
   anchorKey?: string; groups?: Record<string, ExecutionTimelineGroupRange>
 }
 type ReadingState = ExecutionTimelineReadingState
+type HistoryHit = ExecutionEventSearchPage['hits'][number]
+function historySummary({ event, excerpt }: HistoryHit, previous?: HistoryHit) {
+  // Excerpts may also come from a label, a blob or the middle of a longer version.
+  const fullReply = event.type === 'text' && event.data.text === excerpt
+  const prior = previous?.event
+  const reference = fullReply && prior?.type === 'text' && prior.source === event.source && prior.runId === event.runId
+    && prior.itemId === event.itemId && prior.data.text === excerpt && previous?.excerpt === excerpt
+    ? `正文同事件 ${prior.sequence}` : ''
+  const preview = readableExecutionData(excerpt)
+  const kind = event.type === 'text' ? (event.update === 'append' ? '回复片段' : '回复快照') : titles[event.type]
+  return <summary><MessageTime time={event.time} /> {kind} · 历史事件 {event.sequence}
+    <span className={fullReply ? 'execution-timeline__reply-preview' : undefined}> · {reference && reference.length < preview.length ? reference : preview}</span>
+  </summary>
+}
 function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimelineProps, 'searchEvents' | 'readBlob'> & { onClose(): void }) {
   const [query, setQuery] = useState(''), [page, setPage] = useState<ExecutionEventSearchPage | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const ticket = useRef(0)
@@ -459,8 +473,8 @@ function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimeli
       <button type="submit" disabled={!query.trim() || busy}>{busy ? '搜索中…' : '搜索全部历史'}</button></form>
     <DismissibleError message={error} onDismiss={() => setError('')} />
     {page && <div className="execution-timeline__hits"><p role="status">本页找到 {page.hits.length} 条历史事件{page.hasMore ? '，后面仍有记录可搜索' : '，已搜索到末尾'}。历史快照可能已被后续更新替换。</p>
-      {page.hits.map(({ event, excerpt }) => <details key={event.eventId}><summary><MessageTime time={event.time} /> {titles[event.type]} · 历史事件 {event.sequence} · {readableExecutionData(excerpt)}</summary>
-        {(['text', ...executionDetailKeys] as const).map(field => { const ref = event.data[`${field}Ref`], text = event.data[field], reply = field === 'text' && event.type === 'text'; return ref ? <BlobContent key={field} content={{ kind: 'blob', ref }} readBlob={readBlob} reply={reply} /> : text !== undefined ? <TextContent key={field} text={text} reply={reply} /> : null })}
+      {page.hits.map((hit, index) => <details key={hit.event.eventId}>{historySummary(hit, page.hits[index - 1])}
+        {(['text', ...executionDetailKeys] as const).map(field => { const ref = hit.event.data[`${field}Ref`], text = hit.event.data[field], reply = field === 'text' && hit.event.type === 'text'; return ref ? <BlobContent key={field} content={{ kind: 'blob', ref }} readBlob={readBlob} reply={reply} /> : text !== undefined ? <TextContent key={field} text={text} reply={reply} /> : null })}
       </details>)}
       {page.hasMore && <button type="button" disabled={busy} onClick={() => void search(page.cursor)}>继续搜索更后记录</button>}
     </div>}
