@@ -127,12 +127,35 @@ it('distinguishes same-name bitmaps by pixel dimensions in the list, search and 
     track={p => p} onSelect={vi.fn()} onLocate={vi.fn()} receive={vi.fn()}/>)
   const query = card.getByLabelText('搜索素材')
   fireEvent.change(query, { target: { value: 'flat.png' } })
-  expect(card.getAllByLabelText('选择 flat.png')).toHaveLength(2)
+  expect(card.getByLabelText('选择 1360/flat.png')).toBeVisible()
+  expect(card.getByLabelText('选择 680/flat.png')).toBeVisible()
   fireEvent.change(query, { target: { value: '1360x644' } })
-  expect(card.getAllByLabelText('选择 flat.png')).toHaveLength(1)
+  expect(card.queryByLabelText('选择 680/flat.png')).toBeNull()
   expect(card.getAllByText('1360 × 644 px · 1360/flat.png')).toHaveLength(2)
   fireEvent.change(query, { target: { value: '680 × 644' } })
   expect(card.getAllByText('680 × 644 px · 680/flat.png')).toHaveLength(2)
+})
+
+it('identifies checked materials outside the preview filter and returns to the visible one after clearing', async () => {
+  const project = fixture(), onEdit = vi.fn()
+  project.files['清晨/观察图.svg'] = '<svg/>'
+  project.files['黄昏/观察图.svg'] = '<svg/>'
+  const card = render(<GlxMaterialsDialog project={project} pageId="a"
+    snapshot={{ documentId:'m', epoch:'e', revision:7 } as DocumentSnapshot} onEdit={onEdit} onClose={vi.fn()}
+    track={p => p} onSelect={vi.fn()} onLocate={vi.fn()} receive={vi.fn()}/>)
+  const query = card.getByLabelText('搜索素材')
+  const insert = card.getByRole('button', { name: '放入当前页' })
+  fireEvent.click(card.getByLabelText('选择 清晨/观察图.svg'))
+  fireEvent.change(query, { target: { value: '黄昏' } })
+  expect(insert).toHaveAccessibleDescription(/将放入.*清晨\/观察图.svg.*不在当前结果中/)
+  fireEvent.click(card.getByLabelText('选择 黄昏/观察图.svg'))
+  expect(insert).toHaveAccessibleDescription(/将放入 2 项.*1 项不在当前结果中/)
+  fireEvent.click(card.getByText('清空勾选'))
+  expect(insert).toHaveAccessibleDescription(/将放入.*黄昏\/观察图.svg/)
+  expect(insert).not.toHaveAccessibleDescription(/不在当前结果中/)
+  fireEvent.click(insert)
+  await waitFor(() => expect(onEdit).toHaveBeenCalledOnce())
+  expect(onEdit.mock.calls[0][0]).toMatchObject([{ block: { path: '黄昏/观察图.svg' } }])
 })
 
 it('requires a decision on the actual unused files and does not delete on cancel', async () => {
