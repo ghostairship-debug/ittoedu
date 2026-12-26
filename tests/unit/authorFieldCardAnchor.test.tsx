@@ -68,3 +68,45 @@ it('anchors to the selected frame field and never borrows a same-text neighbour'
   measure()
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+it('moves focus only on an explicit HTML quick action and returns it on close', async () => {
+  let left: number | null = null
+  const view = (show: boolean) => <main className="html-preview-pane" tabIndex={-1}>
+    <iframe title="预览" />
+    {show && <TextAiButton documentId="field" selectionIdentity="0" start={async () => htmlFieldCard(snapshot, field(0))} />}
+    <ElementTextCardLayer />
+  </main>
+  const ui = render(view(true))
+  workbenchSelection.registerTargetView('field', {
+    root: () => ui.container.querySelector('iframe')!,
+    rect: () => left === null ? null : new DOMRect(left, 80, 60, 20),
+    select: () => true,
+  })
+  const preview = screen.getByRole('main')
+  preview.focus()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+  ui.rerender(view(false))
+  await waitFor(() => expect(document.querySelector('.element-text-card')).not.toBeVisible())
+  expect(preview).toHaveFocus()
+  left = 100
+  fireEvent.scroll(document)
+  const input = await screen.findByRole('textbox', { name: 'AI 修改要求' })
+  expect(input).toHaveFocus()
+  fireEvent.change(input, { target: { value: '保留草稿' } })
+  preview.focus()
+  left = 140
+  fireEvent.scroll(document)
+  await waitFor(() => expect(screen.getByRole('dialog')).toHaveStyle({ left: '140px' }))
+  expect(preview).toHaveFocus()
+  ui.rerender(view(true))
+  const open = screen.getByRole('button', { name: 'AI 修改' })
+  open.focus()
+  fireEvent.click(open)
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(input).toHaveValue('保留草稿')
+  const close = screen.getByRole('button', { name: '关闭 AI 卡' })
+  close.focus()
+  fireEvent.click(close)
+  await waitFor(() => expect(preview).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
+})

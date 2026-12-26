@@ -20,7 +20,7 @@ export function textCardLabel(text: string): string {
   return flat.length > 16 ? `“${flat.slice(0, 16)}…”` : `“${flat}”`
 }
 
-const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean }>()
+const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean; focusFrom?: Element }>()
 const anchorChanged = 'guoling:text-card-anchor-changed'
 let rebindKey: string | null = null
 const rebindListeners = new Set<() => void>()
@@ -99,6 +99,7 @@ export function openTextCard(value: TextCardStart, anchor: HTMLElement | null, s
     if (same) elementCards.revealText(key, position)
   }
   attachAnchor(key, anchor, value.target, selectionIdentity, stable, documentId)
+  return key
 }
 
 /**
@@ -137,7 +138,15 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
       const rect = anchor.current?.getBoundingClientRect()
       void start().then(value => {
         if (latestIdentity.current !== openingIdentity || value.capture.documentId !== documentId || requestedKey !== rebindKey) throw new Error('选区已变化，请重新选中文字再试。')
-        openTextCard(value, textAnchor ?? anchor.current, openingIdentity, Boolean(textAnchor), rect)
+        // Finishing an inline HTML edit unmounts the quick bar. The preview stays registered.
+        const html = value.target.kind === 'html-author-field' ? root : null
+        const owner = html ?? textAnchor
+        const key = openTextCard(value, owner ?? anchor.current, openingIdentity, Boolean(owner), rect)
+        const linked = textAnchors.get(key), focused = document.activeElement
+        if (linked && html && focused && (focused === html.closest('.html-preview-pane') || focused === html || anchor.current?.contains(focused))) {
+          linked.focusFrom = focused
+          focused.addEventListener('blur', () => { delete linked.focusFrom }, { once: true })
+        }
       }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
         .finally(() => { if (requestedKey && rebindKey === requestedKey) setRebind(null) })
     }} />
@@ -219,6 +228,26 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
   }
   const placement = canvas === undefined ? position ?? fallback : canvas
   const highlight = canvas === undefined ? position : canvas
+  const linked = textAnchors.get(card.key)
+  useLayoutEffect(() => {
+    // The frame can report its rectangle after the panel has mounted hidden.
+    if (!position || !linked?.focusFrom) return
+    const from = linked.focusFrom
+    delete linked.focusFrom
+    if (document.activeElement === from)
+      holder.current?.querySelector<HTMLTextAreaElement>('.element-ai-card__form > textarea')?.focus({ preventScroll: true })
+  }, [linked, position])
+  function close() {
+    if (pendingRebind) setRebind(null)
+    if (card.kind !== 'text') return elementCards.dismiss(card.key, true)
+    const panel = holder.current
+    const editor = card.target.kind === 'html-author-field' && panel?.contains(document.activeElement)
+      ? targetView?.root()?.closest<HTMLElement>('.html-preview-pane') : null
+    void elementCards.closeText(card.key).then(() => {
+      if (editor?.isConnected && (document.activeElement === document.body || panel?.contains(document.activeElement)))
+        editor.focus({ preventScroll: true })
+    }).catch(() => undefined)
+  }
   return <>
     {completed && highlight && <>
       <span className="element-card-result-highlight" aria-hidden="true" style={highlight.target} />
@@ -238,7 +267,7 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
         : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}
-        onClose={() => { if (pendingRebind) setRebind(null); if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key, true) }} />
+        onClose={close} />
     </div>
   </>
 }
