@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-**2026-12-26　通用创作框架与原生实时感知已合入首版。** 普通聊天可按需自编排，材料齐备的内容节点可直接返回原件，授权预览的新事实随下一发送达。见[集成实测与边界](benchmarks/creation-integration-1226.md)和[联审方案](CREATION_EXECUTION_1226.md)。新一轮按冻结版单独计量，保留[上一轮未提供编排入口的结果](benchmarks/creation-formal-1226.md)。
+**2026-12-26　通用创作框架、原生实时感知与后续实测修复已合入。** [集成实测](benchmarks/creation-integration-1226.md)覆盖材料就绪时一次无工具直交、空库自编排、手改接续、离屏实时预览与交付事实。[新一轮对照及作品](benchmarks/creation-live01-1226.md)含 12 份首作、12 次改版、10 次集中返修。桌面 579 发自然请求未调用编排，也未出现无工具作者请求。Astra 课件相对通用循环省时且少耗，Sol 课件省时增耗，游戏缺完整同质证据，不宣称普遍收益。保留[联审方案](CREATION_EXECUTION_1226.md)和[此前对照](benchmarks/creation-formal-1226.md)。
 
 **2026-12-22 [GLX v2 冻结方案](GLX_V2_EXECUTABLE_PLAN.md)已完成本轮集成与本机回归。** Gemini 暂停后由 Codex 接续。正式工具、桌面三基准、[旧栈退场](GLX_V2_CUTOVER.md)和验证边界见[集成验收](GLX_V2_INTEGRATION.md)。[两道三路实测](GLX_V2_G27.md)中，长题内置未按时保存，短题三路均交齐。不要重发已结请求。更早的 AI-native 长期目标与本次阶段验收分开记录。
 
