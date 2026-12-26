@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**2026-12-26　按[通用创作框架修订方案](file:///D:/Guoling-Acceptance/通用创作框架-下一轮方案-1225.md)接续，首轮改用 Luna max。** 先修通用 Agent 与原生观察，再按实际交付效果取舍框架。当前版本、任务用量、失败及恢复条件见[执行实录](benchmarks/creation-loop-luna.md)。按同题同模型串行比较果铃框架、果铃通用循环和外部原生 Codex。保留已结请求，未知写入先核实。只用已有授权订阅。
+**2026-12-26　下一次开工按[通用创作框架与原生实时感知执行方案](CREATION_EXECUTION_1226.md)推进。** 已与 Antigravity 完成三轮方案联审。先并行打通单原件交付与实时反馈，再接空库自编排、多成果和中途改向。开发与验证独立并跑。按同题、同模型、同版配对，保留[开发题](benchmarks/creation-loop-luna.md)和[上一轮正式对照](benchmarks/creation-formal-1226.md)。本次只定方案，暂停的实验不自动续跑。
 
 ### GLX v2 已结历史
 
