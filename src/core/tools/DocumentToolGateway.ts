@@ -55,6 +55,7 @@ import type { CreationSceneLink } from '../../shared/workbench/creationWorkflow'
 import { currentGlxSourceIssues, formalCreationScopeChanged } from './creationReviewScope'
 import { freezeGlxPage, glxPageContext, glxWorkflowPage, type GlxWorkflowSnapshot } from './GlxWorkflowScope'
 
+type RunSource = { text: string; document?: { epoch: string; revision: number; footprint: string } }
 interface Run {
   /** Exact file reads in this run, pointing into the existing session history. */
   glxSourceReads?: Map<string, number>
@@ -92,7 +93,7 @@ interface Run {
     availableFamilies: { family: ToolFamily; description: string; count: number }[] }
   epochs: Map<string, string>
   documentLeases: Map<string, string>
-  sources: Map<string, string>
+  sources: Map<string, RunSource>
   stopped: boolean
   history: Map<string, { undoDepth: number; redoDepth: number }>
   /** Receipt lookup survives detaching a document; these ids carry no authority. */
@@ -754,7 +755,7 @@ export class DocumentToolGateway implements ToolGateway {
       this.assertWriteTasksAllowed(grant)
       const generations = new Map(grant.documents.map(doc => [doc.documentId, this.writeTaskGenerations.get(doc.documentId) ?? 0]))
       const epochs = new Map<string, string>()
-      const sources = new Map<string, string>()
+      const sources = new Map<string, RunSource>()
       const toolScopes: RunToolScope[] = []
       const courses: string[] = [], writableCourses: string[] = []
       for (const doc of grant.documents) {
@@ -769,7 +770,7 @@ export class DocumentToolGateway implements ToolGateway {
         }
         epochs.set(doc.documentId, snapshot.epoch)
         toolScopes.push(this.runScope(snapshot.model, doc.writable))
-        if (isSourceDocumentModel(snapshot.model)) sources.set(doc.documentId, snapshot.model.source)
+        if (isSourceDocumentModel(snapshot.model)) sources.set(doc.documentId, { text: snapshot.model.source })
       }
       if (this.runs.has(grant.runId)) throw new Error('任务编号已存在')
       hostAttempted = true
@@ -861,7 +862,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (snapshot.model.resources.glx && (currentCourse === 'select' || currentCourse === 'initialize' && !run.currentCourseDocumentId))
       run.currentCourseDocumentId = documentId
     run.toolScopes.push(this.runScope(snapshot.model, targets))
-    if (isSourceDocumentModel(snapshot.model)) run.sources.set(documentId, snapshot.model.source)
+    if (isSourceDocumentModel(snapshot.model)) run.sources.set(documentId, { text: snapshot.model.source })
     this.watchDocument(runId, documentId)
     this.projectHumanEditingAuthority(documentId)
     run.advertised = undefined
@@ -1061,7 +1062,7 @@ export class DocumentToolGateway implements ToolGateway {
         // The user confirmed this existing captured range, never an arbitrary new address.
         document.writable = [...document.writable, structuredClone(target)]
       }
-      if (isSourceDocumentModel(snapshot.model)) run.sources.set(snapshot.documentId, snapshot.model.source)
+      if (isSourceDocumentModel(snapshot.model)) run.sources.set(snapshot.documentId, { text: snapshot.model.source })
       refreshed = this.capture(runId, snapshot, target, writable, handle.readOnly)
       const defaultHandle = run.contentTarget ? this.handles.get(run.contentTarget) : undefined
       if (run.contentTarget === handleId || defaultHandle && defaultHandle.documentId === handle.documentId
@@ -1539,7 +1540,7 @@ export class DocumentToolGateway implements ToolGateway {
       cursors: [...this.cursors.values()].filter(belongs).length, operationLeases: [...this.operationLeases.values()].filter(belongs).length,
       readDigests: [...this.callDigests.values()].filter(entry => belongs(entry) && !entry.retain).length,
       receiptDigests: [...this.callDigests.values()].filter(entry => belongs(entry) && entry.retain).length,
-      sourceCharacters: runs.reduce((count, run) => count + [...run.sources.values()].reduce((sum, source) => sum + source.length, 0), 0),
+      sourceCharacters: runs.reduce((count, run) => count + [...run.sources.values()].reduce((sum, source) => sum + source.text.length, 0), 0),
       contentReadValues: 0,
       host: this.hostTools.runtimeCounts(runId) }
   }
@@ -1662,7 +1663,7 @@ export class DocumentToolGateway implements ToolGateway {
           if (remaining.length) (run.historySuspended ??= new Map()).set(documentId, remaining)
           else run.historySuspended?.delete(documentId)
         }
-        if (isSourceDocumentModel(after)) run.sources.set(documentId, after.source)
+        if (isSourceDocumentModel(after)) run.sources.set(documentId, { text: after.source })
         refreshCatalog(session.read())
       }
     })
@@ -1722,7 +1723,7 @@ export class DocumentToolGateway implements ToolGateway {
     return run.grant.documents.find(doc => doc.documentId === snapshot.documentId)?.writable.some(allowed => {
       try {
         const mapped = sourceField(allowed) && isSourceDocumentModel(snapshot.model)
-          ? mapSourceTarget(run.sources.get(snapshot.documentId)!, snapshot.model.source, allowed) : allowed
+          ? mapSourceTarget(run.sources.get(snapshot.documentId)!.text, snapshot.model.source, allowed) : allowed
         return containsTarget(mapped, target, snapshot.model)
       } catch { return false }
     }) ?? false
@@ -1757,8 +1758,18 @@ export class DocumentToolGateway implements ToolGateway {
   }
   private capturedHandle(runId: string, snapshot: DocumentSnapshot, target: ToolTarget, writable: boolean, readOnly?: boolean): Handle {
     readTarget(snapshot.model, target)
-    const footprint = targetFootprint(snapshot.model, target)
-    return { runId, lease: this.runs.get(runId)?.documentLeases.get(snapshot.documentId) ?? runId, documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+    const run = this.runs.get(runId)
+    // Initial context and request-time facts each need a fresh handle. Only a
+    // whole document's footprint depends solely on this exact source string.
+    const source = target.kind === 'document' ? run?.sources.get(snapshot.documentId) : undefined
+    let footprint: string
+    if (source && source.text === snapshot.model.source) {
+      const { epoch, revision } = snapshot
+      if (source.document?.epoch !== epoch || source.document.revision !== revision)
+        source.document = { epoch, revision, footprint: targetFootprint(snapshot.model, target) }
+      footprint = source.document.footprint
+    } else footprint = targetFootprint(snapshot.model, target)
+    return { runId, lease: run?.documentLeases.get(snapshot.documentId) ?? runId, documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
       target: structuredClone(target), footprint, expectedFootprint: footprint, conflicted: false, writable, readOnly,
       ...(sourceField(target) && isSourceDocumentModel(snapshot.model) ? { source: snapshot.model.source } : {}) }
   }
@@ -1830,7 +1841,7 @@ export class DocumentToolGateway implements ToolGateway {
       } catch { handle.conflicted = true }
     }
     if (isSourceDocumentModel(snapshot.model) && isSourceDocumentModel(model)) {
-      const source = run.sources.get(snapshot.documentId)
+      const source = run.sources.get(snapshot.documentId)?.text
       if (source !== undefined) {
         const doc = run.grant.documents.find(value => value.documentId === snapshot.documentId)
         const beforeSource = snapshot.model.source
@@ -1846,7 +1857,7 @@ export class DocumentToolGateway implements ToolGateway {
           }
           doc.writable = nextWritable
         }
-        run.sources.set(snapshot.documentId, model.source)
+        run.sources.set(snapshot.documentId, { text: model.source })
       }
     }
   }
