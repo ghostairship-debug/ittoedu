@@ -1021,6 +1021,12 @@ it('sends a selected HTML heading as plain text only for the explicit click and 
     fireEvent.click(undo)
     await waitFor(() => expect(card.getByRole('button', { name: '重做这张卡的 AI 修改' })).toBeEnabled())
     fireEvent.change(input, { target: { value: '标题加粗' } })
+    // Releasing Shift while holding the Enter used for a newline must not submit.
+    await act(async () => {
+      expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true, shiftKey: true })).toBe(true)
+    })
+    expect(f.api.send).toHaveBeenCalledOnce()
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(2))
     const normal = f.api.send.mock.calls[1]![0]

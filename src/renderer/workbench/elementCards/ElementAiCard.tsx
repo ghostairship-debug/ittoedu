@@ -159,7 +159,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-          event.preventDefault(); if (!sendDisabled) void send()
+          event.preventDefault()
+          if (!event.repeat && !sendDisabled) void send()
         }} />
       {!!card.references.length && <div aria-label="本卡固定引用" className="element-ai-card__actions">
         {card.references.map(reference => {
