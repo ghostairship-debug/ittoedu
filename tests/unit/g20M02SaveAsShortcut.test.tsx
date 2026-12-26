@@ -30,7 +30,8 @@ it('M02 routes Ctrl+Shift+S to exactly one Save As even when the editor also han
   const id = result.current.activeTab
   const flush = vi.fn(async () => true)
   const saveAs = vi.fn(async () => true)
-  const editor = { session: { documentId: id, subscribe: () => () => {} }, flush, saveAs } as unknown as LessonDocumentEditorHandle
+  const close = vi.fn(async () => true)
+  const editor = { session: { documentId: id, subscribe: () => () => {} }, flush, saveAs, close } as unknown as LessonDocumentEditorHandle
   act(() => { result.current.registerEditor(id, editor) })
 
   const section = document.createElement('section')
@@ -57,12 +58,30 @@ it('M02 routes Ctrl+Shift+S to exactly one Save As even when the editor also han
   expect(saveAs).toHaveBeenCalledOnce()
   delivery.unmount()
 
+  // The desktop shortcut can arrive before a native dialog restores focus.
+  const modal = render(<dialog open><input aria-label="文档名称" /></dialog>)
+  expect(await result.current.saveActiveDocument()).toBe('none')
+  modal.rerender(<section role="dialog" aria-modal="true"><select aria-label="复制内容" /></section>)
+  const copy = modal.getByLabelText('复制内容')
+  copy.focus()
+  await act(async () => {
+    expect(await result.current.saveActiveDocument()).toBe('none')
+    for (const key of ['s', 'S', 'w']) {
+      copy.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, shiftKey: key === 'S', bubbles: true, cancelable: true }))
+    }
+  })
+  expect(flush).not.toHaveBeenCalled()
+  expect(saveAs).toHaveBeenCalledOnce()
+  expect(close).not.toHaveBeenCalled()
+
   const outsideEditor = document.createElement('button')
   document.body.append(outsideEditor)
+  outsideEditor.focus()
   await act(async () => {
     outsideEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
   })
   expect(saveAs).toHaveBeenCalledTimes(2)
+  modal.unmount()
   act(() => result.current.setDocumentVisible(false))
   await act(async () => {
     for (const key of ['s', 'w']) outsideEditor.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }))

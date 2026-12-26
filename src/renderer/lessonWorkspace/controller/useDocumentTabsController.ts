@@ -20,10 +20,12 @@ import type { WorkspaceCellTarget, WorkspaceObjectTarget, WorkspaceWordTarget } 
 export type GlxDestination = WorkspaceObjectTarget | WorkspaceCellTarget
 type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTarget
 
-// Ctrl+S arrives from the desktop process, whereas Ctrl+Shift+S is captured
-// by the window. Both precede the delivery form's own key handler.
-function deliveryDialogOpen() {
-  return !!document.querySelector('.glx-delivery[aria-modal=true]:not([hidden])')
+// Desktop Ctrl+S and window-captured Ctrl+Shift+S / Ctrl+W bypass
+// a dialog's own key handler. Native modals and the delivery form own
+// shortcuts even during a focus change. Cached panels must have focus.
+function documentShortcutsBlocked() {
+  return !!document.activeElement?.closest('[aria-modal=true]:not([hidden])') ||
+    !!document.querySelector('dialog[open], .glx-delivery[aria-modal=true]:not([hidden])')
 }
 
 // Only tab lifecycle and the last committed view are shared between text and GLX.
@@ -234,7 +236,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     return saveTab(tab.id, Boolean(tab.officeSaveAsFailure))
   }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
-    if (!documentVisible.current || deliveryDialogOpen()) return 'none'
+    if (!documentVisible.current || documentShortcutsBlocked()) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'material') return 'none'
@@ -918,13 +920,12 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       const tab = tabsRef.current.find(item => item.id === activeTab)
       if (!tab) return
       const key = event.key.toLowerCase()
-      if (key === 'w') { event.preventDefault(); void closeTab(tab) }
-      else if (key === 's' && tab.kind !== 'material') {
-        event.preventDefault()
-        event.stopPropagation()
-        if (deliveryDialogOpen()) return
-        void (event.shiftKey ? saveTab(tab.id, true) : savePrimary(tab))
-      }
+      if (key !== 'w' && (key !== 's' || tab.kind === 'material')) return
+      event.preventDefault()
+      if (key === 's') event.stopPropagation()
+      if (documentShortcutsBlocked()) return
+      if (key === 'w') void closeTab(tab)
+      else void (event.shiftKey ? saveTab(tab.id, true) : savePrimary(tab))
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)

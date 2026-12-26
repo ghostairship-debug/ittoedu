@@ -14,12 +14,14 @@ function source(bytes: Uint8Array | string, path: string) {
   return { lines, finalBreak: /[\r\n]$/.test(text), notices }
 }
 
-function compare(a: ReturnType<typeof source>, b: ReturnType<typeof source>) {
+function compare(a: ReturnType<typeof source>, b: ReturnType<typeof source>, disk: boolean) {
   const ranges = sequenceSourceEditRanges(a.lines, b.lines)
   const removed = ranges.reduce((total, range) => total + range.to - range.from, 0)
   const added = ranges.reduce((total, range) => total + range.nextTo - range.nextFrom, 0)
   const notices = new Set([...a.notices, ...b.notices])
-  if (a.finalBreak !== b.finalBreak) notices.add(b.finalBreak ? '所选版本在文件末尾添加了换行。' : '所选版本去掉了文件末尾的换行。')
+  if (a.finalBreak !== b.finalBreak) {
+    notices.add((disk ? '磁盘稿' : '所选版本') + (b.finalBreak ? '在文件末尾添加了换行。' : '去掉了文件末尾的换行。'))
+  }
   return { left: a.lines, right: b.lines, ranges, removed, added, notices: [...notices] }
 }
 
@@ -77,24 +79,24 @@ export function WorkspaceSourceDiff({ files, workspaceId, path, before, after, d
   }, [files, workspaceId, path, before.commit, after.commit, diskBlob])
   if (error) return <DismissibleError message={error} />
   if (!result) return <p role="status">正在对比两版源码…</p>
-  return <SourceCodeDiff path={path} before={result[0]} after={result[1]} beforeName={before.name} afterName={after.name} />
+  return <SourceCodeDiff path={path} before={result[0]} after={result[1]} beforeName={before.name} afterName={after.name} disk={!!diskBlob} />
 }
 
 /** Compare a captured pair without reading the workspace or mounting the source. */
-export function SourceCodeDiff({ path, before, after, beforeName, afterName }: {
-  path: string; before: Uint8Array | string; after: Uint8Array | string; beforeName: string; afterName: string
+export function SourceCodeDiff({ path, before, after, beforeName, afterName, disk = false }: {
+  path: string; before: Uint8Array | string; after: Uint8Array | string; beforeName: string; afterName: string; disk?: boolean
 }) {
   const [limit, setLimit] = useState(80)
   const result = useMemo(() => {
-    try { return compare(source(before, path), source(after, path)) }
+    try { return compare(source(before, path), source(after, path), disk) }
     catch (reason) { return reason instanceof Error ? reason.message : String(reason) }
-  }, [before, after, path])
+  }, [before, after, path, disk])
   if (typeof result === 'string') return <DismissibleError message={result} />
   return <div className="workspace-source-diff">
-    <p>{result.ranges.length ? `基准版移除 ${result.removed} 行 · 所选版新增 ${result.added} 行` : '未发现源码行内容变化。换行格式和编码差异不计入行数。'}</p>
+    <p>{result.ranges.length ? `基准版移除 ${result.removed} 行 · ${disk ? '磁盘稿' : '所选版'}新增 ${result.added} 行` : '未发现源码行内容变化。换行格式和编码差异不计入行数。'}</p>
     {result.notices.map(notice => <p key={notice}>{notice}</p>)}
     {!!result.ranges.length && <table aria-label="源码变化">
-      <thead><tr><th title={beforeName}>基准行</th><th title={afterName}>所选行</th><th>源码</th></tr></thead>
+      <thead><tr><th title={beforeName}>基准行</th><th title={afterName}>{disk ? '磁盘行' : '所选行'}</th><th>源码</th></tr></thead>
       <tbody>{visibleRows(result, limit)}</tbody>
     </table>}
     {limit < result.removed + result.added && <button type="button" onClick={() => setLimit(limit + 80)}>查看更多源码变化</button>}

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceVersionsCompare } from '../../src/renderer/lessonWorkspace/view/WorkspaceVersionsCompare'
+import { WorkspaceSourceDiff } from '../../src/renderer/lessonWorkspace/view/WorkspaceSourceDiff'
 import type { WorkspaceFilesAPI } from '../../src/shared/workbench/workspaceFiles'
 
 afterEach(cleanup)
@@ -32,6 +33,18 @@ it('shows line numbers only for changed lines and never renders the HTML being c
     '2', '', '−旧文', '', '2', '+<img src="abc">', '', '3', '+<script>alert(1)</script>',
   ])
   expect(screen.getByText('基准版移除 1 行 · 所选版新增 2 行')).toBeVisible()
+})
+
+it('identifies added lines and the final line break as disk changes in a disk comparison', async () => {
+  const path = '湖岸观察.txt'
+  const before = { name: '初次观察', commit: 'a'.repeat(40), createdAt: '2026-12-17T01:00:00Z', files: [] }
+  const reply = (text: string) => ({ path, bytes: new TextEncoder().encode(text) })
+  const files = vi.fn<WorkspaceFilesAPI>().mockResolvedValueOnce(reply('两只')).mockResolvedValueOnce(reply('三只\n'))
+  render(<WorkspaceSourceDiff workspaceId="demo" files={files as WorkspaceFilesAPI} path={path}
+    before={before} after={{ ...before, name: '磁盘稿' }} diskBlob={'b'.repeat(40)} />)
+  expect(await screen.findByRole('columnheader', { name: '磁盘行' })).toBeVisible()
+  expect(screen.getByText('基准版移除 1 行 · 磁盘稿新增 1 行')).toBeVisible()
+  expect(screen.getByText('磁盘稿在文件末尾添加了换行。')).toBeVisible()
 })
 
 it('preserves visible changes inside long inline assets and does not dump the payload to the page', async () => {
