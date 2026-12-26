@@ -2,18 +2,13 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { deliveryScopeIssues, projectDelivery, type DeliveryScope } from '../../core/v2/glxDeliveryScope'
 import type { ProjectData } from '../../core/v2/guolingProject'
+import { originalLabels } from './glxOriginalLabels'
 
 const ranges = { all: '全作', pages: '指定页面', program: '独立程序' }
 
-/** Keep the original path as the value. A folder distinguishes namesakes without
- * putting the generated asset directory in front of every filename. */
 export function DeliveryFileOptions({ paths }: { paths: readonly string[] }) {
-  const files = paths.map(path => ({ path, name: path.slice(path.lastIndexOf('/') + 1) }))
-  const counts = new Map<string, number>()
-  for (const { name } of files) counts.set(name, (counts.get(name) ?? 0) + 1)
-  return files.map(({ path, name }) => <option key={path} value={path} title={path}>
-    {name}{counts.get(name)! > 1 && path !== name ? ' · ' + path.slice(0, path.lastIndexOf('/')) : ''}
-  </option>)
+  const label = originalLabels(paths, 'filename')
+  return paths.map(path => <option key={path} value={path} title={path}>{label(path)}</option>)
 }
 
 type Range = keyof typeof ranges

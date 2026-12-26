@@ -5,6 +5,7 @@ import { blockOnPage, blocksForPage, type BackgroundScope, type ProjectData } fr
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { copyPath } from './glxCopyPath'
+import { originalLabels } from './glxOriginalLabels'
 import { blockDraft, readNumber, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { NumberInput, RectFields } from './GlxInspectorFields'
 import type { InspectorRecoveryOwner } from './useGlxInspectorRecovery'
@@ -59,21 +60,6 @@ export interface GlxInspectorProps extends GlxRouteProps {
 
 type Edit = { kind: 'camera'; item?: Camera } | { kind: 'state'; item?: Scene }
 
-// Imported originals often live under a long generated folder. Keep exact paths
-// for commands, tooltips and names that would otherwise be ambiguous.
-const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-function originalLabels(sources: string[]) {
-  const names = new Map<string, number>()
-  for (const path of sources) {
-    const key = basename(path).toLowerCase()
-    names.set(key, (names.get(key) ?? 0) + 1)
-  }
-  return (path: string) => {
-    const name = basename(path)
-    return names.get(name.toLowerCase()) === 1 ? name : path
-  }
-}
-
 export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(function GlxInspector(props, ref) {
   const { project, pageId, readOnly, selected, onSelect, onOpen, cameraId, stateId, onCamera, onState, onLocate, onError } = props
   const { deck, canvas, manifest, files } = project
@@ -91,7 +77,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
   const sources = useMemo(() => [...Object.keys(files), ...manifest.media ?? []], [files, manifest.media])
-  const sourceLabel = useMemo(() => originalLabels(sources), [sources])
+  const sourceLabel = useMemo(() => originalLabels(sources, 'path'), [sources])
   const inlineCount = props.inlineSelectionCount ?? 0
   const [picked, setPicked] = useState<string>()
   const [view, setView] = useState<{ edit: Edit; pageId: string; id: string }>()
