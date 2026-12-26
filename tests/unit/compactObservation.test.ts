@@ -32,9 +32,13 @@ it('sends changed controls, new and removed text, and a direct path to the full 
   expect(bytes(sent)).toBeLessThanOrEqual(3072)
   expect(sent).toMatchObject({ data: { actionReceipt, elements: [{ handle: 'new', label: '保存成功' }],
     structure: ['已保存'], window: { since: 1, changed: 1, removedText: ['初始内容'], invalidated: ['item-139'] },
-    fullObservationSource: { read } } })
+    fullObservationSource: { sourceId: read.input.sourceId, notice: expect.stringContaining('file.read') } } })
   expect(result).toEqual(original)
-  const sourceId = read.input.sourceId + '#/data/fullObservation/elements'
+  const { fullObservationSource } = JSON.parse(JSON.stringify(sent)).data
+  expect(fullObservationSource.notice).toContain('source=history')
+  expect(fullObservationSource.notice).toContain('#/data/fullObservation/elements')
+  expect(JSON.stringify(sent).split(read.input.sourceId)).toHaveLength(2)
+  const sourceId = fullObservationSource.sourceId + '#/data/fullObservation/elements'
   let body = ''
   do {
     const page = readContextMessage({ role: 'tool', content: JSON.stringify(result) },
@@ -117,7 +121,7 @@ it('keeps distinct controls in reading order after a dense grid, including unsee
   expect(next).toMatchObject({ data: { window: { since: 1, changed: 1 }, actionReceipt,
     elements: expect.arrayContaining([expect.objectContaining({ handle: 'selected', label: '已选中' })]) } })
   for (const result of [first, next]) {
-    expect(result).toMatchObject({ data: { fullObservationSource: { read, notice: expect.stringContaining('#/data/fullObservation/elements') } } })
+    expect(result).toMatchObject({ data: { fullObservationSource: { sourceId: read.input.sourceId, notice: expect.stringContaining('#/data/fullObservation/elements') } } })
     if (result?.kind !== 'read') throw new Error('Expected a projected observation')
     const { elements: rows } = result.data as { elements: { handle: string }[] }
     expect(rows.slice(-3)).toMatchObject([{ handle: 'next', label: '下一步' }, { handle: 'icon', label: '撤销' },
@@ -163,8 +167,46 @@ it('keeps the failed step and last observed step when a second click returns an 
     : { kind: 'error', code: 'preview-action-failed', message, data: { actionReceipt: blocked } }, () => null)
   const sent = projectObservationResult('view.check', result, { read, detail: 'state' })
   expect(bytes(sent)).toBeLessThanOrEqual(3072)
-  expect(sent).toMatchObject({ data: { actionReceipt: blocked, fullObservationSource: { read },
+  expect(sent).toMatchObject({ data: { actionReceipt: blocked, fullObservationSource: { sourceId: read.input.sourceId },
     check: { status: 'failed', observationStep: 0, stepCount: 2,
       steps: expect.arrayContaining([expect.objectContaining({ index: 1, tool: 'view.click', code: 'preview-action-failed' })]) } } })
   expect(result).toHaveProperty('data.check.steps.1.result.message', message)
+})
+
+it('keeps geometry, current handles and distinct URLs while folding a repeated frame address and label', () => {
+  const { data } = frame(1)
+  const currentUrl = data.identity.url
+  const observe = (url: string) => projectObservationResult('view.observe', { kind: 'read', data: {
+    ...data, currentUrl, elements: [data.elements[0], { ...data.elements[1], text: 'visible text' }],
+    observationScope: { frames: [{ frameId: 1, status: 'observed', url }] },
+  } }, { read })
+  const sent = observe(currentUrl)
+  expect(JSON.stringify(sent).split(currentUrl)).toHaveLength(2)
+  expect(sent).toMatchObject({ data: { identity: data.identity, generation: 1, elements: [
+    { handle: 'item-0', label: '选项 0', rect: data.elements[0]!.rect },
+    { handle: 'item-1', label: '选项 1', text: 'visible text' },
+  ] } })
+  expect(sent).not.toHaveProperty('data.elements.0.text')
+  expect(observe('other')).toHaveProperty('data.observationScope.frames.0.url', 'other')
+  expect(data.elements[0]!.text).toBe('选项 0')
+})
+
+it('keeps the current step change, failed expectation, runtime error and image in an oversized check', () => {
+  const previous = frame(1), current = frame(2)
+  current.data.structure[0] = '修改后的文字'
+  const errors = [{ level: 'error', message: 'Uncaught ReferenceError' }]
+  const image = { resourceId: 'capture', mimeType: 'image/png' }
+  const observationIssues = Array.from({ length: 100 }, (_, i) => ({ kind: 'clipped-control', target: '控件' + i }))
+  const target = { label: '确认' }
+  const expectation = { status: 'mismatch', actual: '未完成' }
+  const check = { status: 'failed', initial: previous, observationStep: 0,
+    steps: [{ index: 0, tool: 'view.click', target, expectation, result: current }] }
+  const result = { kind: 'read' as const, data: { ...current.data, check, errors, diagnostics: [], image, actionReceipt, observationIssues } }
+  const sent = projectObservationResult('view.check', result, { read, previous })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { partial: true, image, errors, diagnostics: [], actionReceipt, generation: 2, observationIssuesTotal: 100,
+    identity: { documentId: 'work', epoch: 'e', revision: 5, loadId: 'render' },
+    check: { status: 'failed', observationStep: 0, steps: [{ index: 0, target, expectation,
+      changes: { appeared: ['修改后的文字'], disappeared: ['初始内容'] } }] } } })
+  expect(result.data.observationIssues).toHaveLength(100)
 })

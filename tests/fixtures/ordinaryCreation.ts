@@ -16,6 +16,7 @@ import { preparePortableHtml } from '../../src/main/workbench/htmlImport/prepare
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 
@@ -24,9 +25,10 @@ const selection: ModelSelection = { model: 'creation-fixture', connection: { id:
   auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
 
-function reply({ requestId }: ModelRequest, answer: ModelToolCall | string): ModelEvent {
-  const toolCalls = typeof answer === 'string' ? [] : [{ id: requestId + '-tool', name: answer.name,
-    argumentsText: JSON.stringify(answer.input) }]
+type Reply = ModelToolCall | ModelToolCall[] | string
+function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
+  const toolCalls = (typeof answer === 'string' ? [] : Array.isArray(answer) ? answer : [answer])
+    .map((call, i) => ({ id: requestId + '-tool-' + i, name: call.name, argumentsText: JSON.stringify(call.input) }))
   return { type: 'response.completed', requestId, sequence: 1, responseId: requestId, actualModel: selection.model,
     finishReason: toolCalls.length ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls,
     usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, raw: {} },
@@ -37,8 +39,9 @@ function reply({ requestId }: ModelRequest, answer: ModelToolCall | string): Mod
 
 /** Native workers, source binding and artifact writes are real. Only the model response is scripted. */
 export async function creationWorkspace(
-  answer: (turn: number, request: ModelRequest) => ModelToolCall | string,
+  answer: (turn: number, request: ModelRequest) => Reply,
   onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
+  creationCoordination?: boolean,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -93,14 +96,15 @@ export async function creationWorkspace(
     yield reply(request, answer(requests.length, request))
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs,
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, creationCoordination,
     events: new ExecutionEventStore({ directory: join(dir, 'events') }),
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw Error('Unexpected attachment') } },
       serializePayload: serializeModelPayload }) })
-  async function send(instruction: string) {
+  async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = []) {
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection,
-      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents: [],
+      workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
+      ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },
       inputContext: { id: 'new', capturedAt: 1, instruction, context: [], attachments: [] } })
     return engine.wait(start.runId)

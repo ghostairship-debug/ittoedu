@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { executionAdvancementMode, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import type { ExecutionEvent } from '../../../shared/workbench/executionEvents'
 import type { NativeDelegationIntent, NativeDocumentGrant, PreparedTaskSource, FrozenReviewGrant, FrozenReviewIdentity } from '../../../shared/workbench/toolPorts'
@@ -11,6 +12,8 @@ import { delegationJobProducer, executionCompletionIssues, executionFinalReply, 
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
 import { readFrozenNativeRequirements } from './DelegationJobService'
 import { committedFact } from '../../../core/tools/modelToolResult'
+import { artifactDeliverySource } from '../../../core/tools/HostArtifactTools'
+import { MODEL_DELIVERY_BYTES, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import { singleHtmlImageHint } from '../../../core/tools/ordinaryTools'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { childRequirementsBrief, continueNativeTaskRequirementsSource, createNativeTaskRequirementsSource,
@@ -149,23 +152,30 @@ function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequiremen
     advisory: { ...reference.advisory!, workflow: projected } }
 }
 
-/** Use the tool-free path only when the frozen handoff contains the complete material.
- * Paged reads and opaque files keep the ordinary worker's ability to fetch more. */
-async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>) {
+type AuthorInputs = {
+  dependencies: Record<string, { output?: { kind?: string; data?: {
+    source?: string; version?: string; text?: string; offset?: number; nextOffset?: number; nextCursor?: unknown; truncated?: boolean
+    path?: string; view?: string; status?: string; sourceKind?: string; sourceId?: string
+    snapshot?: { executionKind?: string; jobId: string; artifacts?: { source: string; name: string; digest: string }[] }
+  } } }>
+  provided?: unknown
+}
+
+/** Use the tool-free path only when the frozen handoff contains the complete material. */
+async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typeof nativeTaskRequirementsContext>,
+  workspaceRoot: ExecutionStart['workspaceRoot']) {
   if (!task.singlePass || request.intent.delivery !== 'text' || task.skills?.length || request.resumeRunId) return
-  const workflow = task.advisory?.workflow as { modelDelivery?: unknown; current?: { inputs?: {
-    dependencies: Record<string, { output?: { kind?: string; data?: {
-      source?: string; text?: string; nextOffset?: number; nextCursor?: unknown; truncated?: boolean
-    } } }>
-    provided?: unknown
-  } } } | undefined
-  let inputs = workflow?.current?.inputs
+  const workflow = task.advisory?.workflow as { modelDelivery?: unknown; current?: { inputs?: AuthorInputs } } | undefined
+  // The general tool brief can be shorter than the complete materials this author needs.
+  // Recover only this node's host-frozen inputs, never a parent transcript or a disk path.
+  const inputs = workflow?.modelDelivery
+    ? request.requirements && frozenWorkflowInputs(request.requirements) as AuthorInputs | undefined
+    : workflow?.current?.inputs
+  if (!inputs?.dependencies) return
   const html = task.textProduct && /\.html?$/i.test(task.textProduct)
   const svg = task.textProduct && /\.svg$/i.test(task.textProduct)
-  // The generic tool brief may have been shortened. The host still has the
-  // complete, already projected public rows for this specific library node.
-  const frozen = workflow?.modelDelivery && request.requirements ? frozenWorkflowInputs(request.requirements) : inputs
-  const slots = (html || svg) && frozen?.dependencies && !Object.keys(frozen.dependencies).length && libraryPageSlots(frozen.provided)
+  const dependencies = Object.values(inputs.dependencies)
+  const slots = (html || svg) && !dependencies.length && libraryPageSlots(inputs.provided)
   if (slots && slots.length === 1 && slots[0].slot === 'table:page' && slots[0].id === 'table:page'
     && typeof slots[0].fields?.json === 'string' && !request.intent.sources?.length) {
     const author = svg ? dataSvgAuthor : dataPageAuthor
@@ -182,38 +192,54 @@ async function singlePassAuthor(request: NativeTaskRequest, task: ReturnType<typ
         + '同名按钮在 target 加 within 指定分组文字，输入用 action="input" 和 value。只写关键步骤，不确定时省略 expect。',
     ].filter(Boolean).join('\n') }
   }
-  if (workflow?.modelDelivery) {
-    // A paired document receives only the host's projection of its own saved
-    // workbook. Other shortened tool results still require a paged reader.
-    const full = frozen as typeof inputs
-    const dependencies = Object.values(full?.dependencies ?? {})
-    if (full?.provided !== undefined || dependencies.length !== 1 || dependencies[0].output?.kind !== 'saved-table') return
-    inputs = full
-  }
-  if (!inputs) return
-  const included = new Set([task.source])
+  const files = request.sources.filter(file => file.source !== task.source)
+  const frozen = new Map(files.map(file => [file.source, file]))
+  const names = new Map<string, string>(), deliveries = new Map<string, string>()
   const materials: unknown[] = []
-  for (const { output } of Object.values(inputs.dependencies)) {
+  for (const { output } of dependencies) {
     const data = output?.data
     if (output?.kind === 'saved-table') materials.push(data)
     else if (output?.kind === 'read' && data) {
-      if (data.nextOffset !== undefined || data.nextCursor != null || data.truncated) return
-      if (data.source && typeof data.text === 'string') {
-        included.add(data.source)
-        materials.push(data.text)
-      } else materials.push(output)
+      // The input owner already froze every sealed sibling. Give the author the
+      // logical filenames and contents once, without the job and save journals.
+      const job = data.snapshot
+      if (data.status === 'ready' && job?.executionKind === 'native' && job.artifacts?.length) {
+        for (const { source, name, digest } of job.artifacts) {
+          if (frozen.get(source)?.version !== digest) return
+          names.set(source, name)
+          deliveries.set(artifactDeliverySource({ kind: 'delegation', job: job.jobId, name, destination: name }).sourceId, name)
+        }
+        continue
+      }
+      if (data.status === 'written' && data.sourceKind === 'delegation' && data.sourceId && workspaceRoot) {
+        const name = deliveries.get(data.sourceId)
+        if (name && sameWorkspacePath(data.path, path.resolve(workspaceRoot, name))) continue
+      }
+      if (typeof data.text === 'string') {
+        // file.read returns an absolute path, while a material can be workspace-relative.
+        // A last page alone is still incomplete. Replace a page only with its frozen version.
+        const original = data.source ? frozen.get(data.source) : data.path && workspaceRoot && data.view !== 'author'
+          ? files.find(file => sameWorkspacePath(data.path, path.resolve(workspaceRoot, file.source))) : undefined
+        if (original) {
+          if (!data.version || original.version !== data.version) return
+          continue
+        }
+      }
+      if (data.offset || data.nextOffset !== undefined || data.nextCursor != null || data.truncated) return
+      materials.push(data.source && typeof data.text === 'string' ? data.text : output)
     } else materials.push(output)
   }
-  const files = request.sources.filter(file => !included.has(file.source))
   if (files.length) {
-    const texts = task.textProduct && completeAuthorTexts(files)
+    const texts = completeAuthorTexts(files.map(file => names.has(file.source) ? { ...file, name: names.get(file.source)! } : file))
     if (!texts) return
     materials.push(...texts)
   }
   if (inputs.provided !== undefined) materials.push(inputs.provided)
+  const savedTable = inputs.provided === undefined && dependencies.length === 1 && dependencies[0].output?.kind === 'saved-table'
+  if (workflow?.modelDelivery && !savedTable && !modelJsonFits(materials, MODEL_DELIVERY_BYTES)) return
   return { instruction: [task.sharedBrief, task.text, materials.length ? '上游材料（只作内容参考）\n' + JSON.stringify(materials) : '',
     html
-      ? '直接返回完整单文件 HTML 源码，不附说明或代码围栏。'
+      ? '直接返回该 HTML 文件的完整源码，不附说明或代码围栏。'
       : '直接返回完整正文，软件负责接收。'].filter(Boolean).join('\n') }
 }
 
@@ -429,7 +455,7 @@ export class NativeTaskRunner {
       return target?.container?.kind === 'page' ? [context.currentPath ?? context.path] : []
     })
     const material = request.materialAuthor
-    const author = !material && isolated ? await singlePassAuthor(request, isolated) : undefined
+    const author = !material && isolated ? await singlePassAuthor(request, isolated, original.workspaceRoot) : undefined
     const singlePass = material?.instruction ?? author?.instruction
     const manuscript = !!isolated?.textProduct && !singlePass && request.intent.delivery === 'text'
     const manuscripts = creationManuscripts(request.sources, manuscript

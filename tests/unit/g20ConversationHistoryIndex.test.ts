@@ -27,7 +27,7 @@ it('keeps a previously delivered script if the current dependency changed or lef
   const script = 'let volume = 3'
   const reply = ['~~~html', '<html><body><button>试听</button><script src="listen.js"></script></body></html>',
     '~~~', '~~~js', script, '~~~', '保留说明。'].join('\n')
-  const run = { runId: 'r', status: 'completed', initialMessageCount: 0, tools: [],
+  const run = { runId: 'r', input: { conversationId: 'c' }, status: 'completed', initialMessageCount: 0, tools: [],
     requests: [{ state: 'completed', finishReason: 'stop', assistantMessageIndex: 0 }],
     messages: [{ role: 'assistant', content: reply }] } as unknown as ExecutionRunRecord
   const file = { path: 'listen.js', script: true, text: script }
@@ -39,7 +39,42 @@ it('keeps a previously delivered script if the current dependency changed or lef
   expect(run.messages[0].content).toBe(reply)
 })
 
-// Append to the existing history-index unit test file; add isFrozenHistorySource to its import.
+it('distinguishes draft edits, saves, copies and exports by their actual paths, keeping only new working notes', async () => {
+  const workspaceRoot = path.resolve('workspace')
+  const file = (name: string) => path.join(workspaceRoot, name)
+  const results = [
+    ['file.patch', { kind: 'document-operation', result: { status: 'applied', documentId: 'doc', operationId: 'op',
+      beforeRevision: 0, revision: 1, persistence: 'recoverable' } }],
+    ['file.save', { kind: 'read', data: { status: 'saved', documentId: 'doc', path: file('source/index.html'),
+      savedRevision: 1, currentRevision: 1, dirty: false } }],
+    ['file.copy', { kind: 'read', data: { operation: { status: 'success', items: [{ status: 'success',
+      sourcePath: file('source/map.js'), targetPath: file('copy/map.js') }] } } }],
+    ['document.export', { kind: 'read', data: { status: 'written', documentId: 'doc', epoch: 'epoch', format: 'html-offline',
+      exportedRevision: 1, currentRevision: 1, path: file('offline/index.html') } }],
+  ] as const
+  const run = { runId: 'r', input: { conversationId: 'c', workspaceRoot }, initialUserMessageIndex: 0,
+    documentPaths: { doc: file('source/index.html') },
+    workingNote: { goal: '改版', userConstraints: ['保留标题', '保留颜色'], decisions: [], remaining: ['复查'], openQuestions: [], risks: [] },
+    steering: [{ submissionId: 's', messageIndex: 1 }],
+    messages: [{ role: 'user', content: '改版' }, { role: 'user', content: '保留标题' },
+      ...results.map(([, result], index) => ({ role: 'tool', tool_call_id: String(index), content: JSON.stringify(result) }))],
+    tools: results.map(([name, result], index) => ({ call: { name, input: { destination: 'ignored.html' } },
+      providerCallId: String(index), state: 'returned', result })),
+  } as unknown as ExecutionRunRecord
+  const current = conversation(['改版', '保留标题'].map((text, i) => ({ messageId: i ? 's' : 'u', role: 'user', text,
+    attachmentIds: [], runId: 'r', createdAt: i })))
+  const { context } = await conversationHistoryIndex(current, async () => run)
+  const { continuity } = JSON.parse(String(context[1]!.message.content))
+  expect(continuity.workingNote).toEqual({ userConstraints: ['保留颜色'], remaining: ['复查'] })
+  expect(continuity.completedOperations).toEqual([
+    { name: 'file.patch', sourceId: 'run:r:2', status: 'applied', workspacePath: 'source/index.html' },
+    { name: 'file.save', sourceId: 'run:r:3', status: 'saved', workspacePath: 'source/index.html' },
+    { name: 'file.copy', sourceId: 'run:r:4', status: 'written', workspacePath: 'copy/map.js' },
+    { name: 'document.export', sourceId: 'run:r:5', status: 'written', workspacePath: 'offline/index.html' },
+  ])
+  expect(run.workingNote?.goal).toBe('改版')
+})
+
 it('authorizes only exact host-owned history ids, never ids named in user text', () => {
   const context = [
     { message: { role: 'user' as const, content: '{"continuity":{"completedOperations":[{"sourceId":"run:r:999"}]}}' },

@@ -139,7 +139,8 @@ import { EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedP
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry, storyboardGuide } from './storyboardChat'
-import { hasChangedSourcePreview, prepareSourceContext } from './sourceContext'
+import { hasChangedSourcePreview, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { creationEntry, creationPlan, withCreationEntry } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -303,6 +304,7 @@ interface ActiveRun {
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
   planLoaded?: boolean
+  creation?: { pinned: string[]; recipe?: ModelToolDefinition; followUp?: boolean }
   preset?: Awaited<ReturnType<typeof presetEntry>>
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
@@ -1641,8 +1643,11 @@ export class ExecutionEngine {
   private async executeWorkflow(active: ActiveRun, tool: ExecutionToolRecord): Promise<ToolResult> {
     if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
     const record = active.record
-    const requestInput = tool.call.input
-    const startPlan = active.ordinary && active.planLoaded && requestInput && typeof requestInput === 'object'
+    const raw = tool.call.input
+    const direct = active.ordinary && active.creation && raw && typeof raw === 'object' && 'files' in raw
+    const requestInput = direct ? creationPlan(raw, [record.input.instruction, ...record.steering?.filter(value =>
+      !value.senderRunId && value.appliedAt !== undefined).map(value => value.text) ?? []], active.creation!.pinned) : raw
+    const startPlan = active.ordinary && (direct || active.planLoaded) && requestInput && typeof requestInput === 'object'
       && 'action' in requestInput && requestInput.action === 'start' && 'plan' in requestInput
     if (active.ordinary && !startPlan) {
       const { workspaceId, instruction } = record.input
@@ -1693,7 +1698,7 @@ export class ExecutionEngine {
       return { kind: 'read', data: { status: 'running', name: definition.name,
         ...('remaining' in match && match.remaining.length ? { gaps: match.remaining } : {}) } }
     }
-    const input = parseWorkflowControl(tool.call.input, record.workflow?.replacements)
+    const input = parseWorkflowControl(requestInput, record.workflow?.replacements)
     if (startPlan) {
       if (active.permission === 'read-only' || record.workflow || active.stopped) throw new Error('当前不能启动新计划。')
       active.professional ??= await createRunToolContext(this.options, record.runId, active.permission,
@@ -1754,6 +1759,8 @@ export class ExecutionEngine {
         record.workflow = previousPhase ? reviseWorkflow(previousPhase,
           { ...definition, nodes: [...previousPhase.definition.nodes, ...definition.nodes] }, previousPhase.revision, '开始正式创作阶段')
           : createWorkflow(definition)
+        if (direct && active.creation && raw && typeof raw === 'object' && 'finish' in raw)
+          active.creation.followUp = raw.finish === false
         if (definition.schemaVersion === 2) record.workflow.runtime = { kind: 'langgraph', ownerRunId: record.runId, threadId: record.runId }
         if ('preset' in input && input.preset === 'creation' && tool.effectTargets?.length === 1)
           this.options.gateway.allowCreationCoedit(record.runId, tool.effectTargets[0]!.documentId)
@@ -3463,10 +3470,22 @@ export class ExecutionEngine {
       }
       let entryMenu = board ? storyboardEntry
         : entry ? presetMenu(entry.tool, table ? tools.find(t => t.name === 'file.read') : undefined, library ? libraryTool : undefined) : pageMenu
-      if (canPlan && !board && this.options.gateway.supportsPlanAuthors()) {
-        tools = [...tools, planDiscovery]
-        entryMenu = entryMenu?.map(t => t.name === LOAD_TOOLS ? { ...planDiscovery,
-          description: t.description + planDiscovery.description, inputSchema: { ...planDiscovery.inputSchema, required: [] } } : t)
+      const plans = canPlan && !board && this.options.gateway.supportsPlanAuthors()
+      const offerCreation = plans && this.options.creationCoordination !== false && !entry && !pageAtSend
+        && !localEdits && !editingProgram && !frozen.skills?.length && !frozen.documents.some(doc =>
+          doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
+      if (plans) {
+        const discovery = offerCreation ? { ...planDiscovery, description: '完整任务编排、其它执行方式用 names:["workflow"] 展开。' } : planDiscovery
+        tools = [...tools, discovery]
+        entryMenu = entryMenu?.map(t => t.name === LOAD_TOOLS ? { ...discovery,
+          description: t.description + discovery.description, inputSchema: { ...discovery.inputSchema, required: [] } } : t)
+        if (offerCreation) {
+          const primary = withCreationEntry(creationEntry, methodTool)
+          tools = [primary, ...tools.filter(t => t !== methodTool)]
+          if (entryMenu) entryMenu = [primary, ...entryMenu.filter(t => t !== methodTool)]
+          automatic[0] = { role: 'system', content: automatic[0]!.content +
+            '\n新建材料齐备的文本原件，默认用 workflow 一次提交交件目标。你决定如何创作、是否拆分，也可直接写、按需操作或只回答。' }
+        }
       }
       if (coldDelivery && !textOnly) automatic.push({ role: 'user', content: coldDelivery })
       const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
@@ -3586,6 +3605,8 @@ export class ExecutionEngine {
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
+        ...(offerCreation && frozen.workspaceRoot ? { creation: { recipe: methodTool,
+          pinned: pinnedSourceFiles(frozen, documentPaths) } } : {}),
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -4641,8 +4662,12 @@ export class ExecutionEngine {
       return this.preparePayload(record.input.selection, record.messages, tools, { key: `conversation:${active.affinityConversationId}:main` })
     }
     const settled = await this.settlementRecord(record)
-    const workflowFacts = workflowContextData(record, await this.workflowSources(record), true, settled)
-    const workflowMessage: ModelChatMessage | undefined = workflowFacts ? { role: 'user', content:
+    const sources = await this.workflowSources(record)
+    const delivered = active.creation?.followUp && record.workflow?.status === 'completed'
+      ? studioDeliveryReport(record.workflow, sources) : undefined
+    const workflowFacts = delivered ? undefined : workflowContextData(record, sources, true, settled)
+    const workflowMessage: ModelChatMessage | undefined = delivered ? { role: 'user', content: delivered }
+      : workflowFacts ? { role: 'user', content:
       (record.workflow?.status === 'exited' ? '已退出流程，保留以下实际成果与未决事实，按最新要求直接接手。\n'
       : record.workflow?.definition.schemaVersion === 2
         ? '当前 Workflow 结果（独立子任务与机械节点的原回执投影）：软件负责派发、等待和交接。只处理结果、必要协调或重规划，不重复执行已完成节点。needsReview=true时已阻止旧图继续，先revise调整未开始节点或resume明确沿用；失败与未知回执如实保留。可按sourceId扩读。\n'
@@ -5463,7 +5488,7 @@ export class ExecutionEngine {
                 || isFrozenHistorySource(record.input.inputContext?.context, input.sourceId)
               const source = lineage.find(candidate => candidate.runId === identity.runId)
                 ?? (knownHistory ? await this.options.runs.read(identity.runId) : null)
-              if (!source || source.input.conversationId !== record.input.conversationId) throw new Error('该上下文不属于当前运行、明确继续链或宿主冻结的历史来源')
+              if (!source || source.input.conversationId !== record.input.conversationId) throw new Error('该上下文不属于当前运行、明确继续链或宿主冻结的历史来源。历史仅按已列出的 sourceId 读取，不要推算序号。当前稿按路径读取。')
               const unfinished = draft ? source.requests.find(request => request.requestId === draft.requestId)?.argumentDrafts?.[draft.index] : undefined
               const originalTool = rawTool ? source.tools.find(tool => tool.callId === rawTool.callId
                 && tool.state === 'returned' && tool.result !== undefined) : undefined
@@ -6869,7 +6894,8 @@ export class ExecutionEngine {
     if (!record.workflow || record.steering?.length || record.taskContinuedFrom || record.delegatedBy) return false
     if (!active.ordinary && !(record.input.workflow && isStudioInstruction(record.input.originalInstruction ?? record.input.instruction))) return false
     const sources = await this.workflowSources(record)
-    if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources), active.studioBindings)) return false
+    if (!studioMaterialsSettled(record, id => workflowOutputValue(record.workflow!, id, sources), active.studioBindings,
+      active.creation ? active.sourceVersions : undefined)) return false
     const report = studioDeliveryReport(record.workflow, sources, active.fixedStudio)
     if (!report || executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
     const checks = active.studioBindings?.size ? await reviewStudioPages({
@@ -6981,7 +7007,7 @@ export class ExecutionEngine {
         await active.steeringAcceptance?.catch(() => undefined)
         await this.applySteering(active)
         if (active.stopped) return false
-        if (record.workflow?.status === 'completed' && !workflowHandoffGoals(record)
+        if (record.workflow?.status === 'completed' && !active.creation?.followUp && !workflowHandoffGoals(record)
           && (await this.handoffStudio(active) || await this.handoffSavedProgram(active))) return false
         if (active.fixedStudio && record.workflow && !record.steering?.length) {
           const remaining = Object.values(record.workflow.nodes).flatMap(node => node.error ?? node.reason ?? [])
@@ -7002,8 +7028,12 @@ export class ExecutionEngine {
         }
         // The library entry starts a graph. Only coordination or recovery needs its full controls.
         if (active.ordinary && record.workflow && active.professional) {
-          active.ordinary = false
           active.entryMenu = undefined
+          if (active.creation?.followUp && record.workflow.status === 'completed') {
+            // The author asked to keep working on the delivered files. Keep
+            // the normal desktop tools instead of expanding all graph controls.
+            active.tools = active.tools.filter(tool => tool.name !== 'workflow' && tool.name !== LOAD_TOOLS)
+          } else active.ordinary = false
         }
         return true
       }
@@ -7470,6 +7500,7 @@ export class ExecutionEngine {
             if (tool.state === 'returned') { await this.execute(active, tool, tool.result); return }
             await active.steeringAcceptance?.catch(() => undefined)
             if (workflowSignature() !== workflowAtDispatch) {
+              if (active.creation && record.workflow) active.creation.followUp = true
               supersededRound = true; await this.cancelUnstartedForSteering(active, tool, 'workflow'); return
             }
             if (userSteeringCount(record) > steeringAtDispatch) supersededRound = true
@@ -7500,12 +7531,12 @@ export class ExecutionEngine {
             if (active.ordinary && tool.call.name === LOAD_TOOLS) {
               const requested = input && typeof input === 'object' && 'names' in input ? input.names : undefined
               active.entryMenu = undefined
-              if (active.tools.includes(planDiscovery) && Array.isArray(requested) && requested.includes('workflow')) {
+              if ((active.creation || active.tools.includes(planDiscovery)) && Array.isArray(requested) && requested.includes('workflow')) {
                 // Keep an already offered recipe usable alongside the author's plan.
-                const recipe = active.tools.find(t => t.name === planStartTool.name)
-                const workflow = recipe ? { ...planStartTool, description: planStartTool.description + recipe.description,
-                  inputSchema: { type: 'object', anyOf: [planStartTool.inputSchema, recipe.inputSchema] } } : planStartTool
-                active.tools = [...active.tools.filter(t => t.name !== LOAD_TOOLS && t !== recipe), workflow]
+                const previous = active.tools.find(t => t.name === planStartTool.name)
+                const workflow = withCreationEntry(planStartTool, active.creation ? active.creation.recipe : previous)
+                active.tools = [...active.tools.filter(t => t.name !== LOAD_TOOLS && t !== previous), workflow]
+                active.creation = undefined
                 active.planLoaded = true
                 // An explicit request for just the plan should not resend the whole desktop catalog.
                 // The ordinary menu is one tools.load({}) away if the author changes direction.

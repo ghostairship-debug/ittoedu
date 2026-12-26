@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import path from 'node:path'
+import { sourceDocumentVersion } from '../../../shared/workbench/document'
 import { pageTableSource, savedTable } from './tableWorkflow'
 import { workbookReference } from './workbookBrief'
 import { savedPdf } from './pdfWorkflow'
@@ -430,7 +432,8 @@ type WorkerInputs = Pick<DelegationJobSnapshot, 'inputs'>
 
 /** Only the terminal job's actual projection and assembled locators can settle a compiled binding. */
 export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: string) => unknown,
-  bindings?: ReadonlyMap<string, import('../../../shared/workbench/workflowDiscovery').WorkflowMaterialInput[]>) {
+  bindings?: ReadonlyMap<string, import('../../../shared/workbench/workflowDiscovery').WorkflowMaterialInput[]>,
+  previews?: ReadonlyMap<string, { version: string }>) {
   const covered: { source: string; sourceVersion: string }[] = []
   const verified = new Map<string, string>()
   for (const node of record.workflow!.definition.nodes) {
@@ -481,6 +484,25 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
       continue
     }
     const plan = node.materialHandoff
+    // Plain native authors also have frozen input receipts. Use a pinned
+    // document only at the revision seen by the parent, never just by name.
+    if (!plan && node.singlePass && previews && record.input.workspaceRoot && Array.isArray(delegation?.sources)) {
+      const result = output(node.id) as { kind?: string; data?: WorkerInputs & { snapshot?: WorkerInputs } } | undefined
+      const frozen = result?.kind === 'read' ? (result.data?.snapshot ?? result.data)?.inputs : undefined
+      for (const item of frozen ?? []) {
+        if (!item.version || !delegation.sources.includes(item.source)) continue
+        const absolute = path.resolve(record.input.workspaceRoot!, item.source)
+        const seen = previews.get(absolute)
+        if (seen && seen.version !== item.version && seen.version !== 'sha256:' + item.version) return false
+        const pin = workflowMaterialPin(record.input.workspaceRoot, record.input.fileContext, item.source)
+        if (pin) verified.set(pin.path, pin.fileVersion === item.version ? item.version : seen?.version ?? item.version)
+        const documents = record.input.documents.map(doc =>
+          doc.pinned && doc.epoch && doc.revision !== undefined &&
+            sourceDocumentVersion({ documentId: doc.documentId, epoch: doc.epoch, revision: doc.revision }) === item.version
+            ? { ...doc, pinned: false } : doc)
+        record = { ...record, input: { ...record.input, documents } }
+      }
+    }
     if (!plan) continue
     if (!plan.allowed || !node.singlePass || !isDeepStrictEqual(bindingRecords(plan.binding), plan.consumedMaterials)
       || !isDeepStrictEqual(delegation?.sources, materialSources(plan))) return false

@@ -836,7 +836,7 @@ export class DelegationJobService {
         document: input.documentGrant!, paths: [...new Set([input.intent.target!.path, ...(input.intent.target!.paths ?? [])])], sources }) : undefined
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
         if (materialAuthor) job.materialHandoff = true
-        else if (Array.isArray(workflowInputs?.provided?.materials) && input.intent.sources?.length) {
+        else if ((context?.singlePass || Array.isArray(workflowInputs?.provided?.materials)) && input.intent.sources?.length) {
           job.inputs = sources.filter(file => input.intent.sources?.includes(file.source))
             .map(({ source, version }) => ({ source, version }))
         }

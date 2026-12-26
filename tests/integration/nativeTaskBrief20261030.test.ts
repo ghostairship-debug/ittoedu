@@ -23,7 +23,7 @@ it('hands a named source author the complete frozen current input once, retainin
     capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unknown' } } }
   const parent: ExecutionRunRecord = { schemaVersion: 1, version: 1, runId: 'parent', status: 'running', createdAt: 1, updatedAt: 1,
     messages: [], initialMessageCount: 0, requests: [], tools: [], input: { conversationId: 'parent', taskId: 'parent',
-      instruction: 'PRIVATE_PARENT', selection, documents: [], permission: 'workspace' } }
+      instruction: 'PRIVATE_PARENT', selection, workspaceRoot: path.resolve('original'), documents: [], permission: 'workspace' } }
   const start = vi.fn<NativeExecutionEnginePort['start']>(async (input, _continuation, prepared) => {
     const child = { ...parent, runId: 'child', input }
     await prepared?.(child)
@@ -40,8 +40,8 @@ it('hands a named source author the complete frozen current input once, retainin
     disk: async source => ({ name: source, bytes: new TextEncoder().encode(source === 'rows.csv' ? 'x,y\n1,7' : 'OLD_DISK'), version: 'v1' }),
   })
   expect(draft.version).toBe('document:doc:current:7')
-  const generate = async (materials: PreparedTaskSource[], dependencies = {}) => {
-    const current = { id: 'n1', task: '任意交互形式', textProduct: 'view.html', singlePass: true, inputs: { dependencies } }
+  const generate = async (materials: PreparedTaskSource[], dependencies = {}, task = '任意交互形式') => {
+    const current = { id: 'n1', task, textProduct: 'view.html', singlePass: true, inputs: { dependencies } }
     const requirements = createNativeTaskRequirementsSource(parent, { current, context: { mode: 'isolated', shared: '用于课堂' } })
     const before = start.mock.calls.length
     await runner.run({ runId: 'parent', jobId: 'job', taskId: 'task', copyRoot: path.resolve('candidate'), permission: 'workspace',
@@ -51,6 +51,9 @@ it('hands a named source author the complete frozen current input once, retainin
   }
   const instruction = await generate([draft, table])
   expect(instruction).toContain('任意交互形式')
+  expect(instruction).toContain('该 HTML 文件的完整源码')
+  expect(instruction).not.toContain('单文件')
+  expect(await generate([], {}, '仅交付离线单文件 HTML')).toContain('仅交付离线单文件 HTML')
   expect(instruction).toContain('用于课堂')
   expect(instruction?.match(/用户未存的图例/g)).toHaveLength(1)
   expect(instruction).toContain('rows.csv')
@@ -60,6 +63,20 @@ it('hands a named source author the complete frozen current input once, retainin
   expect(await generate([draft, { ...table, bytes: new Uint8Array(80_000) }])).toBeUndefined()
   expect(await generate([], { read: { output: { kind: 'read', data: { text: '仅第 1 页', source: 'more', nextOffset: 5 } } } }))
     .toBeUndefined()
+  const read = (text: string, extra = {}) => ({ read: { output: { kind: 'read', data: { source: draft.source, text, ...extra } } } })
+  const full = '完整材料'.repeat(1100) + '文末'
+  expect(await generate([table], read(full))).toContain(full)
+  expect(await generate([table], read(full.repeat(2)))).toBeUndefined()
+  expect(await generate([], read('仅最后一页', { offset: 20 }))).toBeUndefined()
+  const page = read('摘录', { version: draft.version, offset: 2, nextCursor: 'more' })
+  const fromOriginal = await generate([draft, table], page)
+  expect(fromOriginal).toContain('用户未存的图例')
+  expect(fromOriginal).not.toContain('摘录')
+  expect(await generate([{ ...draft, version: 'changed' }], page)).toBeUndefined()
+  const pathRead = (dir: string) => read('部分原稿', { source: undefined, path: path.resolve(dir, draft.source),
+    version: draft.version, truncated: true })
+  expect(await generate([draft, table], pathRead('original'))).toContain('用户未存的图例')
+  expect(await generate([draft, table], pathRead('other'))).toBeUndefined()
 })
 
 it('shows the web author only directly linked generated images, paired with their frozen relative paths on the first request', async () => {

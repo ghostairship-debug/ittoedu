@@ -200,16 +200,36 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   const nodes = record(raw.fullObservation) && Array.isArray(raw.fullObservation.elements)
     ? ['data', 'fullObservation', 'elements'] : Array.isArray(raw.elements) ? ['data', 'elements'] : undefined
   const field = read.tool === 'operation.read' ? 'path=' : 'keys='
-  const nodeRead = !nodes ? '' : (sourceId ? '全部控件可在 sourceId 后加 #/' + nodes.join('/') + '。'
-    : '全部控件用 ' + field + JSON.stringify(nodes) + '。') + (raw.elementsPage ? '按名称查当前页用 view.observe 的 query。' : '')
-  const fullObservationSource = { ...(sourceId && { sourceId }), read,
-    notice: '可按此来源读完整状态。' + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
+  const nodeRead = !nodes ? '' : (sourceId ? '全部控件追加 #/' + nodes.join('/') + '。'
+    : '全部控件用 ' + field + JSON.stringify(nodes) + '。') + (raw.elementsPage ? '查当前页用 view.observe query。' : '')
+  const history = sourceId && read.tool === 'file.read' && read.input.source === 'history'
+  const fullObservationSource = { ...(sourceId && { sourceId }), ...(!history && { read }),
+    notice: (history ? 'file.read 传 source=history 和 sourceId。' : '按 read 取原回执。') + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
       : data.image ? sourceId ? 'imageIndexes 取原图。' : '原图用 ' + field + '["images",0]。'
       : data.detail === 'state' ? '本次未截图。' : '') }
   const action = !!data.actionReceipt || !!data.check
   const budget = action ? observationBytes.action : observationBytes.initial
-  const complete = { ...page, data: { ...data, fullObservationSource } }
-  if (modelJsonFits(complete, budget)) return complete
+  if (modelJsonFits({ ...page, data: { ...data, fullObservationSource } }, budget)) {
+    if (name === 'view.observe' && (data.source === 'isolated-html-preview' || data.source === 'live-html-preview')) {
+      // One frame often repeats the same long preview URL three times.
+      // Preserve distinct frame addresses, geometry and every current handle.
+      if (record(data.identity) && data.currentUrl && data.currentUrl === data.identity.url) {
+        delete data.currentUrl
+        const scope = data.observationScope
+        if (record(scope) && Array.isArray(scope.frames) && scope.frames.length === 1
+          && scope.frames[0]?.status === 'observed' && scope.frames[0].url === data.identity.url) {
+          const { url: _same, ...frame } = scope.frames[0]
+          data.observationScope = { ...scope, frames: [frame] }
+        }
+      }
+      if (Array.isArray(data.elements)) data.elements = data.elements.map(item => {
+        if (!record(item) || item.text !== item.label) return item
+        const { text: _label, ...control } = item
+        return control
+      })
+    }
+    return { ...page, data: { ...data, fullObservationSource } }
+  }
   const prior = previous?.kind === 'read' && record(previous.data) ? previous.data : undefined
   return compactObservation(page, data, prior, raw.fullObservation, fullObservationSource, budget)
 }
@@ -234,7 +254,8 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
   snapshot: unknown, fullObservationSource: object, budget: number): ToolResult {
   const { elements, structure, observationScope, renderedContent, runtimeDiagnostics, navigation,
     currentUrl, identity, check, actionReceipt, image, ...facts } = data
-  const basis = actionReceipt && observationBasis(data, previous)
+  const samePreview = observationBasis(data, previous)
+  const basis = actionReceipt && samePreview
   // Page boundaries may move after a click. Compare snapshots, never the first
   // page against all previous controls (which would invalidate unseen handles).
   const current = basis && record(snapshot) && Array.isArray(snapshot.elements) ? snapshot.elements : elements
@@ -274,17 +295,76 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
       status: batch.status, fault: batch.fault, observationStep: batch.observationStep, stepCount: batch.stepCount,
-      steps: batch.steps.map(({ index, tool, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
-        index, tool, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
+      steps: batch.steps.map(({ index, tool, action, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
+        index, tool, action, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
         ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
         ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
       })),
     } : batch
     const essential = { actionReceipt: hit, check: outcome, identity: target }
+    // In the same live preview the original receipt already named the URL,
+    // run and lease. Keep the revision and load that own these fresh facts.
+    if (record(batch) && record(target) && samePreview && data.currentUrl === target.url) {
+      const { url: _url, runId: _run, leaseId: _lease, ...identity } = target
+      essential.identity = identity
+    }
     const envelope = { ...page, data: { fullObservationSource: source, partial: true, ...essential } }
     const capacity = budget - modelJsonBytes(envelope) - 8
     if (capacity < 0) return { ...page, data: { fullObservationSource: source, partial: true,
       actionReceipt: hit, check: outcome } }
+    if (record(batch) && Array.isArray(batch.steps) && record(outcome) && Array.isArray(outcome.steps)) {
+      // A generic preview of 'rest' used to spend the remaining bytes on
+      // empty controls and scope metadata, dropping every actual change.
+      // Keep the last step's own evidence next to it, including a failed step
+      // after the last successful capture. Never attribute a previous hit to it.
+      const fields: ObservationData = envelope.data
+      let room = capacity
+      const put = (to: ObservationData, key: string, value: unknown) => {
+        if (value === undefined || !modelJsonFits({ [key]: value }, room)) return false
+        room -= modelJsonBytes({ [key]: value }) - 1
+        to[key] = value
+        return true
+      }
+      const sample = (key: string, items: unknown, limit = Infinity) => {
+        // Even an empty diagnostics array identifies a retireable observation.
+        if (!Array.isArray(items) || (!items.length && key !== 'diagnostics')) return
+        const values: unknown[] = []
+        if (!put(fields, key, values)) return
+        for (const item of items) {
+          if (values.length === limit || !modelJsonFits([item], room)) break
+          values.push(item)
+          room -= modelJsonBytes(item) + 1
+        }
+        if (values.length < items.length) {
+          if (!values.length) delete fields[key]
+          put(fields, key + 'Total', items.length)
+        }
+      }
+      for (const key of ['source', 'generation', 'image', 'viewport', 'pageIndex', 'detail']) put(fields, key, data[key])
+      if (record(target) && data.currentUrl !== target.url) put(fields, 'currentUrl', data.currentUrl)
+      const last = batch.steps.at(-1), step = outcome.steps.at(-1)
+      if (last && step) {
+        put(step, 'message', last.message)
+        put(step, 'target', last.target)
+        if (last.expectation) put(step.expectation, 'actual', last.expectation.actual)
+      }
+      sample('errors', data.errors)
+      sample('diagnostics', data.diagnostics)
+      sample('observationIssues', data.observationIssues, 2)
+      if (record(data.quickFacts)) {
+        const { issues, ...facts } = data.quickFacts
+        if (Array.isArray(issues) && issues.length > 2)
+          put(fields, 'quickFacts', { ...facts, issues: issues.slice(0, 2), issuesTotal: issues.length })
+        else put(fields, 'quickFacts', data.quickFacts)
+      }
+      if (last?.changes) {
+        const { appeared, disappeared } = last.changes
+        if (!put(step, 'changes', { appeared: appeared.slice(0, 2), disappeared: disappeared.slice(0, 2) }))
+          put(step, 'changes', { appeared: appeared.slice(0, 1), disappeared: disappeared.slice(0, 1) })
+      }
+      sample('availableTargets', data.availableTargets, 3)
+      return envelope
+    }
     const preview = capacity >= 1024 && boundedModelValue(rest, { maxBytes: capacity, prioritizeScalars: true }).value
     return record(preview) ? { ...envelope, data: { ...envelope.data, ...preview } } : envelope
   }

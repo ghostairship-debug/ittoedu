@@ -3,6 +3,7 @@ import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
@@ -23,13 +24,9 @@ export function hasChangedSourcePreview(versions: ReadonlyMap<string, SourcePrev
   return revision < current.revision && preview.version === sourceDocumentVersion(current, revision)
 }
 
-/** Supply pinned sources without following imports or proposing a destination.
- * Keep the version seen by the author for conflict checks on later edits. */
-export async function prepareSourceContext(run: PresetRead, files: AgentFileService,
-  versions: Map<string, SourcePreview>): Promise<ModelChatMessage | undefined> {
-  const { input, documentPaths } = run.record
+function wholeFilePins(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']) {
   const { fileContext: context, workspaceRoot: root } = input
-  if (!root || run.permission === 'read-only' || context?.officeCard || context?.storyboard) return
+  if (!root || context?.officeCard || context?.storyboard) return []
   const paths = new Map<string, string>()
   const pin = (name: string) => {
     const file = path.resolve(root, name)
@@ -42,17 +39,36 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   for (const ref of context?.references ?? []) {
     if (ref.pinned && !ref.focus && ref.scope === 'file') pin(ref.path)
   }
+  return [...paths.values()].map(file => path.relative(root, file).split(path.sep).join('/'))
+}
+
+/** The worker freezes whole pinned originals even if the parent's preview was omitted. */
+export function pinnedSourceFiles(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']): string[] {
+  return wholeFilePins(input, documentPaths).filter(file => {
+    const kind = fileCapabilities(file).sourceKind
+    return kind === 'text' || kind === 'markdown'
+  })
+}
+
+/** Supply pinned sources without following imports or proposing a destination.
+ * Keep the version seen by the author for conflict checks on later edits. */
+export async function prepareSourceContext(run: PresetRead, files: AgentFileService,
+  versions: Map<string, SourcePreview>): Promise<ModelChatMessage | undefined> {
+  const { input, documentPaths } = run.record
+  const root = input.workspaceRoot
+  if (!root || run.permission === 'read-only') return
+  const paths = wholeFilePins(input, documentPaths)
   // A single table has its own entry. Mixed pins share the existing source
   // budget, without duplicating an attachment or material handoff.
-  const mixed = paths.size > 1 && !input.inputContext?.attachments.length && !input.materials
+  const mixed = paths.length > 1 && !input.inputContext?.attachments.length && !input.materials
   const parts: string[] = [], missing: string[] = []
   let remaining = sourceBudget
-  for (const file of paths.values()) {
-    if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(file)
-      && !(mixed && /\.(?:txt|md|markdown|csv|tsv|json)$/i.test(file))) continue
-    const requested = path.relative(root, file).split(path.sep).join('/')
+  for (const requested of paths) {
+    if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(requested)
+      && !(mixed && /\.(?:txt|md|markdown|csv|tsv|json)$/i.test(requested))) continue
     if (remaining <= requested.length) { missing.push(requested); continue }
     try {
+      const file = path.resolve(root, requested)
       const current = await readPresetMaterial(run, files, file)
       if (path.relative(file, current.path)) { missing.push(requested); continue }
       const name = path.relative(root, current.path).split(path.sep).join('/')

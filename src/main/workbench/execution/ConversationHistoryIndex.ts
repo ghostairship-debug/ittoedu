@@ -2,10 +2,10 @@ import path from 'node:path'
 import { validHomePath, type ConversationRecord } from '../../../shared/workbench/conversations'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
-import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { contextMessageId } from './ExecutionContextProjection'
 import { executionFinalReply } from './executionOutcome'
-import { knownApplication, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
+import { committedFact, exportFact, knownApplication, persistedFilePath, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
 import { replyResources } from './directHtml'
 import type { PageSource } from '../../../shared/html/pageSources'
@@ -69,6 +69,41 @@ export function isFrozenHistorySource(context: InputContext['context'] | undefin
     && (provenance.id === sourceId || provenance.historySourceIds?.includes(sourceId) === true)) === true
 }
 
+// Only the writer's receipt or the document's recorded binding locates a file.
+// An export and a copy have their own destination, distinct from the source.
+function operationPath(run: ExecutionRunRecord, tool: ExecutionToolRecord) {
+  const { call: { name }, result } = tool
+  const saved = saveFact(name, result)
+  if (saved) {
+    const binding = run.documentBindings?.[saved.documentId]
+    // A host-only GLX handoff follows the binding through renames.
+    return binding?.path ?? (tool.origin !== 'host' ? saved.path : undefined)
+  }
+  const exported = exportFact(name, result)
+  if (exported?.status === 'written') return exported.path
+  if (name === 'file.copy' && result?.kind === 'read') {
+    const items = (result.data as { operation?: { items?: { status: string; targetPath?: string }[] } })?.operation?.items
+    return items?.length === 1 && items[0]?.status === 'success' ? items[0].targetPath : undefined
+  }
+  const document = committedFact(name, result)
+  if (document) {
+    const file = run.documentBindings?.[document.documentId]?.path ?? run.documentPaths?.[document.documentId]
+    if (file) return file
+    if ((name === 'file.patch' || name === 'file.write') && result?.kind === 'read')
+      return (result.data as { path?: string }).path
+  }
+  return persistedFilePath(tool)
+}
+
+function historyNote(run: ExecutionRunRecord, shown?: Set<string>) {
+  if (!run.workingNote) return
+  const { goal, userConstraints, ...note } = studioModelNote(run, run.workingNote)
+  const extra = userConstraints.filter(text => !shown?.has(text))
+  const fields = Object.entries(note).filter(([, value]) => value?.length)
+  if (!shown?.has(goal) || extra.length || fields.length)
+    return { ...(!shown?.has(goal) && { goal }), ...(extra.length && { userConstraints: extra }), ...Object.fromEntries(fields) }
+}
+
 /** One index entry per real conversation message; original run payloads never recursively copy into new tasks. */
 export async function conversationHistoryIndex(conversation: ConversationRecord,
   readRun: (runId: string) => Promise<ExecutionRunRecord | null>): Promise<{ context: InputContext['context']; hasImages: boolean }> {
@@ -77,6 +112,7 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
   const cache = new Map<string, ExecutionRunRecord | null>(), entries: InputContext['context'][number][] = []
   const lastAssistantIndex = new Map<string, number>()
   const lastRunEntry = new Map<string, number>()
+  const shownUserText = new Map<string, Set<string>>()
   for (const [position, message] of history.entries()) if (message.runId) lastRunEntry.set(message.runId, position)
   for (const [position, message] of history.entries()) {
     if (message.runId && !cache.has(message.runId)) cache.set(message.runId, await readRun(message.runId).catch(() => null))
@@ -114,19 +150,21 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     const sourceId = contextMessageId(run.runId, index), maxChars = message.role === 'user' ? visibleText.length : 8000
     const attachments = message.role === 'user' ? run.initialPayload?.explicitAttachments ?? [] : []
     const text = message.role === 'user' ? visibleText : excerpt(visibleText)
+    if (message.role === 'user') {
+      const shown = shownUserText.get(run.runId) ?? new Set<string>()
+      shown.add(text)
+      shownUserText.set(run.runId, shown)
+    }
     const continuity = lastRunEntry.get(run.runId) === position ? {
-      workingNote: run.workingNote && studioModelNote(run, run.workingNote), contentSummary: run.compacted?.summary,
+      workingNote: historyNote(run, shownUserText.get(run.runId)), contentSummary: run.compacted?.summary,
       summaryThroughMessage: run.compacted?.summaryThroughMessage,
       completedOperations: (run.tools ?? []).flatMap(tool => {
         if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return []
         const status = serviceToolOutcome(tool.call.name, tool.result)?.status
         if (!knownApplication(tool.call.name, tool.result) && status !== 'saved' && status !== 'written' && status !== 'pending' && status !== 'unknown') return []
-        // A host-only handoff has no final assistant message. Follow the saved GLX
-        // binding through renames; a tool argument is not a saved destination.
-        const save = saveFact(tool.call.name, tool.result)
-        const binding = save && run.documentBindings?.[save.documentId]
-        const workspacePath = binding && run.input.workspaceRoot
-          ? path.relative(run.input.workspaceRoot, binding.path).split(path.sep).join('/') : undefined
+        const file = operationPath(run, tool)
+        const workspacePath = typeof file === 'string' && path.isAbsolute(file) && run.input.workspaceRoot
+          ? path.relative(run.input.workspaceRoot, file).split(path.sep).join('/') : undefined
         const position = run.messages.findIndex(message => message.role === 'tool' && message.tool_call_id === tool.providerCallId)
         return [{ ...(position >= 0 ? { sourceId: contextMessageId(run.runId, position) } : { callId: tool.callId }),
           ...(validHomePath(workspacePath) ? { workspacePath } : {}),
@@ -136,8 +174,9 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     } : undefined
     const historySourceIds = continuity?.completedOperations.flatMap(item => 'sourceId' in item && item.sourceId ? [item.sourceId] : []) ?? []
     entries.push({ message: { role: message.role, content: JSON.stringify({ sourceId, text,
-      characters: visibleText.length, truncated: visibleText.length > maxChars, attachmentCount: attachments.length,
-      attachmentNames: attachments.slice(0, 8).map(item => item.name), attachmentsTruncated: attachments.length > 8,
+      ...(visibleText.length > maxChars && { characters: visibleText.length, truncated: true }),
+      ...(attachments.length && { attachmentCount: attachments.length,
+        attachmentNames: attachments.slice(0, 8).map(item => item.name), attachmentsTruncated: attachments.length > 8 }),
       ...(continuity ? { continuity } : {}),
       notice: '历史索引。原消息、分页文本和所选图片用 file.read 传 source=history 和 sourceId 回读。原附件来源用 file.list 传 source=material 查看。仅当前显式输入自动发送原件。' }) },
       provenance: { kind: 'history', id: sourceId, ...(historySourceIds.length ? { historySourceIds } : {}) } })
