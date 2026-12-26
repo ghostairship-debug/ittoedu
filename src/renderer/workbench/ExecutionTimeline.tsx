@@ -736,6 +736,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     return () => resize.disconnect()
   }, [])
   const latest = () => { follow.current = true; setFollowing(true); anchor.current = null; void requestPage({}) }
+  const newer = page.total - page.end
+  const latestLabel = newer > 0 ? `回到最新（${newer} 条新记录）` : '回到最新'
   useLayoutEffect(() => {
     if (!latestRequest || latestRequest === latestSeen.current || latestRequest.conversationId !== page.conversationId) return
     latestSeen.current = latestRequest; latest()
@@ -835,8 +837,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     {page.end < page.total && <button type="button" disabled={busy} onClick={() => { follow.current = false; setFollowing(false); void requestPage({ start: page.end, limit: PAGE_SIZE }) }}>读取更后记录</button>}
   </section>
     {!following && <div className="execution-timeline__navigation">
-      <button type="button" className="execution-timeline__latest" onClick={latest}>
-        <ArrowDown size={14} aria-hidden="true" />回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}
+      <button type="button" className="execution-timeline__latest" aria-label={latestLabel} title={latestLabel} onClick={latest}>
+        <ArrowDown size={16} aria-hidden="true" />
+        {newer > 0 && <span aria-hidden="true">{newer > 99 ? '99+' : newer}</span>}
       </button>
     </div>}
   </>

@@ -58,7 +58,9 @@ it('pauses on a single line of upward scrolling and follows again at the fractio
   height += 120
   rerender(view(2))
   expect(host.scrollTop).toBe(676)
-  expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+  const jump = screen.getByRole('button', { name: '回到最新' })
+  expect(jump).toBeVisible()
+  expect(jump).toHaveAttribute('title', '回到最新')
   host.scrollTop = height - host.clientHeight - .5
   fireEvent.scroll(host)
   expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
@@ -555,7 +557,11 @@ it('pages 5000 records and preserves scrolled position, focused input, and expan
   expect(document.activeElement).toBe(input)
   fireEvent.click(screen.getByRole('button', { name: /读取更早记录/ }))
   expect(pageEntries()).toHaveLength(100)
-  fireEvent.click(screen.getByRole('button', { name: /回到最新/ }))
+  const jump = screen.getByRole('button', { name: '回到最新（100 条新记录）' })
+  expect(jump).toHaveAttribute('title', '回到最新（100 条新记录）')
+  expect(jump).toHaveTextContent('99+')
+  expect(document.activeElement).toBe(input)
+  fireEvent.click(jump)
   expect(pageEntries()).toHaveLength(100)
   expect(host.scrollTop).toBe(10000)
 })

@@ -125,16 +125,25 @@
   > button { max-width: min(310px, 62%); margin: 0; }
 }
 .execution-timeline__page{justify-self:start}
-/* Keep the jump action out of the message grid. Showing it must not move
-   the scroll boundary or intercept clicks elsewhere on the same line. */
+/* Keep the scroll boundary fixed and leave room for keyboard focus above the arrow. */
+.execution-assistant__history:has(> .execution-timeline__navigation) {
+  scroll-padding-block-end: min(50%, 54px);
+}
 .execution-timeline__navigation {
   position: sticky; bottom: 8px; height: 0; z-index: 2; display: flex;
   align-items: flex-end; justify-content: flex-end; pointer-events: none;
 }
 .execution-timeline__navigation > .execution-timeline__latest {
-  display: flex; align-items: center; gap: 5px; pointer-events: auto;
-  padding: 6px 11px; border-radius: 16px; color: var(--accent); background: var(--panel-bg);
-  border: 1px solid var(--accent-edge); box-shadow: var(--shadow-sm); font-size: 12px;
+  position: relative; display: grid; place-items: center; pointer-events: auto;
+  width: 28px; height: 28px; padding: 0; border-radius: 50%; color: var(--accent); background: var(--panel-bg);
+  border: 1px solid var(--accent-edge); box-shadow: var(--shadow-sm);
+}
+.execution-assistant__main > .execution-assistant__history > .execution-timeline__navigation > .execution-timeline__latest {
+  margin-inline-end: -10px;
+}
+.execution-timeline__latest > span {
+  position: absolute; top: -10px; right: 0; min-width: 15px; padding: 0 3px; border-radius: 8px;
+  font-size: 10px; line-height: 15px; color: var(--on-accent); background: var(--accent);
 }
 .execution-timeline__blob { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 
