@@ -12,9 +12,14 @@
   grid-column: 4; grid-row: 1; min-width: 0; min-height: 0; overflow: hidden;
   position: relative; background: var(--panel-bg); border-left: 1px solid var(--border);
 }
+.workspace-grid[data-pinned=false] {
+  --inspector-width: 255px;
+  --inspector-inset: 6px;
+}
 .workspace-grid[data-pinned=false] > .workspace-inspectors {
-  grid-column: 3 / 4; position: absolute; inset: 46px 6px calc(var(--assistant-clearance) + 6px) auto;
-  z-index: 15; width: min(255px, 100% - 12px); border: 1px solid var(--border);
+  grid-column: 3 / 4; position: absolute;
+  inset: 46px var(--inspector-inset) calc(var(--assistant-clearance) + var(--inspector-inset)) auto;
+  z-index: 15; width: min(var(--inspector-width), 100% - 2 * var(--inspector-inset)); border: 1px solid var(--border);
   border-radius: 10px; box-shadow: var(--shadow-md);
 }
 .workspace-grid .studio-side-host[hidden], .workspace-grid .workspace-inspectors[hidden] { display: none; }

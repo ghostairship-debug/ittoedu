@@ -279,13 +279,16 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     if (!inspectorHost) setPanel(true)
     else if (!surface?.inspectorVisible) surface?.showInspector?.()
     setPropertiesOpen(true)
-    if (editText) requestAnimationFrame(() => textInput.current?.select())
+    if (editText) requestAnimationFrame(() => {
+      textInput.current?.focus()
+      textInput.current?.select()
+    })
   }
   const insert = (type: LayerKind) => {
     setHand(false)
     const width = board.width * (type === 'text' ? .62 : .32), height = type === 'text' ? board.height * .2 : Math.min(width, board.height * .42)
     append([newLayer(type, { width, height, fontSize: Math.max(1, Math.round(board.width / 20)), x: (board.width - width) / 2, y: (board.height - height) / 2 })])
-    if (type === 'text' && panelVisible) showProperties(true)
+    if (type === 'text') showProperties(true)
   }
   const imageLayer = (name: string, image: Blob, originalWidth: number, originalHeight: number, index = 0) => {
     const ratio = Math.min(board.width * .65 / originalWidth, board.height * .65 / originalHeight, 1)

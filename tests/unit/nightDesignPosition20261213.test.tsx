@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { StudioDesign } from '../../src/renderer/workbench/studio/StudioDesign'
 import { newDesign, newLayer, type DesignBoard } from '../../src/renderer/workbench/studio/designBoard'
@@ -19,6 +20,19 @@ async function open(board: DesignBoard) {
   }
 }
 const savedLayers = () => vi.mocked(saveDesign).mock.calls.at(-1)![2].boards[0].layers
+
+it('edits the new text immediately when layers were collapsed, including Backspace', async () => {
+  const user = userEvent.setup()
+  const click = await open(newDesign())
+  await click('图层')
+  await click('矩形')
+  expect(screen.getByLabelText('图层')).toHaveAttribute('aria-pressed', 'false')
+  await click('文字')
+  const text = screen.getByLabelText('图层文字')
+  await waitFor(() => expect(text).toHaveFocus())
+  await user.keyboard('海岸1{Backspace}')
+  expect(savedLayers()).toMatchObject([{ type: 'rectangle' }, { type: 'text', text: '海岸' }])
+}, 30000)
 
 it('keeps redo available when a multi-selection already at the front is moved up', async () => {
   const layers = ['底层', '中层', '顶层'].map(name => newLayer('rectangle', { name }))
