@@ -86,6 +86,26 @@ it('distinguishes a live web selection from a placed object and keeps same-named
   expect(screen.queryByText('网页内容 · 已选 2 项')).not.toBeInTheDocument()
 })
 
+it('identifies same-named web imports and their styles by page while opening the exact original', () => {
+  const roots = ['web/b9804957-d00d-4e94-8772-4b10fe5e4510/', 'web/a4a261aa-ebcc-4b51-8c0c-cb43e9185812/']
+  const { open } = mount([], false, false, false, project => {
+    roots.forEach((root, i) => {
+      project.deck.pages[i].path = root + '观察.html'
+      project.files[root + '观察.html'] = '<link rel="stylesheet" href="观测.css">'
+      project.files[root + '观测.css'] = 'body{color:' + (i ? 'navy' : 'green') + '}'
+    })
+  })
+  const source = screen.getByLabelText('工程原件')
+  expect(source).toHaveDisplayValue('第 1 页 · 观察.html')
+  expect(source).toHaveAttribute('title', roots[0] + '观察.html')
+  const blue = roots[1] + '观测.css'
+  change('工程原件', blue)
+  expect(source).toHaveDisplayValue('第 2 页 · 观测.css')
+  expect(source).toHaveAttribute('title', blue)
+  fireEvent.click(button('打开原件'))
+  expect(open).toHaveBeenCalledWith(blue)
+})
+
 it('keeps the exact dragged coordinate when editing a different axis', async () => {
   const x = 136.81632653061223
   const { project, apply } = mount(['a'], false, false, false, p => { p.canvas.blocks[0].frame.x = x })

@@ -77,7 +77,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
   const sources = useMemo(() => [...Object.keys(files), ...manifest.media ?? []], [files, manifest.media])
-  const sourceLabel = useMemo(() => originalLabels(sources, 'path'), [sources])
+  const sourceLabel = useMemo(() => originalLabels(sources, 'path', deck.pages), [sources, deck.pages])
   const inlineCount = props.inlineSelectionCount ?? 0
   const [picked, setPicked] = useState<string>()
   const [view, setView] = useState<{ edit: Edit; pageId: string; id: string }>()
