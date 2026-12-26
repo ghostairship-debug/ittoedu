@@ -66,6 +66,9 @@ export default defineConfig({
   },
   worker: { format: 'es' },
   build: {
+    // Keep light-dark() native in Electron. Lowering it in :root variables
+    // resolves text against the window theme before a light paper can use it.
+    cssTarget: 'chrome123',
     rollupOptions: { input: { main: resolve(__dirname, 'index.html'), observation: resolve(__dirname, 'observation.html'), attachmentExtraction: resolve(__dirname, 'attachment-extraction.html'), pptxImport: resolve(__dirname, 'pptx-import.html') } },
     outDir: 'dist-renderer',
     emptyOutDir: true,
