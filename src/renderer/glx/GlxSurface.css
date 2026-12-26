@@ -10,7 +10,7 @@
   background: var(--canvas-workspace);
   color: var(--text-secondary);
   --glx-focus: #0b9685;
-  --glx-controls-width: 100%;
+  --glx-controls-width: calc(100% - max(var(--glx-inspector-inset, 0px), var(--glx-placement-inset, 0px)));
 }
 .glx-surface-viewport {
   position: relative;

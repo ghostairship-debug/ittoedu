@@ -156,7 +156,7 @@ export function GlxPlacementBehavior({ block, project, pageId, mode, onClose, ge
     </div>
   </> : <button type="button" disabled={blocked} onClick={() => write({ ...action, ...choice, emphasis: { seconds: .4 } })}>
     <Sparkles />{action?.pageId || action?.back ? '在跳转前加上强调' : labels[trigger] + '时强调'}</button>
-  return <section className="glx-behavior" aria-label="放置互动与动画">
+  return <section className="glx-behavior glx-placement-behavior" aria-label="放置互动与动画">
     <header><MousePointerClick /><strong>{block.name ?? block.path}</strong>
       <button type="button" aria-label="关闭放置互动" disabled={time.busy} onClick={() => void time.flush().then(ok => { if (ok) onClose() })}><X /></button></header>
     <small>{block.global ? '全局放置 · 所有适用页同步' : '仅当前放置'} · 保留原件</small>
