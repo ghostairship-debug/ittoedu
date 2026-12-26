@@ -226,6 +226,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     || selected.connection.baseURL !== connection.baseURL || selected.connection.accountId !== connection.accountId
     || (selected.connection.imageProtocol ?? null) !== connection.imageProtocol
     || selected.connection.protocol !== connection.protocol || selected.connection.auth.kind !== connection.authKind || selected.connection.billing.kind !== connection.billing.kind))
+  const changedKeyTarget = selected?.hasCredential && connection.authKind === 'api-key'
+    && (selected.connection.auth.kind !== 'api-key' || selected.connection.provider !== connection.provider.trim()
+      || selected.connection.baseURL !== connection.baseURL)
   const choose = useCallback((entry?: ExecutionConnectionView) => {
     setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setCatalogRead(undefined); setStatus(''); setError('')
     if (!entry) { setConnection(blankConnection()); return }
@@ -400,15 +403,28 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setSettings(value); onSaved?.(value)
     return value
   }
-  const saveConnection = () => perform(async () => {
+  const saveConnection = () => {
     const input = executionSettingsConnectionSchema.safeParse({ ...(selected ? { id: selectedId, expectedRevision: selected.connection.revision } : {}),
       connection, ...(apiKey ? { apiKey } : {}) })
-    if (!input.success) throw new Error('请填写供应商、完整 API 地址和账号标识；API Key 不能包含换行。')
-    const saved = await api!.saveConnection(input.data)
-    setApiKey('')
-    await refresh(); choose(saved)
-    setStatus(saved.hasCredential ? '连接设置已保存。可读取模型目录，或到“模型角色”选择模型。' : '连接设置已保存，尚未接通凭据。')
-  })
+    if (!input.success) {
+      const field = input.error.issues[0]?.path.at(-1)
+      const [label, message] = field === 'provider' ? ['供应商标识', '请填写供应商标识，可以用服务商的名称。']
+        : field === 'accountId' ? ['账号标识', '请填写账号标识，取一个便于区分的名称即可。']
+        : field === 'baseURL' ? ['API 地址', '请填写完整的 API 地址，包含 http:// 或 https://。']
+        : ['API Key', '请检查 API Key 是否完整且不含换行。']
+      setError(message); setStatus(''); setCatalogRead(undefined)
+      dialog.current?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.focus()
+      return
+    }
+    return perform(async () => {
+      const saved = await api!.saveConnection(input.data)
+      setApiKey('')
+      await refresh(); choose(saved)
+      setStatus(saved.hasCredential ? '连接设置已保存。可读取模型目录，或到“模型角色”选择模型。'
+        : saved.connection.auth.kind === 'api-key' ? '连接设置已保存。填写 API Key 并再次保存后，可读取模型目录。'
+          : '连接设置已保存，尚未接通凭据。')
+    })
+  }
   const saveRoles = () => perform(async () => {
     const selections = Object.fromEntries(executionRoles.filter(role => role !== 'compression'
       || Boolean(roles.compression.connectionId || settings?.profile.roles.compression)).map(role => {
@@ -859,7 +875,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         {connection.authKind === 'api-key' ? <label style={field}>API Key（仅写入，不回显）<input aria-label="API Key" type="password" autoComplete="new-password" value={apiKey} onChange={event => setApiKey(event.target.value)}
           placeholder={selected?.hasCredential ? '仅改账号名称可留空保留密钥；更换供应商、API 地址或协议需重新输入' : '可先保存配置，输入密钥后才可发起请求'} /></label>
           : <p style={{ margin: 0 }}>{selected?.hasCredential && !hasConnectionChanges ? 'ChatGPT 账号已登录。' : '尚未完成正式登录。先保存连接，再通过系统浏览器登录当前 ChatGPT 账号。'}</p>}
-        <small>{selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
+        <small>{apiKey ? 'API Key 尚未保存。保存连接后可读取模型目录。'
+          : changedKeyTarget ? '旧凭据不会用于新连接。请重新输入 API Key，留空将只保存配置。'
+          : selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
         <FitRow className="settings-actions">
           <button type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
           {connection.authKind === 'oauth' && <button type="button" className="primary-button" onClick={() => void startLogin()} disabled={!selected || hasConnectionChanges || !settings?.secureStorageAvailable}>登录当前 ChatGPT 账号</button>}
@@ -867,7 +885,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
             disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges || pendingKey === catalogKey(selected)}>读取模型目录</button>
           <button type="button" className="secondary-button" onClick={() => void revoke()} disabled={!selected?.hasCredential}>{connection.authKind === 'oauth' ? '退出 ChatGPT 连接' : '撤销凭据'}</button>
         </FitRow>
-        {hasConnectionChanges && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
+        {hasConnectionChanges && !apiKey && !changedKeyTarget && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
         {directory && directory.models.length > 0 && <details open><summary>模型目录{directory.source === 'cache' && '（缓存）'}</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{directory.models.map(({ id }) => <div key={id}><code>{id}</code></div>)}</div></details>}
       </fieldset>
       </details>}
