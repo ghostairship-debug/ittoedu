@@ -167,6 +167,16 @@
 }
 /* Author controls can sit at any bottom edge of a responsive page. */
 .html-preview-pane__body { margin-bottom: var(--assistant-clearance, 0px); }
+.html-document-editor__source .cm-placeholder { color: var(--text-secondary); }
+.html-preview-pane__body .html-preview-empty {
+  position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
+  max-width: calc(100% - 24px); padding: 20px 24px; border: 1px dashed var(--border);
+  border-radius: var(--radius-lg); display: grid; justify-items: center; gap: 10px;
+  background: var(--panel-bg); color: var(--green-deep);
+}
+.html-preview-empty span { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.html-preview-empty small { font-size: 13px; color: var(--text-secondary); }
+.html-preview-pane__body .html-preview-empty:hover { border-color: var(--accent); background: var(--accent-soft); }
 .html-preview-pane__body > iframe {
   position: absolute;
   display: block;

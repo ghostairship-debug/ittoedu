@@ -47,7 +47,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
-  const [mode, setMode] = useState<'preview' | 'source'>('preview')
+  // A new, empty page has no preview element to type into. Once editing has
+  // begun the author owns the view, including after undo or deleting all text.
+  const [mode, setMode] = useState<'preview' | 'source'>(() =>
+    committed.binding.kind === 'untitled' && !source && !committedSource ? 'source' : 'preview')
   const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
   // A development frame can disappear before the user clicks Save. Track
   // only modules edited on this page, not every draft in the Vite project.
@@ -370,6 +373,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     {mode === 'source' && <div className="html-document-editor__source">
       {target?.authorKey && !sourceAddress && <p role="status">当前作者字段在这版源码中没有唯一的静态位置；可继续修改实现源码。</p>}
       <PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={committed.documentId} active={active} ref={sourceEditor} source={source} revision={revision} onDraft={onDraft} onUndo={onUndo} onRedo={onRedo}
+        placeholder="输入文字或粘贴 HTML，点「预览」查看网页。"
         focusOnMount={!sourceAddress} onSelectionRange={selectSourceRange} />
     </div>}
   </div>

@@ -11,7 +11,7 @@ import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProj
 import { sourcePreviewEffect, sourcePreviewExtensions } from '../document/editPreviewWidgets'
 import { Compartment, EditorState, type ChangeSet, type Text as EditorText } from '@codemirror/state'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { EditorView, keymap } from '@codemirror/view'
+import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { applyEditorChanges, editorText, sourceOffset, editorOffset } from './plainTextSourceMapping'
 import { loadSourceLanguage } from './sourceLanguage'
 import { sourceNavigation } from './sourceNavigation'
@@ -30,6 +30,7 @@ export interface PlainTextDocumentEditorProps {
   snapshot?: DocumentSnapshot
   active?: boolean
   focusOnMount?: boolean
+  placeholder?: string
   source: string
   revision: number
   onDraft(source: string): void
@@ -91,6 +92,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     let composition: { before: EditorText; changes: ChangeSet } | undefined
     const editor = new EditorView({ parent, state: EditorState.create({ doc: draft.current, extensions: [
       EditorView.lineWrapping, sourceNavigation,
+      props.placeholder ? placeholder(props.placeholder) : [],
       language.current.of([]),
       syntaxHighlighting(defaultHighlightStyle),
       sourcePreviewExtensions(() => setIssue('正在生成的范围暂时只读，请先停止这一处生成。')),

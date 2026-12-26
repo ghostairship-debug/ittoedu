@@ -341,6 +341,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const changesAvailable = useMemo(() => hasHtmlChanges(source, committed.undoDepth, analysis.scan.tokens),
     [source, committed.undoDepth, analysis])
   const pendingChanges = pendingSourceDraft || !!retainedDrafts.length || contentEditing || committed.humanEditingBlocked
+  const startWriting = !source && !pendingChanges && !lease.development?.running && onRevealSource
+    ? () => onRevealSource({ kind: 'text', from: 0, to: 0 }) : undefined
   const [structureMounted, setStructureMounted] = useState(false)
   const [gestureFrame, setGestureFrame] = useState<(HtmlFrame & { parentToInstance?: HtmlFrame['transform'] }) | null>(null)
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
@@ -1136,8 +1138,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         <button type="button" title={hand ? '按 Esc 退出平移' : '拖动画布查看其他区域'} aria-label="平移画布" aria-pressed={hand}
           disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} />平移</button>
         <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
-          title={editMode ? `完成编辑，恢复网页交互。${editHint}` : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
-          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? <><Check className="html-preview-pane__detail" size={16} />完成编辑</> : <><Pencil size={15} />编辑</>}</button>
+          title={editMode ? `完成编辑，恢复网页交互。${editHint}` : startWriting ? '切到源码输入文字或 HTML' : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
+          onClick={() => {
+            setHand(false); setInspecting(false)
+            if (!editModeRef.current && startWriting) startWriting()
+            else void setEditing(!editModeRef.current)
+          }}>{modePending ? '切换中…' : editMode ? <><Check className="html-preview-pane__detail" size={16} />完成编辑</> : <><Pencil size={15} />编辑</>}</button>
         <button ref={inspectorButton} type="button" aria-label="拾取元素" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
           title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '拾取元素 · 直接调整容器、图形等元素，定位相关源码'}
           onClick={() => {
@@ -1247,6 +1253,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+        {active && startWriting && !hand && !inspecting && !stale && <button type="button"
+          className="html-preview-empty" onClick={startWriting} aria-label="开始编写网页">
+          <span><Pencil size={17} aria-hidden="true" />开始编写网页</span>
+          <small>这页还是空白的。点此输入文字或粘贴 HTML。</small>
+        </button>}
         {active && editMode && frameReady && !stale && <HtmlPinnedReferences key={lease.loadId}
           committed={committed} frame={frame} controller={controller} view={canvas} />}
         {imageDrop.overlay}
