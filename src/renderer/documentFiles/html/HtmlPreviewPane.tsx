@@ -69,6 +69,12 @@ function previewAssets({ assets, components }: DocumentSnapshot['model']['resour
   return files
 }
 
+// Moving a child-frame text box reports kind 'text', but a style-only
+// replay changes CSS without renewing the selection at its new position.
+function replaysText(patch: Patch) {
+  return patch.kind === 'text' && (!patch.liveStyle || Boolean(patch.live))
+}
+
 /** Patch a selected text node only when the canonical change is exactly that source span. */
 function selectedTextChange(before: string, after: string, selected: HtmlSelectedTarget | null,
   revision: number, analysis: HtmlSourceAnalysis): { patch: Patch; beforeValue: string } | null {
@@ -689,7 +695,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
     else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
     else if (reverse) {
-      patchedText = reverse.patch.kind === 'text'
+      patchedText = replaysText(reverse.patch)
       if (reverse.patch.lineBreaks && frame.current)
         void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
       instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
@@ -698,7 +704,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
       setResponsiveNotice(null)
     } else if (forward) {
-      patchedText = forward.patch.kind === 'text'
+      patchedText = replaysText(forward.patch)
       if (forward.patch.lineBreaks && frame.current)
         void applyStyles(frame.current, lease.loadId, [], [forward.patch.lineBreaks.forward]).catch(() => setStale(true))
       instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
