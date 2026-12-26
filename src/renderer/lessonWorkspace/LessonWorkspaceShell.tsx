@@ -4,6 +4,7 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import type { ReactNode } from 'react'
 import type { LessonDesktopRequest, LessonDesktopResult } from '../../shared/lessonDesktopContract'
 import type { LessonWorkspace } from '../../shared/lessonWorkspace'
+import { sameWorkspacePath } from '../../shared/workspaceIdentity'
 import type { RecoverableDocumentFilePort } from '../documentFiles/documentFileSession'
 import type { SaveDirectoryContext } from '../../shared/workbench/desktop'
 import { useDocumentTabsController, type ActiveDocumentTarget, type LessonFileTab } from './controller/useDocumentTabsController'
@@ -48,6 +49,7 @@ export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, Lesso
   const tabs = useDocumentTabsController({ documentPort: props.documentPort })
   const workspace = useLessonWorkspaceController({ lessonOperation: props.lessonOperation, onBeforeWorkspaceChange: props.onBeforeWorkspaceChange, tabs })
   const mountIdentity = useId()
+  const revealActiveTab = useRef<(() => void) | null>(null)
   const captureNavigationIdentity = useRef(() => JSON.stringify([mountIdentity, workspace.actions.captureNavigationIdentity(), tabs.captureNavigationIdentity()]))
   const shownWorkspace = useRef(workspace.state.workspace)
   useLayoutEffect(() => {
@@ -69,10 +71,15 @@ export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, Lesso
     hasDirtyInputs: tabs.hasDirtyInputs,
     suspendForClose: tabs.suspendForClose,
     resumeAfterCloseCancelled: tabs.resumeAfterCloseCancelled,
-    openFile: async path => workspace.actions.openFile({ path, name: path.split(/[\\/]/).pop() ?? path, kind: 'file' }),
+    openFile: async path => {
+      // Reopening the current tab won't change its ID, even if chat or Studio is covering it.
+      // Other requests must wait for a successful foreground navigation.
+      if (tabs.tabs.some(tab => tab.id === tabs.activeTab && sameWorkspacePath(tab.path, path))) revealActiveTab.current?.()
+      await workspace.actions.openFile({ path, name: path.split(/[\\/]/).pop() ?? path, kind: 'file' })
+    },
     focusDocument: tabs.focusDocument,
   }), [tabs, workspace.actions, workspace.state.lesson])
   return <LessonWorkspaceView state={workspace.state} actions={workspace.actions} operation={props.lessonOperation} workspaceFiles={props.workspaceFiles} documentPort={props.documentPort} tabs={tabs} onSaveDirectoryChange={props.onSaveDirectoryChange}
-    toolbarExtras={props.toolbarExtras} onActiveDocumentChange={props.onActiveDocumentChange}
+    toolbarExtras={props.toolbarExtras} onActiveDocumentChange={props.onActiveDocumentChange} revealActiveTab={revealActiveTab}
     renderAssistant={props.renderAssistant} renderMaterial={props.renderMaterial} renderMaterials={props.renderMaterials} />
 })

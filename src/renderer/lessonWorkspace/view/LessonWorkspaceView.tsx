@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { useWorkbenchLayoutPrefs } from './useWorkbenchLayoutPrefs'
 import { WorkspaceChrome } from './WorkspaceChrome'
+import { selectWorkspaceTab } from './WorkspaceDocumentTabs'
 import { WorkspaceResources } from './WorkspaceResources'
 import type { WorkspaceMediaSource } from '../workspaceMediaSourceContext'
 import { WorkspaceContentHost } from './WorkspaceContentHost'
@@ -38,7 +39,7 @@ function OpeningFile({ file, background }: {
   </div>
 }
 
-export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
+export function LessonWorkspaceView(props: LessonWorkspaceViewProps & { revealActiveTab?: RefObject<(() => void) | null> }) {
   const { state, tabs, actions } = props
   const studioReference = useRef<(() => string) | null>(null)
   const search = useRef<(() => void) | null>(null)
@@ -76,6 +77,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     layout.setContentClosed(false)
     actions.setMobilePane('workbench')
   }
+  useImperativeHandle(props.revealActiveTab, () => () => selectWorkspaceTab(null, showDocument))
   const showChat = () => {
     actions.backgroundOpen()
     const previous = document.activeElement

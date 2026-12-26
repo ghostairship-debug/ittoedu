@@ -168,6 +168,22 @@ it('moves focus with the selected tab and keeps the nearest neighbour on close',
   expect(last).toHaveAttribute('aria-selected', 'true')
 })
 
+it('reveals the current tab on a repeat launch without exposing it for a failed open', async () => {
+  const { handle, canonical } = mount()
+  const open = vi.spyOn(canonical.documents, 'open')
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  const home = screen.getByRole('button', { name: '返回果铃对话' })
+  fireEvent.click(home)
+  await act(async () => { await handle.current!.openFile('/workspace/missing.md') })
+  expect(home).toHaveAttribute('aria-pressed', 'true')
+  open.mockClear()
+  await act(async () => { await handle.current!.openFile('\\workspace\\a.md') })
+  expect(home).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByRole('tab', { name: 'a.md' })).toHaveAttribute('aria-selected', 'true')
+  expect(open).not.toHaveBeenCalled()
+  expect(openTabs()).toEqual(['a.md'])
+})
+
 it('switches existing tabs by path or file name without recreating the session or accepting an IME Enter', async () => {
   const { handle, canonical } = mount()
   await act(async () => { await handle.current!.openFile('/workspace/a.md') })
