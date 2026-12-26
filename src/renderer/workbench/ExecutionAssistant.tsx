@@ -2437,7 +2437,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
-        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
+        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} settings={settings} onCreated={refreshScheduledConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
   const board = surface?.mode === 'studio' && surface.section === 'storyboard' && !acpExternal ? surface.timeline : undefined

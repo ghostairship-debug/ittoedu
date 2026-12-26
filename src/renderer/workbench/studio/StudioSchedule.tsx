@@ -1,7 +1,8 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarClock, Pause, Play, Trash2 } from 'lucide-react'
 import type { ExecutionDesktopAPI } from '../../../shared/workbench/executionDesktop'
+import type { ExecutionSettingsView } from '../../../shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../../shared/workbench/executionSettingsDesktop'
 import { addStudioTask, changedEvent, checkStudioReceipts, nextStudioTime, pendingStudioReceipt, readStudioTasks, scheduleKey, scheduleRoute,
   scheduleZone, tickStudioTasks, updateStudioTasks, type StudioFrequency, type StudioTask } from './studioScheduleStore'
@@ -11,6 +12,7 @@ interface StudioScheduleProps {
   workspaceId: string
   api: ExecutionDesktopAPI
   settingsAPI: ExecutionSettingsAPI | undefined
+  settings?: ExecutionSettingsView | null
   onCreated(): void
 }
 
@@ -95,7 +97,7 @@ export function StudioSchedule(props: StudioScheduleProps) {
   return <SchedulePanel key={props.workspaceId} {...props} />
 }
 
-function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioScheduleProps) {
+function SchedulePanel({ workspaceId, api, settingsAPI, settings, onCreated }: StudioScheduleProps) {
   const [tasks, setTasks] = useState<StudioTask[]>([])
   const [text, setText] = useState(''), [frequency, setFrequency] = useState<StudioFrequency>('once')
   const [time, setTime] = useState(() => localMinute(Date.now() + 3600000))
@@ -104,6 +106,25 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
   const [busy, setBusy] = useState(false), [confirmed, setConfirmed] = useState(false)
   const [deleting, setDeleting] = useState('')
   const cancelDelete = useRef<HTMLButtonElement>(null)
+  const [routeError, setRouteError] = useState('')
+
+  useLayoutEffect(() => {
+    let live = true
+    const refresh = async () => {
+      try {
+        if (!navigator.locks?.request) throw new Error('此环境无法独占计划，已禁用定时发送。')
+        if (!settingsAPI) throw new Error('模型设置尚未就绪。')
+        const next = scheduleRoute(settings ?? await settingsAPI.read())
+        if (live) { setRoute(next); setRouteError('') }
+      } catch (reason) {
+        if (live) { setRoute(null); setRouteError(errorText(reason)) }
+      }
+    }
+    void refresh()
+    return () => { live = false }
+  }, [settings, settingsAPI])
+  useLayoutEffect(() => { setConfirmed(false) }, [route?.route])
+
   useEffect(() => {
     let live = true
     const reload = () => {
@@ -119,11 +140,6 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
     window.addEventListener(changedEvent, reload)
     window.addEventListener(scheduleError, onError)
     reload()
-    if (!navigator.locks?.request) setError('此环境无法独占计划，已禁用定时发送。')
-    else if (!settingsAPI) setError('模型设置尚未就绪。')
-    else void settingsAPI.read().then(view => {
-      if (live) setRoute(scheduleRoute(view))
-    }).catch(reason => { if (live) setError(errorText(reason)) })
     void checkStudioReceipts({ workspaceId, api, settingsAPI, onCreated }).catch(reason => { if (live) setError(errorText(reason)) })
     return () => {
       live = false
@@ -190,7 +206,7 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
       </fieldset>
       <div className="studio-schedule__consent">
         <strong>只读 · 内置助手可用模型</strong><span>{route?.model ?? '未选择模型'}</span>
-        <p>指令保存在本机。每次新建会话，不附带打开的文档。任务可读取工作区资料并发送给所选模型，可能消耗额度。更换模型配置后需重新创建计划。</p>
+        <p>启用前，填写内容尚未保存，关闭标签页会清空。启用后，指令保存在本机。每次新建会话，不附带打开的文档。任务可读取工作区资料并发送给所选模型，可能消耗额度。更换模型配置后需重新创建计划。</p>
       </div>
       <div className="studio-schedule__actions">
         <label><input type="checkbox" checked={confirmed} disabled={busy || !route} onChange={e => setConfirmed(e.target.checked)} />
@@ -198,6 +214,7 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
         <button type="button" className="studio-schedule__create" disabled={busy || !route || !text.trim() || !time || !confirmed}
           onClick={() => void create()}>启用计划</button>
       </div>
+      <DismissibleError message={routeError} />
       {error ? <DismissibleError message={error} /> : status && <p role="status">{status}</p>}
     </div>
     <div className="studio-schedule__list">
