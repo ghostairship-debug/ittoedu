@@ -4,6 +4,7 @@ import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { applyDocumentModelUpdate, createDocumentAcceptedChange, createDocumentModelUpdate } from '../../src/core/documents/documentStateEffects'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import type { DocumentModel, DocumentSnapshot } from '../../src/shared/workbench/document'
+import { documentHostRequestSchema } from '../../src/shared/workbench/desktop'
 import { uiDocumentEvent, uiDocumentResult, uiDocumentSnapshot } from '../../src/main/workbench/uiDocumentSnapshot'
 
 function model(): DocumentModel {
@@ -30,6 +31,18 @@ function bounded(value: DocumentModel) {
 }
 
 describe('UI document resource backing', () => {
+  it('opens a tab with the current binding and dirty state without transferring the model twice', () => {
+    const opened = snapshot()
+    opened.binding = { kind: 'file', path: 'C:/lesson.html', version: 'v1', bindingVersion: 1 }
+    const request = { type: 'open' as const, path: opened.binding.path }
+    const tab = documentHostRequestSchema.parse({ ...request, forTab: true })
+    const facts = { documentId: opened.documentId, binding: opened.binding, dirty: true }
+    expect(uiDocumentResult(tab, opened)).toEqual({ ...facts, glx: false })
+    expect(uiDocumentResult(request, opened)).toHaveProperty('model.source', opened.model.source)
+    opened.model.resources.glx = { media: {} }
+    expect(uiDocumentResult(tab, opened)).toEqual({ ...facts, glx: true })
+  })
+
   it('sends only changed GLX files while preserving the exact media map of the base', () => {
     const before = model()
     before.resources.glx = { media: {} }

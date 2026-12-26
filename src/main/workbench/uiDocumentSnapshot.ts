@@ -1,6 +1,6 @@
 import { cloneDocumentResources } from '../../core/drivers/resources'
 import type { DocumentEvent, DocumentHostEvent, DocumentModel, DocumentModelUpdate, DocumentSnapshot } from '../../shared/workbench/document'
-import type { DocumentFileObservation, DocumentHostRequest } from '../../shared/workbench/desktop'
+import type { DocumentFileObservation, DocumentHostRequest, DocumentTabInfo } from '../../shared/workbench/desktop'
 
 export function uiDocumentModel(model: DocumentModel): DocumentModel {
   // V8 recovery can return small views into one large journal buffer. Electron's
@@ -28,6 +28,10 @@ export function uiDocumentEvent(event: DocumentEvent): DocumentHostEvent {
 
 /** These are the document API's declared carriers, not an arbitrary JSON walk. */
 export function uiDocumentResult(input: DocumentHostRequest, result: unknown): unknown {
+  if (input.type === 'open' && input.forTab && result) {
+    const { documentId, binding, dirty, model } = result as DocumentSnapshot
+    return { documentId, binding, dirty, glx: !!model.resources.glx } satisfies DocumentTabInfo
+  }
   if (input.type === 'save' && input.known) {
     const snapshot = result as DocumentSnapshot
     if (!snapshot.dirty && snapshot.sequence !== undefined && snapshot.epoch === input.known.epoch &&

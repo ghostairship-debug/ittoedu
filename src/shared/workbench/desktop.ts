@@ -91,7 +91,7 @@ export type SaveDirectoryContext = z.infer<typeof saveDirectoryContextSchema>
 export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
   z.object({ type: z.literal('create'), model, suggestedName: id }).strict(),
-  z.object({ type: z.literal('open'), path: z.string().min(1).max(32767) }).strict(),
+  z.object({ type: z.literal('open'), path: z.string().min(1).max(32767), forTab: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('read'), documentId: id }).strict(),
   z.object({ type: z.literal('read-head'), documentId: id }).strict(),
   z.strictObject({ type: z.literal('read-original-html'), documentId: id, epoch: id, revision: z.number().int().nonnegative(),
@@ -125,10 +125,14 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
 ])
 export type DocumentHostRequest = z.infer<typeof documentHostRequestSchema>
 
+/** The editor subscribes before reading the live model. Its tab only needs routing and display facts. */
+export type DocumentTabInfo = Pick<DocumentSnapshot, 'documentId' | 'binding' | 'dirty'> & { glx: boolean }
+
 export interface DocumentHostAPI {
   list(): Promise<DocumentSnapshot[]>
   create(model: DocumentModel, suggestedName: string): Promise<DocumentSnapshot>
   open(path: string): Promise<DocumentSnapshot>
+  openForTab?(path: string): Promise<DocumentTabInfo>
   read(documentId: string): Promise<DocumentSnapshot>
   readHead?(documentId: string): Promise<DocumentSnapshotHead>
   readOriginalHtml?(documentId: string, epoch: string, revision: number, path?: string): Promise<string | undefined>

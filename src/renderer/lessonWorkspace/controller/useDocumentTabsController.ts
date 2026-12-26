@@ -1,6 +1,7 @@
 import { officeFocus } from '../../workbench/officeFocus'
 import { captureMarkdownSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentTabInfo } from '../../../shared/workbench/desktop'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ContextualEditTarget } from '../../../shared/document/ports'
@@ -302,7 +303,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       for (const tab of tabsRef.current) scheduleOfficeAutoSave(tab.id)
     }
   }
-  function attachSourceTab(snapshot: DocumentSnapshot, requested?: Pick<LessonFileTab, 'path' | 'name' | 'lesson'>) {
+  function attachSourceTab(snapshot: DocumentSnapshot | DocumentTabInfo, requested?: Pick<LessonFileTab, 'path' | 'name' | 'lesson'>) {
     const id = snapshot.documentId
     if (tabsRef.current.some(tab => tab.id === id)) return
     const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : requested?.path ?? ''
@@ -310,7 +311,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     // The document host owns the source. Replace only its read-only preview, after opening succeeded.
     const preview = path && tabsRef.current.find(tab => isSvgPreview(tab) && normalized(tab.path) === normalized(path))
     const opened: LessonFileTab = { id, documentId: id, path, name, kind: 'document', dirty: snapshot.dirty,
-      ...(snapshot.model.resources.glx && { glx: true }),
+      ...(('model' in snapshot ? snapshot.model.resources.glx : snapshot.glx) && { glx: true }),
       lesson: requested?.lesson ?? (preview ? preview.lesson : null) }
     const attach = (current: LessonFileTab[]) => {
       if (current.some(tab => tab.id === id)) return current
@@ -341,7 +342,8 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       return
     }
     if (tab.kind === 'document') {
-      const snapshot = await documentPort.documents?.open(tab.path)
+      const documents = documentPort.documents
+      const snapshot = await (documents?.openForTab?.(tab.path) ?? documents?.open(tab.path))
       if (!snapshot) throw new Error('文档服务尚未连接')
       attachSourceTab(snapshot, tab)
       if (ticket === navigation.current) setActive(snapshot.documentId)

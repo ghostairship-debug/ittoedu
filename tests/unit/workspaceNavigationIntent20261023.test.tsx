@@ -48,6 +48,17 @@ it('creates untitled HTML as a text document and opens another recovered draft o
   ])
 })
 
+it('uses the host tab identity and actual binding when opening an already edited GLX file', async () => {
+  const { port } = tabFixture()
+  port.documents!.openForTab = async () => ({ documentId: 'draft', dirty: true, glx: true,
+    binding: { kind: 'file', path: 'C:/actual.glx', version: 'v1', bindingVersion: 1 } })
+  const hook = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  await act(async () => { await hook.result.current.openTab({ kind: 'document', path: 'C:/alias.glx', name: 'alias.glx', lesson: null }) })
+  expect(hook.result.current.activeTab).toBe('draft')
+  expect(hook.result.current.tabs).toMatchObject([{ id: 'draft', documentId: 'draft', name: 'actual.glx',
+    path: 'C:/actual.glx', dirty: true, glx: true }])
+})
+
 it('keeps an HTML tab selected through background GLX attachment and then honors an explicit tab selection', async () => {
   const { port } = tabFixture()
   const hook = renderHook(() => useDocumentTabsController({ documentPort: port }))

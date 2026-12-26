@@ -339,6 +339,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     reveal: documentId => invoke(IPC_CHANNELS.documents, { type: 'reveal', documentId }),
     create: (model, suggestedName) => invoke(IPC_CHANNELS.documents, { type: 'create', model, suggestedName }),
     open: path => invoke(IPC_CHANNELS.documents, { type: 'open', path }),
+    openForTab: path => invoke(IPC_CHANNELS.documents, { type: 'open', path, forTab: true }),
     read: documentId => invoke(IPC_CHANNELS.documents, { type: 'read', documentId }),
     readHead: documentId => invoke(IPC_CHANNELS.documents, { type: 'read-head', documentId }),
     readOriginalHtml: (documentId, epoch, revision, path) => invoke(IPC_CHANNELS.documents,
