@@ -233,7 +233,7 @@ export function StudioCanvas({ board, selection, hand, onSelection, onInspect, o
                 } else select(node.id)
               }} aria-pressed={active}>
                 <span><Icon size={15}/>{studioLabels[node.kind]}<small>{badge}</small><GripVertical size={14}/></span>
-                <strong>{node.label || '未命名节点'}</strong><em>{node.task || '填写任务内容'}</em>
+                <strong>{node.label || '未命名节点'}</strong><em>{node.task || '双击填写任务'}</em>
               </button>
               <button type="button" className="studio-socket" aria-label={'从' + node.label + '连线'} aria-pressed={link === node.id}
                 onPointerDown={e => e.stopPropagation()} onClick={() => { setLink(link === node.id ? '' : node.id); onSelection([node.id]) }}><Link2 size={13}/></button>

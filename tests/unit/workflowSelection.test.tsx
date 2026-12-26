@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
@@ -16,6 +16,22 @@ const board = () => readBoard(JSON.parse(localStorage.getItem('guoling.studio.v1
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(screen.getByLabelText('工作流画布'), { key, ctrlKey })
 beforeEach(() => restoreLegacyBoard(props.workspaceId))
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks() })
+
+it('double-clicking an empty node puts typing and Backspace in the task field', async () => {
+  render(<WorkflowStudio {...props} workspaceId="empty-board"/>)
+  fireEvent.click(screen.getByText('添加第一个节点'))
+  fireEvent.click(screen.getByText('分析与写作'))
+  const task = screen.getByPlaceholderText('说明这个节点要做什么')
+  const hint = screen.getByText('双击填写任务')
+  fireEvent.click(hint)
+  expect(task).not.toHaveFocus()
+  fireEvent.doubleClick(hint)
+  await waitFor(() => expect(task).toHaveFocus())
+  fireEvent.change(task, { target: { value: '整理课堂笔记' } })
+  fireEvent.keyDown(task, { key: 'Backspace' })
+  expect(screen.getByText('整理课堂笔记', { selector: 'em' })).toBeVisible()
+  expect(props.onRun).not.toHaveBeenCalled()
+})
 
 it('references and edits the whole selection, keeping the graph and unselected tasks intact', () => {
   render(<WorkflowStudio {...props}/>)

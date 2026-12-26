@@ -45,7 +45,11 @@
 .studio-editor { display: flex; flex-direction: column; }
 .studio-editor > .fit-row { flex: none; }
 .studio-other, .studio-world { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.studio-world { display: flex; }
+.studio-world { display: flex; container: workflow-canvas / inline-size; }
+.workspace-grid[data-pinned=false] > .workspace-inspectors:not([hidden])
+  ~ .workspace-region--content .workspace-studio-host .studio-world {
+  margin-right: calc(var(--inspector-width) + var(--inspector-inset));
+}
 .studio-stage {
   min-width: 222px; min-height: 210px;
   background-color: var(--canvas-workspace);
@@ -140,9 +144,14 @@
 .studio .studio-error + .studio-error { bottom: calc(110px + var(--assistant-clearance, 0px)); }
 
 /* Scale editor controls, never the drawing surface or pointer coordinate system. */
-@container studio (max-width: 550px) {
+@container workflow-canvas (max-width: 550px) {
   .studio-node-actions:not([data-context=true]) > button { padding-inline: 5px; }
   .studio-node-actions:not([data-context=true]) > button:is([aria-label="删除节点"],[aria-label="复制节点"]) span { display: none; }
+}
+@container workflow-canvas (max-width: 300px) {
+  .studio-tools > button { padding-inline: 5px; }
+}
+@container studio (max-width: 550px) {
   .studio .studio-board-toolbar { gap: 2px; padding-inline: 6px; }
   .studio .studio-board-toolbar [data-group=board] select { width: 124px; }
   .studio .studio-board-toolbar [data-group=new] select { width: 102px; }
