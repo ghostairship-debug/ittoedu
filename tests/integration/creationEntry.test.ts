@@ -2,8 +2,14 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { standaloneHtmlExport } from '../../src/core/tools/ordinaryTools'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+
+function enableExport(host: Awaited<ReturnType<typeof creationWorkspace>>['host']) {
+  const tools = host.tools.ordinaryTools.bind(host.tools)
+  const delivery = ordinaryTools.find(tool => tool.name === 'document.export')!
+  vi.spyOn(host.tools, 'ordinaryTools').mockImplementation(options => [...tools(options), delivery])
+}
 
 it('passes original text attachments by admitted identity even without a workspace path', async () => {
   const { workspaceRoot, send, materials, requests } = await creationWorkspace(turn => turn === 1
@@ -43,13 +49,15 @@ it('offers new files in ordinary chat without discovery, preserving the brief an
 })
 
 it('leaves the author in charge of checking the actual delivery when requested', async () => {
-  const { send, requests } = await creationWorkspace(turn => turn === 1
+  const { send, requests, host } = await creationWorkspace(turn => turn === 1
     ? { name: 'workflow', input: { files: [{ path: 'index.html', task: '做交互' }], finish: false } }
     : turn === 2 ? '<!doctype html><p>原文</p>' : '已交件')
+  enableExport(host)
   const end = await send('做一个新网页，完成后我还要提问。')
   expect(end.status).toBe('completed')
   expect(requests).toHaveLength(3)
   expect(requests[2].tools?.map(t => t.name)).toContain('file.read')
+  expect(requests[2].tools?.map(t => t.name)).toContain('document.export')
   expect(requests[2].tools?.map(t => t.name)).not.toContain('delegate.agent')
   expect(JSON.stringify(requests[2].messages)).toContain('已保存 index.html')
   expect(JSON.stringify(requests[2].messages)).not.toContain('needsReview=true')
@@ -62,8 +70,7 @@ it('exposes export on the first request after a direct page write following a pa
     if (n === 3) return { name: 'file.write', input: { mode: 'create', path: 'demo.html', content: '<!doctype html><p>演示</p>' } }
     return '已保存'
   })
-  const tools = host.tools.ordinaryTools.bind(host.tools)
-  vi.spyOn(host.tools, 'ordinaryTools').mockImplementation(options => [...tools(options), standaloneHtmlExport])
+  enableExport(host)
   const end = await send('做一个带说明的演示。')
   expect(end.status).toBe('completed')
   expect(requests[3].tools?.map(t => t.name)).toContain('document.export')

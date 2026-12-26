@@ -974,12 +974,12 @@ export class ExecutionEngine {
     const produced = !active.tools.some(t => t.name === 'file.patch') && record.tools.some(t =>
       savedFilePath(t) || fileCreated(t.call.name, t.result) || imageRequest(t.call)
       || t.call.name === 'compute.run' || t.call.name === 'local.run')
-    // A direct write after an author's handoff already proves an HTML target.
-    // Waiting for the first preview to expose export changes the tool prefix
-    // after the whole source has entered the conversation.
-    const afterHandoff = active.creation?.followUp && record.workflow?.status === 'completed'
+    // Both a native artifact and a direct write after handoff can establish
+    // an export target before the first observation. Use real save receipts.
+    const deliveredPage = active.creation?.followUp && record.workflow?.status === 'completed'
+      && record.tools.some(t => /\.html?$/i.test(savedFilePath(t) ?? ''))
     const exportable = documents.some(d => d.glx) ? 'glx'
-      : documents.some(d => /\.html?$/i.test('path' in d ? d.path : d.suggestedName)) || writtenPages(record, afterHandoff).length ? 'html' : undefined
+      : deliveredPage || documents.some(d => /\.html?$/i.test('path' in d ? d.path : d.suggestedName)) || writtenPages(record).length ? 'html' : undefined
     this.extendWorkspaceTools(active, project, office, !!documents.length || produced || !!exportable, exportable)
     return documents
   }

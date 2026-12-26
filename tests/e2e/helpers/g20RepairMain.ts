@@ -57,9 +57,14 @@ Reflect.set(globalThis, 'repairPreviewScenario', async () => {
     let staleRejected = false
     try { await service.click('task', { operationId: 'old-handle', handle: first.elements[0]!.handle }) } catch { staleRejected = true }
     snapshot.revision = 2
-    snapshot.model = { ...snapshot.model, kind: 'text', source: '<h1>Revised source</h1><button>Changed</button>' }
+    snapshot.model = { ...snapshot.model, kind: 'text', source: '<h1>Revised source</h1><input type="number" aria-label="Minutes"><button>Changed</button>' }
     await service.restartDocumentRun('task', { documentId: 'doc', epoch: 'epoch', revision: 2 })
     const revised = await service.observe('task')
+    // On Windows an offscreen WebContents could exit Electron as soon as a
+    // trusted number edit arrived. Exercise a subsequent read in the same run.
+    const entered = await service.input('task', { operationId: 'minutes', value: '10',
+      handle: revised.elements.find(e => e.label === 'Minutes')!.handle })
+    const minutes = (await service.observe('task')).elements.find(e => e.label === 'Minutes')?.value
     service.stopRun('task')
     let release!: () => void
     hold = new Promise<void>(resolve => { release = resolve })
@@ -70,6 +75,7 @@ Reflect.set(globalThis, 'repairPreviewScenario', async () => {
     return { source: first.source, first: first.structure, clicked: clicked.structure, revised: revised.structure,
       pixelsChanged: digest(beforeBytes) !== digest(afterBytes), bytes: afterBytes.length, earlierImageRetained,
       width: clicked.image.width, height: clicked.image.height, repeatGeneration: repeat.generation === clicked.generation,
+      minutes, trustedInput: entered.actionReceipt?.trustedInputDispatched,
       staleRejected, cancelled, deniedRequests: hits, diskUnchanged: await fs.readFile(file, 'utf8') === disk,
       windowsRestored: BrowserWindow.getAllWindows().length === baselineWindows }
   } finally {

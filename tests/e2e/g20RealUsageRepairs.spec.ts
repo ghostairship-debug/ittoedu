@@ -89,6 +89,8 @@ test('real-usage repairs: scaled HTML frame hits, reachable card composer, indep
     expect(preview.source).toBe('isolated-html-preview')
     expect(preview.first.join(' ')).toContain('Current canonical source')
     expect(preview.revised.join(' ')).toContain('Revised source')
+    expect(preview.trustedInput).toBe(true)
+    expect(preview.minutes).toBe('10')
     expect(preview.pixelsChanged).toBe(true); expect(preview.bytes).toBeGreaterThan(1000)
     expect(preview.width).toBeGreaterThanOrEqual(1200); expect(preview.height).toBeGreaterThanOrEqual(700)
     for (const key of ['repeatGeneration', 'staleRejected', 'cancelled', 'diskUnchanged', 'windowsRestored', 'earlierImageRetained']) expect(preview[key], key).toBe(true)
