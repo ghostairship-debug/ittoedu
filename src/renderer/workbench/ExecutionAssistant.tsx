@@ -866,16 +866,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string; status?: string }>()
     void Promise.all(documents.map(async reference => {
       try {
-        // A save updates the reference badge, not the selected HTML field.
-        // Only excerpts and named project placements need the full model.
-        const needsModel = reference.selection?.some(target =>
-          target.kind === 'markdown-range' || target.kind === 'course-instance' || target.kind === 'course-surface')
-        const snapshot = !needsModel && documentsAPI.readHead
-          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId)
+        // Name placements from the editor's matching projection. A page title
+        // should not require transferring the whole project on every edit.
+        const placement = reference.selection?.some(target => target.kind === 'course-instance' || target.kind === 'course-surface')
+        const view = placement ? elementCards.referenceView(reference.documentId) : undefined
+        const local = view && view.snapshot.epoch === reference.epoch && view.snapshot.revision === reference.revision ? view : undefined
+        const needsModel = placement || reference.selection?.some(target => target.kind === 'markdown-range')
+        const snapshot = local?.snapshot ?? (!needsModel && documentsAPI.readHead
+          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId))
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).at(-1) || '已绑定文档' : snapshot.binding.suggestedName
         const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined
         return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference),
-          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined) },
+          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined, local?.project) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
       } catch {
         const path = activeRef.current?.frozenContextRefs.find(item => item.documentId === reference.documentId)?.pinnedPath

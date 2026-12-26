@@ -9,7 +9,7 @@ import { documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { blockOnPage, blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
-import type { DocumentSnapshot } from '../../shared/workbench/document'
+import type { DocumentSnapshot, DocumentSnapshotHead } from '../../shared/workbench/document'
 import type { GlxDocumentScope, GlxImportSource } from '../../shared/workbench/glxDesktop'
 import { isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { editorShortcut } from '../../shared/editorShortcuts'
@@ -661,6 +661,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const officePoint = useOfficeReadingPoint(selected, pageId, stateId, cameraId, snapshot?.revision)
   const sessions = usePageSessions(pages, page, keepPage, presenter.pages, snapshot?.epoch, previewRun)
   const sharedSource = useGlxSharedSource(project)
+  // The subscription normally delivers the edit before the reply. If the
+  // reply wins the race or an event is missed, refresh the authoritative model.
+  const acceptEdit = async (result: DocumentSnapshotHead | DocumentSnapshot) => {
+    if ('model' in result) return receive(result)
+    const current = latest.current?.snapshot
+    if (current?.epoch !== result.epoch || current.revision !== result.revision) await refresh()
+    else if (current.sequence !== result.sequence) receive({ ...result, model: current.model })
+  }
   const commitSource = async (path: string, source: string, expectedRevision: number, placement: GlxSourcePlacement) => {
     const edit = await sharedSource.choose(placement, path)
     const before = latest.current?.snapshot
@@ -669,10 +677,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const change = typeof original === 'string' && documentSourceReplacement(original, source)
     const content = change ? { source: change.text, range: { from: change.from, to: change.to } } : { source }
     const result = await track(glx({ type: 'source', ...scopeOf(before), path, ...content, edit, headOnly: true as const }))
-    // The normal change event already delivered the committed source. If the
-    // reply wins the race (or an event was missed), read the authoritative copy.
-    if ('model' in result) receive(result as DocumentSnapshot)
-    else if (latest.current?.snapshot.revision !== result.revision) await refresh()
+    await acceptEdit(result)
     setError('')
     const current = latest.current!.project
     const target = placement.blockId
@@ -769,13 +774,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }
   const localBlocks = blocksForPage(project, pageId)
   const ids = selected.filter(id => localBlocks.some(b => b.id === id && visibleInScene(b)))
+  const editProject = async (operations: ProjectEditInput['operations'], baseRevision = scope.baseRevision) =>
+    acceptEdit(await track(glx({ type: 'project', ...scope, baseRevision, operations, headOnly: true as const })))
   const writeSources = async (changes: SourceChange[], baseRevision: number, operations?: ProjectEditInput['operations']) => {
-    if (!changes.length && operations?.length) return receive(await track(glx({ type: 'project', ...scope, baseRevision, operations })))
+    if (!changes.length && operations?.length) return editProject(operations, baseRevision)
     receive(await track(glx({ type: 'sources', ...scope, baseRevision, changes, operations: operations?.length ? operations : undefined })))
   }
   const onEdit = async (operations: ProjectEditInput['operations'], changes?: SourceChange[]) => {
     if (changes?.length) return writeSources(changes, scope.baseRevision, operations)
-    receive(await track(glx({ type: 'project', ...scope, operations })))
+    await editProject(operations)
   }
   async function insert(mode: 'insert' | 'new' | 'import' | 'whole') {
     if (mode === 'insert' && prepareSource) return insertGlx(async () => {
@@ -1411,7 +1418,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           project={project} pageId={focus.ownerPageId ?? pageId} originPageId={focus.originPageId ?? pageId} stateId={stateId} onBindings={openBindings}
           onPlace={async (operations, ids, expectedRevision, targetPageId, sources) => {
             if (sources?.length) await writeSources(sources, expectedRevision, operations)
-            else receive(await track(glx({ type: 'project', ...scope, baseRevision: expectedRevision, operations })))
+            else await editProject(operations, expectedRevision)
             if (targetPageId !== pageId) onPage(targetPageId)
             select(ids)
             closeEditor()

@@ -57,7 +57,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('import-ppt'), name: id, bytes: z.instanceof(Uint8Array) }),
   z.strictObject({ type: z.literal('open'), path: id, passphrase: id.optional() }),
   z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
-  z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
+  z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations, headOnly: z.boolean().optional() }),
   z.strictObject({ type: z.literal('bind-schedule'), ...scope, path: sourcePath, bytes: z.instanceof(Uint8Array),
     source: scheduleKeySchema, targets: z.array(binding.omit({ from: true }).extend({ valueColumn: id })).min(1) }),
   z.strictObject({ type: z.literal('assemble-poster'), ...scope, assembly: posterAssemblySchema }),
@@ -166,6 +166,24 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     if ('code' in result) throw Object.assign(new Error(result.message), { code: result.code, status: result.status })
     return input.headOnly ? session.drainHead() : uiDocumentSnapshot(session.read())
   }
+  if (input.type === 'project') {
+    // The edit takes its own detached snapshot. Check the requested view
+    // without first copying every embedded file just to read the revision.
+    const current = await session.drainIdentity()
+    if (!session.glx || current.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
+    if (current.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
+    const request = { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations }
+    if (input.operations.some(op => op.op === 'block.copy')) {
+      const project = createGlxProjectSession(session, { actor: 'human' })
+      const base = project.snapshot()
+      const { next } = prepareProjectEdit(base, baseRevision, request)
+      await copyWorkbookViews(base, next, input.operations)
+      await project.commit(next, baseRevision)
+    } else {
+      await applyProjectEditToSession(session, request, { actor: 'human', expectedRevision: baseRevision })
+    }
+    return input.headOnly ? session.drainHead() : uiDocumentSnapshot(session.read())
+  }
   const snapshot = await session.drain()
   if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
   if (input.type === 'protection') return session.glx.encryption === 'passphrase'
@@ -272,15 +290,6 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     const { transferOfficeLinks } = await import('../portableOfficeCopy.js')
     await transferOfficeLinks(data, officeSourceReader(snapshot.binding, input.directory), input.selected)
     await project.commit(data, baseRevision)
-  } else if (input.type === 'project' && input.operations.some(op => op.op === 'block.copy')) {
-    const base = project.snapshot()
-    const { next } = prepareProjectEdit(base, baseRevision, { operationId: randomUUID(),
-      expectedRevision: baseRevision, operations: input.operations })
-    await copyWorkbookViews(base, next, input.operations)
-    await project.commit(next, baseRevision)
-  } else if (input.type === 'project') {
-    await applyProjectEditToSession(session, { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations },
-      { actor: 'human', expectedRevision: baseRevision })
   } else {
     let data = project.snapshot()
     if (input.type === 'sources') {
