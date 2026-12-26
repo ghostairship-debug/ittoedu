@@ -306,7 +306,7 @@ type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: s
 type RunActivity = { members: number; terminal: number; waiting: Map<number, boolean> }
 function sameSummaryInput(left: ExecutionItem, right: ExecutionItem): boolean {
   return left.type === right.type && left.data.origin === right.data.origin && left.data.status === right.data.status && left.data.label === right.data.label
-    && pendingJobReceipt(left) === pendingJobReceipt(right)
+    && left.data.phase === right.data.phase && pendingJobReceipt(left) === pendingJobReceipt(right)
     && left.data.toolName === right.data.toolName && left.data.applicationStatus === right.data.applicationStatus && left.data.operationId === right.data.operationId
 }
 /** Exact counters behind the existing group summary; only actual changed contributions move. */
@@ -334,7 +334,7 @@ class ToolGroupFacts {
     const affected = new Set([key])
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
-      if (value.type === 'tool') {
+      if (value.type === 'tool' && !(value.data.phase === 'generating' && value.data.status === 'interrupted')) {
         if (value.data.origin === 'host') {
           this.hostActions += direction
           if (value.data.status === 'failed') this.hostFailures += direction

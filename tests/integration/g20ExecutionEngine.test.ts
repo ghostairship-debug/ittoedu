@@ -29,6 +29,7 @@ import { ChatGPTResponsesProvider, CHATGPT_RESPONSES_BASE_URL, serializeChatGPTR
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { OpenAIChatProvider, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import { ExecutionTimelineReadModel } from '../../src/shared/workbench/executionTimelineReadModel'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
@@ -619,6 +620,32 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     expect(h.session.read()).toMatchObject({ undoDepth: 0, model: { source: '前文 OLD 后文' } })
   })
 
+  it('keeps the applied edit visible without an active write after stopping a second streamed edit', async () => {
+    const entered = deferred(), release = deferred()
+    let requests = 0
+    const provider: ModelProvider = { retrySafety: 'pure-generation', async *stream(request) {
+      const target = refsOf(request)[0]!.writable[0]!.target
+      if (++requests === 1) {
+        yield complete(request, [{ id: 'applied', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'NEW' }) }])
+        return
+      }
+      const raw = JSON.stringify({ mode: 'replace', target, content: 'LATE' })
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'unfinished', name: 'file.write', argumentsDelta: raw.slice(0, -3) }
+      entered.resolve(); await release.promise
+      yield complete(request, [{ id: 'unfinished', name: 'file.write', argumentsText: raw }])
+    } }
+    const h = await fixture(provider), started = await h.engine.start(h.input)
+    await entered.promise
+    const stopping = h.engine.stop(started.runId); release.resolve(); await stopping
+    expect(requests).toBe(2)
+    expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
+    const page = new ExecutionTimelineReadModel(await h.events.snapshot(h.input.conversationId)).entryPage()
+    expect(page).toMatchObject({ status: '已停止', activity: { busy: false } })
+    const summaries = page.entries.flatMap(entry => entry.kind === 'tools' ? [entry.summary] : []).join(' ')
+    expect(summaries).toContain('1 次工具调用 · 1 项修改')
+    expect(summaries).not.toContain('正在')
+  })
+
   it('C2 stops after skipped preview without submitting late complete text', async () => {
     const entered = deferred(), release = deferred()
     const provider: ModelProvider = { async *stream(request) {
@@ -995,6 +1022,8 @@ it('M26 one ordinary generation retry retains unknown usage and fragments but ne
   expect(final.requests[1]!.argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unfinished',
     toolName: 'file.write', argumentsText: expect.stringContaining('"content":"BROKEN') }])
   expect(final.requests.filter(request => request.state === 'completed').every(request => !request.argumentDrafts)).toBe(true)
+  const history = await h.events.snapshot(h.input.conversationId)
+  expect(history.items.find(item => item.itemId === final.requests[1]!.requestId + ':0')?.data.status).toBe('interrupted')
   expect(new Set(final.requests.map(request => request.requestId)).size).toBe(4)
   expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.write'])
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })

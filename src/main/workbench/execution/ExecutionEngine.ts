@@ -3609,6 +3609,15 @@ export class ExecutionEngine {
   private abortPreviews(active: ActiveRun, reason: string) {
     for (const call of active.streams.values()) if (call.editing) this.options.edits?.abort(call.callId, reason)
   }
+  private async clearStreams(active: ActiveRun) {
+    // Only an admitted call will replace its live preparation card with a tool receipt.
+    for (const stream of active.streams.values()) {
+      if (!stream.progressCount || active.record.tools.findLast(tool => tool.callId === stream.callId)) continue
+      await this.event(active.record, stream.callId, 'tool', { toolName: stream.name,
+        phase: 'generating', status: 'interrupted', text: '准备操作时中断，此次操作未执行。' })
+    }
+    active.streams.clear()
+  }
   private preserveArgumentDrafts(active: ActiveRun, request: ExecutionRunRecord['requests'][number] | undefined) {
     if (!request || request.kind || request.state === 'completed' || request.argumentDrafts) return
     const drafts = [...active.streams.values()].filter(stream => stream.raw.length > 0).map(stream => ({
@@ -6925,7 +6934,8 @@ export class ExecutionEngine {
           sentTools, payloadDigest, requestId, request } = packet
         attempts += 1
         this.assertFrozenReviewRequestBudget(active)
-        record.requests.push(request); active.streams.clear(); await this.checkpoint(record)
+        await this.clearStreams(active)
+        record.requests.push(request); await this.checkpoint(record)
         if (active.stopped) {
           finishRequest(requestId, 'not-sent')
           request.state = 'failed'; request.failure = { outcome: 'not-sent', kind: 'aborted', code: 'stopped-before-send', message: '运行在模型请求发送前已停止' }
@@ -7023,7 +7033,7 @@ export class ExecutionEngine {
           const draft = sentTools.some(t => t.name === pageCreation) && active.streams.size === 1 && !active.streams.values().next().value?.invalid
             ? request.argumentDrafts?.[0] : undefined
           this.abortPreviews(active, '本次模型响应中断；未提交的片段已撤销，已完成修改不回退')
-          active.streams.clear()
+          await this.clearStreams(active)
           // Keep displayed fragments under this attempt, never as a completed assistant turn.
           await this.event(record, `${requestId}:text.delta`, 'text', { status: 'interrupted' }, 'append')
           await this.event(record, `${requestId}:reasoning.delta`, 'reasoning', { status: 'interrupted' }, 'append')
@@ -7595,6 +7605,7 @@ export class ExecutionEngine {
       this.browserPauses.get(record.runId)?.release(); this.browserPauses.delete(record.runId)
       this.preserveArgumentDrafts(active, record.requests.at(-1))
       this.abortPreviews(active, '运行已结束')
+      await this.clearStreams(active)
       // The last model request may fail after a successful write. Publish
       // the settled file independently of any closing message or its status.
       if (!active.stopped) await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted)
