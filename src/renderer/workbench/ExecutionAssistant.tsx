@@ -148,12 +148,15 @@ const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: re
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
 const canRestoreDraft = (item: ExecutionSubmissionRecord) => item.state === 'failed' || item.state === 'starting' && !!item.failure
-function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], conversationId?: string) {
+const closedBeforeSend = (item: ExecutionSubmissionRecord) => item.state === 'cancelled' && !item.runId
+  && item.failure?.code === 'document-close-cancelled'
+function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], conversationId: string | undefined, showClosed: boolean) {
   const [names, setNames] = useState(new Map<string, string>())
   useEffect(() => {
     const service = window.desktopAPI?.attachments
     if (!service?.snapshot) return
-    const ids = new Set(submissions.flatMap(item => item.conversationId === conversationId && (item.state === 'queued' || canRestoreDraft(item))
+    const ids = new Set(submissions.flatMap(item => item.conversationId === conversationId
+      && (item.state === 'queued' || canRestoreDraft(item) || showClosed && closedBeforeSend(item))
       ? item.attachments.map(ref => ref.attachmentId) : []))
     if (names.size === ids.size && [...ids].every(id => names.has(id))) return
     let current = true
@@ -163,7 +166,7 @@ function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], con
       return [id, name] as const
     })).then(entries => { if (current) setNames(new Map(entries)) })
     return () => { current = false }
-  }, [submissions, conversationId, names])
+  }, [submissions, conversationId, names, showClosed])
   return names
 }
 function queuedReferenceSummary(item: ExecutionSubmissionRecord, root: string | null) {
@@ -402,7 +405,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
-  const restoreAttachmentNames = useRestoreAttachmentNames(submissions, active?.conversationId)
+  const closedMessages = useMemo(() => submissions.filter(item => item.conversationId === active?.conversationId
+    && closedBeforeSend(item)), [submissions, active?.conversationId])
+  const [expandedClosed, setExpandedClosed] = useState<string>()
+  const showClosed = !!active && expandedClosed === active.conversationId
+  const restoreAttachmentNames = useRestoreAttachmentNames(submissions, active?.conversationId, showClosed)
   const refreshQueue = useRef<(() => void) | null>(null)
   const builtinSelected = !api?.acp || (acpState?.selectedAgentId === 'builtin' && acpState.phase === 'idle')
   const mergeSubmissions = useCallback((updates: ExecutionSubmissionRecord | ExecutionSubmissionRecord[]) => {
@@ -2140,6 +2147,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     beginNextInput()
     const files = submission.fileContext?.references ?? []
     if (submission.state === 'queued') withdrawn.current = { file: files.find(file => !file.pinned) }
+    // Restoring a cancelled request must not silently pick the editor's new target.
+    if (closedBeforeSend(submission)) {
+      withdrawn.current = {}
+      setExpandedClosed(undefined)
+    }
     pinDraftContext(submission.conversationId, submission.documents)
     updateFilePins(files.filter(reference => reference.pinned))
     setPendingRestore(null)
@@ -2848,6 +2860,23 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             {canRestoreDraft(item) && <button type="button" onClick={() => void restoreSubmission(item)} disabled={busy || attachmentBusy}>恢复到输入框</button>}
           </div>
         </article>)}
+        {closedMessages.length > 0 && <details className="execution-assistant__submission" key={active?.conversationId} open={showClosed}
+          onToggle={event => setExpandedClosed(event.currentTarget.open ? active?.conversationId : undefined)}>
+          <summary style={{ cursor: 'pointer' }}>文档关闭前未发送的消息（{closedMessages.length}）</summary>
+          {showClosed && <>
+            <p><small>原任务已取消。取回文字和附件后，请重新选择需要修改的文档或选区。</small></p>
+            {closedMessages.map(item => <article key={item.submissionId} aria-label="未发送的消息">
+              {item.studioPlan || isStudioInstruction(item.text) ? <p>请打开工作流画布，核对后重新运行。</p> : <>
+                <p>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</p>
+                <div className="execution-assistant__submission-actions">
+                  <button type="button" disabled={queueExecutionDisabled || attachmentBusy}
+                    onClick={() => void restoreSubmission({ ...item, documents: [], fileContext: undefined,
+                      attachments: item.attachments.map(({ region: _region, ...ref }) => ref) })}>恢复到输入框</button>
+                </div>
+              </>}
+            </article>)}
+          </>}
+        </details>}
       </div>
       {openQuestion && <ExecutionQuestionCard key={questionKey} pending={openQuestion}
         draft={savedAnswer?.key === questionKey ? savedAnswer.draft : undefined}
@@ -3085,7 +3114,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     <ConfirmDialog open={pendingRestore !== null} title="输入框已有另一份草稿"
       message={pendingRestore?.state === 'queued'
         ? '撤回后，这条消息将移出队列，替换输入框中的文字、附件和引用。保留当前输入会让消息继续排队。'
-        : '恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。'}
+        : pendingRestore && closedBeforeSend(pendingRestore)
+          ? '取回的文字和附件会替换当前输入，原文档和选区不会恢复。也可以先保留当前输入，稍后再取回消息。'
+          : '恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。'}
       confirmLabel={pendingRestore?.state === 'queued' ? '撤回并替换' : '替换为这条消息'} cancelLabel="保留当前输入"
       details={pendingRestore && <pre className="execution-assistant__restore-preview">{restoreAttachmentSummary(pendingRestore, restoreAttachmentNames)}{pendingRestore.text}</pre>}
       onCancel={cancelRestore}

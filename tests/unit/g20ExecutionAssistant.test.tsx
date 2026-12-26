@@ -1027,6 +1027,46 @@ const queuedSubmission = (submissionId: string): ExecutionSubmissionRecord => ({
   model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' },
 })
 
+it('recovers a document-close cancellation as a new draft without old or automatic write targets', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'read-only')
+  const { api } = executionFixture([conversation('a', '关文档后', '待写草稿')])
+  const attachment = { attachmentId: '11111111-1111-4111-8111-111111111111', representationId: 'source', role: 'reference' as const }
+  const closed: ExecutionSubmissionRecord = { ...queuedSubmission('closed'), text: '介绍水草', state: 'cancelled', permission: 'full',
+    documents: [{ documentId: 'closed', epoch: 'then', revision: 1, pinned: true, writable: [{ kind: 'document' }] }],
+    attachments: [attachment], failure: { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' } }
+  vi.mocked(api.submissions).mockResolvedValue([
+    closed,
+    { ...closed, submissionId: 'deleted', text: '已主动删除', failure: { code: 'cancelled-by-user', message: '已从队列移除。' } },
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} prepareSend={async () => true}
+    captureDocuments={async () => [{ documentId: 'another', epoch: 'now', revision: 1, writable: [{ kind: 'document' }] }]} />)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  const history = await screen.findByText('文档关闭前未发送的消息（1）')
+  expect(screen.queryByText('介绍水草')).toBeNull()
+  fireEvent.click(history)
+  const restore = await screen.findByRole('button', { name: '恢复到输入框' })
+  expect(screen.queryByText('已主动删除')).toBeNull()
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
+  expect(input).toHaveValue('待写草稿')
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '替换为这条消息' }))
+  expect(input).toHaveValue('介绍水草')
+  await waitFor(() => expect(history.closest('details')).not.toHaveAttribute('open'))
+  expect(restore).not.toBeInTheDocument()
+  expect(input).toHaveFocus()
+  expect(api.deleteSubmission).not.toHaveBeenCalled()
+  expect(api.resumeQueue).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '只列两种水草' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const sent = vi.mocked(api.send).mock.calls[0]![0]
+  expect(sent).toMatchObject({ text: '只列两种水草', permission: 'read-only', attachments: [attachment], documents: [], fileContext: { references: [] } })
+  expect(sent.submissionId).not.toBe('closed')
+  expect(sent.retryOfRunId).toBeUndefined()
+})
+
 it('identifies restorable attachments in both the failed card and confirmation, without reading their bodies', async () => {
   const { api } = executionFixture([conversation('a', '旧稿恢复', '核对集合时间')])
   const snapshot = vi.fn(async (id: string) => {
