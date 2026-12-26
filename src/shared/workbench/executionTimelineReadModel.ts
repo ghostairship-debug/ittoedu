@@ -321,9 +321,15 @@ class ToolGroupFacts {
   private calls = 0
   private failures = 0
   private unstarted = 0
+  private unconfirmed = 0
   private hostActions = 0
   private hostFailures = 0
-  constructor(items: readonly ExecutionItem[]) { items.forEach((item, position) => this.update(item, position)) }
+  private readonly interrupted: boolean
+  constructor(items: readonly ExecutionItem[], ends?: ReaderIndex['ends']) {
+    this.interrupted = ends ? ends.get(items[0]!.runId)?.data.status === 'interrupted'
+      : items.some(item => item.type === 'run.end' && item.data.status === 'interrupted')
+    items.forEach((item, position) => this.update(item, position))
+  }
   private key(item: ExecutionItem): string { return `${item.runId}:${item.itemId}` }
   private operation(item: ExecutionItem): string | undefined {
     if (item.type === 'document.commit' && (item.data.applicationStatus ?? item.data.status) === 'applied') return item.data.operationId ?? this.key(item)
@@ -337,7 +343,10 @@ class ToolGroupFacts {
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
       if (value.type === 'tool') {
-        if (value.data.origin === 'host') {
+        if (this.interrupted && value.source === 'builtin' && activeTool(value)) {
+          // A cold restart can leave a preparation or dispatch without its final receipt.
+          this.unconfirmed += direction
+        } else if (value.data.origin === 'host') {
           this.hostActions += direction
           if (value.data.status === 'failed') this.hostFailures += direction
         } else if (value.source === 'builtin' && value.data.phase === 'generating'
@@ -362,7 +371,7 @@ class ToolGroupFacts {
       const value = this.items.get(affectedKey), operation = value && this.operation(value)
       if (operation) { this.contributed.set(affectedKey, operation); this.modifications.set(operation, (this.modifications.get(operation) ?? 0) + 1) }
     }
-    if (activeTool(item) && item.data.status !== 'stopping') {
+    if (activeTool(item) && item.data.status !== 'stopping' && !(this.interrupted && item.source === 'builtin')) {
       this.active.set(position, item); this.activePosition = Math.max(this.activePosition, position)
     } else {
       this.active.delete(position)
@@ -374,9 +383,10 @@ class ToolGroupFacts {
     return [
       this.calls ? `${this.calls} 次工具调用` : '',
       this.hostActions ? `${this.hostActions} 次工作台操作` : '',
-      !this.calls && !this.hostActions && !this.unstarted ? '执行记录' : '',
+      !this.calls && !this.hostActions && !this.unstarted && !this.unconfirmed ? '执行记录' : '',
       this.modifications.size ? `${this.modifications.size} 项修改` : '',
       this.unstarted ? `${this.unstarted} 项未执行` : '',
+      this.unconfirmed ? `${this.unconfirmed} 项结果未确认` : '',
       active?.source === 'external-mcp' && active.data.status === 'pending' ? '外部工具等待中'
         : active ? `正在${active.data.label || active.data.toolName || '执行'}` : '',
       this.failures ? `${this.failures} 次调用有错误` : '',
@@ -510,7 +520,7 @@ export class ExecutionTimelineReadModel {
     for (const entry of this.entries) {
       if (entry.kind === 'item') this.positions.set(displayKey(entry.item), { entry })
       else if (entry.kind === 'tools') {
-        const facts = new ToolGroupFacts(entry.items)
+        const facts = new ToolGroupFacts(entry.items, this.index.ends)
         this.groups.set(entry.key, { entry, summary: facts.summary(), files: entry.items.filter(savedFile), facts })
         entry.items.forEach((item, position) => this.positions.set(displayKey(item), { entry, position }))
       }
@@ -531,7 +541,7 @@ export class ExecutionTimelineReadModel {
         this.positions.set(key, { entry: previous, position })
       } else {
         const entry: Extract<TimelineEntry, { kind: 'tools' }> = { kind: 'tools', key: `${item.runId}:${item.itemId}:group`, time, order, items: [item] }
-        const facts = new ToolGroupFacts(entry.items)
+        const facts = new ToolGroupFacts(entry.items, this.index.ends)
         this.entries.push(entry); this.groups.set(entry.key, { entry, summary: facts.summary(), files: savedFile(item) ? [item] : [], facts })
         this.positions.set(key, { entry, position: 0 })
       }

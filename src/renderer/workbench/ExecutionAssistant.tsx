@@ -347,8 +347,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       return [...byId.values()]
     })
   }, [])
-  const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted' && !run.requests.at(-1)?.failure
-  const continuationNotice = interrupted ? '应用中断时任务尚未结束，已有结果会先核对。' : connectionFailure(run)
+  const requestFailure = run?.requests.at(-1)?.failure
+  const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted'
+    && (!requestFailure || requestFailure.code === 'interrupted-request')
+  const continuationNotice = !interrupted ? connectionFailure(run)
+    : requestFailure ? '应用中断，最后一次请求的结果未知，未自动重发。请先核对已有成果。'
+    : '应用中断时任务尚未结束，已有结果会先核对。'
   const continuationSource = continuationNotice && run && active && run.input.conversationId === active.conversationId
     ? submissions.find(item => item.runId === run.runId && !item.steeringRunId
       && item.conversationId === active.conversationId && item.workspaceId === active.workspaceId)

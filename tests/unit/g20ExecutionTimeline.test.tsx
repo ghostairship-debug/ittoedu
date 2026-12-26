@@ -182,6 +182,22 @@ it('marks an in-flight reply as a fragment only after the stop receipt arrives',
   expect(screen.getByRole('article', { name: '回复' })).toHaveTextContent(/回复中断.*片段.*第二份已经保存/)
 })
 
+it('keeps saved files and marks a missing tool receipt as unconfirmed after app interruption', () => {
+  const saved = item(0, 'tool', { toolName: 'file.write', status: 'written', saveStatus: 'saved', documentName: '第一份.md' })
+  const pending = item(1, 'tool', { status: 'running', toolName: 'file.write', label: '准备写入文件' })
+  const projection = { conversationId: 'restart', cursor: 2, items: [saved, pending] }
+  const open = vi.fn()
+  const { rerender } = render(<ExecutionTimeline projection={projection} onOpenSavedFile={open} />)
+  const group = () => screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(group()).toHaveTextContent('正在准备写入文件')
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 3, items: [saved, pending, item(2, 'run.end', { status: 'interrupted' })] }}
+    onOpenSavedFile={open} />)
+  expect(group()).toHaveTextContent('1 次工具调用 · 1 项结果未确认')
+  expect(group()).not.toHaveTextContent(/正在|未执行/)
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：第一份.md' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-0')
+})
+
 it('counts interrupted preparations separately from calls with unknown outcomes', () => {
   const items = [
     item(0, 'tool', { phase: 'generating', status: 'interrupted' }),

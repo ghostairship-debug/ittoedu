@@ -1357,7 +1357,7 @@ it('continues the frozen task once after an authentication failure', async () =>
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
 })
 
-function reopenedTask(reason: 'auth' | 'question') {
+function reopenedTask(reason: 'auth' | 'question' | 'request') {
   const restored = conversation('a', '重开会话')
   restored.runIndex.builtinRunIds = ['run']
   const { api } = executionFixture([restored])
@@ -1373,6 +1373,11 @@ function reopenedTask(reason: 'auth' | 'question') {
     original.status = 'failed'
     original.requests = [{ requestId: 'request', state: 'failed', failure: {
       outcome: 'rejected', kind: 'auth', code: 'http-401', message: 'HTTP 401', httpStatus: 401 } }]
+  } else if (reason === 'request') {
+    original.status = 'interrupted'
+    original.failure = { code: 'application-interrupted', outcome: 'unknown', message: '上次运行已中断' }
+    original.requests = [{ requestId: 'first', state: 'completed' }, { requestId: 'second', state: 'failed', failure: {
+      kind: 'transport', code: 'interrupted-request', outcome: 'unknown', message: '应用中断前的模型结果未知，未自动重发' } }]
   } else {
     original.status = 'interrupted'
     original.failure = { code: 'application-interrupted', message: '上次运行已中断' }
@@ -1428,6 +1433,18 @@ it('offers a single explicit continuation of a reopened task interrupted while a
   fireEvent.click(retry); fireEvent.click(retry)
   await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ conversationId: 'a', text: '原任务', permission: 'ask', retryOfRunId: 'run' })
+})
+
+it('distinguishes a request interrupted by app exit from an exhausted network retry', async () => {
+  const { api } = reopenedTask('request')
+  const retry = await screen.findByRole('button', { name: '继续中断的任务' })
+  const notice = screen.getByRole('alert')
+  expect(notice).toHaveTextContent(/请求.*结果未知.*未自动重发/)
+  expect(notice).not.toHaveTextContent(/检查网络|重试未能恢复/)
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(retry)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', retryOfRunId: 'run' })
 })
 
 it('explains a transport interruption and offers a manual continuation', async () => {
