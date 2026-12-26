@@ -340,18 +340,25 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     bytes: source.bytes, draftDirty: latest.current.draftDirty,
     history: { entries: [], undoDepth: latest.current.canUndo ? 1 : 0, redoDepth: latest.current.canRedo ? 1 : 0 },
   })
+  // A single flush may submit consecutive undo steps through the same render's callback.
+  function latestSource(shown: Opened) {
+    const receipt = acknowledged.current
+    return receipt && receipt.revision > shown.revision ? receipt : shown
+  }
   async function write(binding: Opened['binding'], content: OfficeEditContent | { format: 'pptx'; replacement: Uint8Array }) {
-    if (!current || binding.path !== path || binding.fileVersion !== current.binding.fileVersion || latest.current.revision > current.revision)
+    const source = current && latestSource(current)
+    if (!source || source.binding.path !== path || binding.path !== path ||
+        binding.fileVersion !== source.binding.fileVersion || latest.current.revision > source.revision)
       throw new Error('工程已更新，当前输入已保留。请核对新版本后再修改。')
     setWriting(true)
     try {
       const scope = await shared.choose()
       if (!scope) throw new Error('已取消修改范围选择，当前输入仍保留。')
       const data = await latest.current.edit({ path, expectedVersion: binding.fileVersion, content,
-        ...(scope === 'one' && { separateBlockId: props.placement?.id }) }, current.revision)
-      if (data.revision !== current.revision) shared.confirm(scope)
+        ...(scope === 'one' && { separateBlockId: props.placement?.id }) }, source.revision)
+      if (data.revision !== source.revision) shared.confirm(scope)
       const next = open(data, data.binding.path, 'replacement' in content ? content.replacement :
-        latest.current.revision === data.revision ? latest.current.bytes : current.bytes)
+        latest.current.revision === data.revision ? latest.current.bytes : source.bytes)
       acknowledged.current = next
       setFile(next)
       return snapshot(next)
@@ -373,7 +380,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       if (!await flush()) return
       const { project, pageId, originPageId, stateId, placement, onPlace } = latest.current
       if (!project || !pageId || !onPlace) return
-      const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
+      const source = latestSource(current)
       const { inspection } = source
       if (mode === 'figure') {
         const view = views[0]
@@ -599,7 +606,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
         project: { binding: current.binding, usage, blockId: props.placement?.id, choose: shared.choose,
           prepare: async () => {
             const snapshot = await workbenchSelection.prepare(documentId)
-            const source = acknowledged.current && acknowledged.current.revision > current.revision ? acknowledged.current : current
+            const source = latestSource(current)
             if (snapshot.revision !== source.revision || source.binding.path !== path)
               throw new Error('工程或原件已更新，请重新选中当前内容。')
             return { documentId, epoch: snapshot.epoch, revision: snapshot.revision, binding: source.binding }
