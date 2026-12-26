@@ -1,4 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
+import type { InlineTextHistory } from '../ui/CanvasPlainTextEditor'
 import { documentSaveLabel, draftSaveFailure } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { editorShortcut } from '../../shared/editorShortcuts'
 import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection, workbenchSelection } from '../workbench/SelectionContextController'
@@ -131,7 +132,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   const htmlTabId = useMemo(() => sessionKey ?? crypto.randomUUID(), [sessionKey])
   const [error, setError] = useState<string | null>(null)
   const [htmlPendingDraft, setHtmlPendingDraft] = useState(false)
-  const [inlineHistory, setInlineHistory] = useState<{ field: HTMLElement; undo: boolean; redo: boolean } | null>(null)
+  const [inlineHistory, setInlineHistory] = useState<InlineTextHistory | null>(null)
   const [pendingScripts, setPendingScripts] = useState<string[]>([])
   const draftError = useRef<string | null>(null)
   const pinned = usePinnedSelection(session.documentId)
@@ -366,24 +367,9 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     if (focused?.matches('[contenteditable="true"], textarea') && control.closest('section')?.contains(focused))
       event.preventDefault()
   }
-  // The preview keeps edits in a native text input until commit. Match its
-  // Ctrl+Z / Ctrl+Y, without consulting another control's history on focus.
-  function inlineHistoryChanged(event: React.SyntheticEvent) {
-    const field = event.target
-    if (!(field instanceof HTMLElement) || !field.matches('.html-preview-pane .canvas-plain-text-editor__inline')) return
-    if (event.type === 'blur') { setInlineHistory(null); return }
-    if (event.type === 'focus') { setInlineHistory({ field, undo: false, redo: false }); return }
-    const owner = field.ownerDocument
-    queueMicrotask(() => {
-      if (owner.activeElement !== field) return
-      const undo = owner.queryCommandEnabled?.('undo'), redo = owner.queryCommandEnabled?.('redo')
-      setInlineHistory(last => last?.field === field && last.undo === undo && last.redo === redo ? last : { field, undo, redo })
-    })
-  }
-  const local = inlineHistory?.field.matches(':focus') ? inlineHistory : null
   function navigateHistory(action: 'undo' | 'redo') {
-    if (!local) { void session[action](); return }
-    if (local[action] && local.field.matches(':focus')) local.field.ownerDocument.execCommand(action)
+    if (inlineHistory) inlineHistory.navigate(action)
+    else void session[action]()
   }
   const saveTitle = retryCopy ? '重新选择另存位置 · Ctrl+S' : includeScripts
     ? '先保存 ' + pendingScripts.join('、') + '，再保存当前网页' : '保存 · Ctrl+S'
@@ -412,8 +398,8 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       {scriptDetail && <> · {scriptDetail}</>}
     </span>
     <span className="lesson-document-history" role="group" aria-label="编辑历史" onMouseDown={keepWriting}>
-      <button type="button" aria-label="撤销" title="撤销 · Ctrl+Z" disabled={!(local ? local.undo : committed?.undoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('undo')}><Undo2 size={16} aria-hidden="true" /></button>
-      <button type="button" aria-label="重做" title="重做 · Ctrl+Y" disabled={!(local ? local.redo : committed?.redoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('redo')}><Redo2 size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="撤销" title="撤销 · Ctrl+Z" disabled={!(inlineHistory?.undo ?? committed?.undoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('undo')}><Undo2 size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="重做" title="重做 · Ctrl+Y" disabled={!(inlineHistory?.redo ?? committed?.redoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('redo')}><Redo2 size={16} aria-hidden="true" /></button>
     </span>
     <span className="file-save-pair lesson-document-saves" onMouseDown={keepWriting}>
       <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={saveTitle}
@@ -477,9 +463,8 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       {!state.conflictHunks.length && <>{state.conflict !== 'deleted' && <><details><summary>查看{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</summary><pre>{state.conflict.source}</pre></details><button type="button" onClick={() => { void session.resolveConflict('disk') }}>采用{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</button></>}
       <button type="button" disabled={state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void (state.conflict === 'deleted' ? saveAs() : session.resolveConflict('local')) }}>{state.conflict === 'deleted' ? '另存当前稿' : '保留当前稿并保存'}</button></>}
     </aside>}
-    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}
-      onFocusCapture={inlineHistoryChanged} onInputCapture={inlineHistoryChanged} onBlurCapture={inlineHistoryChanged}>
-      <HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void primarySave() }} /></div>}
+    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}>
+      <HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onInlineHistoryChange={setInlineHistory} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void primarySave() }} /></div>}
     {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor focusOnMount={focusNewDocument} snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
     {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} focusOnMount={focusNewDocument} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}

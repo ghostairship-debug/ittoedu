@@ -39,7 +39,7 @@ import { canAddressHtmlField, htmlFieldAddress } from './HtmlTargetAiButton'
 import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
-import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
+import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type InlineTextHistory, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
 import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
@@ -101,6 +101,7 @@ export interface HtmlPreviewPaneProps {
   insertedFigure?: { revision: number; from: number }
   textDrafts: HtmlTextDrafts
   onInlineDraftChange?(id: number | undefined): void
+  onInlineHistoryChange?(history: InlineTextHistory | null): void
   programInput?: { current: (() => Promise<boolean>) | null }
   onUndo(): void
   onRedo(): void
@@ -123,7 +124,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, onInlineHistoryChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
@@ -1353,6 +1354,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           }}
           style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: departing ? 'none' : 'auto', opacity: departing ? 0 : undefined }}>
           <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
+            onInlineHistoryChange={departing ? undefined : onInlineHistoryChange}
             onFormatShortcut={!departing && canFormatHtmlText(inlineTarget) ? format => selectionCommands.current?.toggleFormat(format) : undefined}
             multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
             value={inlineSubmitting.current?.value ?? inlineDraft?.value ?? inlineTarget.report.rawText}

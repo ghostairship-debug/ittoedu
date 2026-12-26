@@ -4,6 +4,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle, type PlainTextSourceRange } from '../PlainTextDocumentEditor'
 import { HtmlPreviewPane } from './HtmlPreviewPane'
+import type { InlineTextHistory } from '../../ui/CanvasPlainTextEditor'
 import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
@@ -28,6 +29,7 @@ export interface HtmlDocumentEditorProps {
   onRedo(): void
   onSave?(): void
   onPendingDraftChange?(dirty: boolean): void
+  onInlineHistoryChange?(history: InlineTextHistory | null): void
   onPendingScriptsChange?(names: string[]): void
   documentActions?: ReactNode
   onTargetSource?(target: HtmlSourceSelection | null): void
@@ -43,7 +45,7 @@ export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle 
 }
 
 /** HTML is still one canonical text document. The preview lease is a view of its committed source. */
-export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, onPendingScriptsChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
+export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, onInlineHistoryChange, onPendingScriptsChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
@@ -359,7 +361,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         documents={documents} target={target} insertedFigure={insertedFigure} onTargetChange={mode === 'preview' ? selectTarget : undefined}
-        onInlineDraftChange={setInlineDraftId} programInput={programInput}
+        onInlineDraftChange={setInlineDraftId} onInlineHistoryChange={onInlineHistoryChange} programInput={programInput}
         sourceOpen={active && mode === 'source'}
         onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}

@@ -12,6 +12,11 @@ export interface CanvasPlainTextBounds {
 
 export interface PlainTextSelectionIntent { anchor?: number; focus?: number; anchorPoint?: { x: number; y: number }; point?: { x: number; y: number }; word?: boolean }
 export interface CanvasPlainTextEditorHandle { selectAll(): void; complete(): void }
+export interface InlineTextHistory {
+  undo: boolean
+  redo: boolean
+  navigate(action: 'undo' | 'redo'): void
+}
 
 /** Browser selection in the existing plain input; this never invokes authored events. */
 function selectPlainText(element: HTMLElement, intent: PlainTextSelectionIntent, fallback: number, collapseAtPoint = false) {
@@ -57,6 +62,7 @@ interface CanvasPlainTextEditorProps {
   escapeBehavior?: 'commit' | 'cancel'
   selectionIdentity?: string
   editorRef?: Ref<CanvasPlainTextEditorHandle>
+  onInlineHistoryChange?(history: InlineTextHistory | null): void
   /** Optional existing field-format owner; the input itself stays plain text. */
   onFormatShortcut?(format: TextFormatShortcut): void
   onDraftChange?(value: string, composing: boolean): void
@@ -86,6 +92,7 @@ export function CanvasPlainTextEditor({
   escapeBehavior = 'commit',
   selectionIdentity,
   editorRef,
+  onInlineHistoryChange,
   onFormatShortcut,
   onCommit,
   onAdvance,
@@ -139,6 +146,34 @@ export function CanvasPlainTextEditor({
       } else finishRef.current(false)
     })
   }
+
+  // The mounted inline editor owns undo even while a formatting field has focus.
+  // Only query native history after this field receives its first edit.
+  useLayoutEffect(() => {
+    const field = inlineRef.current
+    if (!field || !onInlineHistoryChange) return
+    const owner = field.ownerDocument
+    let undo = false, redo = false
+    const navigate = (action: 'undo' | 'redo') => {
+      if (field !== inlineRef.current || composingRef.current || !(action === 'undo' ? undo : redo)) return
+      field.focus({ preventScroll: true })
+      if (owner.activeElement === field) owner.execCommand(action)
+    }
+    const update = () => queueMicrotask(() => {
+      if (field !== inlineRef.current || owner.activeElement !== field) return
+      const canUndo = Boolean(owner.queryCommandEnabled?.('undo')), canRedo = Boolean(owner.queryCommandEnabled?.('redo'))
+      if (undo === canUndo && redo === canRedo) return
+      undo = canUndo
+      redo = canRedo
+      onInlineHistoryChange({ undo, redo, navigate })
+    })
+    onInlineHistoryChange({ undo, redo, navigate })
+    field.addEventListener('input', update)
+    return () => {
+      field.removeEventListener('input', update)
+      onInlineHistoryChange(null)
+    }
+  }, [onInlineHistoryChange, presentation])
 
   // Inline input inserts literal newlines, keeping source whitespace as plain text.
   const readInline = () => inlineRef.current?.textContent ?? ''
