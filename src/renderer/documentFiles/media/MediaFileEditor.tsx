@@ -34,7 +34,7 @@ export interface MediaFileEditorProps {
 }
 export interface MediaFileEditorHandle {
   flush(action?: 'shortcut'): Promise<boolean>
-  saveAs(onFailure?: () => void): Promise<boolean>
+  saveAs(onNeedsAttention?: () => void): Promise<boolean>
   close(): Promise<boolean>
   preserveDraft(): Promise<boolean>
   drain(): Promise<boolean>
@@ -189,12 +189,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     setSavedMessage(embedded ? '已应用到工程。' : '已保存到原文件，并重新读取确认。'); onSaved?.(saved)
     return true
   }
-  const saveAs = async (onFailure?: () => void) => {
+  const saveAs = async (onNeedsAttention?: () => void) => {
     if (!port.saveAs || !canSave() || !await drain() || !canSave()) return false
     setSavedMessage('')
     const saved = await draft.save(true)
     if (!saved) {
-      if (draft.read().error) onFailure?.()
+      if (draft.read().error) onNeedsAttention?.()
       return false
     }
     setSavedMessage('已另存并切换到新文件。'); onSaved?.(saved)

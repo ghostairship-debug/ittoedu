@@ -1,11 +1,12 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, render, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { GlxDeliveryDialog } from '../../src/renderer/glx/GlxDeliveryDialog'
 import type { LessonDocumentEditorHandle } from '../../src/renderer/documentFiles/LessonDocumentEditor'
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 
@@ -42,6 +43,19 @@ it('M02 routes Ctrl+Shift+S to exactly one Save As even when the editor also han
   })
   expect(flush).not.toHaveBeenCalled()
   expect(saveAs).toHaveBeenCalledOnce()
+
+  // The portal can be opened from another tab. Neither desktop Ctrl+S nor
+  // capture-phase Ctrl+Shift+S should write through it to the editor.
+  const delivery = render(<GlxDeliveryDialog files={['入口.html']} protectedByPassword={false}
+    onClose={vi.fn()} deliver={vi.fn()} />)
+  const dialog = delivery.getByRole('dialog', { name: '交付中心' })
+  await act(async () => {
+    expect(await result.current.saveActiveDocument()).toBe('none')
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+  })
+  expect(flush).not.toHaveBeenCalled()
+  expect(saveAs).toHaveBeenCalledOnce()
+  delivery.unmount()
 
   const outsideEditor = document.createElement('button')
   document.body.append(outsideEditor)

@@ -32,7 +32,7 @@ export interface LessonDocumentEditorHandle {
   session: DocumentFileSession
   getContextualEditTarget(): ContextualEditTarget | null
   flush(action?: 'shortcut'): Promise<boolean>
-  saveAs(onFailure?: () => void): Promise<boolean>
+  saveAs(onNeedsAttention?: () => void): Promise<boolean>
   close(): Promise<boolean>
   preserveDraft(mode?: 'save' | 'preserve'): Promise<boolean>
   preserveAndClose(): Promise<boolean>
@@ -219,14 +219,14 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     if (includeScripts && htmlEditor.current && !await htmlEditor.current.saveScripts()) return false
     return session.flush()
   }
-  async function saveAs(onFailure?: () => void) {
+  async function saveAs(onNeedsAttention?: () => void) {
     const current = await activeDraft()
     if (current && !current.ready) return false
     // Cancelling a retry preserves the previous error and its retry action.
     const before = session.getSnapshot().saveAsFailure
     const saved = await session.saveAs()
     const failure = session.getSnapshot().saveAsFailure
-    if (!saved && failure && failure !== before) onFailure?.()
+    if (!saved && failure && failure !== before) onNeedsAttention?.()
     const binding = session.committedDocument?.binding
     if (saved && isTxt && binding?.kind === 'file') {
       rememberLightFormat(binding.path, lightFormat)

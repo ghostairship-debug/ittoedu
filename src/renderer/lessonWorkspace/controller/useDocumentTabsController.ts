@@ -20,6 +20,12 @@ import type { WorkspaceCellTarget, WorkspaceObjectTarget, WorkspaceWordTarget } 
 export type GlxDestination = WorkspaceObjectTarget | WorkspaceCellTarget
 type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTarget
 
+// Ctrl+S arrives from the desktop process, whereas Ctrl+Shift+S is captured
+// by the window. Both precede the delivery form's own key handler.
+function deliveryDialogOpen() {
+  return !!document.querySelector('.glx-delivery[aria-modal=true]:not([hidden])')
+}
+
 // Only tab lifecycle and the last committed view are shared between text and GLX.
 export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
   openGlxSearch?(commands?: Array<{ label: string; run(query?: string): void }>): void
@@ -111,7 +117,7 @@ export interface DocumentTabsController {
   setOfficeAutoSave(id: string, enabled: boolean): void
   resolveOfficeClose(id: string, choice: 'save' | 'discard' | 'cancel'): Promise<boolean>
   saveActiveDocument(): Promise<'document' | 'none'>
-  saveTab(id: string, asCopy?: boolean, onCopyFailure?: () => void): Promise<boolean | undefined>
+  saveTab(id: string, asCopy?: boolean, onNeedsAttention?: () => void): Promise<boolean | undefined>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
@@ -211,13 +217,13 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     return true
   }
   /** Menu actions keep the chosen tab's identity even when it is in the background. */
-  async function saveTab(id: string, asCopy = false, onCopyFailure?: () => void): Promise<boolean | undefined> {
+  async function saveTab(id: string, asCopy = false, onNeedsAttention?: () => void): Promise<boolean | undefined> {
     const tab = tabsRef.current.find(item => item.id === id)
     if (!tab || tab.kind === 'material') return
-    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id, onCopyFailure) : saveOffice(id)
+    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id, onNeedsAttention) : saveOffice(id)
     const editor = tab.kind === 'media' ? mediaEditors.current.get(id) : documents.current.get(id)
     if (!editor) return
-    return asCopy ? editor.saveAs(onCopyFailure) : editor.flush()
+    return asCopy ? editor.saveAs(onNeedsAttention) : editor.flush()
   }
   // Ctrl+S preserves a pending Save As retry for this document only.
   // Explicit tab menu and lifecycle saves still use their own save choice.
@@ -227,7 +233,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     return saveTab(tab.id, Boolean(tab.officeSaveAsFailure))
   }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
-    if (!documentVisible.current) return 'none'
+    if (!documentVisible.current || deliveryDialogOpen()) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'material') return 'none'
@@ -750,7 +756,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     try { return await saving }
     finally { if (officeSaves.current.get(id) === saving) officeSaves.current.delete(id) }
   }
-  async function saveOfficeAs(id: string, onFailure?: () => void): Promise<boolean> {
+  async function saveOfficeAs(id: string, onNeedsAttention?: () => void): Promise<boolean> {
     const saveAs = window.desktopAPI?.saveFileArtifactAs
     if (!saveAs || officeSaves.current.has(id)) return false
     const saving = Promise.resolve().then(async () => {
@@ -768,7 +774,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
         return true
       } catch (reason) {
         updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: reason instanceof Error ? reason.message : String(reason) }))
-        onFailure?.()
+        onNeedsAttention?.()
         return false
       } finally {
         updateOfficeTab(id, current => ({ ...current, officePending: false, officeSaveAsPending: false, officeMessage: undefined }))
@@ -915,6 +921,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       else if (key === 's' && tab.kind !== 'material') {
         event.preventDefault()
         event.stopPropagation()
+        if (deliveryDialogOpen()) return
         void (event.shiftKey ? saveTab(tab.id, true) : savePrimary(tab))
       }
     }

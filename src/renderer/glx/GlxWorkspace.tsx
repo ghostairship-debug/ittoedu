@@ -348,7 +348,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       return true
     } catch (e) { report(e); return false }
   }, [refresh, report])
-  const save = useCallback(async (saveAs = false, onFailure?: () => void) => {
+  const save = useCallback(async (saveAs = false, onNeedsAttention?: () => void) => {
     if (choosing.current) return false
     if (saveAs) chooseDestination(true)
     // Compilation competes with persistence in the main process. Defer only
@@ -358,6 +358,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     try {
       if (!await drain() || (!saveAs && choosing.current)) return false
       if (saveAs && retryProject) {
+        onNeedsAttention?.()
         setDialog('retry-project')
         return false
       }
@@ -373,7 +374,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       // A cancelled retry must keep the previous target and its unsaved state.
       // A new failure, even with the same message, gets a fresh close button.
       saveFailed({ saveAs }, e)
-      if (saveAs) onFailure?.()
+      if (saveAs) onNeedsAttention?.()
       return false
     } finally {
       if (saveAs) chooseDestination(false)
@@ -456,7 +457,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         .filter(id => data.canvas.blocks.some(b => blockOnPage(b, pageId) && b.id === id))
       return { pageId, blockIds }
     },
-    session, getContextualEditTarget: () => null, flush: action => save(action === 'shortcut' && failedSaveAs), saveAs: onFailure => save(true, onFailure),
+    session, getContextualEditTarget: () => null, flush: action => save(action === 'shortcut' && failedSaveAs), saveAs: onNeedsAttention => save(true, onNeedsAttention),
     async close() {
       if (!await drain()) return false
       try { return await api.closeWithDialog(documentId) }

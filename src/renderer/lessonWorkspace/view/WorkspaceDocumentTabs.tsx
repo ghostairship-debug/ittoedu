@@ -89,11 +89,12 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
    const all = [...tabs.tabs];
    tabMenu.open(at, `${tabLabels[index]} 标签菜单`, documentTabCommands({ index, count: all.length, saved: Boolean(tab.path) }, {
      save: tab.kind === 'material' ? undefined : asCopy => void actions.run(async () => {
-       // A cancelled dialog also returns false. Reveal only this attempt's failure.
-       let copyFailed = false
-       const saved = await tabs.saveTab(tab.id, asCopy, () => { copyFailed = true })
+       // Reveal the owner of an error or a project retry dialog. A cancelled
+       // native picker also returns false and should leave the active tab alone.
+       let needsAttention = false
+       const saved = await tabs.saveTab(tab.id, asCopy, () => { needsAttention = true })
        if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
-       if (!saved && (asCopy ? copyFailed : tab.path) && (!showingDocument || tabs.activeTab !== tab.id)) {
+       if (!saved && (asCopy ? needsAttention : tab.path) && (!showingDocument || tabs.activeTab !== tab.id)) {
          tabs.setActiveTab(tab.id)
          revealContent()
        }
