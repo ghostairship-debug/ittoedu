@@ -154,6 +154,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   useEffect(() => registerRegionShapes(surface.current, () => session.current?.editor, () => view.current?.slideId), [ready, playing])
   useEffect(() => { resizeCanvas.current?.() }, [zoom])
   const [playbackIndex, setPlaybackIndex] = useState(0)
+  const returningFromPlayback = useRef(false)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [discard, setDiscard] = useState<'confirm' | 'reloading' | null>(null)
@@ -378,7 +379,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
-    if (document.activeElement === container) mounted.element.focus({ preventScroll: true })
+    if (document.activeElement === container || returningFromPlayback.current && document.activeElement === document.body) {
+      mounted.element.focus({ preventScroll: true })
+    }
+    returningFromPlayback.current = false
     if (enterText.current) {
       enterText.current = false
       // The SDK starts its own text editor on double-click. Forward the opening
@@ -761,7 +765,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     setPropertyTarget({ part: slide.origin.part, shapeId, shapeKind: kind })
   }
   async function togglePlayback() {
-    if (playing) setPlaying(false)
+    if (playing) { returningFromPlayback.current = true; setPlaying(false) }
     else if (await flushRef.current()) { setPlaybackIndex(rememberedIndex.current); setPlaying(true) }
   }
   function groupObjects() {
@@ -973,6 +977,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           rememberedIndex.current = at
           const editor = session.current?.editor, slideId = editor?.doc.slideOrder[at]
           rememberedPart.current = slideId ? editor?.doc.slides[slideId]?.origin?.part : undefined
+          // The edit canvas is unmounted during playback. Reference the displayed page without its old object selection.
+          latest.current.onFocusChange?.({ page: at, part: rememberedPart.current, shapeIds: [] })
         }}
         onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx} />
       : <div className="pptx-editor__body">

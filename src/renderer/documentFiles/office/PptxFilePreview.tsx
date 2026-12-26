@@ -41,6 +41,8 @@ interface LoadedPresentation {
   embeddedFontFailures: string[]
 }
 const emptyPage = { index: 0, count: 0, done: 0, total: 0, pending: false }
+const atStart = (page: typeof emptyPage) => page.index === 0 && page.done === 0
+const atEnd = (page: typeof emptyPage) => page.index === page.count - 1 && !page.pending
 interface SelectionRect { left: number; top: number; width: number; height: number }
 interface ObjectDrag {
   pointer: number; mode: 'move' | 'resize'; x: number; y: number; startX: number; startY: number
@@ -72,6 +74,7 @@ async function missingLocalFonts(families: string[], embeddedFamilies: Set<strin
 export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onExitPlayback, onPageChange, onOpenExternal, onImportGlx, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
+  const previousStep = useRef<HTMLButtonElement>(null), nextStep = useRef<HTMLButtonElement>(null)
   const viewer = useRef<Viewer | null>(null)
   const rememberedIndex = useRef(Math.max(0, Math.trunc(initialSlide) || 0))
   const rememberedStep = useRef(0)
@@ -165,8 +168,14 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
     container.addEventListener('web-ppt-playback-error', playbackError)
     const sync = () => {
       if (!live || !current) return
-      setPage({ index: current.index, count: current.count, done: current.animationDone,
-        total: current.animationTotal, pending: current.hasPendingAnimation })
+      const position = { index: current.index, count: current.count, done: current.animationDone,
+        total: current.animationTotal, pending: current.hasPendingAnimation }
+      // Electron can drop focus without a blur event when React disables the focused step.
+      const focused = available.ownerDocument.activeElement
+      if (editorPlayback && (focused === previousStep.current && atStart(position) || focused === nextStep.current && atEnd(position))) {
+        available.focus({ preventScroll: true })
+      }
+      setPage(position)
       rememberedIndex.current = current.index
       pageListener.current?.(current.index)
       setLinkNotice(null)
@@ -229,7 +238,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       for (const font of registeredFonts) document.fonts.delete(font)
       container.replaceChildren()
     }
-  }, [active, bytes, loaded, playing])
+  }, [active, bytes, loaded, playing, editorPlayback])
 
   useEffect(() => {
     if (!selected || !active || playing || !surface.current || !viewport.current) { setSelectionRect(null); return }
@@ -263,12 +272,14 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
   const step = (direction: 'prev' | 'next', fromPointer: boolean) => {
     // A pointer click can disable its own button at either end of the deck.
     // Keep keyboard navigation on the slide without moving a Tab user's focus.
-    if (playing && fromPointer) viewport.current?.focus({ preventScroll: true })
+    if ((playing || editorPlayback) && fromPointer) viewport.current?.focus({ preventScroll: true })
     navigate(current => current[direction]())
   }
   const keydown = (event: KeyboardEvent<HTMLElement>) => {
     if (!active || event.altKey || event.defaultPrevented || event.nativeEvent.isComposing) return
-    if (event.target instanceof Element && event.target.closest('button,input,select,textarea,a,video,audio,[contenteditable="true"]')) return
+    if (event.target instanceof Element && event.target.closest('button,input,select,textarea,a,video,audio,[contenteditable="true"]')) {
+      if (event.key !== 'Escape' || !onExitPlayback || !event.target.closest('.pptx-file-preview__navigation button')) return
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && editing) {
       event.preventDefault(); event.stopPropagation()
       if (busy || fieldDirty) return
@@ -367,9 +378,10 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
   }
   const ready = loaded?.bytes === bytes && page.count > 0 && !error
   const notice = ready && loaded ? loaded.notices.get(page.index) : undefined
-  return <section className="pptx-file-preview" aria-label={`${name} PPTX ${editing ? '对象共编' : editorPlayback ? '播放' : '只读预览'}`} hidden={!active} onKeyDown={keydown}>
+  const mode = playing ? '播放' : '静态预览'
+  return <section className="pptx-file-preview" aria-label={`${name} PPTX ${editing ? '对象共编' : editorPlayback ? mode : '只读预览'}`} hidden={!active} onKeyDown={keydown}>
     <FitRow className="pptx-file-preview__toolbar" outerClassName="pptx-file-preview__bar" role="toolbar" aria-label="演示文稿预览工具">
-      <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : editorPlayback ? '原演示文稿 · 播放' : '原演示文稿 · 只读'}</span></span>
+      <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : editorPlayback ? `原演示文稿 · ${mode}` : '原演示文稿 · 只读'}</span></span>
       <div className="pptx-file-preview__actions">
         {editing && <><button type="button" disabled={busy || fieldDirty || !history?.undoDepth || !onUndo} onClick={() => onUndo && void runAction(onUndo)}>撤销</button><button type="button" disabled={busy || fieldDirty || !history?.redoDepth || !onRedo} onClick={() => onRedo && void runAction(onRedo)}>重做</button></>}
         {onImportGlx && <button type="button" disabled={busy} onClick={() => void runAction(onImportGlx)}>从原件创建工程</button>}
@@ -378,15 +390,18 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       </div>
     </FitRow>
     <FitRow className="pptx-file-preview__navigation" outerClassName="pptx-file-preview__bar" role="group" aria-label="幻灯片导航">
-      <button type="button" disabled={fieldDirty || !ready || page.index === 0 && page.done === 0} onClick={event => step('prev', event.detail > 0)}>{playing ? '上一步' : '上一页'}</button>
+      <button type="button" ref={previousStep} disabled={fieldDirty || !ready || atStart(page)} onClick={event => step('prev', event.detail > 0)}>{playing ? '上一步' : '上一页'}</button>
       <span aria-live="polite">{ready ? `第 ${page.index + 1} / ${page.count} 页` : 'PPTX 预览'}</span>
-      <button type="button" disabled={fieldDirty || !ready || page.index === page.count - 1 && !page.pending} onClick={event => step('next', event.detail > 0)}>{playing ? '下一步' : '下一页'}</button>
-      <button type="button" aria-pressed={playing} disabled={fieldDirty || !ready} onClick={() => setPlaying(value => !value)}>{playing ? '结束播放' : '播放动画'}</button>
+      <button type="button" ref={nextStep} disabled={fieldDirty || !ready || atEnd(page)} onClick={event => step('next', event.detail > 0)}>{playing ? '下一步' : '下一页'}</button>
+      <button type="button" aria-pressed={editorPlayback ? undefined : playing} disabled={fieldDirty || !ready} onClick={event => {
+        if (editorPlayback && event.detail > 0) viewport.current?.focus({ preventScroll: true })
+        setPlaying(value => !value)
+      }}>{playing ? editorPlayback ? '切到静态预览' : '结束播放' : '播放动画'}</button>
       {playing && ready && <span className="pptx-file-preview__step">本页动画 {page.done} / {page.total}</span>}
       {editing && !playing && <label className="pptx-file-preview__object-picker">当前对象 <select aria-label="选择幻灯片对象" disabled={!ready || busy} value={selected?.shapeId ?? ''} onChange={event => { if (event.target.value) selectObject(event.target.value); else if (!fieldDirty) setSelection(null) }}><option value="">点击画面或从此选择</option>{currentSlide?.shapes.map((object, index) => <option key={object.shapeId} value={object.shapeId}>{object.name || `对象 ${index + 1}`}</option>)}</select></label>}
     </FitRow>
     <div className="pptx-file-preview__messages">
-      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? '点击“返回编辑”可继续修改当前演示文稿。播放时按空格推进动画。' : '修改内容请从原件创建工程，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
+      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? <>按 Esc 或点击“返回编辑”可继续修改当前演示文稿。{playing ? '播放时按空格推进动画。' : '静态预览不播放动画。'}</> : '修改内容请从原件创建工程，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
       {notice?.unsupported.length ? <p role="status">本页包含受限对象：{[...new Set(notice.unsupported)].join('、')}。请在原应用核对显示。</p> : null}
       {notice?.externalAssets ? <p role="status">本页有 {notice.externalAssets} 处外链资源未加载，原文件保持不变。</p> : null}
       {notice?.media ? <p role="status">本页音视频可用播放器控件播放；无法解码的媒体可用系统应用核对。</p> : null}
