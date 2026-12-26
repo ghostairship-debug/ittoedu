@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsPanel } from '../../src/renderer/workbench/ExecutionSettingsPanel'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
@@ -775,6 +775,99 @@ it('keeps keyboard focus in first-time setup and reaches API settings without a 
   expect(api.startOAuthLogin).not.toHaveBeenCalled()
   expect(api.saveConnection).not.toHaveBeenCalled()
   expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
+it('keeps connection editing and Escape available while reading a directory and ignores a late result from another connection', async () => {
+  const { api, state } = setup(), close = vi.fn()
+  state.connections = [connected('first'), connected('connection')]
+  let complete!: (value: Awaited<ReturnType<typeof api.discoverModels>>) => void
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  render(<ExecutionSettingsPanel open api={api} onClose={close} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  expect(read).toBeDisabled()
+  expect(screen.getByLabelText('API 地址')).toBeEnabled()
+  expect(screen.getByRole('button', { name: '关闭模型连接设置' })).toBeEnabled()
+  expect(screen.getByRole('status')).toHaveTextContent(/正在读取模型目录/)
+  fireEvent.change(screen.getByLabelText('选择连接'), { target: { value: 'connection' } })
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  await act(async () => complete({ connectionId: 'first', connectionRevision: 1, models: [{ id: 'late-model' }],
+    capabilitiesVerified: false, source: 'live', checkedAt: '2026-09-25T00:00:00.000Z' }))
+  expect(screen.queryByText('late-model')).toBeNull()
+  expect(screen.getByText('available-model')).toBeInTheDocument()
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise(() => {}))
+  fireEvent.click(read)
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(api.discoverModels).toHaveBeenCalledTimes(3)
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('ignores a late directory failure after saving a new revision of the same connection', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  let fail!: (reason: Error) => void
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  vi.mocked(api.saveConnection).mockImplementationOnce(async input => {
+    const updated = connected('connection', 2)
+    updated.connection.baseURL = input.connection.baseURL
+    state.connections = [updated]
+    return updated
+  })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  fireEvent.change(screen.getByLabelText('API 地址'), { target: { value: 'http://127.0.0.1:3000/v1' } })
+  fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'new-fixture-key' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存连接' }))
+  await screen.findByText(/连接设置已保存/)
+  await act(async () => fail(new Error('旧地址读取失败')))
+  expect(screen.queryByText('旧地址读取失败')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('连接设置已保存')
+  expect(screen.getByLabelText('API Key')).toHaveValue('')
+  expect(read).toBeEnabled()
+  expect(api.discoverModels).toHaveBeenCalledOnce()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('hides a previous directory on edits or failure and allows a retry without saving changes', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  const url = screen.getByLabelText('API 地址')
+  fireEvent.change(url, { target: { value: 'http://127.0.0.1:3000/v1' } })
+  expect(read).toBeDisabled()
+  expect(screen.queryByText('available-model')).toBeNull()
+  expect(screen.queryByText(/已读取 1 个模型/)).toBeNull()
+  fireEvent.change(url, { target: { value: state.connections[0]!.connection.baseURL } })
+  vi.mocked(api.discoverModels).mockRejectedValueOnce(new Error('模型目录读取超时，请重试。'))
+  fireEvent.click(read)
+  await screen.findByText('模型目录读取超时，请重试。')
+  expect(screen.queryByText('available-model')).toBeNull()
+  expect(read).toBeEnabled()
+  vi.mocked(api.discoverModels).mockResolvedValueOnce({ connectionId: 'connection', connectionRevision: 1, models: [{ id: 'cached-model' }],
+    capabilitiesVerified: false, source: 'cache', checkedAt: '2026-09-25T00:00:00.000Z' })
+  fireEvent.click(read)
+  await screen.findByText('cached-model')
+  expect(screen.getByRole('status')).toHaveTextContent(/缓存.*重试.*连接尚未确认/)
+  expect(screen.queryByText('模型目录读取超时，请重试。')).toBeNull()
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  expect(screen.queryByText('cached-model')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent(/已读取 1 个模型/)
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
 })
 
 it('guides an empty directory retry and explains where to put the model without changing the profile', async () => {

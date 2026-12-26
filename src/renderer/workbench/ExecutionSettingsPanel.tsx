@@ -28,6 +28,8 @@ export interface ExecutionSettingsPanelProps {
   api?: ExecutionSettingsAPI
   onSaved?(settings: ExecutionSettingsView): void
 }
+type CatalogOrigin = 'connection' | 'image' | ExecutionRole
+type CatalogRead = { key: string; origin: CatalogOrigin; result?: DiscoveredModels; error?: string }
 type ConnectionDraft = SaveExecutionConnectionDesktop['connection']
 type RoleDraft = { connectionId: string; model: string; parameters: string; capabilityModel: string; followOAuthDefault: boolean }
 const knowledgeKey = (entry: ModelKnowledgeEntry) => entry.provider ? `${entry.provider}/${entry.id}` : entry.id
@@ -52,6 +54,14 @@ const accountDisplay = (item: ExecutionConnectionView) => isOAuthImageConnection
 const isApiImageConnection = (entry: ExecutionConnectionView) => supportsOpenAIImages(entry.connection)
 const isImageConnection = (entry: ExecutionConnectionView) => isOAuthImageConnection(entry) || isApiImageConnection(entry)
 const catalogKey = (entry: ExecutionConnectionView) => `${entry.connection.id}:${entry.connection.revision}`
+const catalogMessage = (read: CatalogRead) => {
+  const { result } = read
+  if (read.error) return ''
+  if (!result) return '正在读取模型目录，可继续修改设置或关闭。'
+  if (result.source === 'cache') return `未能获取最新目录，显示缓存中的 ${result.models.length} 个模型。可重试读取，当前连接尚未确认。`
+  if (!result.models.length) return '目录没有返回模型。可重试读取，或在“模型角色”中手动指定准确的模型 ID。'
+  return `已读取 ${result.models.length} 个模型名称。工具、视觉和图片能力仍需实际验证。${read.origin === 'connection' ? '请到“模型角色”选择模型并保存。' : ''}`
+}
 const imageCatalogModel = (id: string) => /^gpt-image(?:-|$)/i.test(id)
 const oauthImageProjectCandidates = new Set<string>(CHATGPT_IMAGE_MODEL_PREFERENCES)
 const isOAuthImageProjectCandidate = (entry: ExecutionConnectionView | undefined, model: string) =>
@@ -186,7 +196,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const [profileRevision, setProfileRevision] = useState(0)
   const [nativeConcurrency, setNativeConcurrency] = useState(String(DEFAULT_NATIVE_CONCURRENCY_LIMIT))
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('')
-  const [models, setModels] = useState<string[]>([])
+  const [catalogRead, setCatalogRead] = useState<CatalogRead>()
   const [catalogs, setCatalogs] = useState<Record<string, DiscoveredModels>>({})
   const [catalogErrors, setCatalogErrors] = useState<Record<string, string>>({})
   const [modelKnowledge, setModelKnowledge] = useState<ModelKnowledgeEntry[]>([])
@@ -217,14 +227,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     || (selected.connection.imageProtocol ?? null) !== connection.imageProtocol
     || selected.connection.protocol !== connection.protocol || selected.connection.auth.kind !== connection.authKind || selected.connection.billing.kind !== connection.billing.kind))
   const choose = useCallback((entry?: ExecutionConnectionView) => {
-    setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setModels([]); setStatus(''); setError('')
+    setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setCatalogRead(undefined); setStatus(''); setError('')
     if (!entry) { setConnection(blankConnection()); return }
     const { provider, protocol, imageProtocol, baseURL, accountId, auth, billing } = entry.connection
     setConnection({ provider, protocol, imageProtocol: imageProtocol ?? null, baseURL, accountId, authKind: auth.kind, billing: { ...billing } })
   }, [])
   useEffect(() => {
     const ticket = ++generation.current
-    setApiKey(''); setError(''); setStatus(''); setModels([]); setCatalogs({}); setCatalogErrors({}); catalogRequested.current.clear()
+    setApiKey(''); setError(''); setStatus(''); setCatalogRead(undefined); setCatalogs({}); setCatalogErrors({}); catalogRequested.current.clear()
     setImageConnectionId(''); setImageModel(''); setConfirmImageUnification(false)
     if (!open) return
     const priorFocus = document.activeElement as HTMLElement | null
@@ -263,7 +273,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   useEffect(() => {
     const panel = dialog.current
     if (open && panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
-  }, [open, busy])
+  }, [open, busy, catalogRead])
   const finishLogin = useCallback(async (target: ExecutionConnectionView, directoryError?: string) => {
     const ticket = generation.current, from = switchFrom.current
     let value = await api!.read()
@@ -380,7 +390,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const perform = async (work: () => Promise<void>) => {
     if (!api || busy) return
     const ticket = generation.current
-    setBusy(true); setError(''); setStatus('')
+    setBusy(true); setCatalogRead(undefined); setError(''); setStatus('')
     try { await work() }
     catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '设置未保存，请检查后重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
@@ -435,18 +445,20 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setProfileRevision(saved.revision); setNativeConcurrency(String(saved.nativeConcurrencyLimit ?? parsed.data)); await refresh()
     setStatus('子任务并发上限已保存，新任务生效；正在运行的任务保持原配置。')
   })
-  const readCatalog = async (target: ExecutionConnectionView, showList = false) => {
-    const ticket = generation.current
-    const result = await api!.discoverModels(target.connection.id, target.connection.revision)
-    await acceptCatalog(target, result, ticket)
-    if (generation.current !== ticket) return
-    if (showList) setModels(result.models.map(model => model.id))
-    setStatus(result.models.length
-      ? `已读取 ${result.models.length} 个模型名称。工具、视觉和图片能力仍需实际验证。${showList ? '请到“模型角色”选择模型并保存。' : ''}`
-      : '目录没有返回模型。可重试读取，或在“模型角色”中手动指定准确的模型 ID。')
+  const readCatalog = async (target: ExecutionConnectionView, origin: CatalogOrigin) => {
+    if (!api || busy) return
+    const ticket = generation.current, request = { key: catalogKey(target), origin }
+    setCatalogRead(request); setError(''); setStatus('')
+    try {
+      const result = await api.discoverModels(target.connection.id, target.connection.revision)
+      await acceptCatalog(target, result, ticket)
+      if (generation.current === ticket) setCatalogRead(current => current === request ? { ...request, result } : current)
+    } catch (failure) {
+      if (generation.current !== ticket) return
+      const error = failure instanceof Error && failure.message || '模型目录暂不可用，请重试。'
+      setCatalogRead(current => current === request ? { ...request, error } : current)
+    }
   }
-  const discover = () => perform(async () => { if (selected) await readCatalog(selected, true) })
-  const retryCatalog = (target: ExecutionConnectionView) => perform(() => readCatalog(target))
   const saveImageService = () => perform(async () => {
     if (!settings) return
     const selectedImage = settings.connections.find(item => item.connection.id === imageConnectionId)
@@ -482,7 +494,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   })
   const revoke = () => perform(async () => {
     if (!selected) return
-    await api!.revokeConnection(selectedId); setApiKey(''); setModels([]); await refresh()
+    await api!.revokeConnection(selectedId); setApiKey(''); await refresh()
     setStatus('已撤销该连接的全部历史凭据，后续请求不可再使用。已发出的请求及费用不受此操作保证。')
   })
   const switchAccount = (target: ExecutionConnectionView) => perform(async () => {
@@ -567,6 +579,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     : settings?.connections.find(item => isPlan(item) && !item.revoked)
   const planInUse = planLogin?.hasCredential && settings?.profile.roles.conversation?.connectionId === planLogin.connection.id
   const chosenImageConnection = imageConnections.find(item => item.connection.id === imageConnectionId)
+  const origin = catalogRead?.origin
+  const readTarget = !origin ? undefined : origin === 'connection' ? !hasConnectionChanges && selected
+    : origin === 'image' ? chosenImageConnection
+    : settings?.connections.find(item => item.connection.id === roles[origin].connectionId)
+  const currentRead = readTarget && catalogRead?.key === catalogKey(readTarget) ? catalogRead : undefined
+  const pendingKey = currentRead && !currentRead.result && !currentRead.error ? currentRead.key : undefined
+  const directory = currentRead?.origin === 'connection' ? currentRead.result : undefined
+  const feedback = status || (currentRead && catalogMessage(currentRead))
   const savedImageModels = [settings?.profile.roles.imageGenerate, settings?.profile.roles.imageEdit]
     .filter((role): role is NonNullable<typeof role> => Boolean(role && role.connectionId === imageConnectionId)).map(role => role.model)
   const imageCatalog = chosenImageConnection && catalogs[catalogKey(chosenImageConnection)]
@@ -651,7 +671,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           ?? (catalog ? catalog.models.length ? `${chosen.connection.provider} · ${catalog.models.length} 个可选模型` : '模型目录返回 0 个模型，可重试目录或手动指定模型 ID。'
             : chosen.hasCredential && !chosen.revoked ? '正在读取模型目录…' : '连接凭据不可用，无法读取目录。')}</small>
         {chosen.hasCredential && !chosen.revoked && (catalogError || catalog && noChoices) && <button type="button" className="secondary-button"
-          aria-label={`重试${role === 'conversation' ? '主力' : roleLabels[role]}模型目录`} onClick={() => void retryCatalog(chosen)} style={{ justifySelf: 'start' }}>重试模型目录</button>}
+          aria-label={`重试${role === 'conversation' ? '主力' : roleLabels[role]}模型目录`} disabled={pendingKey === catalogKey(chosen)} onClick={() => void readCatalog(chosen, role)} style={{ justifySelf: 'start' }}>重试模型目录</button>}
       </div>}
       {role === 'compression' && <details style={{ marginTop: 8 }}><summary>压缩如何工作</summary><p style={{ margin: '8px 0 0', fontSize: 13 }}>未配置时使用当前任务的主模型。选定后，退出活跃上下文的内容会发送到这个连接整理；费用按所选连接计算。该模型不调用工具，也不能修改文档或授权。</p></details>}
       {roles[role].connectionId && !imageRole && <details><summary>手动指定准确模型 ID</summary>
@@ -779,8 +799,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           {imageChoices.map(model => <option key={model} value={model}>{model}{isOAuthImageProjectCandidate(chosenImageConnection, model) ? model === DEFAULT_CHATGPT_IMAGE_MODEL ? '（推荐：快速生图）' : model === DEFAULT_CHATGPT_IMAGE_EDIT_MODEL ? '（精确编辑）' : '' : imageCatalog?.models.some(item => item.id === model) ? '（目录列出，图片能力待验证）' : '（已存配置）'}</option>)}
         </select></label>
         {chosenImageConnection && isApiImageConnection(chosenImageConnection) && <label style={field}>自定义图片模型 ID<input aria-label="自定义图片模型 ID" value={imageModel} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }} placeholder="供应商实际支持的 Images 模型 ID" /></label>}
-        {imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><DismissibleError message={imageCatalogError} />
-          <button type="button" className="secondary-button" aria-label="重试图片模型目录" onClick={() => void retryCatalog(chosenImageConnection!)} style={{ justifySelf: 'start' }}>重试模型目录</button>
+        {chosenImageConnection && imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><DismissibleError message={imageCatalogError} />
+          <button type="button" className="secondary-button" aria-label="重试图片模型目录" disabled={pendingKey === catalogKey(chosenImageConnection)} onClick={() => void readCatalog(chosenImageConnection, 'image')} style={{ justifySelf: 'start' }}>重试模型目录</button>
         </div>}
         {imageRolesDiffer && <label><input type="checkbox" checked={confirmImageUnification} onChange={event => setConfirmImageUnification(event.target.checked)} /> 确认将图片生成和编辑统一为上方选定的账号、模型及计费来源</label>}
         <button type="button" className="primary-button" onClick={() => void saveImageService()} disabled={!chosenImageConnection?.hasCredential || !imageModel || imageRolesDiffer && !confirmImageUnification} style={{ justifySelf: 'start' }}>保存图片服务</button>
@@ -800,7 +820,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       <fieldset aria-label="连接" disabled={busy || !settings || Boolean(loginId)} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
         <FitRow role="group" aria-label="快速接入" className="settings-actions">
           {connectionPresets.map(preset => <button type="button" key={preset.label} className="secondary-button" onClick={() => {
-            setSelectedId(''); setApiKey(''); setConnection({ ...preset.connection }); setModels([]); setStatus(''); setError('')
+            setSelectedId(''); setApiKey(''); setConnection({ ...preset.connection }); setCatalogRead(undefined); setStatus(''); setError('')
           }}>{preset.label}</button>)}
         </FitRow>
         <label style={field}>选择连接<select aria-label="选择连接" value={selectedId} onChange={event => choose(settings?.connections.find(entry => entry.connection.id === event.target.value))}>
@@ -843,11 +863,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <FitRow className="settings-actions">
           <button type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
           {connection.authKind === 'oauth' && <button type="button" className="primary-button" onClick={() => void startLogin()} disabled={!selected || hasConnectionChanges || !settings?.secureStorageAvailable}>登录当前 ChatGPT 账号</button>}
-          <button type="button" className="secondary-button" onClick={() => void discover()} disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges}>读取模型目录</button>
+          <button type="button" className="secondary-button" onClick={() => selected && void readCatalog(selected, 'connection')}
+            disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges || pendingKey === catalogKey(selected)}>读取模型目录</button>
           <button type="button" className="secondary-button" onClick={() => void revoke()} disabled={!selected?.hasCredential}>{connection.authKind === 'oauth' ? '退出 ChatGPT 连接' : '撤销凭据'}</button>
         </FitRow>
         {hasConnectionChanges && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
-        {models.length > 0 && <details open><summary>模型目录</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{models.map(model => <div key={model}><code>{model}</code></div>)}</div></details>}
+        {directory && directory.models.length > 0 && <details open><summary>模型目录{directory.source === 'cache' && '（缓存）'}</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{directory.models.map(({ id }) => <div key={id}><code>{id}</code></div>)}</div></details>}
       </fieldset>
       </details>}
       {entry === 'default' && <h3 data-settings-section="services" tabIndex={-1}>更多服务</h3>}
@@ -857,9 +878,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       {entry === 'default' && <details><summary>可选：Pixabay 图库</summary><PixabaySettingsSection /></details>}
       {entry === 'default' && <RecoveryDiagnostics read={readDiagnostics} />}
       </div>
-      {(error || status) && <footer className="settings-feedback">
-        <DismissibleError message={error} onDismiss={() => setError('')} />
-        {status && <p role="status">{status}</p>}
+      {(error || currentRead?.error || feedback) && <footer className="settings-feedback">
+        <DismissibleError message={error || currentRead?.error} onDismiss={() => error ? setError('') : setCatalogRead(undefined)} />
+        {feedback && <p role="status">{feedback}</p>}
       </footer>}
     </section>
   </div>, document.body)
