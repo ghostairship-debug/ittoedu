@@ -35,10 +35,13 @@ export function placeQuickBar(anchor: QuickBarAnchor, bounds: QuickBarBounds, si
   const left = Math.max(leftEdge, Math.min(anchor.left, rightEdge - width))
   // Panning keeps the selection, even when its frame is entirely beyond the viewport.
   const lastTop = Math.max(topEdge, bottomEdge - size.height)
-  if (anchor.textRows?.length && anchor.top >= bounds.top && anchor.top < bottomEdge) {
+  const anchorBottom = anchor.top + anchor.height
+  if (anchor.textRows?.length && anchorBottom > bounds.top && anchor.top < bottomEdge) {
     const top = Math.min(lastTop, Math.max(topEdge, anchor.top + Math.min(0, (anchor.height - size.height) / 2)))
     const occupied = anchor.textRows.filter(row => row.top < top + size.height && row.top + row.height > top)
-    if (occupied.length) {
+    // A heading's top padding can scroll away before its text. Once clipped,
+    // require text in the anchor itself, not just the following paragraph.
+    if (occupied.length && (anchor.top >= bounds.top || occupied.some(row => row.top < anchorBottom))) {
       const beside = Math.max(...occupied.map(row => row.left + row.width)) + gap
       if (beside >= leftEdge && beside + size.width <= rightEdge) return { left: beside, top, placement: 'beside' }
     }
@@ -48,7 +51,7 @@ export function placeQuickBar(anchor: QuickBarAnchor, bounds: QuickBarBounds, si
   // Preserve clearance from the selection. The outer margin can shrink
   // before flipping the bar over the next line of controls.
   if (above >= bounds.top) return { left, top: Math.min(above, lastTop), placement: 'above' }
-  let below = Math.max(anchor.top + anchor.height + gap, topEdge)
+  let below = Math.max(anchorBottom + gap, topEdge)
   // A rotated selection can put the handle below its frame, under the flipped bar.
   for (const handle of anchor.rotationHandles ?? []) {
     if (handle.left < left + size.width && handle.left + handle.width > left &&
