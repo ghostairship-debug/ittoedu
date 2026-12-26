@@ -21,16 +21,26 @@
 
 [前置三题](file:///D:/Guoling-Acceptance/batch2-eval-1226/report.md)均在限时内交齐并通过独立断网实操。芦湾听蛙用 23 发、577.798 秒，未选并行编排。云影暗房用 5 发、42.797 秒，9 步均执行且 3 条预期全命中，整体却报未验证。丝网套色台用 16 发、128.225 秒，暴露仅改依赖时入口刷新导致交付跳过。联合评审后只改以下三处。
 
-- [同版交付](../../src/main/workbench/execution/revisionDelivery.ts)先核全部成员、入口绑定和脏态。干净入口的每次修订须能沿文档历史追到本次已回执的依赖写入。入口未存手改保留原修订保存。打包期间改稿或改动磁盘依赖，写出前拒绝。
-- [实操汇总](../../src/core/tools/ViewActionTools.ts)要求全步执行且观察完整，至少一条预期或已确认目标，全部命中。纯操作仍未验证。回执给出总步数和从 0 起的执行、预期、命中步骤。已有文字仍不能证明操作生效，同时给本步观察到的前后变化。
+- [同版交付](../../src/main/workbench/execution/revisionDelivery.ts)先核全部成员、入口绑定、待提交输入和脏态。先保存本批修改且已打开的依赖，以保存前绑定和保存回执证明磁盘版本变化，再刷新干净入口。入口每次刷新都要能沿文档历史追到本次已回执的依赖写入。脏入口保留手改，按原修订保存。打包期间改稿或改动磁盘依赖，写出前拒绝。
+- [实操汇总](../../src/core/tools/ViewActionTools.ts)要求全步执行且观察完整，至少一条预期或已确认目标，全部命中，且末步本身已验证。仅前置步骤命中、末步没有结果证据时仍未验证。回执给出总步数和从 0 起的执行、预期、命中步骤。已有文字仍不能证明操作生效，同时给本步观察到的前后变化。
 - [普通首轮](../../src/main/workbench/execution/ordinaryEntry.ts)收起 `file.deliver`，原有资格下单独展开通用工具仍可单件直返，多一次展开请求。`html.create` 维持原边界，编排可选。离线导出说明明确本地 CSS、JS 和图片自动内嵌。
 
-**第二批收口，等待正式联合审查。** 双击[本机试用入口](file:///D:/果铃工作台/output/interactive-1226-batch2/启动果铃工作台.cmd)，沿用仓库 Electron。未发布。[实发与回放报告](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)区分以下两个构建。
+<a id="batch2-review1"></a>
+### 联审第 1 轮修订
+
+基线 `76db4dfcc`，本轮零新增实发。双击[本机试用入口](file:///D:/果铃工作台/output/interactive-1226-batch2/启动果铃工作台.cmd)，构建 `2026-12-26T11-46-14-520Z-76db4dfcc5cb` 沿用仓库 Electron。未发布，等待第 2 轮复核与签收。
+
+- [同进程离线回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/desktop/trial-Qcslri/report.json)同时打开 `index.html` 与 `data.js`，仅补丁修改后者，先存依赖再存入口，按修订 1 导出。4 步完成，末步命中，空目录断网单页在 6 秒时提示不足，7 秒时合格。另一个工作区的双刷新 0→1→2 仍按修订 2 保存、导出，3 步完成且末步命中。
+- [聚焦回归](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)覆盖脏入口、保存前入口和依赖手改、磁盘外改及已存依赖后的入口手改。9 步的预期下标为 `[2,5,8]` 时通过，`[1,4,7]` 时末步无依据，仍为未验证。单步已确认的输入目标可通过，后接无断言提交则整批未验证。
+
+### 联审前的第二批证据
+
+以下是[联审前实发与回放报告](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)中的两次构建，保留首次失败与分步交付的完整成本。
 
 | 证据 | 实际结果 |
 |---|---|
 | 唯一实发 [转角风筝铺](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/metrics.json)，构建 `2026-12-26T11-21-08-053Z-eab186857af7` | Astra High 默认档，7/7 请求完成，32.945 秒，非缓存输入 9,832、缓存输入 35,819、输出 561。两轮分别改 CSS 和数据，末项明确合并交付。宿主锁定修订 1，保存时版本冲突，合并交付跳过。随后读到修订 2，分步保存、导出和实测。两步均执行，末步预期命中，汇总通过。入口原文不变，原件与[单页](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/standalone/春风单.html)的断网桌面和竖屏触控仿真均通过 |
-| 修补后[隔离 Electron 回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/desktop/trial-THf4Lb/report.json)，最终构建 `2026-12-26T11-26-49-686Z-eab186857af7` | 离线复现末次写入后刷新晚于交付核版的冲突。改用现有读取路径先同步干净入口，再验证每次刷新。回放中两次外部依赖刷新均保持入口正文，修订 0→1→2。合并保存和导出同为修订 2，3 步观察完整且均执行，唯一预期在末步命中。空目录单页只请求自身。未再实发，最终版真模型合并路径仍待实证 |
+| 修补后[隔离 Electron 回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/desktop/trial-THf4Lb/report.json)，首评构建 `2026-12-26T11-26-49-686Z-eab186857af7` | 离线复现末次写入后刷新晚于交付核版的冲突。改用现有读取路径先同步干净入口，再验证每次刷新。回放中两次外部依赖刷新均保持入口正文，修订 0→1→2。合并保存和导出同为修订 2，3 步观察完整且均执行，唯一预期在末步命中。空目录单页只请求自身。未再实发，真模型合并路径仍待实证 |
 
 [回归](../../tests/integration/ordinaryReply.test.ts)覆盖并发手改、意外保存、外部依赖改动、打包期间变化和双刷新。[原版隔离对照](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/baseline-checks/README.md)同样报告 G20 边界仍要求 `GlxPageRail` 直接引用 `projectEdit`，另有 7 个合同 schema 和 manifest 过期。按本批范围保留，未放宽检查。TypeScript 三项和 AI 能力清单通过。
 

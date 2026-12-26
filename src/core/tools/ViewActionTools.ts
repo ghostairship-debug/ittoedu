@@ -328,7 +328,9 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       step.expect || check.steps[index]?.expectation?.status === 'matched' ? [index] : [])
     const matchedSteps = expectedSteps.filter(index => check.steps[index]?.expectation?.status === 'matched')
     const appliedSteps = check.steps.filter(step => observationData(step.result)?.actionReceipt?.application === 'applied').map(step => step.index)
-    if (completed && matchedSteps.length && matchedSteps.length === expectedSteps.length) check.status = 'passed'
+    // A verified prerequisite (e.g. entering a value) cannot verify a later submit.
+    if (completed && matchedSteps.length > 0 && matchedSteps.length === expectedSteps.length
+      && check.steps.at(-1)?.expectation?.status === 'matched') check.status = 'passed'
     if (check.status === 'failed') check.fault = 'confirmed_defect'
     else if (check.status === 'unverified') {
       const sent = receipt?.trustedInputDispatched ?? (receipt?.dispatch === 'dispatched' && receipt.application !== 'not_applied')

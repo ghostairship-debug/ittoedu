@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [第二批](INTERACTIVE_CREATION_PLAN.md#batch2)提交联合审查后暂停。试用入口为 `output/interactive-1226-batch2/启动果铃工作台.cmd`，第一批仍保留。唯一新题《转角风筝铺》已结。实发中合并交付被跳过，分步完成后通过断网独验。后续修订只做离线验证，不把离线通过计作实发成功。等待用户审查意见，不自动开发、实发或发布。
+2026-12-26 [第二批联审第 1 轮修订](INTERACTIVE_CREATION_PLAN.md#batch2-review1)完成，暂停等待用户第 2 轮复核与最终签收。试用入口为 `output/interactive-1226-batch2/启动果铃工作台.cmd`，第一批仍保留。复核依据见[修订说明](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)，重点为打开依赖的同版交付、并发拒绝和末步断言。唯一实发《转角风筝铺》已结，合并交付跳过后分步完成。本轮零实发，离线通过单独记账。不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 

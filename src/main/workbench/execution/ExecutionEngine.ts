@@ -6586,8 +6586,10 @@ export class ExecutionEngine {
       this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
     const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
       .then(file => file.version).catch(() => undefined)
-    if (!await membersCurrent(refreshEntry)) return report('入口或关联文件已有变化，未继续交付。')
     for (const id of [...opened, expected]) {
+      // Check before each save. Only after all open members have disk receipts
+      // can we settle the entry's refresh and pin its revision for delivery.
+      if (!await membersCurrent(refreshEntry)) return report('入口或关联文件已有变化，未继续交付。')
       if (!live()) return
       const isEntry = id === expected
       const save = await this.executeHost(active, patch.callId + (isEntry ? ':deliver' : ':save:' + id.documentId),
@@ -6595,7 +6597,7 @@ export class ExecutionEngine {
       const fact = saveFact(save.call.name, save.result)
       receipt[isEntry ? 'save' : 'save:' + id.documentId] = save.result && modelToolResult(save.call.name, save.result)
       if (!fact || !currentSave(fact) || fact.documentId !== id.documentId || fact.savedRevision !== id.revision
-        || fact.epoch !== id.epoch) return report('未确认保存同一版，已停止后续交付。')
+        || fact.epoch !== id.epoch || !isEntry && !plan.memberSaved(fact)) return report('未确认保存同一版，已停止后续交付。')
     }
     if (target.html && live()) {
       if (!await membersCurrent()) return report('保存后关联文件已变。')

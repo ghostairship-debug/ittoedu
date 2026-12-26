@@ -110,23 +110,42 @@ it('keeps successful loading separate from a missed target and an unverified tra
   expect(result.act).toHaveBeenCalledOnce()
 })
 
-it.each([{ expectedSteps: [1, 4, 7] }, { expectedSteps: [] }])(
-  'counts all applied actions but only the declared checkpoints $expectedSteps', async ({ expectedSteps }) => {
+it.each([{ expectedSteps: [2, 5, 8], passed: true }, { expectedSteps: [1, 4, 7], passed: false }, { expectedSteps: [], passed: false }])(
+  'counts all applied actions but only the declared checkpoints $expectedSteps', async ({ expectedSteps, passed }) => {
     const appliedSteps = Array.from({ length: 9 }, (_, i) => i)
     const steps = appliedSteps.map(i => ({ action: 'click' as const, target: { label: '红布' },
       ...(expectedSteps.includes(i) && { expect: { text: '完成' + i } }) }))
     const checked = await executeViewCheck({ steps }, async () => frame({ elements: [item('a')] }),
       async i => frame({ elements: [item('a'), item('out', 'output', '完成' + i)], actionReceipt: receipt }), () => null)
-    const summary = { status: expectedSteps.length ? 'passed' : 'unverified', stepCount: 9,
+    const summary = { status: passed ? 'passed' : 'unverified', stepCount: 9,
       appliedSteps, expectedSteps, matchedSteps: expectedSteps }
     expect(checked).toMatchObject({ data: { check: summary } })
     expect(pageCheckFacts(checked)).toMatchObject({ interaction: summary })
-    if (expectedSteps.length) expect(checked).not.toHaveProperty('data.check.fault')
+    if (passed) expect(checked).not.toHaveProperty('data.check.fault')
     else expect(checked).toHaveProperty('data.check.fault', 'dispatched_unverified')
-    expect(pageVerdict(inspect(checked))).toMatchObject(expectedSteps.length
+    expect(pageVerdict(inspect(checked))).toMatchObject(passed
       ? { status: 'passed', interaction: 'passed' } : { status: 'partial', interaction: 'dispatched_unverified' })
     expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
   })
+
+it.each(['input', 'click'] as const)('does not credit an unchecked submit for a verified %s before it', async first => {
+  const field = { ...item('field', 'input', '数量'), editable: true, value: '' }
+  const submit = item('submit', 'button', '提交')
+  const steps: ViewCheckInput['steps'] = [
+    first === 'input' ? { action: 'input', target: { label: '数量' }, value: '10' }
+      : { action: 'click', target: { label: '红布' }, expect: { text: '已选红布' } },
+    { action: 'click', target: { label: '提交' } },
+  ]
+  const elements = [first === 'input' ? { ...field, value: '10' } : item('out', 'output', '已选红布'), submit]
+  const checked = await executeViewCheck({ steps }, async () => frame({ elements: [field, item('a'), submit] }),
+    async i => frame({ elements, actionReceipt: i === 0 && first === 'input' ? { ...receipt, goal: 'achieved' } : receipt }), () => null)
+  const summary = { status: 'unverified', fault: 'dispatched_unverified', stepCount: 2,
+    appliedSteps: [0, 1], expectedSteps: [0], matchedSteps: [0] }
+  expect(checked).toMatchObject({ data: { check: summary } })
+  expect(pageCheckFacts(checked)).toMatchObject({ interaction: summary })
+  expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', interaction: 'dispatched_unverified', fault: 'dispatched_unverified' })
+  expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
+})
 
 it('keeps a later incomplete observation unverified even when all expectations matched', async () => {
   const click = { action: 'click' as const, target: { label: '红布' } }

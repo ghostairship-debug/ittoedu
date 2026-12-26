@@ -7079,7 +7079,8 @@
     "INTERACTIVE-ASTRA-BROWSER-1226": {"id":"INTERACTIVE-ASTRA-BROWSER-1226","status":"verified","goalRefs":["G27"],"archiveRef":11015},
     "INTERACTIVE-ASTRA-BLIND-1226": {"id":"INTERACTIVE-ASTRA-BLIND-1226","status":"verified","goalRefs":["G27"],"archiveRef":11016},
     "INTERACTIVE-CREATION-BATCH1-1226": {"id":"INTERACTIVE-CREATION-BATCH1-1226","status":"verified","goalRefs":["G27"],"archiveRef":11017},
-    "INTERACTIVE-CREATION-BATCH2-1226": {"id":"INTERACTIVE-CREATION-BATCH2-1226","status":"verified","goalRefs":["G27"],"archiveRef":11042}
+    "INTERACTIVE-CREATION-BATCH2-1226": {"id":"INTERACTIVE-CREATION-BATCH2-1226","status":"verified","goalRefs":["G27"],"archiveRef":11042},
+    "INTERACTIVE-CREATION-BATCH2-REVIEW1-1226": {"id":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"verified","goalRefs":["G27"],"archiveRef":11052}
   },
   "runs": {
     "1797344684330-afd1222a": {"taskId":"CONSOLIDATE-1215","status":"passed","archiveRef":1791},
@@ -10936,65 +10937,50 @@
     "1798284423150-4aec257c": {"taskId":"INTERACTIVE-CREATION-BATCH2-1226","status":"passed","archiveRef":11038},
     "1798284441633-e3307a29": {"taskId":"INTERACTIVE-CREATION-BATCH2-1226","status":"passed","archiveRef":11039},
     "1798284484253-58dcd0cb": {"taskId":"INTERACTIVE-CREATION-BATCH2-1226","status":"failed","archiveRef":11040},
-    "1798284505857-f254b34a": {"taskId":"INTERACTIVE-CREATION-BATCH2-1226","status":"passed","archiveRef":11041}
+    "1798284505857-f254b34a": {"taskId":"INTERACTIVE-CREATION-BATCH2-1226","status":"passed","archiveRef":11041},
+    "1798285279333-15697341": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"failed","archiveRef":11043},
+    "1798285374395-298f5d04": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11044},
+    "1798285411281-f08138aa": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11045},
+    "1798285455441-e6ca13b1": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"failed","archiveRef":11046},
+    "1798285492317-038e4ba6": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11047},
+    "1798285532097-51dd6e75": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11048},
+    "1798285553318-b5b6637e": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11049},
+    "1798285583315-49dd44d3": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11050},
+    "1798285605996-1a3d9782": {"taskId":"INTERACTIVE-CREATION-BATCH2-REVIEW1-1226","status":"passed","archiveRef":11051}
   },
   "lastSuccessfulOperation": {
-    "taskId": "INTERACTIVE-CREATION-BATCH2-1226",
+    "taskId": "INTERACTIVE-CREATION-BATCH2-REVIEW1-1226",
     "status": "verified",
-    "at": "2026-12-26T11:32:32.475Z",
+    "at": "2026-12-26T11:50:15.736Z",
     "evidence": [
-      "output/execution-checkpoints/1798284375112-b7022505/command.log",
-      "output/execution-checkpoints/1798283835903-6176fcaa/command.log",
-      "output/execution-checkpoints/1798284505857-f254b34a/command.log",
-      "output/execution-checkpoints/1798284345318-1ebe34f3/command.log",
-      "output/execution-checkpoints/1798284400431-0d4143dc/command.log",
-      "output/execution-checkpoints/1798284423150-4aec257c/command.log",
-      "output/execution-checkpoints/1798284441633-e3307a29/command.log",
-      "output/execution-checkpoints/1798284172627-f4e41210/command.log",
-      "output/execution-checkpoints/1798284240493-d2335c53/command.log",
-      "output/execution-checkpoints/1798284484253-58dcd0cb/command.log",
-      "output/execution-checkpoints/1798283634878-0d1891f4/command.log",
+      "output/execution-checkpoints/1798285492317-038e4ba6/command.log",
+      "output/execution-checkpoints/1798285532097-51dd6e75/command.log",
+      "output/execution-checkpoints/1798285553318-b5b6637e/command.log",
+      "output/execution-checkpoints/1798285583315-49dd44d3/command.log",
+      "output/execution-checkpoints/1798285605996-1a3d9782/command.log",
       "docs/development-plan/INTERACTIVE_CREATION_PLAN.md",
       "tests/integration/cw02ActionFaultSlicing.test.ts",
-      "tests/unit/compactObservation.test.ts",
+      "tests/integration/ordinaryReply.test.ts",
       "output/interactive-1226-batch2/启动果铃工作台.cmd"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-26T11:32:32.357Z",
-    "head": "eab186857af716f77c22e63a481e9f30b335d6e4",
+    "checkedAt": "2026-12-26T11:50:15.525Z",
+    "head": "76db4dfcc5cb22acb3e8b4afcdcbf5c0980152f7",
     "status": [
-      " M artifacts/ai-capabilities/discovery-data.json",
-      " M artifacts/ai-capabilities/discovery.json",
-      " M artifacts/ai-capabilities/index.json",
-      " M artifacts/ai-capabilities/tools/document.export.json",
-      " M artifacts/ai-capabilities/tools/view.check.json",
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/INTERACTIVE_CREATION_PLAN.md",
       " M docs/development-plan/NEXT_EXECUTION.md",
       " M src/core/tools/ViewActionTools.ts",
-      " M src/core/tools/modelToolResult.ts",
-      " M src/core/tools/ordinaryTools.ts",
-      " M src/main/workbench/delivery/DocumentDeliveryService.ts",
-      " M src/main/workbench/delivery/htmlDocumentDelivery.ts",
-      " M src/main/workbench/documentSourceResources.ts",
       " M src/main/workbench/execution/ExecutionEngine.ts",
-      " M src/main/workbench/execution/ordinaryContext.ts",
-      " M src/main/workbench/execution/ordinaryEntry.ts",
       " M src/main/workbench/execution/revisionDelivery.ts",
-      " M src/shared/generated/courseAgentCapabilities.json",
-      " M tests/integration/creationEntry.test.ts",
       " M tests/integration/cw02ActionFaultSlicing.test.ts",
-      " M tests/integration/interactiveMaterials.test.ts",
-      " M tests/integration/ordinaryReply.test.ts",
-      " M tests/integration/ordinaryToolSupply.test.ts",
-      " M tests/integration/prearrangedDelivery.test.ts",
-      " M tests/unit/compactObservation.test.ts"
+      " M tests/integration/ordinaryReply.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-26T11:32:32.475Z",
+  "lastSavedAt": "2026-12-26T11:50:15.736Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -24434,7 +24420,7 @@
   "archive": "archive/integrated-20261215:docs/development-plan/EXECUTION_CHECKPOINT.json",
   "cold": {
     "file": "EXECUTION_CHECKPOINT.archive.jsonl",
-    "rows": 11043,
-    "sha256": "e89d8ddbeacc4f57a2dd82df76127a48d3e4369ba810f51ce7092edb2d73b29b"
+    "rows": 11053,
+    "sha256": "b0b9131751deaaf5946179c12e1fc7c92fbcbd1d3d12d7024a012f6d2a6e9125"
   }
 }

@@ -1538,6 +1538,86 @@ it.each(['clean', 'refreshed', 'late-refresh', 'dirty', 'human', 'saved-draft', 
     }
   })
 
+it.each(['open-patched-clean', 'open-patched-watcher', 'open-patched-dirty',
+  'member-edited', 'member-replaced', 'entry-edited', 'entry-pending-input', 'entry-after-save'] as const)(
+  'delivers an open patched dependency only with its original entry (%s)', async mode => {
+    const html = '<!doctype html><html><body><h1>清单</h1><button>计数</button><script src="data.js"></script></body></html>'
+    const draft = html.replace('清单', '手改清单')
+    const { send, documents, workspace, requests } = await fixture([
+      { name: 'file.patch', input: { path: 'data.js', oldText: 'limit=6', newText: 'limit=7',
+        deliver: true, destination: 'alone.html', check: { steps: checkPage.input.steps } } },
+      '已核对交付回执',
+    ])
+    const file = (name: string) => join(workspace.rootPath, name)
+    const entry = file('index.html'), data = file('data.js')
+    await writeFile(entry, html)
+    await writeFile(data, 'const limit=6')
+    const { documentId, epoch } = await documents.open(entry)
+    const member = await documents.open(data)
+    const session = documents.registry.get(documentId)
+    const edit = async (id: string, source: string) => {
+      const doc = documents.registry.get(id)
+      const { epoch, revision } = doc.readIdentity()
+      await doc.execute({ documentId: id, epoch, baseRevision: revision, actor: 'human', operationId: randomUUID(),
+        mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+    }
+    const dirty = mode === 'open-patched-dirty'
+    if (dirty) await edit(documentId, draft)
+    const execute = documents.agentFiles.execute.bind(documents.agentFiles)
+    vi.spyOn(documents.agentFiles, 'execute').mockImplementation(async (...args) => {
+      const result = await execute(...args)
+      if (args[1] === 'file.patch') {
+        if (mode === 'member-edited') await edit(member.documentId, 'const limit=44')
+        if (mode === 'member-replaced') await writeFile(data, 'const limit=88')
+        if (mode === 'entry-edited') await edit(documentId, draft)
+        if (mode === 'entry-pending-input') documents.setDocumentInputPreparer(async id => {
+          if (id !== documentId) return
+          documents.setDocumentInputPreparer(undefined)
+          await edit(documentId, draft)
+        })
+      }
+      return result
+    })
+    const save = documents.saveWithFact.bind(documents)
+    vi.spyOn(documents, 'saveWithFact').mockImplementation(async (...args) => {
+      const result = await save(...args)
+      if (args[0] === member.documentId) {
+        if (mode === 'entry-after-save') await edit(documentId, draft)
+        // Model the watcher winning the race immediately after the member save.
+        if (mode === 'open-patched-watcher') await documents.refreshHtmlFile(session.read(), () => {})
+      }
+      return result
+    })
+    previewPage(documents, 'ok', workspace.rootPath, async () => '1')
+    const run = await send('只改配套数据，保留手改，保存原件并导出 alone.html，实测计数。',
+      { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] })
+    expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { saved: false, documentResult: { documentId: member.documentId } } })
+    const host = run.tools.filter(t => t.origin === 'host')
+    if (mode.startsWith('open-patched-')) {
+      expect(host.map(t => t.call.name)).toEqual(['file.save', 'file.save', 'document.export', 'view.check'])
+      expect(host[0].result).toMatchObject({ data: { documentId: member.documentId, savedRevision: 1, fileVersion: expect.any(String) } })
+      expect(host[1].result).toMatchObject({ data: { documentId, savedRevision: 1, dirty: false } })
+      expect(host[2].result).toMatchObject({ data: { exportedRevision: 1, status: 'written' } })
+      expect(host[3].result).toMatchObject({ data: { check: { status: 'passed', matchedSteps: [0] } } })
+      expect(await readFile(data, 'utf8')).toBe('const limit=7')
+      expect(await readFile(entry, 'utf8')).toBe(dirty ? draft : html)
+      const page = await readFile(file('alone.html'), 'utf8')
+      expect(page).toContain('limit=7')
+      expect(page).toContain(dirty ? '手改清单' : '清单')
+      return
+    }
+    expect(JSON.stringify(requests[1].messages)).toContain('skipped')
+    expect(host.map(t => t.call.name)).toEqual(mode === 'entry-after-save' ? ['file.save'] : [])
+    await expect(readFile(file('alone.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(entry, 'utf8')).toBe(html)
+    expect(await readFile(data, 'utf8')).toBe(mode === 'entry-after-save' ? 'const limit=7'
+      : mode === 'member-replaced' ? 'const limit=88' : 'const limit=6')
+    if (mode === 'member-edited')
+      expect(documents.registry.get(member.documentId).read()).toMatchObject({ dirty: true, model: { source: 'const limit=44' } })
+    if (mode.startsWith('entry-'))
+      expect(session.read()).toMatchObject({ dirty: true, model: { source: draft } })
+  })
+
 it.each(['deliver', 'conflict', 'draft', 'open', 'other-dirty', 'prior'] as const)('patches linked sources and preserves the editable entry (%s)', async mode => {
   const html = '<!doctype html><html><body><h1>馆藏</h1><button>计数</button><script src="data.js"></script><script src="app.js"></script></body></html>'
   const patches: ToolReply[] = [

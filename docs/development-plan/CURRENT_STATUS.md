@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**[第二批](INTERACTIVE_CREATION_PLAN.md#batch2)待正式联合审查。** 本机运行 `output/interactive-1226-batch2/启动果铃工作台.cmd`。唯一实发《转角风筝铺》在第二次依赖刷新时跳过合并交付，后续分步完成，2 步检查通过。原件和独立页均通过断网独验。针对晚到刷新的补修只做离线复验。保留[原始实发与最终回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)，不追加实发，未发布。
+**[第二批联审第 1 轮修订](INTERACTIVE_CREATION_PLAN.md#batch2-review1)已交付，等待第 2 轮复核与签收。** 本机运行 `output/interactive-1226-batch2/启动果铃工作台.cmd`。已打开的依赖先保存，再凭磁盘版本回执衔接入口刷新。末步未验证时，前置步骤命中也不能判整批通过。三套类型检查、184 项聚焦回归及同进程双标签、双刷新两项离线回放通过。[修订说明与证据](file:///D:/Guoling-Acceptance/batch2-eval-1226/review/02-Codex-修订说明.md)。
+
+联审第 1 轮新增实发为零。此前唯一实发《转角风筝铺》在第二次依赖刷新时跳过合并交付，后续分步完成，2 步检查通过。原件和独立页均通过断网独验。[原始实发与联审前回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)保留。两次补修均只做离线验证，未发布。
 
 **[第一批](INTERACTIVE_CREATION_PLAN.md#batch1)保留。** `output/interactive-1226-batch1/启动果铃工作台.cmd` 对应 `eab186857`。开发收口时只用离线模拟回复，后续三题定向实发已单独评审。
 
