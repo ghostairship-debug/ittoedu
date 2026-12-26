@@ -5712,7 +5712,12 @@ export class ExecutionEngine {
     // Save/Export presentation and its existing saved-file action.
     const visibleToolName = tool.call.name === 'task.delivery'
       ? formalSave ? 'file.save' : formalExport ? 'document.export' : tool.call.name : tool.call.name
-    const saved = !!formalSave || !!savedFilePath(tool)
+    const savedPath = savedFilePath(tool)
+    const saved = !!formalSave || !!savedPath
+    // Only a display label for the receipt. Opening still resolves the original tool result.
+    const root = record.input.workspaceRoot
+    const targetLabel = savedPath && root && isInsideRoot(root, savedPath)
+      ? safeDetailString(path.relative(root, savedPath).replace(/\\/g, '/')) : undefined
     await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName), status: serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message
@@ -5724,6 +5729,7 @@ export class ExecutionEngine {
         && typeof (tool.result.data as { documentId?: unknown })?.documentId === 'string'
         ? { documentId: (tool.result.data as { documentId: string }).documentId, documentName: baseName(fileReceipt.path) } : {}),
       ...delegationPublicationFact(tool.call.name, tool.result),
+      ...(targetLabel ? { targetLabel } : {}),
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
       ...(publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),

@@ -18,6 +18,7 @@ import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlR
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
 import { htmlDraftDocumentId, isExecutionDelegationItem, isHtmlDraftNotice, savedFile as isSavedFile } from '../../shared/workbench/executionTimelineReadModel'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import { distinguishFileFolders } from '../lessonWorkspace/view/workspaceFileLabels'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 
 export interface ExecutionTimelineProps {
@@ -307,7 +308,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
       {item.data.error ? <TextContent text={item.data.error} />
         : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
     </div>}
-    {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.documentName}
+    {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.targetLabel || item.data.documentName}
       onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span><ArrowRight size={14} /></button>}
     {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}
   </article>
@@ -470,6 +471,17 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     const cached = entry.kind === 'tools' ? groupPages.get(entry.key) : undefined
     return cached?.page.cursor === page.cursor && cached.epoch === groupEpoch ? cached.page : entry
   }), [page, groupPages, groupEpoch])
+  const fileLabels = useMemo(() => {
+    // Repeated saves to one location are one file, even across tool groups.
+    const names = new Map<string, string>()
+    for (const entry of visibleEntries) if (entry.kind === 'tools') {
+      for (const { data } of entry.files) if (data.targetLabel && data.documentName) names.set(data.targetLabel, data.documentName)
+    }
+    const files = Array.from(names, ([path, name]) => ({ path, name }))
+    const folders = distinguishFileFolders(files, '工作空间根目录')
+    files.forEach(({ path, name }, i) => { if (folders[i]) names.set(path, `${folders[i]} / ${name}`) })
+    return names
+  }, [visibleEntries])
   groupRanges.current = Object.fromEntries(visibleEntries.filter((entry): entry is ExecutionTimelineGroupPage => entry.kind === 'tools')
     .map(entry => [entry.key, { itemStart: entry.itemStart, itemLimit: PAGE_SIZE, fileStart: entry.fileStart, fileLimit: PAGE_SIZE }]))
   const facts = useMemo(() => new Map([...page.itemFacts, ...visibleEntries.flatMap(entry => entry.kind === 'tools' ? entry.itemFacts : [])]
@@ -499,7 +511,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       if (open) { layoutValues.push(entry.itemStart, entry.itemEnd, entry.itemCount); entry.items.forEach(itemLayout) }
       if (onOpenSavedFile) {
         layoutValues.push(entry.fileStart, entry.fileEnd, entry.fileCount)
-        for (const item of entry.files) layoutValues.push(item.runId, item.itemId, item.data.documentName)
+        for (const item of entry.files) layoutValues.push(item.runId, item.itemId, item.data.documentName, item.data.targetLabel)
       }
     }
   }
@@ -662,8 +674,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
           </div>}
         </details>
         {entry.files.length > 0 && onOpenSavedFile && <div className="execution-timeline__group-files">{entry.files.map(item =>
-          <button type="button" className="execution-timeline__file-result" key={item.itemId} onClick={() => onOpenSavedFile(item.runId, item.itemId)}>
-            {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}打开文件：{item.data.documentName || '已保存文件'}
+          <button type="button" className="execution-timeline__file-result" key={item.itemId} title={item.data.targetLabel || item.data.documentName}
+            onClick={() => onOpenSavedFile(item.runId, item.itemId)}>
+            {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}打开文件：{fileLabels.get(item.data.targetLabel ?? '') || item.data.documentName || '已保存文件'}
             {entry.fileCount === 1 && <ArrowRight size={14} aria-hidden="true" />}
           </button>)}
           {entry.fileStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true, true)}>读取更早已保存文件</button>}
