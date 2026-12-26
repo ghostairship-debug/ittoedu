@@ -58,8 +58,8 @@
 .execution-reply__code-bar .execution-reply__actions > button { display: inline-flex; gap: 5px; align-items: center; width: auto; padding: 0 7px; border-radius: 5px; white-space: nowrap; font: inherit; }
 .execution-reply__code > pre { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 .execution-reply__table{max-width:100%;overflow:auto;margin:8px 0}
-.execution-reply table{border-collapse:collapse;font-size:12px}
-.execution-reply th,.execution-reply td{border:1px solid var(--border);padding:5px 8px;text-align:left;vertical-align:top}
+.execution-reply table{width:max-content;border-collapse:collapse;font-size:12px}
+.execution-reply th,.execution-reply td{max-width:16em;border:1px solid var(--border);padding:5px 8px;text-align:left;vertical-align:top}
 .execution-reply th { background: var(--surface-muted); }
 .execution-reply__address{color:var(--muted-text,#68756f);font-size:12px}
 .execution-reply a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
