@@ -16,6 +16,33 @@ it('propagates exposure through a recursive parameter chain only when it reaches
   expect(analyze('external(b)')).toContain('unsupported-dynamic-url-sink')
 })
 
+it('uses object fields only while their whole binding remains a known resource source', () => {
+  const analyze = (later: string) => extractHtmlResources({ html: `<script>
+    const assets = { cover: 'cover.png', icon: 'icon.png', options: {} }
+    image.src = assets.cover
+    icon.src = assets.icon
+    ${later}
+  </script>` })
+  expect(analyze('function nested(assets) { external(assets) }').localReferences).toEqual(['cover.png', 'icon.png'])
+  for (const later of ['const alias = assets', 'external(assets.options)', 'assets.cover++']) {
+    const result = analyze(later)
+    expect(result.localReferences).toEqual([])
+    expect(result.diagnostics.map(d => d.code)).toContain('unsupported-dynamic-url-sink')
+  }
+})
+
+it('distinguishes an element factory from one with another return in a preceding statement', () => {
+  const result = extractHtmlResources({ html: `<script>
+    function element() { const el = document.createElement('div'); return el }
+    function uncertain() { function inner() { return 1 } return element() }
+    element().dataset.src = "label"
+    uncertain().dataset.src = "possible.png"
+    const button = () => document.createElement('button')
+    button().dataset.src = "caption"
+  </script>` })
+  expect(result.localReferences).toEqual(['possible.png'])
+})
+
 it('keeps local shadowing, module URLs, nested markup and later calls in source order', () => {
   const html = `<script type="module">
     const src = "outer.jpg"

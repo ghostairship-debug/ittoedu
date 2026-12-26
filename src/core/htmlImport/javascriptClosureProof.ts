@@ -67,6 +67,7 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
   const blockScopes = new Set(['BlockStatement', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement'])
   const allNodes: JsNode[] = [], calls: JsNode[] = [], writes: JsNode[] = [], properties: JsNode[] = []
   const identifiers: IndexedNode[] = [], scopes: Scope[] = []
+  const mutationSites: JsNode[] = []
   const inertNodes = new Set<JsNode>()
   const inInert = (node: JsNode) => inertNodes.size !== 0 && inertNodes.has(node)
   const declarations = new Map<string, number>(), ambiguous = new Set<string>(), resolverNames = new Set<string>()
@@ -95,50 +96,29 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
     if (previous) previous.duplicate = true
     else scope.bindings.set(name, { declaration, initial, scope, duplicate: false })
   }
+  const trackMetaUrl = root.sourceType !== 'script'
+  const hasDefault = (entry: JsNode): boolean => entry.type === 'AssignmentPattern' || children(entry).some(hasDefault)
   const index = (node: IndexedNode, scope: Scope, parent?: JsNode, inert = false) => {
     node[owner] = parent
     allNodes.push(node)
-    if (root.sourceType !== 'script') mutableMetaUrl ||= changesMetaUrl(node)
-    if (node.type === 'AssignmentExpression') bind(node.left as JsNode, node)
-    else if (node.type === 'UpdateExpression') bind(node.argument as JsNode, node)
+    if (trackMetaUrl) mutableMetaUrl ||= changesMetaUrl(node)
     if (inertCalls.size && inertCalls.has(node)) inert = true
     if (inert) inertNodes.add(node)
-    if (node.type === 'CallExpression') calls.push(node)
-    if (node.type === 'VariableDeclarator' || node.type === 'AssignmentExpression') writes.push(node)
-    if (node.type === 'Property') properties.push(node)
-    if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) bind(node.id as JsNode, node, scope)
-    if (importSpecifiers.has(node.type)) bind(node.local as JsNode, node, scope)
-    if (FUNCTIONS.has(node.type)) {
-      const paramScope: Scope = { parent: scope, functionScope: true, bindings: new Map() }
-      const params = node.params as JsNode[]
-      for (const param of params) bind(param, param, paramScope)
-      if (node.type === 'FunctionExpression' && node.id) bind(node.id as JsNode, node, paramScope)
-      const hasDefault = (entry: JsNode): boolean => entry.type === 'AssignmentPattern' || children(entry).some(hasDefault)
-      const bodyScope: Scope = params.some(hasDefault) ? { parent: paramScope, functionScope: true, bindings: new Map() } : paramScope
-      for (const child of children(node)) {
-        index(child, params.includes(child) || child === node.id ? paramScope : bodyScope, node, inert)
-      }
-      return
-    } else if (node.type === 'ClassExpression' && node.id) {
-      // A named class expression only shadows the outer name inside the class.
-      scope = { parent: scope, functionScope: false, bindings: new Map() }
-      bind(node.id as JsNode, node, scope)
-    } else if (node.type === 'StaticBlock') {
-      // Even var declarations stay local to a class static block.
-      scope = { parent: scope, functionScope: true, bindings: new Map() }
-    } else if (blockScopes.has(node.type)) {
-      scope = { parent: scope, functionScope: false, bindings: new Map() }
-      if (node.type === 'CatchClause' && node.param) bind(node.param as JsNode, node, scope)
-    }
-    if (node.type === 'Identifier') {
+    const type = node.type
+    if (type === 'Identifier') {
       identifiers.push(node)
       scopes.push(scope)
       const name = String(node.name)
       if (name.startsWith(LOCAL_MEDIA_RESOLVER_PREFIX)) resolverNames.add(name)
+    } else if (type === 'CallExpression') calls.push(node)
+    else if (type === 'AssignmentExpression' || type === 'UpdateExpression') {
+      bind((node.left ?? node.argument) as JsNode, node)
+      mutationSites.push(node)
+      if (type === 'AssignmentExpression') writes.push(node)
     }
-    // Acorn's hot expression and leaf nodes have fixed child fields.
+    // Handle Acorn's fixed child fields before testing for scope boundaries.
     // Other syntax (including typed identifiers) uses the full field walk.
-    if (acornSource !== undefined) switch (node.type) {
+    if (acornSource !== undefined) switch (type) {
       case 'Identifier': case 'Literal': case 'PrivateIdentifier': case 'ThisExpression': case 'TemplateElement':
         return
       case 'MemberExpression':
@@ -154,7 +134,32 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
         for (const argument of node.arguments as JsNode[]) index(argument, scope, node, inert)
         return
     }
-    if (node.type === 'VariableDeclarator') {
+    if (type === 'Property') properties.push(node)
+    if ((type === 'FunctionDeclaration' || type === 'ClassDeclaration') && node.id) bind(node.id as JsNode, node, scope)
+    if (importSpecifiers.has(type)) bind(node.local as JsNode, node, scope)
+    if (FUNCTIONS.has(type)) {
+      const paramScope: Scope = { parent: scope, functionScope: true, bindings: new Map() }
+      const params = node.params as JsNode[]
+      for (const param of params) bind(param, param, paramScope)
+      if (type === 'FunctionExpression' && node.id) bind(node.id as JsNode, node, paramScope)
+      const bodyScope: Scope = params.some(hasDefault) ? { parent: paramScope, functionScope: true, bindings: new Map() } : paramScope
+      for (const child of children(node)) {
+        index(child, params.includes(child) || child === node.id ? paramScope : bodyScope, node, inert)
+      }
+      return
+    } else if (type === 'ClassExpression' && node.id) {
+      // A named class expression only shadows the outer name inside the class.
+      scope = { parent: scope, functionScope: false, bindings: new Map() }
+      bind(node.id as JsNode, node, scope)
+    } else if (type === 'StaticBlock') {
+      // Even var declarations stay local to a class static block.
+      scope = { parent: scope, functionScope: true, bindings: new Map() }
+    } else if (blockScopes.has(type)) {
+      scope = { parent: scope, functionScope: false, bindings: new Map() }
+      if (type === 'CatchClause' && node.param) bind(node.param as JsNode, node, scope)
+    }
+    if (type === 'VariableDeclarator') {
+      writes.push(node)
       mediaDeclarators.push(node)
       let owner = scope
       if (parent?.kind === 'var') while (!owner.functionScope && owner.parent) owner = owner.parent
@@ -180,9 +185,9 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
     return current
   }
   const referenceKind = (node: JsNode): boolean => {
-    if (node.type !== 'Identifier') return false
     const parent = parentOf(node)
     if (!parent) return false
+    if (parent.type === 'MemberExpression') return parent.property !== node || !!parent.computed
     let pattern = node, owner = parent
     while (['ArrayPattern', 'ObjectPattern', 'RestElement', 'AssignmentPattern', 'Property'].includes(owner.type)) {
       if (owner.type === 'Property' && parentOf(owner)?.type !== 'ObjectPattern') break
@@ -193,8 +198,7 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
       owner = next
     }
     if ((owner.type === 'VariableDeclarator' && owner.id === pattern) || (FUNCTIONS.has(owner.type) && (owner.params as JsNode[]).includes(pattern)) || (owner.type === 'CatchClause' && owner.param === pattern)) return false
-    if ((parent.type === 'MemberExpression' && parent.property === node && !parent.computed)
-      || (parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand)
+    if ((parent.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand)
       || ((parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') && parent.key === node && !parent.computed)
       || ((parent.type === 'ClassDeclaration' || parent.type === 'ClassExpression') && parent.id === node)
       || importSpecifiers.has(parent.type)
@@ -220,11 +224,11 @@ export function indexJavaScriptReferences(root: JsNode, inertCalls: Set<JsNode> 
   }
   const referencesOf = (binding: Binding): readonly JsNode[] => binding.references ?? []
   return { program, parents: { get: parentOf }, bindingOf, topStatement, isReference, allNodes, referencesOf,
-    calls, writes, properties, inInert, names: { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators } }
+    calls, writes, mutationSites, properties, inInert, names: { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators } }
 }
 
 export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> = new Set(), acornSource?: string): JavaScriptClosureProof {
-  const { program, topStatement, allNodes, referencesOf, calls, writes, properties, inInert, names } =
+  const { program, topStatement, allNodes, referencesOf, calls, writes, mutationSites, properties, inInert, names } =
     indexJavaScriptReferences(root, inertCalls, acornSource)
   const audited = recognizeReact1927(root, acornSource)
   const libraryBindings = new Set<Binding>()
@@ -273,7 +277,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       frameworkError = true
     }
   }
-  const assignments = new Map<Binding, JsNode[]>(), mutations = new Set<Binding>(), escaped = new Set<Binding>()
+  const assignments = new Map<Binding, JsNode[]>(), mutations = new Set<Binding>(), escaped = new Map<Binding, boolean>()
   const objectAssigns = new Map<Binding, JsNode[]>()
   const rootBinding = (node: JsNode): Binding | undefined => node.type === 'MemberExpression' ? rootBinding(node.object as JsNode) : bindingOf(node)
   const isObjectAssign = (node: JsNode): boolean => {
@@ -281,39 +285,48 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     return node.type === 'CallExpression' && callee?.type === 'MemberExpression' && propertyName(callee) === 'assign'
       && (callee.object as JsNode).type === 'Identifier' && (callee.object as JsNode).name === 'Object' && !bindingOf(callee.object as JsNode)
   }
-  for (const node of allNodes) {
+  for (const node of mutationSites) {
     if (inLibrary(node)) continue
-    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression') {
-      const left = (node.left ?? node.argument) as JsNode, binding = rootBinding(left)
+    const left = (node.left ?? node.argument) as JsNode, binding = rootBinding(left)
+    if (!binding) continue
+    if (left.type === 'Identifier' && node.type === 'AssignmentExpression' && node.operator === '=')
+      assignments.set(binding, [...(assignments.get(binding) ?? []), node])
+    else mutations.add(binding)
+  }
+  for (const node of calls) {
+    if (inLibrary(node)) continue
+    const args = node.arguments as JsNode[]
+    const callee = unwrap(node.callee as JsNode)
+    if (callee.type === 'MemberExpression') {
+      const receiver = rootBinding(callee.object as JsNode)
+      if (receiver && !libraryBindings.has(receiver)) escaped.set(receiver, true)
+    }
+    for (const argument of args) {
+      const binding = rootBinding(argument)
       if (!binding) continue
-      if (left.type === 'Identifier' && node.type === 'AssignmentExpression' && node.operator === '=')
-        assignments.set(binding, [...(assignments.get(binding) ?? []), node])
-      else mutations.add(binding)
+      if (args[0] === argument && isObjectAssign(node)) objectAssigns.set(binding, [...(objectAssigns.get(binding) ?? []), node])
+      else escaped.set(binding, true)
     }
-    if (node.type === 'CallExpression') {
-      const args = node.arguments as JsNode[]
-      const callee = unwrap(node.callee as JsNode)
-      if (callee.type === 'MemberExpression') {
-        const receiver = rootBinding(callee.object as JsNode)
-        if (receiver && !libraryBindings.has(receiver)) escaped.add(receiver)
-      }
-      for (const argument of args) {
-        const binding = rootBinding(argument)
-        if (!binding) continue
-        if (isObjectAssign(node) && args[0] === argument) objectAssigns.set(binding, [...(objectAssigns.get(binding) ?? []), node])
-        else escaped.add(binding)
-      }
-    }
-    if (isReference(node)) {
-      const binding = bindingOf(node), parent = parentOf(node)!
-      const readProperty = parent.type === 'MemberExpression' && parent.object === node
-      const directWrite = parent.type === 'AssignmentExpression' && parent.left === node
-      const controlledAssign = isObjectAssign(parent) && (parent.arguments as JsNode[])[0] === node
+  }
+  // Only finite objects depend on the lexical escape proof. Inspect their
+  // indexed references on demand, retaining the call-site facts above.
+  const escapes = (binding: Binding): boolean => {
+    const known = escaped.get(binding)
+    if (known !== undefined) return known
+    for (const node of referencesOf(binding)) {
+      if (inLibrary(node)) continue
+      const parent = parentOf(node)!
+      if ((parent.type === 'MemberExpression' && parent.object === node)
+        || (parent.type === 'AssignmentExpression' && parent.left === node)
+        || (isObjectAssign(parent) && (parent.arguments as JsNode[])[0] === node)) continue
       const container = parentOf(parent), call = container ? parentOf(container) : undefined
-      const readOnlyProp = parent.type === 'Property' && parent.value === node && ['style', 'dangerouslySetInnerHTML'].includes(keyOf(parent.key as JsNode) ?? '')
-        && container?.type === 'ObjectExpression' && !!call && isReactEntry(call) && (call.arguments as JsNode[])[1] === container
-      if (binding && !readProperty && !directWrite && !controlledAssign && !readOnlyProp) escaped.add(binding)
+      if (parent.type === 'Property' && parent.value === node && ['style', 'dangerouslySetInnerHTML'].includes(keyOf(parent.key as JsNode) ?? '')
+        && container?.type === 'ObjectExpression' && call && isReactEntry(call) && (call.arguments as JsNode[])[1] === container) continue
+      escaped.set(binding, true)
+      return true
     }
+    escaped.set(binding, false)
+    return false
   }
   // Overwriting a table is only ordered when the entire application bootstrap is
   // declarative and ends in its one render call. Otherwise all writes are unknown.
@@ -397,7 +410,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
           }
         }
       }
-      if (result.kind === 'object' && escaped.has(binding)) return UNKNOWN
+      if (result.kind === 'object' && escapes(binding)) return UNKNOWN
       return result
     }
     if (node.type === 'MemberExpression') {
@@ -829,13 +842,18 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (receiver.name === 'Array' && memberName(callee) === 'from') return args.length === 1 && domCollection(args[0], seen)
     return receiver.name === 'document' && memberName(callee) === 'querySelectorAll' && args.length === 1
   }
+  // Only earlier statements of this body can precede its final return.
+  // Keep the conservative check for nested returns, including local functions.
+  const containsReturn = (node: JsNode): boolean => node.type === 'ReturnStatement' || children(node).some(containsReturn)
   const singleReturn = (callee: JsNode): JsNode | undefined => {
     const fn = functionValue(callee)
     if (!fn) return undefined
     const body = fn.body as JsNode
-    const last = body.type === 'BlockStatement' ? (body.body as JsNode[]).at(-1) : undefined
-    if (last && allNodes.some(n => n.type === 'ReturnStatement' && n.start > body.start && n.start < last.start)) return undefined
-    return last?.type === 'ReturnStatement' ? last.argument as JsNode : expressionBody(fn)
+    if (body.type !== 'BlockStatement') return body
+    const statements = body.body as JsNode[], last = statements.at(-1)
+    if (last?.type !== 'ReturnStatement') return undefined
+    for (let i = 0; i < statements.length - 1; i++) if (containsReturn(statements[i])) return undefined
+    return last.argument as JsNode
   }
   // Follow stable aliases and simple element factories, including helpers
   // that configure an element before returning it. A global or a record field
@@ -988,8 +1006,13 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   const provenResourceNodes = new Set(resourceInputs.filter(input => input.proof.kind === 'proven-resource').map(input => input.value))
   for (const node of allNodes) {
-    if (node.type !== 'MemberExpression' && node.type !== 'AssignmentExpression' && node.type !== 'PropertyDefinition' &&
-        node.type !== 'ObjectPattern' && !isReference(node)) continue
+    if (node.type === 'Identifier') {
+      if (!isReference(node)) continue
+      // Only unbound global names and style aliases can be capabilities here.
+      const binding = bindingOf(node)
+      if (binding && !styleBindings.has(binding)) continue
+    } else if (node.type !== 'MemberExpression' && node.type !== 'AssignmentExpression'
+      && node.type !== 'PropertyDefinition' && node.type !== 'ObjectPattern') continue
     if (inLibrary(node) || inInert(node)) continue
     const parent = parentOf(node)
     if (!parent) continue
@@ -1005,7 +1028,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
         recordFields.set(owner, fields)
       }
     }
-    const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && isReference(node) && !bindingOf(node) ? String(node.name) : undefined
+    const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && !bindingOf(node) ? String(node.name) : undefined
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
       && !scalarRead(node, parent)
@@ -1017,7 +1040,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     else if (name && ['eval', 'Function', 'Reflect', 'constructor', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', '__lookupGetter__', '__lookupSetter__'].includes(name)) capabilityErrors.push(node)
     if (node.type === 'MemberExpression' && setters.has(name ?? '') && !(parent.type === 'CallExpression' && parent.callee === node)) capabilityErrors.push(node)
     if (node.type === 'ObjectPattern' && (node.properties as JsNode[]).some(prop => prop.type === 'Property' && (prop.computed || keyOf(prop.key as JsNode) === 'style' || setters.has(keyOf(prop.key as JsNode) ?? '') || networks.has(keyOf(prop.key as JsNode) ?? '')))) capabilityErrors.push(node)
-    if (!styleReceiver(node) || (node.type === 'Identifier' && !isReference(node))) continue
+    if (!styleReceiver(node)) continue
     const alias = (parent.type === 'VariableDeclarator' && parent.init === node && (parent.id as JsNode).type === 'Identifier')
       || (parent.type === 'AssignmentExpression' && parent.operator === '=' && parent.right === node && (parent.left as JsNode).type === 'Identifier')
     const member = parent.type === 'MemberExpression' && parent.object === node && memberName(parent) !== undefined
