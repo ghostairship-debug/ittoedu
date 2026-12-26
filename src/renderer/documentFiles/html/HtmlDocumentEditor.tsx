@@ -49,21 +49,30 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
   // A development frame can disappear before the user clicks Save. Track
   // only modules edited on this page, not every draft in the Vite project.
-  const modules = useMemo(() => new Map<string, EditedModule>(), [committed.documentId, committed.epoch])
+  const [modules, setModules] = useState(() => new Map<string, EditedModule>())
+  // The editor is keyed by document lifetime. Preserve only edits belonging to
+  // this lifetime when a host reuses the component for another document.
+  const moduleOwner = useRef(`${committed.documentId}:${committed.epoch}`)
+  useEffect(() => {
+    const owner = `${committed.documentId}:${committed.epoch}`
+    if (moduleOwner.current !== owner) { moduleOwner.current = owner; setModules(new Map()) }
+  }, [committed.documentId, committed.epoch])
   const pendingScripts = useCallback(() => {
     const local = previewLease?.openScripts?.filter(s => s.dirty && !modules.has(s.documentId)) ?? []
     return [...local, ...modules.values()]
   }, [previewLease?.openScripts, modules])
-  const publishScripts = useCallback(() => onPendingScriptsChange?.(pendingScripts().map(s => s.name)),
-    [onPendingScriptsChange, pendingScripts])
-  useEffect(publishScripts, [publishScripts])
+  // Publish only from the current render. An async save may finish after a
+  // lease update, so publishing from its captured closure restores stale flags.
+  useEffect(() => { onPendingScriptsChange?.(pendingScripts().map(s => s.name)) }, [onPendingScriptsChange, pendingScripts])
   useEffect(() => {
     return (documents ?? window.desktopAPI?.documents)?.subscribe?.(event => {
       const head = event.type === 'closed' ? event : event.type === 'changed' ? event.snapshot : event.head
       const edited = modules.get(head.documentId)
       if (edited?.epoch === head.epoch && (!('dirty' in head) || !head.dirty && !head.saving && !head.saveError && head.revision >= edited.revision)) {
-        modules.delete(head.documentId)
-        publishScripts()
+        setModules(current => {
+          if (current.get(head.documentId) !== edited) return current
+          const next = new Map(current); next.delete(head.documentId); return next
+        })
       }
       if (!('dirty' in head) || head.dirty || head.saving || head.saveError) return
       const saved = previewLease?.openScripts?.find(script => script.documentId === head.documentId
@@ -72,7 +81,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         ? { ...existing, openScripts: existing.openScripts.map(script => script === saved ? { ...script, dirty: false } : script) }
         : existing)
     })
-  }, [documents, previewLease?.openScripts, modules, publishScripts])
+  }, [documents, previewLease?.openScripts, modules])
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
@@ -154,9 +163,11 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
           if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
         }
-        if (modules.get(script.documentId) === script) modules.delete(script.documentId)
+        if (modules.get(script.documentId) === script) setModules(current => {
+          if (current.get(script.documentId) !== script) return current
+          const next = new Map(current); next.delete(script.documentId); return next
+        })
       }
-      publishScripts()
       return true
     } catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)); return false }
   }, clearSelection: () => { sourceEditor.current?.clearSelection(); window.getSelection()?.removeAllRanges(); selectTarget(null) },
@@ -166,7 +177,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       setMode('source')
       sourceEditor.current?.revealRange(range)
       return true
-    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents, pendingScripts, modules, publishScripts])
+    } }), [source, textDrafts, recovery, committed.revision, onTargetSource, previewLease, documents, pendingScripts, modules])
 
   const binding = committed.binding
   const documentId = committed.documentId
@@ -330,7 +341,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
         sourceOpen={active && mode === 'source'}
-        onModuleEdit={edited => { modules.set(edited.documentId, edited); publishScripts() }}
+        onModuleEdit={edited => { setModules(current => new Map(current).set(edited.documentId, edited)) }}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
