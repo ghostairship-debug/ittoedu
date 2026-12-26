@@ -10,6 +10,14 @@ const connection: McpClientConnection = {
 }
 
 describe('M29 outgoing MCP authorization', () => {
+  it('ends an unused run without starting the external connection', async () => {
+    const connect = vi.fn()
+    const service = new McpClientService({ connection, connect })
+    service.beginRun('unused', { allowedTools: ['page_read'], writeAllowed: false })
+    await service.endRun('unused')
+    expect(connect).not.toHaveBeenCalled()
+  })
+
   it('discovers namespaced, run-scoped tools and preserves remote resource identity', async () => {
     const client = {
       listTools: vi.fn().mockResolvedValue({ tools: [

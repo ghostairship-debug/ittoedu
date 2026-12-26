@@ -1,8 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 
 export type McpClientConnection = {
   namespace: string
@@ -85,7 +83,9 @@ function validateConnection(connection: McpClientConnection): void {
 /** The SDK always installs a timer, including for timeout=0. Tools use 0 as our
  * signal-only request marker; retain the SDK's response and AbortSignal cleanup. */
 export function createMcpSdkClient(): Client {
-  const client = new Client({ name: 'guoling', version: '2.0.0' })
+  // Keep client creation synchronous, but load the SDK only when an external tool connects.
+  const sdk = require('@modelcontextprotocol/sdk/client/index.js') as typeof import('@modelcontextprotocol/sdk/client/index.js')
+  const client = new sdk.Client({ name: 'guoling', version: '2.0.0' })
   const timers = client as unknown as {
     _setupTimeout(messageId: number, timeout: number, ...rest: unknown[]): void
   }
@@ -96,15 +96,21 @@ export function createMcpSdkClient(): Client {
   return client
 }
 
+function createSdkTransport(config: McpClientConnection['transport']) {
+  if (config.kind === 'streamable-http') {
+    const http = require('@modelcontextprotocol/sdk/client/streamableHttp.js') as typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')
+    return new http.StreamableHTTPClientTransport(new URL(config.endpoint), {
+      requestInit: config.bearer ? { headers: { Authorization: `Bearer ${config.bearer}` } } : undefined,
+    })
+  }
+  const stdio = require('@modelcontextprotocol/sdk/client/stdio.js') as typeof import('@modelcontextprotocol/sdk/client/stdio.js')
+  return new stdio.StdioClientTransport({ command: config.command, args: [...config.args],
+    ...(config.cwd ? { cwd: config.cwd } : {}), ...(config.env ? { env: { ...config.env } } : {}), stderr: 'ignore' })
+}
+
 async function connectSdk(connection: McpClientConnection): Promise<McpClientLike> {
   const client = createMcpSdkClient()
-  const transport = connection.transport.kind === 'streamable-http'
-    ? new StreamableHTTPClientTransport(new URL(connection.transport.endpoint), {
-      requestInit: connection.transport.bearer ? { headers: { Authorization: `Bearer ${connection.transport.bearer}` } } : undefined,
-    })
-    : new StdioClientTransport({ command: connection.transport.command, args: [...connection.transport.args],
-      ...(connection.transport.cwd ? { cwd: connection.transport.cwd } : {}),
-      ...(connection.transport.env ? { env: { ...connection.transport.env } } : {}), stderr: 'ignore' })
+  const transport = createSdkTransport(connection.transport)
   try { await client.connect(transport); return client as unknown as McpClientLike }
   catch (cause) { await transport.close().catch(() => undefined); throw cause }
 }
