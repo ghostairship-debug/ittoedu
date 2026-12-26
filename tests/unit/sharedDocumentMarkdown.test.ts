@@ -6,6 +6,25 @@ import { sharedDocumentFixture } from '../fixtures/shared-document/content'
 import { resolveFileDocumentImage } from '../../src/shared/document/fileImageReference'
 const options = () => { let n = 0; return { createId: (kind: string) => `${kind}-${++n}` } }
 describe('cw-markdown-v1', () => {
+  it.each([
+    ['```js\n// 核对记录\n```', '```js\n// 核对记录。\n```'],
+    ['~~~~  js  \r\n// 行首\n// 核对记录\r\n~~~~~', '~~~~  js  \r\n// 行首\n// 核对记录。\r\n~~~~~'],
+    ['```\r\n```', '```\r\n。\r\n```'],
+  ])('edits existing file fences without inserting identities or changing the surrounding source: %s', (fence, expected) => {
+    const source = '<!--cw:block {"id":"heading"}-->\r\n# 记录\r\n\r\n' + fence + '\r\n\r\n后文\r\n'
+    const opts = { ...options(), target: 'file' as const, preferStandardFormatting: true }
+    const before = parseDocumentMarkdown(source, opts)
+    if (before.status !== 'valid') throw new Error('Expected a Markdown file')
+    const next = structuredClone(before.document)
+    const block = next.content.blocks[1]!
+    if (block.type !== 'code') throw new Error('Expected a fenced code block')
+    block.code += '。'
+    const saved = editMarkdownSource(source, before.document, next, before.sourceMap, { ...opts, previous: before })
+    expect(saved).toBe(source.replace(fence, expected))
+    const reopened = parseDocumentMarkdown(saved, opts)
+    expect(reopened.status === 'valid' && sameMarkdownContent(next, reopened.document)).toBe(true)
+  })
+
   it('round-trips full content, all styles, identities, objects and resource mappings', () => {
     const original = sharedDocumentFixture()
     const source = serializeDocumentMarkdown(original, 'file')

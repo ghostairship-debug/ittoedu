@@ -75,13 +75,26 @@ function blockSource(block: DocumentBlock, resources: MarkdownDocument['resource
     .replace(/<!--cw:(?:item|row|column) [^\n]*?-->/g, '').replace(/\n$/, '')
 }
 function apply(source: string, edits: Edit[]) { for (const edit of edits.sort((a, b) => b.from - a.from || b.to - a.to)) source = source.slice(0, edit.from) + edit.insert + source.slice(edit.to); return source }
-function rawSourceEdit(source: string, map: MarkdownBlockMap | undefined, before: DocumentBlock, after: DocumentBlock): Edit | null {
-  if (!map?.rawSource || before.type !== 'code' || after.type !== 'code' || before.language !== after.language) return null
+function codeSourceEdit(source: string, map: MarkdownBlockMap | undefined, before: DocumentBlock, after: DocumentBlock, options: MarkdownOptions): Edit | null {
+  if (!map || before.type !== 'code' || after.type !== 'code' || before.language !== after.language) return null
+  let body = map.from
+  if (!map.rawSource) {
+    // Patch the author's fenced body, leaving the opening line, language and
+    // closing fence intact. An explicit block header isn't an ordinary fence.
+    if (options.target !== 'file' || !options.preferStandardFormatting) return null
+    const opening = /^ {0,3}(?:`{3,}|~{3,})([^\r\n]*)(\r\n?|\n)/.exec(source.slice(map.from, map.to))
+    if (!opening || opening[1]!.trim() === 'cw-object-v1') return null
+    body += opening[0].length
+    if (!before.code && !/[\r\n]/.test(source[body]!)) {
+      const newline = opening[2]!
+      return { from: body, to: body, insert: after.code.replace(/\r\n?|\n/g, newline) + newline }
+    }
+  }
   let from = 0, oldEnd = before.code.length, newEnd = after.code.length
   while (from < oldEnd && from < newEnd && before.code[from] === after.code[from]) from++
   while (oldEnd > from && newEnd > from && before.code[oldEnd - 1] === after.code[newEnd - 1]) { oldEnd--; newEnd-- }
   const originalOffset = (normalized: number) => {
-    let offset = map.from
+    let offset = body
     for (let n = 0; n < normalized; n++, offset++) if (source[offset] === '\r' && source[offset + 1] === '\n') offset++
     return offset
   }
@@ -107,8 +120,8 @@ export function prepareMarkdownEdit(source: string, before: MarkdownDocument, af
     const old = oldBlocks[index], next = blocks[index]
     if (stable(old) === stable(next)) continue
     const oldSlots = documentTextSlots(old), newSlots = documentTextSlots(next), blockMap = map.blocks.find(value => value.blockId === old.id)
-    const rawEdit = rawSourceEdit(source, blockMap, old, next)
-    if (rawEdit) { edits.push(rawEdit); continue }
+    const codeEdit = codeSourceEdit(source, blockMap, old, next, options)
+    if (codeEdit) { edits.push(codeEdit); continue }
     // Slot patches cover text only. Keep simultaneous heading/metadata/child
     // changes on the structural path even when a raw repair changes its model.
     if (structureWithoutText(old) !== structureWithoutText(next)) { local = false; break }
@@ -127,7 +140,7 @@ export function prepareMarkdownEdit(source: string, before: MarkdownDocument, af
   // edit is authoritative; the old code projection is not the expected new model.
   const repairingSource = oldBlocks.some(old => {
     const next = nextById.get(old.id), span = oldById.get(old.id)?.span
-    return span?.rawSource && next && stable(old) !== stable(next) && rawSourceEdit(source, span, old, next)
+    return span?.rawSource && next && stable(old) !== stable(next) && codeSourceEdit(source, span, old, next, options)
   })
   const accept = (candidate: string): PreparedEdit | undefined => {
     const parsed = parseDocumentMarkdown(candidate, options)
@@ -148,7 +161,7 @@ export function prepareMarkdownEdit(source: string, before: MarkdownDocument, af
   const pieces = blocks.slice(first, newLast).map(block => {
     const prior = oldById.get(block.id), index = prior?.index ?? -1, old = prior?.block, span = prior?.span
     if (old && span && stable(old) === stable(block)) return { index, text: source.slice(span.from, span.to) }
-    const rawEdit = old && rawSourceEdit(source, span, old, block)
+    const rawEdit = old && codeSourceEdit(source, span, old, block, options)
     if (rawEdit && span) return { index, text: source.slice(span.from, rawEdit.from) + rawEdit.insert + source.slice(rawEdit.to, span.to) }
     const ending = span ? source.slice(span.from, span.to).match(/(?:\r\n|\r|\n)+$/)?.[0] ?? '' : newline
     let text = blockSource(block, after.resources, map, options.preferStandardFormatting)
