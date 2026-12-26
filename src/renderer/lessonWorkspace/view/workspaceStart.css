@@ -86,8 +86,12 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .workspace-entry__items .workspace-tab-caption small { font-size: 12px; line-height: 17px; color: var(--green-deep); }
+.workspace-entry__items .workspace-tab-caption small > .workspace-entry-name:not(:only-child) {
+  flex: 0 1 auto;
+  max-width: 72%;
+}
 .workspace-entry__items .workspace-tab-folder-end {
-  overflow: hidden; text-overflow: ellipsis; white-space: pre; max-width: 46%; flex: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: pre; min-width: 0; flex: 1;
   color: var(--text-secondary);
 }
 .workspace-entry__identity small {
@@ -171,6 +175,20 @@
 .workspace-entry__row button[aria-expanded=true] svg { transform: rotate(180deg); }
 .lesson-new-tab-popover .workspace-entry { padding: 6px; }
 .lesson-new-tab-popover .workspace-entry__formats > button { background: var(--surface-muted); }
+@media (max-height: 750px) {
+  @container entry (width >= 680px) {
+    .workspace-start {
+      .workspace-entry__open > button { padding-block: 7px; }
+      .workspace-entry__recent, .workspace-entry__new { margin-top: 12px; }
+      .workspace-entry__items > button { padding-block: 6px; }
+      .workspace-entry__heading { margin-bottom: 4px; }
+      .workspace-entry__formats > button { flex-direction: row; gap: 6px; padding: 6px 0; min-height: 44px; }
+      .workspace-entry__formats .workspace-file-mark { width: 27px; height: 30px; }
+      .workspace-entry__more { width: 24px; height: 24px; }
+      .workspace-entry__tools { margin-top: 10px; padding-top: 6px; }
+    }
+  }
+}
 @container entry (width < 680px) {
   .workspace-entry .workspace-entry__open { grid-template-columns: repeat(auto-fit, minmax(min(100%, 80px), 1fr)); gap: 2px; padding: 3px; }
   .workspace-entry__open > button { flex-direction: column; gap: 5px; justify-content: center; padding: 9px 2px; text-align: center; font-size: 13px; }

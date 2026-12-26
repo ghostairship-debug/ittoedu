@@ -476,6 +476,17 @@
     line-height: 1.6;
   }
   & > .workspace-start { flex: none; width: var(--welcome-width); margin-bottom: auto; padding-bottom: var(--welcome-space); }
+  @media (max-height: 750px) {
+    @container assistant (width >= 610px) {
+      --welcome-space: 9px;
+      & > .execution-assistant__history { padding-bottom: 9px; }
+      .execution-assistant__welcome h2 { font-size: 25px; }
+      .execution-assistant__welcome h2 svg { width: 34px; height: 34px; }
+      & > .execution-assistant__composer { padding: 10px 14px; }
+      .execution-assistant__input-row > textarea { min-height: 42px; }
+      & > .workspace-start { margin-top: 12px; }
+    }
+  }
   @container assistant (width < 610px) {
     .execution-assistant__welcome-connect p { display: none; }
     .execution-assistant__welcome h2 svg { width: 34px; height: 34px; }
