@@ -410,8 +410,12 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     try {
       const result = await track(api.dispatch({ ...scopeOf(snapshot), actor: 'human', operationId, mutation: {type} }))
       if ('code' in result) throw new Error(result.message)
+      // The subscription may already have applied this history step or a later
+      // edit. Only read the whole project if the committed model is still missing.
+      const current = latest.current?.snapshot
+      if (result.status === 'applied' && current?.epoch === snapshot.epoch && current.revision >= result.revision) return
       const updated = await api.read(documentId)
-      receive(updated, updated.revision === result.revision ? operationId : undefined)
+      receive(updated, updated.epoch === snapshot.epoch && updated.revision === result.revision ? operationId : undefined)
     } finally {
       pendingHistory.current.delete(operationId)
     }
