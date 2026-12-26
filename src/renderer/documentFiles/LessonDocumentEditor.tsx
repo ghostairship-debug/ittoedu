@@ -352,7 +352,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       </FitRow>}
     </header>}
     <DismissibleError className="document-save-notice" key={retryCopy?.attempt} message={error ?? (retryCopy && state.error === retryCopy.message
-      ? draftSaveFailure(retryCopy.message, true) : committed?.saveError && state.error === committed.saveError
+      ? draftSaveFailure(committed?.saveError ?? retryCopy.message, true) : committed?.saveError && state.error === committed.saveError
       ? draftSaveFailure(committed.saveError, false) : state.error)} onDismiss={() => setError(null)}>
       {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError || retryCopy) && <>
         <button type="button" className="document-save-notice__retry" disabled={state.saving || state.composing} title={saveTitle}

@@ -17,7 +17,9 @@ export function documentSaveLabel(snapshot: DocumentSaveStatus): string {
 function saveFailureReason(error: string) {
   if (/\b(?:EACCES|EPERM|EROFS)\b/.test(error)) return '文件只读、被占用或没有写入权限。'
   if (/\bENOSPC\b/.test(error)) return '磁盘空间不足。'
-  if (/\bENOENT\b/.test(error)) return '保存位置已不存在。'
+  if (/^EEXIST: .*?, mkdir /.test(error)) return '要创建的文件夹与已有文件同名。'
+  if (/^(?:ENOENT|ENOTDIR): .*?, open .+\.tmp['"]?$/.test(error)) return '所选路径下找不到可用的文件夹。'
+  if (/\bENOENT\b/.test(error)) return '保存所需的文件或文件夹不存在。'
 }
 
 export function saveFailureMessage(error: string): string {

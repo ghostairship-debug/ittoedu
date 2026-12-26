@@ -1024,7 +1024,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     {!error && !saveFailure && <DismissibleError className="glx-banner" message={retainedNotice} />}
     <DismissibleError className="glx-banner" message={error} onDismiss={() => setError('')} />
     {saveFailure && <DismissibleError key={saveFailure.attempt} className="glx-banner document-save-notice"
-        message={draftSaveFailure(saveFailure.message, failedSaveAs)} dismissLabel="关闭保存提示">
+        message={draftSaveFailure(snapshot.saveError ?? saveFailure.message, failedSaveAs)} dismissLabel="关闭保存提示">
         <button type="button" className="document-save-notice__retry" disabled={snapshot.saving} onClick={() => void save(failedSaveAs)}>{retryLabel}</button>
         {!failedSaveAs && <button type="button" disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>}
         <details><summary>技术详情</summary>{saveFailure.message}</details>
