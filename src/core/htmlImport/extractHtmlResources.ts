@@ -2,7 +2,6 @@ import { isMetaUrl } from '../../shared/html/modules/moduleMetadata'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { isHtmlTextReader } from '../../shared/html/liveTextReader'
-import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
 import { parse as parseBabel } from '@babel/parser'
@@ -291,14 +290,20 @@ export function resolveRelative(baseDir: string, reference: string): string | nu
   return out.join('/')
 }
 
-function siteDataPath(base: string, reference: string): string | null {
+function resolveSitePath(base: string, reference: string): string | null {
   if (reference.startsWith('//') || reference.includes('\\')) return null
   const key = reference.startsWith('/') ? resolveRelative('', reference.slice(1)) : resolveRelative(base, reference)
   return key && key !== '..' && !key.startsWith('../') ? key : null
 }
 
+export function resolveResourcePath(baseDir: string, reference: string): string | null {
+  return reference.startsWith('/') && !/^https?:\/\//i.test(baseDir)
+    ? resolveSitePath('', reference)
+    : resolveRelative(baseDir, reference)
+}
+
 function rewriteRelative(reference: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): { value: string; changed: boolean } {
-  const key = resolveRelative(baseDir, reference)
+  const key = resolveResourcePath(baseDir, reference)
   const bytes = siblingResource(sink, siblings, key)
   if (!key || !bytes) {
     addDiagnostic(sink, 'warning', 'missing-relative-resource', `找不到相对资源 ${clip(reference, 180)}，已保留引用作为待填位置`, key ?? reference)
@@ -561,9 +566,9 @@ function rewriteCss(css: string, baseDir: string, sink: Sink, siblings: Map<stri
       if (!match) { addDiagnostic(sink, 'warning', 'unsupported-css-import', '无法解析 CSS @import'); i = next + 7; continue }
       const reference = match[2] ?? match[4]
       const conditions = importConditions(match[5] ?? '')
-      const key = resolveRelative(baseDir, reference)
+      const key = resolveResourcePath(baseDir, reference)
       const bytes = siblingResource(sink, siblings, key)
-      if (/^https?:|^\/\//i.test(reference)) {
+      if (/^https?:|^\/\//i.test(reference) || /^https?:\/\//i.test(baseDir)) {
         const rewritten = rewriteSingleUrl(reference, 'css-url', baseDir, sink, siblings, false, 'stylesheet')
         if (rewritten.changed) {
           changed = true
@@ -639,7 +644,7 @@ const modulepreloadShapes = new Set([
 
 /** Mark before descending so cyclic imports keep one editable source file. */
 function collectModule(reference: string, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): void {
-  const key = resolveRelative(baseDir, reference)
+  const key = resolveResourcePath(baseDir, reference)
   if (!key) {
     addDiagnostic(sink, 'warning', 'unresolved-module-reference', `模块引用无法从当前资源根读取：${reference}；源码已保留`, reference)
     return
@@ -861,7 +866,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     // A previously exported page already carries the complete response.
     const embedded = /^data:([^;,]+);base64,/i.exec(reference)
     if (embedded && FETCH_DATA_TYPES.has(embedded[1].toLowerCase())) return true
-    const key = siteDataPath(moduleAsset ? baseDir : sink.fetchBase, reference)
+    const key = resolveSitePath(moduleAsset ? baseDir : sink.fetchBase, reference)
     // Unknown extensions also default to octet-stream. Only explicit data
     // formats are local file references, not arbitrary application endpoints.
     if (!key || !FETCH_DATA_TYPES.has(MEDIA_TYPES[extensionOf(key)])) return false
@@ -918,7 +923,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     if (!first) return false
     const reference = staticString(first)
     if (reference === null) return false
-    const relative = resolveRelative(baseDir, reference)
+    const relative = resolveResourcePath(baseDir, reference)
     if (!relative || !managedMediaType(mediaTypeForPath(relative))) return false
     if (handled.has(first)) return true
     const mediaType = mediaTypeForPath(relative)
@@ -954,7 +959,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       }
       return
     }
-    if (source && resolveRelative('', source.reference)) {
+    if (source && resolveResourcePath('', source.reference)) {
       const result = rewriteSingleUrl(source.reference, 'js-string', sink.documentBase ?? baseDir, sink, siblings, false, 'image')
       if (result.changed) writeString(value, result.value)
       return
@@ -1045,7 +1050,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const reference = source && staticString(source)
       const alias = reference && sink.moduleAliases.get(reference)
       if (alias) collectModule(alias, '', outputSink, siblings)
-      else if (reference && /^(?:\.{1,2}\/)/.test(reference)) collectModule(reference, baseDir, outputSink, siblings)
+      else if (reference && /^(?:\.{1,2}\/|\/(?!\/))/.test(reference)) collectModule(reference, baseDir, outputSink, siblings)
       else {
         addDiagnostic(outputSink, 'warning', 'unresolved-module-reference',
           `模块引用 ${reference ? clip(reference, 100) : '（运行时动态表达式）'} 已保留；仅可静态读取的本地模块进入工程，其他依赖在运行时报告`, reference ?? undefined)
@@ -1369,7 +1374,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     if (!href?.hasValue) continue
     const reference = decodeEntities(href.rawValue).trim()
     if (sink.fetchBase !== undefined && reference && !/^[?#]/.test(reference)) {
-      const target = siteDataPath(sink.fetchBase, reference.endsWith('/') ? reference + '__document.html' : reference)
+      const target = resolveSitePath(sink.fetchBase, reference.endsWith('/') ? reference + '__document.html' : reference)
       sink.fetchBase = target ? directoryOf(target) : undefined
     }
     const base = resolveRelative(baseDir, reference.endsWith('/') ? `${reference}__document.html` : reference)
@@ -1392,7 +1397,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         try {
           const map = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
           for (const [alias, target] of Object.entries(map.imports ?? {})) {
-            const key = typeof target === 'string' ? resolveRelative(baseDir, target) : null
+            const key = typeof target === 'string' ? resolveResourcePath(baseDir, target) : null
             if (key) sink.moduleAliases.set(alias, key)
           }
         } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
@@ -1459,7 +1464,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         if (src) src.drop = true
       } else if (src?.hasValue && ['html', 'htm'].includes(extensionOf(decodeEntities(src.rawValue)))) {
         const reference = decodeEntities(src.rawValue).trim()
-        const key = resolveRelative(baseDir, reference)
+        const key = resolveResourcePath(baseDir, reference)
         const bytes = siblingResource(sink, siblings, key)
         if (bytes && key) {
           if (sink.htmlStack.has(key)) addDiagnostic(sink, 'error', 'recursive-html-document', `嵌入 HTML 循环引用，无法建立离线文档：${key}`, reference)
@@ -1506,7 +1511,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         const data = /^data:/i.test(decoded) ? parseDataUri(decoded, 0, true) : null
         const remoteMedia = /^https:|^\/\//i.test(decoded) && ['image', 'audio', 'video', 'font', 'style'].includes(attributeBy(tag.attrs, 'as')?.rawValue.toLowerCase() ?? '')
         if (!managedMediaType(mediaTypeForPath(decoded)) && data?.kind !== 'media' && !remoteMedia) {
-          const key = resolveRelative(baseDir, decoded)
+          const key = resolveResourcePath(baseDir, decoded)
           // Keep the existing bad-input diagnostics even when the performance hint is omitted.
           if (!siblingResource(sink, siblings, key)) rewriteSingleUrl(decoded, 'html-attr', baseDir, sink, siblings, true, attributeUsage(tag, 'href', mediaParent))
           addDiagnostic(sink, 'warning', 'resource-hint-omitted', `已移除非受管素材的加载提示 ${clip(decoded, 120)}；不影响页面正文，脚本或样式请内联`, decoded)
@@ -1521,7 +1526,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       }
       if (href?.hasValue && stylesheet && extensionOf(decodeEntities(href.rawValue)) === 'css') {
         const decoded = decodeEntities(href.rawValue).trim()
-        const key = resolveRelative(baseDir, decoded)
+        const key = resolveResourcePath(baseDir, decoded)
         const bytes = siblingResource(sink, siblings, key)
         if (/^https?:/i.test(decoded) || decoded.startsWith('//') || /^https?:\/\//i.test(baseDir)) {
           const rewritten = rewriteSingleUrl(decoded, 'html-attr', baseDir, sink, siblings, true, 'stylesheet')
@@ -1566,7 +1571,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         const decoded = decodeEntities(src.rawValue).trim()
         if (/^https?:|^\/\//i.test(decoded)) addDiagnostic(sink, 'warning', 'remote-script', `远程脚本已保留: ${clip(decoded, 180)}；预览与发布播放器的 CSP 阻止远程脚本加载，请内联该库或改用本地脚本文件`, decoded)
         if (/^data:/i.test(decoded)) addDiagnostic(sink, 'warning', 'unsupported-script-source', 'data URI 脚本源保留原文；不对其重写资源闭包', clip(decoded))
-        const key = resolveRelative(baseDir, decoded)
+        const key = resolveResourcePath(baseDir, decoded)
         const bytes = siblingResource(sink, siblings, key)
         const moduleScript = javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module'
         if (moduleScript && !/^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/)/.test(decoded)) {
@@ -1637,9 +1642,8 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   sink.javascriptAnalysisCache = input.javascriptAnalysisCache
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
-  const site = projectSiteEntry(input.html)
-  const ranges: ExtractHtmlResourcesResult['textRanges'] = input.collectTextRanges && site === input.html ? [] : undefined
-  const html = transformHtml(site, sink, siblings, '', false, ranges)
+  const ranges: ExtractHtmlResourcesResult['textRanges'] = input.collectTextRanges ? [] : undefined
+  const html = transformHtml(input.html, sink, siblings, '', false, ranges)
   ranges?.sort((a, b) => a.start - b.start)
   return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }

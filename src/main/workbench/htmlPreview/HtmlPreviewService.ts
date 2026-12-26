@@ -4,7 +4,6 @@ import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditComma
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
-import { projectSiteEntry } from '../../../core/htmlImport/siteEntry'
 import { htmlSaveAnalysis } from '../htmlImport/htmlSaveAnalysis'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
@@ -644,7 +643,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         if (!await this.snapshotFor(lease)) return notFound(method)
         return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
       }
-      if (!/\.(?:json|csv|txt|glb)$/i.test(target.path.split('?', 1)[0])) return notFound(method)
+      // Site-root URLs use the same file resolver and supported types as relative URLs.
       target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
       if (!target || target.kind !== 'file') return notFound(method)
     }
@@ -688,7 +687,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           ? `<script src="/${lease.token}/_agent/${HTML_PREVIEW_AGENT_PATH}"></script>` : ''
         const assets = projectCompiledHtmlPreviewAssets(source, id =>
           `${htmlPreviewOrigin(lease.token)}/${lease.token}/_embedded/asset-${encodeURIComponent(id)}`)
-        const entry = development ? await developmentEntry(development, assets.source) : projectSiteEntry(assets.source)
+        const entry = development ? await developmentEntry(development, assets.source) : assets.source
         const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
         projected = { source, resourceUrls, assets: assets.assets,
           body: script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized }
