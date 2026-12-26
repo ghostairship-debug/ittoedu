@@ -107,8 +107,12 @@ type CopyResult = 'idle' | 'copied' | 'failed'
 interface CopyRequest { report(result: CopyResult): void }
 const CurrentReplyCopy = createContext<React.RefObject<CopyRequest | null> | null>(null)
 
-function ReplyCopyAction({ text, readText, version, more, target }: {
-  text: string; readText?(): Promise<string>; version?: number; more?: boolean; target?: HtmlReplyTarget
+function codeAction(text: string, readText?: () => Promise<string>) {
+  return <ReplyCopyAction code text={text} readText={readText} />
+}
+
+function ReplyCopyAction({ text, readText, version, more, target, code }: {
+  text: string; readText?(): Promise<string>; version?: number; more?: boolean; target?: HtmlReplyTarget; code?: boolean
 }) {
   const latest = useContext(CurrentReplyCopy)!
   const [result, setResult] = useState<CopyResult>('idle')
@@ -136,7 +140,9 @@ function ReplyCopyAction({ text, readText, version, more, target }: {
     }
   }
   return <div className="execution-reply__actions">
-    <button type="button" aria-label="复制内容" title="复制这段已收到的完整内容" onClick={() => void copy()}><Copy size={14} /></button>
+    <button type="button" aria-label={code ? '复制代码' : '复制内容'} title={code ? '复制这段完整代码' : '复制这段已收到的完整内容'} onClick={() => void copy()}>
+      <Copy size={14} />{code && '复制代码'}
+    </button>
     {target && <ExecutionHtmlReplyAction key={version} target={target} shown={text} readMore={more ? readText : undefined} />}
     {result === 'copied' && <small role="status">已复制</small>}
     {result === 'failed' && <DismissibleError message="复制失败，请重试。" onDismiss={() => setResult('idle')} />}
@@ -146,7 +152,7 @@ function TextContent({ text, reply = false, target }: { text: string; reply?: bo
   const [limit, setLimit] = useState(TEXT_PAGE)
   const safe = useMemo(() => reply ? text : readableExecutionText(text), [text, reply])
   return <>
-    {reply ? <ExecutionReplyContent text={safe.slice(0, limit)} /> : <pre className="execution-timeline__content">{safe.slice(0, limit)}</pre>}
+    {reply ? <ExecutionReplyContent text={safe.slice(0, limit)} codeAction={codeAction} readMore={safe.length > limit ? async () => safe : undefined} /> : <pre className="execution-timeline__content">{safe.slice(0, limit)}</pre>}
     {safe.length > limit && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {safe.length - limit} 字符）</button>}
     {reply && safe.length > 0 && <ReplyCopyAction text={safe.slice(0, limit)} readText={async () => safe} more={safe.length > limit} target={target} />}</>
 }
@@ -199,14 +205,16 @@ function WindowTextContent({ item, part, readBody, snapshotVersion, target }: { 
   }, [item.runId, item.itemId, item.sequence, part.part, limit, readBody, snapshotVersion])
   const shown = loaded && loadedSnapshot.current === snapshotVersion && loaded.sequence >= item.sequence ? loaded : part
   const reply = item.type === 'text'
+  const more = shown.hasMore || shown.offset !== 0
+  const readText = () => completeText(item, part.part, readBody)
   const draftId = item.source === 'builtin' && part.part === 0 && shown.text.startsWith(draftCreationText) && htmlDraftDocumentId(item)
   return <>
-    {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{draftId
+    {reply ? <ExecutionReplyContent text={shown.text} codeAction={codeAction} readMore={more ? readText : undefined} /> : <pre className="execution-timeline__content">{draftId
       ? <><DraftStatus documentId={draftId} />{shown.text.slice(draftCreationText.length)}</> : shown.text}</pre>}
     {shown.hasMore && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {shown.total - shown.offset - shown.text.length} 字符）</button>}
     <DismissibleError message={error} onDismiss={() => setError('')} />
     {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} target={target} text={shown.text}
-      more={shown.hasMore || shown.offset !== 0} readText={() => completeText(item, part.part, readBody)} />}</>
+      more={more} readText={readText} />}</>
 }
 function WindowBodyContent({ item, body, readBody, readBlob, snapshotVersion, onOpenHtmlReply }: { item: DisplayItem; body: ExecutionTimelineBodyWindow; readBody: ReadBody; snapshotVersion?: object } & Pick<ExecutionTimelineProps, 'readBlob' | 'onOpenHtmlReply'>) {
   const target: HtmlReplyTarget | undefined = onOpenHtmlReply && { runId: item.runId, open: onOpenHtmlReply }

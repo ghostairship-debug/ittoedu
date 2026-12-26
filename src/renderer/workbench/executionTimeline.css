@@ -51,6 +51,12 @@
 .execution-reply code{font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap;background:var(--surface-muted);border-radius:3px;padding:1px 3px}
 .execution-reply pre{max-width:100%;overflow:auto;margin:8px 0;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted);white-space:pre;overflow-wrap:normal;word-break:normal}
 .execution-reply pre>code{white-space:inherit;padding:0}
+.execution-reply__code { margin: 8px 0; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-muted); }
+.execution-reply__code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 11px; user-select: none; }
+.execution-reply__code-bar > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px Consolas, monospace; color: var(--text-muted); }
+.execution-reply__code-bar .execution-reply__actions { margin: 0; justify-content: flex-end; }
+.execution-reply__code-bar .execution-reply__actions > button { display: inline-flex; gap: 5px; align-items: center; width: auto; padding: 0 7px; border-radius: 5px; white-space: nowrap; font: inherit; }
+.execution-reply__code > pre { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 .execution-reply__table{max-width:100%;overflow:auto;margin:8px 0}
 .execution-reply table{border-collapse:collapse;font-size:12px}
 .execution-reply th,.execution-reply td{border:1px solid var(--border);padding:5px 8px;text-align:left;vertical-align:top}
