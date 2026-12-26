@@ -48,9 +48,37 @@ function readyView(documentId: string): ImageResultView {
   } }
 }
 
+it('shows distinguishing folders first for identical GLX names and applies by the chosen document ID', async () => {
+  const snapshots: DocumentSnapshot[] = ['甲班', '乙班'].map((folder, index) => ({
+    documentId: 'document-' + index, epoch: 'epoch-' + index, revision: 0, model: createGlxModel({ title: '观察课' }),
+    binding: { kind: 'file', path: 'D:\\备课\\' + folder + '\\上册\\观察课.glx', version: null, bindingVersion: 1 },
+    dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0,
+  }))
+  const api: ImageResultsDesktopAPI = { read: async () => readyView(snapshots[0].documentId), list: vi.fn(), subscribe: () => () => {},
+    preview: vi.fn(), edit: vi.fn(), stop: vi.fn(), apply: vi.fn().mockResolvedValue({ revision: 1 }) }
+  const documents = { list: async () => snapshots, subscribe: () => () => {} } as unknown as DocumentHostAPI
+  const unregister = workbenchSelection.setFallback(async id => snapshots.find(doc => doc.documentId === id)!)
+  try {
+    render(<ImageResultCard api={api} owner={owner} documents={documents} />)
+    const select = await screen.findByLabelText('应用到文档')
+    expect(screen.getByRole('option', { name: '甲班 / 上册 / 观察课.glx' })).toHaveValue('document-0')
+    const target = screen.getByRole<HTMLOptionElement>('option', { name: '乙班 / 上册 / 观察课.glx' })
+    fireEvent.change(select, { target: { value: target.value } })
+    expect(select).toHaveAttribute('title', 'D:\\备课\\乙班\\上册\\观察课.glx')
+    fireEvent.change(screen.getByLabelText('目标页面'), { target: { value: 'start' } })
+    fireEvent.click(screen.getByRole('button', { name: '插入图片' }))
+    await waitFor(() => expect(api.apply).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.apply).mock.calls[0][0].target).toMatchObject({ documentId: 'document-1', epoch: 'epoch-1' })
+  } finally { unregister() }
+})
+
 it('lets the user set a GLX insertion frame or independently replace one existing picture', async () => {
-  const model = prepareGlxImage(createGlxModel({ title: '图片测试' }), { pageId: 'start' },
-    { width: 64, height: 32, mimeType: 'image/png', bytes: new Uint8Array([1]) }, 'existing')
+  const image = { width: 64, height: 32, mimeType: 'image/png', bytes: new Uint8Array([1]) }
+  const lower = prepareGlxImage(createGlxModel({ title: '图片测试' }), {
+    pageId: 'start', change: { kind: 'replace', filename: '月亮.png', mimeType: image.mimeType, bytes: image.bytes },
+  }, image, 'existing')
+  const model = prepareGlxImage(lower, { pageId: 'start', frame: { x: 55, y: 80, width: 64, height: 32 } },
+    image, 'c837264a-2557-4eab-95a1-521b6bc645e5')
   const snapshot: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '图片测试.glx' },
     model, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
   const view = readyView(snapshot.documentId)
@@ -76,7 +104,10 @@ it('lets the user set a GLX insertion frame or independently replace one existin
     fireEvent.click(screen.getByRole('button', { name: '插入图片' }))
     await waitFor(() => expect(api.apply).toHaveBeenCalledWith(expect.objectContaining({ frame: { x: 730, y: 355, width: 400, height: 280 } })))
     expect(vi.mocked(api.apply).mock.calls[0][0].target.address).toEqual({ kind: 'glx-page', pageId: 'start' })
-    fireEvent.change(screen.getByLabelText('替换目标'), { target: { value: 'existing' } })
+    expect(screen.getByRole('option', { name: '图层 1 · X 55 Y 80' })).toHaveAttribute('title', 'files/c837264a-2557-4eab-95a1-521b6bc645e5.png')
+    const lowerImage = screen.getByRole<HTMLOptionElement>('option', { name: '2 · 月亮.png · X 1168 Y 640' })
+    fireEvent.change(screen.getByLabelText('替换目标'), { target: { value: lowerImage.value } })
+    expect(screen.getByLabelText('替换目标')).toHaveAttribute('title', 'files/existing.png')
     fireEvent.change(screen.getByLabelText('宽', { exact: true }), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: '替换选中图片' }))
     await waitFor(() => expect(api.apply).toHaveBeenCalledTimes(2))
