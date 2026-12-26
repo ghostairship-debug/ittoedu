@@ -1639,6 +1639,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         // One source edit. The layout observer recomputes the display gaps.
         for (const part of textRun?.fragments.slice(1) ?? []) part.remove()
         node.data = message.value
+        // Keep the observed field identity on a confirmed source replacement.
+        authoring.advanceSourceText?.(node, message.expected)
       }
       if (message.kind === 'image' && isImage(node)) {
         let original = imageOriginals.get(node)

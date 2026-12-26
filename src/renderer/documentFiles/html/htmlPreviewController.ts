@@ -98,6 +98,7 @@ export class HtmlPreviewController {
   private editMode = false
   private acknowledgedEditMode = false
   private readonly cardKeys = new Set<string>()
+  private cardViewport?: string
   private readonly cardTargets = new Map<string, HtmlTargetReport>()
   private modeSerial = 0
   private recordsSource: string | undefined
@@ -234,13 +235,19 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.init', leaseId: this.lease.leaseId, loadId: this.lease.loadId }, '*')
   }
   cardRect(authorKey: string): DOMRect | null {
-    if (!this.cardKeys.has(authorKey)) {
+    // In preview mode the iframe doesn't run edit-mode marker discovery.
+    // Only a displayed card asks for new coordinates after responsive reflow.
+    const width = this.iframe.clientWidth, height = this.iframe.clientHeight
+    const viewport = width + 'x' + height
+    const reflow = this.cardViewport !== viewport
+    this.cardViewport = viewport
+    if (!this.cardKeys.has(authorKey) || (reflow && !this.acknowledgedEditMode)) {
       this.cardKeys.add(authorKey)
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.card-targets', loadId: this.lease.loadId, authorKeys: [...this.cardKeys] }, '*')
     }
     const target = this.cardTargets.get(authorKey)
     if (!target || !this.visible) return null
-    const owner = this.iframe.getBoundingClientRect(), sx = this.iframe.clientWidth ? owner.width / this.iframe.clientWidth : 1, sy = this.iframe.clientHeight ? owner.height / this.iframe.clientHeight : 1
+    const owner = this.iframe.getBoundingClientRect(), sx = width ? owner.width / width : 1, sy = height ? owner.height / height : 1
     return new DOMRect(owner.left + target.rect.x * sx, owner.top + target.rect.y * sy, target.rect.width * sx, target.rect.height * sy)
   }
   selectAuthor(authorKey: string): boolean {
@@ -333,6 +340,10 @@ export class HtmlPreviewController {
   patch(patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'] & { expected: string }
     | { kind: 'text'; domPath: HtmlTargetReport['domPath']; attributes: Record<string, string>; expected: string; value: string }): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.patch', loadId: this.lease.loadId, ...patch }, '*')
+    if (patch.kind === 'text' && this.cardKeys.size && !this.acknowledgedEditMode) {
+      this.cardViewport = undefined
+      window.dispatchEvent(new Event('guoling:text-card-anchor-changed'))
+    }
   }
 
   private publishSelection(): void {

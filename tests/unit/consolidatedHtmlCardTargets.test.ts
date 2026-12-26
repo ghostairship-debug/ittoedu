@@ -5,7 +5,8 @@ import type { HtmlPreviewLease } from '../../src/shared/workbench/htmlPreview'
 it('tracks original HTML author target geometry after deselection, rejects stale reports and selects only on explicit click', () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
-  Object.defineProperty(iframe, 'clientWidth', { value: 400 }); Object.defineProperty(iframe, 'clientHeight', { value: 200 })
+  let width = 400
+  Object.defineProperty(iframe, 'clientWidth', { get: () => width }); Object.defineProperty(iframe, 'clientHeight', { value: 200 })
   iframe.getBoundingClientRect = () => new DOMRect(100, 50, 800, 400)
   const lease = { leaseId: 'lease', loadId: 'load', documentId: 'html', epoch: 'epoch', revision: 0, bindingVersion: 1, url: 'http://127.0.0.1/fixture' } satisfies HtmlPreviewLease
   const controller = new HtmlPreviewController(iframe, lease, { onTarget: vi.fn(), onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(), onApplied: vi.fn(), onEditSettled: vi.fn(), onPatchMismatch: vi.fn() })
@@ -25,5 +26,19 @@ it('tracks original HTML author target geometry after deselection, rejects stale
     expect(controller.selectAuthor('title-key')).toBe(true)
     expect(post).toHaveBeenCalledWith({ type: 'html-preview.select-author', loadId: 'load', authorKey: 'title-key' }, '*')
     report(4, []); expect(controller.cardRect('title-key')).toBeNull(); expect(controller.selectAuthor('title-key')).toBe(false)
+
+    controller.setEditMode(false)
+    const measurements = () => post.mock.calls.filter(call => call[0].type === 'html-preview.card-targets')
+    post.mockClear()
+    controller.patch({ kind: 'text', domPath: [], attributes: {}, expected: 'Hello', value: 'Longer title' })
+    expect(measurements()).toHaveLength(0)
+    controller.cardRect('title-key')
+    expect(measurements()).toHaveLength(1)
+    width = 200
+    controller.cardRect('title-key')
+    expect(measurements()).toHaveLength(2)
+    report(5, [{ ...target, rect: { ...target.rect, x: 10, width: 120 } }])
+    expect(controller.cardRect('title-key')).toMatchObject({ x: 140, width: 480 })
+    expect(measurements()).toHaveLength(2)
   } finally { controller.dispose(); post.mockRestore(); iframe.remove() }
 })
