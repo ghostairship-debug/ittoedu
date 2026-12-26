@@ -118,6 +118,28 @@ it('scopes 本页 to the active source tab and retains the opening page for shar
   expect(screen.getAllByLabelText(/选择 B.html/)[1]).not.toBeChecked()
 })
 
+it('keeps a checked occurrence on the same source range when a draft adds preceding fields', async () => {
+  const project = fixture(), edit = vi.fn()
+  project.files['A.html'] = '<p>原稿</p>'
+  project.files['B.html'] = '<p>东岸 <span>已记录</span></p><p>北岸 <span>已记录</span></p>'
+  const search = (open: boolean, drafts?: Record<string, string>) => <GlxSearch open={open} project={project}
+    revision={1} pageId="A" drafts={drafts} onClose={() => {}} onLocate={() => {}} onEdit={edit} />
+  const { rerender } = render(search(true))
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '已记录' } })
+  fireEvent.click(screen.getAllByLabelText(/选择 B.html/)[1])
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '傍晚复核' } })
+  rerender(search(false))
+  rerender(search(true, { 'A.html': '<p>课堂</p><p>上午</p><p>原稿</p>' }))
+  const [east, north] = screen.getAllByLabelText(/选择 B.html/)
+  expect(east).not.toBeChecked()
+  expect(north).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: '替换所选' }))
+  expect(edit.mock.calls[0][0]).toMatchObject([{ path: 'B.html',
+    after: '<p>东岸 <span>已记录</span></p><p>北岸 <span>傍晚复核</span></p>' }])
+  await screen.findByText(/已修改 1 份原件/)
+})
+
 it('lists page text without a query and distinguishes a single repeated label from a same-text batch', async () => {
   const project = fixture(), edit = vi.fn()
   project.files['A.html'] = '<div><p> 春天 </p><p>春天</p><strong>春天</strong><p>夏天</p></div>'

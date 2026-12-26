@@ -335,7 +335,11 @@ export function searchMatches(entries: Entry[], filter: SearchFilter) {
       : shared && !filter.shared ? '启用共用原件后可改'
       : kind === 'text' && !filter.query && filter.kind !== 'text' ? '展开正文清单或输入要替换的文字' : undefined
     const push = (at: number, length: number, labelOnly = false, preview?: Partial<SearchMatch>) => {
-      const row = { ...entry, key: index + ':' + at, places, extra: uses.length - places.length, shared, at, length,
+      // A draft can insert fields before a checked result without advancing
+      // the project revision. Keep file selections tied to their source range.
+      const key = entry.edit && entry.from !== undefined
+        ? [entry.path, kind, entry.from, entry.to, at].join(':') : index + ':' + at
+      const row = { ...entry, key, places, extra: uses.length - places.length, shared, at, length,
         hidden: entry.hidden || uses.some(p => p.hidden), reason: labelOnly ? '只匹配说明' : reason, ...preview }
       rows.push(row)
       if (pattern && filter.kind === 'all' && kind !== 'source' && row.from !== undefined && row.to !== undefined) {
