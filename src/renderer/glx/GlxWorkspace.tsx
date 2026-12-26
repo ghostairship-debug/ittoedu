@@ -15,7 +15,7 @@ import { editorShortcut } from '../../shared/editorShortcuts'
 import { HTML_AUTHORING_DATA_ID, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../shared/html/htmlAuthoringRecords'
 import { isEditorNativeHistoryEvent } from '../editing/inputFocus'
 import type { DocumentTabsController, LessonDocumentEditorHandle } from '../lessonWorkspace/controller/useDocumentTabsController'
-import { documentSaveLabel, saveFailureMessage } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
+import { documentSaveLabel, draftSaveFailure } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { GlxMaterialsDialog } from './GlxMaterialsDialog'
 import { useGlxClipboard, finishGlxCut, type GlxClipboardSource } from './useGlxClipboard'
@@ -949,7 +949,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   return <GlxAiDocument.Provider value={active && !suspended ? documentId : undefined}>
   <div className="glx-workspace" data-flow={!!map} ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
     data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
-    data-state-id={stateId}>
+    data-state-id={stateId} data-original={!!focus && !snapshot.humanEditingBlocked}>
     {sharedSource.prompt}
     <header className="glx-actions">
       {focus ? <>
@@ -1000,7 +1000,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         </div>
         {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
         <button disabled={snapshot.saving} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
-        <button disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>
+        {!failedSaveAs && <button disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>}
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
@@ -1023,9 +1023,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     </header>
     {!error && !saveFailure && <DismissibleError className="glx-banner" message={retainedNotice} />}
     <DismissibleError className="glx-banner" message={error} onDismiss={() => setError('')} />
-    {saveFailure && <DismissibleError key={saveFailure.attempt} className="glx-banner"
-        message={failedSaveAs ? '另存失败。当前稿仍保留，请重新选择保存位置。' : saveFailureMessage(saveFailure.message) + '当前稿仍保留。'} dismissLabel="关闭保存提示">
-        <button type="button" disabled={snapshot.saving} onClick={() => void save(failedSaveAs)}>{retryLabel}</button>
+    {saveFailure && <DismissibleError key={saveFailure.attempt} className="glx-banner document-save-notice"
+        message={draftSaveFailure(saveFailure.message, failedSaveAs)} dismissLabel="关闭保存提示">
+        <button type="button" className="document-save-notice__retry" disabled={snapshot.saving} onClick={() => void save(failedSaveAs)}>{retryLabel}</button>
         {!failedSaveAs && <button type="button" disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>}
         <details><summary>技术详情</summary>{saveFailure.message}</details>
       </DismissibleError>}

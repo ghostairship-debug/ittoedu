@@ -95,7 +95,7 @@
 .shared-document-toolbar-options summary { cursor: pointer; padding: 4px; }
 .shared-document-toolbar-options > [role=group] > button,
 .lesson-document-editor__markdown-toolbar .shared-document-form > button,
-:is(.lesson-document-editor--text, .lesson-document-editor--markdown, .lesson-document-editor--html) > :is(aside, [role=alert]) button {
+:is(.lesson-document-editor--text, .lesson-document-editor--markdown, .lesson-document-editor--html) > :is(aside, [role=alert]):not(.document-save-notice) button {
   min-height: 28px; padding: 4px 7px; background: var(--panel-bg); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
@@ -118,7 +118,7 @@
 .plain-text-document-editor .cm-editor .cm-content { padding: 18px clamp(12px, 3%, 36px) calc(28px + var(--assistant-clearance, 0px)); }
 .plain-text-document-editor .cm-editor .cm-content ::selection { background: var(--accent-soft); }
 
-:is(.lesson-document-editor--text,.lesson-document-editor--markdown,.lesson-document-editor--html) > :is(aside, [role=alert]),
+:is(.lesson-document-editor--text,.lesson-document-editor--markdown,.lesson-document-editor--html) > :is(aside, [role=alert]):not(.document-save-notice),
 .html-document-editor > :is(details,[role=alert]), .html-document-editor__preview > p, .html-document-editor__source > p {
   flex: none; max-height: 35%; overflow: auto; overflow-wrap: anywhere;
   padding: 8px 12px; margin: 0; color: var(--apricot); background: var(--apricot-soft);

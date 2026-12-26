@@ -28,3 +28,47 @@
 .workspace-document-status__error { white-space: normal; overflow-wrap: anywhere; }
 .workspace-document-status details { white-space: normal; overflow-wrap: anywhere; }
 .workspace-document-status summary { color: var(--apricot); cursor: pointer; white-space: nowrap; }
+
+.document-save-notice.dismissible-error {
+  flex: none;
+  max-height: 35%;
+  overflow: auto;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--apricot) 25%, transparent);
+  color: var(--text-primary);
+  background: var(--apricot-soft);
+}
+.document-save-notice .dismissible-error__body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+.document-save-notice .dismissible-error__body button {
+  font: inherit;
+  line-height: 1.25;
+  min-height: 28px;
+  padding: 4px 9px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+.document-save-notice .dismissible-error__body button.document-save-notice__retry {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+.document-save-notice .dismissible-error__body button.document-save-notice__discard {
+  background: transparent;
+  color: var(--danger);
+  border-color: transparent;
+}
+.document-save-notice .dismissible-error__body button:enabled:hover { border-color: currentColor; }
+.document-save-notice .dismissible-error__body button.document-save-notice__retry:enabled:hover { background: var(--accent-hover); }
+.document-save-notice details { color: var(--text-secondary); }
+.document-save-notice details[open] { flex: 1 0 100%; min-width: 0; user-select: text; }
+.document-save-notice details summary { padding: 4px; }
+.document-save-notice details summary:hover { color: var(--text-primary); text-decoration: underline; }

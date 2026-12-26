@@ -88,9 +88,13 @@
 .glx-frame { display: block; border: 0; width: 100%; height: 100%; }
 .glx-loading, .glx-preparing, .glx-preview-error { display: grid; place-items: center; height: 100%; padding: 12px; font-size: 13px; color: var(--text-secondary); }
 .glx-preview-error { color: #b45131; overflow: auto; }
-.glx-deep { position: absolute; inset: 0; min-width: 0; min-height: 0; z-index: 15; background: var(--panel-bg); }
-.glx-banner { background: #fff3e4; color: #833814; font-size: 13px; max-height: 96px; overflow: auto; }
-.glx-banner button { margin-left: auto; color: inherit; }
+.glx-deep { position: relative; flex: 1; min-width: 0; min-height: 0; z-index: 15; background: var(--panel-bg); }
+.glx-banner {
+  flex: none; max-height: min(35%, 160px); overflow: auto;
+  background: var(--apricot-soft); color: var(--text-primary); font-size: 13px;
+  border-radius: 0;
+}
+.glx-banner button { color: inherit; }
 .glx-unlock { width: min(385px, 90vw); background: var(--panel-bg); color: var(--text-primary); padding: 24px; border: 1px solid var(--border); border-radius: 14px; }
 .glx-unlock h2 { font-size: 18px; margin: 0 0 14px; }
 .glx-unlock label { font-size: 13px; overflow-wrap: anywhere; }
@@ -148,8 +152,6 @@
 .glx-stage > .glx-inspector { flex-basis: var(--glx-inspector-width, 268px); width: var(--glx-inspector-width, 268px); max-width: 100%; }
 .glx-split { flex: 0 0 5px; margin: 0 -3px 0 -2px; cursor: col-resize; z-index: 4; touch-action: none; }
 .glx-split:hover,.glx-split:focus-visible { background: #16857366; }
-.glx-deep { inset: 44px 0 0; }
-.glx-banner { position: absolute; inset: 44px 0 auto; z-index: 22; box-shadow: 0 3px 12px #623a1412; }
 .glx-insert-menu {
   position: fixed;
   margin: 0;
@@ -260,7 +262,9 @@
   font-weight: 550;
 }
 .glx-map-stage { min-width: 0; flex: 1; min-height: 0; position: relative; overflow: hidden; }
-.glx-workspace[data-flow=true] > .glx-stage { position: absolute; inset: 40px 0 0; visibility: hidden; pointer-events: none; }
+.glx-workspace:is([data-flow=true], [data-original=true]) > .glx-stage {
+  position: absolute; inset: 44px 0 0; visibility: hidden; pointer-events: none;
+}
 
 .glx-actions .glx-trial-feedback {
   flex: 0 1 auto;

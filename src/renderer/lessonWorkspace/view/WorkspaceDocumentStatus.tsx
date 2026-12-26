@@ -14,11 +14,19 @@ export function documentSaveLabel(snapshot: DocumentSaveStatus): string {
   return snapshot.dirty ? '未保存' : snapshot.binding.kind === 'file' ? '已保存' : '尚未保存'
 }
 
-export function saveFailureMessage(error: string): string {
+function saveFailureReason(error: string) {
   if (/\b(?:EACCES|EPERM|EROFS)\b/.test(error)) return '文件只读、被占用或没有写入权限。'
   if (/\bENOSPC\b/.test(error)) return '磁盘空间不足。'
   if (/\bENOENT\b/.test(error)) return '保存位置已不存在。'
-  return '文件未能写入。'
+}
+
+export function saveFailureMessage(error: string): string {
+  return saveFailureReason(error) ?? '文件未能写入。'
+}
+
+export function draftSaveFailure(error: string, saveAs: boolean): string {
+  if (!saveAs) return saveFailureMessage(error) + '当前稿仍保留。'
+  return '另存失败。' + (saveFailureReason(error) ?? '') + '当前稿仍保留，请重新选择保存位置。'
 }
 
 /** A projection of the formal document; never estimates save completion from dirty alone. */
