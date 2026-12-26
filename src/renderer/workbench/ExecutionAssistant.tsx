@@ -147,12 +147,17 @@ const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: re
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
 const incompleteResponse = (run: ExecutionRunRecord) => isIncompleteModelResponse(run.requests.at(-1)?.failure)
+const missingConversationModel = (run: ExecutionRunRecord) => {
+  const request = run.requests.at(-1)
+  return !request?.kind && request?.failure?.code === 'model_not_found'
+}
 const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
   const failure = run.requests.at(-1)?.failure
   if (!failure) return null
   const status = failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : ''
   if (failure.code === 'context_length_exceeded') return '本次输入超过模型实际上下文窗口。已有成果保留，请缩小当前输入或调整必要材料后继续。'
+  if (missingConversationModel(run)) return `上次请求的模型不存在或当前账号无权使用${status}。更换模型后可继续此任务，切换不会自动重发。`
   if (failure.kind === 'auth') return `模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`
   if (failure.kind === 'quota') return `模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`
   if (failure.kind === 'rate-limit') return `模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`
@@ -2645,8 +2650,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             <p>切换账号仅影响后续任务，不会自动重发。</p>
             {accountButtons.length ? accountButtons : <button type="button" disabled={busy} onClick={openChatGPTAccounts}>添加 ChatGPT 账号…</button>}
           </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
+          {!acpExternal && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
-            {interrupted ? '继续中断的任务' : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
+            {interrupted ? '继续中断的任务' : missingConversationModel(run) ? '继续此任务'
+              : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
           </button>
         </DismissibleError>}
 

@@ -1,6 +1,7 @@
 import type { ModelFailure } from '../../../shared/workbench/modelProvider'
 
 const MAX_ERROR_BYTES = 16 * 1024
+const missingModel = { kind: 'protocol', code: 'model_not_found', message: '所选模型不存在或当前账号无权使用。' } as const
 const quotaCodes = new Set(['insufficient_quota', 'billing_hard_limit_reached'])
 const rateLimitCodes = new Set(['rate_limit_exceeded', 'too_many_requests'])
 const quotaMessage = /\b(?:out of credits|credits exhausted|billing hard limit reached)\b|余额(?:不足|已用尽|耗尽)/i
@@ -65,7 +66,12 @@ function classifyProviderSignature(message: string | undefined): string | null {
  *  callers may rely only on the fixed `code` and the sanitized host message. */
 export async function httpFailure(response: Response): Promise<Pick<ModelFailure, 'code' | 'httpStatus' | 'kind'> & { message: string }> {
   const status = response.status
-  const body = [400, 402, 403, 429].includes(status) ? await readBoundedJson(response) : null
+  const detail = [400, 402, 403, 404, 429].includes(status) ? await readBoundedJson(response) : null
+  if ((status === 400 || status === 403 || status === 404)
+    && [detail?.code, detail?.type].some(value => value?.toLowerCase() === missingModel.code))
+    return { ...missingModel, httpStatus: status }
+  // A missing endpoint alone says nothing about the requested model.
+  const body = status === 404 ? null : detail
   const signature = classifyProviderSignature([body?.code, body?.type, body?.message].filter(Boolean).join(' '))
   const kind = failureKind(status, body)
   const code = signature && kind === 'protocol' ? signature : `http-${status}`
@@ -83,6 +89,7 @@ export function providerStreamFailure(error: unknown): Pick<ModelFailure, 'kind'
   const safe = (value: unknown): string | undefined => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,96}$/.test(value) ? value : undefined
   const providerCode = safe(source.code), providerType = safe(source.type)
   const tokens = [providerCode, providerType].filter((item): item is string => !!item).map(item => item.toLowerCase())
+  if (tokens.includes(missingModel.code)) return missingModel
   const metadata = { ...(providerCode ? { providerCode } : {}), ...(providerType ? { providerType } : {}) }
   const fixed = (kind: ModelFailure['kind'], code: string, message: string) => ({ kind, code, message, ...metadata })
   if (tokens.some(code => ['overloaded_error', 'server_is_overloaded', 'server_error', 'internal_server_error', 'api_error'].includes(code)))

@@ -1350,6 +1350,23 @@ it('M12 lets the teacher clear the restored draft and still continue the frozen 
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
 })
 
+it('opens model selection without resending when the requested model is unavailable', async () => {
+  const { api } = selectionContinuationFixture('protocol', 'model_not_found')
+  const change = await screen.findByRole('button', { name: '更换模型' })
+  expect(screen.getByRole('alert')).toHaveTextContent(/模型不存在.*无权使用/)
+  fireEvent.click(change)
+  expect(await screen.findByRole('group', { name: '对话模型选择' })).toBeVisible()
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('原任务')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it('keeps generic 404 recovery separate from a missing model', async () => {
+  selectionContinuationFixture('protocol', 'http-404')
+  await screen.findByRole('button', { name: '连接恢复后继续此任务' })
+  expect(screen.getByRole('alert')).toHaveTextContent('检查连接配置')
+  expect(screen.queryByRole('button', { name: '更换模型' })).toBeNull()
+})
+
 it('continues the frozen task once after an authentication failure', async () => {
   const { api, documents } = selectionContinuationFixture('auth')
   const retry = await screen.findByRole('button', { name: '连接恢复后继续此任务' })
