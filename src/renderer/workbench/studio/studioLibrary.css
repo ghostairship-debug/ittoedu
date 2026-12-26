@@ -135,6 +135,7 @@
 .studio-library .lib-item label { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
 .studio-library .lib-item label > span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
 .studio-library .lib-excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.studio-library .lib-excerpt mark { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .studio-library .lib-selection {
   max-height: 52%;
   padding: 5px var(--lib-gutter) 8px;

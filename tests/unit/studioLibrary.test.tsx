@@ -67,6 +67,33 @@ describe('Studio project library', () => {
     expect(readLibrary('beta')).toHaveLength(0)
   })
 
+  it('distinguishes same-title entries in results and reordered selections without changing inserted text', async () => {
+    const title = '观察.txt', common = '共同记录'.repeat(70)
+    const first = { ...blankEntry(), title, source: '湿地调查.txt', text: common + '白鹭清晨觅食' }
+    const second = { ...blankEntry(), title, text: common + '翠鸟傍晚归巢' }
+    await updateLibrary('alpha', undefined, first)
+    await updateLibrary('alpha', undefined, second)
+    const onInsert = vi.fn()
+    render(<StudioLibrary workspaceId="alpha" onInsert={onInsert} />)
+    const name1 = '观察.txt（同名 1）', name2 = '观察.txt（同名 2）'
+    expect(screen.getByLabelText('选择 ' + name1).closest('label')).toHaveTextContent('翠鸟傍晚归巢')
+    expect(screen.getByLabelText('选择 ' + name2).closest('label')).toHaveTextContent('白鹭清晨觅食')
+    edit('搜索项目资料', '湿地')
+    expect(screen.getByLabelText('选择 ' + name2).closest('label')).toHaveTextContent('来源 · 湿地调查.txt')
+    edit('搜索项目资料', '觅食')
+    expect(screen.getByText('觅食', { selector: 'mark' })).toBeVisible()
+    expect(screen.queryByLabelText('选择 ' + name1)).toBeNull()
+    fireEvent.click(screen.getByLabelText('选择 ' + name2))
+    edit('搜索项目资料', '')
+    fireEvent.click(screen.getByLabelText('选择 ' + name1))
+    click('上移 ' + name1)
+    expect(screen.getByText('1. ' + name1)).toBeVisible()
+    const expected = composeLibrary([second, first], new Map())
+    expect(screen.getByLabelText('即将插入的内容')).toHaveValue(expected)
+    click('插入助手草稿')
+    expect(onInsert).toHaveBeenCalledExactlyOnceWith(expected)
+  })
+
   it('previews a local file without rendering markup, persisting or sending it before explicit save', async () => {
     const onInsert = vi.fn()
     render(<StudioLibrary workspaceId="alpha" onInsert={onInsert} />)
