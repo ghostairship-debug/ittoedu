@@ -1552,7 +1552,24 @@ it('keeps a newer draft when a connection fails', async () => {
   expect(api.send).not.toHaveBeenCalled()
 })
 
-it.each(['response-incomplete', 'incomplete-stream', 'chatgpt-stream-truncated'])('offers manual review after a truncated response (%s)', async protocol => {
+it('explains a filtered response and distinguishes reported usage from billing', async () => {
+  const restored = conversation('a', '恢复会话')
+  restored.runIndex.builtinRunIds = ['run']
+  const { api } = executionFixture([restored])
+  vi.mocked(api.run).mockResolvedValue({ ...run('a'), status: 'failed', requests: [{
+    requestId: 'request', state: 'failed', usage: { totalTokens: 42, raw: {} },
+    failure: { outcome: 'unknown', kind: 'server', code: 'responses-provider-response-incomplete',
+      providerCode: 'content_filter', httpStatus: 200, message: '响应未完成' },
+  }] })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(/内容过滤.*已报告用量.*计费/)
+  expect(alert).not.toHaveTextContent(/HTTP 200|content_filter|用量未知|连接恢复/)
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it.each(['response-incomplete', 'incomplete-stream', 'chatgpt-stream-truncated', 'responses-stream-truncated'])('offers manual review after a truncated response (%s)', async protocol => {
   const { api, documents } = selectionContinuationFixture('protocol', protocol)
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('模型响应不完整')

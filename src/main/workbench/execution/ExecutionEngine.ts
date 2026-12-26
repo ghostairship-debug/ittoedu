@@ -7250,7 +7250,9 @@ export class ExecutionEngine {
           await this.continueTruncatedResponse(active, request)
           return true
         }
-        throw new Error('模型未完整结束（' + completed.finishReason + '），未提交未完成正文')
+        throw new Error(completed.finishReason === 'content_filter'
+          ? '模型服务因内容过滤中断回复，回复片段未提交。请核对已有成果，调整要求后再发送。实际计费以服务方记录为准。'
+          : '模型未完整结束（' + completed.finishReason + '），未提交未完成正文')
       }
 
       const admit = async (frame: Generated) => {

@@ -195,25 +195,36 @@ function restoreAttachmentSummary(item: ExecutionSubmissionRecord, names: Readon
     </span>)}
   </small>
 }
-const incompleteResponse = (run: ExecutionRunRecord) => isIncompleteModelResponse(run.requests.at(-1)?.failure)
 const missingConversationModel = (run: ExecutionRunRecord) => {
   const request = run.requests.at(-1)
   return !request?.kind && request?.failure?.code === 'model_not_found'
 }
-const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
+const connectionFailure = (run: ExecutionRunRecord | null) => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
-  const failure = run.requests.at(-1)?.failure
+  const request = run.requests.at(-1), failure = request?.failure
   if (!failure) return null
-  const status = failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : ''
-  if (failure.code === 'context_length_exceeded') return '本次输入超过模型实际上下文窗口。已有成果保留，请缩小当前输入或调整必要材料后继续。'
-  if (missingConversationModel(run)) return `上次请求的模型不存在或当前账号无权使用${status}。更换模型后可继续此任务，切换不会自动重发。`
-  if (failure.kind === 'auth') return `模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`
-  if (failure.kind === 'quota') return `模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`
-  if (failure.kind === 'rate-limit') return `模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`
-  if (failure.kind === 'transport' || failure.kind === 'timeout') return '模型连接中断，生成重试未能恢复。已有成果和工具回执保留，请检查网络后继续此任务。'
-  if (failure.kind === 'server') return `模型服务异常${status}，本轮已中断。已有成果保留，服务恢复后可继续此任务。`
-  if (incompleteResponse(run)) return '模型响应不完整，本次结果和用量未知。已有成果和工具回执保留，请先核对当前内容。'
-  if (failure.kind === 'protocol') return `模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`
+  const notice = (message: string, action = '连接恢复后继续此任务') => ({ message, action })
+  const status = failure.httpStatus && failure.httpStatus >= 400 ? `（HTTP ${failure.httpStatus}）` : ''
+  if (failure.code === 'context_length_exceeded') return notice('本次输入超过模型实际上下文窗口。已有成果保留，请缩小当前输入或调整必要材料后继续。')
+  if (missingConversationModel(run)) return notice(`上次请求的模型不存在或当前账号无权使用${status}。更换模型后可继续此任务，切换不会自动重发。`, '继续此任务')
+  if (failure.kind === 'auth') return notice(`模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`)
+  if (failure.kind === 'quota') return notice(`模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`)
+  if (failure.kind === 'rate-limit') return notice(`模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`)
+  if (failure.kind === 'transport' || failure.kind === 'timeout') return notice('模型连接中断，生成重试未能恢复。已有成果和工具回执保留，请检查网络后继续此任务。')
+  // A reply can need manual review even when its provider does not allow automatic retries.
+  const incomplete = failure.code === 'responses-provider-response-incomplete' || failure.code === 'chatgpt-provider-response-incomplete'
+  const reported = request?.usage && Object.values(request.usage).some(value => typeof value === 'number')
+  const usage = reported ? '服务方已报告用量，实际计费请以服务方记录为准。' : '本次结果和用量未知，可能已计费。'
+  if (incomplete && failure.providerCode === 'content_filter')
+    return notice(`模型服务因内容过滤中断回复。${usage}请核对已有成果，调整要求后可作为新消息发送。`, '按原要求继续此任务')
+  if (incomplete || isIncompleteModelResponse(failure) || failure.code === 'responses-stream-truncated')
+    return notice(`模型响应不完整。${usage}已有成果和工具回执保留，请先核对当前内容。`, '核对结果后继续此任务')
+  if (failure.code === 'provider-configuration-sse')
+    return notice('模型服务不接受当前请求参数。请调整所选模型或请求配置。', '调整配置后继续此任务')
+  if (['invalid-json-event', 'responses-protocol-mismatch', 'chatgpt-protocol-mismatch'].includes(failure.code))
+    return notice(`模型回复格式无法解析。${usage}请检查连接配置和所选协议。`, '检查配置后继续此任务')
+  if (failure.kind === 'server') return notice(`模型服务异常${status}，本轮已中断。已有成果保留，服务恢复后可继续此任务。`)
+  if (failure.kind === 'protocol') return notice(`模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`)
   return null
 }
 function openedGlxDocumentId(output: string): string | null {
@@ -409,7 +420,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const requestFailure = run?.requests.at(-1)?.failure
   const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted'
     && (!requestFailure || requestFailure.code === 'interrupted-request')
-  const continuationNotice = !interrupted ? connectionFailure(run)
+  const failureNotice = interrupted ? null : connectionFailure(run)
+  const continuationNotice = !interrupted ? failureNotice?.message ?? null
     : requestFailure ? '应用中断，最后一次请求的结果未知，未自动重发。请先核对已有成果。'
     : '应用中断时任务尚未结束，已有结果会先核对。'
   const continuationSource = continuationNotice && run && active && run.input.conversationId === active.conversationId
@@ -2781,8 +2793,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
           {!acpExternal && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
-            {interrupted ? '继续中断的任务' : missingConversationModel(run) ? '继续此任务'
-              : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
+            {interrupted ? '继续中断的任务' : failureNotice?.action}
           </button>
         </DismissibleError>}
 

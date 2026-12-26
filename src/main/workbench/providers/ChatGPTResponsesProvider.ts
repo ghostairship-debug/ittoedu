@@ -458,15 +458,19 @@ class ResponsesProvider implements ModelProvider {
         : idleCode ?? providerFailure?.code
           ?? (isProtocol ? (error instanceof ProtocolError ? error.code : error instanceof TruncatedStreamError ? 'chatgpt-stream-truncated' : 'chatgpt-protocol-mismatch')
             : 'chatgpt-transport')
-      const message = providerFailure ? providerFailure.code === 'chatgpt-provider-response-incomplete'
-        ? `${providerLabel} 明确报告响应未完成${providerFailure.incompleteReason ? `（${providerFailure.incompleteReason}）` : ''}；结果未知，是否重试由执行器决定，已提交工具不会重放。`
-        : `${providerLabel} 明确报告响应失败；是否重试由执行器决定，已提交工具不会重放。`
-        : error instanceof TruncatedStreamError && !aborted ? `${providerLabel} 响应流在完成前结束；结果未知，是否重试由执行器决定，已提交工具不会重放。`
+      const filtered = providerFailure?.incompleteReason === 'content_filter'
+      const message = providerFailure ? filtered
+        ? `${providerLabel} 因内容过滤未完成回复。请核对已有内容，调整要求后再发送。`
+        : providerFailure.code === 'chatgpt-provider-response-incomplete'
+          ? `${providerLabel} 未完成回复。请先核对已有成果，再决定是否继续。`
+          : `${providerLabel} 报告回复失败。请稍后再试。`
+        : error instanceof TruncatedStreamError && !aborted ? `${providerLabel} 的回复提前中断。请先核对已有成果，再决定是否继续。`
           : aborted ? '任务已停止，模型请求被撤销；上游结果未知，未自动重发'
-            : idleCode ? `${providerLabel} 响应长时间未收到网络数据，连接已结束；是否重试由执行器决定，已提交工具不会重放。`
-            : kind === 'protocol' ? `${providerLabel} 响应格式无法解析；结果未知，是否重试由执行器决定，已提交工具不会重放。`
-              : attempted ? `${providerLabel} 请求未取得完整结果，执行状态未知；是否重试由执行器决定，已提交工具不会重放。` : `${providerLabel} 请求未发送。`
+            : idleCode ? `${providerLabel} 长时间没有响应，连接已结束。请检查网络。`
+            : kind === 'protocol' ? `${providerLabel} 的回复格式无法解析。请检查连接配置。`
+              : attempted ? `${providerLabel} 未返回完整结果。请先核对已有成果。` : `${providerLabel} 请求未发送。`
       yield event({ type: 'response.failed', failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
+        ...(filtered ? { providerCode: 'content_filter' } : {}),
         ...(providerFailure ? { httpStatus: 200 } : {}), outcome: providerFailure && providerFailure.code !== 'chatgpt-provider-response-incomplete'
         ? 'rejected' : attempted ? 'unknown' : 'not-sent', kind, code: providerFailure?.failure?.code ?? failureCode(code), message: providerFailure?.failure?.message ?? message,
         ...((kind === 'transport' || kind === 'timeout') ? { transport: { ...transportDiagnostic(error, response, response?.status),
