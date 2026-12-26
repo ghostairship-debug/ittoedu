@@ -20,6 +20,12 @@ export function documentHasUnsavedChanges(state: DurableDocumentState): boolean 
   return !matches
 }
 
+// A small V8 substring can pin an entire old source through the shared history/receipt.
+// Detach it once, without copying whole replacements or recoding UTF-16.
+function historyText(value: string, sourceLength: number): string {
+  return value.length > 1 && value.length * 2 < sourceLength ? structuredClone(value) : value
+}
+
 export function createDocumentAcceptedChange(before: DocumentModel, after: DocumentModel,
   sourceCommand?: SourceEdit | readonly SourceEdit[], sourceChanges?: readonly SourceRangeChange[]): DocumentAcceptedChange {
   if (before.kind === after.kind && isSourceDocumentModel(before) && isSourceDocumentModel(after)) {
@@ -27,7 +33,10 @@ export function createDocumentAcceptedChange(before: DocumentModel, after: Docum
     const exact = (sourceChanges && sourceEditsFromChanges(before.source, after.source, sourceChanges)) ?? commandEdits
     const replacement = exact === undefined ? documentSourceReplacement(before.source, after.source) : undefined
     return { kind: 'source', documentKind: before.kind,
-      edits: (exact ?? (replacement ? [replacement] : [])).map(edit => ({ from: edit.from, removed: before.source.slice(edit.from, edit.to), text: edit.text })),
+      edits: (exact ?? (replacement ? [replacement] : [])).map(edit => ({
+        from: edit.from, removed: historyText(before.source.slice(edit.from, edit.to), before.source.length),
+        text: historyText(edit.text, after.source.length),
+      })),
       beforeResources: before.resources, afterResources: after.resources }
   }
   return { kind: 'replace', before, after }
