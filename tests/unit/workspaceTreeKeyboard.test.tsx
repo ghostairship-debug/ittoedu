@@ -19,6 +19,9 @@ function showTree(empty = false) {
       : [entry('名单.txt', 'file', req.directoryEntryId + '/名单.txt')] }
     if (req.type === 'resolve') return { workspaceId: 'w', entryId: req.entryId, kind: 'file', resolvedPath: '/test/' + req.entryId }
     if (req.type === 'trash') { trash(req.entryIds); return { status: 'cancelled', items: [] } }
+    if (req.type === 'rename') return { status: 'failed', items: [
+      { status: 'failed', sourcePath: req.sourceEntryId, error: { code: 'same-name-conflict', message: '目标已存在，默认不覆盖' } },
+    ] }
     throw new Error('unexpected ' + req.type)
   }, { subscribe: () => () => {} }) as WorkspaceFilesAPI
   const tree = (currentFilePath?: string) => <WorkspaceFilesTree directory="/test" files={files}
@@ -126,6 +129,58 @@ it('lets keyboard users open the second same-name search match or escape back to
   expect(search).toHaveFocus()
   expect(search).toHaveValue('')
   expect(screen.getByRole('button', { name: '名单.txt' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('opens a folder result in the keyboard tree and returns from both new menus and dialogs to the trigger', async () => {
+  showTree()
+  const folder = await screen.findByRole('button', { name: '甲班' })
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '甲班' } })
+  const hit = await within(screen.getByRole('group', { name: '文件搜索结果' })).findByRole('button', { name: /^甲班 / })
+  hit.focus()
+  fireEvent.click(hit)
+  await waitFor(() => expect(folder).toHaveFocus())
+  expect(search).toHaveValue('')
+  const trigger = screen.getByLabelText('新建文件或文件夹')
+  trigger.focus()
+  fireEvent.click(trigger)
+  const mkdir = screen.getByRole('menuitem', { name: '新建文件夹' })
+  await waitFor(() => expect(mkdir).toHaveFocus())
+  fireEvent.keyDown(mkdir, { key: 'ArrowDown' })
+  const markdown = screen.getByRole('menuitem', { name: '新建 MD 文档' })
+  expect(markdown).toHaveFocus()
+  fireEvent.keyDown(markdown, { key: 'Escape' })
+  expect(trigger.closest('details')).not.toHaveAttribute('open')
+  expect(trigger).toHaveFocus()
+  fireEvent.click(trigger)
+  await waitFor(() => expect(mkdir).toHaveFocus())
+  fireEvent.click(mkdir)
+  const input = await screen.findByLabelText('文件名称')
+  expect(within(screen.getByRole('dialog')).getByText('甲班')).toBeVisible()
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it('keeps a failed rename editable, clears previous notices and leaves no conflict after cancel', async () => {
+  showTree()
+  const row = await screen.findByRole('button', { name: first })
+  row.focus()
+  fireEvent.keyDown(row, { key: 'Delete' })
+  await screen.findByText('操作已取消，原文件保留')
+  fireEvent.keyDown(row, { key: 'F2' })
+  expect(screen.queryByText('操作已取消，原文件保留')).toBeNull()
+  const input = screen.getByLabelText('文件名称')
+  fireEvent.change(input, { target: { value: second } })
+  const submit = screen.getByRole('button', { name: '确认' })
+  submit.focus()
+  fireEvent.click(submit)
+  expect(await screen.findByRole('alert')).toHaveTextContent('目标已存在')
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(input).toHaveValue(second)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(() => expect(row).toHaveFocus())
 })
 
 it('distinguishes a loaded empty workspace from a pending directory', async () => {

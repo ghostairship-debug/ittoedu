@@ -256,10 +256,21 @@
   background: var(--panel-bg-elevated);
   box-shadow: var(--shadow-md);
 }
-.workspace-sidebar-groups .workspace-file-dialog :is(label,p,ul),
-.workspace-sidebar-groups .workspace-file-dialog button:not(:last-child):not(:nth-last-child(2)) { grid-column: 1 / -1; }
-.workspace-sidebar-groups .workspace-file-dialog button:last-child { grid-column: 2; }
-.workspace-sidebar-groups .workspace-file-dialog button:nth-last-child(2) {
+.workspace-file-dialog .workspace-file-location {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.workspace-file-location bdi { color: var(--text-primary); }
+.workspace-sidebar-groups .workspace-file-dialog > :not(button),
+.workspace-sidebar-groups .workspace-file-dialog > button:not(:last-child):not(:nth-last-child(2)) { grid-column: 1 / -1; }
+.workspace-sidebar-groups .workspace-file-dialog > button:last-child { grid-column: 2; }
+.workspace-sidebar-groups .workspace-file-dialog > button:nth-last-child(2) {
   justify-self: end;
   background: var(--accent);
   border-color: var(--accent);

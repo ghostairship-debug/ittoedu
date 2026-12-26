@@ -1,4 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
+import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { canImportGlx } from '../../../shared/workbench/glxDesktop'
 import { createPortal } from 'react-dom'
@@ -86,9 +87,11 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const expandedRef = useRef(expanded); expandedRef.current = expanded
   const buttons = useRef(new Map<string, HTMLButtonElement>())
   const createMenu = useRef<HTMLDetailsElement>(null)
+  useDismissableDetails(createMenu)
   // The pane clips its content, so the create options open at a fixed window position.
   const [createAt, setCreateAt] = useState<{ left: number; top: number }>()
   const dialogRef = useRef<HTMLElement>(null), dialogReturnFocus = useRef<HTMLElement | null>(null)
+  const nameInput = useRef<HTMLInputElement>(null), confirmButton = useRef<HTMLButtonElement>(null)
   const dialogTarget = useRef<{ workspaceId: string; generation: number; sourceEntryIds: string[]; directoryEntryId?: string } | null>(null)
   const rows: (Row & { path: string })[] = []
   const flatten = (id: string, prefix = '') => {
@@ -209,10 +212,21 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   }), [subscribe])
   // Compatibility for read-only test/embedded ports without a push subscription; desktop uses the watcher.
   useEffect(() => { if (subscribe) return; const timer = setInterval(() => { void refreshRef.current().catch(() => {}) }, 2500); return () => clearInterval(timer) }, [subscribe])
-  const close = () => { dialogTarget.current = null; setDialog(undefined); setRetry(undefined); setMenu(undefined); setError('') }
+  const creating = dialog === 'mkdir' || dialog?.startsWith('create-')
+  const naming = dialog === 'rename' || creating
+  const failure = results && results.status !== 'success' && results.status !== 'cancelled' ? results : undefined
+  const close = () => {
+    if (naming) setResults(undefined)
+    dialogTarget.current = null; setDialog(undefined); setRetry(undefined); setMenu(undefined); setError('')
+  }
+  useLayoutEffect(() => {
+    // Confirm is disabled while a request runs. Chromium drops focus to the body.
+    if (busy || !(failure || error)) return
+    if (document.activeElement === document.body || document.activeElement === confirmButton.current) nameInput.current?.focus()
+  }, [busy, failure, error])
   useLayoutEffect(() => {
     if (dialog) {
-      const input = dialogRef.current?.querySelector<HTMLInputElement>('input[aria-label="文件名称"]')
+      const input = nameInput.current
       if (input) {
         input.focus()
         if (dialog !== 'rename') {
@@ -317,7 +331,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       currentDirId = found.entryId
     }
   }, [load])
-  const revealItem = useCallback(async (detail: RevealInExplorerDetail) => {
+  const revealItem = useCallback(async (detail: RevealInExplorerDetail, focusFolder = false) => {
     const ticket = ++scopeTicket.current
     const currentRoot = active.current
     if (!currentRoot) { setNotice('工作空间未就绪'); return }
@@ -369,6 +383,9 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     if (ticket !== scopeTicket.current || generation !== epoch.current) return
     const scrollTarget = () => {
       const element = buttons.current.get(targetEntry!.entryId) ?? document.querySelector<HTMLElement>(`[data-entry-id="${targetEntry!.entryId}"]`)
+      if (focusFolder && (document.activeElement === document.body || document.activeElement === searchInput.current)) {
+        element?.focus({ preventScroll: true })
+      }
       element?.scrollIntoView?.({ block: 'nearest' })
     }
     scrollTarget()
@@ -395,7 +412,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     dialogTarget.current = root ? { workspaceId: root.workspaceId, generation: epoch.current,
       sourceEntryIds: targets.map(row => row.entry.entryId), directoryEntryId: targetDirectory } : null
     const target = dialogTarget.current, generation = epoch.current
-    setMenu(undefined); setError(''); setResults(undefined); setRetry(undefined)
+    setMenu(undefined); setError(''); setNotice(''); setResults(undefined); setRetry(undefined)
     if (type === 'rename') {
       setName(targets[0]?.entry.name ?? '')
       setDialog(type)
@@ -418,7 +435,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const run = async (request: WorkspaceFilesRequest) => {
     if (!root || !('workspaceId' in request) || request.workspaceId !== active.current?.workspaceId || lock.current === epoch.current) return
     const generation = epoch.current
-    lock.current = generation; setBusy(true); setError(''); setMenu(undefined); setRetry(undefined)
+    lock.current = generation; setBusy(true); setError(''); setResults(undefined); setMenu(undefined); setRetry(undefined)
     try {
       const result = await files(request) as WorkspaceOperationResult
       if (generation !== epoch.current) return
@@ -585,13 +602,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     } catch (reason) { setError(message(reason)) }
   }
   const droppable = (id: string) => ({ onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(WORKSPACE_ENTRIES_DRAG_TYPE) || event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = event.dataTransfer.types.includes(WORKSPACE_ENTRIES_DRAG_TYPE) ? 'move' : 'copy'; setDropTarget(id) } }, onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropTarget(undefined) }, onDrop: (event: DragEvent) => { void drop(event, id) } })
-  const closeCreateMenu = () => { if (createMenu.current) createMenu.current.open = false; setCreateAt(undefined) }
-  useEffect(() => {
-    if (!createAt) return
-    const outside = (event: PointerEvent) => { if (!(event.target instanceof Node && createMenu.current?.contains(event.target))) closeCreateMenu() }
-    document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
-  }, [createAt])
+  const closeCreateMenu = () => {
+    const details = createMenu.current
+    if (!details?.open) return
+    details.open = false
+    details.querySelector('summary')?.focus({ preventScroll: true })
+  }
   const action = (type: Dialog) => { closeCreateMenu(); void begin(type).catch(reason => setError(message(reason))) }
   // One definition per operation (M21): the right-click menu and the 新建 menu show the same items.
   const blocked = !root ? '工作空间未就绪' : busy ? '正在处理文件…' : null
@@ -654,9 +670,12 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     onContextMenu={event => { event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget }) }}>{!toolsHost && <Folder size={16} aria-hidden="true" />}<span>{toolsHost ? '工作空间文件' : root.resolvedPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.resolvedPath}</span></button>
   const fileActions = (
     <div role="toolbar" aria-label="文件管理" className="workspace-files-primary-actions">
-      <details ref={createMenu} className="workspace-files-create-menu">
-        <summary aria-label="新建文件或文件夹" title="新建文件或文件夹" onClick={event => {
-          if (createMenu.current?.open) { setCreateAt(undefined); return }
+      <details ref={createMenu} className="workspace-files-create-menu" onToggle={event => {
+        if (event.currentTarget.open) event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus({ preventScroll: true })
+        else setCreateAt(undefined)
+      }}>
+        <summary aria-label="新建文件或文件夹" aria-haspopup="menu" title="新建文件或文件夹" onClick={event => {
+          if (createMenu.current?.open) return
           const rect = event.currentTarget.getBoundingClientRect()
           setCreateAt({ left: Math.max(0, Math.min(rect.left, window.innerWidth - 200)), top: rect.bottom + 4 })
         }}><Plus size={15} aria-hidden="true" />{!toolsHost && <><span>新建</span><ChevronDown size={12} aria-hidden="true" /></>}</summary>
@@ -669,12 +688,29 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
         disabled={busy || !root} onClick={versions}><History size={15} aria-hidden="true" /></button>
     </div>
   )
+  const creationTarget = creating ? dialogTarget.current?.directoryEntryId : undefined
+  const creationPath = creationTarget && (creationTarget === root?.rootEntryId
+    ? prefix?.split(/[\\/]/).at(-1) || root.resolvedPath
+    : rows.find(row => row.entry.entryId === creationTarget)?.path)
+  const dialogKeyboard = (event: KeyboardEvent) => {
+    event.stopPropagation()
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === 'Escape' && !busy) { event.preventDefault(); close() }
+    else if (event.key === 'Tab') {
+      const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)') ?? [])]
+      const first = controls[0], last = controls.at(-1)
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+    } else if (event.key === 'Enter' && event.target === nameInput.current && !busy && !retry && name.trim()) {
+      event.preventDefault(); submit()
+    }
+  }
   const feedback = <>
     {notice && <p role="status">{busy ? '正在处理文件…' : notice}</p>}{busy && !notice && <p role="status">正在处理文件…</p>}
     <DismissibleError message={error} onDismiss={() => setError('')} />
-    {results && results.status !== 'success' && results.status !== 'cancelled' && <DismissibleError
-      message={results.status === 'partial' ? '部分文件已完成，请查看逐项结果' : '文件操作未完成'} dismissLabel="关闭文件操作结果">
-      <ul className="workspace-file-results" aria-label="文件操作结果">{results.items.map((item, index) => <li key={index} data-status={item.status}>{item.sourcePath?.split(/[\\/]/).pop() ?? item.targetPath?.split(/[\\/]/).pop() ?? '文件'}：{item.status === 'success' ? '已完成' : item.error?.message ?? (item.status === 'cancelled' ? '已取消' : '未完成')}</li>)}</ul>
+    {failure && <DismissibleError
+      message={failure.status === 'partial' ? '部分文件已完成，请查看逐项结果' : '文件操作未完成'} dismissLabel="关闭文件操作结果">
+      <ul className="workspace-file-results" aria-label="文件操作结果">{failure.items.map((item, index) => <li key={index} data-status={item.status}>{item.sourcePath?.split(/[\\/]/).pop() ?? item.targetPath?.split(/[\\/]/).pop() ?? '文件'}：{item.status === 'success' ? '已完成' : item.error?.message ?? (item.status === 'cancelled' ? '已取消' : '未完成')}</li>)}</ul>
     </DismissibleError>}
   </>
   return <div className="workspace-files-tree" aria-busy={busy}>
@@ -690,7 +726,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term, searchVersion, refreshVersion])}
       root={root} files={files} term={term} onKeyDown={searchKeyboard} select={hit => {
         if (hit.kind === 'folder') setQuery('')
-        void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' })
+        void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' }, hit.kind === 'folder')
       }} />}
     {!dialog && feedback}
     {root && panel?.kind === 'versions' && <WorkspaceVersionsDialog files={files} workspaceId={root.workspaceId} targets={panel.targets}
@@ -722,16 +758,17 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     </div>
     {menu && <ContextMenu at={menu} label="文件菜单" onClose={() => { setMenu(undefined); menu.trigger?.focus({ preventScroll: true }) }}
       items={explorerContextCommands({ blocked, selected: selected.length, externalFile: Boolean(menu.sourceEntryId), externalBlocked: !operation ? '当前界面不能调用系统应用' : menu.sourceName && !fileCapabilities(menu.sourceName).externalOpenAllowed ? '不能从果铃运行可执行文件或系统快捷方式' : null, clipboard: clipboard?.ids.length ?? 0 }, commandPorts)} />}
-    {dialog && <section ref={dialogRef} className="workspace-file-dialog" role="dialog" aria-modal="true" aria-label="文件操作" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !busy) { event.preventDefault(); close() } else if (event.key === 'Tab') { const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)') ?? [])]; const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() } } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !busy && !retry && (dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && name.trim()) { event.preventDefault(); submit() } }}>
+    {dialog && <section ref={dialogRef} className="workspace-file-dialog" role="dialog" aria-modal="true" aria-label="文件操作" onKeyDown={dialogKeyboard}>
+      {creationPath && <p className="workspace-file-location"><span>新建位置</span><bdi>{creationPath}</bdi></p>}
       {dialog === 'create-course' && <label>画布尺寸<select aria-label="画布尺寸" value={canvasPreset} onChange={event => setCanvasPreset(event.target.value)}>
         {SLIDE_CANVAS_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}（{preset.width}×{preset.height}）</option>)}
       </select></label>}
-      {(dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && <label>名称<input autoFocus aria-label="文件名称" value={name} onChange={event => setName(event.target.value)} onFocus={event => { if (dialog !== 'rename') { const [start, end] = getStemSelectionRange(event.currentTarget.value); event.currentTarget.setSelectionRange(start, end) } }} /></label>}
+      {naming && <label>名称<input ref={nameInput} autoFocus aria-label="文件名称" value={name} onChange={event => setName(event.target.value)} onFocus={event => { if (dialog !== 'rename') { const [start, end] = getStemSelectionRange(event.currentTarget.value); event.currentTarget.setSelectionRange(start, end) } }} /></label>}
       {(dialog === 'copy' || dialog === 'move') && <><label>目标文件夹<select aria-label="目标文件夹" value={destination} onChange={event => { void browse(event.target.value).catch(reason => setError(message(reason))) }}>{destinations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><p>选择文件夹后可继续进入其子目录。</p></>}
       {dialog === 'copy' && !retry && <label>复制内容<select aria-label="复制内容" value={copyVersion} onChange={event => setCopyVersion(event.target.value as 'disk' | 'current')}><option value="disk">磁盘版本</option><option value="current">当前稿（不保存源文件）</option></select></label>}
       {feedback}
       {results?.items.some(item => item.error?.code === 'same-name-conflict') && single && (dialog === 'copy' || dialog === 'move') && <button type="button" disabled={busy} onClick={() => action('rename')}>先重命名当前文件</button>}
-      {retry ? <><p>未完成的文档引用本地附件。连同资源复制到目标目录，源素材会保留。已完成项不会重复操作。</p><button type="button" disabled={busy} onClick={() => { if (retry.type === 'move' || retry.type === 'copy') void run({ ...retry, operationId: crypto.randomUUID(), resourcePolicy: 'copy' }) }}>连同资源继续</button></> : <button type="button" disabled={busy || ((dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && !name.trim())} onClick={submit}>确认</button>}
+      {retry ? <><p>未完成的文档引用本地附件。连同资源复制到目标目录，源素材会保留。已完成项不会重复操作。</p><button type="button" disabled={busy} onClick={() => { if (retry.type === 'move' || retry.type === 'copy') void run({ ...retry, operationId: crypto.randomUUID(), resourcePolicy: 'copy' }) }}>连同资源继续</button></> : <button type="button" ref={confirmButton} disabled={busy || (naming && !name.trim())} onClick={submit}>确认</button>}
       <button type="button" disabled={busy} onClick={close}>取消</button>
     </section>}
   </div>
