@@ -113,6 +113,16 @@ it('links the selected occurrence of repeated text, with a preview from the chos
   expect(test.calls.at(-1)?.request).toEqual({ action: 'bind', paragraphId: 'p1', start: field.start, text: '23', source, sourceVersion: 'first' })
 })
 
+it('identifies an exact existing field and keeps the original cell visible when changing sources', async () => {
+  mount({ ...source, mode: 'manual' })
+  await waitFor(() => expect(button('关联 Excel')).toBeEnabled())
+  fireEvent.click(button('关联 Excel'))
+  expect(await screen.findByText('当前选区')).toBeVisible()
+  fireEvent.click(button('更改'))
+  await screen.findByRole('option', { name: '实报' })
+  expect(screen.getByText('原关联 · 报名.xlsx · 实报!C3')).toBeVisible()
+})
+
 it('stops following a moved workbook, then updates live and manual paths together without touching pinned fields', async () => {
   const path = '资料/报名.xlsx'
   const test = mount([{ ...source, path }, { ...source, path, mode: 'manual' }, { ...source, path, mode: 'pinned', commit }])
@@ -126,6 +136,7 @@ it('stops following a moved workbook, then updates live and manual paths togethe
   expect(test.calls).toHaveLength(1)
   fireEvent.click(button('关联 Excel'))
   expect(await screen.findByRole('region', { name: '来源已移动' })).toHaveTextContent('资料/报名.xlsx → 名单.xlsx · 2 处')
+  expect(screen.queryByText('当前选区')).toBeNull()
   expect(screen.queryByText('全部刷新')).toBeNull()
   for (const refresh of screen.getAllByRole('button', { name: '刷新' })) expect(refresh).toBeDisabled()
   fireEvent.click(button('使用新位置 名单.xlsx'))

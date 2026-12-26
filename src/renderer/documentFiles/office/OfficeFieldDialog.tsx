@@ -95,7 +95,13 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
   const [status, setStatus] = useState('')
   const listId = useId()
   const text = useRef<HTMLTextAreaElement>(null)
+  const selectedRow = useRef<HTMLDivElement>(null)
   const selectedText = selection && paragraph?.text.startsWith(selection.text, selection.start) ? selection.text : ''
+  const matches = selectedText ? fields.filter(field => field.paragraphId === paragraphId &&
+    field.start === selection?.start && field.value === selectedText) : []
+  const selectedField = matches.length === 1 && !matches[0].duplicateId ? matches[0] : undefined
+  const missingSource = editing && path === editing.source.path && !pinned && !fromProject &&
+    !workbook && !word && choices && !choices.includes(path)
   const preview = fromWord ? phrase : workbook?.cells.find(item => item.cell === cell)
   const details = { path, mode, ...(pinned ? { commit } : {}) }
   const workbookSource = { ...details, ...(embedded && { embedded }) }
@@ -133,6 +139,9 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
   useLayoutEffect(() => {
     if (selection && selectedText) text.current?.setSelectionRange(selection.start, selection.start + selectedText.length)
   }, [paragraphId])
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [])
   useEffect(() => { setRangePreview(undefined) }, [result.binding, rangeTarget])
 
   async function run(request: Request) {
@@ -239,8 +248,8 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
       {!rangeTarget && !editing && !!fields.length && <section aria-label="已关联的内容" className="office-field-dialog__links">
         {fields.map(field => {
           const label = labels.get(field.paragraphId)
-          return <div key={field.id} role="group" aria-label={label}>
-            <div><strong title={field.value}>{label} · {field.value || '空值'}</strong>
+          return <div key={field.id} role="group" aria-label={label} ref={field === selectedField ? selectedRow : undefined}>
+            <div><strong title={field.value}>{field === selectedField && <mark>当前选区</mark>} {label} · {field.value || '空值'}</strong>
               <small>{field.source.path} · {officeSourceLabel(field.source)}
                 {field.source.commit && ' · ' + field.source.commit.slice(0, 8)}</small>
               {field.conflict && <small role="alert">此处已手改。断开后可重新关联。</small>}
@@ -262,7 +271,10 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
         <strong>{start?.label} · 从第 {rangeTarget.row + 1} 行第 {rangeTarget.column + 1} 列开始</strong>
         <p>将已保存的 Excel 区域逐格填入当前表格，向右、向下对应。确认前可预览原文和跳过的格子。</p>
       </> : <>
-      {editing ? <strong>{paragraphs.find(item => item.id === editing.paragraphId)?.label} · 更换关联来源</strong> : <>
+      {editing ? <>
+        <strong>{labels.get(editing.paragraphId)} · 更换关联来源</strong>
+        <p style={{ overflowWrap: 'anywhere' }}>原关联 · {editing.source.path} · {officeSourceLabel(editing.source)}</p>
+      </> : <>
         <label>选择要关联的段落<select value={paragraphId} onChange={event => { setParagraphId(event.target.value); setSelection(undefined) }}>
           {paragraphs.map(item => <option key={item.id} value={item.id}>{item.label}　{item.text.slice(0, 36)}</option>)}
         </select></label>
@@ -345,7 +357,9 @@ export function OfficeFieldDialog({ files, workspaceId, result, target, table, n
       </>}
     </fieldset>
     </div>
-    {error ? <DismissibleError message={error} /> : notice && <p role="alert">{notice}</p>}
+    {error && missingSource ? <DismissibleError message="无法读取原文件。若文件已改名或移动，请重新选择来源。">
+      <details><summary>查看详情</summary>{error}</details>
+    </DismissibleError> : error ? <DismissibleError message={error} /> : notice && <p role="alert">{notice}</p>}
     {status && <p role="status">{status}</p>}
     <footer>
       {error && path && !rangeTarget && !pinned && !restored &&

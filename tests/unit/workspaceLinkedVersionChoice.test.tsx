@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceFilesTree } from '../../src/renderer/lessonWorkspace/view/WorkspaceFilesTree'
+import { WorkspaceLinksDialog } from '../../src/renderer/lessonWorkspace/view/WorkspaceLinksDialog'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
 import type { WorkspaceLinkInspection } from '../../src/shared/workbench/workspaceLinks'
 
@@ -8,6 +9,40 @@ afterEach(() => {
   cleanup()
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+})
+
+it('filters actual unavailable references, locates the saved field, and clears the filter on repair', async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+  const path = '月报.docx', location = '归巢!A1', placement = { fieldId: 'north' }
+  const inspection: WorkspaceLinkInspection = {
+    path, skipped: [], via: [], references: [
+      { source: '南岸/观察.xlsx', destination: path, mode: 'live', state: 'current', location: '来源不可用的旧记录' },
+      { source: '北岸/观察.xlsx', destination: path, mode: 'manual', state: 'unavailable', location, placement },
+    ],
+  }
+  const root = { workspaceId: 'workspace', rootEntryId: 'root', resolvedPath: '/work' }
+  const files = (async () => inspection) as WorkspaceFilesAPI
+  const onOpen = vi.fn()
+  render(<WorkspaceLinksDialog root={root} workspaceId={root.workspaceId} files={files}
+    entry={{ entryId: 'doc', name: path }} onOpen={onOpen} onClose={vi.fn()} />)
+  const filter = await screen.findByRole('button', { name: '只看不可用的来源' })
+  expect(filter).toHaveTextContent('1 处来源不可用')
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '观察' } })
+  fireEvent.click(filter)
+  expect(screen.queryByText('南岸/观察.xlsx')).toBeNull()
+  expect(screen.queryByRole('button', { name: '打开 北岸/观察.xlsx' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '定位 月报.docx 归巢!A1' }))
+  expect(onOpen).toHaveBeenCalledWith({ kind: 'file', name: path, path: '/work/' + path }, placement)
+  inspection.references[1].state = 'current'
+  fireEvent.click(screen.getByRole('button', { name: '刷新文件关联' }))
+  await screen.findByRole('button', { name: '打开 北岸/观察.xlsx' })
+  expect(screen.getByRole('searchbox')).toHaveValue('观察')
+  expect(screen.getByText('南岸/观察.xlsx')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '只看不可用的来源' })).toBeNull()
 })
 
 it('starts a version at the workbook and passes unique direct and indirect users from a collapsed folder to the version dialog', async () => {
