@@ -38,8 +38,17 @@ function Seconds({ label, min, max, value, onChange }: {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
   return <label>{label}<input type="number" step="0.1" value={draft} min={min} max={max}
-    onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+    onChange={e => setDraft(e.target.value)}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+      if (e.key === 'Enter') e.currentTarget.blur()
+      if (e.key !== 'Escape' || draft === String(value)) return
+      e.preventDefault(); e.stopPropagation()
+      setDraft(String(value))
+      e.currentTarget.select()
+    }}
     onBlur={() => {
+      if (draft === String(value)) return
       const next = draft.trim() && Number.isFinite(Number(draft)) ? Math.min(max, Math.max(min, round(Number(draft)))) : value
       setDraft(String(next))
       if (next !== value) onChange(next)
