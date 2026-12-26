@@ -22,6 +22,7 @@
 .workspace-file-results-list .workspace-entry-icon { margin-top: 2px; }
 .workspace-file-match { flex: 1; min-width: 0; }
 .workspace-file-match-title { display: flex; align-items: center; gap: 6px; }
+.workspace-file-match-title kbd { flex: none; color: var(--accent); font: inherit; font-size: 11px; }
 .workspace-file-results-list > [aria-current=page] .workspace-entry-name:first-child { color: var(--green-deep); }
 .workspace-file-match small {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;

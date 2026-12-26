@@ -41,11 +41,12 @@ export function WorkspaceEntryName({ name, folder }: { name: string; folder: boo
 
 /** Walk registered folders only on demand. Paged search doesn't expand the
  * tree, change its save target, or retain whole unopened directory listings. */
-export function WorkspaceFileResults({ root, files, term, revision, isCurrentFile, searchInput, select, onKeyDown }: {
+export function WorkspaceFileResults({ root, files, term, revision, isCurrentFile, searchInput, earlyEnter, select, onKeyDown }: {
   root: RegisteredWorkspaceRoot; files: WorkspaceFilesAPI; term: string
   revision: string
   isCurrentFile(path: string): boolean
   searchInput: RefObject<HTMLInputElement | null>
+  earlyEnter: boolean
   select(hit: Hit): void
   onKeyDown: KeyboardEventHandler<HTMLDivElement>
 }) {
@@ -101,11 +102,12 @@ export function WorkspaceFileResults({ root, files, term, revision, isCurrentFil
     const timer = window.setTimeout(next, 150)
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [root, files, term, revision, searchInput])
-  return <div ref={list} className="workspace-file-results-list" role="group" aria-label="文件搜索结果" onKeyDown={onKeyDown}>
+  return <div ref={list} className="workspace-file-results-list" role="group" aria-label="文件搜索结果" aria-busy={loading} onKeyDown={onKeyDown}>
     {hits.map((hit, index) => {
       const parent = hit.path.slice(0, -hit.name.length) || '工作空间根目录'
       const current = hit.kind === 'file' && isCurrentFile(hit.path)
       const folder = folders[index]!, split = folder.indexOf(' / ')
+      const action = hit.kind === 'folder' ? '定位' : '打开'
       return <button key={hit.path} type="button" title={hit.path} aria-label={hit.name + ' ' + parent}
         aria-current={current ? 'page' : undefined} onClick={() => select(hit)}>
         <WorkspaceEntryIcon name={hit.name} folder={hit.kind === 'folder'} />
@@ -113,6 +115,7 @@ export function WorkspaceFileResults({ root, files, term, revision, isCurrentFil
           <span className="workspace-file-match-title">
             <WorkspaceEntryName name={hit.name} folder={hit.kind === 'folder'} />
             {current && <span className="workspace-tree-current" aria-hidden="true">当前</span>}
+            {earlyEnter && index === 0 && <kbd title={'回车' + action} aria-label={'回车' + action}>↵{action}</kbd>}
           </span>
           {folder ? <small className="workspace-file-match-folders">
             <WorkspaceEntryName name={split < 0 ? folder : folder.slice(0, split)} folder />
@@ -121,9 +124,9 @@ export function WorkspaceFileResults({ root, files, term, revision, isCurrentFil
         </span>
       </button>
     })}
-    {loading && <p role="status">正在搜索…</p>}
+    {loading && <p role="status">{earlyEnter ? '搜索完成后再按回车' : '正在搜索…'}</p>}
     {!loading && !hits.length && !more && <p role="status">没有匹配的文件</p>}
     {skipped > 0 && <p role="status">有 {skipped} 个目录未能读取</p>}
-    {more && <button type="button" onClick={more}>继续搜索其他目录</button>}
+    {more && <button type="button" onClick={more}>{earlyEnter && !hits.length ? '按回车继续搜索' : '继续搜索其他目录'}</button>}
   </div>
 }

@@ -112,6 +112,64 @@ it('navigates parent and child rows, and returns to the same row when dismissing
   expect(root).toHaveFocus()
 })
 
+it('acknowledges an early Enter without opening stale or unconfirmed search results', async () => {
+  const { onFile } = showTree()
+  await screen.findByRole('button', { name: first })
+  const input = screen.getByRole('searchbox')
+  input.focus()
+  const search = (value: string) => fireEvent.change(input, { target: { value } })
+  const enter = () => fireEvent.keyDown(input, { key: 'Enter' })
+  search('名单')
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+  expect(screen.getByText('正在搜索…')).toBeVisible()
+  enter()
+  expect(screen.getByText('搜索完成后再按回车')).toBeVisible()
+  const firstMatch = await screen.findByTitle('甲班/名单.txt')
+  expect(within(firstMatch).getByTitle('回车打开')).toBeVisible()
+  expect(input).toHaveFocus()
+  expect(onFile).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  expect(firstMatch).toHaveFocus()
+  expect(screen.queryByTitle('回车打开')).toBeNull()
+  fireEvent.keyDown(firstMatch, { key: 'Escape' })
+  search('甲班'); enter()
+  search('乙班/名单')
+  expect(screen.getByText('正在搜索…')).toBeVisible()
+  enter()
+  const chosen = await screen.findByTitle('乙班/名单.txt')
+  expect(within(chosen).getByTitle('回车打开')).toBeVisible()
+  expect(onFile).not.toHaveBeenCalled()
+  enter()
+  await waitFor(() => expect(onFile).toHaveBeenCalledExactlyOnceWith({ name: '名单.txt', path: '/test/乙班/名单.txt', kind: 'file' }))
+  expect(screen.queryByTitle('回车打开')).toBeNull()
+  search('甲班'); enter()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('group', { name: '文件搜索结果' })).toBeNull()
+})
+
+it('keeps early Enter a search hint when the first pages have no hits', async () => {
+  const groups = Array.from({ length: 24 }, (_, index) => entry('班级' + index, 'directory'))
+  const files = Object.assign(async (request: WorkspaceFilesRequest): Promise<unknown> => {
+    if (request.type === 'root') return { workspaceId: 'w', rootEntryId: 'root', resolvedPath: '/test' }
+    if (request.type === 'watch' || request.type === 'unwatch') return { watching: request.type === 'watch' }
+    if (request.type === 'list') return { entries: request.directoryEntryId === 'root' ? groups
+      : request.directoryEntryId === '班级23' ? [entry('名单.txt')] : [] }
+    throw new Error('unexpected ' + request.type)
+  }, { subscribe: () => () => {} }) as WorkspaceFilesAPI
+  const onFile = vi.fn()
+  render(<WorkspaceFilesTree directory="/test" files={files} onFile={onFile} onDirectory={vi.fn()} />)
+  await screen.findByRole('button', { name: '班级23' })
+  const input = screen.getByRole('searchbox')
+  fireEvent.change(input, { target: { value: '名单' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(await screen.findByRole('button', { name: '按回车继续搜索' })).toBeVisible()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(await screen.findByTitle('班级23/名单.txt')).toBeVisible()
+  expect(onFile).not.toHaveBeenCalled()
+})
+
 it('lets keyboard users open the second same-name search match or escape back to search', async () => {
   const { onFile } = showTree()
   await screen.findByRole('button', { name: first })

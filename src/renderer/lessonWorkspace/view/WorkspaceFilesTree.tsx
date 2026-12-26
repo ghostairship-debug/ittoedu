@@ -55,6 +55,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   const search = useWorkbenchSurface()?.fileSearch
   const searchInput = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
+  const [earlyEnter, setEarlyEnter] = useState(false)
   const [searchVersion, setSearchVersion] = useState(0)
   const term = query.trim().replace(/\\/g, '/').toLocaleLowerCase()
   useLayoutEffect(() => {
@@ -582,14 +583,23 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     const input = searchInput.current
     if (!input || !query) return
     if (event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation(); setQuery(''); input.focus()
+      event.preventDefault(); event.stopPropagation(); setEarlyEnter(false); setQuery(''); input.focus()
       return
     }
     if (!term || !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return
-    const hits = [...input.closest('.workspace-files-tree')!.querySelectorAll<HTMLButtonElement>('.workspace-file-results-list > button')]
-    if (!hits.length) return
+    const results = input.closest('.workspace-files-tree')?.querySelector('.workspace-file-results-list')
+    if (!results) return
+    const hits = [...results.querySelectorAll<HTMLButtonElement>(':scope > button')]
+    if (!hits.length) {
+      // A key pressed before results exist is feedback only. Never queue an open.
+      if (event.key === 'Enter' && event.target === input && results.getAttribute('aria-busy') === 'true') {
+        event.preventDefault()
+        setEarlyEnter(true)
+      }
+      return
+    }
     if (event.key === 'Enter') {
-      if (event.target === input) { event.preventDefault(); hits[0].click() }
+      if (event.target === input) { event.preventDefault(); setEarlyEnter(false); hits[0].click() }
       return
     }
     event.preventDefault(); event.stopPropagation()
@@ -763,12 +773,13 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     <div className="workspace-file-search">
       <Search size={14} aria-hidden="true" />
       <input type="search" ref={searchInput} placeholder="搜索文件或路径" aria-label="搜索工作空间文件" value={query}
-        onChange={event => setQuery(event.target.value)} onKeyDown={searchKeyboard} />
+        onChange={event => { setEarlyEnter(false); setQuery(event.target.value) }} onBlur={() => setEarlyEnter(false)}
+        onKeyDown={searchKeyboard} />
     </div>
     {!dialog && destinationFolder && feedback}
     {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term])}
       revision={`${searchVersion}:${refreshVersion}`} isCurrentFile={isCurrentFile} searchInput={searchInput}
-      root={root} files={files} term={term} onKeyDown={searchKeyboard} select={hit => {
+      root={root} files={files} term={term} earlyEnter={earlyEnter} onKeyDown={searchKeyboard} select={hit => {
         if (hit.kind === 'folder') setQuery('')
         void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' }, hit.kind === 'folder')
       }} />}
