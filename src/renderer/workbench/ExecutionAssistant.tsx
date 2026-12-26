@@ -1,4 +1,5 @@
 import { focusPathKey, officeFocus } from './officeFocus'
+import { NutChimeMark } from '../ui/NutChimeMark'
 import { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
@@ -2163,6 +2164,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const showWelcome = !panelControls && (isEmptySession || !active && surface?.mode === 'home')
     && (selectedTimelinePage?.total ?? projection.items.length) === 0 && submissions.length === 0 && !historySearchOpen
   const homeWelcome = showWelcome && surface?.mode === 'home'
+  // Let the first keystroke reach a blank start page without pulling focus
+  // back from a file, search or menu chosen while the workspace was loading.
+  const awaitingFirstSession = useRef(true)
+  useLayoutEffect(() => {
+    if (!awaitingFirstSession.current || busy || !active) return
+    awaitingFirstSession.current = false
+    if (!homeWelcome || document.activeElement !== document.body) return
+    const input = composerRef.current
+    if (!input || input.closest('[hidden],[inert]')) return
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(input.value.length, input.value.length)
+  }, [active, busy, homeWelcome])
   const studio = studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
       <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
@@ -2487,9 +2500,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       <div className="execution-assistant__history">
         {showWelcome ? <section className="execution-assistant__welcome" aria-label="开始创作">
           {!homeWelcome && <span className="execution-assistant__welcome-mark" aria-hidden="true"><Sparkles size={32} /></span>}
-          <h2>今天想做点什么？</h2>
+          <h2>{homeWelcome && <NutChimeMark size={45} />}今天想做点什么？</h2>
           {!homeWelcome && <p>说说你的想法，或打开文件继续创作。</p>}
-          {!configured && !acpExternal && <div className="execution-assistant__welcome-connect"><p>连接模型后即可开始对话。</p>
+          {!configured && !acpExternal && <div className="execution-assistant__welcome-connect"><p>{homeWelcome ? '编辑文件无需连接模型' : '连接模型后即可开始对话。'}</p>
             <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button></div>}
           {surface?.mode !== 'home' && <div className="execution-assistant__welcome-examples" aria-label="试试这些任务">
             {['帮我整理材料，提炼重点并给出清晰的结构。', '帮我制作一份演示，先和我确认主题与内容。'].map((text, index) => <button type="button" key={text} disabled={!active || busy}
@@ -2724,7 +2737,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               </div>, document.body)}
             </>} />
             <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={displayDraft.body} disabled={!active} readOnly={busy}
-              placeholder={homeWelcome ? '例如，做一份讲解候鸟迁徙的演示文稿，适合小学五年级' : undefined}
+              placeholder={homeWelcome ? '例如，给五年级学生做一份介绍候鸟迁徙的演示文稿' : undefined}
               workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
               onFocus={() => setPopup(null)}
               onCompositionStart={() => { composingRef.current = true }} onCompositionEnd={() => { composingRef.current = false }} onKeyDown={onComposerKeyDown}

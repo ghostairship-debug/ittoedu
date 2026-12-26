@@ -1,9 +1,13 @@
 import {
-  ChevronDown, Ellipsis, FileCode2, FileInput, FileText, Folder, FolderOpen,
+  ChevronDown, Ellipsis, FileCode2, FileInput, FileText, Folder, FolderOpen, History,
   Layers, Plus, Presentation, Table2, Text,
 } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import { distinguishTabNames, selectWorkspaceTab, TabIcon } from './WorkspaceDocumentTabs'
+import { WorkspaceEntryName } from './WorkspaceFileResults'
+import { NewFileMark } from './NewFileMark'
 import { sections, type StudioSection } from '../../workbench/studio/studioSections'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -58,6 +62,14 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
   const filename = name.trim() || undefined
   const busy = state.busy || state.importingCourse
   const close = () => { if (menu.current) menu.current.open = false }
+  const entry = useRef<HTMLDivElement>(null)
+  const returnAfterCancel = () => {
+    const target = menu.current?.querySelector('summary') ?? surface?.composerRef?.current
+    requestAnimationFrame(() => {
+      if (!entry.current || !target?.isConnected || target.closest('[hidden],[inert]')) return
+      if (document.activeElement === document.body || entry.current.contains(document.activeElement)) target.focus()
+    })
+  }
   const showDocument = () => {
     if (surface) surface.showDocument()
     else if (layout) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
@@ -65,22 +77,30 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
   const create = (action: () => Promise<void | boolean>) => {
     close()
     void actions.run(async () => {
-      if (await action() === false) return
+      if (await action() === false) { returnAfterCancel(); return }
       setName('')
       showDocument()
     })
   }
   const openFolder = (path?: string) => {
     close()
-    void actions.run(() => actions.openWorkspace(path, false, revealFiles))
+    if (path) { void actions.run(() => actions.openWorkspace(path, false, revealFiles)); return }
+    void actions.run(async () => {
+      let opened = false
+      await actions.openWorkspace(undefined, false, () => { opened = true; revealFiles() })
+      if (!opened) returnAfterCancel()
+    })
   }
-  const selectTab = (id: string) => { close(); tabs.setActiveTab(id); showDocument() }
+  const selectTab = (id: string) => {
+    close()
+    selectWorkspaceTab(menu.current, () => { tabs.setActiveTab(id); showDocument() })
+  }
   const pickFile = () => {
     close()
     void actions.run(async () => {
       const path = await window.desktopAPI?.pickWorkspaceFile?.()
-      if (!path) return
-      const existing = tabs.tabs.find(tab => tab.path === path)
+      if (!path) { returnAfterCancel(); return }
+      const existing = tabs.tabs.find(tab => sameWorkspacePath(tab.path, path))
       if (existing) selectTab(existing.id)
       else await actions.openFile({ kind: 'file', name: basename(path), path })
     })
@@ -93,17 +113,48 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
     </button>
   }
 
-  const content = <div className="workspace-entry">
+  const labels = distinguishTabNames(tabs.tabs ?? [])
+  const directProjects = !!(window.desktopAPI?.glx && surface?.recentProjectsRef)
+  const content = <div className="workspace-entry" ref={entry}>
     <div className="workspace-entry__open" role="group" aria-label="打开与导入">
-      {window.desktopAPI?.pickWorkspaceFile && <button type="button" disabled={busy} onClick={pickFile}>
-        <FileText size={17} aria-hidden="true" />打开文件
+      {window.desktopAPI?.pickWorkspaceFile && <button type="button" disabled={busy} onClick={pickFile} aria-label="打开文件" title="直接打开文件进行查看或编辑">
+        <FileText size={19} aria-hidden="true" /><span>打开文件<small>直接查看或编辑原件</small></span>
       </button>}
-      <button type="button" disabled={busy} onClick={() => openFolder()}><FolderOpen size={17} aria-hidden="true" />打开文件夹</button>
-      <button type="button" disabled={busy} title="将 PPT、Word、Excel、网页、文本、图片或音视频放进新工程，保留原文件"
-        onClick={() => create(() => actions.importGlx())}>
-        <FileInput size={17} aria-hidden="true" />用已有文件新建果铃工程
+      <button type="button" aria-label="打开文件夹" disabled={busy} onClick={() => openFolder()} title="将文件夹用作工作空间">
+        <FolderOpen size={19} aria-hidden="true" /><span>打开文件夹<small>管理一组文件</small></span>
       </button>
+      <button type="button" aria-label="用已有文件新建果铃工程" disabled={busy} title="将 PPT、Word、Excel、网页、文本、图片或音视频放进新工程，保留原文件"
+        onClick={() => create(() => actions.importGlx())}>
+        <FileInput size={19} aria-hidden="true" /><span>用文件新建工程<small>保留原文件</small></span>
+      </button>
+      {directProjects && <button type="button" aria-label="查看最近工程" disabled={busy}
+        onClick={() => { close(); surface.recentProjectsRef?.current?.() }} title="查看或查找最近使用的果铃工程">
+        <History size={19} aria-hidden="true" /><span>最近工程<small>按名称或路径查找</small></span>
+      </button>}
     </div>
+    {(state.workspace || tabs.tabs?.length > 0 || state.recent.length > 0) && <nav className="workspace-entry__recent" aria-label="继续编辑">
+      <strong>继续编辑</strong>
+      <div className="workspace-entry__items">
+        {tabs.tabs?.map((tab, index) => <button key={tab.id} type="button" title={tab.path || tab.name}
+          aria-label={`切换到 ${labels[index]}${tab.dirty ? ' 未保存' : ''}`} onClick={() => selectTab(tab.id)}>
+          <TabIcon tab={tab} />
+          <span className="workspace-entry__identity">
+            <WorkspaceEntryName name={tab.name} folder={false} />
+            <small>{tab.path ? tab.path.replace(/[\\/][^\\/]+$/, '') : labels[index] === tab.name ? '尚未保存到文件' : labels[index]?.slice(0, -tab.name.length - 3)}</small>
+          </span>
+          {tab.dirty && <i aria-label="未保存" title="未保存" />}
+        </button>)}
+        {(state.workspace ? [state.workspace] : state.recent.slice(0, 3)).map(path => <button key={path} type="button"
+          title={path} aria-label={state.workspace ? '当前工作区' : '打开工作空间 ' + path} disabled={busy}
+          onClick={() => { if (state.workspace) { close(); revealFiles() } else openFolder(path) }}>
+          <Folder size={17} aria-hidden="true" />
+          <span className="workspace-entry__identity">
+            <WorkspaceEntryName name={basename(path)} folder />
+            <small>{state.workspace ? '当前工作区' : path.replace(/[\\/][^\\/]+$/, '')}</small>
+          </span>
+        </button>)}
+      </div>
+    </nav>}
     <div className="workspace-entry__new" role="group" aria-label="新建文件">
       <div className="workspace-entry__heading">
         <strong>新建空白文件</strong>
@@ -111,18 +162,18 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
       </div>
       <div className="workspace-entry__formats">
         <button type="button" aria-label="新建 果铃工程" disabled={busy} onClick={() => create(() => actions.newCourse(filename))}>
-          <Layers size={24} aria-hidden="true" />果铃工程
+          {layout ? <Layers size={21} aria-hidden="true" /> : <NewFileMark format="glx" />}果铃工程
         </button>
         {officeFormats.map(([format, title, label, Icon]) => <button key={format} type="button" disabled={busy}
           aria-label={`新建 ${title}（${format.toUpperCase()}）`} onClick={() => create(() => actions.createOffice(format, filename))}>
-          <Icon size={24} data-format={format} aria-hidden="true" />{label}
+          {layout ? <Icon size={21} data-format={format} aria-hidden="true" /> : <NewFileMark format={format} />}{label}
         </button>)}
         <button type="button" disabled={busy} aria-label="新建 HTML 网页" onClick={() => create(() => tabs.createHtml(filename))}>
-          <FileCode2 size={24} data-format="html" aria-hidden="true" />网页
+          {layout ? <FileCode2 size={21} data-format="html" aria-hidden="true" /> : <NewFileMark format="html" />}网页
         </button>
         <button type="button" aria-label="更多格式" aria-expanded={more === 'files'} aria-controls={id + '-files'}
           onClick={() => setMore(more === 'files' ? null : 'files')}>
-          <Ellipsis size={24} aria-hidden="true" />更多
+          <span className="workspace-entry__more"><Ellipsis size={22} aria-hidden="true" /></span>更多
         </button>
       </div>
       {more === 'files' && <div className="workspace-entry__row" id={id + '-files'}>
@@ -145,20 +196,6 @@ export function WorkspaceEntries({ host, layout, openStudio, revealFiles }: {
         {tool('schedule')}{tool('library')}
       </div>}
     </div>}
-    {(state.workspace || tabs.tabs?.length > 0 || state.recent.length > 0) && <nav className="workspace-entry__recent" aria-label="继续编辑">
-      <strong>继续编辑</strong>
-      <div className="workspace-entry__row">
-        {state.workspace && <button type="button" title={state.workspace} onClick={() => { close(); revealFiles() }}>
-          <Folder size={16} aria-hidden="true" />当前工作区
-        </button>}
-        {tabs.tabs?.map(tab => <button key={tab.id} type="button" title={tab.path} aria-label={`切换到 ${tab.name}`} onClick={() => selectTab(tab.id)}>
-          <FileText size={16} aria-hidden="true" /><span>{tab.name}</span>
-        </button>)}
-        {!state.workspace && state.recent.slice(0, 3).map(path => <button key={path} type="button" disabled={busy} title={path} onClick={() => openFolder(path)}>
-          <Folder size={16} aria-hidden="true" /><span>{basename(path)}</span>
-        </button>)}
-      </div>
-    </nav>}
   </div>
 
   return layout ? <EntryPopover menu={menu} reset={() => setMore(null)}>{content}</EntryPopover> : content

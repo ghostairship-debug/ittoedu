@@ -58,9 +58,14 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     actions.setMobilePane('workbench')
   }
   const showChat = () => {
+    const previous = document.activeElement
     layout.dismissDrawer()
     layout.setContentClosed(true)
     actions.setMobilePane('chat')
+    requestAnimationFrame(() => {
+      if (document.activeElement !== previous && document.activeElement !== document.body) return
+      composerRef.current?.focus()
+    })
   }
   const openStudio = (next: StudioSection) => {
     layout.dismissDrawer()
