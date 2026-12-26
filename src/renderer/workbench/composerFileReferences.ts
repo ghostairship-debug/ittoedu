@@ -64,7 +64,10 @@ export function fileReferenceLabel(reference: ExecutionFileReference): string {
   if (reference.scope === 'object' && focus?.tableCells?.length && focus.page !== undefined) return `第 ${focus.page + 1} 页 · ${pptxTableCellsLabel(focus.tableCells)}`
   if (reference.scope === 'object') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页 · ${focus?.shapeIds?.length ?? 0} 个对象`
   if (reference.scope === 'page') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页`
-  if (reference.scope === 'range') return `单元格 ${focus?.ranges?.join('、') ?? focus?.range ?? ''}`
+  if (reference.scope === 'range') {
+    const address = focus?.ranges?.join('、') ?? focus?.range ?? ''
+    return focus?.sheet ? `${focus.sheet}!${address}` : `单元格 ${address}`
+  }
   if (reference.scope === 'sheet') return focus?.sheet ? `工作表 · ${focus.sheet}` : '工作表'
   if (reference.scope === 'paragraph') return focus?.paragraph !== undefined ? `第 ${focus.paragraph + 1} 段` : '段落'
   return /\.xlsx$/i.test(reference.path) ? '整个工作簿' : '整个文档'
@@ -74,7 +77,6 @@ export function fileReferenceLocation(reference: ExecutionFileReference): string
   const focus = reference.focus
   if (reference.scope === 'object' && focus?.image !== undefined) return `${fileReferenceLabel(reference)}${focus.paragraph !== undefined ? `（第 ${focus.paragraph + 1} 段${focus.part ? `，${focus.part}` : ''}）` : focus.part ? `（${focus.part}）` : ''}`
   if (reference.scope === 'object' && focus?.shapeIds?.length) return `${fileReferenceLabel(reference)}（对象 ID ${focus.shapeIds.join('、')}）`
-  if (reference.scope === 'range' && focus?.sheet) return `${focus.sheet}!${focus.ranges?.join('、') ?? focus.range}`
   if (reference.scope === 'paragraph' && focus?.paragraph === undefined && focus?.paragraphId) return `段落 ${focus.paragraphId}`
   return fileReferenceLabel(reference)
 }

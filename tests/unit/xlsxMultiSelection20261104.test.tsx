@@ -132,13 +132,22 @@ describe('Excel same-sheet non-contiguous selection', () => {
 })
 
 describe('Multi-area AI references and frozen card context', () => {
+  it('distinguishes a pinned cell from the same address on the active sheet', () => {
+    const path = 'D:/点名簿.xlsx'
+    const active = { path, active: true, format: 'xlsx', focus: { sheet: '下午 班', range: 'B2' } }
+    const pin = fileFocusReference({ ...active, focus: { sheet: '上午 班', range: 'B2' } }, 'focus', true)!
+    const { references } = captureFileContext([active], [pin], new Set())
+    expect(references.map(fileReferenceLabel)).toEqual(['上午 班!B2', '下午 班!B2'])
+    expect(references.map(ref => ref.pinned)).toEqual([true, false])
+  })
+
   it('captures every area and refreshes versions without replacing the captured union with the latest focus', () => {
     const focus = new OfficeFocusController(), path = 'D:/multi.xlsx'
     focus.setOpenFiles([{ path, format: 'xlsx', fileVersion: 'office-draft:one', bindingVersion: 1 }], path)
     const areas = ['A1:A2', 'C1:C2']; focus.updateLocation(path, { sheet: 'Data', part: 'xl/worksheets/sheet1.xml', ranges: areas }); areas.push('F9')
     const reference = fileFocusReference(focus.current())!
     expect(reference.scope).toBe('range'); expect(reference.focus?.ranges).toEqual(['A1:A2', 'C1:C2']); expect(reference.focus?.range).toBeUndefined()
-    expect(fileReferenceLabel(reference)).toBe('单元格 A1:A2、C1:C2'); expect(fileReferenceLocation(reference)).toBe('Data!A1:A2、C1:C2')
+    expect(fileReferenceLabel(reference)).toBe('Data!A1:A2、C1:C2'); expect(fileReferenceLocation(reference)).toBe('Data!A1:A2、C1:C2')
     const captured = captureFileContext(focus.capture(), [], new Set())
     focus.updateLocation(path, { sheet: 'Data', range: 'F9' }); focus.updateBinding(path, { path, fileVersion: 'office-draft:two', bindingVersion: 2 })
     const refreshed = refreshFileContextVersions(captured, focus.capture()); executionFileContextSchema.parse(refreshed)
