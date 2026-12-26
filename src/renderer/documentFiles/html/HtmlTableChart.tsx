@@ -1,7 +1,7 @@
 import { DismissibleError } from '../../ui/DismissibleError'
 import { useContext, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
+import { ChartColumn, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { workbookScale } from '../../../shared/html/workbookScale'
@@ -195,7 +195,9 @@ export function HtmlTableChart(props: Props) {
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   return <>
-    <button type="button" ref={button} onClick={() => setOpen(true)} title="使用网页表格或 Excel 选区生成联动图表">表格作图</button>
+    <button type="button" ref={button} onClick={() => setOpen(true)} aria-label="表格作图" title="表格作图 · 使用网页表格或 Excel 选区生成联动图表">
+      <ChartColumn size={16} /><span>表格作图</span>
+    </button>
     {open && createPortal(<ChartDialog {...props} excel={excel} origins={origins} close={() => setOpen(false)} />,
       button.current?.closest('.html-document-editor') ?? document.body)}
   </>

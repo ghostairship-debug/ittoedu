@@ -602,7 +602,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       await host.artifactDeliveries.stopRun(runId)
       await stoppedJobs
     },
-    images: { describe: runId => roles.describe(runId),
+    images: { describe: roles.describe, usesGenerationPlan: roles.usesGenerationPlan,
       selection: (runId, _documentId, operation) => roles.selection(runId, operation),
       run: (request, options) => options?.waitForResult ? images.run(request, options) : images.start(request, options),
       read: id => images.read(id),

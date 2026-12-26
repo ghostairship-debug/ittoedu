@@ -1658,6 +1658,42 @@ it('treats an explicit empty OAuth effort directory as authoritative', async () 
   expect(within(effort).getByRole('button', { name: '默认' })).toBeInTheDocument()
 })
 
+it('refreshes the current ChatGPT quota automatically, after a task, and on manual retry without losing the last reading', async () => {
+  const { api, emit } = executionFixture([conversation('a', '额度测试')])
+  const settingsAPI = settingsFixture(true), state = settingsView(true)
+  const chat = state.connections[0]!
+  chat.connection = { ...chat.connection, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
+    auth: { kind: 'oauth', credentialRef: 'one' }, billing: { kind: 'subscription' } }
+  vi.mocked(settingsAPI.read).mockResolvedValue(state)
+  const query = settingsAPI.chatGPTUsage = vi.fn<NonNullable<ExecutionSettingsAPI['chatGPTUsage']>>()
+    .mockResolvedValueOnce({ windows: [{ seconds: 18000, usedPercent: 21.5, resetsAt: 1813442400 }, { seconds: 604800, usedPercent: 100 }] })
+    .mockRejectedValueOnce(new Error('network detail'))
+    .mockResolvedValueOnce({ windows: [{ seconds: 18000, usedPercent: 38 }] })
+    .mockResolvedValue({ windows: [{ seconds: 18000, usedPercent: 42 }] })
+  const view = render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const summary = await screen.findByTitle('查看 ChatGPT 剩余额度和重置时间')
+  await waitFor(() => expect(summary).toHaveTextContent(/5 小时.*78.5%.*每周.*0%/))
+  expect(query).toHaveBeenCalledWith('connection', 1)
+  fireEvent.click(summary)
+  expect(await screen.findByText(/重置$/)).toBeVisible()
+  await act(async () => emit(streamEvent(1, '', 'run')))
+  expect(await screen.findByText(/刷新失败，显示上次查询结果/)).toBeVisible()
+  expect(summary).toHaveTextContent(/上次剩余.*78.5%/)
+  expect(screen.queryByText(/network detail/)).toBeNull()
+  vi.useFakeTimers()
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新额度' })) })
+    expect(summary).toHaveTextContent('62%')
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(summary).toHaveTextContent('58%')
+    view.unmount()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(query).toHaveBeenCalledTimes(4)
+    expect(api.send).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['quota', 'rate-limit'] as const)('switches the ChatGPT account after a %s failure without changing models, signing in or replaying the task', async kind => {
   const restored = conversation('a', '恢复会话')
   restored.runIndex.builtinRunIds = ['run']
@@ -1667,6 +1703,8 @@ it.each(['quota', 'rate-limit'] as const)('switches the ChatGPT account after a 
   chat.connection = { ...chat.connection, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
     accountId: 'user-1', auth: { kind: 'oauth', credentialRef: 'one' }, billing: { kind: 'subscription' } }
   chat.accountEmail = 'one@example.com'
+  const oldReading = deferred<{ windows: { seconds: number; usedPercent: number }[] }>()
+  settingsAPI.chatGPTUsage = vi.fn(async id => id === 'second' ? { windows: [{ seconds: 604800, usedPercent: 12 }] } : oldReading.promise)
   state.connections.push({ ...chat, accountEmail: 'two@example.com', connection: { ...chat.connection, id: 'second', accountId: 'user-2',
     auth: { kind: 'oauth', credentialRef: 'two' } } })
   vi.mocked(settingsAPI.read).mockImplementation(async () => structuredClone(state))
@@ -1684,6 +1722,8 @@ it.each(['quota', 'rate-limit'] as const)('switches the ChatGPT account after a 
     captureDocuments={async () => []} prepareSend={async () => true} />)
   fireEvent.click(await screen.findByRole('button', { name: '切换到 two@example.com' }))
   expect(await screen.findByText('后续任务使用 two@example.com，本次任务未重发。')).toBeVisible()
+  await act(async () => oldReading.resolve({ windows: [{ seconds: 604800, usedPercent: 98 }] }))
+  expect(screen.getByTitle('查看 ChatGPT 剩余额度和重置时间')).toHaveTextContent(/每周.*88%/)
   expect(state.profile.roles.conversation).toEqual({ connectionId: 'second', model: 'fixture-model' })
   fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
   expect(within(screen.getByRole('group', { name: '对话模型选择' })).getByRole('button', { name: '切换到 one@example.com' })).toBeVisible()

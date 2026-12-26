@@ -57,7 +57,7 @@ it('uses one catalog for real HTTP image generation/edit, decoded run-bound reso
   const service = new ImageGenerationService({ directory: await directory(), provider: new ChatGPTImageProvider({ fetch: transport, credentialResolver: async () => ({ accessToken: 'fixture-access', accountId: 'fixture-account' }) }), resolveReference: (run, document, reference) => gateway.readImageResource(run, document, reference) })
   const f = await harness(); gateway = f.gateway
   let settings = structuredClone(selection), frozen!: ImageModelSelection
-  const services: HostToolServices = { beginRun: async grant => { expect(grant.runId).toBe('run'); frozen = structuredClone(settings) }, images: { selection: (_run, _doc, operation) => { operations.push(operation); return frozen }, run: service.run.bind(service), read: service.read.bind(service), stop: service.stop.bind(service), readResource: service.readResource.bind(service) } }
+  const services: HostToolServices = { beginRun: async grant => { expect(grant.runId).toBe('run'); frozen = structuredClone(settings) }, images: { usesGenerationPlan: () => true, selection: (_run, _doc, operation) => { operations.push(operation); return frozen }, run: service.run.bind(service), read: service.read.bind(service), stop: service.stop.bind(service), readResource: service.readResource.bind(service) } }
   gateway.configureHostServices(services)
   const { session } = f, baseline = session.read().model, target = await begin(gateway, session.documentId)
   settings = { ...selection, imageModel: 'changed-after-run-start' }
@@ -70,6 +70,9 @@ it('uses one catalog for real HTTP image generation/edit, decoded run-bound reso
   expect(session.read().undoDepth).toBe(0)
   expect(data(await gateway.execute('run', 'generate', call))).toEqual(generated)
   const owner = await gateway.issueTarget('run', session.documentId, { kind: 'course-surface', surfaceId: 'start' })
+  const reuse = (references: string[]) => gateway.isPlanGeneration('run', { name: 'image.edit', input: { target, prompt: 'edit fixture', references } })
+  expect(reuse([generated.resources[0].resource])).toBe(true)
+  expect(reuse([generated.resources[0].resource, 'material:original'])).toBe(false)
   const result = data(await gateway.execute('run', 'edit', { name: 'image.edit', input: { target, prompt: 'edit fixture',
     application: { mode: 'insert', target: owner }, references: [generated.resources[0].resource] } }))
   expect(bodies[0].model).toBe(selection.imageModel)

@@ -84,6 +84,34 @@ it('places current activity after the latest reply and removes it when the run e
   expect(screen.queryByRole('status')).toBeNull()
 })
 
+it('keeps local message times across midnight and times the run from its first state through its recorded end', () => {
+  const start = new Date(2026, 11, 31, 23, 59, 1).getTime(), replyAt = start + 60_000
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    vi.setSystemTime(replyAt + 5000)
+    const messages = [{ messageId: 'user', role: 'user' as const, text: '请继续', createdAt: start - 2000, attachmentIds: [] }]
+    const projection = { conversationId: 'clock', cursor: 2, items: [
+      { ...item(0, 'run.state', { status: 'running' }), firstTime: start, time: replyAt + 3000 },
+      { ...item(1), firstTime: replyAt, time: replyAt + 4000, content: [{ kind: 'text' as const, text: '处理好了' }] },
+    ] }
+    const { rerender } = render(<ExecutionTimeline projection={projection} userMessages={messages} />)
+    const user = screen.getByRole('article', { name: '用户消息' }).querySelector('time')
+    expect(user).toHaveTextContent('2026/12/31 23:58')
+    expect(user).toHaveAttribute('title', '2026/12/31 23:58:59')
+    const reply = screen.getByRole('article', { name: '回复' }).querySelector('time')
+    expect(reply).toHaveTextContent('01/01 00:00')
+    expect(reply).toHaveAttribute('datetime', new Date(replyAt).toISOString())
+    expect(screen.getByRole('timer')).toHaveTextContent('已用时 1分5秒')
+    act(() => { vi.advanceTimersByTime(3000) })
+    expect(screen.getByRole('timer')).toHaveTextContent('已用时 1分8秒')
+    rerender(<ExecutionTimeline projection={{ ...projection, cursor: 3, items: [...projection.items,
+      { ...item(2, 'run.end', { status: 'completed' }), time: replyAt + 7000 }] }} userMessages={messages} />)
+    expect(screen.queryByRole('timer')).toBeNull()
+    expect(within(screen.getByRole('article', { name: '工具组' })).getByText('用时 1分7秒'))
+      .toHaveAttribute('title', '2026/12/31 23:59:01 至 2027/01/01 00:00:08（含等待）')
+  } finally { vi.useRealTimers() }
+})
+
 it('does not query image results until the new conversation has a valid identity', () => {
   const list = vi.fn().mockResolvedValue([])
   const imageResults = { list } as unknown as ImageResultsDesktopAPI

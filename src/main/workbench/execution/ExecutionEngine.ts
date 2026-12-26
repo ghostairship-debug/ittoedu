@@ -3714,10 +3714,8 @@ export class ExecutionEngine {
     // These retained services have their own physical-file and preview owners.
     if (!ordinary && !registration) modifies = ['batch', 'text.replace', 'html.update', 'project.edit'].includes(name) || fileMutationNames.has(name) || isOfficeContentTool(name) && name !== 'office.inspect' || name === 'artifact.save' || name === 'task.delivery'
     if (imageRequest(tool.call)) {
-      // A file grant never authorizes sending reference images or a separately billed request.
-      if (name === 'image.edit' || active.permission === 'ask') return 'ask'
-      const role = this.options.gateway.runImageRoles(active.record.runId)?.generate
-      if (role?.status !== 'configured' || !role.planBilling) return 'ask'
+      // A file grant never authorizes uploading originals or a separately billed request.
+      if (active.permission === 'ask' || !this.options.gateway.isPlanGeneration(active.record.runId, tool.call)) return 'ask'
       // Producing a candidate does not write a document. Inline application still needs its normal grant.
       modifies = !!(tool.call.input as { application?: unknown } | null)?.application
     }

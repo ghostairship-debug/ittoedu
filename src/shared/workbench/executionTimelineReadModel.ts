@@ -402,6 +402,8 @@ export class ExecutionTimelineReadModel {
   private approvals = new Map<number, ExecutionItem>()
   private statusDirty = true
   private statusValue: string | null = null
+  private runStarts = new Map<string, number>()
+  private activityStartedAt?: number
   private endBuckets = new Map<string, Map<number, ExecutionItem>>()
   private commitBuckets = new Map<string, Map<number, ExecutionItem>>()
   private runCommits = new Map<string, Map<number, ExecutionItem>>()
@@ -427,7 +429,7 @@ export class ExecutionTimelineReadModel {
     this.bodies.clear(); this.visibleEntryBodies.clear(); this.visibleGroupBodies.clear(); this.bodyOwners.clear()
     this.runs.clear(); this.external.clear(); this.externalEnds.clear(); this.endBuckets.clear(); this.commitBuckets.clear(); this.runCommits.clear(); this.saveBuckets.clear()
     this.docVersions.clear(); this.operationVersions.clear(); this.factCache.clear()
-    this.statusCandidates.clear(); this.fallbackCandidates.clear(); this.questions.clear(); this.approvals.clear()
+    this.statusCandidates.clear(); this.fallbackCandidates.clear(); this.runStarts.clear(); this.questions.clear(); this.approvals.clear()
     this.activityValue = { busy: false, activeRuns: 0, waitingRuns: 0, externalTools: 0 }
     projection.items.forEach((item, index) => {
       this.activityChange(undefined, item, index); this.statusItem(item, index)
@@ -560,6 +562,9 @@ export class ExecutionTimelineReadModel {
     this.activityValue.busy = this.activityValue.activeRuns > 0 || this.activityValue.externalTools > 0
   }
   private statusItem(item: ExecutionItem, index: number): void {
+    // The initial state stays outside the visible pages, even on cold history reads.
+    if (item.type === 'run.state' && item.data.status && !terminal.has(item.data.status) && !this.runStarts.has(item.runId))
+      this.runStarts.set(item.runId, item.firstTime ?? item.time)
     if (item.type === 'run.state' || item.type === 'tool') {
       if (item.type === 'run.state' && !terminal.has(item.data.status ?? '') || activeTool(item)) this.statusCandidates.set(index, item)
       else this.statusCandidates.delete(index)
@@ -617,6 +622,7 @@ export class ExecutionTimelineReadModel {
     const end = (active ?? fallback) && this.index.ends.get((active ?? fallback)!.runId)
     if (end && !items.includes(end)) items.push(end)
     this.statusValue = currentExecutionStatus({ conversationId: this.current.conversationId, cursor: this.current.cursor, items })
+    this.activityStartedAt = active && this.runStarts.get(active.runId)
     this.statusDirty = false
     return this.statusValue
   }
@@ -651,7 +657,9 @@ export class ExecutionTimelineReadModel {
   }
   private windowItem(item: ExecutionItem): ExecutionTimelineWindowItem {
     const { content: _content, ...metadata } = item
-    return { ...metadata, body: this.body(item).window(this.current.cursor) }
+    return { ...metadata, body: this.body(item).window(this.current.cursor),
+      ...(item.type === 'run.end' && this.positions.get(displayKey(item))?.entry.kind === 'item'
+        ? { runStartedAt: this.runStarts.get(item.runId) } : {}) }
   }
   readBody(input: ExecutionTimelineBodyRequest) {
     const item = this.index.items.get(displayKey(input))
@@ -669,7 +677,9 @@ export class ExecutionTimelineReadModel {
     if (this.visibleGroupBodies.has(input.key)) {
       this.visibleGroupBodies.set(input.key, new Set(visible.keys())); this.refreshBodyOwners()
     }
+    const end = this.index.ends.get(first.runId)
     return { kind: 'tools', cursor: this.current.cursor, key: entry.key, time: entry.time, order: entry.order, runId: first.runId, firstItemId: first.itemId, source: first.source,
+      ...(end && this.positions.get(displayKey(end))?.entry === entry ? { runEnd: { time: end.time, startedAt: this.runStarts.get(end.runId) } } : {}),
       summary: group.summary, itemCount: entry.items.length, fileCount: group.files.length,
       itemStart, itemEnd: itemStart + selected.length, items: selected.map(item => this.windowItem(item)),
       fileStart, fileEnd: fileStart + files.length, files: files.map(item => this.windowItem(item)), itemFacts: [...visible.values()].map(item => this.fact(item)) }
@@ -696,7 +706,7 @@ export class ExecutionTimelineReadModel {
     })
     return { conversationId: this.current.conversationId, cursor: this.current.cursor, start, end: start + entries.length, total,
       anchorKey: this.entries[start] ? entryKey(this.entries[start]!) : undefined, entries, itemFacts,
-      activity: { ...this.activityValue }, status: this.status(),
+      activity: { ...this.activityValue }, status: this.status(), activityStartedAt: this.activityStartedAt,
       pendingQuestion: this.pending(this.questions, item => ({ runId: item.data.delegationRef?.runId ?? item.runId, callId: item.data.delegationRef?.callId ?? item.itemId,
         question: item.data.question!, ...(item.data.delegationRef ? { delegation: item.data.delegationRef } : {}) })),
       pendingApproval: this.pending(this.approvals, approvalForItem),

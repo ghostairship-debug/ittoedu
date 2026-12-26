@@ -167,6 +167,7 @@ export interface HostToolServices {
   images?: {
     /** Read already frozen configuration without resolving credentials or sending a provider request. */
     describe?(runId: string): ImageRoleAvailabilitySnapshot | undefined
+    usesGenerationPlan?(runId: string, operation: 'generate' | 'edit'): boolean
     selection(runId: string, documentId: string, operation: 'generate' | 'edit'): ImageModelSelection | Promise<ImageModelSelection>
     run(request: ImageGenerationRequest, options?: HostImageRunOptions): Promise<ImageJobSnapshot>
     read(jobId: string): Promise<ImageJobSnapshot>
@@ -482,6 +483,20 @@ export class HostToolCoordinator {
   }
   describeSearch(runId: string) { return this.services.web?.describe?.(runId) }
   describeImages(runId: string) { return this.services.images?.describe?.(runId) }
+  isPlanGeneration(runId: string, name: string, input: unknown): boolean {
+    const onPlan = this.services.images?.usesGenerationPlan
+    if (name === 'image.generate') return !!onPlan?.(runId, 'generate')
+    if (name !== 'image.edit' || !onPlan?.(runId, 'edit')) return false
+    // Multi-image creation can use the preceding result as a style reference.
+    // Only accept resources issued by this run, never a material or a recovered job.
+    const edit = schema['image.edit'].safeParse(input)
+    return edit.success && edit.data.references.every(ref => {
+      const source = this.parseStandaloneImageReference(ref) ?? this.generatedResource(runId, ref)
+      if (!source) return false
+      const job = this.jobs.get(source.jobId)
+      return job?.runId === runId && !job.sourceRunId && job.resources.has(source.resourceId)
+    })
+  }
   async observePage(context: ViewObserveToolContext, input: unknown): Promise<ToolResult> {
     if (!this.services.observations) return { kind: 'error', code: 'service-unavailable', message: '画面观察服务尚未就绪' }
     return this.observationImageResult(await executeViewObserveTool(this.services.observations, context, input))
@@ -580,11 +595,15 @@ export class HostToolCoordinator {
     }
     return images
   }
+  private generatedResource(runId: string, handle: string) {
+    for (const job of this.jobs.values()) if (job.runId === runId)
+      for (const [resourceId, issued] of job.resources) if (issued === handle) return { jobId: job.jobId, resourceId }
+  }
   private imageSourceIdentity(runId: string, image: ToolResultImage): string {
     if (image.resourceId.startsWith('mcp:')) return `mcp:${runId}:${image.resourceId.slice(4)}`
     if (this.isImageSource(image.resourceId)) return image.resourceId
-    for (const job of this.jobs.values()) if (job.runId === runId)
-      for (const [resourceId, handle] of job.resources) if (handle === image.resourceId) return this.standaloneReference(job.jobId, resourceId)
+    const generated = this.generatedResource(runId, image.resourceId)
+    if (generated) return this.standaloneReference(generated.jobId, generated.resourceId)
     return `${image.source}:${runId}:${image.resourceId}`
   }
   readObservationResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }> {

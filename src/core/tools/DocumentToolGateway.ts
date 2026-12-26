@@ -610,6 +610,12 @@ export class DocumentToolGateway implements ToolGateway {
     return this.hostTools.describeImages(runId)
   }
 
+  isPlanGeneration(runId: string, call: ModelToolCall) {
+    const run = this.run(runId)
+    return !run.stopped && run.grant.actor === 'agent' && run.grant.fileAccess?.permission !== 'read-only'
+      && this.hostTools.isPlanGeneration(runId, call.name, call.input)
+  }
+
   private toolFamilyConfiguration(runId: string, family: ToolFamily): string {
     const search = family === 'external' ? this.hostTools.describeSearch(runId) : undefined
     if (search) return ` 联网搜索配置：${search.detail}；这说明冻结配置，不是本次真实执行成功。`

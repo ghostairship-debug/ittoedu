@@ -41,8 +41,8 @@ import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Hand, RotateCw, Smartphone } from 'lucide-react'
-import { FitRow } from '../../ui/FitRow'
+import { Hand, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
+import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
 
@@ -125,6 +125,8 @@ export interface HtmlPreviewPaneProps {
 export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
+  const moreMenu = useRef<HTMLDetailsElement>(null)
+  useDismissableDetails(moreMenu)
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const controller = useRef<HtmlPreviewController | null>(null)
@@ -1118,42 +1120,49 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       }
     }}>
     <div className="html-preview-pane__bars" role="toolbar" aria-label="HTML 分页">
-      {toolbarLeading && <FitRow className="document-toolbar html-document-editor__toolbar">{toolbarLeading}</FitRow>}
-      <FitRow className="document-toolbar html-preview-pane__toolbar">
+      {toolbarLeading && <div className="document-toolbar html-document-editor__toolbar">{toolbarLeading}</div>}
+      <div className="document-toolbar html-preview-pane__toolbar">
         <button type="button" title="平移画布 · 按 Esc 返回" aria-label="平移画布" aria-pressed={hand}
           disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} /></button>
         <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
           title={editMode ? `完成编辑，恢复网页交互。${editHint}` : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
-          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? '完成编辑' : '编辑'}</button>
-        <button ref={inspectorButton} type="button" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
-          title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '直接调整容器、图形等元素，定位相关源码'}
+          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? '完成编辑' : <><Pencil size={15} />编辑</>}</button>
+        <button ref={inspectorButton} type="button" aria-label="拾取元素" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
+          title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '拾取元素 · 直接调整容器、图形等元素，定位相关源码'}
           onClick={() => {
             controller.current?.clearSelection()
             setHand(false)
             setStructureOpen(false)
             setInspecting(value => !value)
-          }}>拾取元素</button>
+          }}><MousePointer2 size={16} /><span>拾取元素</span></button>
+        <button type="button" aria-label="结构与样式" title="结构与样式" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>
+          <PanelsTopLeft size={16} /><span>结构与样式</span>
+        </button>
         {pageCount > 1 && !entries.length && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
           <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
           <span>{page + 1} / {pageCount}</span>
           <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
         </div>}
-        <button type="button" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
         {historyApi && changesAvailable && <button type="button" disabled={pendingChanges}
           title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>本次修改</button>}
-        <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
-          <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>
-        </details>
-        <button type="button" aria-label="手机尺寸预览" aria-pressed={phone} disabled={canvasBusy}
-          title={phone ? '返回桌面尺寸' : '手机尺寸预览（390 × 844）'}
-          onClick={() => {
-            controller.current?.clearSelection()
-            canvas.fitToWindow()
-            setPhone(value => !value)
-          }}><Smartphone size={16} /></button>
-        {canvas.controls}
-        <span role="status" className="html-preview-pane__edit-hint" title={editHint}>{editHint}</span>
-      </FitRow>
+        <div className="html-preview-pane__display">
+          <button type="button" aria-label="手机尺寸预览" aria-pressed={phone} disabled={canvasBusy}
+            title={phone ? '返回桌面尺寸' : '手机尺寸预览（390 × 844）'}
+            onClick={() => {
+              controller.current?.clearSelection()
+              canvas.fitToWindow()
+              setPhone(value => !value)
+            }}><Smartphone size={16} /></button>
+          {canvas.controls}
+          <details ref={moreMenu} className="html-preview-pane__more">
+            <summary aria-label="预览更多操作" title="更多预览操作和编辑提示"><MoreHorizontal size={17} /></summary>
+            <div>
+              <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}><RotateCw size={15} />重新加载预览</button>
+              <span role="status">{editHint}</span>
+            </div>
+          </details>
+        </div>
+      </div>
     </div>
     <HtmlPageStrip source={source} items={entries} disabled={!pagesReady || inlineComposing || pendingSourceDraft || !!committed.humanEditingBlocked}
       onLocate={i => void locatePage(i)} onChange={async next => {

@@ -1,6 +1,6 @@
 import type { ExecutionRole, ExecutionSelectionSnapshot } from '../../../shared/workbench/executionSettings'
 import { matchesDisclosedSelection, type DisclosedExecutionSettings } from '../../../shared/workbench/executionDesktop'
-import type { ImageModelSelection } from '../../../shared/workbench/images'
+import { supportsChatGPTOAuthImages, type ImageModelSelection } from '../../../shared/workbench/images'
 import type { ImageRoleAvailability, ImageRoleAvailabilitySnapshot } from '../../../shared/workbench/toolPorts'
 import { imageRoute } from './imageRoute'
 
@@ -41,6 +41,17 @@ export function frozenImageRoles(snapshot: (role: ExecutionRole) => Promise<Exec
         roles.set(operation, { selection: structuredClone({ connection: role.connection, imageModel: role.model }) })
       }))
       runs.set(runId, roles)
+    },
+    usesGenerationPlan(runId: string, operation: 'generate' | 'edit'): boolean {
+      const roles = runs.get(runId)
+      const generator = roles?.get('generate'), selected = roles?.get(operation)
+      if (!generator || 'error' in generator || !selected || 'error' in selected) return false
+      // A separate editor can send the reference to a different account or service.
+      const origin = generator.selection.connection, connection = selected.selection.connection
+      if (origin.id !== connection.id || origin.revision !== connection.revision) return false
+      const billing = connection.billing.kind
+      return billing === 'subscription' || billing === 'token-plan'
+        || billing === 'unknown' && supportsChatGPTOAuthImages(connection)
     },
     describe(runId: string): ImageRoleAvailabilitySnapshot | undefined {
       const roles = runs.get(runId)

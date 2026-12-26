@@ -11,6 +11,7 @@ import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/Progr
 import { ImageGenerationError, ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ImageProviderPort } from '../../src/main/workbench/images/ImageProviderPort'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
+import { frozenImageRoles } from '../../src/main/workbench/images/frozenImageRoles'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -20,6 +21,7 @@ import { createAndReviewPage, pageEntry, pageSubmission, reviewMessages } from '
 import { assemblePageAssets, recoverPageAssetJobs, unfinishedPageAssetTools, type PageAssetOptions, type PageAssetSlot } from '../../src/main/workbench/execution/pageAssetAssembly'
 import { pageVerdict } from '../../src/main/workbench/execution/pageDelivery'
 import type { ModelToolCall, ToolResult } from '../../src/shared/workbench/tools'
+import type { ModelConnectionSnapshot } from '../../src/shared/workbench/modelProvider'
 
 // Solid local RGB PNGs (4x2 and 2x4). The offline Chromium probe also checks their rendered pixels.
 const red = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWP4z8AARwjWfwYGAG+qB/l/O6VpAAAAAElFTkSuQmCC'
@@ -428,13 +430,14 @@ const selection = { model: 'fixture', connection: {
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' },
 } } as const
 
-function configureImages(host: DocumentHostService, images: ImageGenerationService) {
-  host.tools.configureHostServices({ jobs: new HostJobService({ images }), htmlActions: {
+function configureImages(host: DocumentHostService, images: ImageGenerationService,
+  connection: ModelConnectionSnapshot = { ...selection.connection, imageProtocol: 'openai-images' }) {
+  const roles = frozenImageRoles(async role => ({ role, profileRevision: 1, profileUpdatedAt: '', connection, model: 'offline' }))
+  host.tools.configureHostServices({ beginRun: grant => roles.beginRun(grant.runId), jobs: new HostJobService({ images }), htmlActions: {
     execute: async (_, identity) => ({ source: 'isolated-html-preview', identity, detail: 'state', readyState: 'complete', errors: [], elements: [] }),
     readResource: async () => { throw new Error('State checks need no screenshot') },
   }, images: {
-    selection: () => ({ imageModel: 'offline', connection: { ...selection.connection, imageProtocol: 'openai-images' } }),
-    describe: () => ({ generate: { status: 'configured' }, edit: { status: 'configured' } }),
+    selection: (runId, _, operation) => roles.selection(runId, operation), describe: roles.describe, usesGenerationPlan: roles.usesGenerationPlan,
     run: images.run.bind(images), read: images.read.bind(images), stop: images.stop.bind(images),
     readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images),
   } })
@@ -458,7 +461,8 @@ function memoryImages(generate: ImageProviderPort['generate'], beforeRunning?: (
 const png = (url: string) => ({ bytes: Buffer.from(url.split(',')[1], 'base64'), mimeType: 'image/png', filename: 'scene.png' })
 
 type PriorPage = { root: string; workspaceRoot: string; runId: string }
-async function createPages(inputs: object[], denied?: string, options: { previous?: PriorPage; steerBeforeWrite?: boolean } = {}) {
+async function createPages(inputs: object[], denied?: string, options: { previous?: PriorPage; steerBeforeWrite?: boolean
+  connection?: ModelConnectionSnapshot; permission?: 'full' | 'workspace' | 'ask' } = {}) {
   const { previous } = options
   const root = previous?.root ?? await mkdtemp(join(tmpdir(), 'cw025-pages-'))
   const workspaceRoot = previous?.workspaceRoot ?? await mkdtemp(join(root, 'pages-'))
@@ -472,7 +476,7 @@ async function createPages(inputs: object[], denied?: string, options: { previou
   const oldImage = vi.spyOn(images, 'readWorkspaceResource')
   if (denied) oldImage.mockResolvedValue(png(blue))
   vi.doMock('../../src/main/workbench/workbenchToolServices.js', () => ({ workbenchImageService: () => images }))
-  configureImages(host, images)
+  configureImages(host, images, options.connection)
   let requests = 0
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
@@ -507,12 +511,39 @@ async function createPages(inputs: object[], denied?: string, options: { previou
   }
   const start = { conversationId: 'offline', taskId: 'task', instruction: '离线制作', selection,
     inputContext: { id: 'new', capturedAt: Date.now(), instruction: '离线制作', context: [], attachments: [] },
-    documents: [], workspaceRoot, permission: 'workspace' as const }
+    documents: [], workspaceRoot, permission: options.permission ?? 'workspace' as const }
   const { runId } = previous ? await engine.resume(previous.runId, start) : await engine.start(start)
   const record = (await engine.wait(runId))!
   return { record, approvals, oldImage, previous: { root, workspaceRoot, runId }, prompts: provider.mock.calls.map(([request]) => request.prompt),
     disk: (path: string) => readFile(join(workspaceRoot, path), 'utf8') }
 }
+
+const plan: ModelConnectionSnapshot = { ...selection.connection, provider: 'openai', protocol: 'chatgpt-responses',
+  baseURL: 'https://chatgpt.com/backend-api/codex', auth: { kind: 'oauth', credentialRef: 'fixture' }, billing: { kind: 'subscription' } }
+
+it.each(['full', 'workspace'] as const)('generates both plan images under %s without approval', async permission => {
+  const { approvals, prompts, disk } = await createPages([{ content, assets: [background, character] }], undefined,
+    { permission, connection: plan })
+  expect(approvals).toEqual([])
+  expect(prompts.sort()).toEqual(['blue', 'red'])
+  expect(await disk('index.html')).toBe(content.replace('cw-result:background', red).replace('cw-result:character', blue))
+})
+
+it('can use the preceding generated result on the same plan without another approval', async () => {
+  const next = await createPages([{ content, assets: dependent }], undefined, { connection: plan })
+  expect(next.approvals).toEqual([])
+  expect(next.prompts).toEqual(['red', 'blue'])
+})
+
+it('still asks before uploading an existing image or generating under explicit ask permission', async () => {
+  const assets = [{ ...background, source: 'cw-result:workspace-image%3Aold' }, dependent[1]]
+  const edit = await createPages([{ content, assets }], 'character', { connection: plan })
+  expect(edit.approvals).toEqual(['character'])
+  expect(edit.prompts).toEqual([])
+  const ask = await createPages([{ content, assets: [background] }], 'background', { permission: 'ask', connection: plan })
+  expect(ask.approvals).toContain('background')
+  expect(ask.prompts).toEqual([])
+})
 
 it('does not inline an older readable workspace image after rejecting a new character', async () => {
   const old = 'workspace-image:old'

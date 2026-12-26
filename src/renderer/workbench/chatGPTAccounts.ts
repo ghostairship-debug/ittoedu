@@ -2,6 +2,18 @@ import { executionRoles, type ExecutionConnectionView, type ExecutionSettingsVie
 import type { ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
 import { supportsChatGPTOAuthImages } from '../../shared/workbench/images'
 
+export function usageWindowLabel(seconds: number) {
+  if (seconds === 604800) return '每周'
+  if (seconds % 86400 === 0) return seconds / 86400 + ' 天'
+  if (seconds % 3600 === 0) return seconds / 3600 + ' 小时'
+  return seconds % 60 === 0 ? seconds / 60 + ' 分钟' : seconds + ' 秒'
+}
+
+export const remainingPercent = (used: number) => Number((100 - used).toFixed(2))
+export const usageResetLabel = (seconds: number) => new Date(seconds * 1000).toLocaleString('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+}) + ' 重置'
+
 export function chatGPTAccountLabel({ connection, accountEmail }: ExecutionConnectionView) {
   const id = connection.accountId
   const compact = id.replace(/[^a-zA-Z0-9]/g, '')

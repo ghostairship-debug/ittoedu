@@ -62,6 +62,13 @@
 .execution-timeline__detail h4 small{font-weight:400;margin-left:8px}
 .execution-timeline__activity{padding:7px 4px;font-size:12px;color:var(--muted-text,#68756f);margin:0}
 .execution-timeline__activity:empty{display:none}
+.execution-timeline__time { display: inline-block; font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.execution-assistant__user-message > .execution-timeline__time { display: block; margin-top: 3px; text-align: right; }
+.execution-timeline__card--text > .execution-reply__actions:has(+ .execution-timeline__time) { display: inline-flex; vertical-align: middle; max-width: 100%; }
+.execution-reply__actions + .execution-timeline__time { margin-left: 8px; vertical-align: middle; }
+.execution-timeline__tool-group > details > summary > .execution-timeline__time,
+.execution-timeline__activity > .execution-timeline__time { margin-left: 10px; }
+.execution-timeline__card--run-end > details > summary { flex-wrap: wrap; }
 .execution-timeline__card--text { position: relative; padding: 0 0 0 25px; border: 0; background: transparent; color: var(--text-primary); }
 .execution-timeline__reply-mark { position: absolute; top: 3px; left: 0; color: var(--accent); }
 .execution-timeline__card--text > header { margin-bottom: 3px; color: var(--accent); }

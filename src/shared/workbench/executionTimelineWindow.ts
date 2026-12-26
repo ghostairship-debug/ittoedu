@@ -14,7 +14,7 @@ export type ExecutionTimelineBodyPart =
   | { kind: 'blob'; ref: ExecutionBlobRef }
 /** Display page, explicitly distinct from the complete canonical projection content. */
 export interface ExecutionTimelineBodyWindow { sequence: number; parts: ExecutionTimelineBodyPart[] }
-export type ExecutionTimelineWindowItem = Omit<ExecutionItem, 'content'> & { body: ExecutionTimelineBodyWindow }
+export type ExecutionTimelineWindowItem = Omit<ExecutionItem, 'content'> & { body: ExecutionTimelineBodyWindow; runStartedAt?: number }
 export interface ExecutionTimelineItemFact {
   runId: string; itemId: string; documentId?: string; application?: string; save?: string
   ended: boolean; endStatus?: string; parent?: { type: ExecutionItem['type']; label?: string }; runCommitSequence?: number
@@ -24,6 +24,7 @@ export interface ExecutionTimelineGroupRequest extends ExecutionTimelineGroupRan
 export interface ExecutionTimelineGroupPage {
   kind: 'tools'; cursor: number; key: string; time: number; order: number; runId: string; firstItemId: string; source: ExecutionItem['source']
   summary: string; itemCount: number; fileCount: number
+  runEnd?: { time: number; startedAt?: number }
   itemStart: number; itemEnd: number; items: ExecutionTimelineWindowItem[]
   fileStart: number; fileEnd: number; files: ExecutionTimelineWindowItem[]; itemFacts: ExecutionTimelineItemFact[]
 }
@@ -43,6 +44,7 @@ export interface ExecutionTimelineEntryPage {
   userHistoryOffset?: number
   entries: ExecutionTimelineWindowEntry[]; itemFacts: ExecutionTimelineItemFact[]
   activity: { busy: boolean; activeRuns: number; waitingRuns: number; externalTools: number }; status: string | null
+  activityStartedAt?: number
   pendingQuestion: PendingQuestion | null; pendingApproval: PendingApproval | null
   /** Requested for cold conversation settlement; live endings continue through real event notifications. */
   endedRunIds?: string[]

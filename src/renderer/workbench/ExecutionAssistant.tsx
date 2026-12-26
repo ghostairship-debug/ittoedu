@@ -34,6 +34,7 @@ import { effectiveModelProtocol, isOpenAIPlanConnection } from '../../shared/wor
 import { modelCapabilitySelection } from '../../shared/workbench/modelCapabilities'
 import type { ExternalMcpAPI } from '../../shared/workbench/external'
 import { ExecutionSettingsPanel } from './ExecutionSettingsPanel'
+import { ChatGPTQuota } from './ChatGPTQuota'
 import { chatGPTAccountLabel, chatGPTAlternatives, currentChatGPTAccount, switchChatGPTAccount } from './chatGPTAccounts'
 import { supportsChatGPTOAuthImages } from '../../shared/workbench/images'
 import { ExternalMcpPanel } from './ExternalMcpPanel'
@@ -284,6 +285,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const timelineReadings = useRef(new Map<string, ExecutionTimelineReadingState>())
   const [run, setRun] = useState<ExecutionRunRecord | null>(null)
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
+  const [lastEndedRun, setLastEndedRun] = useState<string>()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const surface = useWorkbenchSurface()
   const [ignoredTimeline, setIgnoredTimeline] = useState<string>()
@@ -1002,7 +1004,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const checked = event.type === 'tool' && event.data.toolName === 'view.check'
         && (event.data.status === 'completed' || event.data.status === 'failed')
       if (checked || event.type === 'run.end' || event.type === 'run.state' || runRef.current?.runId !== event.runId) {
-        if (event.type === 'run.end') void settingsAPI?.read().then(setSettings).catch(() => undefined)
+        if (event.type === 'run.end') {
+          if (event.source === 'builtin') setLastEndedRun(event.runId)
+          void settingsAPI?.read().then(setSettings).catch(() => undefined)
+        }
         refreshRun(event.runId, checked || event.type === 'run.end' || event.type === 'run.state')
         if (event.type === 'run.end' || event.type === 'run.state' && event.itemId !== 'preview-live') refreshSubmissions()
       }
@@ -2423,6 +2428,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </details>
         </div>
         {run && ['queued', 'running', 'stopping'].includes(run.status) && <small className="execution-assistant__run-route" title="本次任务保持发送时的模型。">当前任务：{run.input.selection.model}</small>}
+        {!acpExternal && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
+          <ChatGPTQuota key={`${chatGPTAccount.connection.id}:${chatGPTAccount.connection.revision}`}
+            account={chatGPTAccount} query={settingsAPI.chatGPTUsage} lastEndedRun={lastEndedRun} />}
       </header>
       {forkAdvisory && forkAdvisory.conversationId === active?.conversationId && <section aria-label="新会话继续提示" className="execution-assistant__submission-note">
         <p>已从检查点创建新会话。先检查并修改下方目标草稿；发送时会重新读取当前文件，原任务操作不会自动重做。</p>

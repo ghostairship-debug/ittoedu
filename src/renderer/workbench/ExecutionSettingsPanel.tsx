@@ -13,7 +13,7 @@ import { normalizeModelOutputParameters } from '../../shared/workbench/modelOutp
 import { readModelReasoningEffort, resolveModelReasoning, withModelReasoning, withoutManagedModelReasoning, type ResolvedModelReasoning } from '../../shared/workbench/modelReasoning'
 import { ModelThinkingBudgetControl } from './ModelThinkingBudgetControl'
 import { ModelReferencePicker } from './ModelReferencePicker'
-import { chatGPTAccountLabel, chatGPTAlternatives, currentChatGPTAccount, switchChatGPTAccount } from './chatGPTAccounts'
+import { chatGPTAccountLabel, chatGPTAlternatives, currentChatGPTAccount, remainingPercent, switchChatGPTAccount, usageResetLabel, usageWindowLabel } from './chatGPTAccounts'
 import { SearchSettingsSection } from './SearchSettingsSection'
 import { SpeechSettingsSection } from './SpeechSettingsSection'
 import { PixabaySettingsSection } from './PixabaySettingsSection'
@@ -96,13 +96,6 @@ const settingsSections = [
   ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'], ['diagnostics', '诊断信息'],
 ] as const
 
-function usageWindowLabel(seconds: number) {
-  if (seconds === 604800) return '每周'
-  if (seconds % 86400 === 0) return seconds / 86400 + ' 天'
-  if (seconds % 3600 === 0) return seconds / 3600 + ' 小时'
-  return seconds % 60 === 0 ? seconds / 60 + ' 分钟' : seconds + ' 秒'
-}
-
 function ChatGPTAccountRows({ accounts, primary, alternatives, query, disabled, onSwitch }: {
   accounts: ExecutionConnectionView[]
   primary?: ExecutionConnectionView | null
@@ -140,8 +133,8 @@ function ChatGPTAccountRows({ accounts, primary, alternatives, query, disabled, 
           <div aria-live="polite">
             {result === 'error' ? <small>暂时查不到额度，仍可切换账号。</small> : result?.windows.map(({ seconds, usedPercent, resetsAt }) =>
               <small className="settings-account-usage" key={seconds}>
-                {usageWindowLabel(seconds)}额度剩余 <b>{Number((100 - usedPercent).toFixed(2))}%</b>
-                {resetsAt && ' · ' + new Date(resetsAt * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置'}
+                {usageWindowLabel(seconds)}额度剩余 <b>{remainingPercent(usedPercent)}%</b>
+                {resetsAt && ' · ' + usageResetLabel(resetsAt)}
               </small>)}
           </div>
         </div>
@@ -784,7 +777,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         {imageRolesDiffer && <label><input type="checkbox" checked={confirmImageUnification} onChange={event => setConfirmImageUnification(event.target.checked)} /> 确认将图片生成和编辑统一为上方选定的账号、模型及计费来源</label>}
         <button type="button" className="primary-button" onClick={() => void saveImageService()} disabled={!chosenImageConnection?.hasCredential || !imageModel || imageRolesDiffer && !confirmImageUnification} style={{ justifySelf: 'start' }}>保存图片服务</button>
         <details><summary>图片请求与计费说明</summary>
-          <p style={{ margin: '8px 0' }}>点选已接通的 ChatGPT 或已启用 OpenAI Images API 的连接和模型。保存后，图片生成与编辑使用同一服务；不会自动切换账号或计费来源。</p>
+          <p style={{ margin: '8px 0' }}>保存后，生图和改图使用同一服务，不会自动切换账号或计费来源。内置助手用套餐生图时默认免审批。上传原图、单独计费或选择“修改前询问”时仍会询问。</p>
           {chosenImageConnection && <small>请求路径：{chosenImageConnection.connection.provider} · {accountDisplay(chosenImageConnection)} · {billingLabels[chosenImageConnection.connection.billing.kind]}{isApiImageConnection(chosenImageConnection) ? ` · ${openAIImagesEndpoint(chosenImageConnection.connection, 'generate')}` : ''}。模型目录及登录状态不等于图片生成或编辑能力已通过验证。</small>}
         </details>
       </fieldset>

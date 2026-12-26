@@ -14,7 +14,7 @@ import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { HtmlTextDraftRecovery } from './htmlTextDraftRecovery'
-import { FitRow } from '../../ui/FitRow'
+import { ListVideo } from 'lucide-react'
 
 export interface HtmlDocumentEditorProps {
   tabId: string
@@ -279,6 +279,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     catch (error) { setViewIssue(error instanceof Error ? error.message : '无法打开引用的模型。') }
   }
   const viewControls = <>
+    <div className="html-document-editor__views" role="group" aria-label="HTML 视图">
+      <button type="button" aria-pressed={mode === 'preview'} onClick={showPreview}>预览</button>
+      <button type="button" aria-pressed={mode === 'source'} onClick={() => { setViewIssue(null); setMode('source') }}>源码</button>
+    </div>
     {documentActions}
     {service?.button}
     {onOpenModel && model && <>
@@ -289,15 +293,16 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       <button type="button" onClick={() => void openModel()}
         title={`打开 ${model.name}。保存模型后，可在“更多”中重新加载预览。`}>编辑模型</button>
     </>}
-    <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
-    {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
-        title={playback ? '移除播放条，保留网页原有动画' : '控制开场 CSS 动画的暂停、拖看与倒放。只有循环动画时可拖看完整一轮。'}>
-      {playback ? '移除播放条' : '添加播放条'}
-    </button>}
-    {portable.button}
-    <div className="html-document-editor__views" role="group" aria-label="HTML 视图">
-      <button type="button" aria-pressed={mode === 'preview'} onClick={showPreview}>预览</button>
-      <button type="button" aria-pressed={mode === 'source'} onClick={() => { setViewIssue(null); setMode('source') }}>源码</button>
+    <div className="html-document-editor__utilities">
+      <div className="html-document-editor__insert" role="group" aria-label="网页工具">
+        <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
+        {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
+            aria-label={playback ? '移除播放条' : '添加播放条'}
+            title={playback ? '移除播放条，保留网页原有动画' : '添加播放条，控制开场 CSS 动画的暂停、拖看与倒放。只有循环动画时可拖看完整一轮。'}>
+          <ListVideo size={16} /><span>{playback ? '移除播放条' : '添加播放条'}</span>
+        </button>}
+      </div>
+      <div className="html-document-editor__export" role="group" aria-label="网页导出">{portable.button}</div>
     </div>
   </>
   return <div className="html-document-editor" onCompositionStartCapture={() => { composing.current = true }}
@@ -306,7 +311,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       if (deferredReload.current === lease?.leaseId) reloadPreview.current?.()
       deferredReload.current = null
     }}>
-    {(mode === 'source' || !lease) && <FitRow role="toolbar" aria-label="HTML 文档工具" outerClassName="document-toolbar-shell" className="document-toolbar html-document-editor__toolbar">{viewControls}</FitRow>}
+    {(mode === 'source' || !lease) && <div role="toolbar" aria-label="HTML 文档工具" className="document-toolbar html-document-editor__toolbar">{viewControls}</div>}
     {portable.notice}
     <DismissibleError message={viewIssue} onDismiss={() => setViewIssue(null)} />
     <DismissibleError className="html-preview-pane__notice" message={service?.issue} />

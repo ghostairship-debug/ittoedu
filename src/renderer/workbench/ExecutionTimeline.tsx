@@ -47,6 +47,39 @@ export interface ExecutionTimelineWindowProps extends Omit<ExecutionTimelineProp
 type DisplayItem = ExecutionItem | ExecutionTimelineWindowItem
 type ReadBody = (input: ExecutionTimelineBodyRequest) => Promise<ExecutionTimelineBodyPage>
 const NO_MESSAGES: readonly ConversationMessage[] = []
+const twoDigits = (n: number) => String(n).padStart(2, '0')
+function localTime(time: number) {
+  const d = new Date(time)
+  if (!(time > 0) || !Number.isFinite(d.getTime())) return
+  const day = `${twoDigits(d.getMonth() + 1)}/${twoDigits(d.getDate())}`
+  const clock = `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`
+  const year = d.getFullYear()
+  return { iso: d.toISOString(), title: `${year}/${day} ${clock}:${twoDigits(d.getSeconds())}`,
+    label: `${year === new Date().getFullYear() ? '' : year + '/'}${day} ${clock}` }
+}
+function MessageTime({ time }: { time: number }) {
+  const date = localTime(time)
+  return date ? <time className="execution-timeline__time" dateTime={date.iso} title={date.title}>{date.label}</time> : null
+}
+function elapsed(ms: number) {
+  const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60)
+  return seconds < 1 ? '不足 1 秒' : `${hours ? hours + '小时' : ''}${minutes ? minutes % 60 + '分' : ''}${seconds % 60}秒`
+}
+function RunTime({ time, startedAt = 0 }: { time: number; startedAt?: number }) {
+  const end = localTime(time), start = localTime(startedAt)
+  if (!start || !end || time < startedAt) return <MessageTime time={time} />
+  return <span className="execution-timeline__time" title={`${start.title} 至 ${end.title}（含等待）`}>用时 {elapsed(time - startedAt)}</span>
+}
+function LiveRunTime({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const start = localTime(startedAt)
+  if (!start || now < startedAt) return null
+  return <span className="execution-timeline__time" role="timer" title={`开始于 ${start.title}（含等待）`}>已用时 {elapsed(now - startedAt)}</span>
+}
 function sameDisplayItem(previous: DisplayItem, next: DisplayItem): boolean {
   if (previous === next) return true
   return 'body' in previous && 'body' in next && previous.runId === next.runId && previous.itemId === next.itemId
@@ -261,10 +294,12 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   const isCollapsible = item.type !== 'text'
   return <article data-execution-item={`${item.runId}:${item.itemId}`} className={`execution-timeline__card execution-timeline__card--${item.type.replace('.', '-')}`} aria-label={titles[item.type]}>
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
-      <summary><strong>{heading}</strong>{displayedStatus && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}</summary>
+      <summary><strong>{heading}</strong>{displayedStatus && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}
+        {item.type === 'run.end' && 'body' in item && <RunTime time={item.time} startedAt={item.runStartedAt} />}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
-      {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}</>}
+      {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}
+      <MessageTime time={item.firstTime ?? item.time} /></>}
     {editConflict && !expanded && <div role="status">
       {item.data.error ? <TextContent text={item.data.error} />
         : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
@@ -316,7 +351,7 @@ function HistorySearch({ searchEvents, readBlob, onClose }: Pick<ExecutionTimeli
       <button type="submit" disabled={!query.trim() || busy}>{busy ? '搜索中…' : '搜索全部历史'}</button></form>
     <DismissibleError message={error} onDismiss={() => setError('')} />
     {page && <><p role="status">本页找到 {page.hits.length} 条历史事件{page.hasMore ? '，后面仍有记录可搜索' : '，已搜索到末尾'}。历史快照可能已被后续更新替换。</p>
-      {page.hits.map(({ event, excerpt }) => <details key={event.eventId}><summary>{titles[event.type]} · 历史事件 {event.sequence} · {readableExecutionData(excerpt)}</summary>
+      {page.hits.map(({ event, excerpt }) => <details key={event.eventId}><summary><MessageTime time={event.time} /> {titles[event.type]} · 历史事件 {event.sequence} · {readableExecutionData(excerpt)}</summary>
         {(['text', ...executionDetailKeys] as const).map(field => { const ref = event.data[`${field}Ref`], text = event.data[field], reply = field === 'text' && event.type === 'text'; return ref ? <BlobContent key={field} content={{ kind: 'blob', ref }} readBlob={readBlob} reply={reply} /> : text !== undefined ? <TextContent key={field} text={text} reply={reply} /> : null })}
       </details>)}
       {page.hasMore && <button type="button" disabled={busy} onClick={() => void search(page.cursor)}>继续搜索更后记录</button>}
@@ -422,7 +457,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     else if (entry.kind === 'item') itemLayout(entry.item)
     else {
       const open = expanded.has(entry.key)
-      layoutValues.push('tools', entry.key, entry.summary, entry.source, open)
+      layoutValues.push('tools', entry.key, entry.summary, entry.source, entry.runEnd?.time, entry.runEnd?.startedAt, open)
       if (open) { layoutValues.push(entry.itemStart, entry.itemEnd, entry.itemCount); entry.items.forEach(itemLayout) }
       if (onOpenSavedFile) {
         layoutValues.push(entry.fileStart, entry.fileEnd, entry.fileCount)
@@ -561,11 +596,11 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     {page.total === 0 && !preview && <p className="execution-timeline__empty">当前会话暂无消息</p>}
     {visibleEntries.map(entry => {
       if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}>
-        <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}</article>
+        <p>{entry.message.text}</p>{messageReferences?.(entry.message.messageId)}<MessageTime time={entry.message.createdAt} /></article>
       if (entry.kind === 'item') return card(entry.item)
       return <article key={entry.key} className="execution-timeline__tool-group" data-execution-item={`${entry.runId}:${entry.firstItemId}`} aria-label="工具组">
         <details open={expanded.has(entry.key)} onToggle={event => { if (event.currentTarget.open !== expanded.has(entry.key)) toggle(entry.key, event.currentTarget.open) }}>
-          <summary>{entry.summary}{entry.source === 'external-mcp' && <small>外部 MCP</small>}</summary>
+          <summary>{entry.summary}{entry.source === 'external-mcp' && <small>外部 MCP</small>}{entry.runEnd && <RunTime {...entry.runEnd} />}</summary>
           {expanded.has(entry.key) && <div className="execution-timeline__group-details">{entry.items.map(card)}
             {entry.itemStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, false, true)}>读取组内更早记录</button>}
             {entry.itemEnd < entry.itemCount && <button type="button" disabled={busy} onClick={() => void requestGroup(entry)}>读取组内后续记录（剩余 {entry.itemCount - entry.itemEnd} 条）</button>}
@@ -578,7 +613,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       </article>
     })}
     {preview && <ExecutionPreviewFacts key={preview.runId} run={preview} />}
-    {activityText && <p className="execution-timeline__activity" role="status" aria-live="polite" aria-atomic="true">{activityText}</p>}
+    {activityText && <p className="execution-timeline__activity"><span role="status" aria-live="polite" aria-atomic="true">{activityText}</span>
+      {page.activityStartedAt && page.activity.activeRuns + page.activity.waitingRuns <= 1
+        ? <LiveRunTime key={page.activityStartedAt} startedAt={page.activityStartedAt} /> : null}</p>}
     {page.end < page.total && <button type="button" disabled={busy} onClick={() => { follow.current = false; setFollowing(false); void requestPage({ start: page.end, limit: PAGE_SIZE }) }}>读取更后记录</button>}
     {!following && <button type="button" className="execution-timeline__latest" onClick={latest}>回到最新{page.total > page.end ? `（${page.total - page.end} 条新记录）` : ''}</button>}
   </section>
