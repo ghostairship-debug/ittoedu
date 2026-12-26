@@ -19,6 +19,7 @@ import { validateExportDestination } from '../../../shared/workbench/documentDel
 import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
 import type { GlxDeliveryReceipt, GlxDeliveryRequest, GlxPrintRequest } from '../../../shared/workbench/glxDelivery'
 import { checkGlxReader } from '../delivery/GlxReaderCheck'
+import { availableProgramNames } from '../delivery/programNames'
 import { createGlxMediaExport, streamGlxMedia } from '../media/glxMedia'
 import { OfficePackage } from '../office/officePackage'
 import { projectXlsxCalculation } from '../office/xlsxContent'
@@ -237,8 +238,14 @@ export async function deliverGlxFile(parent: BrowserWindow, session: DocumentSes
   const suggested = (extension: string) => path.join(binding.kind === 'file' ? name.dir : '', name.name + extension)
   const { dialog } = await import('electron')
   if (request.type === 'reader') {
+    const reader = suggested(' - 读者版.html')
+    // Publication only creates new files. Suggest a free name without blocking
+    // the picker when the project directory is no longer readable.
+    const defaultPath = binding.kind === 'file'
+      ? await availableProgramNames(name.dir, undefined, reader).then(names => names.offline ?? reader, () => reader)
+      : reader
     const choice = await dialog.showSaveDialog(parent, {
-      title: '导出离线读者版', defaultPath: suggested('.html'),
+      title: '导出离线读者版', defaultPath,
       filters: [{ name: '离线网页', extensions: ['html'] }, { name: '网页与媒体压缩包', extensions: ['zip'] }],
     })
     if (choice.canceled || !choice.filePath) return null

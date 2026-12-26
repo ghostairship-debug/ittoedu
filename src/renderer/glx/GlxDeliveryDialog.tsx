@@ -14,6 +14,7 @@ import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared
 import './GlxDeliveryDialog.css'
 
 type Receipt = GlxDeliveryReceipt & { copy?: IndependentCopyReceipt }
+type DeliveryResult = (Receipt & { reader?: { revision?: number } }) | { embedded: number }
 interface Props {
   open?: boolean
   offlineOnly?: boolean
@@ -73,7 +74,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
   const [locked, setLocked] = useState(protectedByPassword)
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [result, setResult] = useState<Receipt | { embedded: number } | null>(null)
+  const [result, setResult] = useState<DeliveryResult | null>(null)
   const [error, setError] = useState('')
   const [navigationError, setNavigationError] = useState('')
   const [pendingAction, setPendingAction] = useState<'delivery' | 'navigation'>()
@@ -247,7 +248,7 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
       if (receipt) {
         clearPasswords()
         setPdfPreview(undefined)
-        setResult(receipt)
+        setResult(request.type === 'reader' ? { ...receipt, reader: { revision } } : receipt)
       }
     } catch (cause) {
       if (mode === 'project') clearPasswords()
@@ -289,8 +290,12 @@ export function GlxDeliveryDialog({ open = true, offlineOnly, project: draft, di
         <strong><CircleCheck size={17} />当前稿已嵌入 {result.embedded} 处引用</strong>
         <div>未选引用保持不变。可在编辑区一次撤销，或保存工程以保留这次修改。</div>
       </div> : result ? <div className="glx-delivery__receipt" role="status">
-        <strong><CircleCheck size={17} />{result.printed ? '已发送至打印机' : '已保存到'}</strong>
+        <strong><CircleCheck size={17} />{result.printed ? '已发送至打印机' : result.reader
+          ? result.path?.toLowerCase().endsWith('.zip') ? '已导出读者网页包' : '已导出读者网页副本'
+          : '已保存到'}</strong>
         {result.path && <div>{result.path}</div>}
+        {result.reader && dirty && <p>工程仍有未保存的修改。</p>}
+        {result.reader && result.reader.revision !== revision && <p>导出后工程有改动。如需更新读者版，请重新导出。</p>}
         {result.pageCount != null && <div>共 {result.pageCount} 张</div>}
         {result.copy && <div>原稿保持打开。副本已转换 {result.copy.converted ?? 0} 处引用，仍有 {result.copy.remaining ?? 0} 处外部引用。</div>}
         {result.warnings?.map((message, i) => <p key={i}>{message}</p>)}

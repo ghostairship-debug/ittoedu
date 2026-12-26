@@ -1350,7 +1350,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         await history('undo', true)
       }} />}
     {dialog === 'offline' && <GlxDeliveryDialog offlineOnly project={project} files={[]} protectedByPassword={false}
-      dirty={snapshot.dirty} onReaderNavigation={onReaderNavigation} onClose={() => setDialog(undefined)}
+      dirty={snapshot.dirty} revision={snapshot.revision} onReaderNavigation={onReaderNavigation} onClose={() => setDialog(undefined)}
       deliver={request => glx({ type: 'deliver', ...scope, request })} />}
     <GlxDeliveryDialog selectedPages={map?.pages ?? selectedPages} sourcePath={focus?.path ?? host.path} key={'delivery:' + documentId + ':' + snapshot.epoch}
       open={dialog === 'deliver' || dialog === 'retry-project'} project={project}

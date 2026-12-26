@@ -367,8 +367,8 @@ it('locates a shared original without guessing a placement and retries against t
   const onClose = vi.fn(), onLocate = vi.fn(), onBindings = vi.fn()
   const submitDraft = vi.fn().mockRejectedValueOnce(new Error('网页导出未完成：请选择公开格。\n相关原件 · 资料/表.xlsx\n请修正后重新交付。'))
     .mockResolvedValue({ path: 'D:/简报.html' })
-  const view = (open: boolean, revision: number) => <GlxDeliveryDialog open={open} files={Object.keys(project.files)}
-    project={project} revision={revision} dirty protectedByPassword={false} onClose={onClose} onBindings={onBindings} onLocate={onLocate}
+  const view = (open: boolean, revision: number, dirty = true) => <GlxDeliveryDialog open={open} files={Object.keys(project.files)}
+    project={project} revision={revision} dirty={dirty} protectedByPassword={false} onClose={onClose} onBindings={onBindings} onLocate={onLocate}
     deliver={request => submitDraft(revision, request)} />
   const ui = render(view(true, 6))
   expect(screen.getByText(/含未保存修改/)).toBeVisible()
@@ -389,6 +389,15 @@ it('locates a shared original without guessing a placement and retries against t
   submit('导出网页')
   expect(await screen.findByText('D:/简报.html')).toBeVisible()
   expect(submitDraft).toHaveBeenLastCalledWith(7, { type: 'reader', profile: 'enhanced', protection: { preventCopy: true, visibleWatermark: '本月' } })
+  const receipt = screen.getByRole('status')
+  expect(receipt).toHaveTextContent('已导出读者网页副本')
+  expect(receipt).toHaveTextContent('工程仍有未保存的修改')
+  ui.rerender(view(true, 7, false))
+  expect(receipt).not.toHaveTextContent(/未保存|重新导出/)
+  ui.rerender(view(true, 8, false))
+  expect(receipt).toHaveTextContent('导出后工程有改动')
+  expect(receipt).toHaveTextContent('D:/简报.html')
+  expect(receipt).not.toHaveTextContent('未保存')
 })
 
 it('embeds only the checked Office source in the live project without saving a separate copy', async () => {

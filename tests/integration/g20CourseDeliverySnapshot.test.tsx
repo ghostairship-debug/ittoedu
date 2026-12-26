@@ -23,16 +23,20 @@ it('keeps the suggested reader path and output bound to the chosen GLX when anot
   const h = await programSession({ [path]: '<p>甲班</p>' })
   dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true })
   expect(await deliver(h)).toBeNull()
-  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: '原件联动.html' }))
+  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: '原件联动 - 读者版.html' }))
   await h.save('第一课.甲班.glx')
   const destination = join(h.root, '第一课.甲班.html')
+  const previous = join(h.root, '第一课.甲班 - 读者版.html')
+  await writeFile(previous, '上次交付')
   dialog.showSaveDialog.mockImplementationOnce(async () => {
     const other = await h.host.createGlx(projectModel({ [path]: '<p>乙班</p>' }))
     await h.host.saveGlx(other.documentId, join(h.root, '乙班.glx'))
     return { canceled: false, filePath: destination }
   })
   expect(await deliver(h)).toMatchObject({ path: destination })
-  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: destination }))
+  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(),
+    expect.objectContaining({ defaultPath: join(h.root, '第一课.甲班 - 读者版-2.html') }))
+  expect(await readFile(previous, 'utf8')).toBe('上次交付')
   const output = await readFile(destination, 'utf8')
   expect(output).toContain('甲班')
   expect(output).not.toContain('乙班')
