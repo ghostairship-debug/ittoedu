@@ -135,6 +135,11 @@ export interface DocumentTabsController {
   sendContextualCommand(path: string, instruction: string, target: ContextualEditTarget): void
 }
 
+// Queued React updates must not close over an editor handle and its document snapshots.
+function linkTabDocument(id: string, documentId: string) {
+  return (current: LessonFileTab[]) => current.map(tab => tab.id === id ? { ...tab, documentId } : tab)
+}
+
 /** Owns only transient document-tab state and document-session lifecycles. */
 export function useDocumentTabsController({ documentPort, mediaFiles }: {
   documentPort: RecoverableDocumentFilePort
@@ -449,8 +454,12 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (!editor) { documents.current.delete(id); return }
     documents.current.set(id, editor)
     const follow = () => {
+      if (documents.current.get(id) !== editor) return
       const documentId = editor.session.documentId
-      if (documentId) setTabs(current => current.some(tab => tab.id === id && tab.documentId !== documentId) ? current.map(tab => tab.id === id ? { ...tab, documentId } : tab) : current)
+      if (!documentId || !tabsRef.current.some(tab => tab.id === id && tab.documentId !== documentId)) return
+      const link = linkTabDocument(id, documentId)
+      tabsRef.current = link(tabsRef.current)
+      setTabs(link)
     }
     subscriptions.current.set(id, editor.session.subscribe(follow)); follow()
   }

@@ -70,6 +70,38 @@ it('M02 tabs use DocumentId for untitled siblings and a late GLX activation cann
   expect(await result.current.closeTab(result.current.tabs.find(tab => tab.id === glx.documentId && tab.glx)!)).toBe(false)
   expect(result.current.tabs.some(tab => tab.id === glx.documentId && tab.glx)).toBe(true)
 })
+it('follows only the current editor and preserves same-batch rebinding and sibling edits', async () => {
+  const h = await fixture()
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: h.port }))
+  await act(async () => { await result.current.createText(); await result.current.createText() })
+  const original = result.current.tabs, id = original[0]!.id, sibling = original[1]!.id
+  const bind = result.current.editorRef(id)
+  function editor() {
+    let notify!: () => void
+    const stop = vi.fn()
+    const session = { documentId: id, subscribe(listener: () => void) { notify = listener; return stop } }
+    const handle = { session } as unknown as NonNullable<Parameters<typeof bind>[0]>
+    return { handle, session, stop, notify: () => notify() }
+  }
+  const first = editor(), next = editor()
+  act(() => { bind(first.handle); first.notify(); first.notify() })
+  expect(result.current.tabs).toBe(original)
+  act(() => {
+    bind(next.handle)
+    next.session.documentId = 'temporary'; next.notify()
+    result.current.updateDirty(sibling, true)
+    next.session.documentId = id; next.notify()
+    first.session.documentId = 'obsolete'; first.notify()
+  })
+  expect(first.stop).toHaveBeenCalledTimes(1)
+  expect(result.current.tabs.map(tab => tab.documentId)).toEqual([id, sibling])
+  expect(result.current.tabs[1]!.dirty).toBe(true)
+  act(() => { next.session.documentId = 'replacement'; next.notify() })
+  expect(result.current.tabs[0]!.documentId).toBe('replacement')
+  act(() => { bind(null); next.session.documentId = 'detached'; next.notify() })
+  expect(next.stop).toHaveBeenCalledTimes(1)
+  expect(result.current.tabs[0]!.documentId).toBe('replacement')
+})
 it('distinguishes HTML choices only while their untitled names collide', async () => {
   const h = await fixture()
   const { result } = renderHook(() => useDocumentTabsController({ documentPort: h.port }))
