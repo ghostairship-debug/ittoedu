@@ -144,7 +144,7 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
       || currentFile.model.kind === 'text' && !currentFile.model.resources.glx)
     && workspaceTools.some(t => t.name === 'file.save')
     ? { documentId: currentFile.documentId, epoch: currentFile.epoch, revision: currentFile.revision,
-        path: currentFile.binding.path, html: isHtmlDocument(currentFile) }
+        path: currentFile.binding.path, html: isHtmlDocument(currentFile), basis: current.manuscript?.snapshot ?? currentFile }
     : undefined
   if (revisionTarget) {
     const patch = workspaceTools.findIndex(t => t.name === 'file.patch')

@@ -4,6 +4,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
 import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/preparePortableHtml'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { sourceResourceFiles } from '../documentSourceResources'
 
 /** Use the same current document and local dependency capture as manual
  * export. A grant to a single external file gives no access to neighbours.
@@ -27,5 +28,18 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
         return (await host.agentFiles.readCurrentMaterial(access, path.resolve(base, relative))).bytes
       } }) }
   const warnings = portableHtmlWarnings(captured.closure)
-  return { bytes: await preparePortableHtml(captured, warnings, options), warnings }
+  const bytes = await preparePortableHtml(captured, warnings, options)
+  // A normal export can use open drafts. A host delivery pinned to a saved
+  // revision must also check the bytes actually captured from those drafts.
+  function matchesSavedSources() {
+    const files = sourceResourceFiles(model.resources)
+    if (files.size !== captured.closure.siblingFiles.size) return false
+    for (const [name, expected] of files) {
+      const actual = captured.closure.siblingFiles.get(name)
+      if (!actual || Buffer.compare(actual, expected) !== 0
+        || base && host.registry.findOpenFile(path.resolve(base, name))?.readIdentity().dirty) return false
+    }
+    return true
+  }
+  return { bytes, warnings, matchesSavedSources }
 }

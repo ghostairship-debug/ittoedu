@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 [后续第一批](INTERACTIVE_CREATION_PLAN.md#batch1)已交本机试用。停在真人上手验收，第二批等用户反馈和决定。保留[上一版构建、两份原件和独立网页](benchmarks/interactive-creation-1226.md)。没有待自动启动的开发、模型实验或发布。
+2026-12-26 [第二批](INTERACTIVE_CREATION_PLAN.md#batch2)提交联合审查后暂停。试用入口为 `output/interactive-1226-batch2/启动果铃工作台.cmd`，第一批仍保留。唯一新题《转角风筝铺》已结。实发中合并交付被跳过，分步完成后通过断网独验。后续修订只做离线验证，不把离线通过计作实发成功。等待用户审查意见，不自动开发、实发或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 
@@ -34,5 +34,5 @@
 本轮启动指令已执行。后续另有具体委托时可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。交互内容首版的交付和边界见 docs/development-plan/benchmarks/interactive-creation-1226.md。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch2 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

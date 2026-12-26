@@ -7,15 +7,18 @@ import { serializeModelPayload } from '../../src/main/workbench/providers/ModelP
 import type { ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
+const expand = { name: 'tools.load', input: {} }
 const deliver = { name: 'file.deliver', input: { path: 'demo.js' } }
 const code = '  \n  export const ONLY_IN_THE_FILE = 47\n  '
+const direct = (turn: number) => turn === 1 ? expand : turn === 2 ? deliver : code
 
 function checkAuthorTurn(requests: ModelRequest[], ...originals: string[]) {
-  expect(requests).toHaveLength(2)
-  expect(requests[0].tools?.map(t => t.name)).toContain(deliver.name)
-  const [first, author] = requests.map(request => JSON.parse(serializeModelPayload(request)))
+  expect(requests).toHaveLength(3)
+  expect(requests[0].tools?.map(t => t.name)).not.toContain(deliver.name)
+  expect(requests[1].tools?.map(t => t.name)).toContain(deliver.name)
+  const [first, expanded, author] = requests.map(request => JSON.parse(serializeModelPayload(request)))
   expect(author.tools ?? []).toHaveLength(0)
-  for (const request of [first, author]) {
+  for (const request of [first, expanded, author]) {
     const prompt = JSON.stringify(request.messages)
     for (const original of originals) expect(prompt.split(JSON.stringify(original).slice(1, -1))).toHaveLength(2)
   }
@@ -23,7 +26,7 @@ function checkAuthorTurn(requests: ModelRequest[], ...originals: string[]) {
 }
 
 it.each([false, true])('delivers an inline text attachment once per request (with a pinned note: %s)', async mixed => {
-  const { send, requests, materials, workspaceRoot } = await creationWorkspace(turn => turn === 1 ? deliver : code)
+  const { send, requests, materials, workspaceRoot } = await creationWorkspace(direct)
   const schedule = '小熊剧场 22 分钟\n白兔剧场 25 分钟'
   const attachment = await materials.receiveBytes({ name: '剧目.txt', source: { kind: 'file' }, bytes: Buffer.from(schedule) })
   const note = '两场联演，不计转场时间。'
@@ -58,8 +61,8 @@ it('keeps a source-only text attachment available to file.read without offering 
   expect(await readdir(workspaceRoot)).toEqual([])
 })
 
-it('binds the second response to one new file in the same run and keeps the source out of chat', async () => {
-  const { send, requests, runs, workspaceRoot } = await creationWorkspace(turn => turn === 1 ? deliver : code)
+it('binds the author response after discovery to one new file in the same run and keeps the source out of chat', async () => {
+  const { send, requests, runs, workspaceRoot } = await creationWorkspace(direct)
   const brief = '书屋课表\n只列公开场次', csv = '剧名,时长\n小熊,47'
   await writeFile(join(workspaceRoot, 'brief.txt'), brief)
   await writeFile(join(workspaceRoot, 'rows.csv'), csv)
@@ -68,7 +71,7 @@ it('binds the second response to one new file in the same run and keeps the sour
   expect(checkAuthorTurn(requests, brief, csv)).toContain(instruction)
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
   expect(end.requests.map(r => r.requestId)).toEqual(requests.map(r => r.requestId))
-  expect(end.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual([deliver.name])
+  expect(end.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual([expand.name, deliver.name])
   expect(end.workflow).toBeUndefined()
   expect(await readFile(join(workspaceRoot, 'demo.js'), 'utf8')).toBe(code)
   const saved = (await runs.read(end.runId))!
@@ -78,7 +81,7 @@ it('binds the second response to one new file in the same run and keeps the sour
 })
 
 it('uses the pinned unsaved Markdown source and leaves the original draft and disk untouched', async () => {
-  const { host, workspaceRoot, requests, send } = await creationWorkspace(turn => turn === 1 ? deliver : code)
+  const { host, workspaceRoot, requests, send } = await creationWorkspace(direct)
   await host.files.registerRoot(workspaceRoot)
   const file = join(workspaceRoot, '剧目.md')
   await writeFile(file, '旧稿时长三十分钟')
@@ -109,9 +112,9 @@ it('keeps an ordinary source example in chat without creating a file', async () 
 it.each(['stop', 'length'])('does not publish a stopped or incomplete author response (%s)', async reason => {
   let stopping: Promise<unknown> | undefined
   const fixture = await creationWorkspace(turn => {
-    if (turn === 1) return deliver
-    if (turn === 2 && reason === 'length') return { content: code, finishReason: 'length' }
-    if (turn === 2) stopping = fixture.stop()
+    if (turn < 3) return direct(turn)
+    if (turn === 3 && reason === 'length') return { content: code, finishReason: 'length' }
+    if (turn === 3) stopping = fixture.stop()
     return code
   })
   const end = await fixture.send('请新建 demo.js，导出数字 47。')
@@ -125,11 +128,11 @@ it.each(['stop', 'length'])('does not publish a stopped or incomplete author res
 })
 
 it('does not overwrite an existing file or report the new source as saved', async () => {
-  const { workspaceRoot, requests, send } = await creationWorkspace(turn => turn === 1 ? deliver : code)
+  const { workspaceRoot, requests, send } = await creationWorkspace(direct)
   const path = join(workspaceRoot, 'demo.js')
   await writeFile(path, 'export const original = true')
   const end = await send('请新建 demo.js，导出数字 47。')
-  expect(requests[0].tools?.map(t => t.name)).toContain(deliver.name)
+  expect(requests[1].tools?.map(t => t.name)).toContain(deliver.name)
   expect(await readFile(path, 'utf8')).toBe('export const original = true')
   expect(hasConfirmedWork(end)).toBe(false)
   expect(end.status).not.toBe('completed')

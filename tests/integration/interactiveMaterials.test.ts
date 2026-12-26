@@ -10,7 +10,8 @@ it('starts a new original after discussion with the current pins and prior agree
   const question = '先讨论，浮标应显示哪种单位？', answer = '建议使用厘米。'
   const target = '标记.js', code = 'export const level = 75'
   const { workspaceRoot, requests, runs, send } = await creationWorkspace(turn => turn === 1 ? answer
-    : turn === 2 ? { name: 'file.deliver', input: { path: target } } : code)
+    : turn === 2 ? { name: 'tools.load', input: {} }
+    : turn === 3 ? { name: 'file.deliver', input: { path: target } } : code)
   const note = '只用东岸读数', table = '地点,米\n东岸,0.75'
   const pins = ['要求.txt', '观测.csv']
   await writeFile(join(workspaceRoot, pins[0]), note)
@@ -30,10 +31,11 @@ it('starts a new original after discussion with the current pins and prior agree
   await writeFile(join(workspaceRoot, pins[1]), table)
   const instruction = '按刚才商量的单位和最新资料生成标记.js。'
   const end = await send(instruction, pins, [], [], context)
-  expect(requests[1].tools?.map(t => t.name)).toContain('file.deliver')
+  expect(requests[1].tools?.map(t => t.name)).not.toContain('file.deliver')
+  expect(requests[2].tools?.map(t => t.name)).toContain('file.deliver')
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  expect(requests).toHaveLength(3)
-  expect(requests[2].tools ?? []).toHaveLength(0)
+  expect(requests).toHaveLength(4)
+  expect(requests[3].tools ?? []).toHaveLength(0)
   for (const request of requests.slice(1)) {
     const prompt = JSON.stringify(request.messages)
     for (const value of [question, answer, note, table, instruction])

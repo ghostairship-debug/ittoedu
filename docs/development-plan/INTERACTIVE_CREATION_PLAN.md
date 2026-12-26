@@ -7,7 +7,7 @@
 <a id="batch1"></a>
 ## 12 月 26 日后续两批
 
-**第一批交本机试用版，交付即暂停。** 从 `873ec0a49` 接续。只用离线聚焦回归、类型检查和隔离的真实桌面验收。保留上一版、原始材料、历史回执与人工修改。
+**第一批已交本机试用版。** 从 `873ec0a49` 接续，以 `eab186857` 收口。该批只用离线聚焦回归、类型检查和隔离的真实桌面验收。保留上一版、原始材料、历史回执与人工修改。
 
 | 顺序 | 执行动作 | 完成依据 |
 |---|---|---|
@@ -16,7 +16,23 @@
 | 3 | 可用时直接提供多文件创作，展开通用工具后仍能使用。作者选用共享约定和实际依赖，也可直接写文件 | 核对首轮、展开后的目录和真实本地工作流执行。并行作者收到同一委托、材料和共享约定，下游拿到已完成的上游内容 |
 | 4 | 仅根据明确的交付调用连续保存、导出与检查。短名只匹配唯一可见控件 | 核实各次写入、保存、导出与动作回执。重名不猜，旧句柄不复用，未确认的动作不重放 |
 
-**第二批等待真人试用后的决定。** 若仍需要验证自主发现和返修，另选只有运行后才显现的缺陷。只有确实能改变方案取舍时才申请新的定向实发，预先明确质量、时长和费用范围。首创不再沿用截断样本排名。沿用已结及未知请求不重发的约定。
+<a id="batch2"></a>
+### 第二批定向修复
+
+[前置三题](file:///D:/Guoling-Acceptance/batch2-eval-1226/report.md)均在限时内交齐并通过独立断网实操。芦湾听蛙用 23 发、577.798 秒，未选并行编排。云影暗房用 5 发、42.797 秒，9 步均执行且 3 条预期全命中，整体却报未验证。丝网套色台用 16 发、128.225 秒，暴露仅改依赖时入口刷新导致交付跳过。联合评审后只改以下三处。
+
+- [同版交付](../../src/main/workbench/execution/revisionDelivery.ts)先核全部成员、入口绑定和脏态。干净入口的每次修订须能沿文档历史追到本次已回执的依赖写入。入口未存手改保留原修订保存。打包期间改稿或改动磁盘依赖，写出前拒绝。
+- [实操汇总](../../src/core/tools/ViewActionTools.ts)要求全步执行且观察完整，至少一条预期或已确认目标，全部命中。纯操作仍未验证。回执给出总步数和从 0 起的执行、预期、命中步骤。已有文字仍不能证明操作生效，同时给本步观察到的前后变化。
+- [普通首轮](../../src/main/workbench/execution/ordinaryEntry.ts)收起 `file.deliver`，原有资格下单独展开通用工具仍可单件直返，多一次展开请求。`html.create` 维持原边界，编排可选。离线导出说明明确本地 CSS、JS 和图片自动内嵌。
+
+**第二批收口，等待正式联合审查。** 双击[本机试用入口](file:///D:/果铃工作台/output/interactive-1226-batch2/启动果铃工作台.cmd)，沿用仓库 Electron。未发布。[实发与回放报告](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)区分以下两个构建。
+
+| 证据 | 实际结果 |
+|---|---|
+| 唯一实发 [转角风筝铺](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/metrics.json)，构建 `2026-12-26T11-21-08-053Z-eab186857af7` | Astra High 默认档，7/7 请求完成，32.945 秒，非缓存输入 9,832、缓存输入 35,819、输出 561。两轮分别改 CSS 和数据，末项明确合并交付。宿主锁定修订 1，保存时版本冲突，合并交付跳过。随后读到修订 2，分步保存、导出和实测。两步均执行，末步预期命中，汇总通过。入口原文不变，原件与[单页](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/standalone/春风单.html)的断网桌面和竖屏触控仿真均通过 |
+| 修补后[隔离 Electron 回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/desktop/trial-THf4Lb/report.json)，最终构建 `2026-12-26T11-26-49-686Z-eab186857af7` | 离线复现末次写入后刷新晚于交付核版的冲突。改用现有读取路径先同步干净入口，再验证每次刷新。回放中两次外部依赖刷新均保持入口正文，修订 0→1→2。合并保存和导出同为修订 2，3 步观察完整且均执行，唯一预期在末步命中。空目录单页只请求自身。未再实发，最终版真模型合并路径仍待实证 |
+
+[回归](../../tests/integration/ordinaryReply.test.ts)覆盖并发手改、意外保存、外部依赖改动、打包期间变化和双刷新。[原版隔离对照](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/baseline-checks/README.md)同样报告 G20 边界仍要求 `GlxPageRail` 直接引用 `projectEdit`，另有 7 个合同 schema 和 manifest 过期。按本批范围保留，未放宽检查。TypeScript 三项和 AI 能力清单通过。
 
 ### 第一批收口
 
@@ -71,7 +87,7 @@
 | C　共编与接续 | 把当前稿、差异、可写范围和关联版本交给续改。分别处理用户正在改、文件已变化、停下再继续。保留撤销和工作区内未受影响的内容 | [当前版本](../../src/main/workbench/execution/effectivePageDraft.ts) · [既有交件](../../src/main/workbench/execution/existingDelivery.ts) |
 | D　动作与动态观察 | 复用鼠标、键盘、触摸、拖动和局部截图。一次输入可取得同一动作的前态、过渡和后态。迟到结果可补看，不因暂未看到就再点一次。变化默认随已有请求投递 | [动作](../../src/main/workbench/observation/HtmlActionService.ts) · [增量](../../src/main/workbench/execution/observationModelInput.ts) |
 | E　定位与连续画面 | 让模型从选区或画面追到有依据的实例、共享定义、事件、资源或源码。Canvas、WebGL 至少提供局部像素、真实输入坐标和关键帧，可按需借助标准调试手段。无法映射时说明边界 | [编辑器位置](../../src/renderer/documentFiles/html/htmlRegionTargets.ts) · [预览来源](../../src/main/workbench/observation/htmlInspectionSource.ts) |
-| F　局部返修 | 复用已取得的错误、差异、可见事实和源码区间，允许模型一次交补丁或先补查。修后复用未变化的结果。只有实质缺陷或明显改善才进入返修，取舍归主创 | [故障定位](../../src/main/workbench/execution/pageFaultSlicer.ts) · [局部返修](../../src/main/workbench/execution/pageScriptRepair.ts) |
+| F　局部返修 | 复用已取得的错误、差异、可见事实和源码区间，允许模型一次交补丁或先补查。修后复用未变化的结果。只有实质缺陷或明显改善才进入返修，取舍归主创 | [故障定位](../../src/main/workbench/execution/pageFaultSlicer.ts) · [局改交付](../../src/main/workbench/execution/revisionDelivery.ts) · [复验](../../src/main/workbench/execution/pageDelivery.ts) |
 | G　保存与交付 | 逐件确认原稿、导出件、所用资源及真实保存版本。支持续改后重新生成受影响的交付件。冷开后能继续编辑，在干净目录验证运行 | [交付服务](../../src/main/workbench/delivery/DocumentDeliveryService.ts) · [页面交付](../../src/main/workbench/execution/pageDelivery.ts) |
 | H　主线集成与实物验证 | 单一负责人接通普通聊天到上述能力，独立验证者从第一份可运行稿开始实际操作。发现问题回到对应责任处，修复后继续同一份作品 | [执行器](../../src/main/workbench/execution/ExecutionEngine.ts) · [前轮实物与边界](benchmarks/creation-handoff-1226.md) |
 

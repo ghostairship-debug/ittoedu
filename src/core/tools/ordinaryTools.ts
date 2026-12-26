@@ -25,6 +25,7 @@ export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
 export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
+const offlineHtmlHint = 'format="html-offline" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。'
 const definitions = [
   { name: 'file.list', description: '工作区根目录用 {}，子目录传 path。可传 query、limit、cursor。列作业用 source=jobs，GLX 工程用 source=project。pages、representation 用于 source=material。', inputSchema:
     fields({ source: choice(...searchable, 'jobs'), sourceId: text, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
@@ -42,7 +43,7 @@ const definitions = [
       retry: text, omit: array(number) }) },
   { name: 'file.save', description: '用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: '导出读者版。独立 HTML 仅支持 html-offline。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
+  { name: 'document.export', description: '导出读者版。' + offlineHtmlHint + '独立 HTML 仅支持此格式。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
       options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
@@ -66,7 +67,7 @@ export type OrdinaryToolName = typeof definitions[number]['name']
 export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryToolName })[] = definitions
 
 export const standaloneHtmlExport: ModelToolDefinition = {
-  name: 'document.export', description: '将独立 HTML 导出为离线读者网页，destination 为 HTML 路径。可编辑源文件需单独保存。',
+  name: 'document.export', description: offlineHtmlHint + 'destination 为 HTML 路径。可编辑源文件需单独保存。',
   inputSchema: fields({ target: text, destination: text, format: choice('html-offline'),
     options: fields({ readerProfile: choice('safe', 'enhanced') }) }),
 }

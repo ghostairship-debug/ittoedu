@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "c0ff376d64599bbefa4fc1554f0c7f47f1a6da5a7aa4df64b7c30b6f711f1a57",
+  "semanticVersion": "6943dddef13803e8ef0886f9680c211bf785dd4b03edaec85d07a7581bbfd4a7",
   "entries": [
     {
       "id": "ask_user",
@@ -182,7 +182,7 @@
         "html",
         "markdown"
       ],
-      "summary": "导出读者版。独立 HTML 仅支持 html-offline。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
+      "summary": "导出读者版。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。独立 HTML 仅支持此格式。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
     },
     {
       "id": "file.archive",
@@ -2224,7 +2224,7 @@
         "html",
         "markdown"
       ],
-      "summary": "预览点击、输入、持续按键或鼠标/触摸拖动，1 至 12 步。持续动作默认看关键帧，只需状态用 detail=state。按 label、可选 role 定位，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。"
+      "summary": "预览点击、输入、持续按键或鼠标/触摸拖动，1 至 12 步。持续动作默认看关键帧，只需状态用 detail=state。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。"
     },
     {
       "id": "view.observe",

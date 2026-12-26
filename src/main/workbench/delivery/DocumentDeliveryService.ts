@@ -7,6 +7,8 @@ import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import type { prepareGlxReader } from '../glx/GlxDelivery'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { readDocumentFileVersion } from '../documentJournal'
+import { sourceResourcesCurrent } from '../documentSourceResources'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
 import type { DocumentDeliveryServicePort, ExportFormat, ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
@@ -31,7 +33,7 @@ export interface DocumentDeliveryServiceOptions {
   /** null leaves a generated artifact in the receipt without claiming disk delivery. */
   resolveExportDestination(input: { runId: string; snapshot: DocumentSnapshot; requested?: string; format: ExportFormat; suggestedName: string }): Promise<string | null>
   buildHtml?(runId: string, snapshot: DocumentSnapshot, options?: { readerProfile?: 'safe' | 'enhanced'; signal?: AbortSignal }):
-    Promise<{ bytes: Uint8Array; warnings: readonly string[] }>
+    Promise<{ bytes: Uint8Array; warnings: readonly string[]; matchesSavedSources?: () => boolean }>
   writer: {
     /** Must reject an existing destination and atomically publish complete bytes. */
     writeNew(filename: string, bytes: Uint8Array, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
@@ -189,6 +191,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         || input.expectedRevision !== undefined && snapshot.revision !== input.expectedRevision)
         throw new Error('未能取得已选的工程修订，未导出其他版本。')
       let bytes: Uint8Array, warnings: readonly string[]
+      let matchesSavedSources: (() => boolean) | undefined
       let reader: Awaited<ReturnType<typeof prepareGlxReader>> | undefined
       const archive = input.format === 'web-package'
       const readerProfile = input.options?.readerProfile
@@ -212,6 +215,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         if (!built.bytes.byteLength) throw new Error('网页为空，未导出。')
         bytes = built.bytes
         warnings = built.warnings
+        matchesSavedSources = built.matchesSavedSources
       }
       const current = await this.options.documents.read(input.documentId)
       if (current.epoch !== snapshot.epoch || documentDigest(current.binding) !== documentDigest(snapshot.binding))
@@ -232,7 +236,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       const write = () => this.options.documents.withFileLease(input.documentId, async read => {
         const final = read()
         if (final.epoch !== snapshot.epoch || documentDigest(final.binding) !== documentDigest(snapshot.binding)
-          || input.expectedRevision === undefined && final.revision !== snapshot.revision)
+          || (input.expectedRevision === undefined || !reader) && final.revision !== snapshot.revision)
           throw new Error('导出写盘前文档身份或文件绑定已变化')
         signal?.throwIfAborted()
         await this.options.assertExportTarget?.(filename)
@@ -248,6 +252,14 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
             { status: 'writing', path: filename, contentSha256, publicationIdentity, receipt: generated })
         }
         signal?.throwIfAborted()
+        // Only GLX can export a pinned historical revision. A saved HTML
+        // revision includes the dependencies that its save just captured.
+        if (!reader && input.expectedRevision !== undefined && !snapshot.dirty && snapshot.binding.kind === 'file') {
+          const { path: file, version } = snapshot.binding
+          if (await readDocumentFileVersion(file, snapshot.model.kind) !== version
+            || !await sourceResourcesCurrent(path.dirname(file), snapshot.model.resources) || matchesSavedSources?.() === false)
+            throw new Error('导出写盘前网页或关联文件已变化')
+        }
         await prepared(null) // Without publication proof, a lost acknowledgement remains queryable as unknown.
         const publish = () => {
           if (reader && archive) {

@@ -57,8 +57,8 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
   const base = definitions.slice()
-  const extraDefinitions = offer === 'direct' ? [fileDelivery, generalEntry]
-    : offer === 'expanded' ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0]] : []
+  const extraDefinitions = offer === 'direct' ? [generalEntry]
+    : offer === 'expanded' ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0], fileDelivery] : []
   for (const tool of extraDefinitions) definitions.push({
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   })
@@ -83,7 +83,7 @@ function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra:
   expectStaticTools(packets.slice(createAt + 1), extra)
 }
 
-// Calling a general tool consumes the first turn's one-file return slot.
+// After a lookup the original brief no longer contains every fact.
 function expectToolsAfterLookup(packets: Body[]) {
   expectStaticTools(packets.slice(0, 1), [], undefined, 'direct')
   expectStaticTools(packets.slice(1))
@@ -2291,11 +2291,12 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'file.deliver', 'html.create', 'tools.load'].map(wire))
-  expectStaticTools(h.bodies.slice(1), ['view.observe', 'view.check'], 'empty', 'expanded')
+  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
+  expectStaticTools(h.bodies.slice(1, 2), ['view.observe', 'view.check'], 'empty', 'expanded')
+  expect(h.bodies[2].tools).toEqual(h.bodies[1].tools?.filter(t => t.function.name !== wire('file.deliver')))
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
-      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create'],
+      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create', 'file.deliver'],
     } } },
     { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
   ])
@@ -2786,7 +2787,7 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests).toHaveLength(6)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expect(requests[0].tools.map(tool => tool.name)).toEqual(['file.write', 'file.deliver', 'html.create', 'tools.load'].map(wire))
+  expect(requests[0].tools.map(tool => tool.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
   expectToolsAfterCreation(requests.slice(1), 0, [...deliveryTools, 'view.observe', 'view.check'], 'expanded')
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)

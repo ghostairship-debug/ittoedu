@@ -7,7 +7,7 @@ import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
-import { viewCheckTargets, type ViewCheckReceipt } from './ViewActionTools'
+import { viewCheckTargets, viewStepChanges, type ViewCheckReceipt } from './ViewActionTools'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -90,28 +90,6 @@ function contentApplyFileNavigation(result: ToolResult): Record<string, unknown>
   return navigation
 }
 
-// Compare the two captures of this step, never an earlier task or the desktop
-// screenshot. A changed string is evidence to inspect, not a passed assertion.
-function stepChanges(before: ToolResult | undefined, after: ToolResult) {
-  const text = (frame: ToolResult | undefined) => {
-    if (frame?.kind !== 'read' || !record(frame.data)) return
-    const data = record(frame.data.fullObservation) ? frame.data.fullObservation : frame.data
-    const strings = new Set<string>()
-    const add = (s: unknown) => { if (typeof s === 'string' && s.trim()) strings.add(s.trim()) }
-    if (Array.isArray(data.structure)) data.structure.forEach(add)
-    if (Array.isArray(data.elements)) for (const item of data.elements) {
-      add(item.label); add(item.text); add(item.value)
-    }
-    return strings
-  }
-  const a = text(before), b = text(after)
-  if (!a || !b) return
-  const diff = (from: Set<string>, to: Set<string>) =>
-    [...from].filter(s => !to.has(s)).slice(0, 6).map(s => s.length > 160 ? s.slice(0, 160) + '…' : s)
-  const appeared = diff(b, a), disappeared = diff(a, b)
-  if (appeared.length || disappeared.length) return { appeared, disappeared }
-}
-
 /** An observation may be projected as state or as an image with the same
  * sampled issues. Keep the original target and geometry in both forms. */
 export function previewIssueFacts(data: unknown) {
@@ -158,7 +136,7 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
         ...(initial?.kind === 'error' ? { initial: { code: initial.code, message: initial.message } } : {}),
         steps: steps.map(({ result, ...step }, index) => ({
           ...step,
-          changes: stepChanges(index ? steps[index - 1]!.result : initial, result),
+          changes: step.changes ?? viewStepChanges(index ? steps[index - 1]!.result : initial, result),
           ...problems(result, step.index),
           ...(result.kind === 'error' ? { code: result.code, message: result.message } : {}),
           ...((result.kind === 'read' || result.kind === 'error') && record(result.data) ? {
@@ -195,11 +173,12 @@ export function projectObservationResult(name: string, result: ToolResult, { det
     const { steps, ...check } = data.check
     // Preserve the original zero-based indexes even when an intermediate
     // frame is folded. Applying input and matching an assertion are distinct.
-    const appliedSteps = steps.filter(step => step.actionReceipt?.application === 'applied').map(step => step.index)
-    const matchedSteps = steps.filter(step => step.expectation?.status === 'matched').map(step => step.index)
+    const appliedSteps = check.appliedSteps ?? steps.filter(step => step.actionReceipt?.application === 'applied').map(step => step.index)
+    const expectedSteps = check.expectedSteps ?? steps.filter(step => step.expectation).map(step => step.index)
+    const matchedSteps = check.matchedSteps ?? steps.filter(step => step.expectation?.status === 'matched').map(step => step.index)
     const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors
       || step.controlChange || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
-    data.check = { ...check, stepCount: steps.length, appliedSteps, matchedSteps, steps: problems }
+    data.check = { ...check, stepCount: check.stepCount ?? steps.length, appliedSteps, expectedSteps, matchedSteps, steps: problems }
   }
   const sourceId = typeof read.input.sourceId === 'string' ? read.input.sourceId : undefined
   const nodes = record(raw.fullObservation) && Array.isArray(raw.fullObservation.elements)
@@ -340,7 +319,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
     const { fullObservationSource: source, actionReceipt: hit, check: batch, identity: target, ...rest } = compact.data
     const outcome = record(batch) && Array.isArray(batch.steps) ? {
       status: batch.status, fault: batch.fault, observationStep: batch.observationStep, stepCount: batch.stepCount,
-      appliedSteps: batch.appliedSteps, matchedSteps: batch.matchedSteps,
+      appliedSteps: batch.appliedSteps, expectedSteps: batch.expectedSteps, matchedSteps: batch.matchedSteps,
       steps: batch.steps.map(({ index, tool, action, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
         index, tool, action, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
         ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
@@ -389,10 +368,17 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
       for (const key of ['source', 'generation', 'image', 'viewport', 'pageIndex', 'detail']) put(fields, key, data[key])
       if (record(target) && data.currentUrl !== target.url) put(fields, 'currentUrl', data.currentUrl)
       const last = batch.steps.at(-1), step = outcome.steps.at(-1)
+      const putChanges = () => {
+        if (!last?.changes) return
+        const { appeared, disappeared } = last.changes
+        if (!put(step, 'changes', { appeared: appeared.slice(0, 2), disappeared: disappeared.slice(0, 2) }))
+          put(step, 'changes', { appeared: appeared.slice(0, 1), disappeared: disappeared.slice(0, 1) })
+      }
       if (last && step) {
         put(step, 'message', last.message)
         put(step, 'target', last.target)
         if (last.expectation) put(step.expectation, 'actual', last.expectation.actual)
+        if (last.expectation?.reason === 'already-matched') putChanges()
       }
       sample('errors', data.errors)
       sample('diagnostics', data.diagnostics)
@@ -403,11 +389,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
           put(fields, 'quickFacts', { ...facts, issues: issues.slice(0, 2), issuesTotal: issues.length })
         else put(fields, 'quickFacts', data.quickFacts)
       }
-      if (last?.changes) {
-        const { appeared, disappeared } = last.changes
-        if (!put(step, 'changes', { appeared: appeared.slice(0, 2), disappeared: disappeared.slice(0, 2) }))
-          put(step, 'changes', { appeared: appeared.slice(0, 1), disappeared: disappeared.slice(0, 1) })
-      }
+      if (last?.expectation?.reason !== 'already-matched') putChanges()
       // A target menu cannot explain an absent or pre-existing text result
       // after a confirmed hit. Keep the menu for unresolved controls.
       if (!record(hit) || hit.application !== 'applied' || last?.code

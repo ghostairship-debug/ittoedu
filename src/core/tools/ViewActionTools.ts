@@ -104,6 +104,7 @@ export interface ViewCheckStepResult {
   target?: z.infer<typeof namedTarget>
   candidates?: Pick<ObservedElement, 'handle' | 'role' | 'label' | 'within' | 'rect'>[]
   controlChange?: { before: ObservedControlState; after: ObservedControlState }
+  changes?: { appeared: string[]; disappeared: string[] }
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
     relatedVisibleText?: string[]
     reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
@@ -114,11 +115,15 @@ export interface ViewCheckReceipt {
   fault?: PageFault
   initial?: ToolResult
   steps: ViewCheckStepResult[]
+  stepCount?: number
+  appliedSteps?: number[]
+  expectedSteps?: number[]
+  matchedSteps?: number[]
   observationStep?: number
 }
-type CheckObservation = Partial<Pick<ObservationResult, 'elements' | 'actionReceipt'>>
+type CheckObservation = Partial<Pick<ObservationResult, 'elements' | 'structure' | 'actionReceipt'>>
   & { identity?: CheckIdentity & { loadId?: string }; source?: string; generation?: number
-    fullObservation?: { elements?: readonly ObservedElement[] }; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
+    fullObservation?: Partial<Pick<ObservationResult, 'elements' | 'structure'>>; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
     observationScope?: { viewport?: ObservationViewport; frames?: { status: string; truncatedElements: number }[] } }
 const normalized = (value: string) => value.replace(/\s+/gu, ' ').trim()
 const observationData = (result?: ToolResult): CheckObservation | undefined =>
@@ -213,6 +218,38 @@ function assertionMatches(expect: ElementExpectation, observation: CheckObservat
   return matches
 }
 
+// Compare only this action's captures. A caption can move from a menu
+// option to a readout without becoming new text or proving the assertion.
+function capturedChanges(before: CheckObservation, after: CheckObservation, expect?: Expectation) {
+  const text = (frame: CheckObservation, other: CheckObservation) => {
+    const strings = new Set<string>()
+    const add = (s: unknown) => { if (typeof s === 'string' && s.trim()) strings.add(s.trim()) }
+    if (expect && !('locationId' in expect)) for (const item of assertionMatches(expect, frame)) {
+      const caption = 'label' in expect ? expect.label : expect.text
+      add(`${item.role || item.tag} ${caption}${item.within ? ' (' + item.within + ')' : ''}`)
+    }
+    // A first-step handle supplies elements only. Do not present extra
+    // sampling coverage after the click as newly appeared content.
+    const data = frame.fullObservation ?? frame, peer = other.fullObservation ?? other
+    if (Array.isArray(data.structure) && Array.isArray(peer.structure)) data.structure.forEach(add)
+    if (Array.isArray(data.elements) && Array.isArray(peer.elements)) for (const item of data.elements) {
+      add(item.label); add(item.text); add(item.value)
+    }
+    return strings
+  }
+  const a = text(before, after), b = text(after, before)
+  const diff = (from: Set<string>, to: Set<string>) =>
+    [...from].filter(s => !to.has(s)).slice(0, 6).map(s => s.length > 160 ? s.slice(0, 160) + '…' : s)
+  const appeared = diff(b, a), disappeared = diff(a, b)
+  if (expect || appeared.length || disappeared.length) return { appeared, disappeared }
+}
+
+export function viewStepChanges(before: ToolResult | undefined, after: ToolResult) {
+  const a = before?.kind === 'read' && observationData(before)
+  const b = after.kind === 'read' && observationData(after)
+  if (a && b) return capturedChanges(a, b)
+}
+
 /** Local polling inspects state without issuing fresh handles or accepting a goal. */
 export function hasExpectedState(expect: Expectation, elements: readonly Omit<ObservedElement, 'handle'>[],
   runtime?: { locationId: string; stateId?: string | null }) {
@@ -283,14 +320,22 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
   let receipt: ActionReceiptFacts | undefined
-  const finish = (): ToolResult => {
+  const finish = (completed = false): ToolResult => {
     const { actionReceipt: _prior, ...data } = observationData(current) ?? {}
+    // Include declared expectations even when a batch stopped before them.
+    // A verified input value is also a confirmed goal without a separate expect.
+    const expectedSteps = steps.flatMap((step, index) =>
+      step.expect || check.steps[index]?.expectation?.status === 'matched' ? [index] : [])
+    const matchedSteps = expectedSteps.filter(index => check.steps[index]?.expectation?.status === 'matched')
+    const appliedSteps = check.steps.filter(step => observationData(step.result)?.actionReceipt?.application === 'applied').map(step => step.index)
+    if (completed && matchedSteps.length && matchedSteps.length === expectedSteps.length) check.status = 'passed'
     if (check.status === 'failed') check.fault = 'confirmed_defect'
     else if (check.status === 'unverified') {
       const sent = receipt?.trustedInputDispatched ?? (receipt?.dispatch === 'dispatched' && receipt.application !== 'not_applied')
       check.fault = sent ? 'dispatched_unverified' : 'not_dispatched'
     }
-    return { kind: 'read', data: { ...data, ...(receipt ? { actionReceipt: receipt } : {}), check }, ...(current?.images ? { images: current.images } : {}) }
+    return { kind: 'read', data: { ...data, ...(receipt ? { actionReceipt: receipt } : {}),
+      check: { ...check, stepCount: steps.length, appliedSteps, expectedSteps, matchedSteps } }, ...(current?.images ? { images: current.images } : {}) }
   }
   const first = steps[0]!.target
   if (!('handle' in first)) {
@@ -407,12 +452,13 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
         checked = { ...checked, status: 'unverified', reason: 'already-matched' }
     }
     if (checked) facts.expectation = checked
+    if (checked?.reason === 'already-matched' && observed) facts.changes = capturedChanges(observed, outcome, step.expect)
     if (checked?.status === 'mismatch' || receipt.goal === 'mismatch') {
       check.status = 'failed'
       return finish()
     }
     if (step.expect && checked?.status === 'unverified') return finish()
   }
-  if (check.steps.every(step => step.expectation?.status === 'matched')) check.status = 'passed'
-  return finish()
+  // The loop only completes when every action applied with a complete observation.
+  return finish(true)
 }

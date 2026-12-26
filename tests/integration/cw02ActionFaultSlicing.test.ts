@@ -110,6 +110,47 @@ it('keeps successful loading separate from a missed target and an unverified tra
   expect(result.act).toHaveBeenCalledOnce()
 })
 
+it.each([{ expectedSteps: [1, 4, 7] }, { expectedSteps: [] }])(
+  'counts all applied actions but only the declared checkpoints $expectedSteps', async ({ expectedSteps }) => {
+    const appliedSteps = Array.from({ length: 9 }, (_, i) => i)
+    const steps = appliedSteps.map(i => ({ action: 'click' as const, target: { label: '红布' },
+      ...(expectedSteps.includes(i) && { expect: { text: '完成' + i } }) }))
+    const checked = await executeViewCheck({ steps }, async () => frame({ elements: [item('a')] }),
+      async i => frame({ elements: [item('a'), item('out', 'output', '完成' + i)], actionReceipt: receipt }), () => null)
+    const summary = { status: expectedSteps.length ? 'passed' : 'unverified', stepCount: 9,
+      appliedSteps, expectedSteps, matchedSteps: expectedSteps }
+    expect(checked).toMatchObject({ data: { check: summary } })
+    expect(pageCheckFacts(checked)).toMatchObject({ interaction: summary })
+    if (expectedSteps.length) expect(checked).not.toHaveProperty('data.check.fault')
+    else expect(checked).toHaveProperty('data.check.fault', 'dispatched_unverified')
+    expect(pageVerdict(inspect(checked))).toMatchObject(expectedSteps.length
+      ? { status: 'passed', interaction: 'passed' } : { status: 'partial', interaction: 'dispatched_unverified' })
+    expect(mayRepeatPageCheck(inspect(checked))).toBe(false)
+  })
+
+it('keeps a later incomplete observation unverified even when all expectations matched', async () => {
+  const click = { action: 'click' as const, target: { label: '红布' } }
+  const checked = await executeViewCheck({ steps: [{ ...click, expect: { text: '通过' } }, click] },
+    async () => frame({ elements: [item('a')] }),
+    async i => frame({ elements: [item('a'), item('out', 'output', '通过')],
+      actionReceipt: i ? { ...receipt, observation: 'failed' } : receipt }), () => null)
+  expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified',
+    stepCount: 2, appliedSteps: [0, 1], expectedSteps: [0], matchedSteps: [0] } } })
+})
+
+it('reports a menu choice becoming a readout on a first-handle click without crediting its pre-existing text', async () => {
+  const before = [{ ...item('a'), within: '选材' }, item('b', 'button', '黄布')]
+  const checked = await executeViewCheck({ steps: [{ action: 'click', target: { handle: 'a' }, expect: { text: '红布' } }] },
+    async () => frame(), async () => frame({ elements: [item('out', 'output'), item('c', 'button', '重新选材')],
+      structure: ['页眉始终可见'], actionReceipt: receipt }), () => null, () => before)
+  const summary = { status: 'unverified', fault: 'dispatched_unverified', stepCount: 1, appliedSteps: [0],
+    expectedSteps: [0], matchedSteps: [], steps: [{ expectation: { status: 'unverified', reason: 'already-matched' },
+      changes: { appeared: ['output 红布', '重新选材'], disappeared: ['button 红布 (选材)', '黄布'] } }] }
+  expect(checked).toMatchObject({ data: { check: summary } })
+  expect(pageCheckFacts(checked)).toMatchObject({ interaction: summary })
+  expect(pageVerdict(inspect(checked))).toMatchObject({ status: 'partial', interaction: 'dispatched_unverified' })
+})
+
 it('keeps a measured toggle transition alongside an inconclusive pre-existing label', async () => {
   const button = (handle: string, pressed: boolean) => ({ ...item(handle), controlState: { pressed } })
   const check = (same: boolean) => executeViewCheck({ steps: [{ action: 'click', target: { label: '红布' }, expect: { text: '红布' } }] },

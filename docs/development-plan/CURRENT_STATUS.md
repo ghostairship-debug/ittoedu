@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**后续第一批已交真人试用。** [执行方案及收口](INTERACTIVE_CREATION_PLAN.md#batch1)覆盖首轮工具收敛、多文件编排、跨文件同版交付、短名实操和冷开重导出。本机运行 `output/interactive-1226-batch1/启动果铃工作台.cmd`。只使用隔离的离线模拟回复，未实发模型，等待真人反馈。
+**[第二批](INTERACTIVE_CREATION_PLAN.md#batch2)待正式联合审查。** 本机运行 `output/interactive-1226-batch2/启动果铃工作台.cmd`。唯一实发《转角风筝铺》在第二次依赖刷新时跳过合并交付，后续分步完成，2 步检查通过。原件和独立页均通过断网独验。针对晚到刷新的补修只做离线复验。保留[原始实发与最终回放](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/report.md)，不追加实发，未发布。
+
+**[第一批](INTERACTIVE_CREATION_PLAN.md#batch1)保留。** `output/interactive-1226-batch1/启动果铃工作台.cmd` 对应 `eab186857`。开发收口时只用离线模拟回复，后续三题定向实发已单独评审。
 
 **交互内容首版本机可试用。** [实物、构建和计量](benchmarks/interactive-creation-1226.md)覆盖《叠光工房》从普通聊天、材料、四文件创作到未存手改、AI 续改、冷开再交，以及外来 Canvas 工程《潮线灯港》的跨文件编辑、保存与交付。默认通用预编排，交互内容创作只补可选能力。[Astra 三组盲测](benchmarks/interactive-creation-1226.md#astra-三组并行盲测)中，同稿续改和外来工程《借光》均通过，首创三组都在 300 秒截止时缺少可用入口。尚未验证普遍提速、真人真机或作者自主发现未知缺陷并完成返修。未对外发行。
 
@@ -24,6 +26,8 @@
 ## 已结请求不重发
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
+
+- [芦湾听蛙、云影暗房、丝网套色台](file:///D:/Guoling-Acceptance/batch2-eval-1226/report.md)和[转角风筝铺](file:///D:/Guoling-Acceptance/batch2-eval-1226/batch2/live-case/metrics.json)均已结，不重发。前置三题共 44 发，第二批单题 7 发，均已收到完整回执。保留首次跳过交付及后续实耗。
 
 - **叠光工房**的讨论、首作、同稿续改和对照按[本次逐组回执](benchmarks/interactive-creation-1226.md)接续。保留导出预览误报及额外返修的原始成本。[Astra 外部组补测](benchmarks/interactive-creation-1226.md#astra-外部组补测)成品通过，当时导航受客户端审批策略阻断。修复后另用[随机换位小任务](benchmarks/interactive-creation-1226.md#astra-自主浏览器实测)验证了原生模型回合的导航、实操、读图和判断。两轮均已结，不重发。
 - **雾谷缆车邮局和借光**已按[三组盲测回执](benchmarks/interactive-creation-1226.md#astra-三组并行盲测)结束九次提交。三次首创超时，末段用量未结全，未知在途请求不重放。续改使用独立同稿，六份续改与交接均通过，不计作首创通过。不自动追加试验。

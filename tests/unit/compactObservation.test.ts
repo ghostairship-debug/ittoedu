@@ -85,13 +85,16 @@ it.each(['text-not-observed', 'already-matched', 'label-not-observed'])(
     const steps = [frame(2), frame(3), frame(4)].map(({ data }, index) => ({
       index, tool: 'view.click', result: { kind: 'read', data: { ...data, actionReceipt } },
       expectation: [undefined, { status: 'matched' }, { status: 'unverified', reason }][index],
+      ...(index === 2 && reason === 'already-matched' && { changes: { appeared: ['当前选择'], disappeared: ['备选项'] } }),
     }))
     const check = { status: 'unverified', initial: frame(1), observationStep: 2, steps }
     const data = { ...steps[2]!.result.data, check, observationIssues: [{ kind: 'clipped-control', target: 'x'.repeat(5000) }] }
     const sent = projectObservationResult('view.check', { kind: 'read', data }, { read })
     expect(bytes(sent)).toBeLessThanOrEqual(3072)
     expect(sent).toMatchObject({ data: { partial: true, check: { status: 'unverified', stepCount: 3,
-      appliedSteps: [0, 1, 2], matchedSteps: [1], steps: [{ index: 2, expectation: { status: 'unverified', reason } }] } } })
+      appliedSteps: [0, 1, 2], expectedSteps: [1, 2], matchedSteps: [1],
+      steps: [{ index: 2, expectation: { status: 'unverified', reason } }] } } })
+    if (reason === 'already-matched') expect(sent).toHaveProperty('data.check.steps.0.changes', steps[2]!.changes)
     if (reason === 'label-not-observed') expect(sent).toHaveProperty('data.availableTargets.0.label')
     else expect(sent).not.toHaveProperty('data.availableTargets')
     expect(check.steps).toHaveLength(3)

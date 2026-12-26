@@ -58,8 +58,9 @@ export function checkDiscovery(input: unknown, definition: ModelToolDefinition) 
     throw new Error('请按当前 tools.load 提供的参数展开工具。')
 }
 
-export function loadOrdinaryTools(active: { tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean },
-  input: unknown) {
+export function loadOrdinaryTools(active: {
+  tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean; deliveryInput?: ModelChatMessage[]
+}, input: unknown) {
   const names = input && typeof input === 'object' && 'names' in input ? input.names : undefined
   active.entryMenu = undefined
   if (active.tools.includes(planDiscovery) && Array.isArray(names) && names.includes(planStartTool.name)) {
@@ -69,6 +70,7 @@ export function loadOrdinaryTools(active: { tools: ModelToolDefinition[]; entryM
     active.planLoaded = true
     if (names.length === 1) active.entryMenu = [workflow, generalEntry]
   }
+  if (!active.entryMenu && active.deliveryInput) active.entryMenu = [...active.tools, fileDelivery]
   return (active.entryMenu ?? active.tools).map(t => t.name)
 }
 
@@ -161,7 +163,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   else if (page || offerDelivery) {
     const direct = page ? base.filter(t => t.name === 'file.write')
       : wholeSources ? base.filter(t => t.name.startsWith('file.') || t.name === 'view.check') : base
-    entryMenu = [...direct, ...workflow ? [workflow] : [], ...offerDelivery ? [fileDelivery] : [],
+    entryMenu = [...direct, ...workflow ? [workflow] : [],
       ...page && (images || pageAssetReceipts?.length || !plans) ? [page] : [], expand]
   }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, wholeSources, offerDelivery, creation }

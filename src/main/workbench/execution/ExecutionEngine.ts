@@ -3524,8 +3524,7 @@ export class ExecutionEngine {
       if (active.record.workingNote && !value.senderRunId) active.record.workingNote.userConstraints.push(value.text)
     }
     if (pending.length && active.deliveryInput) active.deliveryInput = undefined
-    if (pending.length && active.entryMenu?.includes(fileDelivery))
-      active.entryMenu = active.entryMenu.filter(tool => tool !== fileDelivery)
+    if (pending.length && active.entryMenu?.includes(fileDelivery)) active.entryMenu = undefined
     if (active.pageReview && pending.some(value => !value.senderRunId)) {
       // A changed brief ends automatic delivery of the old draft.
       active.pageReview = active.entryMenu = active.pageWindow = undefined
@@ -6579,10 +6578,15 @@ export class ExecutionEngine {
     if (!plan) return report('未确认整批补丁和当前版本，未追加保存、导出或操作。请核对各项回执。')
     const { entry: expected, opened } = plan
     const live = () => !active.stopped && userSteeringCount(record) === steering
-    const membersCurrent = () => plan.membersCurrent(async filename => this.options.files?.pageSource?.({
+    const access = {
       runId: record.runId, workspaceRoot: record.input.workspaceRoot!, permission: recordedPermissionMode(record.input.permission),
-    }, filename).then(member => member.version).catch(() => undefined))
-    if (!await membersCurrent()) return report('关联文件已有变化，未继续交付。')
+      assertActive: () => { if (!live()) throw new Error('当前任务已停止或改向。') },
+    }
+    const membersCurrent = (refresh?: () => Promise<string | undefined>) => plan.membersCurrent(async filename =>
+      this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
+    const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
+      .then(file => file.version).catch(() => undefined)
+    if (!await membersCurrent(refreshEntry)) return report('入口或关联文件已有变化，未继续交付。')
     for (const id of [...opened, expected]) {
       if (!live()) return
       const isEntry = id === expected
@@ -7328,8 +7332,11 @@ export class ExecutionEngine {
         let inspection: PageInspection | undefined
         let delivery: Awaited<ReturnType<ExecutionEngine['deliverFile']>> | undefined
         const inputAtSend = active.deliveryInput
-        active.deliveryInput = undefined
-        if (inputAtSend && !calls.some(t => t.call.name === pageCreation))
+        // Discovery alone leaves the original brief intact. Any other action
+        // can introduce facts the single-file author would not receive.
+        if (calls.length !== 1 || calls[0]!.call.name !== LOAD_TOOLS || calls[0]!.state !== 'pending')
+          active.deliveryInput = undefined
+        if (inputAtSend && (active.entryMenu?.includes(fileDelivery) || !calls.some(t => t.call.name === pageCreation)))
           active.entryMenu = undefined
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard

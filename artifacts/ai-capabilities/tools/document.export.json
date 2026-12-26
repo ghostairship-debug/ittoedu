@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "导出读者版。独立 HTML 仅支持 html-offline。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。",
+  "description": "导出读者版。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。独立 HTML 仅支持此格式。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

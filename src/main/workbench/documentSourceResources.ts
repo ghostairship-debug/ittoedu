@@ -13,6 +13,7 @@ import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { htmlSaveAnalysis } from './htmlImport/htmlSaveAnalysis'
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+export { digest as sourceResourceDigest }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 type Diagnostic = DocumentSourcePublication['diagnostics'][number]
 
@@ -79,6 +80,15 @@ export async function readSourceResource(root: string, relative: string): Promis
 
 export async function resourceVersion(root: string, relative: string): Promise<string> {
   return (await readSourceResource(root, relative)).version
+}
+
+/** Check the frozen file set, including images outside the editable text graph. */
+export async function sourceResourcesCurrent(root: string, resources: DocumentResources, checked?: ReadonlyMap<string, string>) {
+  for (const [name, bytes] of sourceResourceFiles(resources)) {
+    if (checked?.has(path.resolve(root, name))) continue
+    if (await resourceVersion(root, name).catch(() => undefined) !== digest(bytes)) return false
+  }
+  return true
 }
 
 /** A package owns each contained path, including a newly pasted linked image. */
