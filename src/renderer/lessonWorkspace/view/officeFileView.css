@@ -1,4 +1,12 @@
-.office-file-view { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* Reserve the bottom composer once, outside the page and sheet navigation. */
+.office-file-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - var(--assistant-clearance, 0px));
+  min-height: 0;
+}
+.office-file-view > * { --assistant-clearance: 0px; }
 .office-file-view > .pptx-file-preview, .office-file-view > .docx-file-preview { flex: 1; height: auto; min-height: 0; }
 .office-file-view__message { flex: none; margin: 0; padding: 8px 16px; font-size: 12px; background: var(--surface-secondary, #f1f3f6); }
 /* Progress must not move an existing editor underneath an active pointer. */
