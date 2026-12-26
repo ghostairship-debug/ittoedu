@@ -42,7 +42,7 @@ const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] =>
 })
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
-function embeddedClipboardImages(html: string) {
+function embeddedImages(html: string, source: 'paste' | 'drop') {
   const files: File[] = []
   let invalid = 0
   for (const match of html.matchAll(htmlImage)) {
@@ -55,7 +55,7 @@ function embeddedClipboardImages(html: string) {
     }
     catch { invalid++; continue }
     const kind = match[3].toLowerCase()
-    files.push(new File([bytes], `粘贴图片${files.length + 1}.${kind === 'jpeg' ? 'jpg' : kind}`, { type: `image/${kind}` }))
+    files.push(new File([bytes], `${source === 'paste' ? '粘贴' : '拖入'}图片${files.length + 1}.${kind === 'jpeg' ? 'jpg' : kind}`, { type: `image/${kind}` }))
   }
   return { files, invalid }
 }
@@ -276,6 +276,12 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       return api!.receive({ requestId, name: file.name || '粘贴图片.png', bytes, source, ...(file.type ? { mediaType: file.type } : {}) })
     } })))
   }
+  const receiveEmbedded = (html: string, source: 'paste' | 'drop') => {
+    const embedded = embeddedImages(html, source)
+    if (embedded.invalid) setPasteIssue({ id: Symbol(), invalid: embedded.invalid })
+    if (embedded.files.length) receive(embedded.files, source)
+    return Boolean(embedded.files.length || embedded.invalid)
+  }
   const granted = (files: AttachmentIntakeFile[]) => enqueue(files.map(file => ({ id: crypto.randomUUID(), pasteIssueId: pasteIssue?.id, name: file.name, authorizationId: file.authorizationId, state: 'queued', run: async (signal, _progress, requestId) => {
     signal.throwIfAborted()
     let source = file
@@ -458,12 +464,9 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       : [...event.clipboardData.items].filter(item => item.kind === 'file').flatMap(item => { const file = item.getAsFile(); return file ? [file] : [] })
     if (files.length) { if (!preserveHtmlText) event.preventDefault(); event.stopPropagation(); receive(files, 'paste'); return }
     if (/<img\b/i.test(html)) {
-      const embedded = embeddedClipboardImages(html)
-      if (embedded.invalid) setPasteIssue({ id: Symbol(), invalid: embedded.invalid })
-      if (embedded.files.length || embedded.invalid) {
+      if (receiveEmbedded(html, 'paste')) {
         if (!preserveHtmlText) event.preventDefault()
         event.stopPropagation()
-        if (embedded.files.length) receive(embedded.files, 'paste')
         return
       }
       setPasteIssue({ id: Symbol() })
@@ -479,7 +482,12 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       if (!api || disabled) return
       const raw = event.dataTransfer.getData('application/x-guoling-workspace-entries')
       if (raw) { event.preventDefault(); event.stopPropagation(); void work(async () => { const data = JSON.parse(raw); if (typeof data.workspaceId !== 'string' || !Array.isArray(data.ids)) throw new Error('资源树引用无效'); granted(await api.workspaceFiles({ workspaceId: data.workspaceId, entryIds: data.ids })) }, 'intake'); return }
-      if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); receive([...event.dataTransfer.files], 'drop') }
+      if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); receive([...event.dataTransfer.files], 'drop'); return }
+      // Keep native drop positioning and undo for the text accompanying an embedded image.
+      if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-attachment-paste-target')
+        && !composing.current && !event.defaultPrevented && receiveEmbedded(event.dataTransfer.getData('text/html'), 'drop')) {
+        event.stopPropagation()
+      }
     }}>
     {typeof children === 'function' ? null : children}
     {renderReferences ? renderReferences({
