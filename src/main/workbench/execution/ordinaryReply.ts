@@ -4,14 +4,14 @@ import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSour
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { validHomePath } from '../../../shared/workbench/conversations'
-import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
+import { isInsideRoot, recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { readPageFrame } from './effectivePageDraft'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorReadForEditing, rawPageRange } from '../../../core/tools/htmlAuthorRead'
 import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
 import { htmlProgramTextOrigin, readHtmlAuthorField, readTarget } from '../../../core/tools/ToolTargets'
 import type { ToolTarget } from '../../../shared/workbench/tools'
-import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
@@ -75,7 +75,7 @@ function captionSource(origin: CaptionOrigin, entry: string) {
 
 type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, 'findOpenFile'> }
 
-type SubmittedPage = {
+export type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
   indexedMaterial?: () => { material: string } | undefined
@@ -168,18 +168,34 @@ export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<
 }
 
 /** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
-function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
-  files: PageSource[], selection: readonly ToolTarget[] = []): SubmittedPage {
+function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
+  files: PageSource[], versions?: Map<string, string>): SubmittedPage {
   const { source } = view
-  const picked = htmlSelectionFacts(snapshot, view, files, selection)
-  const identity = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
+  const page = input.documents[0]!
+  const picked = htmlSelectionFacts(snapshot, view, files, page.selection)
+  const root = input.workspaceRoot
+  // Imported/untitled attachments have no workspace identity. In particular,
+  // never bind a draft asset to a similarly named file found on disk.
+  const entry = versions?.size && root && snapshot.binding.kind === 'file' && isInsideRoot(root, snapshot.binding.path)
+    ? snapshot.binding.path : undefined
+  const permission = recordedPermissionMode(input.permission)
+  const access = permission === 'read-only' ? '只读' : !page.writable.some(scope => scope.kind === 'document')
+    ? '仅作参考，编辑以所附授权为准' : permission === 'ask' ? '修改前询问' : '按工作区权限可改'
+  const member = (file?: PageSource) => {
+    if (!entry || !root) return JSON.stringify(file?.path ?? pageName(snapshot))
+    const absolute = file ? path.resolve(path.dirname(entry), file.path) : entry
+    return JSON.stringify({ path: path.relative(root, absolute).split(path.sep).join('/'),
+      version: file ? versions!.get(absolute) : sourceDocumentVersion(snapshot), access })
+  }
+  const identity = ['当前网页 ' + member(),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []), pageHandEdits(view)].filter(Boolean)
-  const render = (body: string, sources = files) => [...identity, body, ...sources.map(file => JSON.stringify(file.path) + '\n' + file.text)].filter(Boolean).join('\n')
+  const render = (body: string, sources = files) => [...identity, body, ...sources.map(file => member(file) + '\n' + file.text)].filter(Boolean).join('\n')
   const material = render(source)
-  return { snapshot, material, files, pageFacts(previous) {
+  return { snapshot, material, files, versions, pageFacts(previous) {
     const known = new Map(previous?.map(file => [file.path, file.text]))
     const changed = files.filter(file => known.get(file.path) !== file.text)
-    return render(files.length || known.size ? '当前关联源码 ' + JSON.stringify(files.map(file => file.path)) : '', changed)
+    const retained = files.filter(file => known.get(file.path) === file.text)
+    return render(files.length || known.size ? '沿用的关联源码 [' + retained.map(member).join(',') + ']' : '', changed)
   }, indexedMaterial() {
     if (modelJsonFits(source, MODEL_DELIVERY_BYTES)) return
     const index = authorPageIndex(source)
@@ -210,7 +226,7 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
     focus?.record.overrides.text ?? focus?.record.binding.baseline ?? input.instruction.slice(-2048))
   const { resources, files, versions } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
   if (!files) return
-  return { ...htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection), versions }
+  return htmlMaterial(input, { ...snapshot, model: { ...snapshot.model, resources } }, view, files, versions)
 }
 
 /** Keep the sources of an explicit copy independent of how much fits inline. */

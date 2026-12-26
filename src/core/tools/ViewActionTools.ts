@@ -131,22 +131,41 @@ const interactive = (e: ObservedElement) => e.interactive ?? (e.editable ||
   /^(button|a|input|select|textarea|summary)$/.test(e.tag) ||
   /^(button|link|checkbox|combobox|menuitem|option|radio|slider|switch|tab|textbox)$/.test(e.role))
 
-export function matchesViewActionTarget(e: Pick<ObservedElement, 'tag' | 'role' | 'label' | 'within' | 'editable'>,
-  target: z.infer<typeof namedTarget>, action: Step['action']) {
+type ActionElement = Pick<ObservedElement, 'tag' | 'role' | 'label' | 'within' | 'editable'>
+function inActionScope(e: ActionElement, target: z.infer<typeof namedTarget>, action: Step['action']) {
   if (target.within && normalized(e.within ?? '') !== normalized(target.within)) return false
   // Native inputs used to be identified by tag. Numeric fields can also be
   // filled by typing. Count all compatible fields to retain ambiguity checks.
   const byTag = target.role === e.tag && (e.tag === 'input' || e.tag === 'textarea' || e.tag === 'select')
   const numericEntry = action === 'input' && target.role === 'textbox' && e.tag === 'input' && e.editable && e.role === 'spinbutton'
-  return sameLabel(e, byTag || numericEntry ? { label: target.label } : target)
+  return byTag || numericEntry || !target.role || (e.role || e.tag) === target.role
+}
+
+export function matchesViewActionTarget(e: ActionElement, target: z.infer<typeof namedTarget>, action: Step['action']) {
+  return inActionScope(e, target, action) && normalized(e.label) === normalized(target.label)
+}
+
+// Only resolve abbreviations among visible controls, never when scrolling to
+// an unseen control or deciding whether an expectation has been satisfied.
+function shortCaption(e: ObservedElement, wanted: string) {
+  if (!e.editable && e.text && normalized(e.text) === wanted) return true
+  if (!/\p{L}/u.test(wanted)) return false
+  const caption = normalized(e.label).replace(/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D ]+/u, '')
+  // Accept a whole title before a separated count or quantity. Do not
+  // search arbitrary substrings: a different verb can reverse the action.
+  return caption === wanted || caption.startsWith(wanted) && /^(?: [（(]?|[（(])\p{N}/u.test(caption.slice(wanted.length))
 }
 
 function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedTarget>, action: Step['action']) {
-  const named = elements.filter(e => matchesViewActionTarget(e, target, action))
-  const controls = named.filter(e => interactive(e) && (action !== 'input' || e.editable))
-  // Custom delegated click targets can be ordinary elements. Only fall back
-  // to these when there is no actionable exact match.
-  return controls.length ? controls : named
+  const wanted = normalized(target.label)
+  const scoped = elements.filter(e => inActionScope(e, target, action))
+  const controls = scoped.filter(e => interactive(e) && (action !== 'input' || e.editable))
+  const exact = controls.filter(e => normalized(e.label) === wanted)
+  if (exact.length) return exact
+  // A page can delegate clicks on plain elements. An abbreviated caption
+  // must not displace a target that already matched the full name.
+  const delegated = scoped.filter(e => normalized(e.label) === wanted)
+  return delegated.length ? delegated : controls.filter(e => shortCaption(e, wanted))
 }
 
 /** Suggest only names the next step can actually resolve. Without a unique
@@ -290,7 +309,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     if ('handle' in wanted) {
       const scoped = 'path' in input || 'target' in input || !!input.viewport
       if (!scoped || await currentHtmlScope?.('path' in input ? input.path : undefined)) elements = handleElements?.(wanted.handle)
-      if (scoped && !elements?.some(e => e.handle === wanted.handle)) {
+      if ((scoped || elements !== undefined) && !elements?.some(e => e.handle === wanted.handle)) {
         check.initial = { kind: 'error', code: 'observation-stale', message: '目标、尺寸或句柄与当前 HTML 观察不一致，未执行动作。请重新观察目标页面。' }
         return finish()
       }

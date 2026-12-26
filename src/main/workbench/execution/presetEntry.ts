@@ -8,7 +8,6 @@ import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, p
 import { prepareTableEntry, readSiteTable } from './tableWorkflow'
 import { prepareWorkbookEntry } from './workbookBrief'
 import { siteAssembly, siteSaveCall } from './dataSiteWorkflow'
-import { generalEntry } from './htmlCreation'
 import { briefTool } from '../office/workflowBrief'
 
 // Questions about individual records should not pay for loading every editing tool.
@@ -21,11 +20,11 @@ export function presetMenu(preset: ModelToolDefinition, read?: ModelToolDefiniti
   } : preset
   if (library) delete tool.inputSchema.required
   // Brief input already includes every row and note, including unsaved changes.
-  if (!read || preset === briefTool) return [tool, generalEntry]
+  if (!read || preset === briefTool) return [tool]
   const props = read.inputSchema.properties as ModelToolDefinition['inputSchema']
   const fields = ['path', 'target', 'view', 'limit', 'offset', 'cursor']
   return [tool, { ...read, description: '用于在聊天里查答原始数据。制作文件时 workflow 会自行读取。读打开文档传 target，其他传 path。续读传 cursor。',
-    inputSchema: { ...read.inputSchema, properties: Object.fromEntries(Object.entries(props).filter(([k]) => fields.includes(k))) } }, generalEntry]
+    inputSchema: { ...read.inputSchema, properties: Object.fromEntries(Object.entries(props).filter(([k]) => fields.includes(k))) } }]
 }
 
 /** Only the material that fits in the first request is offered for direct composition.

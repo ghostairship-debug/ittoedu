@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-2026-12-26 已交付[本机试用构建、两份原件和独立网页](benchmarks/interactive-creation-1226.md)。本轮停止。没有待自动启动的开发、模型实验或发布。
+2026-12-26 [后续第一批](INTERACTIVE_CREATION_PLAN.md#batch1)已交本机试用。停在真人上手验收，第二批等用户反馈和决定。保留[上一版构建、两份原件和独立网页](benchmarks/interactive-creation-1226.md)。没有待自动启动的开发、模型实验或发布。
 
 有新的用户委托时，先核对当前稿、[已结与未知请求](CURRENT_STATUS.md#已结请求不重发)和具体失败动作。交互内容的可选观察按需要使用。保留用户手改、先前回执和未变化的验收结果。普通聊天、多文件续改的往返成本仍可优化，有实际任务和明确取舍时再做[定向验证](INTERACTIVE_CREATION_PLAN.md#accept)。
 

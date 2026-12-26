@@ -8,6 +8,70 @@ const register = { role: 'button', label: '报名此场' }
 const applied = { dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'unverified' }
 const frame = (data: object) => ({ kind: 'read' as const, data })
 
+it('resolves a short visible title on each fresh capture and reports the full control it actually dispatched', async () => {
+  const { window } = new JSDOM('<button>🌰 松果 1 克</button><button>⭐ 星灯 4 克</button><output></output>',
+    { runScripts: 'outside-only' })
+  try {
+    window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(10, 12, 100, 40)
+    const clicked: string[] = []
+    const buttons = window.document.querySelectorAll('button')
+    buttons.forEach(button => button.onclick = () => {
+      clicked.push(button.textContent!)
+      window.document.querySelector('output')!.textContent = String(clicked.length) + ' 件'
+    })
+    let generation = 0
+    const capture = () => {
+      const state = window.eval(htmlActionScript({ type: 'observe' })) as HtmlPageState
+      generation++
+      return state.elements.map((element, i) => ({ ...element, handle: generation + '-' + i }))
+    }
+    let elements = capture()
+    const result = await executeViewCheck({ steps: [
+      { action: 'click', target: { label: '松果' }, expect: { text: '1 件' } },
+      { action: 'click', target: { label: '星灯' }, expect: { text: '2 件' } },
+    ] }, async () => frame({ elements }), async (_index, _tool, { handle }) => {
+      const { path, fingerprint } = elements.find(e => e.handle === handle)!
+      const target = path.reduce<Element>((node, i) => node.children[i]!, window.document.documentElement)
+      window.document.elementFromPoint = () => target
+      expect(window.eval(htmlActionScript({ type: 'click', path, fingerprint }))).toMatchObject({ applied: true })
+      ;(target as HTMLButtonElement).click()
+      elements = capture()
+      return frame({ elements, actionReceipt: applied })
+    }, () => null)
+    expect(clicked).toEqual(['🌰 松果 1 克', '⭐ 星灯 4 克'])
+    expect(result).toMatchObject({ data: { check: { status: 'passed', steps: [
+      { target: { label: clicked[0] } }, { target: { label: clicked[1] } },
+    ] } } })
+  } finally { window.close() }
+})
+
+it('prefers full names and never guesses between short titles, other roles or incomplete captures', async () => {
+  const button = (label: string, within: string) => ({ label, within, text: label, handle: within,
+    role: 'button', tag: 'button', editable: false })
+  const queue = [button('🔔 通知（3）', '周六'), button('通知 2 条', '周日')]
+  const act = vi.fn(async () => frame({ elements: queue, actionReceipt: applied }))
+  const check = (target: { label: string; role?: string; within?: string }, elements = queue, partial = false) =>
+    executeViewCheck({ steps: [{ action: 'click', target, expect: { label: '通知' } }] },
+      async () => frame({ elements, observationScope: { frames: [{ truncatedElements: Number(partial) }] } }), act, () => null)
+  const short = { label: '通知' }
+  expect(await check(short)).toMatchObject({ data: { check: { fault: 'not_dispatched', steps: [
+    { result: { code: 'view-check-target-ambiguous' }, candidates: [{ handle: '周六' }, { handle: '周日' }] },
+  ] } } })
+  for (const result of [await check(short, [button('取消通知', '周一')]),
+    await check({ label: '通' }, [queue[1]!]), await check({ ...short, role: 'link' }, [queue[1]!]),
+    await check(short, [queue[1]!], true)])
+    expect(result).toMatchObject({ data: { check: { fault: 'not_dispatched' } } })
+  expect(act).not.toHaveBeenCalled()
+  const delegated = { ...button('通知', '消息栏'), role: '', tag: 'div' }
+  await check(short, [delegated, queue[1]!])
+  expect(act.mock.calls).toMatchObject([[0, 'view.click', { handle: '消息栏' }]])
+  act.mockClear()
+  expect(await check({ ...short, within: '周六' })).toMatchObject({ data: { check: { fault: 'dispatched_unverified',
+    steps: [{ expectation: { reason: 'label-not-observed' } }] } } })
+  await check(short, [...queue, button('通知', '周一')])
+  expect(act.mock.calls).toMatchObject([[0, 'view.click', { handle: '周六' }], [0, 'view.click', { handle: '周一' }]])
+})
+
 it('resolves only a unique control under the exact session heading and invalidates a renamed session', async () => {
   const { window } = new JSDOM(['周六场', '周日场'].map(title =>
     `<article role="button"><div><h3>${title}</h3><h3 style="opacity:0">旧场次</h3></div><button>报名此场</button></article>`).join(''),
@@ -105,6 +169,10 @@ it('checks repeated document and viewport against the live preview without refre
       expect(result).toMatchObject({ data: { check: { fault: 'not_dispatched', initial: { code: 'observation-stale' } } } })
     }
   }
+  expect(await executeViewCheck(viewCheckInputSchema.parse({ steps: [step] }), observe, act, () => null,
+    () => [{ ...element, handle: 'new' }])).toMatchObject({
+    data: { check: { fault: 'not_dispatched', initial: { code: 'observation-stale' } } },
+  })
   expect(act).not.toHaveBeenCalled()
   await executeViewCheck(viewCheckInputSchema.parse({ target: 'same', viewport, steps: [step] }), observe, act,
     () => null, () => [element], undefined, async () => true)

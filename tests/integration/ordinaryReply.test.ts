@@ -2,7 +2,8 @@
 import { randomUUID } from 'node:crypto'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
-import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
+import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
+import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +36,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'tools.load' | 'html.create' | 'game.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.deliver' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.deliver' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[] | Response) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
@@ -1411,7 +1412,11 @@ function previewPage(documents: DocumentHostService,
     workspaceRoot: runId => documents.tools.runFileAccess(runId)?.workspaceRoot,
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
       () => ({ permission: 'workspace', workspaceRoot: root })),
-    resolveExportDestination: async () => null, writer: workbenchExportWriter,
+    resolveExportDestination: ({ runId, snapshot, requested, suggestedName, format }) =>
+      resolveExportDestination(runId, snapshot, requested, suggestedName, format, () => ({ permission: 'workspace', workspaceRoot: root })),
+    buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(documents, snapshot,
+      { runId, permission: 'workspace', workspaceRoot: root }, options),
+    writer: workbenchExportWriter,
   }) }), htmlActions: {
     execute: async (_, { documentId, epoch, revision }, action) => {
       const clicked = action.name === 'html.click'
@@ -1438,6 +1443,77 @@ function previewPage(documents: DocumentHostService,
 
 const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
 const continuePage = { ...submitPage, input: { ...submitPage.input, finish: false } }
+
+it.each(['deliver', 'conflict', 'draft', 'open', 'other-dirty', 'prior'] as const)('patches linked sources and preserves the editable entry (%s)', async mode => {
+  const html = '<!doctype html><html><body><h1>馆藏</h1><button>计数</button><script src="data.js"></script><script src="app.js"></script></body></html>'
+  const patches: ToolReply[] = [
+    { name: 'file.patch', input: { path: 'data.js', oldText: 'limit=6', newText: 'limit=7' } },
+    { name: 'file.patch', input: { path: 'app.js', oldText: 'limit+1', newText: 'limit+2',
+      ...(mode === 'draft' ? {} : { deliver: true, destination: 'reader.html', check: { steps: checkPage.input.steps } }) } },
+  ]
+  if (mode === 'other-dirty') patches.shift()
+  const { send, documents, workspace, requests } = await fixture([...(mode === 'prior' ? patches : [patches]),
+    mode === 'conflict' || mode === 'other-dirty' ? '保留已有修改' : '已处理'], 'supported',
+    async turn => {
+      if (turn === 1 && mode === 'conflict') await writeFile(data, 'const limit=12')
+    })
+  const file = (name: string) => join(workspace.rootPath, name)
+  const data = file('data.js'), script = file('app.js'), entry = file('index.html')
+  await writeFile(entry, html)
+  await writeFile(data, 'const limit=6')
+  await writeFile(script, 'document.title=limit+1')
+  const { documentId, epoch, revision } = await documents.open(entry)
+  const session = documents.registry.get(documentId)
+  const local = html.replace('馆藏', '我的馆藏')
+  await session.execute({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: randomUUID(),
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: local } } })
+  if (mode === 'open') await documents.open(data)
+  if (mode === 'other-dirty') {
+    const doc = await documents.open(data)
+    await documents.registry.get(doc.documentId).execute({ documentId: doc.documentId, epoch: doc.epoch,
+      baseRevision: doc.revision, actor: 'human', operationId: randomUUID(),
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: 'const limit=13' } } })
+  }
+  previewPage(documents, 'ok', workspace.rootPath, async () => '1')
+  const run = await send('改数据规则和显示。' + (mode === 'draft' ? '不要交付。' : '保存并导出 reader.html，实测计数。'),
+    { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] },
+    'completed')
+  if (mode === 'conflict') {
+    expect(run.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('已改变') })
+    expect(JSON.stringify(requests[1].messages)).toContain('未追加保存')
+  }
+  const material = requests[0].messages.map(m => m.content).join(' ')
+  for (const name of ['index.html', 'data.js', 'app.js']) expect(material).toContain('"path":"' + name + '","version":"')
+  expect(requests).toHaveLength(mode === 'prior' ? 3 : 2)
+  expect(await readFile(data, 'utf8')).toBe(mode === 'conflict' ? 'const limit=12' : mode === 'other-dirty' ? 'const limit=6' : 'const limit=7')
+  if (mode === 'other-dirty')
+    expect(documents.registry.findOpenFile(data)?.read()).toMatchObject({ dirty: true, model: { source: 'const limit=13' } })
+  if (mode === 'conflict' || mode === 'draft' || mode === 'other-dirty') {
+    expect(run.tools.some(t => t.origin === 'host')).toBe(false)
+    expect(session.read()).toMatchObject({ dirty: true, model: { source: local } })
+    await expect(readFile(file('reader.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+    return
+  }
+  expect(await readFile(script, 'utf8')).toContain('limit+2')
+  expect(await readFile(entry, 'utf8')).toBe(local)
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.patch', 'file.patch', ...(mode === 'open' ? ['file.save'] : []),
+    'file.save', 'document.export', 'view.check'])
+  const reader = await readFile(file('reader.html'), 'utf8')
+  for (const value of ['我的馆藏', 'limit=7', 'limit+2']) expect(reader).toContain(value)
+  if (mode === 'deliver') {
+    // A later edit in any text editor must reach both the reopened page and
+    // the next offline build. Do not modify the original entry to force it.
+    await writeFile(data, 'const limit=9')
+    expect(await documents.registry.close(documentId)).toBe(true)
+    const reopened = await documents.open(entry)
+    expect(reopened).toMatchObject({ dirty: false, model: { source: local } })
+    const rebuilt = await buildHtmlDocumentDelivery(documents, reopened,
+      { runId: run.runId, permission: 'workspace', workspaceRoot: workspace.rootPath })
+    const updated = new TextDecoder().decode(rebuilt.bytes)
+    expect(updated).toContain('limit=9')
+    expect(updated).not.toContain('limit=7')
+  }
+})
 
 it.each(['save', 'stale', 'draft', 'check', 'old-handle'] as const)('ordinary HTML patch delivery preserves the open manuscript (%s)', async mode => {
   const disk = finishPage.input.content.replace('<body>', '<body><h1>晨跑</h1><p>12 席</p>')
@@ -1663,57 +1739,18 @@ it('continues an interrupted html.create across retries and reviews only the ass
   expect(await readFile(join(workspace.rootPath, path), 'utf8')).toBe(first + middle + tail)
 })
 
-it.each([true, false])('creates a turn game using one tool-free author and verifies it (finish=%s)', async finish => {
-  const source = 'const game={title:"落子",keys:{"计数":"Space"}}; let n=0;function play(a){if(a)n++;return [[String(n)],""]}function paint(ctx){}'
+it('keeps free-form HTML available without a genre-specific author on either menu', async () => {
   const { send, requests, documents, workspace } = await fixture([
-    { name: 'tools.load', input: {} },
-    { name: 'game.create', input: { path: 'board.html', finish } }, '{"click":"计数","text":"1"}\n' + source,
-    '点击计数即可落子。',
+    { name: 'tools.load', input: {} }, submitPage,
   ])
   previewPage(documents)
-  const text = '新建单屏回合游戏，点击计数落子。' + (finish ? '' : '实测完成后另回复一句话说明玩法。')
-  const run = await send(text)
-  expect(requests).toHaveLength(finish ? 3 : 4)
-  expect(toolsIn(requests[0])).not.toContain(modelToolWireName('game.create'))
-  expect(toolsIn(requests[1])).toContain(modelToolWireName('game.create'))
-  expect(requests[2].tools ?? []).toEqual([])
-  expect(requests[2].messages.at(-1)?.content).toBe(text)
-  expect(run.requests[2].kind).toBe('game-author')
-  expect(run.tools.map(t => t.call.name)).toEqual(['tools.load', 'game.create', 'file.write', 'view.observe', 'view.observe', 'view.check'])
-  expect(run.tools.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
-  expect(await readFile(join(workspace.rootPath, 'board.html'), 'utf8')).toContain(source)
-  expect(executionFinalReply(run)).toBe(finish ? null : '点击计数即可落子。')
-})
-
-it('keeps a standalone game without author checks and does not claim it was played', async () => {
-  const source = '<!doctype html><button id="play">开始</button>'
-  const { send, documents, workspace, service } = await fixture([{ name: 'tools.load', input: {} }, { name: 'game.create', input: {} }, source])
-  previewPage(documents)
-  const delivered: string[] = []
-  const unsubscribe = service.events.subscribe(event => {
-    if (event.type === 'text' && event.data.label === '网页交付' && event.data.text) delivered.push(event.data.text)
-  })
-  const run = await send('新建一个游戏。')
-  unsubscribe()
-  expect(run.tools.map(t => t.call.name)).toEqual(['tools.load', 'game.create', 'file.write', 'view.observe', 'view.observe'])
-  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(source)
-  expect(delivered.join('')).toContain('未测试交互')
-})
-
-it('drops a game draft if the user changes the request during authorship', async () => {
-  const { send, requests, service, workspace, documents } = await fixture([
-    { name: 'tools.load', input: {} },
-    { name: 'game.create', input: {} }, '{"click":"落子","text":"1"}\nconst game={title:"旧局"}', '先讨论玩法。',
-  ], 'supported', async turn => {
-    if (turn === 3) await service.engine.steer(wait.mock.calls[0][0], randomUUID(), '先别建游戏，只讨论玩法。')
-  })
-  const wait = vi.spyOn(service.engine, 'wait')
-  previewPage(documents)
-  const run = await send('做一个按键落子的小游戏。')
-  expect(requests[3].tools?.map(t => t.function.name)).not.toContain(modelToolWireName('game.create'))
-  expect(run.tools.some(t => t.call.name === 'file.write')).toBe(false)
-  await expect(readFile(join(workspace.rootPath, 'index.html'))).rejects.toMatchObject({ code: 'ENOENT' })
-  expect(executionFinalReply(run)).toBe('先讨论玩法。')
+  await send('新建单屏回合游戏，点击计数落子。')
+  expect(requests).toHaveLength(2)
+  for (const request of requests) {
+    expect(toolsIn(request)).not.toContain(modelToolWireName('game.create'))
+    expect(toolsIn(request)).toContain(modelToolWireName('file.write'))
+  }
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(submitPage.input.content)
 })
 
 it('hands off the checked page with both viewports and mapping evidence without another model request', async () => {
@@ -1721,7 +1758,7 @@ it('hands off the checked page with both viewports and mapping evidence without 
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(1)
-  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['file.deliver', 'html.create', 'tools.load'].map(modelToolWireName))
+  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['file.write', 'file.deliver', 'html.create', 'tools.load'].map(modelToolWireName))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: {
@@ -2104,41 +2141,27 @@ it.each(['html.create', 'file.write'] as const)('hands over a text fragment matc
 
 const scriptFailure = { ...submitPage, input: { ...submitPage.input, content:
   submitPage.input.content.replace('</body>', '<p>不要回传整页</p><script>counter++;</script></body>') } }
-const fixScript = JSON.stringify({ 1: 'let counter = 1;' })
+const fixScript = { name: 'file.patch' as const, input: { oldText: 'counter++;', newText: 'let counter = 1;' } }
 
-it('uses no tools for both authoring and repairing a located script in a direct delivery', async () => {
-  const { send, documents, workspace, requests } = await fixture([
-    { name: 'file.deliver', input: { path: 'index.html' } }, scriptFailure.input.content, fixScript,
-  ])
-  previewPage(documents, 'state-error', workspace.rootPath)
-  const run = await send('创建能点击加一的计数网页。')
-  expect(run.requests.map(r => r.kind)).toEqual([undefined, 'file-author', 'page-repair'])
-  expect(requests.slice(1).map(toolsIn)).toEqual([[], []])
-  expect(JSON.stringify(requests[2].messages)).toContain('counter++;')
-  expect(JSON.stringify(requests[2].messages)).not.toContain('不要回传整页')
-  expect(run.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['file.deliver'])
-  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content.replace('counter++;', 'let counter = 1;'))
-})
-
-it('repairs a located script once with no tools, a host patch, save and original steps', async () => {
-  const { send, documents, workspace, requests } = await fixture([scriptFailure, fixScript])
+it.each([true, false])('uses a normal version-bound patch and rechecks a load error (direct=%s)', async direct => {
+  const { send, documents, workspace, requests } = await fixture(direct
+    ? [{ name: 'file.deliver', input: { path: 'index.html' } }, scriptFailure.input.content, fixScript]
+    : [scriptFailure, fixScript])
   const clicked = vi.fn(async () => '1')
-  previewPage(documents, 'missing-counter', workspace.rootPath, clicked)
+  previewPage(documents, direct ? 'state-error' : 'missing-counter', workspace.rootPath, clicked)
   const run = await send('创建能点击加一的计数网页。')
-  expect(requests).toHaveLength(2)
-  expect(requests[1].tools ?? []).toEqual([])
-  expect(JSON.stringify(requests[1].messages)).toContain('counter++;')
-  expect(JSON.stringify(requests[1].messages)).not.toMatch(/不要回传整页|index\.html|image_url/)
-  expect(run.requests[1]).toMatchObject({ kind: 'page-repair', state: 'completed' })
+  expect(requests).toHaveLength(direct ? 3 : 2)
+  expect(toolsIn(requests.at(-1)!)).toContain(modelToolWireName('file.patch'))
+  expect(JSON.stringify(requests.at(-1)!.messages)).toContain('counter++;')
   expect(run.tools.filter(t => ['file.patch', 'file.save'].includes(t.call.name))).toMatchObject([
-    { origin: 'host', call: { name: 'file.patch', input: { expectedVersion: expect.any(String) } } },
+    { call: { name: 'file.patch', input: { expectedVersion: expect.any(String) } } },
     { origin: 'host', call: { name: 'file.save' } },
   ])
-  expect(clicked).toHaveBeenCalledTimes(1)
+  if (!direct) expect(clicked).toHaveBeenCalledTimes(1)
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content.replace('counter++;', 'let counter = 1;'))
 })
 
-it('keeps a human revision made during a no-tool script repair', async () => {
+it('keeps a human revision made during a located script repair', async () => {
   const { send, documents, workspace, requests } = await fixture([scriptFailure, fixScript], 'supported', async turn => {
     if (turn !== 2) return
     const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, 'index.html'))
@@ -2148,20 +2171,10 @@ it('keeps a human revision made during a no-tool script repair', async () => {
   previewPage(documents, 'missing-counter', workspace.rootPath)
   const run = await send('创建计数网页。', {}, 'partial')
   expect(requests).toHaveLength(2)
-  expect(run.tools.some(t => t.call.name === 'file.save' || t.call.name === 'file.patch')).toBe(false)
+  expect(run.tools.some(t => t.call.name === 'file.save')).toBe(false)
+  expect(run.tools.find(t => t.call.name === 'file.patch')).toMatchObject({ notInvokedReason: 'kept-current' })
   expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: '<p>我的新稿</p>' } }])
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(scriptFailure.input.content)
-})
-
-it.each(['{"99":"bad"}', '{"1":"let counter = ("}'])('falls back to the page tools once for an unknown repair fragment or invalid syntax (%s)', async proposal => {
-  const { send, documents, workspace, requests } = await fixture([scriptFailure, proposal,
-    { name: 'file.patch', input: { oldText: 'counter++;', newText: 'let counter = 1;' } }])
-  previewPage(documents, 'missing-counter', workspace.rootPath)
-  const run = await send('创建计数网页。')
-  expect(requests).toHaveLength(3)
-  expect(requests[1].tools ?? []).toEqual([])
-  expect(requests[2].tools?.length).toBeGreaterThan(0)
-  expect(run.tools.filter(t => t.call.name === 'file.patch')).toHaveLength(1)
 })
 
 it('repairs a load failure before dispatching the original steps once', async () => {

@@ -7,6 +7,19 @@ import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const loadWorkflow = { name: 'tools.load', input: { names: ['workflow'] } }
 
+it('keeps free writes and independent authors visible before and after expanding the blank desktop', async () => {
+  const { host, requests, send } = await creationWorkspace(n => n === 1 ? { name: 'tools.load', input: {} } : '只讨论。')
+  const base = host.tools.ordinaryTools()
+  vi.spyOn(host.tools, 'ordinaryTools').mockReturnValue([...base, ...ordinaryTools.filter(t => t.name.startsWith('view.')
+    && !base.some(b => b.name === t.name))])
+  const end = await send('先看看可以怎么做。')
+  expect(end.status).toBe('completed')
+  expect(requests[0].tools?.map(t => t.name)).toEqual(['file.write', 'workflow', 'file.deliver', 'tools.load'])
+  const expanded = requests[1].tools?.map(t => t.name)
+  expect(expanded).toEqual(expect.arrayContaining(['file.write', 'workflow', 'html.create', 'file.read']))
+  expect(expanded).not.toContain('game.create')
+})
+
 function enableExport(host: Awaited<ReturnType<typeof creationWorkspace>>['host']) {
   const tools = host.tools.ordinaryTools.bind(host.tools)
   const delivery = ordinaryTools.find(tool => tool.name === 'document.export')!
@@ -29,11 +42,12 @@ it('passes original text attachments by admitted identity even without a workspa
   expect(await readFile(join(workspaceRoot, 'intro.md'), 'utf8')).toBe('新简介')
 })
 
-it('loads the files shorthand on demand, preserving the brief and both pinned sources', async () => {
+it.each([false, true])('offers independent files with shared agreements and both pins (expand ordinary tools: %s)', async expand => {
   const files = [{ path: 'test.js', task: '写逻辑' }, { path: 'guide.md', task: '写使用说明' }]
+  const shared = '从 test.js 导出 n，说明中也沿用该名称。'
   const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) => {
-    if (turn === 1) return loadWorkflow
-    if (turn === 2) return { name: 'workflow', input: { files, finish: true } }
+    if (expand && turn === 1) return { name: 'tools.load', input: {} }
+    if (turn === (expand ? 2 : 1)) return { name: 'workflow', input: { files, shared, finish: true } }
     if (request.tools?.length) return '已收到'
     return JSON.stringify(request.messages).includes('写逻辑') ? 'export const n = 14' : '本周有十四名。'
   })
@@ -41,18 +55,24 @@ it('loads the files shorthand on demand, preserving the brief and both pinned so
   await writeFile(join(workspaceRoot, 'data.csv'), '班级,人数\n丙,14')
   const end = await send('请做一个签到工具并给份说明。', ['notes.txt', 'data.csv'])
   const diagnostic = JSON.stringify({ status: end.status, failure: end.failure, tools: end.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result.message]) })
-  expect(requests[0].tools?.map(t => t.name)).toContain('file.write')
-  expect(requests[0].tools?.map(t => t.name)).not.toContain('workflow')
-  expect(requests[1].tools?.[0].name).toBe('workflow')
-  expect(JSON.stringify(requests[1].tools?.[0].inputSchema)).toContain('"files"')
+  const authorTurns = expand ? 2 : 1
+  for (const request of requests.slice(0, authorTurns)) {
+    expect(request.tools?.map(t => t.name)).toContain('file.write')
+    const workflows = request.tools?.filter(t => t.name === 'workflow')
+    expect(workflows).toHaveLength(1)
+    expect(workflows![0].inputSchema.properties).toHaveProperty('files')
+    expect(workflows![0].inputSchema.properties).not.toHaveProperty('plan')
+  }
+  expect(JSON.stringify(requests[0].messages)).not.toContain('优先用 file.deliver')
+  if (expand) expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(['workflow']) } })
   expect(end.workflow?.status, diagnostic).toBe('completed')
   expect(end.status, diagnostic).toBe('completed')
-  expect(requests, diagnostic).toHaveLength(4)
-  expect(end.requests).toHaveLength(2)
-  for (const child of requests.slice(2)) {
+  expect(requests, diagnostic).toHaveLength(authorTurns + files.length)
+  expect(end.requests).toHaveLength(authorTurns)
+  for (const child of requests.slice(authorTurns)) {
     expect(child.tools ?? []).toHaveLength(0)
     const prompt = JSON.stringify(child.messages)
-    for (const input of ['请做一个签到工具', '计划在星期五发布', '丙,14']) expect(prompt.split(input)).toHaveLength(2)
+    for (const input of ['请做一个签到工具', shared, '计划在星期五发布', '丙,14']) expect(prompt.split(input)).toHaveLength(2)
   }
   expect(await readFile(join(workspaceRoot, 'test.js'), 'utf8')).toContain('n = 14')
   expect(await readFile(join(workspaceRoot, 'guide.md'), 'utf8')).toContain('十四名')
@@ -141,7 +161,7 @@ it('offers discovery in both arms and never converts chat prose to a write', asy
     const { send, requests } = await creationWorkspace(() => '<html>示例</html>', undefined, enabled)
     const end = await send('只解释网页的含义')
     expect(end.tools).toEqual([])
-    expect(requests[0].tools?.map(t => t.name)).not.toContain('workflow')
+    expect(requests[0].tools?.some(t => t.name === 'workflow')).toBe(enabled)
     expect(requests[0].tools?.map(t => t.name)).toContain('tools.load')
   }
 })

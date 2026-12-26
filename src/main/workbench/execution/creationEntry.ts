@@ -14,15 +14,16 @@ export const fileDelivery: ModelToolDefinition = {
 
 // Refer to the existing action vocabulary on this same menu. No second copy
 // of the click, input and gesture schemas is sent with every patch.
-export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean): ModelToolDefinition {
+export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
   if (tool.name !== 'file.patch') return tool
   const check = { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } },
     viewport: { type: 'object' }, frames: { type: 'object' } }, required: ['steps'], additionalProperties: false }
   return { ...tool, description: tool.description +
-    ' 当前原件要求保存时可单独提交一次补丁并设 deliver:true，果铃保存该版并回看网页。省略则保持原有编辑行为。' +
+    ' 可同一轮按文件分别调用 file.patch，各按自己的版本修改。仅在要求保存原件时，在最后一项设 deliver:true，保存本批修改与入口并回看。省略沿用普通编辑。' +
+    (canExport ? ' 明确要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
     (interactive ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
     inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
-      deliver: { type: 'boolean' }, ...(interactive && { check }) } } }
+      deliver: { type: 'boolean' }, ...(canExport && { destination: { type: 'string' } }), ...(interactive && { check }) } } }
 }
 
 /** A revision can change every handle. Only accept fresh named actions on
@@ -46,7 +47,7 @@ const files = z.object({
 
 export const creationEntry: ModelToolDefinition = {
   name: 'workflow',
-  description: '新建一份或多份源码、文稿等文本文件。每份给相对 path 和创作任务 task，不必写正文。自动传入本轮原话、文本附件和固定文本文件，materials 可改用指定路径或附件 ID（[] 不带文件），shared 补充共识，after 指定必需的上游路径。独立项并行，材料齐时每份一次无工具生成并保存。保存后可检查、修改或追加文件。全部委托至此交齐且无需跟进时设 finish:true 直接结束。',
+  description: '可并行创作多个文本文件，也可直接用 file.write。files 每项给相对 path 和创作任务 task。shared 把接口、数据或样式等约定传给各作者。after 列所依赖的文件路径，软件传入上游原件，独立项并行。自动传入本轮原话、文本附件和固定文本文件，materials 可改用指定路径或附件 ID（[] 不带文件）。保存后可检查、修改、追加或导出。仅已全部交齐且无需跟进时设 finish:true。',
   inputSchema: z.toJSONSchema(files) as ModelToolDefinition['inputSchema'],
 }
 

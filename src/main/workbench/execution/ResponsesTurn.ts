@@ -13,7 +13,7 @@ export interface ResponsesTurn {
   page?: { path: string; source: string; rewriteSource?: string; files?: PageSource[] }
   messages: ModelChatMessage[]
   history: Map<ModelChatMessage, string>
-  definitions: string
+  toolNames: string[]
   guidance: string
   sources: Set<string>
   latest?: ReturnType<typeof latestObservationCapture>
@@ -77,14 +77,17 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
       part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
       sources.add(contextMessageId(record.runId, index))
   }
-  return { scope, history, messages, latest: latestObservationCapture(messages), sources, definitions: JSON.stringify(tools),
+  return { scope, history, messages, latest: latestObservationCapture(messages), sources, toolNames: tools.map(t => t.name),
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }
 
 /** A connection change invalidates the prefix. A prefix can never supply tools. */
 export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMessage[],
   tools: ModelToolDefinition[], pageUpdate?: ModelChatMessage) {
-  if (turn.definitions !== JSON.stringify(tools)) return
+  // Scope, page and history were matched by previousResponsesTurn. Optional
+  // parameters (e.g. saving a patch) need not invalidate manuscript history.
+  // Never reuse old definitions: the current request supplies the entire menu.
+  if (turn.toolNames.length !== tools.length || tools.some((t, i) => t.name !== turn.toolNames[i])) return
   const guidance = messages[0]?.content, document = messages[1]
   if (typeof guidance !== 'string' || messages[0]?.role !== 'system' || !document
     || (document.role !== 'user' && document.role !== 'system') || messages.slice(2).some(message => message.role === 'system')) return

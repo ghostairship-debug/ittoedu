@@ -25,6 +25,23 @@ const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF
 
 function atomicJson(file, value) { atomicText(file, JSON.stringify(value, null, 2) + '\n') }
 
+// Keep one line per cold index entry in diffs. Live work and goals stay expanded.
+function checkpointText(state) {
+  function fields(object, indent = '') {
+    const pad = indent + '  '
+    const lines = []
+    for (const [key, value] of Object.entries(object)) {
+      if (value === undefined) continue
+      const index = object === state && (key === 'tasks' || key === 'runs')
+      const compact = object !== state && value?.archiveRef !== undefined
+      const text = index ? fields(value, pad) : JSON.stringify(value, null, compact ? 0 : 2).replaceAll('\n', '\n' + pad)
+      lines.push(pad + JSON.stringify(key) + ': ' + text)
+    }
+    return lines.length ? '{\n' + lines.join(',\n') + '\n' + indent + '}' : '{}'
+  }
+  return fields(state) + '\n'
+}
+
 function atomicText(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`
@@ -99,7 +116,7 @@ async function update(change) {
     })
     if (hot.cold && !fs.existsSync(previousArchive)) atomicText(previousArchive, fs.readFileSync(archive.file, 'utf8'))
     if (before !== null) atomicText(previousFile, before)
-    atomicJson(stateFile, hot)
+    atomicText(stateFile, checkpointText(hot))
     return next
   } finally {
     try { if (json(lockFile).nonce === owner.nonce) fs.unlinkSync(lockFile) } catch { /* preserve another writer */ }
