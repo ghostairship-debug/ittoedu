@@ -147,9 +147,10 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
  const focusFirst = !selectedTool && !selectedDocument
  return (
       <div className="workspace-document-tabs" hidden={hidden}>
-      {surface && <button type="button" className="workspace-home-link" aria-label="返回果铃对话" title="返回果铃对话"
+      {surface && <button type="button" className="workspace-home-link" aria-label="返回果铃对话"
+        title={surface.mode === 'home' ? '果铃对话' : '返回果铃对话，保留打开的文件'}
         aria-pressed={surface.mode === 'home'} onClick={surface.showChat}>
-        <MessageSquare size={16} aria-hidden="true" />
+        <MessageSquare size={16} aria-hidden="true" /><span>对话</span>
       </button>}
       {!surface && !state.lesson && !tabs.tabs.length && <span className="workspace-home-label"><Layers size={15} aria-hidden="true" />工作台</span>}
       <div ref={tabList} role="tablist" aria-label="打开的文件" onKeyDown={moveBetweenTabs}
