@@ -50,3 +50,11 @@ A 为默认路径，B 在同一构建内关闭 creationCoordination，其余普�
 三组原件与单网页均通过桌面和触控仿真断网独验，冷开保留手改。此表从相同未存稿提交算到冷开与两次独验中最后一项完成，重叠只计一次。上表已测并集另含启动和模拟手改。C 直接接收同一份未存全文。C 未缓存输入 35,570、缓存输入 582,851、输出 4,757，完整结算。
 
 **C 未完成自主浏览器实操。** [调用记录](file:///D:/Guoling-Acceptance/interactive-1226/comparison/astra/C/r1/external-events.jsonl)显示客户端要求审批，当前策略为 `never`，三次导航和一次标签页调用均被拒，唯一成功的快照是空白页。作者改用本地模拟。直接调用浏览器的自检未覆盖模型回合的审批。A、B 均有可信输入和三帧实际投递。当前可比较成品通过时的投入，不能推断浏览器正常可用时的外部效率。未重发或变更权限。
+
+## Astra 自主浏览器实测
+
+12 月 26 日 16:14，新任务实发一次，原生 Codex 0.180.0、Astra High、默认服务档。[对照驱动](file:///D:/Guoling-Acceptance/interactive-1226/comparison/native/offline-browser.cjs)按[官方 MCP 配置](https://developers.openai.com/codex/mcp/)仅给本次离线 Playwright 的 23 个既有工具逐项设置 `approval_mode="approve"`，保留 `never`、工作区沙箱及禁网。未改全局设置。
+
+开灯后，颜色、图形和位置在浏览器里随机生成，只在 Canvas 呈现。Astra 独立导航、点击并读图。一次按钮引用失效后自行刷新快照，完成换位。它认出蓝色圆形从[第三张](file:///D:/Guoling-Acceptance/interactive-1226/comparison/astra-browser-1226/C/r1/received/01.png)移至[第一张](file:///D:/Guoling-Acceptance/interactive-1226/comparison/astra-browser-1226/C/r1/received/03.png)，仅点选一次，最后截图确认[匹配成功](file:///D:/Guoling-Acceptance/interactive-1226/comparison/astra-browser-1226/C/r1/received/04.png)。两轮十个位置的颜色和图形全部与独立读图一致。无审批拒绝、命令执行或文件修改。
+
+[回执与计量](file:///D:/Guoling-Acceptance/interactive-1226/comparison/astra-browser-1226/result.md)记录作者回合 30.044 秒，含启动预检 34.673 秒。总计 105,438 token，其中未缓存输入 7,543、缓存输入 97,389、输出 506。该题指定了要实操和看图，未测开放委托中模型何时主动检查、连续运动判断或返修质量。旧对照不补算，完整生产对照待讨论。

@@ -23,7 +23,7 @@
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
 
-- **叠光工房**的讨论、首作、同稿续改和对照按[本次逐组回执](benchmarks/interactive-creation-1226.md)接续。保留导出预览误报及额外返修的原始成本。[Astra 外部组补测](benchmarks/interactive-creation-1226.md#astra-外部组补测)已结，成品通过，模型浏览器导航受客户端审批策略阻断。直接工具自检不能替代模型回合验证。勿重发。
+- **叠光工房**的讨论、首作、同稿续改和对照按[本次逐组回执](benchmarks/interactive-creation-1226.md)接续。保留导出预览误报及额外返修的原始成本。[Astra 外部组补测](benchmarks/interactive-creation-1226.md#astra-外部组补测)成品通过，当时导航受客户端审批策略阻断。修复后另用[随机换位小任务](benchmarks/interactive-creation-1226.md#astra-自主浏览器实测)验证了原生模型回合的导航、实操、读图和判断。两轮均已结，不重发。完整生产对照尚未启动。
 
 - **J01 小满缝补社**的续作在 `sending` 后收到 `response.failed`，用量和结果未知。不要重试或发出依赖它的第二次通知。
 - **双件首轮独验**的第 19 包在响应头前断开。**R4 独立对照**的果铃第 14 次和外部客户端重连均缺完整回执。
