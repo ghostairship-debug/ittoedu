@@ -1,4 +1,4 @@
-import { createDomAuthoring, domAuthoringFactorySource } from './preview/authoringDom'
+import { createDomAuthoring, domAuthoringFactorySource, type PreviewTranslations } from './preview/authoringDom'
 import { installHtmlBlobCapture, type HtmlBlobCaptureEntry } from './preview/htmlBlobCapture'
 import { installAuthoringInputArbitration, authoringCaretOffset } from './preview/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from './preview/authoringFrame'
@@ -463,6 +463,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     if (scanQueued || disposed || !visible || !editMode || !adapter) return
     scanQueued = true; win.requestAnimationFrame(scan)
   }
+  const previewMoves: PreviewTranslations = new WeakMap()
+  const previewGeometry: HtmlFrameAuthoringBridge['previewGeometry'] = (authorKey, geometry) => {
+    // The host draws the moving selection. A child only needs to repaint its
+    // other hints on release or a real change (including layout and reflow).
+    adapter?.previewGeometry(authorKey, geometry ?? null, locateOnly ? previewMoves : undefined)
+    broadcast('preview', { authorKey, geometry })
+    if (!locateOnly) draw()
+    else if (!geometry) schedule()
+  }
   const clicked = (event: Event, point?: { x: number; y: number }, intent: 'select' | 'edit' = event.type === 'dblclick' ? 'edit' : 'select') => {
     const pointer = event as MouseEvent
     if (!adapter || !editMode || !visible || pointer.button !== 0) return
@@ -820,7 +829,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         if (locateOnly) schedule(); else draw()
         broadcast('select', { handle: value.handle, editable: value.editable, editing: value.editing === true }); return
       }
-      if (value.type === 'preview') { adapter?.previewGeometry(value.authorKey, value.geometry ?? null); draw(); broadcast('preview', { authorKey: value.authorKey, geometry: value.geometry }); return }
+      if (value.type === 'preview') { previewGeometry(value.authorKey, value.geometry); return }
     }
     const frame = allFrames().find(frame => frame.contentWindow === event.source)
     if (!frame) return
@@ -914,7 +923,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       selected = nodes.has(handle ?? '') ? handle : null; editingHandle = selected && editable && editing ? selected : null
       adapter?.suppressText(editingHandle ? nodes.get(editingHandle) : undefined); draw(); broadcast('select', { handle, editable, editing })
     },
-    previewGeometry(authorKey, geometry) { adapter?.previewGeometry(authorKey, geometry ?? null); broadcast('preview', { authorKey, geometry }); draw() },
+    previewGeometry,
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
     projectFormat(format) { forward(undefined, format) },
     projectStyle(style, handle) { forward(undefined, undefined, handle, style) },
