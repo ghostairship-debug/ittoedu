@@ -1989,8 +1989,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const removeQueued = async (submission: ExecutionSubmissionRecord) => {
     if (!api || busy) return
     setBusy(true); setError('')
-    try { mergeSubmissions(await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })) }
-    catch (failure) { setError(failure instanceof Error ? failure.message : '排队消息未删除。') }
+    try {
+      mergeSubmissions(await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId }))
+      // Cancellation returns just the removed item. Waiting positions change without a run event.
+      refreshQueue.current?.()
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '排队消息未删除。') }
     finally { setBusy(false) }
   }
   const applyRestoredSubmission = (submission: ExecutionSubmissionRecord) => {

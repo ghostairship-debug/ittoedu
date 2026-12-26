@@ -364,9 +364,34 @@ it('sends a fixed GLX object with the active Office page and freezes both during
   expect(input.fileContext?.references).toEqual([expect.objectContaining({ path, scope: 'page', focus: { page: 2 } })])
 })
 
+const queued: ExecutionSubmissionRecord = { submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'c1', state: 'queued', mode: 'queue',
+  text: '排队的修改', documents: [], attachments: [], permission: 'ask', model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1, position: 1 }
+
+it('updates the remaining queue position after removal while keeping the next draft', async () => {
+  const next = { ...queued, submissionId: '22222222-2222-4222-8222-222222222222', position: 2, text: '剩余任务' }
+  let waiting = [queued, next]
+  const service = api([], {
+    submissions: async () => waiting,
+    deleteSubmission: async ({ submissionId }) => {
+      expect(submissionId).toBe(queued.submissionId)
+      waiting = [{ ...next, position: 1 }]
+      return { ...queued, state: 'cancelled' }
+    },
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  await screen.findByText('排队中 · 第 2 条')
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '接下来的草稿' } })
+  const first = screen.getByText(queued.text).closest('article')!
+  fireEvent.click(within(first).getByRole('button', { name: '删除排队消息' }))
+  await waitFor(() => expect(screen.getByRole('article', { name: '待处理消息' })).toHaveTextContent('排队中 · 第 1 条'))
+  expect(screen.getByText(next.text)).toBeVisible()
+  expect(input).toHaveValue('接下来的草稿')
+  expect(service.send).not.toHaveBeenCalled()
+})
+
 it('M07-T07 a queued message can run now: Main stops the current task and starts that same accepted submission', async () => {
-  const queued: ExecutionSubmissionRecord = { submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'c1', state: 'queued', mode: 'queue',
-    text: '排队的修改', documents: [], attachments: [], permission: 'ask', model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1, position: 1 }
   const send = vi.fn<ExecutionDesktopAPI['send']>()
   const deleteSubmission = vi.fn<ExecutionDesktopAPI['deleteSubmission']>()
   const runQueued = vi.fn<NonNullable<ExecutionDesktopAPI['runQueued']>>(async () => ({ submission: { ...queued, state: 'accepted' }, conversation: structuredClone(conversation) }))
