@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -27,9 +28,12 @@ export function WorkspaceResources({ props, layout }: {
  const split = explorerOpen && conversationsOpen && !!state.workspace
  const toolbar = surface && explorerOpen && state.workspace && props.workspaceFiles
  const selectFile = (entry: Parameters<typeof actions.openFile>[0], target?: WorkspaceFileTarget) => {
-   if (surface) surface.showDocument()
-   else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-   if (!target) { void actions.run(() => actions.openFile(entry)); return }
+   // A new active tab reveals itself on success. Until then the user may
+   // still be working in chat or Studio, including after a failed open.
+   if (!surface) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+   else if (props.tabs.tabs.some(tab => tab.id === props.tabs.activeTab && sameWorkspacePath(tab.path, entry.path))) surface.showDocument()
+   else layout.dismissDrawer()
+   if (!target) { void actions.openFile(entry); return }
    if (target === 'source') {
      void actions.run(() => props.tabs.openTab({ kind: 'document', path: entry.path, name: entry.name, lesson: state.lesson }))
      return

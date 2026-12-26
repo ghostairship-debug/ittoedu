@@ -32,6 +32,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState<{ file: LessonDirectoryEntry; navigation: string; ticket: number }>()
   const [importingCourse, setImportingCourse] = useState(false)
   const [treeVersion, setTreeVersion] = useState(0)
   const [explorerOpen, setExplorerOpen] = useState(true)
@@ -246,6 +247,27 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setMobilePane('workbench')
     return true
   }
+  // Start tracking after openTab/activate has claimed its navigation. A later
+  // navigation leaves the incoming file open, without replacing the user's view.
+  async function waitForFile(file: LessonDirectoryEntry, request: Promise<unknown>) {
+    const pending = { file, navigation: captureCurrentNavigation(), ticket: actionTicket.current }
+    setOpening(pending)
+    try {
+      await request
+      return pending.navigation === captureCurrentNavigation()
+    } catch (error) {
+      if (!(error instanceof Error) || error.name === 'AbortError' || unsupportedTextEncoding(error) || error.message.includes(file.name)) throw error
+      throw new Error(`未能打开「${file.name}」。${error.message}`)
+    } finally {
+      setOpening(current => current === pending ? undefined : current)
+    }
+  }
+  function backgroundOpen() {
+    if (!opening || opening.navigation !== captureCurrentNavigation()) return
+    props.tabs.cancelNavigation()
+    if (opening.ticket === actionTicket.current) setBusy(false)
+    setOpening(undefined)
+  }
   async function openFile(entry: LessonDirectoryEntry) {
     const restoring = !workspaceRef.current && workspaceRestore.current
     if (restoring && await restoring !== captureCurrentNavigation()) return
@@ -257,16 +279,17 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
         const known = current.current.lessons.find(item =>
           normalized(item.identity.normalizedDirectory) === normalized(entry.path)
           || (lessonProjectPath(item) ? normalized(lessonProjectPath(item)!) === normalized(entry.path) : false))
-        await activate(known ?? null, entry.path)
+        await waitForFile(entry, activate(known ?? null, entry.path))
         return
       }
       const capability = fileCapabilities(entry.name)
       if (capability.openKind === 'blocked') throw new Error(`不能从果铃运行可执行文件或系统快捷方式：${entry.name}`)
       // 代码、配置和无扩展名文本与 Markdown 共用正式文档会话；内容仍由 Driver 验证。
-      if (capability.openKind === 'document') {
+      if (capability.openKind === 'document' || capability.openKind === 'media') {
         const lesson = current.current.lesson
         try {
-          await props.tabs.openTab({ path: entry.path, name: entry.name, kind: 'document', lesson })
+          const request = props.tabs.openTab({ path: entry.path, name: entry.name, kind: capability.openKind, lesson })
+          if (await waitForFile(entry, request)) setMobilePane('workbench')
         } catch (error) {
           if (generation !== workspaceGeneration.current) return
           if (!/\.txt$/i.test(entry.name) || !unsupportedTextEncoding(error)) throw error
@@ -274,17 +297,13 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
           if (result.opened === false) throw new Error(`无法用系统应用打开 ${entry.name}：${result.openError ?? '没有可用的关联程序'}`)
           throw new Error(`${entry.name} 不是 UTF-8 编码的文本文件，已用系统程序打开`)
         }
-        if (generation === workspaceGeneration.current) setMobilePane('workbench')
         return
       }
       if (capability.openKind === 'presentation' || capability.openKind === 'word' || capability.openKind === 'spreadsheet') {
-        await props.tabs.openTab({ path: entry.path, name: entry.name, kind: capability.openKind, lesson: current.current.lesson })
-        if (generation === workspaceGeneration.current) setMobilePane('workbench')
-        return
-      }
-      if (capability.openKind === 'media') {
-        await props.tabs.openTab({ path: entry.path, name: entry.name, kind: 'media', lesson: current.current.lesson })
-        if (generation === workspaceGeneration.current) setMobilePane('workbench')
+        // Office creates its own visible pending tab before reading the file.
+        const request = props.tabs.openTab({ path: entry.path, name: entry.name, kind: capability.openKind, lesson: current.current.lesson })
+        setMobilePane('workbench')
+        await request
         return
       }
       // 已知的其他文档、素材或二进制交给系统关联程序；不执行程序或快捷方式。
@@ -362,10 +381,12 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setImportingCourse(false)
   }
   return {
-    state: { workspace, standalone, recent, selectedDirectory, lessons, lesson, name, creating, error, busy, importingCourse, treeVersion, explorerOpen, mobilePane, projects, activeDirectory, projectFolder, projectName, projectNotice },
+    state: { workspace, standalone, recent, selectedDirectory, lessons, lesson, name, creating, error, busy, importingCourse, treeVersion, explorerOpen, mobilePane, projects, activeDirectory, projectFolder, projectName, projectNotice,
+      openingFile: opening && opening.navigation === captureCurrentNavigation() ? opening.file : undefined },
     actions: {
       captureNavigationIdentity: () => String(workspaceGeneration.current),
       dismissError: () => setError(null),
+      backgroundOpen,
       newCourse: newStandaloneProject, importGlx, prepareGlxSource, cancelImportGlx, run, openWorkspace, removeWorkspace, activate: async (next: LessonWorkspace) => { await activate(next) }, createLesson, createOffice, openFile, newStandaloneProject,
       loadProjects, createLessonProject, removeProject, pickProjectFolder, cancelProjectPick, openDirectoryContext,
       setSelectedDirectory, setName, setCreating, refreshTree: () => { if (workspace) { setSelectedDirectory(workspace); setTreeVersion(value => value + 1) } },

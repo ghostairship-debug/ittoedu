@@ -115,6 +115,47 @@ function workspaceFixture(before?: () => Promise<void>) {
   return { port, ...hook }
 }
 
+it('keeps the latest file prompt through an earlier completion and leaves a background open in chat', async () => {
+  const { result, port } = workspaceFixture()
+  const first = deferred<DocumentSnapshot>(), second = deferred<DocumentSnapshot>()
+  const open = vi.spyOn(port.documents!, 'open').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const file = (name: string) => ({ name, path: 'C:/' + name, kind: 'file' as const })
+  await act(async () => { await result.current.tabs.createText('current') })
+  const active = result.current.tabs.activeTab
+  let a!: Promise<void>, b!: Promise<void>
+  act(() => { a = result.current.workspace.actions.openFile(file('一.html')) })
+  act(() => { b = result.current.workspace.actions.openFile(file('二.html')) })
+  const model: DocumentModel = { kind: 'text', source: '初稿', resources: { assets: {}, components: {} } }
+  await act(async () => { first.resolve(snapshot('first', model)); await a })
+  expect(result.current.workspace.state.openingFile).toEqual(file('二.html'))
+  expect(result.current.tabs.activeTab).toBe(active)
+  act(() => {
+    result.current.workspace.actions.setMobilePane('chat')
+    result.current.workspace.actions.backgroundOpen()
+  })
+  expect(result.current.workspace.state.openingFile).toBeUndefined()
+  expect(result.current.workspace.state.busy).toBe(false)
+  await act(async () => { second.resolve(snapshot('second', model)); await b })
+  expect(result.current.workspace.state.mobilePane).toBe('chat')
+  expect(result.current.tabs.activeTab).toBe(active)
+  expect(result.current.tabs.tabs.map(t => t.id)).toEqual([active, 'first', 'second'])
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('names the failed file after continuing in the background', async () => {
+  const { result, port } = workspaceFixture()
+  const read = deferred<DocumentSnapshot>()
+  vi.spyOn(port.documents!, 'open').mockReturnValueOnce(read.promise)
+  await act(async () => { await Promise.resolve() })
+  let opening!: Promise<void>
+  act(() => { opening = result.current.workspace.actions.openFile({ name: '封面.md', path: 'C:/封面.md', kind: 'file' }) })
+  act(() => { result.current.workspace.actions.backgroundOpen() })
+  await act(async () => { read.reject(new Error('文件已移动')); await opening })
+  expect(result.current.workspace.state.error).toContain('封面.md')
+  expect(result.current.workspace.state.error).toContain('文件已移动')
+  expect(result.current.tabs.tabs).toHaveLength(0)
+})
+
 it.each(['new', 'open'] as const)('foreground %s selects the GLX once without replacing an ordinary file', async operation => {
   const glx = vi.fn(async () => glxSnapshot('new-project'))
   vi.stubGlobal('desktopAPI', { glx })
