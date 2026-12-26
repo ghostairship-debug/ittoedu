@@ -113,7 +113,8 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('independent-course-copy'), documentId: id, epoch: id,
     office: z.strictObject({ revision: z.number().int().nonnegative(), selected: z.array(z.string().min(1)).min(1),
       directory: z.string().min(1).max(32767).optional() }).optional() }),
-  z.object({ type: z.literal('observe-file'), documentId: id, knownVersion: z.string().nullable().optional() }).strict(),
+  z.object({ type: z.literal('observe-file'), documentId: id, knownVersion: z.string().nullable().optional(),
+    strongCheckBindingVersion: z.number().int().positive().optional() }).strict(),
   z.object({ type: z.literal('reconcile-file'), documentId: id, epoch: id, baseRevision: z.number().int().nonnegative(), bindingVersion: z.number().int().positive(), version: z.string().nullable(), choice: z.enum(['disk', 'local']), source: z.string().optional() }).strict(),
   z.object({ type: z.literal('close'), documentId: id, discardDirty: z.boolean().optional(), expected: z.object({ epoch: id, revision: z.number().int().nonnegative() }).strict().optional() }).strict(),
   z.object({ type: z.literal('close-dialog'), documentId: id, suggestedDirectory: saveDirectoryContextSchema.optional(), discardOnly: z.boolean().optional() }).strict(),
@@ -151,7 +152,8 @@ export interface DocumentHostAPI {
   inspectCourseSources?(documentId: string, epoch: string): Promise<{ projectId: string; revision: number; internal: WorkspaceEmbeddedSource[] }>
   previewOfficeCopy?(documentId: string, epoch: string, directory?: string): Promise<PortableOfficePreview>
   saveIndependentCopy?(documentId: string, epoch: string, office?: PortableOfficeSelection): Promise<IndependentCopyReceipt | null>
-  observeFile(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation>
+  /** A strong check rereads content and dependencies. Only this binding may reuse the caller's known version. */
+  observeFile(documentId: string, knownVersion?: string | null, strongCheckBindingVersion?: number): Promise<DocumentFileObservation>
   reconcileFile(input: ReconcileDocumentFile): Promise<DocumentSnapshot>
   close(documentId: string, discardDirty?: boolean): Promise<void>
   closeWithDialog(documentId: string, suggestedDirectory?: SaveDirectoryContext, discardOnly?: boolean): Promise<boolean>

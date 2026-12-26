@@ -305,7 +305,7 @@ export class DocumentHostService {
     dispatch: (operation, options) => this.dispatch(operation, options),
     lookup: async (documentId, operationId) => this.registry.get(documentId).lookupOperation(operationId),
     save: (documentId, filename) => this.saveToPath(documentId, filename),
-    observeFile: (documentId, knownVersion) => this.observeFile(documentId, knownVersion),
+    observeFile: (documentId, knownVersion, strongCheckBindingVersion) => this.observeFile(documentId, knownVersion, strongCheckBindingVersion),
     reconcileFile: input => this.reconcileFile(input),
     readAuthoringDrafts: documentId => this.readAuthoringDrafts(documentId),
     writeAuthoringDrafts: (documentId, drafts, epoch) => this.writeAuthoringDrafts(documentId, drafts, epoch),
@@ -757,20 +757,25 @@ export class DocumentHostService {
       version: disk.version, choice: 'disk' }, assertActive)
   }
 
-  observeFile(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation> { return this.fileCoordinator.withFileAccess(() => this.observeDisk(documentId, knownVersion)) }
-  private async observeDisk(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation> {
+  observeFile(documentId: string, knownVersion?: string | null, strongCheckBindingVersion?: number): Promise<DocumentFileObservation> {
+    return this.fileCoordinator.withFileAccess(() => this.observeDisk(documentId, knownVersion, strongCheckBindingVersion))
+  }
+  private async observeDisk(documentId: string, knownVersion?: string | null, strongCheckBindingVersion?: number): Promise<DocumentFileObservation> {
     const session = this.registry.get(documentId), snapshot = await session.drainIdentity()
     if (snapshot.binding.kind !== 'file') throw new Error('未保存文档没有磁盘版本')
+    const strong = knownVersion === undefined || strongCheckBindingVersion !== undefined
+    const reusableVersion = strongCheckBindingVersion === undefined || strongCheckBindingVersion === snapshot.binding.bindingVersion
+      ? knownVersion : undefined
     if (session.glx) {
       const version = await readDocumentFileVersion(snapshot.binding.path, snapshot.kind)
-      if (version === null || version === knownVersion && version === snapshot.binding.version)
+      if (version === null || version === reusableVersion && version === snapshot.binding.version)
         return { version, model: null, bindingVersion: snapshot.binding.bindingVersion }
     }
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
     if (previous && previous.path === snapshot.binding.path
-      && await this.unchangedDiskObservation(previous, knownVersion === undefined)) {
-      if (!previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version)
+      && await this.unchangedDiskObservation(previous, strong)) {
+      if (!previous.dependenciesChanged && reusableVersion === previous.version && previous.version === snapshot.binding.version)
         return { bindingVersion: snapshot.binding.bindingVersion, version: previous.version, model: null }
       return { bindingVersion: snapshot.binding.bindingVersion, ...(baseSource === undefined ? {} : { baseSource }),
         version: previous.version, ...(previous.dependenciesChanged && { dependenciesChanged: true }),
@@ -1018,7 +1023,7 @@ export class DocumentHostService {
       case 'save-dialog': throw new Error('保存对话框需要应用窗口')
       case 'close-dialog': throw new Error('关闭对话框需要应用窗口')
       case 'input-owner': throw new Error('输入所有者需要应用窗口')
-      case 'observe-file': return this.observeFile(input.documentId, input.knownVersion)
+      case 'observe-file': return this.observeFile(input.documentId, input.knownVersion, input.strongCheckBindingVersion)
       case 'reconcile-file': return this.reconcileFile(input)
       case 'close': await this.closeDocument(input.documentId, input.discardDirty, input.expected); return
       case 'recovery-summaries': return this.fileCoordinator.withFileAccess(async () => {

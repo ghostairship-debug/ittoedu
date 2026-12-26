@@ -211,13 +211,18 @@ export class DocumentFileSession {
     if (this.active === active) return
     this.active = active
     clearTimeout(this.watchTimer); this.watchTimer = undefined
-    if (!active || this.disposed || !this.initialized || !this.projection || this.watchTask || this.committedDocument?.binding.kind !== 'file') return
-    // Reactivation is a real freshness boundary; hidden views keep their input
-    // and are strongly checked again before normal foreground observation.
+    if (!active || this.disposed || !this.initialized || !this.projection || this.watchTask) return
+    const binding = this.committedDocument?.binding
+    if (binding?.kind !== 'file') return
+    // Always check disk on return. Reuse only the accepted baseline already held
+    // by this view, never a pending external change or an incomplete recovery.
+    const known = this.diskSource !== undefined && this.observation?.bindingVersion === binding.bindingVersion
+      && this.observation.version === binding.version && !this.observation.dependenciesChanged ? binding : undefined
     const generation = this.watchGeneration
-    const task = this.documents.observeFile(this.projection.documentId).then(observation => this.observe(observation, generation)).catch(error => {
-      if (generation === this.watchGeneration) this.fail(error)
-    })
+    const task = this.documents.observeFile(this.projection.documentId, known?.version, known?.bindingVersion)
+      .then(observation => this.observe(observation, generation)).catch(error => {
+        if (generation === this.watchGeneration) this.fail(error)
+      })
     this.watchTask = task
     void task.finally(() => { if (this.watchTask === task) this.watchTask = undefined; this.poll() })
   }
