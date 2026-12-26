@@ -15,6 +15,7 @@ import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { RecentProjectEntry } from '../../../shared/ipcTypes'
 import { DismissibleError } from '../../ui/DismissibleError'
 import '../../ui/workbenchChrome.css'
+import './workspaceSwitcher.css'
 
 const basename = (path: string) => path.replace(/[\\/]$/, '').split(/[\\/]/).pop() || path
 const join = (directory: string, name: string) => `${directory.replace(/[\\/]$/, '')}/${name}`
@@ -26,6 +27,8 @@ function WorkspaceSwitcher({ props }: {
   const { state, actions } = props
   const surface = useWorkbenchSurface()
   const switcherMenu = useRef<HTMLDetailsElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [recentFiles, setRecentFiles] = useState<RecentProjectEntry[]>([])
   const [projects, showProjects] = useState(false)
@@ -35,6 +38,7 @@ function WorkspaceSwitcher({ props }: {
   const matches = (path: string) => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   const directories = state.recent.filter(matches)
   const files = recentFiles.filter(file => matches(file.path))
+  const active = props.tabs?.tabs.find(tab => tab.glx && tab.id === props.tabs.activeTab)
   async function listProjects(forget?: string) {
     if (!fileAccess || loading) return
     setLoading(true); setError('')
@@ -43,22 +47,39 @@ function WorkspaceSwitcher({ props }: {
     finally { setLoading(false) }
   }
   useDismissableDetails(switcherMenu)
-  const close = () => { if (switcherMenu.current) switcherMenu.current.open = false }
+  useImperativeHandle(surface?.recentProjectsRef, () => () => {
+    if (!fileAccess || !switcherMenu.current) return
+    showProjects(true)
+    setQuery('')
+    switcherMenu.current.open = true
+    setOpen(true)
+  })
+  useEffect(() => {
+    if (!open) return
+    input.current?.focus()
+    input.current?.select()
+    if (projects) void listProjects()
+  }, [open, projects])
+  const close = () => {
+    if (switcherMenu.current) switcherMenu.current.open = false
+    setOpen(false)
+  }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
-    onToggle={event => {
-      if (!event.currentTarget.open) return
-      if (projects) void listProjects()
-      const input = event.currentTarget.querySelector('input')
-      input?.focus()
-      input?.select()
-    }}
+    onToggle={event => setOpen(event.currentTarget.open)}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
-      if (event.key === 'Escape') switcherMenu.current?.querySelector('summary')?.focus()
-      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+      if (!event.currentTarget.open || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Enter' && event.target === input.current) {
         event.preventDefault()
-        switcherMenu.current?.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
+        event.currentTarget.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
+        return
       }
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+      const choices = [...event.currentTarget.querySelectorAll<HTMLElement>('input[type=search],.lesson-workspace-switcher-select')]
+      const index = choices.indexOf(event.target as HTMLElement)
+      if (index < 0) return
+      event.preventDefault()
+      const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+      choices[(next + choices.length) % choices.length].focus()
     }}>
     <summary aria-label="切换工作空间" title={state.workspace ?? '选择工作空间'}>
       <Folder className="workspace-switcher-icon" size={16} aria-hidden="true" />
@@ -68,11 +89,9 @@ function WorkspaceSwitcher({ props }: {
     <div className="lesson-workspace-switcher-popover">
       {fileAccess && <div className="workspace-switcher-choices">
         <button type="button" aria-pressed={!projects} onClick={() => { showProjects(false); setQuery('') }}>工作空间</button>
-        <button type="button" aria-pressed={projects} onClick={() => {
-          showProjects(true); setQuery(''); void listProjects()
-        }}>最近工程</button>
+        <button type="button" aria-pressed={projects} onClick={() => { showProjects(true); setQuery('') }}>最近工程</button>
       </div>}
-      {(projects || state.recent.length > 0) && <input type="search" aria-label={projects ? '搜索最近工程' : '搜索最近工作空间'}
+      {(projects || state.recent.length > 0) && <input ref={input} type="search" aria-label={projects ? '搜索最近工程' : '搜索最近工作空间'}
         placeholder={projects ? '搜索文件名或路径' : '搜索最近工作空间'} value={query}
         onChange={event => setQuery(event.target.value)} />}
       {projects ? <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工程">
@@ -81,11 +100,15 @@ function WorkspaceSwitcher({ props }: {
           <p role="status">{query ? '没有匹配的工程' : '最近打开或保存的 GLX 工程会显示在这里。'}</p>}
         {!loading && files.map(file => <div className="lesson-workspace-switcher-row" key={file.path}>
           <button type="button" className="lesson-workspace-switcher-select" title={file.path}
+            aria-current={surface?.mode === 'document' && active && sameWorkspacePath(active.path, file.path) ? 'page' : undefined}
             onClick={() => {
               close()
-              void actions.openFile({ kind: 'file', path: file.path, name: file.name }).then(() => surface?.showDocument())
+              // A new active tab reveals itself. openFile also resolves on failure,
+              // so only reveal an already active tab that matches this exact file.
+              if (active && sameWorkspacePath(active.path, file.path)) surface?.showDocument()
+              void actions.openFile({ kind: 'file', path: file.path, name: file.name })
             }}>
-            <strong>{file.name}</strong><small className="recent-project-path">{file.path}</small>
+            <strong>{file.name}</strong><small dir="rtl"><bdi dir="ltr">{file.path}</bdi></small>
           </button>
           <button type="button" className="lesson-workspace-switcher-remove" title="从列表移除，保留本地文件"
             aria-label={'移除最近工程 ' + file.path} onClick={() => void listProjects(file.path)}>移除</button>
@@ -102,7 +125,7 @@ function WorkspaceSwitcher({ props }: {
                 void actions.run(() => actions.openWorkspace(directory))
               }}>
               <strong>{basename(directory)}</strong>
-              <small>{directory}</small>
+              <small dir="rtl"><bdi dir="ltr">{directory}</bdi></small>
             </button>
             <button type="button" className="lesson-workspace-switcher-remove"
               aria-label={`删除工作空间 ${basename(directory)}`} title="从列表删除，保留本地文件夹"

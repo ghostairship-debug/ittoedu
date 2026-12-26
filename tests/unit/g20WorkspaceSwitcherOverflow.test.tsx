@@ -1,12 +1,71 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createRef } from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceChrome } from '../../src/renderer/lessonWorkspace/view/WorkspaceChrome'
 import { DEFAULT_PREFS, type WorkbenchLayoutController } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
+import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
 
 afterEach(cleanup)
 
 describe('workspace switcher with long recent history', () => {
+  it('opens a searchable project list once from home and does not reveal a different draft after a failed open', async () => {
+    const files = ['甲班', '乙班'].map(dir => ({ path: '/' + dir + '/资料/课堂.glx', name: '课堂.glx', lastOpenedAt: 1 }))
+    const glx = vi.fn(async () => files)
+    const recentProjectsRef = createRef<() => void>()
+    const showDocument = vi.fn()
+    const surface = { mode: 'home', studioTabs: [], recentProjectsRef, showDocument } as unknown as WorkbenchSurface
+    // The controller reports errors separately and resolves even if opening the file failed.
+    const openFile = vi.fn(async () => {})
+    const props = {
+      tabs: { activeTab: 'b', tabs: [{ ...files[1], id: 'b', kind: 'document', glx: true }] },
+      state: { recent: [] }, actions: { openFile },
+    } as unknown as LessonWorkspaceViewProps
+    vi.stubGlobal('desktopAPI', { glx })
+    try {
+      render(<WorkbenchSurfaceContext.Provider value={surface}>
+        <WorkspaceChrome props={props} layout={{ prefs: DEFAULT_PREFS } as WorkbenchLayoutController} />
+      </WorkbenchSurfaceContext.Provider>)
+      expect(glx).not.toHaveBeenCalled()
+      act(() => recentProjectsRef.current?.())
+      const first = await screen.findByTitle(files[0].path)
+      const input = screen.getByRole('searchbox', { name: '搜索最近工程' })
+      expect(input).toHaveFocus()
+      expect(glx).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+      expect(openFile).not.toHaveBeenCalled()
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+      expect(first).toHaveFocus()
+      fireEvent.keyDown(first, { key: 'ArrowDown' })
+      const second = within(screen.getByRole('group', { name: '最近使用的工程' })).getByTitle(files[1].path)
+      expect(second).toHaveFocus()
+      fireEvent.keyDown(second, { key: 'ArrowUp' })
+      expect(first).toHaveFocus()
+      await act(async () => { fireEvent.click(first) })
+      expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path: files[0].path }))
+      expect(showDocument).not.toHaveBeenCalled()
+      act(() => recentProjectsRef.current?.())
+      fireEvent.click(await screen.findByRole('button', { name: /课堂.glx.*乙班/ }))
+      expect(showDocument).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps IME confirmation in workspace search and returns to the switcher on Escape', () => {
+    const run = vi.fn()
+    const props = { tabs: { tabs: [] }, state: { recent: ['/甲/资料', '/乙/资料'] }, actions: { run } } as unknown as LessonWorkspaceViewProps
+    render(<WorkspaceChrome props={props} layout={{ prefs: DEFAULT_PREFS } as WorkbenchLayoutController} />)
+    const trigger = screen.getByLabelText('切换工作空间')
+    fireEvent.click(trigger)
+    const input = screen.getByRole('searchbox', { name: '搜索最近工作空间' })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    const target = within(screen.getByRole('group', { name: '最近使用的工作空间' })).getByTitle('/乙/资料')
+    expect(target).toHaveFocus()
+    fireEvent.keyDown(target, { key: 'Escape' })
+    expect(trigger).toHaveFocus()
+    expect(trigger.parentElement).not.toHaveAttribute('open')
+  })
   it('按完整路径显示、搜索并打开同名的最近工程', async () => {
     const openFile = vi.fn(async () => {})
     const files = ['甲', '乙'].map(dir => ({ path: '/workspace/' + dir + '/课堂.glx', name: '课堂.glx', lastOpenedAt: 1 }))
