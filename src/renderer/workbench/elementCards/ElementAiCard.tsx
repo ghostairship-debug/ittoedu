@@ -117,6 +117,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
             再引用选区{ref.region.number && regionNumber(ref.region.number)} · {ref.region.pageName ?? regionSummary(ref.region)}
           </button>)}
           <p className="element-ai-card__state">{keptCurrentText(card, entry) ? '已保留现句，建议未应用'
+            : text && entry.state === 'partial' && entry.change?.state === 'none' && !entry.change.unavailable ? '未修改选区'
             : text && entry.state === 'completed' && entry.reply && entry.change?.state === 'none' ? '已回复，未修改选区'
             : text && entry.state === 'completed' && entry.change?.state === 'applied' ? '已应用修改'
             : text && entry.state === 'completed' && entry.change?.state === 'undone' ? '已撤销修改'

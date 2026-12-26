@@ -90,6 +90,7 @@ it('keeps a rejected HTML edit reachable on its original document without markin
     rect = box(90, 120)
     fireEvent.scroll(document)
     await waitFor(() => expect(card).toHaveStyle({ left: '90px' }))
+    expect(within(card).getByText('未修改选区', { exact: true })).toBeVisible()
     expect(screen.queryByRole('button', { name: '选中 AI 修改结果：北岸' })).toBeNull()
     act(() => elementCards.setFocus('river', null))
     expect(screen.queryByRole('dialog')).toBeNull()
