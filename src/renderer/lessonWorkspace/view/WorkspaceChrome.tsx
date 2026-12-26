@@ -28,6 +28,7 @@ function WorkspaceSwitcher({ props }: {
   const { state, actions } = props
   const surface = useWorkbenchSurface()
   const switcherMenu = useRef<HTMLDetailsElement>(null)
+  const previousInput = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -62,11 +63,28 @@ function WorkspaceSwitcher({ props }: {
     if (projects) void listProjects()
   }, [open, projects])
   const close = () => {
-    if (switcherMenu.current) switcherMenu.current.open = false
+    const menu = switcherMenu.current
+    if (menu?.contains(document.activeElement)) menu.querySelector('summary')?.focus({ preventScroll: true })
+    if (menu) menu.open = false
     setOpen(false)
+  }
+  const chooseFolder = (create: boolean) => {
+    const menu = switcherMenu.current, origin = previousInput.current
+    close()
+    void actions.run(async () => {
+      let opened = false
+      await actions.openWorkspace(undefined, create, () => { opened = true })
+      if (opened || !menu?.isConnected || menu.open || !origin?.isConnected) return
+      if (document.activeElement === document.body || menu.contains(document.activeElement)) origin.focus({ preventScroll: true })
+    })
   }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
     onToggle={event => setOpen(event.currentTarget.open)}
+    onFocus={event => {
+      const previous = event.relatedTarget
+      if (event.currentTarget.contains(previous)) return
+      previousInput.current = previous instanceof HTMLElement && previous.matches('textarea, input, [contenteditable=true]') ? previous : null
+    }}
     onKeyDown={event => {
       if (!event.currentTarget.open || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
       if (event.key === 'Enter' && event.target === input.current) {
@@ -138,14 +156,8 @@ function WorkspaceSwitcher({ props }: {
         })}
       </div>}
       <div className="lesson-workspace-switcher-actions">
-        <button type="button" onClick={() => {
-          close()
-          void actions.run(() => actions.openWorkspace())
-        }}><FolderOpen size={15} aria-hidden="true" />选择其他工作空间文件夹…</button>
-        <button type="button" onClick={() => {
-          close()
-          void actions.run(() => actions.openWorkspace(undefined, true))
-        }}><FolderPlus size={15} aria-hidden="true" />新建工作空间</button>
+        <button type="button" onClick={() => chooseFolder(false)}><FolderOpen size={15} aria-hidden="true" />选择其他工作空间文件夹…</button>
+        <button type="button" onClick={() => chooseFolder(true)}><FolderPlus size={15} aria-hidden="true" />新建工作空间</button>
       </div>
     </div>
   </details>

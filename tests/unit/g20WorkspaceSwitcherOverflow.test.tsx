@@ -114,10 +114,42 @@ describe('workspace switcher with long recent history', () => {
     expect(choose.parentElement).toBe(create.parentElement)
 
     fireEvent.click(choose)
-    expect(openWorkspace).toHaveBeenCalledWith()
+    expect(openWorkspace).toHaveBeenCalledWith(undefined, false, expect.any(Function))
     fireEvent.click(screen.getByLabelText('切换工作空间'))
     fireEvent.click(screen.getByRole('button', { name: '新建工作空间' }))
-    expect(openWorkspace).toHaveBeenCalledWith(undefined, true)
+    expect(openWorkspace).toHaveBeenCalledWith(undefined, true, expect.any(Function))
+  })
+
+  it('restores the prior text input only when the folder picker is cancelled and focus has not moved on', async () => {
+    let finish!: (opened: boolean) => void
+    const openWorkspace = (_path: undefined, _create: boolean, onOpened: () => void) =>
+      new Promise<void>(resolve => { finish = opened => { if (opened) onOpened(); resolve() } })
+    const props = {
+      tabs: { tabs: [] }, state: { workspace: '/current', recent: ['/current'] },
+      actions: { run: (action: () => Promise<void>) => action(), openWorkspace },
+    } as unknown as LessonWorkspaceViewProps
+    render(<><textarea aria-label="原稿" defaultValue="七只白鹭" /><input aria-label="其它输入" />
+      <WorkspaceChrome props={props} layout={{ prefs: DEFAULT_PREFS } as WorkbenchLayoutController} /></>)
+    const draft = screen.getByLabelText('原稿') as HTMLTextAreaElement
+    const trigger = screen.getByLabelText('切换工作空间')
+    const choose = () => {
+      draft.focus(); draft.setSelectionRange(2, 4)
+      trigger.focus(); fireEvent.click(trigger)
+      const button = screen.getByRole('button', { name: '选择其他工作空间文件夹…' })
+      button.focus(); fireEvent.click(button)
+    }
+    choose()
+    await act(async () => finish(false))
+    expect(draft).toHaveFocus()
+    expect([draft.selectionStart, draft.selectionEnd]).toEqual([2, 4])
+    choose()
+    await act(async () => finish(true))
+    expect(trigger).toHaveFocus()
+    choose()
+    const other = screen.getByLabelText('其它输入')
+    other.focus()
+    await act(async () => finish(false))
+    expect(other).toHaveFocus()
   })
 
   it('removes an inactive workspace without switching or closing the menu', () => {
