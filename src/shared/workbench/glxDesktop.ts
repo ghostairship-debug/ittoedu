@@ -84,7 +84,7 @@ export type GlxAction =
   | { type: 'source'; path: string; source: string; range?: { from: number; to: number }; edit?: GlxSourceEdit; headOnly?: boolean }
   | { type: 'sources'; changes: GlxSourceChange[]; operations?: ProjectEditInput['operations'] }
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
-      stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
+      stateId?: string; point?: { x: number; y: number }; autoPlace?: boolean; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
   | { type: 'bind-schedule'; path: string; bytes: Uint8Array; source: ScheduleKey; targets: ScheduleBinding[] }
   | { type: 'assemble-poster'; assembly: PosterAssembly }

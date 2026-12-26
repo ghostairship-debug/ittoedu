@@ -887,6 +887,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
           {framing ? <div className="glx-camera-tools" ref={setTools} /> :
             readOnly ? <span role="status">生成中 · 只读预览</span> : selection ?
             <span>{chosen.length} 项 · Shift 限轴或等比 · Alt 隐藏辅助线</span> :
+            !blocks.length && onContextInsert ? <span>右键空白处插入 · 可直接拖入或粘贴图片</span> :
             <span>{onOriginalPointer ? '双击改字 · 拖边缘移动整件 · 空白处框选' : '拖动框选 · 双击编辑原件'}</span>}
         </>}
         {!framing && <span className="glx-surface-size">{Math.round(selection && !preview ? selection.w : target.w)} × {Math.round(selection && !preview ? selection.h : target.h)}</span>}

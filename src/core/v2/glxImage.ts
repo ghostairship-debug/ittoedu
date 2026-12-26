@@ -4,6 +4,7 @@ import type { ImageInsertionFrame } from '../../shared/workbench/imageResultsDes
 import type { MediaFileOperation } from '../../shared/workbench/mediaFiles'
 import { imageAppearance, isGlxImage, type GlxImageChange } from '../../shared/workbench/glxImageDisplay'
 import { modelToProjectData, projectDataToGlxModel } from './glxDocumentModel'
+import { openGlxPosition } from './glxPlacement'
 import { blocksForPage, id as validName, parseProject, type ProjectData } from './guolingProject'
 
 type Size = { width: number; height: number }
@@ -25,11 +26,16 @@ export function glxImageUsage(project: ProjectData, path: string) {
   return { count: direct.length + indirect, indirect, locked: direct.some(item => item.locked) }
 }
 
-export function suggestedImageFrame(page: Size, image: Size, point?: Point): ImageInsertionFrame {
+export function suggestedImageFrame(page: Size, image: Size, point?: Point,
+  avoid?: ProjectData['canvas']['blocks']): ImageInsertionFrame {
   const scale = Math.min(Math.min(480, page.width) / image.width, Math.min(320, page.height) / image.height, 1)
   const width = Math.min(page.width, Math.max(1, Math.round(image.width * scale)))
   const height = Math.min(page.height, Math.max(1, Math.round(image.height * scale)))
-  if (point) return { x: point.x - width / 2, y: point.y - height / 2, width, height }
+  if (point) {
+    const origin = { x: point.x - width / 2, y: point.y - height / 2 }
+    const position = avoid?.length ? openGlxPosition(page, avoid, { ...origin, w: width, h: height }, true) : origin
+    return { ...position, width, height }
+  }
   return { x: Math.max(0, page.width - width - 48), y: Math.max(0, page.height - height - 48), width, height }
 }
 
@@ -44,7 +50,7 @@ function editableImage(data: ProjectData, pageId: string, blockId: string) {
  * Explicitly changing the shared picture rebinds the unlocked placements together. */
 export function prepareGlxImage(
   model: DocumentModel,
-  target: { pageId: string; blockId?: string; frame?: ImageInsertionFrame; point?: Point; replaceShared?: boolean; stateId?: string;
+  target: { pageId: string; blockId?: string; frame?: ImageInsertionFrame; point?: Point; autoPlace?: boolean; replaceShared?: boolean; stateId?: string;
     change?: GlxImageChange },
   image: Size & { bytes: Uint8Array; mimeType: string },
   id: string,
@@ -65,8 +71,9 @@ export function prepareGlxImage(
     for (const placement of placements) placement.path = path
   } else {
     if (target.replaceShared) throw new Error('请先指定要替换的图片')
-    const { x, y, width, height } = target.frame ?? suggestedImageFrame(page, image, target.point)
-    const z = blocksForPage(data, page.id).reduce((max, block) => Math.max(max, block.frame.z), 0) + 1
+    const onPage = blocksForPage(data, page.id)
+    const { x, y, width, height } = target.frame ?? suggestedImageFrame(page, image, target.point, target.autoPlace ? onPage : undefined)
+    const z = onPage.reduce((max, block) => Math.max(max, block.frame.z), 0) + 1
     const name = target.change?.kind === 'replace' && target.change.filename.split(/[\\/]/).pop()
     blocks.push({ id, pageId: page.id, path, shared: true, frame: { x, y, w: width, h: height, z },
       ...(name && validName.safeParse(name).success && { name }) })

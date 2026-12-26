@@ -8,6 +8,7 @@ import { GlxFormulaDialog } from './GlxPassageTools'
 import { readerEntry } from './glxTable'
 import { AlignLeft, ArrowRight, Circle, Diamond, FolderOpen, MessageSquareText, Minus, Plus, RectangleHorizontal, Route, Sigma, Table2, Triangle, Type } from 'lucide-react'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { openGlxPosition } from '../../core/v2/glxPlacement'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { contextFrame, contextTarget } from './glxContextTarget'
 import type { InlineMember } from './glxInlineSelection'
@@ -73,22 +74,8 @@ export function prepareArtwork(project: ProjectData, page: Page, item: Shape | {
     measure.remove()
   }
   const z = Math.max(0, ...blocks.map(block => block.frame.z)) + 1
-  let x = (page.width - w) / 2, y = (page.height - h) / 2
-  // Try the nearest open slot before cascading on a crowded canvas.
-  const neighbors = blocks.filter(b => !b.hidden && !b.global).map(b => b.frame)
-  const clear = (left: number, top: number) => !neighbors.some(b =>
-    left < b.x + b.w && left + w > b.x && top < b.y + b.h && top + h > b.y)
-  if (point) {
-    x = point.x - w / 2
-    y = point.y - h / 2
-  } else if (!clear(x, y)) {
-    const slots = neighbors.flatMap(b => [[x, b.y + b.h + 16], [x, b.y - h - 16], [b.x + b.w + 16, y], [b.x - w - 16, y]])
-    const free = slots.filter(([a, b]) => a >= 0 && b >= 0 && a + w <= page.width && b + h <= page.height)
-      .sort(([a,b], [c,d]) => Math.hypot(a-x, b-y) - Math.hypot(c-x, d-y)).find(([a,b]) => clear(a,b))
-    if (free) [x, y] = free
-    else while (x + w + 20 <= page.width && y + h + 20 <= page.height &&
-      neighbors.some(b => b.x === x && b.y === y)) { x += 20; y += 20 }
-  }
+  let { x, y } = point ? { x: point.x - w / 2, y: point.y - h / 2 }
+    : openGlxPosition(page, blocks, { x: (page.width - w) / 2, y: (page.height - h) / 2, w, h })
   if (text || typeof item !== 'string') {
     x = Math.max(0, Math.min(x, page.width - w))
     y = Math.max(0, Math.min(y, page.height - h))

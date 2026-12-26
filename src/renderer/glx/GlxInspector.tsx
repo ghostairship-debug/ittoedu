@@ -399,9 +399,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
         selectedPages={pages} readOnly={readOnly} onDemonstrate={props.onDemonstrate} />
         : inlineCount > 0 ? <p>在画面上编辑，或使用选区工具。</p>
-        : blocks.length ? <p>选中图层可调整位置和大小。</p>
-        : props.pageObjects ? <p>双击文字可直接修改，也可展开“网页内容”选择对象。</p>
-        : <p>放入原件后，可在这里调整位置和大小。</p>}
+        : !blocks.length && props.pageObjects ? <p>双击文字可直接修改，也可展开“网页内容”选择对象。</p>
+        : <p>选中对象后，可在这里调整位置和大小。</p>}
     </section>
     </details>
     <details data-zone="页面">
