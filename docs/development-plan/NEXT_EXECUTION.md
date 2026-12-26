@@ -32,7 +32,9 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-本轮启动指令已执行。后续另有具体委托时可复用下面的交接说明。
+第六批已结束。[长程优化与原生 Codex 对照方案](INTERACTIVE_CREATION_LONG_RUN.md)待用户启动。仅在用户明确发出[长程启动提示词](INTERACTIVE_CREATION_LONG_RUN.md#start)或等效委托后执行，当前保持暂停。
+
+其他具体委托可复用下面的交接说明。
 
 ```text
 请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/INTERACTIVE_CREATION_PLAN.md#batch6 和 CURRENT_STATUS.md 的已结请求。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
