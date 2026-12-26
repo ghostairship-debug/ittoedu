@@ -20,7 +20,7 @@ const STATE_LABEL: Record<ElementCardEntryState, string> = {
 }
 
 /** The element's own AI card (M15): its requests and replies, questions and approvals, and an input for the next one. */
-export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, wordText }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; wordText?: string }) {
+export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, officeSelectionText }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; officeSelectionText?: string }) {
   const card = useElementCard(cardKey)
   const [sending, setSending] = useState(false), [error, setError] = useState<string | CardModelRequired>('')
   const draft = card?.draft ?? ''
@@ -55,7 +55,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   }
   const question = card.question, approval = card.approval, text = card.kind === 'text', office = card.kind === 'office', studio = card.kind === 'studio', temporary = card.kind !== 'element'
   const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
-  const selectionText = office ? wordText : card.canDirectText && typeof baseline === 'string' ? baseline.trim() : undefined
+  const selectionText = office ? officeSelectionText : card.canDirectText && typeof baseline === 'string' ? baseline.trim() : undefined
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
   const setup = error instanceof CardModelRequired && !studio && elementCards.openModelSettings
@@ -95,7 +95,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
     {count === 0 && selectionText !== undefined &&
-      <p className="element-ai-card__request" title={office ? wordText : baseline} style={office ? { whiteSpace: 'pre-wrap' } : undefined}>
+      <p className="element-ai-card__request" title={office ? officeSelectionText : baseline} style={office ? { whiteSpace: 'pre-wrap' } : undefined}>
         选中的文字「{selectionText.slice(0, 100).replace(/[\ud800-\udbff]$/, '')}{selectionText.length > 100 ? '…' : ''}」
       </p>}
     {process.items.length > 0 && <ExecutionTimeline projection={process}

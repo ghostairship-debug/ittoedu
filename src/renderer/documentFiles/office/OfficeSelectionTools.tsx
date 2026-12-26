@@ -63,7 +63,7 @@ function useSelectionPlace(active: boolean, view: () => HTMLElement | null, meas
 }
 
 /** Keeps a card bound to its opening selection while the canvas moves or focus enters its input. */
-export function OfficeSelectionTools({ active, selection, selectionKey, placementKey, measure, viewport, children, suspended = false, aboveOffset }: {
+export function OfficeSelectionTools({ active, selection, selectionKey, placementKey, measure, viewport, focusEditor, children, suspended = false, aboveOffset }: {
   active: boolean
   selection: OfficeSelection | null
   selectionKey: string
@@ -71,6 +71,8 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   placementKey?: string | number
   measure(): QuickBarRect | null
   viewport(): HTMLElement | null
+  /** An applied edit can replace the original focus node while the card is open. */
+  focusEditor?(): void
   suspended?: boolean
   aboveOffset?: SelectionQuickBarProps['aboveOffset']
   children?: ReactNode
@@ -83,7 +85,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
     return anchor && editor ? textBarAnchor(anchor, editor, '[data-paragraph-index]') : anchor
   }, selectionKey, placementKey)
   const pointerGesture = usePointerGesture(visible ? viewport() : null)
-  const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean; wordText?: string } | null>(null)
+  const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean; text?: string } | null>(null)
   const opened = useRef(opening); opened.current = opening
   const card = useElementCard(opening?.key ?? null)
   const cardRef = useRef<HTMLDivElement>(null)
@@ -97,7 +99,9 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
     void elementCards.closeTransient(opening.key).then(() => {
       setOpening(null)
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body && opening.previousFocus?.isConnected) opening.previousFocus.focus({ preventScroll: true })
+        if (document.activeElement !== document.body) return
+        if (opening.previousFocus?.isConnected) opening.previousFocus.focus({ preventScroll: true })
+        if (document.activeElement === document.body) focusEditor?.()
       })
     }, () => undefined)
   }
@@ -172,7 +176,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
         throw new Error('当前手动输入尚未同步，请完成输入后再确认。')
     })
     const next = { key, anchor, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, canRestrict,
-      ...(target.editScope?.format === 'docx' && selectedText ? { wordText: selectedText } : {}) }
+      ...(target.editScope && target.text ? { text: target.text } : {}) }
     opened.current = next
     setOpening(next)
   }
@@ -212,7 +216,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
             <option value="all">更新全部 {host.project.usage} 处</option>
           </select> : '，修改会同步全部'}
         </label>}
-        <ElementAiCard cardKey={card.key} onClose={close} canRestrict={opening.canRestrict} wordText={opening.wordText} />
+        <ElementAiCard cardKey={card.key} onClose={close} canRestrict={opening.canRestrict} officeSelectionText={opening.text} />
       </div>, document.body)}
   </>
 }

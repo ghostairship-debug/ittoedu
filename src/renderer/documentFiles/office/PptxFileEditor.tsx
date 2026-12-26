@@ -523,6 +523,11 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     selectPptxContextTarget(editor, slideId, targetId)
     setContextMenu({ x: Math.max(0, Math.min(x - box.left, box.width - 190)), y: Math.max(0, Math.min(y - box.top, box.height - 360)) })
   }
+  function focusCanvas() {
+    if (latest.current.active === false) return
+    const canvas = view.current?.element ?? surface.current
+    canvas?.focus({ preventScroll: true })
+  }
   function navigate(id: SlideId, target?: Selection) {
     if (composing.current || propertyDraft.current) { setError('请先完成当前输入。'); return }
     setPropertyTarget(null); setContextMenu(null)
@@ -530,7 +535,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       view.current?.setSlide(id)
       if (target) session.current?.editor.select(target)
       setPage(id); publishFocus()
-      if (document.activeElement?.closest('.pptx-editor__pages')) view.current?.element.focus({ preventScroll: true })
+      if (document.activeElement?.closest('.pptx-editor__pages')) focusCanvas()
     }
     catch (reason) { setError(message(reason)) }
   }
@@ -986,7 +991,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           }} />}
         </div>
       </div>}
-    <OfficeSelectionTools active={props.active !== false && !playing}
+    <OfficeSelectionTools active={props.active !== false && !playing} focusEditor={focusCanvas}
       viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current + '/' + zoom}
       suspended={!canEdit || Boolean(contextMenu) || composing.current || timingOpen}
       selection={officeSelection}>
