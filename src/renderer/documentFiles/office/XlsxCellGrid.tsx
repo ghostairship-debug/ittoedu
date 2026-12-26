@@ -33,6 +33,7 @@ interface Props {
   onFocus(cell: string): void
   onSelection(ranges: readonly string[] | null): void
   onDraft(cell: string, text: string): void
+  onCancelEdit?(cell: string): boolean
   onColumnWidth(column: number, pixels: number): void
   onPaste(text: string, cell: string, internalData?: string): void
   onCopy(range: CellRange, mode: 'copy' | 'cut'): XlsxClipboardSnapshot | null
@@ -406,7 +407,13 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(cell, nextVisible(event.key === 'Enter' ? event.shiftKey ? -1 : 1 : 0, event.key === 'Tab' ? event.shiftKey ? -1 : 1 : 0)); return }
         if (arrow && (!field || event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(cell, nextVisible(arrow[0], arrow[1])); return }
         if (event.key === 'F2') { event.preventDefault(); event.preventGridDefault(); editRaw(cell); return }
-        if (event.key === 'Escape') { props.onCancelCut(); setRawCell(null); setSelection(singleXlsxGridSelection(cell)); if (nonContiguous) props.onNotice('已恢复单个单元格选择。') }
+        if (event.key === 'Escape') {
+          const cancelled = props.onCancelEdit?.(cell)
+          if (cancelled || rawCell === cell) { event.preventDefault(); event.preventGridDefault(); event.stopPropagation() }
+          props.onCancelCut(); setRawCell(null); setSelection(singleXlsxGridSelection(cell))
+          if (nonContiguous) props.onNotice('已恢复单个单元格选择。')
+          return
+        }
         if (nonContiguous && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); event.preventGridDefault(); props.onNotice('多区域暂仅支持格式修改；请先单击恢复单区，再编辑或清空内容。'); return }
         if (field && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventGridDefault(); return }
         if (!props.busy && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {

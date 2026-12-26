@@ -52,7 +52,9 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(!embedded)
   const [toolTab, setToolTab] = useState('开始')
-  const drafts = useRef(new Map<string, { sheet: string; cell: string; text: string }>())
+  type CellDraft = { sheet: string; cell: string; text: string }
+  const drafts = useRef(new Map<string, CellDraft>())
+  const cellEntry = useRef<{ key: string; before?: CellDraft; baseline: OfficeDocumentSnapshot | null } | null>(null)
   const columnDrafts = useRef(new Map<string, { type: 'columnWidth'; sheet: string; column: number; width: number }>())
   const baseline = useRef<OfficeDocumentSnapshot | null>(null), latest = useRef(snapshot); latest.current = snapshot
   const busyRef = useRef(false), composing = useRef(false), grid = useRef<XlsxCellGridHandle>(null)
@@ -152,6 +154,22 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setError(`多区域选择暂不支持${action}；请先普通单击或输入地址，选择一个连续区域。`)
     return false
   }
+  function typeCell(cell: string, text: string) {
+    if (!sheet || busyRef.current || multipleRanges) return
+    const key = draftKey(sheet.name, cell)
+    if (cellEntry.current?.key !== key) cellEntry.current = { key, before: drafts.current.get(key), baseline: baseline.current }
+    setDraft(cell, text)
+  }
+  function cancelEdit(cell: string) {
+    const edit = cellEntry.current
+    if (!sheet || !edit || edit.key !== draftKey(sheet.name, cell) || busyRef.current || composing.current) return false
+    // A cell may already have a pending value from another action. Escape
+    // cancels only the current input, leaving the rest of the worksheet intact.
+    if (edit.before) { drafts.current.set(edit.key, edit.before); baseline.current ??= edit.baseline }
+    else drafts.current.delete(edit.key)
+    cellEntry.current = null; editVersion.current++; notifyDrafts()
+    return true
+  }
   function setDraft(cell: string, text: string, notify = true) {
     if (!sheet || busyRef.current || !requireSingleArea('编辑单元格内容')) return
     editVersion.current++
@@ -171,12 +189,14 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     notifyDrafts()
   }
   function focus(cell: string) {
+    if (cell !== selectedCell) cellEntry.current = null
     setSelectedCell(cell); setAddressInput(cell)
   }
   function beginBusy() {
     const field = document.activeElement
-    const frame = embedded && grid.current?.viewport()?.closest<HTMLElement>('.embedded-workbook')
-    if (frame && field instanceof HTMLElement && field !== frame && frame.contains(field))
+    const frame = grid.current?.viewport()?.closest<HTMLElement>(embedded ? '.embedded-workbook' : '.office-sheet-editor')
+    if (frame && field instanceof HTMLElement && field !== frame && frame.contains(field) &&
+      (embedded || field.matches('.office-xlsx-cell-input, .office-sheet-formula input')))
       resumeFocus.current = { frame, field }
     busyRef.current = true; setBusy(true); setError(null)
   }
@@ -192,12 +212,12 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) }))
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
-    if (!edits.length) { setError(null); return true }
+    if (!edits.length) { cellEntry.current = null; setError(null); return true }
     if (busyRef.current) return false
     beginBusy()
     try {
       await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
-      drafts.current.clear(); columnDrafts.current.clear(); baseline.current = null; onDirtyChange?.(false); update(value => value + 1)
+      drafts.current.clear(); columnDrafts.current.clear(); cellEntry.current = null; baseline.current = null; onDirtyChange?.(false); update(value => value + 1)
       return true
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false }
     finally { busyRef.current = false; setBusy(false) }
@@ -215,7 +235,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     }
     resumeFocus.current = null
     if (current !== frame && current !== document.body) return
-    const target = field.isConnected || !field.dataset.cell ? field : grid.current?.viewport()?.querySelector<HTMLElement>(`[data-cell="${selectedCell}"]`)
+    const target = field.dataset.cell && (!field.isConnected || field.dataset.cell !== selectedCell)
+      ? grid.current?.viewport()?.querySelector<HTMLElement>(`[data-cell="${selectedCell}"]`) : field
     target?.focus({ preventScroll: true })
   }, [busy, active, selectedCell])
   useLayoutEffect(() => {
@@ -538,7 +559,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     void commit([{ type: 'conditionalFormat', sheet: sheet.name, range: rangeRef, rule: rule.data }])
   }
 
-  return <section className="office-leaf-editor office-sheet-editor" aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown}>
+  return <section className="office-leaf-editor office-sheet-editor" tabIndex={-1} aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown}>
     {embedded && <EmbeddedDraft flush={() => commit()} port={{
       hasDirty: () => drafts.current.size > 0 || columnDrafts.current.size > 0,
       inFlight: () => inFlight.current,
@@ -720,7 +741,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {find && sheet && <XlsxFindBar sheet={sheet} sheets={sheets} disabled={busy || dirty} commit={commit} scope={find.scope} showReplace={find.replace}
       onReplaceChange={replace => setFind({ ...find, replace })} onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
     <div className="office-sheet-formula"><input aria-label="转到单元格" title={`转到单元格或范围 · 当前选区 ${rangeLabel}`} value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
-      <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
+      <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => typeCell(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
+        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) return
+        if (event.key === 'Enter') { event.preventDefault(); void commit() }
+        if (event.key === 'Escape') {
+          event.preventDefault(); event.stopPropagation(); cancelEdit(selectedCell); grid.current?.jump(selectedCell)
+        }
+      }} />
       {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={singleRangeDisabled || selectedSubordinate} onChange={event => { if (sheet && requireSingleArea('修改列表值') && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}
     </div>
     {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存会检查原版本。" />}
@@ -729,7 +756,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={index.rowHeight}
       cell={cellPresentation}
-      onFocus={focus} onSelection={setSelectedRanges} onDraft={setDraft} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
+      onFocus={focus} onSelection={setSelectedRanges} onDraft={typeCell} onCancelEdit={cancelEdit} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
     {panel === 'charts' && sheet && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet.name} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setPanel(null)}>
       <XlsxChartComposer sheet={sheet} commit={commit} disabled={singleRangeDisabled || dirty} range={rangeRef} />
     </XlsxChartPanel>}
