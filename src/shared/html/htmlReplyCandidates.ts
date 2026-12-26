@@ -30,7 +30,14 @@ export function mayContainHtmlReply(text: string): boolean {
   return /<!doctype\s+html\b|<(?:html|head|title|meta|body|style|script|main|div|article|section|header|h[1-6]|p|form|button|canvas|iframe|table|svg)\b|^ {0,3}(?:`{3,}|~{3,})[ \t]*html?\b/im.test(text)
 }
 
-function pageTitle(text: string, tokens: readonly HtmlSourceToken[]): string {
+// This subtitle only distinguishes unnamed tabs. Never use it as a file name.
+export function htmlDraftSubtitle(title: string, fallback = '') {
+  if (/[\\/]/.test(title)) return fallback
+  const chars = Array.from(title)
+  return chars.length > 32 ? chars.slice(0, 20).join('') + '…' + chars.slice(-10).join('') : title
+}
+
+export function htmlPageTitle(text: string, tokens: readonly HtmlSourceToken[] = scanHtmlSource(text).tokens): string {
   for (const pattern of [/^title$/, /^h[1-6]$/]) {
     const start = tokens.findIndex(token => token.kind === 'start-tag' && pattern.test(token.name!))
     if (start < 0) continue
@@ -94,7 +101,7 @@ function collect(text: string, standalone: boolean, out: Candidate[]) {
     const from = part[0].span.start, to = part[part.length - 1].span.end
     if (!whole && /(?:['"`=(]|\breturn)\s*$/.test(text.slice(0, from))) continue
     const source = whole ? text : text.slice(from, to)
-    out.push({ source, title: pageTitle(text, part) || `网页 ${out.length + 1}` })
+    out.push({ source, title: htmlPageTitle(text, part) || `网页 ${out.length + 1}` })
   }
 }
 

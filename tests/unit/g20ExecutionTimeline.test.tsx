@@ -136,6 +136,51 @@ it('focuses an explicitly opened history search and returns Escape to its trigge
   expect(search).not.toHaveBeenCalled()
 })
 
+it('distinguishes same-name draft receipts by their page titles and opens the original IDs in reverse order', () => {
+  const draft = (index: number, id: string, title: string) => ({
+    ...item(index, 'document.commit', { applicationStatus: 'applied', documentId: id, documentName: '未命名.html', targetLabel: title }),
+    itemId: HTML_DRAFT_COMMIT_ITEM_ID + ':' + id,
+  })
+  const locate = vi.fn()
+  const first = draft(0, 'north', '观鸟日记')
+  const view = (...items: ExecutionItem[]) =>
+    <ExecutionTimeline projection={{ conversationId: 'drafts', cursor: items.length, items }} onLocateDocument={locate} />
+  const { rerender } = render(view(first))
+  expect(screen.getByRole('button', { name: '打开草稿：未命名.html' })).toBeVisible()
+  rerender(view(first, draft(1, 'south', '观鱼日记')))
+  for (const title of ['观鱼日记', '观鸟日记']) {
+    const button = screen.getByRole('button', { name: '打开草稿：' + title + ' / 未命名.html' })
+    expect(button).toHaveAttribute('title', title + ' / 未命名.html')
+    fireEvent.click(button)
+  }
+  expect(locate.mock.calls).toEqual([['south', '观鱼日记'], ['north', '观鸟日记']])
+})
+
+it('opens existing webpage files by document ID and distinguishes them by the shortest folder after a write', () => {
+  const page = (index: number, root: string) => ({
+    ...item(index, 'document.commit', { applicationStatus: 'applied', documentId: root, documentName: '记录.html',
+      label: '网页文件可编辑', targetLabel: root + '/资料/记录.html' }), runId: root, itemId: HTML_DRAFT_COMMIT_ITEM_ID,
+  })
+  const projection: ExecutionProjection = { conversationId: 'named', cursor: 2, items: [page(0, '甲'), page(1, '乙')] }
+  const locate = vi.fn()
+  const view = (path: string, name: string) => <WorkspaceMediaSourceProvider directory="D:/作品" workbookTabs={{
+    tabs: [{ kind: 'document', id: '乙', documentId: '乙', path, name, dirty: true, lesson: null }],
+    prepareOfficeFiles: async () => true,
+  }}><ExecutionTimeline projection={projection} onLocateDocument={locate} /></WorkspaceMediaSourceProvider>
+  const { rerender } = render(view('D:/作品/乙/资料/记录.html', '记录.html'))
+  const second = screen.getByRole('button', { name: '回到编辑稿：乙 / 资料 / 记录.html' })
+  expect(second).toHaveAttribute('title', '乙/资料/记录.html')
+  fireEvent.click(second)
+  rerender(view('D:/作品/校订/乙/资料/记录.html', '记录.html'))
+  expect(screen.getByRole('button', { name: '回到编辑稿：校订 / 乙 / 资料 / 记录.html' }))
+    .toHaveAttribute('title', '校订/乙/资料/记录.html')
+  rerender(view('D:/作品/校订/教师稿.html', '教师稿.html'))
+  const moved = screen.getByRole('button', { name: '回到编辑稿：教师稿.html' })
+  expect(moved).toHaveAttribute('title', '校订/教师稿.html')
+  fireEvent.click(moved)
+  expect(locate.mock.calls).toEqual([['乙'], ['乙']])
+})
+
 it('tracks the same live webpage through Save As and later edits without rewriting its creation receipt', () => {
   const receipt = '可继续编辑，尚未保存。 草稿已收录网页附件 图例.html'
   const draft = { ...item(0, 'document.commit', { applicationStatus: 'applied', documentId: 'draft', documentName: '未命名.html' }),

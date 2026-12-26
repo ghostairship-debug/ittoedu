@@ -1,7 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { createContext, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
-import { executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
+import { HTML_DRAFT_COMMIT_ITEM_ID, executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel, readableExecutionData, readableExecutionText } from './executionTimelineModel'
 import type { ExecutionTimelineBodyPage, ExecutionTimelineBodyRequest, ExecutionTimelineBodyWindow, ExecutionTimelineGroupPage,
   ExecutionTimelineGroupRange, ExecutionTimelineItemFact, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl, ExecutionTimelineWindowItem } from '../../shared/workbench/executionTimelineWindow'
@@ -25,7 +25,7 @@ export interface ExecutionTimelineProps {
   projection: ExecutionProjection
   previewRun?: ExecutionRunRecord
   readBlob?(ref: ExecutionBlobRef): Promise<string>
-  onLocateDocument?(documentId: string): void
+  onLocateDocument?(documentId: string, replyTitle?: string): void
   onOpenSavedFile?(runId: string, itemId: string): void
   onOpenHtmlReply?: HtmlReplyTarget['open']
   imageResults?: ImageResultsDesktopAPI
@@ -250,24 +250,38 @@ function QuestionRecord({ item, ended }: { item: DisplayItem; ended: boolean }) 
     {item.data.error && item.data.status !== 'answered' && <p>{readableExecutionData(item.data.error)}</p>}
   </article>
 }
-function OpenDraftButton({ documentId, name: initialName, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & { documentId: string; name?: string }) {
+function OpenDraftButton({ documentId, item, subtitle, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & {
+  documentId: string; item: DisplayItem; subtitle?: string
+}) {
   const surface = useWorkbenchSurface()
-  const name = useDraftTab(documentId)?.name ?? initialName
+  const tab = useDraftTab(documentId)
+  const file = item.itemId === HTML_DRAFT_COMMIT_ITEM_ID ? item.data.targetLabel : undefined
+  // Save As can keep the complete old relative path under a new parent folder.
+  const root = useWorkspaceMediaSource().directory?.replace(/\\/g, '/').replace(/\/$/, '')
+  const bound = file && tab?.path?.replace(/\\/g, '/')
+  const relative = root && bound?.startsWith(root + '/') ? bound.slice(root.length + 1) : undefined
+  const location = relative || bound || file
+  const title = !file && !tab?.path ? subtitle || item.data.targetLabel : undefined
+  const name = tab?.name ?? item.data.documentName
+  const label = file && location !== file
+    ? relative && name === item.data.documentName ? relative.replace(/\//g, ' / ') : name
+    : subtitle && (file || !tab?.path) ? subtitle + ' / ' + name : name
   const [failed, setFailed] = useState(false)
   return <>
-    <button type="button" className="execution-timeline__file-result" title={name} disabled={!onLocateDocument} onClick={async () => {
+    <button type="button" className="execution-timeline__file-result" title={location || label} disabled={!onLocateDocument} onClick={async () => {
       setFailed(false)
       try {
-        await onLocateDocument?.(documentId)
+        if (title) await onLocateDocument?.(documentId, title)
+        else await onLocateDocument?.(documentId)
         // The same tab may already be active behind the conversation.
         surface?.showDocument()
       } catch { setFailed(true) }
-    }}><FileText size={15} /><span>打开草稿{name ? `：${readableExecutionData(name)}` : ''}</span><ArrowRight size={14} /></button>
-    {failed && <DismissibleError message="无法打开这份草稿，请检查它是否已关闭。" onDismiss={() => setFailed(false)} />}
+    }}><FileText size={15} /><span>{file ? '回到编辑稿' : '打开草稿'}{label ? `：${readableExecutionData(label)}` : ''}</span><ArrowRight size={14} /></button>
+    {failed && <DismissibleError message={file ? '无法打开这份文件，请检查它是否已关闭。' : '无法打开这份草稿，请检查它是否已关闭。'} onDismiss={() => setFailed(false)} />}
   </>
 }
-const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
-  item: DisplayItem; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
+const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
+  item: DisplayItem; draftSubtitle?: string; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
   const nativeResultId = item.type === 'image' && item.source === 'external-mcp'
@@ -283,7 +297,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   if (draftId || isHtmlDraftNotice(item)) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label={draftId ? item.data.label === '草稿已创建' ? '草稿' : '网页草稿' : '网页接收提示'}>
     <header><strong>{readableExecutionData(item.data.label || (draftId ? '网页草稿已创建' : '未自动打开网页'))}</strong></header>
     <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
-    {draftId && <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />}
+    {draftId && <OpenDraftButton documentId={draftId} item={item} subtitle={draftSubtitle} onLocateDocument={onLocateDocument} />}
   </article>
   // The final tool receipt records a denied action as failed, retaining the user's decision.
   const userDenied = item.type === 'tool' && item.source === 'builtin' && item.data.decision === 'deny'
@@ -360,6 +374,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   && previous.ended === next.ended
   && previous.endStatus === next.endStatus
   && previous.parentLabel === next.parentLabel
+  && previous.draftSubtitle === next.draftSubtitle
   && previous.runCommitSequence === next.runCommitSequence
   && previous.snapshotVersion === next.snapshotVersion
   && previous.readBody === next.readBody
@@ -509,6 +524,16 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     const cached = entry.kind === 'tools' ? groupPages.get(entry.key) : undefined
     return cached?.page.cursor === page.cursor && cached.epoch === groupEpoch ? cached.page : entry
   }), [page, groupPages, groupEpoch])
+  const draftLabels = useMemo(() => {
+    const drafts = visibleEntries.flatMap(entry => {
+      if (entry.kind !== 'item' || !htmlDraftDocumentId(entry.item)) return []
+      const { itemId, data: { documentName: name, targetLabel } } = entry.item
+      if (!name || !targetLabel) return []
+      return [{ item: entry.item, name, path: itemId === HTML_DRAFT_COMMIT_ITEM_ID ? targetLabel : '', replyTitle: targetLabel }]
+    })
+    const labels = distinguishFileFolders(drafts, '工作空间根目录')
+    return new Map(drafts.map(({ item }, index) => [item, labels[index]]))
+  }, [visibleEntries])
   const fileLabels = useMemo(() => {
     // Repeated saves to one location are one file, even across tool groups.
     const names = new Map<string, string>()
@@ -678,7 +703,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       && !item.parentItemId && !draftRuns.has(item.runId)
       && (!item.data.label || item.data.label === '最终回答' || item.data.label === '回复')
       && (!item.data.status || item.data.status === 'completed')
-    return <TimelineItemCard key={key} item={item} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
+    return <TimelineItemCard key={key} item={item} draftSubtitle={draftLabels.get(item)} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
       readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={listedFiles?.has(item.itemId) ? undefined : onOpenSavedFile}
       onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}

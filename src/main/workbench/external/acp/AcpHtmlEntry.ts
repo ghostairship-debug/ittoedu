@@ -115,7 +115,7 @@ export class AcpHtmlEntry {
         if (!active()) throw new Error('当前任务已结束')
       })
       return { status: 'ready', label: '网页文件可编辑', documentId: document.documentId,
-        revision: document.revision, documentName: path.basename(file),
+        revision: document.revision, documentName: path.basename(file), targetLabel: location.replace(/\\/g, '/'),
         text: document.dirty ? location + ' 已保留当前未保存的修改。' : location }
     } catch (error) {
       return { status: 'partial', label: '未能自动打开网页', text: [location, error instanceof Error ? error.message : String(error)].filter(Boolean).join(' ') }

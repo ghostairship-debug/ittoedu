@@ -22,7 +22,7 @@ import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
 import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
-import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
+import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
 import type { ExecutionConnectionView, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
@@ -1104,7 +1104,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (draftId && (currentSurface.current && currentSurface.current.mode !== 'home'
           || destination && (destination.taskId !== event.taskId || destination.navigation !== captureNavigationIdentity?.()))) return
         openedDocumentSequence = event.sequence
-        await locateDocumentRef.current?.(documentId)
+        if (draftId && event.itemId !== HTML_DRAFT_COMMIT_ITEM_ID && event.data.targetLabel) await locateDocumentRef.current?.(documentId, event.data.targetLabel)
+        else await locateDocumentRef.current?.(documentId)
       } catch {
         if (!disposed && activeRef.current?.conversationId === conversationId) setError(draftId
           ? '网页草稿已创建，暂时无法显示。请在任务记录中点击“打开草稿”。' : '工程已打开，但暂时无法显示。请在项目文件中打开。')

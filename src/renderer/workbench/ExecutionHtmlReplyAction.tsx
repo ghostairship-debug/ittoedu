@@ -1,7 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppWindow } from 'lucide-react'
-import { htmlReplyCandidates, mayContainHtmlReply } from '../../shared/html/htmlReplyCandidates'
+import { htmlDraftSubtitle, htmlReplyCandidates, mayContainHtmlReply } from '../../shared/html/htmlReplyCandidates'
 
 export interface HtmlReplyTarget {
   runId: string
@@ -11,13 +11,6 @@ export interface HtmlReplyTarget {
 }
 
 type Pages = ReturnType<typeof htmlReplyCandidates>
-
-// This subtitle only distinguishes unnamed tabs. Never use it as a file name.
-function choiceTitle(title: string, index: number) {
-  if (/[\\/]/.test(title)) return `网页 ${index + 1}`
-  const chars = Array.from(title)
-  return chars.length > 32 ? chars.slice(0, 20).join('') + '…' + chars.slice(-10).join('') : title
-}
 
 /** The transcript remains inert. Only a user click may read past its visible window or open a page. */
 export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
@@ -62,7 +55,7 @@ export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
   return <>
     {pages && pages.length > 1 ? pages.map((page, index) =>
       <button key={index} type="button" className="execution-reply__open-page" disabled={busy}
-        onClick={() => void open(page.source, choiceTitle(page.title, index))} title={page.title}>
+        onClick={() => void open(page.source, htmlDraftSubtitle(page.title, `网页 ${index + 1}`))} title={page.title}>
         <AppWindow size={14} aria-hidden="true" /><span>作为网页打开 · {page.title}</span>
       </button>) : <button type="button" className="execution-reply__open-page" disabled={busy}
       onClick={() => void open(pages?.[0]?.source)} title="将回复中的网页作为独立草稿打开">

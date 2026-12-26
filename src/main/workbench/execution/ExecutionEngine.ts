@@ -9,6 +9,7 @@ import { DELIVERY_GUIDANCE, hasOfficeOriginal, offerRevisionDelivery, prepareOrd
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
+import { htmlDraftSubtitle, htmlPageTitle } from '../../../shared/html/htmlReplyCandidates'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
 import { authorSourceAfterEdits, matchesOpenedDiskVersion, pendingRewriteSource } from './AgentFileText'
 import { applyTextPatches, matchTextPatches } from './textPatchMatch'
@@ -2544,12 +2545,15 @@ export class ExecutionEngine {
   private async publishCommit(record: ExecutionRunRecord, tool: ExecutionToolRecord): Promise<void> {
     const result = committedFact(tool.call.name, tool.result)
     if (!result) return
-    if (result.status === 'applied' && (tool.call.name === 'file.create'
-      || tool.call.name === 'file.write' && sourceDraft.safeParse(tool.call.input).success)) {
+    const draft = result.status === 'applied' && (tool.call.name === 'file.create' || tool.call.name === 'file.write')
+      ? sourceDraft.safeParse(tool.call.input).data : undefined
+    if (result.status === 'applied' && (tool.call.name === 'file.create' || draft)) {
       const itemId = HTML_DRAFT_COMMIT_ITEM_ID + ':' + tool.callId
       const data = tool.result?.kind === 'read' ? tool.result.data as { name?: string; missing?: string[]; pageReceipt?: string } : undefined
       const name = data?.name
+      const title = draft?.kind === 'html' && htmlDraftSubtitle(safeDetailString(htmlPageTitle(draft.content)))
       await this.event(record, itemId, 'document.commit', { operationId: result.operationId, documentId: result.documentId,
+        ...(title ? { targetLabel: title } : {}),
         revision: result.revision, status: 'applied', applicationStatus: 'applied', documentName: name,
         label: name && /\.html?$/i.test(name) ? '网页草稿已创建' : '草稿已创建',
         text: ['可继续编辑，尚未保存。', data?.pageReceipt, data?.missing?.length ? '缺少资源：' + data.missing.join('、') : ''].filter(Boolean).join(' '),
