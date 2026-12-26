@@ -159,6 +159,25 @@ it('keeps the preview focus on shortcut capture and explains non-visual capabili
   expect(release).toHaveBeenCalledOnce()
 })
 
+it('cancels a slow capture with Escape and releases the late frame without opening the picker', async () => {
+  const release = vi.fn(), report = vi.fn()
+  let complete!: (frame: Awaited<ReturnType<typeof frameSource.captureRegionFrame>>) => void
+  const capture = vi.spyOn(frameSource, 'captureRegionFrame').mockImplementation(() => new Promise(resolve => { complete = resolve }))
+  const ui = render(<VisualRegionButton documents={[]} shortcut disabled={false} canCapture canReceiveImage report={report} />)
+  const button = ui.getByRole('button', { name: '选区' })
+  fireEvent.click(button)
+  await waitFor(() => expect(capture).toHaveBeenCalledOnce())
+  fireEvent.keyDown(window, { key: 'Escape', isComposing: true })
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(button).toBeEnabled()
+  complete({ image: new Image(), bounds: { x: 0, y: 0, width: 640, height: 480 }, capturedAt: 1,
+    location: {}, anchors: [], release, sameView: () => true })
+  await waitFor(() => expect(release).toHaveBeenCalledOnce())
+  expect(ui.queryByRole('dialog')).toBeNull()
+  expect(report).not.toHaveBeenCalled()
+})
+
 it('returns to the composer on one click, keeps the previous picture on a cancelled retake and hides only capture when no file is open', async () => {
   const receive = vi.fn(async () => ({ id: 'png', representations: [{ id: 'original', kind: 'image' }] }))
   const readThumbnail = vi.fn(async () => ({ bytes: new Uint8Array([42]), mediaType: 'image/png' }))

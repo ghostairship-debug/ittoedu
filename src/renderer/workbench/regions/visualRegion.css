@@ -2,6 +2,7 @@
 .visual-region-capturing :is(.element-text-card, .element-ai-card, .element-card-result-highlight,
   .selection-quick-bar, .glx-inline-outline, .glx-inline-resize, .glx-surface-selection,
   .glx-surface-controls, .glx-surface-guides, .glx-surface-marquee, .visual-region-menu,
+  .workspace-region--assistant[data-dock=bottom], .workspace-approvals,
   .visual-region-dialog, .execution-assistant__popup, .region-draft__preview, .image-edit-panel--floating),
 .visual-region-capturing .glx-surface-block[data-transparent-target]::after { opacity: 0 !important; }
 

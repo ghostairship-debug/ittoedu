@@ -75,16 +75,20 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
     }
   }
   useImperativeHandle(ref, () => ({ open, close }))
-  useEffect(() => {
-    if (!menu && !session) return
+  useLayoutEffect(() => {
+    if (!loading && !menu && !session) return
     function away(event: PointerEvent) {
       const el = event.target
       if (!(el instanceof Element) || holder.current?.contains(el) || popup.current?.contains(el)) return
       setMenu(undefined)
-      if (session && !el.closest('.visual-region-dialog, .media-region-ai, .execution-assistant__composer, .element-ai-card')) close()
+      if ((session || loading) && !el.closest('.visual-region-dialog, .media-region-ai, .execution-assistant__composer, .element-ai-card')) close()
     }
     const esc = (event: KeyboardEvent) => {
-      if (menu && event.key === 'Escape') { event.stopPropagation(); setMenu(undefined) }
+      if ((!menu && !loading) || event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (loading) close()
+      else setMenu(undefined)
     }
     window.addEventListener('pointerdown', away, true)
     window.addEventListener('keydown', esc, true)
@@ -94,7 +98,7 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
       window.removeEventListener('keydown', esc, true)
       window.removeEventListener('resize', close)
     }
-  }, [menu, session])
+  }, [loading, menu, session])
   useEffect(() => {
     if (!shortcut || callbacks.disabled || session || loading) return
     const ready = () => holder.current?.isConnected && !holder.current.closest('[hidden], [inert]') &&
